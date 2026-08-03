@@ -169,6 +169,18 @@ function gateDetails(
     });
   }
 
+  if (gateType === "asset_approval") {
+    const resume = request.resume_payload as Record<string, unknown> | undefined;
+    const candidates = Array.isArray(resume?.candidate_asset_ids) ? resume.candidate_asset_ids.length : 0;
+    if (candidates) {
+      details.push({ label: L("action.gate.detail.candidates"), value: String(candidates) });
+    }
+    details.push({
+      label: L("action.gate.detail.afterApproval"),
+      value: L("action.gate.assets.afterApproval"),
+    });
+  }
+
   if (gateType === "host_checkpoint_resume" || gateType === "resume_or_fork") {
     const checkpoint = checkpointLabel(request);
     if (checkpoint) details.push({ label: L("action.gate.detail.checkpoint"), value: checkpoint });

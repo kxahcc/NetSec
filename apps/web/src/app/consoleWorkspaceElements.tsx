@@ -403,6 +403,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         runPassiveDiscovery={ctx.runPassiveDiscovery}
         approveSelectedAssets={ctx.approveSelectedAssets}
         rejectSelectedAssets={ctx.rejectSelectedAssets}
+        approveAllCandidates={ctx.approveAllCandidates}
         approveAsset={ctx.approveAsset}
         rejectAsset={ctx.rejectAsset}
         probeAsset={ctx.probeAsset}

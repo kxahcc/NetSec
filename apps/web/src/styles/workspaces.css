@@ -498,8 +498,45 @@
   font-weight: 700;
 }
 
+.asset-mapping-detail-row td {
+  padding: 0 !important;
+}
+
+.asset-mapping-detail {
+  padding: 0.75rem 1rem 1rem 2.4rem;
+  background: #f8fafc;
+  border-top: 1px dashed var(--line);
+}
+
+.asset-mapping-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+
+.asset-mapping-grid ul {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.asset-mapping-grid li {
+  font-size: 0.8rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.asset-mapping-grid strong {
+  font-size: 0.82rem;
+}
+
 @media (max-width: 1100px) {
   .asset-analysis-grid {
+    grid-template-columns: 1fr;
+  }
+  .asset-mapping-grid {
     grid-template-columns: 1fr;
   }
 }

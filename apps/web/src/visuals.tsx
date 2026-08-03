@@ -42,7 +42,7 @@ function graphStatusLabel(value: string | null | undefined, L: (keyOrZh: string,
   return label ? L(label) : String(value || "").replace(/_/g, " ");
 }
 
-function graphRelationLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+export function graphRelationLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const normalized = String(value || "").toLowerCase();
   const labels: Record<string, string> = {
     hosts_service: "generated.hostsWebService",

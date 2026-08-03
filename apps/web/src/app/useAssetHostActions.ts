@@ -119,84 +119,62 @@ export function useAssetHostActions({
     await afterMutation(L("generated.ingestedCandidateAsset", { value1: assetForm.value }));
   }
 
-  async function approveSelectedAssets() {
-    if (!currentEngagementId || !selectedAssetIds.length) throw new Error("Select assets first.");
+  async function applyAssetDecision(assetIds: string[], decision: "approve" | "reject") {
+    if (!currentEngagementId || !assetIds.length) throw new Error("Select assets first.");
     const actionRequest = pendingActionRequest("asset_approval");
     if (actionRequest) {
       await decideActionRequest(
         actionRequest,
-        "approve",
-        "Operator approved the selected assets from the Stage 1 workspace.",
-        { asset_ids: selectedAssetIds },
-      );
-      return true;
-    }
-    const proposal = (await api.proposeActionRequest(currentEngagementId, {
-      gate_type: "asset_approval",
-      asset_ids: selectedAssetIds,
-      actor_id: "operator",
-      reason: "Operator requested candidate asset approval from Web UI.",
-      title: "Approve candidate assets",
-      proposed_action: `Review and approve ${selectedAssetIds.length} selected candidate asset(s).`,
-    })) as ActionRequestProposalResponse;
-    setActiveWorkspace("cockpit");
-    await afterMutation(
-      proposal.existing
-        ? L("generated.openedTheExistingAssetReviewCardUseTheHumanReviewPanelTo")
-        : L("generated.createdAnAssetReviewCardApproveOrRejectItInTheHuman"),
-    );
-    return false;
-  }
-
-  async function rejectSelectedAssets() {
-    if (!currentEngagementId || !selectedAssetIds.length) throw new Error("Select assets first.");
-    const actionRequest = pendingActionRequest("asset_approval");
-    if (actionRequest) {
-      await decideActionRequest(
-        actionRequest,
-        "reject",
-        "Operator rejected the selected assets from the Stage 1 workspace.",
-        { asset_ids: selectedAssetIds },
+        decision,
+        decision === "approve"
+          ? "Operator approved the selected assets from the Stage 1 workspace."
+          : "Operator rejected the selected assets from the Stage 1 workspace.",
+        { asset_ids: assetIds },
       );
       return;
     }
-    const proposal = (await api.proposeActionRequest(currentEngagementId, {
-      gate_type: "asset_approval",
-      asset_ids: selectedAssetIds,
-      actor_id: "operator",
-      reason: "Operator requested candidate asset review from Web UI.",
-      title: "Review candidate assets",
-      proposed_action: `Review ${selectedAssetIds.length} selected candidate asset(s) and approve or reject them from the Human review panel.`,
-    })) as ActionRequestProposalResponse;
-    setActiveWorkspace("cockpit");
-    await afterMutation(
-      proposal.existing
-        ? L("generated.openedTheExistingAssetReviewCardUseTheHumanReviewPanelTo")
-        : L("generated.createdAnAssetReviewCardApproveOrRejectItInTheHuman"),
-    );
-    return;
+    if (decision === "approve") {
+      await api.approveAssets(currentEngagementId, {
+        asset_ids: assetIds,
+        actor_id: "operator",
+        reason: "Operator approved assets from the Stage 1 workspace.",
+      });
+    } else {
+      await api.rejectAssets(currentEngagementId, {
+        asset_ids: assetIds,
+        actor_id: "operator",
+        reason: "Operator rejected assets from the Stage 1 workspace.",
+      });
+    }
+    await refreshEngagement(currentEngagementId, { silent: true });
+  }
+
+  async function approveSelectedAssets() {
+    await applyAssetDecision(selectedAssetIds, "approve");
+    return true;
+  }
+
+  async function rejectSelectedAssets() {
+    await applyAssetDecision(selectedAssetIds, "reject");
+  }
+
+  async function approveAllCandidates(assetIds: string[]) {
+    if (!assetIds.length) {
+      await afterMutation(L("generated.noCandidateAssetsToApprove"));
+      return;
+    }
+    await applyAssetDecision(assetIds, "approve");
+    await afterMutation(L("generated.assetApprovedFromList"));
   }
 
   async function approveAsset(assetId: string) {
-    if (!currentEngagementId) throw new Error("Create or select an engagement first.");
-    await api.approveAssets(currentEngagementId, {
-      asset_ids: [assetId],
-      actor_id: "operator",
-      reason: "Operator approved this asset directly from the Stage 1 asset list.",
-    });
+    await applyAssetDecision([assetId], "approve");
     await afterMutation(L("generated.assetApprovedFromList"));
-    await refreshEngagement(currentEngagementId, { silent: true });
   }
 
   async function rejectAsset(assetId: string) {
-    if (!currentEngagementId) throw new Error("Create or select an engagement first.");
-    await api.rejectAssets(currentEngagementId, {
-      asset_ids: [assetId],
-      actor_id: "operator",
-      reason: "Operator rejected this asset directly from the Stage 1 asset list.",
-    });
+    await applyAssetDecision([assetId], "reject");
     await afterMutation(L("generated.assetRejectedFromList"));
-    await refreshEngagement(currentEngagementId, { silent: true });
   }
 
   async function probeAsset(assetId: string) {
@@ -350,6 +328,7 @@ export function useAssetHostActions({
     ingestCandidateAsset,
     approveSelectedAssets,
     rejectSelectedAssets,
+    approveAllCandidates,
     approveAsset,
     rejectAsset,
     probeAsset,

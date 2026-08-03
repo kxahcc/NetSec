@@ -1,3 +1,4 @@
+import { Fragment, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { Alert, Button, Checkbox, Form, Input, Space } from "antd";
 import { CheckOutlined } from "@ant-design/icons";
@@ -6,7 +7,7 @@ import { Stage1ResultDetails } from "../../components/agent-execution-details";
 import { Badge, Empty, Panel } from "../../components/ui";
 import type { Asset, AssetGraphResponse, FlowStateResponse, HostRunRecord, WebAssessmentResponse, WebSurfaceProbeResponse } from "../../types";
 import { compact } from "../../ui-format";
-import { AssetGraphViz } from "../../visuals";
+import { AssetGraphViz, graphRelationLabel } from "../../visuals";
 
 type AssetFormState = {
   assetType: string;
@@ -37,6 +38,7 @@ export function AssetsPage({
   runPassiveDiscovery,
   approveSelectedAssets,
   rejectSelectedAssets,
+  approveAllCandidates,
   approveAsset,
   rejectAsset,
   probeAsset,
@@ -64,6 +66,7 @@ export function AssetsPage({
   runPassiveDiscovery: () => Promise<unknown> | unknown;
   approveSelectedAssets: () => Promise<boolean>;
   rejectSelectedAssets: () => Promise<unknown> | unknown;
+  approveAllCandidates: (assetIds: string[]) => Promise<unknown> | unknown;
   approveAsset: (assetId: string) => Promise<unknown> | unknown;
   rejectAsset: (assetId: string) => Promise<unknown> | unknown;
   probeAsset: (assetId: string) => Promise<unknown> | unknown;
@@ -114,7 +117,7 @@ export function AssetsPage({
     { id: "stage2_handoff", label: L("generated.hostHandoff") },
   ].map(({ id, label }) => {
     const status = flowStepsById.get(id)?.status || "pending";
-    return { label, done: status === "done", active: ["active", "ready"].includes(status) };
+    return { id, label, done: status === "done", active: ["active", "ready"].includes(status) };
   });
   const assessedAssetIds = webAssessment?.asset_ids || [];
   const unassessedAssetIds = assets
@@ -190,6 +193,13 @@ export function AssetsPage({
   const topAttention = scoredAssets.slice(0, 8);
   const liveWebTargetCount = new Set(observations.map((observation) => observation.host || observation.url || "")).size;
   const riskTotal = Math.max(1, assets.length);
+  const [expandedAssetIds, setExpandedAssetIds] = useState<string[]>([]);
+  const toggleExpanded = (assetId: string) =>
+    setExpandedAssetIds((current) =>
+      current.includes(assetId) ? current.filter((item) => item !== assetId) : [...current, assetId],
+    );
+  const candidateIds = assets.filter((asset) => asset.status === "candidate").map((asset) => asset.asset_id);
+  const assetReviewActive = Boolean(stageSteps.find((step) => step.id === "asset_review")?.active);
 
   return (
     <>
@@ -237,6 +247,24 @@ export function AssetsPage({
           ))}
         </div>
       </Panel>
+
+      {candidateCount > 0 ? (
+        <Alert
+          className="span-12"
+          showIcon
+          type={assetReviewActive ? "info" : "warning"}
+          title={L("generated.assetMappingDoneAwaitingApproval", { value1: candidateCount })}
+          description={L("generated.assetMappingDoneAwaitingApprovalDescription")}
+          action={
+            <Space wrap>
+              <Button type="primary" onClick={() => runAction(() => approveAllCandidates(candidateIds), L("generated.approveAssetsFailed"))}>
+                {L("generated.approveAllCandidates")}
+              </Button>
+              <Button onClick={onRefresh}>{t("common.refresh")}</Button>
+            </Space>
+          }
+        />
+      ) : null}
 
       <Panel title={L("generated.assetGraph")} eyebrow={L("generated.relationsOwnership")} span="span-7">
         <AssetGraphViz graph={assetGraph} selectedAssetIds={selectedAssetIds} onToggleAsset={toggleAsset} />
@@ -367,46 +395,75 @@ export function AssetsPage({
               </tr>
             </thead>
             <tbody>
-              {assets.map((asset) => (
-                <tr key={asset.asset_id}>
-                  <td>
-                    <Checkbox
-                      aria-label={L("generated.select.8f3afc01", { value1: asset.value })}
-                      checked={selectedAssetIds.includes(asset.asset_id)}
-                      onChange={() => toggleAsset(asset.asset_id)}
-                    />
-                  </td>
-                  <td>
-                    <strong>{compact(asset.value, 72)}</strong>
-                  </td>
-                  <td>{assetTypeLabel(asset.asset_type, L)}</td>
-                  <td>
-                    <Badge tone={asset.status === "approved" ? "ok" : asset.status === "rejected" ? "danger" : "warn"}>{assetStatusLabel(asset.status, L)}</Badge>
-                  </td>
-                  <td>{assetSourceSummary(asset, L)}</td>
-                  <td>{ownershipLabel(asset.ownership_confidence, L)}</td>
-                  <td>{asset.risk_flags?.slice(0, 3).map((flag) => riskFlagLabel(flag, L)).join(" / ") || "-"}</td>
-                  <td>
-                    <Space wrap size={4}>
-                      {asset.status === "candidate" ? (
-                        <>
-                          <Button size="small" type="primary" onClick={() => runAction(() => approveAsset(asset.asset_id), L("generated.approveAssetsFailed"))}>
-                            {L("generated.approve.b96f0dc7")}
+              {assets.map((asset) => {
+                const expanded = expandedAssetIds.includes(asset.asset_id);
+                return (
+                  <Fragment key={asset.asset_id}>
+                    <tr>
+                      <td>
+                        <Space size={4}>
+                          <Button
+                            size="small"
+                            type="text"
+                            title={L("generated.viewMappingDetails")}
+                            onClick={() => toggleExpanded(asset.asset_id)}
+                          >
+                            {expanded ? "▾" : "▸"}
                           </Button>
-                          <Button size="small" danger onClick={() => runAction(() => rejectAsset(asset.asset_id), L("generated.rejectAssetsFailed"))}>
-                            {L("generated.reject")}
-                          </Button>
-                        </>
-                      ) : null}
-                      {asset.status === "approved" ? (
-                        <Button size="small" onClick={() => runAction(() => probeAsset(asset.asset_id), L("generated.webSurfaceProbeFailed"))}>
-                          {L("generated.probeWebSurface")}
-                        </Button>
-                      ) : null}
-                    </Space>
-                  </td>
-                </tr>
-              ))}
+                          <Checkbox
+                            aria-label={L("generated.select.8f3afc01", { value1: asset.value })}
+                            checked={selectedAssetIds.includes(asset.asset_id)}
+                            onChange={() => toggleAsset(asset.asset_id)}
+                          />
+                        </Space>
+                      </td>
+                      <td>
+                        <strong>{compact(asset.value, 72)}</strong>
+                      </td>
+                      <td>{assetTypeLabel(asset.asset_type, L)}</td>
+                      <td>
+                        <Badge tone={asset.status === "approved" ? "ok" : asset.status === "rejected" ? "danger" : "warn"}>{assetStatusLabel(asset.status, L)}</Badge>
+                      </td>
+                      <td>{assetSourceSummary(asset, L)}</td>
+                      <td>{ownershipLabel(asset.ownership_confidence, L)}</td>
+                      <td>{asset.risk_flags?.slice(0, 3).map((flag) => riskFlagLabel(flag, L)).join(" / ") || "-"}</td>
+                      <td>
+                        <Space wrap size={4}>
+                          {asset.status === "candidate" ? (
+                            <>
+                              <Button size="small" type="primary" onClick={() => runAction(() => approveAsset(asset.asset_id), L("generated.approveAssetsFailed"))}>
+                                {L("generated.approve.b96f0dc7")}
+                              </Button>
+                              <Button size="small" danger onClick={() => runAction(() => rejectAsset(asset.asset_id), L("generated.rejectAssetsFailed"))}>
+                                {L("generated.reject")}
+                              </Button>
+                            </>
+                          ) : null}
+                          {asset.status === "approved" ? (
+                            <Button size="small" onClick={() => runAction(() => probeAsset(asset.asset_id), L("generated.webSurfaceProbeFailed"))}>
+                              {L("generated.probeWebSurface")}
+                            </Button>
+                          ) : null}
+                        </Space>
+                      </td>
+                    </tr>
+                    {expanded ? (
+                      <tr className="asset-mapping-detail-row">
+                        <td colSpan={8}>
+                          <AssetMappingDetails
+                            asset={asset}
+                            assetGraph={assetGraph}
+                            webAssessment={webAssessment}
+                            riskScore={riskScoreOf(asset)}
+                            liveCount={liveCountByAsset.get(asset.asset_id) || 0}
+                            L={L}
+                          />
+                        </td>
+                      </tr>
+                    ) : null}
+                  </Fragment>
+                );
+              })}
               {!assets.length ? (
                 <tr>
                   <td colSpan={8}>{L("generated.noAssetsYetStartFromTheCockpitOrRunPassiveDiscovery")}</td>
@@ -443,6 +500,98 @@ export function AssetsPage({
         </Space>
       </Panel>
     </>
+  );
+}
+
+function AssetMappingDetails({
+  asset,
+  assetGraph,
+  webAssessment,
+  riskScore,
+  liveCount,
+  L,
+}: {
+  asset: Asset;
+  assetGraph: AssetGraphResponse | null;
+  webAssessment: WebAssessmentResponse | null;
+  riskScore: number;
+  liveCount: number;
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
+}) {
+  const nodes = assetGraph?.nodes || [];
+  const edges = assetGraph?.edges || [];
+  const nodeById = new Map(nodes.map((node) => [node.node_id, node]));
+  const related = edges
+    .filter((edge) => edge.source_id === asset.asset_id || edge.target_id === asset.asset_id)
+    .map((edge) => {
+      const source = nodeById.get(edge.source_id);
+      const target = nodeById.get(edge.target_id);
+      return `${source?.label || edge.source_id} ${graphRelationLabel(edge.relation_type, L)} ${target?.label || edge.target_id}`;
+    });
+  const observations = (webAssessment?.web_surface?.service_observations || []).filter((observation) => {
+    const host = String(observation.host || "").toLowerCase();
+    const url = String(observation.url || "").toLowerCase();
+    const value = asset.value.toLowerCase();
+    return value === host || url.includes(value);
+  });
+  const technologies = Array.from(new Set(observations.flatMap((observation) => observation.technologies || [])));
+  const waf = webAssessment?.web_surface?.waf;
+  const cdn = webAssessment?.web_surface?.cdn;
+  const scoreLabel = riskScore >= 4 ? L("generated.riskHigh") : riskScore >= 2 ? L("generated.riskMedium") : L("generated.riskLow");
+
+  return (
+    <div className="asset-mapping-detail">
+      <div className="asset-mapping-grid">
+        <div>
+          <strong>{L("generated.relations")}</strong>
+          {related.length ? (
+            <ul>
+              {related.slice(0, 12).map((item, index) => (
+                <li key={index}>{item}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">{L("generated.noRelationsYet")}</p>
+          )}
+        </div>
+        <div>
+          <strong>
+            {L("generated.webService")} · {L("generated.live")} {liveCount}
+          </strong>
+          {observations.length ? (
+            <ul>
+              {observations.map((observation) => (
+                <li key={observation.service_id}>
+                  {observation.scheme || "http"}://{observation.host}
+                  {observation.port ? `:${observation.port}` : ""}
+                  {observation.status_code ? ` [${observation.status_code}]` : ""}
+                  {observation.title ? ` · ${observation.title}` : ""}
+                  {observation.technologies?.length ? ` · ${observation.technologies.join(", ")}` : ""}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">{L("generated.noServiceObservationsYet")}</p>
+          )}
+        </div>
+        <div>
+          <strong>
+            {L("generated.risk")} · {scoreLabel} ({riskScore})
+          </strong>
+          <p>
+            {asset.risk_flags?.length ? asset.risk_flags.map((flag) => riskFlagLabel(flag, L)).join(" / ") : "-"}
+            {" · "}
+            {ownershipLabel(asset.ownership_confidence, L)}
+          </p>
+          {waf || cdn ? (
+            <p>
+              WAF: {waf || "-"} · CDN: {cdn || "-"}
+            </p>
+          ) : null}
+          {technologies.length ? <p>{L("generated.technologies")}: {technologies.join(", ")}</p> : null}
+        </div>
+      </div>
+    </div>
   );
 }
 
