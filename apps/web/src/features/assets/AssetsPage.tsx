@@ -235,7 +235,7 @@ export function AssetsPage({
     return () => {
       cancelled = true;
     };
-  }, [engagementId, assets.length]);
+  }, [engagementId, assets.length, webAssessment?.web_surface?.service_observations?.length]);
   const coverageCounts = {
     live: 0,
     no_response: 0,

@@ -459,6 +459,8 @@ _WEB_SURFACE_PROBE_COOLDOWN_SECONDS = 120.0
 _WEB_SURFACE_PROBE_CHUNK_SIZE = 200
 _passive_discovery_graph_continue_last: dict[str, float] = {}
 _PASSIVE_DISCOVERY_GRAPH_CONTINUE_COOLDOWN_SECONDS = 60.0
+_graph_continuation_lock = threading.Lock()
+_graph_continuation_running: set[str] = set()
 
 
 class EngagementResponse(BaseModel):
@@ -10562,6 +10564,10 @@ def create_app(
         )
 
     def _continue_graph_after_passive_discovery(engagement_id: str, actor: str) -> None:
+        with _graph_continuation_lock:
+            if engagement_id in _graph_continuation_running:
+                return
+            _graph_continuation_running.add(engagement_id)
         try:
             _execute_engagement_agent_graph(
                 engagement_id,
@@ -10575,6 +10581,9 @@ def create_app(
             )
         except Exception:  # noqa: BLE001 - best-effort continuation.
             pass
+        finally:
+            with _graph_continuation_lock:
+                _graph_continuation_running.discard(engagement_id)
 
     def _bootstrap_passive_discovery(engagement_id: str, actor: str) -> None:
         """Run one deterministic passive-discovery pass in the background.
@@ -10806,19 +10815,30 @@ def create_app(
                 # authoritative graph to re-evaluate the node so Stage 1 can
                 # continue to summary/handoff instead of waiting for another
                 # worker-triggered graph pass.
+                with _graph_continuation_lock:
+                    if engagement_id in _graph_continuation_running:
+                        graph_continuation_scheduled = False
+                    else:
+                        _graph_continuation_running.add(engagement_id)
+                        graph_continuation_scheduled = True
                 try:
-                    _execute_engagement_agent_graph(
-                        engagement_id,
-                        EngagementAgentGraphRunRequest(
-                            actor_id=actor,
-                            max_nodes=24,
-                            require_langgraph=True,
-                            handler_mode="production_plan",
-                            reason="continue authoritative graph after deterministic Web surface coverage",
-                        ),
-                    )
+                    if graph_continuation_scheduled:
+                        _execute_engagement_agent_graph(
+                            engagement_id,
+                            EngagementAgentGraphRunRequest(
+                                actor_id=actor,
+                                max_nodes=24,
+                                require_langgraph=True,
+                                handler_mode="production_plan",
+                                reason="continue authoritative graph after deterministic Web surface coverage",
+                            ),
+                        )
                 except Exception:  # noqa: BLE001 - best-effort continuation.
                     pass
+                finally:
+                    if graph_continuation_scheduled:
+                        with _graph_continuation_lock:
+                            _graph_continuation_running.discard(engagement_id)
             except Exception as exc:  # noqa: BLE001 - best-effort safety net.
                 try:
                     active_store.append_event(

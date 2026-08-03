@@ -55,6 +55,8 @@ from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneSt
 from netsec_control_plane import agent_worker_runner as agent_worker_runner_module  # noqa: E402
 from netsec_control_plane.app import _approved_host_gate_ids_from_action_request  # noqa: E402
 from netsec_control_plane.agent_framework_bridge import (  # noqa: E402
+    _engagement_has_probing_web_assets,
+    _prioritized_web_target_ids,
     _production_service_status,
     _host_run_evidence_lifecycle,
     append_graph_interrupt_action_requests,
@@ -274,6 +276,39 @@ def test_stage1_service_status_completes_with_deterministic_results_on_terminal_
         candidate_ids=("asset-1",),
         task_statuses=("ready",),
     )[0] == "deferred"
+
+
+def test_stage1_prioritizes_llm_web_targets_and_waits_for_probing() -> None:
+    store = InMemoryControlPlaneStore()
+    store.create_engagement(EngagementCreateRequest(engagement_id="eng-web-cap-1", root_domains=("example.test",)))
+    ingestion = store.ingest_discovered_assets(
+        "eng-web-cap-1",
+        tuple(
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value=f"host-{index:02d}.example.test",
+                source_id="cap",
+                source_type="fixture",
+                risk_flags=("waf",) if index in {1, 2, 3, 4} else (),
+            )
+            for index in range(30)
+        ),
+        actor="test",
+    )
+    asset_ids = tuple(asset.asset_id for asset in ingestion.assets)
+    subset = _prioritized_web_target_ids(asset_ids, store, "eng-web-cap-1", cap=8)
+    assert len(subset) == 8
+    flagged = {
+        asset.asset_id
+        for asset in ingestion.assets
+        if "waf" in asset.risk_flags
+    }
+    assert flagged.issubset(set(subset))
+
+    store.update_asset_web_coverage("eng-web-cap-1", {asset_ids[0]: "probing"}, actor_id="test")
+    assert _engagement_has_probing_web_assets(store, "eng-web-cap-1") is True
+    store.update_asset_web_coverage("eng-web-cap-1", {asset_ids[0]: "live"}, actor_id="test")
+    assert _engagement_has_probing_web_assets(store, "eng-web-cap-1") is False
 
 
 def test_agent_worker_budget_guards_include_tools_output_and_hard_call_limit() -> None:

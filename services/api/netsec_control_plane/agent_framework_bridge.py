@@ -1022,6 +1022,14 @@ def _task_specs_for_graph_node(
             )
     elif call.node_id == "web_surface_assessment":
         if web_target_ids:
+            # The deterministic probe covers every approved asset; the LLM
+            # workers get a prioritized subset so large scopes stay cheap and
+            # focused on the highest-attention targets.
+            llm_web_target_ids = _prioritized_web_target_ids(
+                web_target_ids,
+                store,
+                engagement_id,
+            )
             specs.extend(
                 (
                     _RuntimeTaskSpec(
@@ -1032,7 +1040,7 @@ def _task_specs_for_graph_node(
                             "Probe approved Web/domain assets for HTTP(S) liveness, paths, APIs, admin/login surfaces, "
                             "screenshots, redirects, headers and non-destructive attack-surface facts."
                         ),
-                        target_asset_ids=web_target_ids,
+                        target_asset_ids=llm_web_target_ids,
                         status="ready",
                         priority=86,
                         next_action="Lease Web Surface worker and record a target-bound WebAssessmentRecord.",
@@ -1045,7 +1053,7 @@ def _task_specs_for_graph_node(
                             "Identify technology stack, WAF/CDN/shared hosting signals and framework hints that should "
                             "drive Knowledge retrieval, Skill selection and safe validation strategy."
                         ),
-                        target_asset_ids=web_target_ids,
+                        target_asset_ids=llm_web_target_ids,
                         status="ready",
                         priority=80,
                         next_action="Lease Technology/WAF worker and return normalized fingerprints with evidence refs.",
@@ -1058,7 +1066,7 @@ def _task_specs_for_graph_node(
                             "Retrieve cited Knowledge for the observed Web stack, WAF/CDN context, candidate exposure "
                             "classes and safe validation playbooks before the next model planning turn."
                         ),
-                        target_asset_ids=web_target_ids,
+                        target_asset_ids=llm_web_target_ids,
                         status="ready",
                         priority=74,
                         next_action="Run RAG retrieval and attach cited Knowledge refs to the runtime context.",
@@ -1071,7 +1079,7 @@ def _task_specs_for_graph_node(
                             "Search approved Skills that match the current Web/API surface, technologies, WAF/CDN "
                             "signals and previous successful safe-validation paths."
                         ),
-                        target_asset_ids=web_target_ids,
+                        target_asset_ids=llm_web_target_ids,
                         status="ready",
                         priority=72,
                         next_action="Load approved Skill recommendations for operator selection or model context.",
@@ -1528,6 +1536,36 @@ def _web_surface_target_asset_ids(global_state: NetSecAgentGlobalState) -> tuple
     return tuple(global_state.approved_asset_ids)
 
 
+def _prioritized_web_target_ids(
+    web_target_ids: tuple[str, ...],
+    store: ControlPlaneStore,
+    engagement_id: str,
+    *,
+    cap: int = 24,
+) -> tuple[str, ...]:
+    """Return a bounded, attention-prioritized subset for LLM Web workers."""
+
+    if len(web_target_ids) <= cap:
+        return web_target_ids
+    try:
+        assets = {asset.asset_id: asset for asset in store.list_assets(engagement_id)}
+    except Exception:  # noqa: BLE001 - fall back to deterministic ordering.
+        return web_target_ids[:cap]
+
+    def sort_key(asset_id: str) -> tuple[int, str]:
+        asset = assets.get(asset_id)
+        if asset is None:
+            return (0, asset_id)
+        flags = set(asset.risk_flags)
+        score = sum(
+            2 if flag in {"waf", "shared_ip", "third_party_saas"} else 1
+            for flag in flags
+        )
+        return (-score, asset.value)
+
+    return tuple(sorted(web_target_ids, key=sort_key)[:cap])
+
+
 def _runtime_generation_status(
     task_records: tuple[dict[str, Any], ...],
 ) -> tuple[Literal["completed", "deferred", "blocked", "failed"], tuple[str, ...]]:
@@ -1880,9 +1918,12 @@ def append_graph_interrupt_action_requests(
     for pending in graph_run.pending_interrupts:
         if (
             pending.interrupt_id == "select_stage2_targets"
-            and _graph_runtime_nodes_have_unfinished_tasks(
-                store.list_events(engagement_id),
-                node_ids=frozenset({"web_asset_discovery", "web_surface_assessment"}),
+            and (
+                _graph_runtime_nodes_have_unfinished_tasks(
+                    store.list_events(engagement_id),
+                    node_ids=frozenset({"web_asset_discovery", "web_surface_assessment"}),
+                )
+                or _engagement_has_probing_web_assets(store, engagement_id)
             )
         ):
             # LangGraph may reach the target-selection checkpoint immediately
@@ -2013,6 +2054,16 @@ def _graph_runtime_nodes_have_unfinished_tasks(
             statuses[task_id] = str(payload.get("status") or "").strip().lower()
     terminal_statuses = {"completed", "failed", "cancelled", "blocked", "deferred"}
     return any(status not in terminal_statuses for status in statuses.values())
+
+
+def _engagement_has_probing_web_assets(store: ControlPlaneStore, engagement_id: str) -> bool:
+    """Return True while the deterministic Web probe is still covering assets."""
+
+    try:
+        assets = store.list_assets(engagement_id)
+    except Exception:  # noqa: BLE001 - gate projection is best-effort.
+        return False
+    return any(str(asset.web_coverage or "") == "probing" for asset in assets)
 
 
 def _interrupt_title(gate_type: str) -> str:
