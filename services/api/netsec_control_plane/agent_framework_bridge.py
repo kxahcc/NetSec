@@ -1940,6 +1940,16 @@ def append_graph_interrupt_action_requests(
     for pending in graph_run.pending_interrupts:
         if (
             pending.interrupt_id == "select_stage2_targets"
+            and not authoritative_state.web_assessment_id
+            and not _engagement_has_direct_host_assets(store, engagement_id)
+        ):
+            # No Web assessment exists and there are no explicit IP/service
+            # targets: a Host selection gate must never appear over an
+            # unassessed asset set, even if a stale checkpoint still marks
+            # assets eligible.  Discovery/assessment must run first.
+            continue
+        if (
+            pending.interrupt_id == "select_stage2_targets"
             and (
                 _graph_runtime_nodes_have_unfinished_tasks(
                     store.list_events(engagement_id),
@@ -2095,6 +2105,20 @@ def _engagement_has_probing_web_assets(store: ControlPlaneStore, engagement_id: 
     except Exception:  # noqa: BLE001 - gate projection is best-effort.
         return False
     return any(str(asset.web_coverage or "") == "probing" for asset in assets)
+
+
+def _engagement_has_direct_host_assets(store: ControlPlaneStore, engagement_id: str) -> bool:
+    """Return True when approved IP/service assets can enter Stage 2 directly."""
+
+    try:
+        assets = store.list_assets(engagement_id)
+    except Exception:  # noqa: BLE001 - gate projection is best-effort.
+        return False
+    return any(
+        asset.status is AssetStatus.APPROVED
+        and asset.asset_type in {AssetType.IP, AssetType.SERVICE}
+        for asset in assets
+    )
 
 
 def _interrupt_title(gate_type: str) -> str:
