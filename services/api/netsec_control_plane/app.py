@@ -26632,6 +26632,33 @@ def _dedupe_asset_relations(relations: Iterable[AssetRelation]) -> list[AssetRel
     return [by_id[key] for key in sorted(by_id)]
 
 
+def _attack_chain_assignments(
+    selected_assets: tuple[Asset, ...],
+    attack_paths: tuple[AttackPath, ...],
+) -> dict[str, dict[str, Any]]:
+    """Assign multi-target attack paths to handoffs as ordered chain steps."""
+
+    by_id = {asset.asset_id: asset for asset in selected_assets}
+    assignments: dict[str, dict[str, Any]] = {}
+    for path in attack_paths:
+        involved = tuple(asset_id for asset_id in path.asset_ids if asset_id in by_id)
+        if len(involved) < 2:
+            continue
+        ordered: list[str] = []
+        for step in path.chain:
+            if step.asset_id in involved and step.asset_id not in ordered:
+                ordered.append(step.asset_id)
+        ordered.extend(asset_id for asset_id in involved if asset_id not in ordered)
+        for index, asset_id in enumerate(ordered, start=1):
+            assignments[asset_id] = {
+                "chain_id": path.path_id,
+                "chain_step": index,
+                "chain_total": len(ordered),
+                "chain_evidence_refs": path.evidence_refs,
+            }
+    return assignments
+
+
 def _build_stage2_handoffs(
     store: ControlPlaneStore,
     engagement_id: str,
@@ -26667,6 +26694,10 @@ def _build_stage2_handoffs(
         candidate_findings=assessment.candidate_findings if assessment else (),
         evidence_refs=assessment.evidence_refs if assessment else (),
     )
+    chain_assignments = _attack_chain_assignments(
+        selection.selected_assets,
+        assessment.attack_paths if assessment else (),
+    )
     handoffs = tuple(
         build_pentest_handoff(
             package=package,
@@ -26675,6 +26706,12 @@ def _build_stage2_handoffs(
             risk_mode=request.risk_mode,
             extra_skill_refs=request.skill_refs,
             attack_paths=assessment.attack_paths if assessment else (),
+            chain_id=chain_assignments.get(asset.asset_id, {}).get("chain_id"),
+            chain_step=chain_assignments.get(asset.asset_id, {}).get("chain_step"),
+            chain_total=chain_assignments.get(asset.asset_id, {}).get("chain_total"),
+            chain_evidence_refs=tuple(
+                chain_assignments.get(asset.asset_id, {}).get("chain_evidence_refs") or ()
+            ),
         )
         for asset in selection.selected_assets
     )

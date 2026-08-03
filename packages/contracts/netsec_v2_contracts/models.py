@@ -663,6 +663,13 @@ class PentestHandoff(ContractModel):
     service_findings: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     hypotheses: tuple[CandidateFinding, ...] = Field(default_factory=tuple)
     attack_paths: tuple[AttackPath, ...] = Field(default_factory=tuple)
+    # Cross-target attack-chain membership: when a handoff participates in a
+    # multi-target chain, later steps inherit earlier steps' evidence so the
+    # host agent can reason about pivots, shared infrastructure and reuse.
+    chain_id: str | None = None
+    chain_step: int | None = Field(default=None, ge=1)
+    chain_total: int | None = Field(default=None, ge=1)
+    chain_evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
     evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
     skill_refs: tuple[str, ...] = Field(default_factory=tuple)
     risk_mode: RiskMode = RiskMode.MANUAL_REVIEW

@@ -101,6 +101,7 @@ from netsec_v2_contracts import (  # noqa: E402
     AssetStatus,
     AssetType,
     CandidateFinding,
+    ContractViolation,
     EvidenceReference,
     EvidenceStage,
     EvidenceType,
@@ -384,6 +385,110 @@ def test_stage1_validation_plans_and_correlations() -> None:
     assert ("shared_ip", "1.2.3.4") in cluster_types
     assert ("shared_tech", "openresty") in cluster_types
     assert any(path.channel_type == "sqli" and path.validation_tool == "sqlmap_safe_probe" for path in correlation.candidate_paths)
+
+
+def test_stage2_attack_chain_assignments_and_scheduler_ordering() -> None:
+    from netsec_control_plane.app import _attack_chain_assignments
+    from netsec_control_plane.host_scheduler import GraphHostRunExecutor, HostRunScheduler
+    from netsec_v2_contracts import (
+        AttackPath,
+        AttackPathStep,
+        EvidenceReference,
+        EvidenceStage,
+        EvidenceType,
+        HostRunStatus,
+        PentestHandoff,
+        PentestTarget,
+        RiskMode,
+        RunIsolation,
+    )
+
+    store = InMemoryControlPlaneStore()
+    store.create_engagement(EngagementCreateRequest(engagement_id="eng-chain-1", root_domains=("example.test",)))
+    ingestion = store.ingest_discovered_assets(
+        "eng-chain-1",
+        (
+            DiscoveredAsset(asset_type=AssetType.SUBDOMAIN, value="a.example.test", source_id="t", source_type="s"),
+            DiscoveredAsset(asset_type=AssetType.SUBDOMAIN, value="b.example.test", source_id="t", source_type="s"),
+            DiscoveredAsset(asset_type=AssetType.SUBDOMAIN, value="c.example.test", source_id="t", source_type="s"),
+        ),
+        actor="t",
+    )
+    asset_ids = tuple(asset.asset_id for asset in ingestion.assets)
+    store.approve_assets("eng-chain-1", asset_ids, actor_id="op")
+    scope = store.get_engagement("eng-chain-1").scope_snapshot
+    path = AttackPath(
+        path_id="path-chain-1",
+        title="Shared IP pivot",
+        priority="high",
+        confidence=0.8,
+        asset_ids=(asset_ids[0], asset_ids[1]),
+        chain=(
+            AttackPathStep(order=1, kind="asset", value="a.example.test", asset_id=asset_ids[0]),
+            AttackPathStep(order=2, kind="asset", value="b.example.test", asset_id=asset_ids[1]),
+        ),
+    )
+    assignments = _attack_chain_assignments(
+        tuple(store.get_asset("eng-chain-1", asset_id) for asset_id in asset_ids),
+        (path,),
+    )
+    assert assignments[asset_ids[0]]["chain_step"] == 1
+    assert assignments[asset_ids[1]]["chain_step"] == 2
+    assert asset_ids[2] not in assignments
+
+    def make_run(asset_id: str, run_id: str, step: int) -> HostRunRecord:
+        evidence = (
+            EvidenceReference(
+                evidence_id=f"ev-{run_id}",
+                stage=EvidenceStage.WEB_ASSET,
+                evidence_type=EvidenceType.RAW_OUTPUT,
+                target_binding={"asset_id": asset_id},
+                artifact_uri=f"artifacts/{run_id}",
+                confidence=0.9,
+            ),
+        )
+        handoff = PentestHandoff(
+            handoff_id=f"handoff-{run_id}",
+            source_package_id="pkg",
+            target=PentestTarget(asset_id=asset_id, host="x.example.test"),
+            approved_asset_ids=(asset_id,),
+            scope_snapshot=scope,
+            hypotheses=(),
+            chain_id="path-chain-1",
+            chain_step=step,
+            chain_total=2,
+            chain_evidence_refs=evidence,
+            evidence_refs=evidence,
+            risk_mode=RiskMode.MANUAL_REVIEW,
+            run_isolation=RunIsolation(
+                run_namespace=run_id,
+                evidence_namespace=f"evidence-{run_id}",
+                approval_queue_id=f"approval-{run_id}",
+            ),
+        )
+        return HostRunRecord(engagement_id="eng-chain-1", run_id=run_id, handoff=handoff)
+
+    run_a = store.create_host_run(make_run(asset_ids[0], "chain-step-1", 1), actor="test")
+    run_b = store.create_host_run(make_run(asset_ids[1], "chain-step-2", 2), actor="test")
+    scheduler = HostRunScheduler(store=store, executor=GraphHostRunExecutor())
+
+    try:
+        scheduler.start_host_run("eng-chain-1", run_b.run_id, actor="operator")
+        raise AssertionError("chain step 2 must not start before step 1 finishes")
+    except ContractViolation as exc:
+        assert "waits for earlier step" in str(exc)
+
+    completed_a = store.update_host_run(
+        run_a.model_copy(update={"status": HostRunStatus.SUCCEEDED}),
+        actor="test",
+        event_type="host_run.completed",
+        payload={"status": "succeeded"},
+    )
+    started_b = scheduler.start_host_run("eng-chain-1", run_b.run_id, actor="operator")
+    refreshed_b = store.get_host_run("eng-chain-1", run_b.run_id)
+    assert started_b.status.value == "running"
+    assert "ev-chain-step-1" in {ref.evidence_id for ref in refreshed_b.handoff.evidence_refs}
+    assert completed_a.status.value == "succeeded"
 
 
 def test_agent_worker_budget_guards_include_tools_output_and_hard_call_limit() -> None:

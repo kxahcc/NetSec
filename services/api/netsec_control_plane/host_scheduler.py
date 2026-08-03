@@ -125,6 +125,10 @@ class HostRunScheduler:
         record = self.store.get_host_run(engagement_id, run_id)
         if record.status is not HostRunStatus.PREPARED:
             raise ContractViolation(f"host run {run_id} cannot be started from status {record.status.value}")
+        chain_blocker = self._chain_step_blocker(engagement_id, record)
+        if chain_blocker:
+            raise ContractViolation(chain_blocker)
+        record = self._refresh_chain_evidence(engagement_id, record, actor=actor)
         launch = self.executor.start(record)
         now = utc_now()
         updated = record.model_copy(
@@ -149,6 +153,90 @@ class HostRunScheduler:
                 "execution_backend": record.execution_backend,
                 "graph_entrypoint": record.graph_entrypoint,
                 "resume_checkpoint_id": record.resume_checkpoint_id,
+            },
+        )
+
+    def _chain_step_blocker(self, engagement_id: str, record: HostRunRecord) -> str | None:
+        handoff = record.handoff
+        if not handoff.chain_id or not handoff.chain_step or handoff.chain_step <= 1:
+            return None
+        prior_runs = tuple(
+            run
+            for run in self.store.list_host_runs(engagement_id)
+            if run.handoff.chain_id == handoff.chain_id
+            and (run.handoff.chain_step or 0) < handoff.chain_step
+            and run.run_id != record.run_id
+        )
+        if not prior_runs:
+            return (
+                f"attack chain {handoff.chain_id} has no earlier step; refusing to start step "
+                f"{handoff.chain_step}"
+            )
+        unfinished = tuple(
+            run.run_id
+            for run in prior_runs
+            if run.status.value not in {"succeeded", "failed", "cancelled"}
+        )
+        if unfinished:
+            return (
+                f"attack chain {handoff.chain_id} step {handoff.chain_step} waits for earlier "
+                f"step(s) to finish: {', '.join(unfinished[:3])}"
+            )
+        return None
+
+    def _refresh_chain_evidence(
+        self,
+        engagement_id: str,
+        record: HostRunRecord,
+        *,
+        actor: str,
+    ) -> HostRunRecord:
+        """Inherit evidence from earlier terminal steps of the same attack chain."""
+
+        handoff = record.handoff
+        if not handoff.chain_id or not handoff.chain_step or handoff.chain_step <= 1:
+            return record
+        prior_runs = tuple(
+            run
+            for run in self.store.list_host_runs(engagement_id)
+            if run.handoff.chain_id == handoff.chain_id
+            and (run.handoff.chain_step or 0) < handoff.chain_step
+            and run.run_id != record.run_id
+            and run.status.value in {"succeeded", "failed", "cancelled"}
+        )
+        inherited: dict[str, Any] = {}
+        for run in prior_runs:
+            for ref in (*run.handoff.chain_evidence_refs, *run.handoff.evidence_refs):
+                inherited[ref.evidence_id] = ref
+        existing: dict[str, Any] = {}
+        for ref in (*handoff.chain_evidence_refs, *handoff.evidence_refs):
+            existing[ref.evidence_id] = ref
+        merged_map: dict[str, Any] = {}
+        for ref in (*inherited.values(), *existing.values()):
+            merged_map[ref.evidence_id] = ref
+        merged_refs = tuple(merged_map.values())
+        if len(merged_refs) <= len(existing):
+            return record
+        updated = record.model_copy(
+            update={
+                "handoff": handoff.model_copy(
+                    update={
+                        "chain_evidence_refs": merged_refs,
+                        "evidence_refs": merged_refs,
+                    }
+                ),
+                "updated_at": utc_now(),
+            }
+        )
+        return self.store.update_host_run(
+            updated,
+            actor=actor,
+            event_type="host_run.chain_evidence_refreshed",
+            payload={
+                "chain_id": handoff.chain_id,
+                "chain_step": handoff.chain_step,
+                "inherited_evidence_count": len(inherited),
+                "total_evidence_count": len(merged_refs),
             },
         )
 
