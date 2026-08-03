@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useI18n } from "./i18n";
 import type { AssetGraphEdge, AssetGraphLayoutNode, AssetGraphNode, AssetGraphResponse, FlowStateResponse } from "./types";
@@ -111,7 +111,6 @@ function placeGrid(
 function layoutGraph(graph: AssetGraphResponse): {
   nodes: AssetGraphLayoutNode[];
   edges: Array<AssetGraphEdge & { path: string; opacity: number }>;
-  height: number;
 } {
   const positions = new Map<string, AssetGraphLayoutNode>();
   const placed: AssetGraphLayoutNode[] = [];
@@ -205,8 +204,7 @@ function layoutGraph(graph: AssetGraphResponse): {
     };
   });
 
-  const height = Math.max(660, otherGrid.bottom + 60);
-  return { nodes: placed, edges: renderedEdges, height };
+  return { nodes: placed, edges: renderedEdges };
 }
 
 function GraphNodePill({
@@ -286,6 +284,119 @@ export function AssetGraphViz({
 }) {
   const { locale, L } = useI18n();
   const layout = useMemo(() => (graph ? layoutGraph(graph) : null), [graph]);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const dragRef = useRef<{ startX: number; startY: number; originX: number; originY: number; moved: boolean } | null>(null);
+  const movedRef = useRef(false);
+  const [viewport, setViewport] = useState({ x: 0, y: 0, k: 1 });
+  const [panning, setPanning] = useState(false);
+
+  const fitViewport = useMemo(() => {
+    if (!layout || !layout.nodes.length) {
+      return { x: 0, y: 0, k: 1 };
+    }
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (const node of layout.nodes) {
+      minX = Math.min(minX, node.x - 42);
+      minY = Math.min(minY, node.y - 42);
+      maxX = Math.max(maxX, node.x + 42);
+      maxY = Math.max(maxY, node.y + 42);
+    }
+    const contentW = Math.max(1, maxX - minX);
+    const contentH = Math.max(1, maxY - minY);
+    const k = Math.max(0.16, Math.min(1, Math.min(920 / contentW, 540 / contentH)));
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+    return { x: 500 - centerX * k, y: 310 - centerY * k, k };
+  }, [layout]);
+
+  useEffect(() => {
+    if (layout) {
+      setViewport(fitViewport);
+    }
+  }, [fitViewport, layout]);
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) {
+      return;
+    }
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width || !rect.height) {
+        return;
+      }
+      const pointerX = ((event.clientX - rect.left) / rect.width) * 1000;
+      const pointerY = ((event.clientY - rect.top) / rect.height) * 620;
+      const factor = event.deltaY < 0 ? 1.18 : 1 / 1.18;
+      setViewport((current) => {
+        const k = Math.max(0.12, Math.min(5, current.k * factor));
+        const ratio = k / current.k;
+        return {
+          k,
+          x: pointerX - (pointerX - current.x) * ratio,
+          y: pointerY - (pointerY - current.y) * ratio,
+        };
+      });
+    };
+    svg.addEventListener("wheel", onWheel, { passive: false });
+    return () => svg.removeEventListener("wheel", onWheel);
+  }, []);
+
+  const handlePointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
+    movedRef.current = false;
+    dragRef.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: viewport.x,
+      originY: viewport.y,
+      moved: false,
+    };
+    setPanning(true);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+
+  const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
+    const drag = dragRef.current;
+    if (!drag) {
+      return;
+    }
+    const rect = svgRef.current?.getBoundingClientRect();
+    const scaleX = rect?.width ? 1000 / rect.width : 1;
+    const scaleY = rect?.height ? 620 / rect.height : 1;
+    const dx = (event.clientX - drag.startX) * scaleX;
+    const dy = (event.clientY - drag.startY) * scaleY;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+      drag.moved = true;
+      movedRef.current = true;
+    }
+    setViewport((current) => ({ ...current, x: drag.originX + dx, y: drag.originY + dy }));
+  };
+
+  const handlePointerUp = () => {
+    dragRef.current = null;
+    setPanning(false);
+    window.setTimeout(() => {
+      movedRef.current = false;
+    }, 0);
+  };
+
+  const handleNodeClick = (assetId: string) => {
+    if (movedRef.current) {
+      return;
+    }
+    onToggleAsset(assetId);
+  };
+
+  const zoomBy = (factor: number) => {
+    setViewport((current) => {
+      const k = Math.max(0.12, Math.min(5, current.k * factor));
+      return { k, x: 500 - (500 - current.x) * (k / current.k), y: 310 - (310 - current.y) * (k / current.k) };
+    });
+  };
 
   if (!graph || !layout) {
     return <p className="empty">{L("generated.runWebSurfaceProbeAfterAssetApprovalToPopulateTheAssetGraph")}</p>;
@@ -300,31 +411,53 @@ export function AssetGraphViz({
         <span className="graph-chip selected">{L("generated.selected.efd4ebc5")}</span>
         <span className="graph-chip risk">{L("generated.risk")}</span>
       </div>
-      <svg className="graph-canvas" viewBox={`0 0 1000 ${layout.height}`} role="img" aria-label={L("generated.assetRelationGraph")}>
-        <defs>
-          <marker id="graph-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
-            <path d="M 0 0 L 10 5 L 0 10 z" />
-          </marker>
-        </defs>
-        {layout.edges.map((edge) => (
-          <g key={edge.edge_id} className="graph-edge" opacity={edge.opacity}>
-            <path d={edge.path} markerEnd="url(#graph-arrow)" />
-            <title>{`${graphRelationLabel(edge.relation_type, L)} · ${L("generated.confidence")} ${edge.confidence.toFixed(2)}`}</title>
+            <div className="graph-viewport">
+        <div className="graph-toolbar">
+          <button type="button" title={L("generated.zoomIn")} onClick={() => zoomBy(1.25)}>+</button>
+          <button type="button" title={L("generated.zoomOut")} onClick={() => zoomBy(0.8)}>−</button>
+          <button type="button" title={L("generated.fitToView")} onClick={() => setViewport(fitViewport)}>{L("generated.fitToView")}</button>
+          <button type="button" title={L("generated.resetView")} onClick={() => setViewport({ x: 0, y: 0, k: 1 })}>{L("generated.resetView")}</button>
+        </div>
+        <svg
+          ref={svgRef}
+          className={`graph-canvas${panning ? " panning" : ""}`}
+          viewBox="0 0 1000 620"
+          role="img"
+          aria-label={L("generated.assetRelationGraph")}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+        >
+          <defs>
+            <marker id="graph-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+              <path d="M 0 0 L 10 5 L 0 10 z" />
+            </marker>
+          </defs>
+          <g transform={`translate(${viewport.x}, ${viewport.y}) scale(${viewport.k})`}>
+            <rect x={-3000} y={-3000} width={6000} height={6000} fill="transparent" />
+            {layout.edges.map((edge) => (
+              <g key={edge.edge_id} className="graph-edge" opacity={edge.opacity}>
+                <path d={edge.path} markerEnd="url(#graph-arrow)" />
+                <title>{`${graphRelationLabel(edge.relation_type, L)} · ${L("generated.confidence")} ${edge.confidence.toFixed(2)}`}</title>
+              </g>
+            ))}
+            {layout.nodes.map((node) => (
+              <GraphNodePill
+                key={node.node_id}
+                node={node}
+                selected={selectedAssetIds.includes(node.node_id)}
+                onClick={node.kind === "asset" ? () => handleNodeClick(node.node_id) : undefined}
+              />
+            ))}
           </g>
-        ))}
-        {layout.nodes.map((node) => (
-          <GraphNodePill
-            key={node.node_id}
-            node={node}
-            selected={selectedAssetIds.includes(node.node_id)}
-            onClick={node.kind === "asset" ? () => onToggleAsset(node.node_id) : undefined}
-          />
-        ))}
-      </svg>
+        </svg>
+      </div>
       <div className="graph-footer">
         <span>{graph.nodes.length} {L("generated.nodes")}</span>
         <span>{graph.edges.length} {L("generated.relations")}</span>
         <span>{L("generated.selectedAssetS", { value1: selectedAssetIds.length })}</span>
+        <span>{L("generated.graphPanZoomHint")}</span>
       </div>
     </div>
   );

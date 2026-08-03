@@ -37,6 +37,9 @@ export function AssetsPage({
   runPassiveDiscovery,
   approveSelectedAssets,
   rejectSelectedAssets,
+  approveAsset,
+  rejectAsset,
+  probeAsset,
   runWebSurfaceProbe,
   prepareHostRuns,
   ingestCandidateAsset,
@@ -61,6 +64,9 @@ export function AssetsPage({
   runPassiveDiscovery: () => Promise<unknown> | unknown;
   approveSelectedAssets: () => Promise<boolean>;
   rejectSelectedAssets: () => Promise<unknown> | unknown;
+  approveAsset: (assetId: string) => Promise<unknown> | unknown;
+  rejectAsset: (assetId: string) => Promise<unknown> | unknown;
+  probeAsset: (assetId: string) => Promise<unknown> | unknown;
   runWebSurfaceProbe: () => Promise<unknown> | unknown;
   prepareHostRuns: (assetIds?: string[]) => Promise<unknown> | unknown;
   ingestCandidateAsset: () => Promise<unknown> | unknown;
@@ -357,6 +363,7 @@ export function AssetsPage({
                 <th>{L("generated.sources")}</th>
                 <th>{L("generated.ownership.4a6ed0c0")}</th>
                 <th>{L("generated.risk")}</th>
+                <th>{L("generated.actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -379,11 +386,30 @@ export function AssetsPage({
                   <td>{assetSourceSummary(asset, L)}</td>
                   <td>{ownershipLabel(asset.ownership_confidence, L)}</td>
                   <td>{asset.risk_flags?.slice(0, 3).map((flag) => riskFlagLabel(flag, L)).join(" / ") || "-"}</td>
+                  <td>
+                    <Space wrap size={4}>
+                      {asset.status === "candidate" ? (
+                        <>
+                          <Button size="small" type="primary" onClick={() => runAction(() => approveAsset(asset.asset_id), L("generated.approveAssetsFailed"))}>
+                            {L("generated.approve.b96f0dc7")}
+                          </Button>
+                          <Button size="small" danger onClick={() => runAction(() => rejectAsset(asset.asset_id), L("generated.rejectAssetsFailed"))}>
+                            {L("generated.reject")}
+                          </Button>
+                        </>
+                      ) : null}
+                      {asset.status === "approved" ? (
+                        <Button size="small" onClick={() => runAction(() => probeAsset(asset.asset_id), L("generated.webSurfaceProbeFailed"))}>
+                          {L("generated.probeWebSurface")}
+                        </Button>
+                      ) : null}
+                    </Space>
+                  </td>
                 </tr>
               ))}
               {!assets.length ? (
                 <tr>
-                  <td colSpan={7}>{L("generated.noAssetsYetStartFromTheCockpitOrRunPassiveDiscovery")}</td>
+                  <td colSpan={8}>{L("generated.noAssetsYetStartFromTheCockpitOrRunPassiveDiscovery")}</td>
                 </tr>
               ) : null}
             </tbody>

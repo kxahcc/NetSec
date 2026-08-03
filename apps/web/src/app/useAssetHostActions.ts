@@ -177,6 +177,50 @@ export function useAssetHostActions({
     return;
   }
 
+  async function approveAsset(assetId: string) {
+    if (!currentEngagementId) throw new Error("Create or select an engagement first.");
+    await api.approveAssets(currentEngagementId, {
+      asset_ids: [assetId],
+      actor_id: "operator",
+      reason: "Operator approved this asset directly from the Stage 1 asset list.",
+    });
+    await afterMutation(L("generated.assetApprovedFromList"));
+    await refreshEngagement(currentEngagementId, { silent: true });
+  }
+
+  async function rejectAsset(assetId: string) {
+    if (!currentEngagementId) throw new Error("Create or select an engagement first.");
+    await api.rejectAssets(currentEngagementId, {
+      asset_ids: [assetId],
+      actor_id: "operator",
+      reason: "Operator rejected this asset directly from the Stage 1 asset list.",
+    });
+    await afterMutation(L("generated.assetRejectedFromList"));
+    await refreshEngagement(currentEngagementId, { silent: true });
+  }
+
+  async function probeAsset(assetId: string) {
+    if (!currentEngagementId) throw new Error("Create or select an engagement first.");
+    const payload = (await api.probeWebSurface(currentEngagementId, {
+      actor_id: "web_asset_agent",
+      asset_ids: [assetId],
+      profile: {
+        dry_run: false,
+        max_assets: 1,
+        include_tlsx: true,
+        include_wafw00f: true,
+        include_cdncheck: true,
+        include_katana: false,
+        include_nuclei_safe: false,
+        include_naabu: false,
+        include_nmap: false,
+      },
+    })) as WebSurfaceProbeResponse;
+    setLastWebProbe(payload);
+    await afterMutation(L("generated.webSurfaceProbeCompletedAndTheSurfaceSummaryWasRefreshed"));
+    await refreshEngagement(currentEngagementId, { silent: true });
+  }
+
   async function runPassiveDiscovery() {
     if (!currentEngagementId) throw new Error("Create or select an engagement first.");
     const payload = (await api.passiveDiscovery(currentEngagementId, {
@@ -306,6 +350,9 @@ export function useAssetHostActions({
     ingestCandidateAsset,
     approveSelectedAssets,
     rejectSelectedAssets,
+    approveAsset,
+    rejectAsset,
+    probeAsset,
     runPassiveDiscovery,
     runWebSurfaceProbe,
     previewHandoff,
