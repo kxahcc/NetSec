@@ -4,9 +4,19 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from .passive_discovery import PassiveDiscoveryCommand, PassiveDiscoveryCommandResult
+
+
+class PassiveToolCommandPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    connector: str = Field(min_length=1)
+    binary: str = Field(min_length=1)
+    timeout_seconds: float | None = Field(default=None, gt=0)
+    fallback_hint: str = ""
 
 
 class PassiveToolExecutionPolicy(BaseModel):
@@ -18,6 +28,43 @@ class PassiveToolExecutionPolicy(BaseModel):
     timeout_seconds: float = Field(default=600.0, gt=0)
     max_stdout_bytes: int = Field(default=2_000_000, ge=1024)
     max_stderr_bytes: int = Field(default=200_000, ge=1024)
+    commands: tuple[PassiveToolCommandPolicy, ...] = Field(default_factory=tuple)
+
+    @classmethod
+    def from_yaml(cls, path: str | Path) -> "PassiveToolExecutionPolicy":
+        """Load a declarative passive-command policy.
+
+        The YAML extends (never shrinks) the hardened defaults: new connectors
+        can be added without touching code, while every command still runs
+        without a shell and stays bounded by timeout/output limits.
+        """
+
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        commands = tuple(
+            PassiveToolCommandPolicy.model_validate(item)
+            for item in (data.get("commands") or ())
+            if isinstance(item, dict)
+        )
+        base = cls()
+        return cls(
+            allowed_binaries=tuple(
+                dict.fromkeys((*base.allowed_binaries, *(cmd.binary for cmd in commands)))
+            ),
+            timeout_seconds=base.timeout_seconds,
+            max_stdout_bytes=base.max_stdout_bytes,
+            max_stderr_bytes=base.max_stderr_bytes,
+            commands=commands,
+        )
+
+    def command_policy(
+        self,
+        connector_name: str,
+        binary: str,
+    ) -> PassiveToolCommandPolicy | None:
+        for command in self.commands:
+            if command.connector == connector_name and Path(command.binary).name == Path(binary).name:
+                return command
+        return None
 
 
 class PassiveToolAvailability(BaseModel):
@@ -35,8 +82,22 @@ class LocalPassiveCommandRunner:
     and truncates captured output before it enters the Agent state.
     """
 
-    def __init__(self, policy: PassiveToolExecutionPolicy | None = None) -> None:
-        self.policy = policy or PassiveToolExecutionPolicy()
+    def __init__(
+        self,
+        policy: PassiveToolExecutionPolicy | None = None,
+        *,
+        policy_path: str | Path | None = None,
+    ) -> None:
+        if policy is not None:
+            self.policy = policy
+        elif policy_path is not None:
+            self.policy = PassiveToolExecutionPolicy.from_yaml(policy_path)
+        else:
+            default_path = Path("configs/passive-commands.yaml")
+            if default_path.is_file():
+                self.policy = PassiveToolExecutionPolicy.from_yaml(default_path)
+            else:
+                self.policy = PassiveToolExecutionPolicy()
 
     def run(self, command: PassiveDiscoveryCommand) -> PassiveDiscoveryCommandResult:
         if not command.passive_only:
@@ -50,6 +111,7 @@ class LocalPassiveCommandRunner:
                     "policy-governed shell (kali_bash_exec/target_shell_command)."
                 ),
             )
+        command_policy = self.policy.command_policy(command.connector_name, command.argv[0])
         if not self._is_allowed(command.argv[0]):
             return PassiveDiscoveryCommandResult(
                 command=command,
@@ -58,18 +120,25 @@ class LocalPassiveCommandRunner:
                 failure_class="binary_not_allowed",
                 repair_hint=(
                     f"binary {command.argv[0]!r} is outside the deterministic passive "
-                    "allowlist; add it to the passive command policy after review, or "
+                    f"allowlist; add it to configs/passive-commands.yaml under connector "
+                    f"{command.connector_name!r} after review, or "
                     "let the Supervisor run the equivalent command via kali_bash_exec "
                     "inside the authorized scope."
+                    + (f" [fallback_hint={command_policy.fallback_hint}]" if command_policy and command_policy.fallback_hint else "")
                 ),
             )
+        timeout_seconds = (
+            command_policy.timeout_seconds
+            if command_policy is not None and command_policy.timeout_seconds is not None
+            else self.policy.timeout_seconds
+        )
         try:
             completed = subprocess.run(
                 list(command.argv),
                 check=False,
                 capture_output=True,
                 text=True,
-                timeout=self.policy.timeout_seconds,
+                timeout=timeout_seconds,
             )
         except FileNotFoundError:
             return PassiveDiscoveryCommandResult(
@@ -81,6 +150,7 @@ class LocalPassiveCommandRunner:
                     f"binary {command.argv[0]!r} is not installed; install it or use an "
                     "available fallback connector, or let the Supervisor run the "
                     "equivalent via kali_bash_exec."
+                    + (f" [fallback_hint={command_policy.fallback_hint}]" if command_policy and command_policy.fallback_hint else "")
                 ),
             )
         except subprocess.TimeoutExpired as exc:
@@ -96,9 +166,10 @@ class LocalPassiveCommandRunner:
                 stderr_truncated=_is_truncated(stderr or "command timed out", self.policy.max_stderr_bytes),
                 failure_class="command_timed_out",
                 repair_hint=(
-                    f"{command.argv[0]!r} exceeded {self.policy.timeout_seconds:.0f}s; "
+                    f"{command.argv[0]!r} exceeded {timeout_seconds:.0f}s; "
                     "raise the passive timeout or let the Supervisor run it in the "
                     "background via kali_bash_exec and poll with kali_bash_status."
+                    + (f" [fallback_hint={command_policy.fallback_hint}]" if command_policy and command_policy.fallback_hint else "")
                 ),
             )
         stdout = completed.stdout or ""
@@ -113,18 +184,24 @@ class LocalPassiveCommandRunner:
         )
 
     def inspect_tools(self) -> tuple[PassiveToolAvailability, ...]:
+        binaries = tuple(
+            dict.fromkeys((*self.policy.allowed_binaries, *(cmd.binary for cmd in self.policy.commands)))
+        )
         return tuple(
             PassiveToolAvailability(
                 binary=binary,
                 available=(resolved := shutil.which(binary)) is not None,
                 resolved_path=resolved,
             )
-            for binary in self.policy.allowed_binaries
+            for binary in binaries
         )
 
     def _is_allowed(self, binary: str) -> bool:
         requested = {binary, Path(binary).name}
-        return bool(requested & set(self.policy.allowed_binaries))
+        allowed = set(self.policy.allowed_binaries) | {
+            command.binary for command in self.policy.commands
+        }
+        return bool(requested & allowed)
 
 
 def _truncate_text(value: str, max_bytes: int) -> str:

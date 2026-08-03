@@ -248,6 +248,17 @@ Stage 1 的攻击通道（candidate_findings 中的 channel_type/url/param/metho
 
 全局图在同一线程上以 Worker 代际为单位推进：`web_asset_discovery` 与 `web_surface_assessment` 各自物化 Runtime Task 后进入 `wait_for_workers`，同一代全部 worker 终态后由后续图运行继续。服务处理器异常会保留 `handler_mode` 审计信息，路由据此停留在失败节点而不是跳转；`stage1_summary` 只在覆盖与安全验证完成后产生摘要，攻击路径增强任务不阻塞交接。控制面重启后从 checkpoint 恢复图位置，已完成的代不会重复物化。
 
+### 5.1 动态 Agent 协作层
+
+固定的 LangGraph 节点定义“阶段必须做什么”，但它不限制模型在节点内部如何组织工作。成熟长任务 Agent 需要能够把一个大目标拆成并行或串行的专家子任务、在子任务之间传递结果、并在等待时把执行权交还给调度器。V2 在 Runtime Task 之上增加了一层事件驱动的 Agent 协作图，与 LangGraph 状态机并行工作：
+
+- **Agent 图是事件的投影**。注册、状态、消息、完成和停止全部写入 `agent_graph.*` 事件；控制面重启后从事件流重建整棵 Agent 树，不依赖易失内存。每个动态 Agent 对应一个带 `parent_task_id` 的 Runtime Task，因此 Worker Pool 可以像认领普通节点一样认领子任务。
+- **子任务继承父级授权**。`agent_spawn` 创建子 Agent 时复制父任务的 ScopePolicySnapshot、风险模式、预算和证据命名空间。子 Agent 只能在其继承边界内调用工具；超出范围的调用仍由 PolicyEngine 直接阻止，而不是依赖提示词自律。这是 V2 相比“自由子 Agent + 沙箱兜底”的通用框架更强的一点。
+- **Agent 间通信有结构化语义**。`agent_send_message` 向目标收件箱投递 query/instruction/information 消息；`agent_wait` 把当前 Agent 挂起（状态 `waiting_agent`、释放租约、不消耗模型轮次），消息到达后任务自动恢复为可认领；`agent_finish` 将完成报告（摘要、发现、建议）作为结构化消息投递给父 Agent；`agent_stop` 支持叶子优先的级联停止。
+- **模型可全局查看协作图**。`agent_view_graph` 返回缩进树和状态计数，模型在创建子 Agent 前先检查是否已有同类专家，避免重复劳动；Web Cockpit 右侧的“Agent 协作图”面板用同一份投影展示父子关系、状态和待处理消息数。
+
+协作层不替代安全边界：动态子 Agent 仍然是 Runtime Task，仍然经过 Context Assembly、Tool Runtime、PolicyEngine、Evidence 和 Human Gate 的同一套执行路径。
+
 ## 6. LLM 与上下文装配
 
 ### 6.1 模型路由
@@ -307,9 +318,14 @@ Context Assembly 刻意保留四种不同来源，而不是将它们合并成一
 
 `tool-registry.yaml` 不是 Kali 命令清单，也不保存 Skills 或 MCP。它声明经过审核的 adapter contract：语义参数、目标类型、阶段、风险、超时、parser、重试和动态策略。Kali 安装了某个二进制，不代表模型可以绕过 adapter 任意执行。
 
+工具执行分为两条治理路径，两者安全模型不同：
+
+- **确定性 bootstrap 通道**：`passive_recon`、`dns_ownership` 等由代码生成器直接构造的命令，在无 LLM 判断的自动通道中执行。它使用声明式命令策略（二进制、超时、目标类型、parser、可回退动作），失败时输出 `failure_class` 与 `repair_hint`（例如 `binary_not_allowed` → 提示 Supervisor 用 `kali_bash_exec` 在授权范围内补跑，`command_timed_out` → 建议后台执行并轮询），而不是把“名单没覆盖”当作终态失败。
+- **LLM 驱动通道**：模型通过通用 shell 适配器（`kali_bash_exec`、`target_shell_command`、`local_shell_command`）和各类原生适配器执行。该通道不按二进制白名单限制模型能力，而是由 PolicyEngine 按 Scope、风险模式、动态参数和一次性 Gate 决定执行；这也让模型可以在 bootstrap 失败时自行选择等价的策略化补救命令。
+
 ### 7.2 当前工具矩阵
 
-当前注册表包含 75 个工具契约：低风险 39 个、中风险 17 个、高风险 13 个、关键风险 6 个。
+当前注册表包含 81 个工具契约：低风险 45 个、中风险 17 个、高风险 13 个、关键风险 6 个。
 
 | 能力组 | 工具契约 |
 | --- | --- |
@@ -327,6 +343,7 @@ Context Assembly 刻意保留四种不同来源，而不是将它们合并成一
 | 工具发现与注册 | `tool_inventory_query`、`tool_registration_propose`、`tool_registration_enable` |
 | Knowledge | `knowledge_search`、`knowledge_get_chunk`、`knowledge_get_section`、`knowledge_graph_expand`、`knowledge_verify_citation`、`knowledge_get_document_metadata` |
 | Skills | `skill_search`、`skill_load`、`skill_unload`、`skill_suggest`、`skill_chain` |
+| Agent 协作 | `agent_view_graph`、`agent_spawn`、`agent_send_message`、`agent_wait`、`agent_finish`、`agent_stop` |
 
 高风险参数不会从模型目录中永久删除。模型可以提出完整能力，由动态 Policy 根据 Scope、目标数量、速率、凭据、脚本、PoC、命令和影响参数计算风险，并按照当前模式阻止、放行或创建一次性 Gate。
 
@@ -370,6 +387,12 @@ Burp Suite Professional 以 REST API 形式作为 Agent 的分析与调试工具
 人工审核不是一个全局弹窗，而是绑定 Mission、Conversation、Graph node 和具体动作的 `Action Request`。Gate 显示目标、工具、参数摘要、风险、预期效果、证据要求以及批准后将进入的节点。批准只消费一次；刷新或重启后未处理 Gate 必须仍可恢复。
 
 常见 Gate 包括 Scope 确认、Host 启动、高风险工具、Checkpoint 恢复/Fork 和 Experience Skill 发布。
+
+### 8.1 失败归因与自愈重试
+
+不是所有失败都需要人工确认。Worker 报告经过失败归因后分为两类：需要操作者权限的类别（Scope 变更、Provider/密钥、配额、本地环境与 sudo、人工 Gate）保持人工边界；可以在任务内自愈的类别则由平台自动重试，而不是生成“等待用户确认”的修复卡片。
+
+自愈类别包括：`output_contract`（模型输出契约被拒绝，例如 `web_output_contract_rejected`、`structured_output_invalid`）、`knowledge_skill`、`evidence_gap` 和 `runtime_retry`。平台对同一任务做有界自动重试（输出契约最多 3 次，其余类别最多 2 次），每次重试把上次拒绝原因注入下一次模型上下文，并清除阻塞标记使任务重新可认领；重试预算耗尽后才会暴露一个可审计的 `ready_for_retry` 候选，而不是 `awaiting_user`。Host 阶段的高风险动作和真正的操作者决策点不受此规则影响。
 
 ## 9. Knowledge、RAG 与知识图谱
 
@@ -543,7 +566,7 @@ Web 不改写仓库内默认配置。数据库、Embedding、搜索、图谱和�
 
 ## 16. 持久化与恢复
 
-PostgreSQL 是 Kali 产品部署的推荐控制面和 Knowledge 权威数据库。SQLite 保留给 Windows 初验、单元测试和轻量 fallback。控制面通过 append-only 事件和投影恢复 Mission、Conversation、Gate、报告和运行状态；LangGraph checkpointer 恢复 thread/branch。
+PostgreSQL 是 Kali 产品部署的推荐控制面和 Knowledge 权威数据库。SQLite 保留给 Windows 初验、单元测试和轻量 fallback。控制面通过 append-only 事件和投影恢复 Mission、Conversation、Gate、报告和运行状态；LangGraph checkpointer 恢复 thread/branch；动态 Agent 协作图同样由 `agent_graph.*` 事件重建，重启不会丢失子任务血缘和未消费消息。
 
 需要备份的权威数据包括：
 

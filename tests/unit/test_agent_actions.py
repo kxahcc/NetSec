@@ -1,0 +1,221 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from netsec_v2_contracts import AgentActionCandidate, AgentActionCandidateStatus, AgentEvent
+
+from netsec_control_plane.agent_actions import (
+    MAX_RUNTIME_AUTO_RETRIES,
+    append_runtime_worker_report_action_candidates,
+    collect_agent_action_candidates,
+)
+from netsec_control_plane.agent_runtime import AgentRuntimeTask
+
+
+class _FakeStore:
+    def __init__(self) -> None:
+        self.events: list[AgentEvent] = []
+        self.appended: list[AgentEvent] = []
+
+    def list_events(self, engagement_id: str) -> tuple[AgentEvent, ...]:
+        return tuple(self.events)
+
+    def append_event(
+        self,
+        engagement_id: str,
+        event_type: str,
+        actor: str,
+        *,
+        run_id: str | None = None,
+        mission_id: str | None = None,
+        conversation_id: str | None = None,
+        graph_run_id: str | None = None,
+        payload: dict[str, object] | None = None,
+    ) -> AgentEvent:
+        event = AgentEvent(
+            event_id=f"ev-{len(self.appended) + 1}",
+            engagement_id=engagement_id,
+            event_type=event_type,
+            actor=actor,
+            run_id=run_id,
+            mission_id=mission_id,
+            conversation_id=conversation_id,
+            graph_run_id=graph_run_id,
+            payload=payload or {},
+            created_at=datetime.now(timezone.utc),
+        )
+        self.events.append(event)
+        self.appended.append(event)
+        return event
+
+
+def _task(*, worker_kind: str, status: str, metadata: dict[str, object] | None = None) -> AgentRuntimeTask:
+    return AgentRuntimeTask(
+        task_id="task.web",
+        engagement_id="eng-test",
+        mission_id="",
+        conversation_id="conv-web",
+        graph_run_id="",
+        agent_role="web_asset_intelligence",
+        title="Web surface assessment",
+        objective="assess web surface",
+        status=status,
+        phase="web_enumeration",
+        worker_kind=worker_kind,
+        session_id="conv-web",
+        metadata=dict(metadata or {}),
+    )
+
+
+def _report(
+    *,
+    status: str,
+    summary: str,
+    blockers: tuple[str, ...] = (),
+    metadata: dict[str, object] | None = None,
+) -> AgentEvent:
+    return AgentEvent(
+        event_id="ev-report",
+        engagement_id="eng-test",
+        event_type="agent_runtime.worker_reported",
+        actor="agent_worker",
+        payload={
+            "report_id": "report-1",
+            "task_id": "task.web",
+            "status": status,
+            "summary": summary,
+            "blockers": list(blockers),
+            "metadata": dict(metadata or {}),
+        },
+        created_at=datetime.now(timezone.utc),
+    )
+
+
+def _candidate_from_event(event: AgentEvent) -> AgentActionCandidate:
+    raw = event.payload["candidates"][0]
+    return AgentActionCandidate.model_validate(raw)
+
+
+def test_output_contract_rejection_never_creates_human_card_while_auto_retrying() -> None:
+    store = _FakeStore()
+    task = _task(
+        worker_kind="technology_waf",
+        status="ready",
+        metadata={
+            "contract_failure_count": 1,
+            "contract_retry_summary": "web_assessment missing coverage",
+            "web_output_contract_rejected": True,
+        },
+    )
+    report = _report(
+        status="completed",
+        summary="web_output_contract_rejected: missing coverage",
+        blockers=("web_output_contract_rejected",),
+        metadata={
+            "failure_attribution": {"category": "web_output_contract_rejected"},
+            "contract_failure_count": 1,
+        },
+    )
+    event = append_runtime_worker_report_action_candidates(
+        store,
+        "eng-test",
+        task,
+        report,
+        actor="agent_action_planner",
+    )
+    # Platform contract auto-retry already requeued this task to ready, so the
+    # failure must not produce a human repair card.
+    assert event is None
+    assert collect_agent_action_candidates(store.list_events("eng-test")) == ()
+
+
+def test_knowledge_skill_category_auto_requeues_then_exposes_retry_candidate() -> None:
+    store = _FakeStore()
+    task = _task(
+        worker_kind="web_surface",
+        status="blocked",
+        metadata={"failure_category": "knowledge_skill", "auto_retry_count": 0},
+    )
+    report = _report(
+        status="blocked",
+        summary="Knowledge/Skill context insufficient",
+        blockers=("knowledge_skill",),
+        metadata={"failure_category": "knowledge_skill"},
+    )
+    event = append_runtime_worker_report_action_candidates(
+        store,
+        "eng-test",
+        task,
+        report,
+        actor="agent_action_planner",
+    )
+    assert event is not None
+    assert event.event_type == "agent_runtime.task_updated"
+    update = event.payload["update"]
+    assert update["status"] == "ready"
+    assert update["blockers"] == []
+    assert update["metadata"]["auto_retry_count"] == 1
+    assert update["metadata"]["auto_continue_reason"] == "platform_auto_retry"
+    assert collect_agent_action_candidates(store.list_events("eng-test")) == ()
+
+    exhausted_task = _task(
+        worker_kind="web_surface",
+        status="blocked",
+        metadata={
+            "failure_category": "knowledge_skill",
+            "auto_retry_count": MAX_RUNTIME_AUTO_RETRIES,
+        },
+    )
+    exhausted_event = append_runtime_worker_report_action_candidates(
+        store,
+        "eng-test",
+        exhausted_task,
+        report,
+        actor="agent_action_planner",
+    )
+    assert exhausted_event is not None
+    assert exhausted_event.event_type == "agent_action.candidates_created"
+    candidate = _candidate_from_event(exhausted_event)
+    assert candidate.status == AgentActionCandidateStatus.READY_FOR_RETRY
+    assert candidate.requires_user_confirmation is False
+    assert candidate.auto_retry_eligible is True
+    assert candidate.suggested_profile_updates["runtime.blocker_category"] == "knowledge_skill"
+
+
+def test_waiting_user_and_local_environment_keep_human_boundary() -> None:
+    store = _FakeStore()
+    waiting = _task(
+        worker_kind="web_surface",
+        status="waiting_user",
+        metadata={"failure_category": "knowledge_skill"},
+    )
+    waiting_event = append_runtime_worker_report_action_candidates(
+        store,
+        "eng-test",
+        waiting,
+        _report(status="waiting_user", summary="gate", blockers=("operator_gate",)),
+        actor="agent_action_planner",
+    )
+    assert waiting_event is not None
+    assert waiting_event.event_type == "agent_action.candidates_created"
+    candidate = _candidate_from_event(waiting_event)
+    assert candidate.status == AgentActionCandidateStatus.AWAITING_USER
+    assert candidate.requires_user_confirmation is True
+
+    env_task = _task(
+        worker_kind="web_surface",
+        status="blocked",
+        metadata={"failure_category": "local_environment"},
+    )
+    env_event = append_runtime_worker_report_action_candidates(
+        store,
+        "eng-test",
+        env_task,
+        _report(status="blocked", summary="binary missing", blockers=("dependency_missing",)),
+        actor="agent_action_planner",
+    )
+    assert env_event is not None
+    assert env_event.event_type == "agent_action.candidates_created"
+    candidate = _candidate_from_event(env_event)
+    assert candidate.status == AgentActionCandidateStatus.AWAITING_USER
+    assert candidate.requires_user_confirmation is True

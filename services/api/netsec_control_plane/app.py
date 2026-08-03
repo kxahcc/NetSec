@@ -244,7 +244,11 @@ from netsec_web_intel_agent import (
     WebSurfaceToolAvailability,
 )
 
-from .agent_actions import append_runtime_worker_report_action_candidates, collect_agent_action_candidates
+from .agent_actions import (
+    MAX_RUNTIME_AUTO_RETRIES,
+    append_runtime_worker_report_action_candidates,
+    collect_agent_action_candidates,
+)
 from .agent_worker_runner import MAX_CONTRACT_AUTO_RETRIES
 from .agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 from .agent_framework_bridge import (
@@ -5880,7 +5884,11 @@ def create_app(
             if contract_auto_retry
             else "deferred" if request.status == "completed" and web_contract_rejected else request.status
         )
-        effective_blockers = (
+        # Auto-retry must leave the task claimable: keeping the rejection as a
+        # blocker would make claimable_task_from_snapshot skip the task and the
+        # correction loop would stall waiting for a human.  The rejection fact
+        # stays in metadata and events for audit.
+        effective_blockers = () if contract_auto_retry else (
             _dedupe_preserve_order((*request.blockers, "web_output_contract_rejected"))
             if web_contract_rejected
             else request.blockers

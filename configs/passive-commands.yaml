@@ -1,0 +1,20 @@
+schema_version: netsec.passive_commands/1
+description: Declarative policy for deterministic passive-discovery command channels.
+
+# Each entry extends the hardened defaults in PassiveToolExecutionPolicy.
+# Adding a connector here is enough to expose it to the deterministic
+# bootstrap channel; the LLM-driven channel is governed separately by
+# configs/tool-registry.yaml + PolicyEngine and is never limited by this file.
+commands:
+  - connector: subfinder
+    binary: subfinder
+    timeout_seconds: 600
+    fallback_hint: "Run subfinder manually via kali_bash_exec inside the authorized scope, or switch to amass_passive and compare source coverage."
+  - connector: amass_passive
+    binary: amass
+    timeout_seconds: 600
+    fallback_hint: "Run amass manually via kali_bash_exec in the authorized scope, or use subfinder as the primary source and treat amass as enrichment."
+  - connector: dns_resolver
+    binary: dig
+    timeout_seconds: 30
+    fallback_hint: "Resolve the host with kali_bash_exec (dig +noall +answer), or use httpx_probe/nmap host discovery to confirm liveness instead."

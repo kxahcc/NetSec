@@ -3812,6 +3812,20 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
             ),
             "artifact_read_limit": MAX_ARTIFACT_READS,
             "artifact_read_budget_per_task": MAX_RESOURCE_READS_PER_TASK,
+            "agent_coordination": (
+                "You can organize work with other Agents through the agent_* tools. "
+                "Before spawning, call agent_view_graph to avoid duplicating an existing specialist. "
+                "Use agent_spawn when a subtask is large, parallelizable, or needs a different "
+                "specialization (1-3 related skills, max 5); the child inherits this task's scope, "
+                "risk mode and budget and cannot escape them. "
+                "Use agent_send_message for essential peer coordination only. "
+                "When you have nothing useful to do until a child/peer replies, call agent_wait: "
+                "the task parks without consuming model turns and resumes automatically when a "
+                "message arrives. "
+                "Subagents must call agent_finish with a structured summary when their work is "
+                "complete; root Agents finish the task normally. "
+                "Use agent_stop only when a child is off-track and will not self-correct."
+            ),
         },
     }
     task_prompt = str(envelope.get("task_prompt") or "").strip()

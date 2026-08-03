@@ -154,6 +154,8 @@ Host Mission 按单个批准目标隔离，使服务观察、漏洞假设、工�
 
 角色拆分不是为了模拟组织结构，而是为了给不同决策配置不同上下文、工具和输出契约。资产边界判断、Host 验证和证据校准需要的输入不同；把它们放在一个无限上下文的通用 Agent 中，容易出现工具越权、阶段混淆和结论升级过快。
 
+在固定角色之上，系统还提供动态子 Agent 协作：Supervisor 或其他 Agent 可以在任务执行中发现“目标太大或需要专精”时，通过 `agent_spawn` 创建带父任务血缘的子 Agent，子 Agent 继承父级的授权范围、风险模式和预算；`agent_send_message` 负责 Agent 间消息，`agent_wait` 在等待时释放租约且不消耗模型轮次，`agent_finish` 把结构化完成报告投递给父 Agent，`agent_stop` 支持级联停止。Cockpit 右侧的 Agent 协作图会实时展示这棵任务树，控制面重启后从事件流自动恢复。
+
 ## 7. 系统对象
 
 | 对象 | 说明 |
@@ -191,11 +193,13 @@ Host Mission 按单个批准目标隔离，使服务观察、漏洞假设、工�
 3. Kali 二进制：nmap、nuclei、rustscan、fscan、Metasploit 等实际程序。
 4. 外部 MCP：独立服务器发现的工具；审核整个服务器后，其只读目录整体向指定 Agent 可用。
 
-当前 Tool Registry 包含 75 个工具契约（低风险 39、中风险 17、高风险 13、关键风险 6），覆盖资产发现、Web 枚举、主机枚举、漏洞验证、通道验证（webshell/proxy/browser）、本地脚本、目标命令、Windows 协议、Metasploit、Burp Pro 可选接入、Knowledge 和 Skills。
+当前 Tool Registry 包含 81 个工具契约（低风险 45、中风险 17、高风险 13、关键风险 6），覆盖资产发现、Web 枚举、主机枚举、漏洞验证、通道验证（webshell/proxy/browser）、本地脚本、目标命令、Windows 协议、Metasploit、Burp Pro 可选接入、Knowledge、Skills 和 Agent 协作（`agent_view_graph`、`agent_spawn`、`agent_send_message`、`agent_wait`、`agent_finish`、`agent_stop`）。
 
 工具结果统一进入 ToolResultEnvelope。长输出保存为 artifact，模型上下文只保留摘要、关键事实、Evidence 引用和可按需读取的资源 URI。
 
 这样设计使模型选择的是“能力和语义参数”，而不是拼接任意 Shell 字符串；同时又保留完整工具能力，由 Scope、动态风险和 Gate 决定是否执行，而不是通过隐藏参数限制模型判断。
+
+确定性自动通道（如被动发现的 subfinder/amass/dig 命令生成器）使用声明式命令策略约束；命令失败会带出 `failure_class` 和 `repair_hint`，Supervisor 可以据此改用策略化的通用 shell 补救，而不是把“名单没覆盖”当成终态。
 
 ## 10. Knowledge 与知识图谱
 
@@ -266,6 +270,7 @@ live_summary -> draft -> in_review -> final
 - Resume 恢复同一任务。
 - Fork 从持久 Checkpoint 创建并存 Conversation 分支。
 - 控制面重启后从 PostgreSQL 或 SQLite 恢复任务和 LangGraph 状态。
+- 可自愈的失败（输出契约、知识/技能、证据缺口、普通运行时重试）由平台自动重试：输出契约最多自动纠正 3 次，其余类别最多 2 次，失败原因会注入下一次模型上下文；只有重试预算耗尽或真正需要操作者权限时才出现人工修复卡片。
 
 Checkpoint 用于恢复同一个任务，Skill 用于在新任务中复用经验，两者语义不同。
 
@@ -279,11 +284,12 @@ Windows 用于开发和静态验证，Kali 用于真实模型、数据库、MCP 
 
 当前版本已完成 Kali 部署、Knowledge 数据栈（pgvector/BM25/Neo4j）同步和 Stage 1 核心流程的本地回归验证。前端 i18n、TypeScript typecheck、production build、Python compileall 和核心契约测试已通过。
 
-最近一轮修复收口了“新任务直接跳到摘要/Host 选择”的问题：修正 Web 评估节点的未定义变量、补全 `attack_correlator` worker 契约、让失败服务节点停留在原地等待重试，并让新任务严格按“发现 → Web 评估 → 摘要”顺序推进。本地复现与单测已确认新的事件顺序。
+最近一轮增强收口了三件事：一是新增动态 Agent 协作层（`agent_spawn`/`agent_send_message`/`agent_wait`/`agent_finish`/`agent_stop`/`agent_view_graph`），子 Agent 继承父级授权，等待时不消耗模型轮次，Cockpit 展示 Agent 树；二是修复“失败归因后必须人工点确认”的链路，模型输出契约类问题改为平台有界自愈重试，不再生成无意义的等待确认卡片；三是 bootstrap 确定性通道失败带 `failure_class`/`repair_hint`，Supervisor 可自行降级到策略化通用 shell 补救。
 
 以下内容仍必须在 Kali 验证后才能确认：
 
-- 本轮 Stage 1 顺序修复在 Kali 实机的真实事件流。
+- 动态子 Agent、wait/wake 与自愈重试在 Kali 实机的真实事件流。
+- Stage 1 顺序修复在 Kali 实机的真实事件流。
 - 真实 LiteLLM provider 和角色模型行为。
 - PostgreSQL/pgvector、OpenSearch、Neo4j 和 Ollama 的长期稳定性。
 - 原生 Kali 工具版本与 parser 兼容性。

@@ -27,6 +27,14 @@ AGENT_ACTION_DECISION_EVENTS = {
 _RUNTIME_ACTIONABLE_REPORT_STATUSES = {"waiting_user", "blocked", "deferred", "failed"}
 _WEB_SAFE_RUNTIME_WORKERS = {"passive_recon", "dns_ownership", "web_surface", "technology_waf", "safe_validation"}
 _HOST_RUNTIME_WORKERS = {"host_pentest"}
+# Stage-1 workers can self-heal these categories: the platform requeues the
+# same task with bounded attempts and only then exposes a retry candidate.
+# Categories that need real operator authority (scope, provider, quota,
+# environment/sudo, gates) keep the human boundary.
+_SELF_HEALABLE_WEB_CATEGORIES = frozenset(
+    {"output_contract", "knowledge_skill", "evidence_gap", "runtime_retry"}
+)
+MAX_RUNTIME_AUTO_RETRIES = 2
 _KNOWN_TOOL_NAMES = (
     "amass",
     "subfinder",
@@ -142,6 +150,61 @@ def append_runtime_worker_report_action_candidates(
     existing = {item.action_id for item in collect_agent_action_candidates(store.list_events(engagement_id))}
     if candidate.action_id in existing:
         return None
+    # Platform self-heal: for auto-retry-eligible categories with remaining
+    # retry budget, requeue the same task and do NOT create a human repair
+    # card.  Output-contract retries are already requeued by the worker-report
+    # endpoint (status ready + correction message), so only avoid the card.
+    if candidate.auto_retry_eligible and candidate.retry_after_action:
+        category = str(
+            candidate.suggested_profile_updates.get("runtime.blocker_category") or ""
+        )
+        if category == "output_contract":
+            if task.status == "ready":
+                return None
+        else:
+            used_retries = int(task.metadata.get("auto_retry_count") or 0)
+            if used_retries < MAX_RUNTIME_AUTO_RETRIES:
+                return store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.task_updated",
+                    actor=actor,
+                    run_id=task.host_run_id,
+                    mission_id=task.mission_id or None,
+                    conversation_id=task.conversation_id or task.session_id or None,
+                    graph_run_id=task.graph_run_id or None,
+                    payload={
+                        "task_id": task.task_id,
+                        "update": {
+                            "status": "ready",
+                            "next_action": (
+                                f"Platform auto-retry {used_retries + 1}/"
+                                f"{MAX_RUNTIME_AUTO_RETRIES} after {category}; "
+                                "correct the approach from the recorded failure "
+                                "attribution and continue the same task."
+                            ),
+                            "blockers": [],
+                            "evidence_refs": list(task.evidence_refs),
+                            "summary": (
+                                f"Auto-retry {used_retries + 1}/{MAX_RUNTIME_AUTO_RETRIES} "
+                                f"after {category}: {candidate.operator_action}"
+                            ),
+                            "metadata": {
+                                "auto_retry_count": used_retries + 1,
+                                "auto_continue_reason": "platform_auto_retry",
+                                "auto_retry_category": category,
+                                "auto_retry_last_report_id": str(
+                                    report_event.payload.get("report_id") or ""
+                                ),
+                                "auto_retry_last_summary": str(
+                                    report_event.payload.get("summary") or ""
+                                )[:800],
+                                "agent_wait_state": "active",
+                                "agent_pending_messages": 0,
+                                "agent_inbox_messages": [],
+                            },
+                        },
+                    },
+                )
     report_id = str(report_event.payload.get("report_id") or "")
     return store.append_event(
         engagement_id,
@@ -336,6 +399,18 @@ def _runtime_blocker_category(
         return "local_environment"
     if any(term in text for term in ("approval", "human", "operator", "user confirmation", "gate", "waiting user")):
         return "operator_gate"
+    if any(
+        term in text
+        for term in (
+            "contract rejected",
+            "output contract",
+            "structured output",
+            "web_output_contract_rejected",
+            "required_top_level_keys",
+            "response contract",
+        )
+    ):
+        return "output_contract"
     if any(term in text for term in ("api key", "apikey", "credential", "provider", "deepseek", "openai", "ollama", "model", "token budget", "rate limit", "llm")):
         return "model_provider"
     if any(term in text for term in ("quota", "capacity", "budget", "limit exceeded", "rate cap", "too many")):
@@ -350,6 +425,15 @@ def _runtime_blocker_category(
 
 
 def _normalize_runtime_category(value: str) -> str:
+    if value in {
+        "web_output_contract_rejected",
+        "output_contract_rejected",
+        "structured_output_invalid",
+        "contract_rejected",
+        "output_contract",
+        "structured_output",
+    }:
+        return "output_contract"
     if value in {"missing_tool", "local", "local_env", "dependency", "tooling", "environment"}:
         return "local_environment"
     if value in {"quota", "budget", "capacity", "rate_limit"}:
@@ -382,6 +466,7 @@ def _runtime_action_type(task: AgentRuntimeTask, category: str) -> str:
         "operator_gate": "review_operator_gate",
         "knowledge_skill": "repair_knowledge_or_skill_context",
         "evidence_gap": "collect_or_review_evidence",
+        "output_contract": "retry_runtime_task",
     }.get(category, "retry_runtime_task")
 
 
@@ -405,6 +490,19 @@ def _runtime_requires_user_confirmation(
         return _truthy(explicit)
     if task.agent_role == "host_pentest" or task.worker_kind in _HOST_RUNTIME_WORKERS or category == "host_runtime":
         return True
+    if task.agent_role == "web_asset_intelligence" and task.worker_kind in _WEB_SAFE_RUNTIME_WORKERS:
+        # LLM/output/evidence problems on Stage-1 workers are self-healable:
+        # the platform requeues with bounded attempts and only surfaces a
+        # retry candidate after the budget is exhausted.
+        if status == "waiting_user":
+            return True
+        return category in {
+            "local_environment",
+            "model_provider",
+            "quota_capacity",
+            "scope_policy",
+            "operator_gate",
+        }
     return status == "waiting_user" or category in {
         "local_environment",
         "model_provider",
@@ -431,7 +529,7 @@ def _runtime_auto_retry_eligible(
         and retry_after_action
         and task.agent_role == "web_asset_intelligence"
         and task.worker_kind in _WEB_SAFE_RUNTIME_WORKERS
-        and category == "runtime_retry"
+        and category in _SELF_HEALABLE_WEB_CATEGORIES
     )
 
 
@@ -464,7 +562,7 @@ def _runtime_action_risk(task: AgentRuntimeTask, category: str) -> AgentActionRi
         return AgentActionRisk.POLICY_REVIEW
     if category == "evidence_gap":
         return AgentActionRisk.STAGE1_SAFE_PROFILE if task.agent_role == "web_asset_intelligence" else AgentActionRisk.HIGH_RISK_GATE
-    if category == "runtime_retry" and task.agent_role == "web_asset_intelligence":
+    if category in {"runtime_retry", "output_contract", "knowledge_skill"} and task.agent_role == "web_asset_intelligence":
         return AgentActionRisk.STAGE1_SAFE_PROFILE
     return AgentActionRisk.LOCAL_ENVIRONMENT
 
@@ -480,6 +578,7 @@ def _runtime_action_title(task: AgentRuntimeTask, category: str) -> str:
         "operator_gate": f"Resolve operator gate for {worker}",
         "knowledge_skill": f"Repair Knowledge/Skill context for {worker}",
         "evidence_gap": f"Collect or review evidence for {worker}",
+        "output_contract": f"Retry corrected output contract for {worker}",
         "runtime_retry": f"Retry or fork runtime task for {worker}",
     }.get(category, f"Review runtime blocker for {worker}")
 
@@ -500,6 +599,7 @@ def _runtime_operator_action(
         "operator_gate": "Make the requested operator decision and record it before the agent proceeds.",
         "knowledge_skill": "Update or reload Knowledge/Skill sources, rebuild retrieval if needed, then approve retry.",
         "evidence_gap": "Open Evidence Explorer and the worker report, collect missing target-bound proof or downgrade the claim before retrying.",
+        "output_contract": "The platform already auto-corrected the worker output contract with bounded retries; review the last rejection reason and retry the same task.",
         "runtime_retry": "Retry the same runtime task or fork a new task from the Runtime Board after reviewing the report.",
     }.get(category, "Review the runtime report and choose retry, fork, or manual completion.")
     suffix = f" Worker reported: {blocker_text}."
