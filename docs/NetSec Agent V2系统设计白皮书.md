@@ -138,6 +138,17 @@ Stage 1 由一组明确职责的 Agent Worker 串联，每个 Worker 输出结�
 
 攻击通道的类别不限于 SQLi 与 XSS。完整类别包括 `sqli | xss | command_injection | ssti | path_traversal | xxe | ssrf | open_redirect | file_upload | auth | access_control | security_misconfiguration | known_cve | subdomain_takeover | content_discovery | info_disclosure`。
 
+#### 测绘分析层：关联、验证计划与攻击路径
+
+资产测绘不是“把域名列出来”就结束。Stage 1 在探测落库后会继续产出四层分析产物，全部持久化并进入交接：
+
+1. **资产覆盖状态**：每个已批准资产标记 `uncovered / probing / live / waf_blocked / no_response / assessed`，支撑“到底覆盖了多少”的可解释进度，而不是只看有没有评估记录。
+2. **关联簇（ASM correlation）**：按解析 IP、技术栈、WAF 前置、暴露面（login/api/admin/upload）聚合资产，给出“同 IP 建议代表主机深测”“同技术栈可复用 CVE 验证”“WAF 前置先找绕过通道或源站入口”这类可执行判断。
+3. **逐通道验证计划**：每个候选发现映射到明确的 Stage 2 验证序列（工具 + 门禁 + 命令模板）。通道不限于 SQLi/XSS：命令注入、SSTI、路径穿越、XXE、SSRF、开放重定向、文件上传、已知 CVE、子域接管、内容发现、认证/爆破、webshell/命令通道、代理转发、浏览器侧行为都有对应适配器（见 7.2 工具矩阵）。
+4. **攻击路径（attack_correlator）**：LLM 关联分析 worker 把资产、服务、技术栈、WAF/CDN、发现和关联簇综合成结构化攻击链假设——每条路径包含链路、依据、优先级、置信度和精确验证序列，随 `PentestHandoff` 进入 Stage 2。
+
+这些分析产物与资产图同步到 Neo4j（见 9.5），使“资产 → 服务 → 发现 → 路径 → 知识实体”成为可查询的跨域图。
+
 #### 观测与验证的边界
 
 Stage 1 在 safe_mode 下是观测级：不投递载荷、不执行 sqlmap/nuclei 验证、不尝试认证绕过。`candidate_findings` 是带证据引用的假设，不因“被发现”而升级为已验证漏洞。这些攻击通道通过 `PentestHandoff` 交接给 Stage 2，由 `sqlmap_safe_probe`、`nuclei_safe_templates` 或 Burp 在对应风险模式下验证。
@@ -173,6 +184,17 @@ host_context_bootstrap
 | L5 | 在授权范围内验证有界影响，并记录前后状态 |
 
 Evidence Judge 在每轮关键决策后校准证据。证据不足且可修复时，Reflection 生成有界 repair action；不可修复时进入阻塞、报告或恢复路径，不允许无限重试。
+
+#### 跨目标攻击链
+
+当一条攻击路径涉及多个已批准目标时，Stage 2 不再只是“每个目标一个独立 Mission”。系统把这些目标组成一条有序链：
+
+- **顺序门禁**：第 N 步不会在第 N-1 步终结前启动；
+- **证据继承**：后一步启动时自动合并前序步骤的证据引用；
+- **产物传递**：前序步骤可发布结构化链产物（凭据引用、会话、代理端点、webshell URL、token），`value_ref` 只存引用不存明文，随 handoff 进入后序步骤上下文；
+- **自动推进**：前一步成功完成后，编排器自动启动下一个已就绪步骤；也提供手动 `attack-chains/:advance` 与 `:publish-artifact` 接口。
+
+这使“同 IP 集群内跳转、共享凭据复用、经代理/webshell 的横向验证”成为受控的执行编排，而不是仅靠模型在单目标上下文里自行发挥。
 
 #### 交接通道的强制覆盖与模式体检
 
@@ -288,6 +310,8 @@ Context Assembly 刻意保留四种不同来源，而不是将它们合并成一
 
 高风险参数不会从模型目录中永久删除。模型可以提出完整能力，由动态 Policy 根据 Scope、目标数量、速率、凭据、脚本、PoC、命令和影响参数计算风险，并按照当前模式阻止、放行或创建一次性 Gate。
 
+通道验证工具不局限于扫描器。除 `sqlmap_safe_probe`、`nuclei_safe_templates`、`ffuf_content_discovery`、`nikto_web_scan` 外，系统还提供：`webshell_probe`（curl 非破坏性验证 webshell/命令通道回显）、`proxy_request`（经 SOCKS/HTTP 代理转发请求，用于 pivot 验证与 WAF 绕过观察）、`browser_verify`（Playwright 无头浏览器验证 XSS/重定向/登录等客户端行为）、`hydra_configured_credential_check` 与 `hydra_wordlist_brute`（已配置凭据与字典爆破，均要求人工门禁）。Burp 系列工具面向 Burp Suite Professional REST API：社区版无 REST API，因此能力按“服务就绪、接入即用”设计——配置 Pro 的 API key 后无需改动系统即可启用主动扫描与 issue 拉取。
+
 ### 7.3 ToolResultEnvelope
 
 每次工具执行统一产生 ToolResultEnvelope，至少包括：
@@ -378,6 +402,10 @@ Agent 根据当前节点生成受约束查询，可执行 Query Rewrite、术语
 Knowledge、联网资料和 MCP 公共情报统一标记为 `source=knowledge`、`evidence_eligible=false`。只有绑定批准目标且来自实际工具执行的现场结果才可标记为 `source=observation`。Evidence Judge 和报告生成器必须保留此区分。
 
 这条边界使 RAG 可以积极参与假设生成和工具选择，却不会因为检索到一篇 CVE 文档就把当前目标判定为存在漏洞。
+
+### 9.5 资产图与知识图谱的关联
+
+控制面把每个任务的资产、服务、候选发现和攻击路径同步到 Neo4j：`NetsecAsset / NetsecService / NetsecFinding / NetsecAttackPath` 节点与 `ASSET_RELATION / ASSET_HOSTS_SERVICE / ASSET_HAS_FINDING / ASSET_IN_PATH` 边按 engagement 命名空间隔离，并按技术栈与风险词把资产节点 `RELATES_TO` 到已有 `KnowledgeEntity`。由此知识图谱不再只是文档实体图，而是与攻击面图连通的跨域图：`attack-graph:expand` 支持从资产出发按 1..N 跳查询“资产 → 服务 → 发现 → 路径 → CVE/技术文档”的完整链路。同步在评估落库、覆盖更新和攻击路径提交后自动触发，失败只记录事件不阻塞流程。
 
 ## 10. Skills 设计
 

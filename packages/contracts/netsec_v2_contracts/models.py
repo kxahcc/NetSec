@@ -670,6 +670,10 @@ class PentestHandoff(ContractModel):
     chain_step: int | None = Field(default=None, ge=1)
     chain_total: int | None = Field(default=None, ge=1)
     chain_evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
+    # Cross-step operational artifacts (credential refs, sessions, proxy
+    # endpoints, webshell URLs, tokens).  ``value_ref`` never stores raw
+    # secrets; it points at a runtime secret/evidence location.
+    chain_artifacts: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
     skill_refs: tuple[str, ...] = Field(default_factory=tuple)
     risk_mode: RiskMode = RiskMode.MANUAL_REVIEW

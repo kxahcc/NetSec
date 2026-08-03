@@ -484,10 +484,21 @@ def test_stage2_attack_chain_assignments_and_scheduler_ordering() -> None:
         event_type="host_run.completed",
         payload={"status": "succeeded"},
     )
+    scheduler.publish_chain_artifact(
+        "eng-chain-1",
+        "path-chain-1",
+        source_asset_id=asset_ids[0],
+        artifact={"kind": "credential", "value_ref": "secret://chain/step-1", "notes": "captured from step 1"},
+        actor="operator",
+    )
     started_b = scheduler.start_host_run("eng-chain-1", run_b.run_id, actor="operator")
     refreshed_b = store.get_host_run("eng-chain-1", run_b.run_id)
     assert started_b.status.value == "running"
     assert "ev-chain-step-1" in {ref.evidence_id for ref in refreshed_b.handoff.evidence_refs}
+    assert any(
+        artifact.get("kind") == "credential" and artifact.get("value_ref") == "secret://chain/step-1"
+        for artifact in refreshed_b.handoff.chain_artifacts
+    )
     assert completed_a.status.value == "succeeded"
 
 

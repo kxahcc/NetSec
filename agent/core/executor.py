@@ -119,6 +119,10 @@ class ToolExecutor:
             "masscan_fast_ports": _build_masscan_fast_ports,
             "ffuf_content_discovery": _build_ffuf_content_discovery,
             "gobuster_content_discovery": _build_gobuster_content_discovery,
+            "webshell_probe": _build_webshell_probe,
+            "proxy_request": _build_proxy_request,
+            "browser_verify": _build_browser_verify,
+            "hydra_wordlist_brute": _build_hydra_wordlist_brute,
             "metasploit_module_search": _build_metasploit_module_search,
             "metasploit_module_info": _build_metasploit_module_info,
             "metasploit_check": _build_metasploit_check,
@@ -1628,6 +1632,44 @@ def _build_curl_http_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     command.append(url)
     display_command.append(url)
     return CommandPlan(argv=command, display_argv=display_command)
+
+
+def _build_webshell_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    url = _required(args, "url")
+    method = str(args.get("method") or "GET").upper()
+    payload = str(args.get("payload") or "")
+    command = ["curl", "-sS", "-i", "--max-time", "30", "-X", method, url]
+    if payload:
+        command.extend(["--data", payload])
+    return CommandPlan(argv=command, display_argv=_redact_command_args(command, tool.policy))
+
+
+def _build_proxy_request(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    url = _required(args, "url")
+    proxy = _required(args, "proxy")
+    method = str(args.get("method") or "GET").upper()
+    command = ["curl", "-sS", "-i", "--max-time", "45", "-x", proxy, "-X", method, url]
+    return CommandPlan(argv=command, display_argv=_redact_command_args(command, tool.policy))
+
+
+def _build_browser_verify(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    url = _required(args, "url")
+    script = args.get("script")
+    helper = Path(__file__).resolve().parents[2] / "services" / "web-intel-agent" / "netsec_web_intel_agent" / "browser_verify.py"
+    command = ["python3", str(helper), "--url", url]
+    if script:
+        command.extend(["--script", json.dumps(script, ensure_ascii=False)])
+    return CommandPlan(argv=command, display_argv=_redact_command_args(command, tool.policy))
+
+
+def _build_hydra_wordlist_brute(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    target = _required(args, "target")
+    service = str(args.get("service") or "ssh")
+    user_list = _required(args, "user_list")
+    pass_list = _required(args, "pass_list")
+    threads = max(1, min(32, int(args.get("threads") or 4)))
+    command = ["hydra", "-L", user_list, "-P", pass_list, "-t", str(threads), target, service]
+    return CommandPlan(argv=command, display_argv=_redact_command_args(command, tool.policy))
 
 
 def _bounded_timeout_arg(value: Any, *, default: int, minimum: int, maximum: int) -> int:

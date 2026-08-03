@@ -2178,3 +2178,51 @@ def test_activemq_openwire_command_probe_dry_run_builds_reviewed_script_command(
     assert output.status == "dry_run"
     assert output.command[:6] == ("python3", "/tmp/amq46604_oob.py", "--rhost", "192.168.78.130", "--lhost", "192.168.78.129")
     assert "--cmd" in output.command
+
+
+def test_chain_validation_tools_registered_and_built() -> None:
+    from agent.core.executor import (
+        _build_browser_verify,
+        _build_hydra_wordlist_brute,
+        _build_proxy_request,
+        _build_webshell_probe,
+    )
+
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    ids = {tool.id for tool in registry.list()}
+    assert {"webshell_probe", "proxy_request", "browser_verify", "hydra_wordlist_brute"} <= ids
+
+    shell_tool = registry.get("webshell_probe")
+    shell_plan = _build_webshell_probe(
+        shell_tool,
+        {"url": "https://x.test/cmd.php", "method": "POST", "payload": "cmd=id"},
+    )
+    assert shell_plan.argv[0] == "curl"
+    assert "--data" in shell_plan.argv
+
+    proxy_tool = registry.get("proxy_request")
+    proxy_plan = _build_proxy_request(
+        proxy_tool,
+        {"url": "https://x.test/", "proxy": "socks5://127.0.0.1:1080"},
+    )
+    assert "-x" in proxy_plan.argv
+    assert "socks5://127.0.0.1:1080" in proxy_plan.argv
+
+    browser_tool = registry.get("browser_verify")
+    browser_plan = _build_browser_verify(browser_tool, {"url": "https://x.test/login"})
+    assert browser_plan.argv[0] == "python3"
+    assert "browser_verify.py" in browser_plan.argv[1]
+
+    hydra_tool = registry.get("hydra_wordlist_brute")
+    hydra_plan = _build_hydra_wordlist_brute(
+        hydra_tool,
+        {
+            "target": "10.0.0.5",
+            "service": "ssh",
+            "user_list": "/tmp/users.txt",
+            "pass_list": "/tmp/pass.txt",
+        },
+    )
+    assert hydra_plan.argv[0] == "hydra"
+    assert "-L" in hydra_plan.argv
+    assert "/tmp/users.txt" in hydra_plan.argv

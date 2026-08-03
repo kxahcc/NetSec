@@ -254,6 +254,54 @@ tools:
       follow_redirects: optional_boolean
     output_parser: httpx_jsonl_parser
 
+  - id: webshell_probe
+    binary: curl
+    category: web_enumeration
+    phases: [vulnerability_hypothesis, validation, rce_confirmation]
+    min_mode: manual_review
+    risk_level: high
+    timeout_seconds: 45
+    max_timeout_seconds: 180
+    requires_human_gate: true
+    requires_policy_decision: true
+    input_schema:
+      url: url
+      method: optional_http_method
+      payload: optional_string
+    output_parser: generic_command_summary
+    notes: Non-destructive webshell/command-channel probe via curl (POST/GET payload); verifies marker/echo behavior. Execution requires a human gate.
+
+  - id: proxy_request
+    binary: curl
+    category: web_enumeration
+    phases: [service_enumeration, web_enumeration, validation]
+    min_mode: manual_review
+    risk_level: medium
+    timeout_seconds: 60
+    max_timeout_seconds: 300
+    requires_human_gate: true
+    input_schema:
+      url: url
+      proxy: string
+      method: optional_http_method
+    output_parser: generic_command_summary
+    notes: Route an HTTP request through an operator-provided proxy (SOCKS/HTTP). Useful for pivot validation and WAF-bypass observation.
+
+  - id: browser_verify
+    binary: python3
+    category: browser_validation
+    phases: [validation]
+    min_mode: manual_review
+    risk_level: medium
+    timeout_seconds: 60
+    max_timeout_seconds: 300
+    requires_human_gate: true
+    input_schema:
+      url: url
+      script: optional_json
+    output_parser: json_output_parser
+    notes: Headless Chromium verification (playwright) for XSS/redirect/webshell/client-side markers. Requires pip install playwright && python -m playwright install chromium.
+
   - id: subfinder_passive
     binary: subfinder
     category: passive_osint
@@ -933,6 +981,25 @@ tools:
       command_template: [hydra, "-l", "{username}", "-p", "{password_ref}", "{target}", "{service}", "-t", "1"]
       secret_fields: [password_ref]
       credential_test_policy: dynamic_policy_decision
+
+  - id: hydra_wordlist_brute
+    binary: hydra
+    category: credential_testing
+    phases: [validation]
+    min_mode: manual_review
+    risk_level: critical
+    timeout_seconds: 1800
+    max_timeout_seconds: 7200
+    requires_human_gate: true
+    requires_policy_decision: true
+    input_schema:
+      target: ip
+      service: enum_ssh_smb_rdp_winrm_http
+      user_list: local_path
+      pass_list: local_path
+      threads: optional_integer
+    output_parser: generic_command_summary
+    notes: Wordlist-based credential testing with hydra -L/-P. Only for explicitly authorized services; human gate required.
 
   - id: john_offline_audit
     binary: john

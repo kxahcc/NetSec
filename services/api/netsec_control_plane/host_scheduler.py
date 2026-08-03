@@ -215,7 +215,26 @@ class HostRunScheduler:
         for ref in (*inherited.values(), *existing.values()):
             merged_map[ref.evidence_id] = ref
         merged_refs = tuple(merged_map.values())
-        if len(merged_refs) <= len(existing):
+        inherited_artifacts: list[dict[str, Any]] = []
+        artifact_keys: set[tuple[str, str]] = set()
+        for run in prior_runs:
+            for artifact in run.handoff.chain_artifacts:
+                key = (str(artifact.get("kind") or ""), str(artifact.get("value_ref") or ""))
+                if key not in artifact_keys:
+                    artifact_keys.add(key)
+                    inherited_artifacts.append(artifact)
+        existing_artifacts = list(handoff.chain_artifacts)
+        existing_artifact_keys = {
+            (str(item.get("kind") or ""), str(item.get("value_ref") or ""))
+            for item in existing_artifacts
+        }
+        merged_artifacts = list(existing_artifacts)
+        for artifact in inherited_artifacts:
+            key = (str(artifact.get("kind") or ""), str(artifact.get("value_ref") or ""))
+            if key not in existing_artifact_keys:
+                merged_artifacts.append(artifact)
+                existing_artifact_keys.add(key)
+        if len(merged_refs) <= len(existing) and len(merged_artifacts) <= len(existing_artifacts):
             return record
         updated = record.model_copy(
             update={
@@ -223,6 +242,7 @@ class HostRunScheduler:
                     update={
                         "chain_evidence_refs": merged_refs,
                         "evidence_refs": merged_refs,
+                        "chain_artifacts": tuple(merged_artifacts),
                     }
                 ),
                 "updated_at": utc_now(),
@@ -316,7 +336,7 @@ class HostRunScheduler:
                 "updated_at": now,
             }
         )
-        return self.store.update_host_run(
+        updated_record = self.store.update_host_run(
             updated,
             actor=actor,
             event_type="host_run.completed",
@@ -328,6 +348,102 @@ class HostRunScheduler:
                 **dict(metadata or {}),
             },
         )
+        self._chain_advance_after_completion(engagement_id, updated_record)
+        return updated_record
+
+    def publish_chain_artifact(
+        self,
+        engagement_id: str,
+        chain_id: str,
+        *,
+        source_asset_id: str,
+        artifact: dict[str, Any],
+        actor: str,
+    ) -> HostRunRecord:
+        """Publish a cross-step artifact (credential/session/proxy/webshell ref)
+        into the source run and every later step of the same attack chain."""
+
+        runs = tuple(
+            run
+            for run in self.store.list_host_runs(engagement_id)
+            if run.handoff.chain_id == chain_id
+        )
+        if not runs:
+            raise ContractViolation(f"attack chain {chain_id} has no host runs")
+        source = next(
+            (run for run in runs if run.handoff.target.asset_id == source_asset_id),
+            None,
+        )
+        if source is None:
+            raise ContractViolation(f"chain {chain_id} has no run for asset {source_asset_id}")
+        source_step = int(source.handoff.chain_step or 1)
+        updated_source: HostRunRecord | None = None
+        for run in runs:
+            step = int(run.handoff.chain_step or 1)
+            if step < source_step:
+                continue
+            artifacts = list(run.handoff.chain_artifacts)
+            key = (str(artifact.get("kind") or ""), str(artifact.get("value_ref") or ""))
+            if any(
+                (str(item.get("kind") or ""), str(item.get("value_ref") or "")) == key
+                for item in artifacts
+            ):
+                continue
+            updated_handoff = run.handoff.model_copy(
+                update={
+                    "chain_artifacts": (*artifacts, artifact),
+                }
+            )
+            updated_run = self.store.update_host_run(
+                run.model_copy(update={"handoff": updated_handoff, "updated_at": utc_now()}),
+                actor=actor,
+                event_type="host_run.chain_artifact_published",
+                payload={
+                    "chain_id": chain_id,
+                    "artifact_kind": artifact.get("kind"),
+                    "value_ref": artifact.get("value_ref"),
+                    "step": step,
+                },
+            )
+            if run.run_id == source.run_id:
+                updated_source = updated_run
+        if updated_source is None:
+            raise ContractViolation(f"chain {chain_id} could not publish artifact")
+        return updated_source
+
+    def advance_chain(
+        self,
+        engagement_id: str,
+        chain_id: str,
+        *,
+        actor: str = "chain_orchestrator",
+    ) -> HostRunRecord | None:
+        """Start the earliest prepared step whose previous steps are terminal."""
+
+        runs = tuple(
+            run
+            for run in self.store.list_host_runs(engagement_id)
+            if run.handoff.chain_id == chain_id
+        )
+        if not runs:
+            return None
+        for candidate in sorted(runs, key=lambda run: int(run.handoff.chain_step or 1)):
+            if candidate.status is not HostRunStatus.PREPARED or candidate.execution_requested:
+                continue
+            step = int(candidate.handoff.chain_step or 1)
+            prior = tuple(run for run in runs if int(run.handoff.chain_step or 1) < step)
+            if prior and not all(_is_terminal(run.status) for run in prior):
+                continue
+            return self.start_host_run(engagement_id, candidate.run_id, actor=actor)
+        return None
+
+    def _chain_advance_after_completion(self, engagement_id: str, record: HostRunRecord) -> None:
+        if not record.handoff.chain_id:
+            return
+        try:
+            self.advance_chain(engagement_id, record.handoff.chain_id, actor="chain_orchestrator")
+        except Exception:  # noqa: BLE001 - orchestration is best-effort.
+            pass
 
     @property
     def runtime_root(self) -> Path:

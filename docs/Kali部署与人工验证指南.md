@@ -518,7 +518,26 @@ cd ~/netsec
 
 `fscan` 的高级参数没有在 adapter 层被删除。Scope、风险模式、Policy 和 Human Gate 决定是否执行，输出首先只作为候选发现，仍需后续验证。
 
-### 13.5 工具预检
+### 13.5 通道验证与浏览器工具
+
+除 ProjectDiscovery 工具外，通道验证还依赖以下工具（Kali 默认自带 `hydra`、`curl`）：
+
+```bash
+# 浏览器侧验证（XSS/重定向/登录流）
+pip install playwright
+python -m playwright install chromium
+
+# 代理转发验证（SOCKS/HTTP，配合 pivot 场景）
+# curl 自带 -x 支持，无需安装
+
+# 验证
+command -v hydra curl python3
+python3 services/web-intel-agent/netsec_web_intel_agent/browser_verify.py --url https://example.com
+```
+
+`webshell_probe`、`proxy_request`、`browser_verify`、`hydra_wordlist_brute` 均为人工门禁工具，出现在 Host 阶段工具目录；未安装 Playwright 时 `browser_verify` 会返回明确安装提示，不影响其他工具。Burp 系列工具面向 Professional REST API：社区版无 API，系统在 `integrations.burp.enabled=false` 下自动降级；激活 Pro 后按使用手册 6.1 配置即可。
+
+### 13.6 工具预检
 
 ```bash
 cd ~/netsec
@@ -1229,6 +1248,23 @@ curl -fsS -X POST http://127.0.0.1:8000/engagements/<engagement_id>/asset-graph:
 curl -fsS -X POST http://127.0.0.1:8000/engagements/<engagement_id>/attack-graph:expand \
   -H 'Content-Type: application/json' -d '{"asset_ids":["<asset_id>"],"max_hops":2,"actor_id":"operator"}'
 ```
+
+### 15.2 跨目标攻击链验证
+
+跨目标攻击链（同一攻击路径的多个目标）默认自动编排：前一步成功后自动启动下一步；也可手动控制：
+
+```bash
+# 手动推进当前链
+curl -fsS -X POST http://127.0.0.1:8000/engagements/<engagement_id>/attack-chains/<chain_id>:advance \
+  -H 'Content-Type: application/json' -d '{"asset_ids":["<asset_id>"],"actor_id":"operator"}'
+
+# 从前序步骤发布链产物（凭据引用/会话/代理端点/webshell URL，value_ref 只存引用）
+curl -fsS -X POST http://127.0.0.1:8000/engagements/<engagement_id>/attack-chains/<chain_id>:publish-artifact \
+  -H 'Content-Type: application/json' \
+  -d '{"actor_id":"operator","asset_id":"<source_asset_id>","artifact":{"kind":"credential","value_ref":"secret://chain/step-1","notes":"captured from step 1"}}'
+```
+
+链状态体现在 Host run 的 `chain_id / chain_step / chain_total` 与 `chain_artifacts` 字段中；`host_run.chain_artifact_published`、`host_run.chain_evidence_refreshed` 事件可在会话时间线查看。
 
 ## 16. 路径 C：运行、关机重启与日常维护
 

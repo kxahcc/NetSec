@@ -667,6 +667,24 @@ class AttackGraphExpandResponse(BaseModel):
     reason: str = ""
 
 
+class ChainArtifactPublishRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+    asset_id: str = Field(min_length=1)
+    artifact: dict[str, Any] = Field(min_length=1)
+
+
+class ChainAdvanceResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str = Field(min_length=1)
+    chain_id: str = Field(min_length=1)
+    started_run_id: str = ""
+    status: str = ""
+    message: str = ""
+
+
 class AssetIdsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -8422,6 +8440,54 @@ def create_app(
             )
         except Exception as exc:  # noqa: BLE001 - surface expand failure to operator.
             raise StarletteHTTPException(status_code=502, detail=f"{type(exc).__name__}: {exc}")
+
+    @app.post(
+        "/engagements/{engagement_id}/attack-chains/{chain_id}:publish-artifact",
+        response_model=HostRunRecord,
+    )
+    def publish_chain_artifact(
+        engagement_id: str,
+        chain_id: str,
+        request: ChainArtifactPublishRequest,
+    ) -> HostRunRecord:
+        active_store.get_engagement(engagement_id)
+        return active_host_scheduler.publish_chain_artifact(
+            engagement_id,
+            chain_id,
+            source_asset_id=request.asset_id,
+            artifact=request.artifact,
+            actor=request.actor_id,
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/attack-chains/{chain_id}:advance",
+        response_model=ChainAdvanceResponse,
+    )
+    def advance_attack_chain(
+        engagement_id: str,
+        chain_id: str,
+        request: AssetIdsRequest,
+    ) -> ChainAdvanceResponse:
+        active_store.get_engagement(engagement_id)
+        started = active_host_scheduler.advance_chain(
+            engagement_id,
+            chain_id,
+            actor=request.actor_id,
+        )
+        if started is None:
+            return ChainAdvanceResponse(
+                engagement_id=engagement_id,
+                chain_id=chain_id,
+                status="idle",
+                message="No prepared next step; earlier steps may still be running.",
+            )
+        return ChainAdvanceResponse(
+            engagement_id=engagement_id,
+            chain_id=chain_id,
+            started_run_id=started.run_id,
+            status=started.status.value,
+            message="Chain advanced to the next prepared step.",
+        )
 
     @app.post("/engagements/{engagement_id}/assets:approve", response_model=AssetApprovalResponse)
     def approve_assets(engagement_id: str, request: AssetIdsRequest) -> AssetApprovalResponse:
@@ -20242,7 +20308,7 @@ def _validation_plan_for_finding(finding: CandidateFinding) -> dict[str, Any] | 
             **base,
             "tool": "curl_http_probe/manual",
             "command": f"curl -sS -X {method} '{url}' --data-urlencode '{param}=<script>alert(1)</script>'",
-            "notes": "反射/存储/DOM 验证，人工复核上下文与绕过。",
+            "notes": "反射/存储/DOM 验证，人工复核上下文与绕过；可再用 browser_verify 做浏览器侧确认。",
         }
     if channel in {"command_injection", "ssti", "path_traversal", "xxe"} or category in {
         "command_injection",
@@ -20261,7 +20327,28 @@ def _validation_plan_for_finding(finding: CandidateFinding) -> dict[str, Any] | 
             **base,
             "tool": "curl_http_probe",
             "command": f"curl -sS -i '{url}'",
-            "notes": "用带外/本机回连地址确认 SSRF 或重定向目标，人工门禁后执行。",
+            "notes": "用带外/本机回连地址确认 SSRF 或重定向目标；开放重定向可再用 browser_verify 确认浏览器侧跳转。",
+        }
+    if channel in {"webshell", "command_execution"} or category in {"webshell", "command_execution"}:
+        return {
+            **base,
+            "tool": "webshell_probe",
+            "command": f"curl -sS -i -X POST '{url}' --data '<payload>'",
+            "notes": "非破坏性 webshell/命令通道验证：用唯一标记确认回显；人工门禁后执行。",
+        }
+    if channel in {"brute_force"} or category in {"brute_force"}:
+        return {
+            **base,
+            "tool": "hydra_wordlist_brute",
+            "command": "hydra -L <users> -P <passwords> <target> <service> -t 4",
+            "notes": "仅限授权服务；速率与范围受控，人工门禁后执行。",
+        }
+    if category in {"auth", "credential"} or channel in {"auth", "credential"}:
+        return {
+            **base,
+            "tool": "hydra_configured_credential_check",
+            "command": "",
+            "notes": "用已配置凭据做最小验证；人工门禁后执行。",
         }
     if channel in {"file_upload"} or category in {"file_upload"}:
         return {

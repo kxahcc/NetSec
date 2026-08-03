@@ -130,6 +130,11 @@ OpenSearch 只负责 BM25 文本检索，不存向量。检查连接、索引名
 
 ### 6.1 分析调试工具链（可选）：接入 Burp Pro
 
+Burp 系列工具通过 Burp Suite Professional 的 REST API 工作。社区版没有 REST API，因此系统按“服务就绪、接入即用”设计：未配置 Pro 时工具状态显示未就绪但不影响其他能力；购买/激活 Pro 后，在 Burp 中启用 REST API（Settings → Suite → REST API），把 API key 写入 `NETSEC_BURP_API_KEY`，并在 `configs/runtime.defaults.yaml` 的 `integrations.burp` 置 `enabled: true`，无需改代码即可启用主动扫描与 issue 拉取。
+
+如果暂时没有 Pro，验证客户端行为（XSS/重定向/登录流）可以使用系统内置的 `browser_verify`（Playwright 无头浏览器），代理转发验证使用 `proxy_request`，webshell/命令通道回显验证使用 `webshell_probe`。
+
+
 系统内置了面向 Burp Suite Professional REST API 的工具组（`burp_status`、`burp_active_scan`、`burp_scan_status`、`burp_findings`），让 Agent 可以检查目标 Web 行为、对已授权 URL 发起主动扫描、轮询进度并拉取 issues，用于假设生成与 Stage 2 验证。该能力组可选：没有 Burp Pro 的部署完全不受影响，Agent 会把这些工具当作“未配置的依赖”处理，不阻塞主流程。
 
 接入步骤：
@@ -281,6 +286,15 @@ Agent 首先返回目标理解和计划，然后生成 Scope 确认。确认前�
 
 ## 12. Stage 1 资产流程
 
+在“资产与 Web 攻击面”页面，系统按以下层次呈现测绘结果：
+
+- **覆盖状态**：每个已批准资产标记 `存活 / WAF 拦截 / 无响应 / 未覆盖 / 探测中`，顶部状态条显示汇总；新发现的子域会自动补测，无需手动逐个探测。
+- **关注度与批量操作**：列表可按关注度/状态筛选、表头全选当前筛选结果，顶部“已选 N + 批量操作”统一执行批准/拒绝/探测/Host 交接。
+- **关联分析**：同 IP、同技术栈、WAF 前置、暴露面（login/api/admin/upload）四类关联簇，以及“候选攻击路径（资产 → 通道 → 验证工具/门禁）”。
+- **验证计划**：每个候选发现带明确的 Stage 2 验证序列（工具 + 门禁 + 命令模板），不只是一个“疑似漏洞”标签。
+- **攻击路径分析（LLM）**：correlator worker 输出的攻击链假设卡片（链路、依据、优先级、置信度、验证序列）。
+- **图谱探查（Neo4j）**：选中资产后按 1..N 跳扩展，展示资产 → 服务 → 发现 → 路径 → 知识实体的跨域路径（需启用 `knowledge.graph.provider=neo4j`）。
+
 任务确认后，Agent Worker 推进资产发现和 Web Surface：
 
 1. 被动发现与归属：Agent 先做子域/资产被动发现（subfinder/amass），再分析 DNS、证书、ASN 归属和 CDN/WAF/第三方边界，输出候选资产与归属结论。
@@ -292,6 +306,14 @@ Agent 首先返回目标理解和计划，然后生成 Scope 确认。确认前�
 资产页中的候选不是漏洞结论。banner、技术版本和 Knowledge CVE 匹配只能帮助形成假设；候选通道会交接给 Stage 2，由 sqlmap、nuclei 或 Burp 在对应风险模式下验证。
 
 ## 13. 创建 Host Handoff
+
+选择建议深测目标（或自行勾选）后生成 Host Mission。若目标属于同一条攻击路径，系统会自动组成**跨目标攻击链**：
+
+- 每一步按顺序执行，前一步未完成不会启动下一步；
+- 后一步自动继承前序证据，并接收前序步骤发布的链产物（凭据引用、会话、代理端点、webshell URL、token——只传引用不传明文）；
+- 前一步成功后自动推进下一步；也可通过 `attack-chains/:advance` 手动推进，`attack-chains/:publish-artifact` 手动发布产物。
+
+任务中心可看到每个链步骤的 run 与状态；高风险验证动作（爆破、webshell、代理转发、浏览器验证、sqlmap/nuclei/Burp）均在人工门禁确认后执行。
 
 在资产页选择一个已批准资产或服务，打开 Handoff 预览。确认：
 
