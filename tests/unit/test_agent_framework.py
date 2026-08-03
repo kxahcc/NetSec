@@ -55,6 +55,7 @@ from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneSt
 from netsec_control_plane import agent_worker_runner as agent_worker_runner_module  # noqa: E402
 from netsec_control_plane.app import _approved_host_gate_ids_from_action_request  # noqa: E402
 from netsec_control_plane.agent_framework_bridge import (  # noqa: E402
+    _production_service_status,
     _host_run_evidence_lifecycle,
     append_graph_interrupt_action_requests,
 )
@@ -218,6 +219,61 @@ def test_stage1_graph_does_not_advance_past_incomplete_worker_generation(status:
     }
 
     assert _route_after_discovery(state) == "wait_for_workers"
+
+
+def test_stage1_service_status_completes_with_deterministic_results_on_terminal_workers() -> None:
+    """Safety-net results must not stall behind terminal-but-failed LLM workers."""
+
+    def status_for(
+        node_id: str,
+        *,
+        web_assessment_id: str | None,
+        candidate_ids: tuple[str, ...] = (),
+        approved_ids: tuple[str, ...] = (),
+        task_statuses: tuple[str, ...],
+    ):
+        call = SimpleNamespace(node_id=node_id)
+        global_state = SimpleNamespace(
+            web_assessment_id=web_assessment_id,
+            candidate_asset_ids=candidate_ids,
+            approved_asset_ids=approved_ids,
+            scope_snapshot_id="snap-1",
+            blockers=(),
+            selected_target_ids=(),
+            host_run_ids=(),
+            metadata={},
+            evidence_refs=(),
+        )
+        task_records = tuple(
+            {"task_id": f"task-{index}", "status": status} for index, status in enumerate(task_statuses)
+        )
+        return _production_service_status(call, global_state, specs=(), task_records=task_records)
+
+    # Web surface: a recorded deterministic assessment completes the node when
+    # workers are terminal (deferred/failed), but still waits while running.
+    assert status_for(
+        "web_surface_assessment",
+        web_assessment_id="wa-1",
+        task_statuses=("deferred", "failed"),
+    )[0] == "completed"
+    assert status_for(
+        "web_surface_assessment",
+        web_assessment_id="wa-1",
+        task_statuses=("ready", "deferred"),
+    )[0] == "deferred"
+    # Web asset discovery: deterministic candidates unblock a failed generation.
+    assert status_for(
+        "web_asset_discovery",
+        web_assessment_id=None,
+        candidate_ids=("asset-1",),
+        task_statuses=("failed", "blocked"),
+    )[0] == "completed"
+    assert status_for(
+        "web_asset_discovery",
+        web_assessment_id=None,
+        candidate_ids=("asset-1",),
+        task_statuses=("ready",),
+    )[0] == "deferred"
 
 
 def test_agent_worker_budget_guards_include_tools_output_and_hard_call_limit() -> None:

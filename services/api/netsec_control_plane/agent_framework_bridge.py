@@ -1547,6 +1547,16 @@ def _runtime_generation_status(
     return "completed", ()
 
 
+def _generation_has_active_tasks(task_records: tuple[dict[str, Any], ...]) -> bool:
+    """Return True when any generation task can still be claimed or is running."""
+
+    active_statuses = {"ready", "running", "leased", "claimed", "queued", "started"}
+    return any(
+        str(record.get("status") or "").strip().lower() in active_statuses
+        for record in task_records
+    )
+
+
 def _stage1_completion(global_state: NetSecAgentGlobalState) -> tuple[str, str]:
     metadata = global_state.metadata if isinstance(global_state.metadata, dict) else {}
     stage2_ready = tuple(_strings(metadata.get("stage2_ready_asset_ids")))
@@ -1722,7 +1732,14 @@ def _production_service_status(
     if call.node_id == "scope_confirmation" and not global_state.scope_snapshot_id:
         return "blocked", ("scope_snapshot_missing",)
     if call.node_id == "web_asset_discovery":
-        return _runtime_generation_status(task_records)
+        status, failures = _runtime_generation_status(task_records)
+        if status != "completed" and not _generation_has_active_tasks(task_records):
+            # The deterministic passive-discovery bootstrap already ingested
+            # candidate assets; a terminal-but-failed LLM generation must not
+            # stall the pipeline behind enrichment that already happened.
+            if global_state.candidate_asset_ids or global_state.approved_asset_ids:
+                return "completed", ()
+        return status, failures
     if call.node_id == "asset_review":
         return ("completed" if not global_state.candidate_asset_ids else "deferred"), ()
     if call.node_id == "web_surface_assessment":
@@ -1730,11 +1747,9 @@ def _production_service_status(
         if global_state.web_assessment_id:
             # A deterministic probe may already have recorded a target-bound
             # assessment (the safety net behind this node).  That is a real
-            # completion even when the LLM worker generation failed; only keep
-            # the node waiting while workers are still running.
-            if status == "completed":
-                return "completed", ()
-            if status in {"failed", "blocked"}:
+            # completion even when the LLM worker generation failed or ended
+            # deferred; only keep the node waiting while workers are running.
+            if status == "completed" or not _generation_has_active_tasks(task_records):
                 return "completed", ()
             return status, failures
         return status, failures
@@ -1996,7 +2011,7 @@ def _graph_runtime_nodes_have_unfinished_tasks(
                 statuses[task_id] = str(update.get("status") or "").strip().lower()
         elif event.event_type == "agent_runtime.task_released" and payload.get("status") is not None:
             statuses[task_id] = str(payload.get("status") or "").strip().lower()
-    terminal_statuses = {"completed", "failed", "cancelled", "blocked"}
+    terminal_statuses = {"completed", "failed", "cancelled", "blocked", "deferred"}
     return any(status not in terminal_statuses for status in statuses.values())
 
 
