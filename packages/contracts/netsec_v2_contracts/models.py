@@ -231,6 +231,7 @@ class LayeredQuotas(ContractModel):
     http_probe: int = Field(default=500, ge=0)
     port_scan: int = Field(default=100, ge=0)
     deep_test_targets: int = Field(default=5, ge=0)
+    auto_approve_candidates: bool = Field(default=True)
 
 
 class TimeWindow(ContractModel):

@@ -6,6 +6,7 @@ from .normalization import (
     candidate_asset_from_discovery,
     merge_assets,
     normalize_asset_value,
+    split_multi_value_discoveries,
 )
 from .domains import (
     is_subdomain,
@@ -111,6 +112,7 @@ __all__ = [
     "default_passive_connectors",
     "merge_assets",
     "normalize_asset_value",
+    "split_multi_value_discoveries",
     "normalize_domain",
     "public_suffix",
     "registrable_domain",

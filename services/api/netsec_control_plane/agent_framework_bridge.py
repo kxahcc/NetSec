@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -26,12 +28,18 @@ from netsec_v2_contracts import (
     ApprovalDecision,
     ApprovalDecisionType,
     Asset,
+    AssetRelation,
+    AssetType,
     AssetStatus,
     CandidateFinding,
     EvidenceReference,
     HostRunRecord,
+    RelationType,
+    ScopePolicySnapshot,
     WebSurface,
 )
+
+from netsec_web_intel_agent.domains import is_subdomain, registrable_domain
 
 from .conversation_memory import ConversationMemoryQuery, build_conversation_memory_snapshot
 from .host_evidence import collect_evidence_refs
@@ -398,6 +406,148 @@ def run_engagement_agent_graph_dry_run(
     )
 
 
+def _relation_rows_from_store_events(events: tuple[AgentEvent, ...]) -> tuple[AssetRelation, ...]:
+    relations: list[AssetRelation] = []
+    for event in events:
+        if event.event_type != "passive_discovery.completed":
+            continue
+        raw_relations = event.payload.get("relations") if isinstance(event.payload, dict) else None
+        if not isinstance(raw_relations, (list, tuple)):
+            continue
+        for item in raw_relations:
+            if not isinstance(item, dict):
+                continue
+            try:
+                relations.append(AssetRelation.model_validate(item))
+            except ValueError:
+                continue
+    return tuple(relations)
+
+
+def _scope_domain_roots(snapshot: ScopePolicySnapshot) -> tuple[str, ...]:
+    roots: list[str] = []
+    for root in snapshot.allowed_roots:
+        candidate = root.strip().rstrip(".").lower()
+        if not candidate or "/" in candidate or candidate.isdigit() or candidate.upper().startswith("AS"):
+            continue
+        roots.append(registrable_domain(candidate))
+        roots.append(candidate)
+    return tuple(sorted(set(roots)))
+
+
+def _host_in_scope(host: str, domain_roots: tuple[str, ...]) -> bool:
+    normalized = host.strip().rstrip(".").lower()
+    if not normalized:
+        return False
+    if is_subdomain(normalized):
+        return registrable_domain(normalized) in domain_roots
+    return normalized in domain_roots
+
+
+def _service_host(value: str) -> str:
+    stripped = value.strip()
+    if stripped.startswith("["):
+        return stripped[1:].split("]", 1)[0]
+    if stripped.count(":") == 1:
+        return stripped.split(":", 1)[0]
+    return stripped
+
+
+def _auto_resolve_candidate_assets(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    *,
+    actor: str,
+) -> None:
+    """Auto-approve in-scope candidates and auto-reject out-of-scope ones.
+
+    The operator already confirmed the scope snapshot at intake; candidates
+    whose registrable domain (or resolved IP/service) is inside that scope are
+    safe to approve for non-destructive Stage 1 work.  Out-of-scope rows are
+    rejected so the asset review gate does not block the pipeline on noise.
+    Boundary flags (WAF/CDN/third-party SaaS) stay visible as informational
+    metadata but do not require a per-asset click in auto mode.
+    """
+
+    record = store.get_engagement(engagement_id)
+    snapshot = record.scope_snapshot
+    if not snapshot.quotas.auto_approve_candidates:
+        return
+    assets = tuple(store.list_assets(engagement_id))
+    candidates = tuple(asset for asset in assets if asset.status is AssetStatus.CANDIDATE)
+    if not candidates:
+        return
+    domain_roots = _scope_domain_roots(snapshot)
+    relations = _relation_rows_from_store_events(store.list_events(engagement_id))
+    in_scope_ids: set[str] = set()
+    # Already-approved assets can also anchor IPs resolved from in-scope hosts.
+    in_scope_ids.update(
+        asset.asset_id for asset in assets if asset.status is AssetStatus.APPROVED
+    )
+
+    def _domain_like(asset: Asset) -> bool:
+        if asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN}:
+            return _host_in_scope(asset.value, domain_roots)
+        if asset.asset_type is AssetType.URL:
+            host = urlsplit(asset.value if "://" in asset.value else f"https://{asset.value}").hostname
+            return _host_in_scope(host or "", domain_roots)
+        if asset.asset_type is AssetType.SERVICE:
+            return _host_in_scope(_service_host(asset.value), domain_roots)
+        if asset.asset_type is AssetType.CIDR:
+            return asset.value in snapshot.allowed_roots
+        if asset.asset_type is AssetType.ASN:
+            return asset.value.upper() in {root.upper() for root in snapshot.allowed_roots}
+        return False
+
+    def _ip_in_scope(asset: Asset) -> bool:
+        try:
+            address = ipaddress.ip_address(asset.value)
+        except ValueError:
+            return False
+        for root in snapshot.allowed_roots:
+            if "/" not in root:
+                continue
+            try:
+                if address in ipaddress.ip_network(root, strict=False):
+                    return True
+            except ValueError:
+                continue
+        return any(
+            relation.relation_type in {RelationType.RESOLVES_TO, RelationType.CNAME_TO}
+            and relation.to_asset_id == asset.asset_id
+            and relation.from_asset_id in in_scope_ids
+            for relation in relations
+        )
+
+    for asset in candidates:
+        if asset.asset_type is AssetType.IP:
+            continue
+        if _domain_like(asset):
+            in_scope_ids.add(asset.asset_id)
+    for asset in candidates:
+        if asset.asset_type is AssetType.IP and _ip_in_scope(asset):
+            in_scope_ids.add(asset.asset_id)
+
+    in_scope_ids &= {asset.asset_id for asset in candidates}
+    out_of_scope_ids = tuple(
+        asset.asset_id for asset in candidates if asset.asset_id not in in_scope_ids
+    )
+    if in_scope_ids:
+        store.approve_assets(
+            engagement_id,
+            tuple(sorted(in_scope_ids)),
+            actor_id=actor,
+            reason="auto in-scope approval after operator scope confirmation",
+        )
+    if out_of_scope_ids:
+        store.reject_assets(
+            engagement_id,
+            out_of_scope_ids,
+            actor_id=actor,
+            reason="auto out-of-scope rejection (registrable domain / IP outside confirmed scope)",
+        )
+
+
 def run_engagement_agent_graph(
     store: ControlPlaneStore,
     engagement_id: str,
@@ -407,6 +557,8 @@ def run_engagement_agent_graph(
     passive_discovery_bootstrap: Callable[[], None] | None = None,
     web_surface_bootstrap: Callable[[], None] | None = None,
 ) -> EngagementAgentGraphRunResponse:
+    if request.handler_mode == "production_plan":
+        _auto_resolve_candidate_assets(store, engagement_id, actor=request.actor_id)
     state = build_engagement_agent_framework_state_from_store(
         store,
         engagement_id,

@@ -103,6 +103,7 @@ from netsec_v2_contracts import (  # noqa: E402
     EvidenceType,
     HostRunRecord,
     HostRunStatus,
+    LayeredQuotas,
     PentestHandoff,
     PentestTarget,
     RunIsolation,
@@ -2302,7 +2303,11 @@ def test_stage1_graph_waits_for_each_worker_generation_before_user_handoff() -> 
         )
     )
     engagement = store.create_engagement(
-        EngagementCreateRequest(engagement_id="eng-stage1-generation-barrier-1", root_domains=("example.test",))
+        EngagementCreateRequest(
+            engagement_id="eng-stage1-generation-barrier-1",
+            root_domains=("example.test",),
+            quotas=LayeredQuotas(auto_approve_candidates=False),
+        )
     )
     ingestion = store.ingest_discovered_assets(
         engagement.engagement_id,

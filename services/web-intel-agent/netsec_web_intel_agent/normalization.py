@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import re
 from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -86,6 +87,35 @@ def merge_assets(assets: list[Asset]) -> list[Asset]:
             }
         )
     return sorted(merged.values(), key=lambda item: (item.asset_type.value, item.value))
+
+
+def split_multi_value_discoveries(
+    discoveries: Iterable[DiscoveredAsset],
+) -> tuple[DiscoveredAsset, ...]:
+    """Split LLM/parser rows that packed several values into one field.
+
+    A worker may return ``"apis.example.test; idp-lib.example.test; ..."`` in a
+    single discovery value.  URL rows are intentionally left untouched because
+    query strings and paths may legitimately contain separators.
+    """
+
+    split_types = {
+        AssetType.ROOT_DOMAIN,
+        AssetType.SUBDOMAIN,
+        AssetType.SERVICE,
+        AssetType.CIDR,
+        AssetType.ASN,
+    }
+    out: list[DiscoveredAsset] = []
+    for discovery in discoveries:
+        value = discovery.value or ""
+        if discovery.asset_type in split_types and any(separator in value for separator in (";", ",", "，", "、", "\n")):
+            parts = tuple(part.strip() for part in re.split(r"[;,，、\n]+", value) if part.strip())
+            if len(parts) > 1:
+                out.extend(discovery.model_copy(update={"value": part}) for part in parts)
+                continue
+        out.append(discovery)
+    return tuple(out)
 
 
 def _normalize_domain(value: str) -> str:

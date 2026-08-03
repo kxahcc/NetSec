@@ -60,6 +60,7 @@ class OperatorIntakeRequest(BaseModel):
     max_skill_recommendations: int = Field(default=6, ge=1, le=12)
     max_context_tokens: int | None = Field(default=None, ge=4096)
     deep_test_target_budget: int | None = Field(default=None, ge=0, le=100)
+    auto_approve_candidates: bool | None = None
     response_language: ResponseLanguage = "en-US"
     explicit_targets: tuple[str, ...] = Field(default_factory=tuple, max_length=100)
     stream_id: str | None = Field(default=None, min_length=1, max_length=160)
@@ -219,6 +220,8 @@ def build_operator_intake_plan(
     quotas = LayeredQuotas()
     if request.deep_test_target_budget is not None:
         quotas = quotas.model_copy(update={"deep_test_targets": request.deep_test_target_budget})
+    if request.auto_approve_candidates is not None:
+        quotas = quotas.model_copy(update={"auto_approve_candidates": request.auto_approve_candidates})
     root_domains, cidrs, asns = _split_allowed_roots(roots)
     engagement_request = EngagementCreateRequest(
         # Planning a natural-language request creates a fresh user task by

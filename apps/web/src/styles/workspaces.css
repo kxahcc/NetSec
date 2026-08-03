@@ -182,6 +182,7 @@
   display: grid;
   gap: 0.8rem;
   padding: 0.85rem;
+  overflow: auto;
   border: 1px solid var(--line);
   border-radius: 18px;
   background:
@@ -236,9 +237,16 @@
   color: #15803d;
 }
 
+.graph-chip.risk {
+  background: #fef3c7;
+  color: #b45309;
+}
+
 .graph-canvas {
   width: 100%;
-  height: 560px;
+  min-width: 1000px;
+  height: auto;
+  min-height: 560px;
 }
 
 .graph-edge path {
@@ -271,6 +279,16 @@
   fill: #fff;
   stroke: #d5dde3;
   stroke-width: 1.6;
+}
+
+.graph-risk-dot {
+  fill: #f59e0b;
+  stroke: #fff;
+  stroke-width: 1.5;
+}
+
+.graph-risk-dot.risk-high {
+  fill: #dc2626;
 }
 
 .graph-node.asset.ok circle {
@@ -354,6 +372,92 @@
   background: #f5f8fa;
   color: var(--muted);
   font-size: 0.83rem;
+}
+
+.asset-analysis-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.8rem;
+  margin-top: 0.9rem;
+}
+
+.asset-analysis-grid .soft-result-card {
+  display: grid;
+  gap: 0.45rem;
+  align-content: start;
+}
+
+.risk-bar-row {
+  display: grid;
+  grid-template-columns: 56px 1fr 28px;
+  gap: 0.5rem;
+  align-items: center;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.risk-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: #edf2f6;
+  overflow: hidden;
+}
+
+.risk-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.risk-bar-fill.high {
+  background: #dc2626;
+}
+
+.risk-bar-fill.mid {
+  background: #f59e0b;
+}
+
+.risk-bar-fill.low {
+  background: #16a34a;
+}
+
+.analysis-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0.15rem 0.5rem;
+  border-radius: 10px;
+  background: #f5f8fa;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.analysis-asset-list {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.analysis-asset-list li {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.analysis-asset-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+@media (max-width: 1100px) {
+  .asset-analysis-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .agent-run-card {

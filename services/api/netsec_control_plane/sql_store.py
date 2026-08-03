@@ -47,6 +47,7 @@ from netsec_web_intel_agent import (
     assess_asset_boundary,
     candidate_asset_from_discovery,
     merge_assets,
+    split_multi_value_discoveries,
 )
 
 from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
@@ -311,6 +312,7 @@ class SqlControlPlaneStore:
     ) -> AssetIngestionResult:
         if not discoveries:
             raise ContractViolation("asset ingestion requires at least one discovery")
+        discoveries = split_multi_value_discoveries(discoveries)
         with self.engine.begin() as conn:
             self._get_engagement(conn, engagement_id)
             current_assets = self._list_assets(conn, engagement_id)

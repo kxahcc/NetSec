@@ -57,75 +57,132 @@ function graphRelationLabel(value: string | null | undefined, L: (keyOrZh: strin
   return label ? L(label) : String(value || L("generated.relation")).replace(/_/g, " ");
 }
 
-function nodeKind(node: AssetGraphNode): AssetGraphLayoutNode["kind"] {
+type GraphBand = "root" | "subdomain" | "ip" | "service" | "external" | "other";
+
+function graphBand(node: AssetGraphNode): GraphBand {
+  if (node.node_type === "root_domain") {
+    return "root";
+  }
+  if (node.node_type === "subdomain") {
+    return "subdomain";
+  }
+  if (node.node_type === "ip") {
+    return "ip";
+  }
   if (node.node_type === "web_service") {
     return "service";
   }
   if (node.node_type === "external_ref") {
     return "external";
   }
-  if (node.status) {
-    return "asset";
-  }
   return "other";
 }
 
-function distribute(count: number, top: number, bottom: number): number[] {
-  if (count <= 0) {
-    return [];
-  }
-  if (count === 1) {
-    return [Math.round((top + bottom) / 2)];
-  }
-  const step = (bottom - top) / Math.max(1, count - 1);
-  return Array.from({ length: count }, (_, index) => Math.round(top + index * step));
+const GRID_COLUMNS = 8;
+const GRID_X_START = 72;
+const GRID_X_STEP = 138;
+const GRID_Y_STEP = 54;
+const ROOT_Y = 76;
+
+function placeGrid(
+  nodes: AssetGraphNode[],
+  startY: number,
+  kind: AssetGraphLayoutNode["kind"],
+): { positions: Map<string, AssetGraphLayoutNode>; placed: AssetGraphLayoutNode[]; bottom: number } {
+  const positions = new Map<string, AssetGraphLayoutNode>();
+  const placed: AssetGraphLayoutNode[] = [];
+  nodes.forEach((node, index) => {
+    const col = index % GRID_COLUMNS;
+    const row = Math.floor(index / GRID_COLUMNS);
+    const positioned: AssetGraphLayoutNode = {
+      ...node,
+      x: GRID_X_START + col * GRID_X_STEP,
+      y: startY + row * GRID_Y_STEP,
+      anchor: "center",
+      kind,
+    };
+    positions.set(node.node_id, positioned);
+    placed.push(positioned);
+  });
+  const rows = Math.max(1, Math.ceil(nodes.length / GRID_COLUMNS));
+  return { positions, placed, bottom: startY + rows * GRID_Y_STEP };
 }
 
 function layoutGraph(graph: AssetGraphResponse): {
   nodes: AssetGraphLayoutNode[];
   edges: Array<AssetGraphEdge & { path: string; opacity: number }>;
+  height: number;
 } {
-  const canvasTop = 78;
-  const canvasBottom = 468;
-  const assetNodes = graph.nodes.filter(
-    (node) => node.node_type !== "web_service" && node.node_type !== "external_ref" && Boolean(node.status),
-  );
-  const serviceNodes = graph.nodes.filter((node) => node.node_type === "web_service");
-  const externalNodes = graph.nodes.filter((node) => node.node_type === "external_ref");
-  const fallbackNodes = graph.nodes.filter(
-    (node) => node.node_type !== "web_service" && node.node_type !== "external_ref" && !node.status,
-  );
   const positions = new Map<string, AssetGraphLayoutNode>();
   const placed: AssetGraphLayoutNode[] = [];
+  const byId = new Map(graph.nodes.map((node) => [node.node_id, node]));
+  const parents = new Map<string, string>();
+  const ipSources = new Map<string, string[]>();
+  const serviceHosts = new Map<string, string[]>();
 
-  const assignGroup = (
-    nodes: AssetGraphNode[],
-    x: number,
-    anchor: AssetGraphLayoutNode["anchor"],
-    yValues: number[],
-  ) => {
-    nodes.forEach((node, index) => {
-      const positioned: AssetGraphLayoutNode = {
-        ...node,
-        x,
-        y: yValues[index] ?? yValues[yValues.length - 1] ?? 260,
-        anchor,
-        kind: nodeKind(node),
-      };
-      positions.set(node.node_id, positioned);
-      placed.push(positioned);
-    });
+  for (const edge of graph.edges) {
+    if (edge.relation_type === "belongs_to_domain") {
+      parents.set(edge.source_id, edge.target_id);
+    }
+    if (edge.relation_type === "resolves_to" && byId.get(edge.target_id)?.node_type === "ip") {
+      ipSources.set(edge.target_id, [...(ipSources.get(edge.target_id) || []), edge.source_id]);
+    }
+    if (edge.relation_type === "hosts_service") {
+      serviceHosts.set(edge.target_id, [...(serviceHosts.get(edge.target_id) || []), edge.source_id]);
+    }
+  }
+
+  const roots = graph.nodes.filter((node) => graphBand(node) === "root");
+  roots.forEach((node, index) => {
+    const positioned: AssetGraphLayoutNode = {
+      ...node,
+      x: Math.round(500 + (index - (roots.length - 1) / 2) * 240),
+      y: ROOT_Y,
+      anchor: "center",
+      kind: "asset",
+    };
+    positions.set(node.node_id, positioned);
+    placed.push(positioned);
+  });
+
+  const subdomains = graph.nodes.filter((node) => graphBand(node) === "subdomain").slice();
+  // Keep children of the same parent adjacent so the grid reads as topology.
+  subdomains.sort((a, b) => {
+    const pa = parents.get(a.node_id) || "";
+    const pb = parents.get(b.node_id) || "";
+    return pa === pb ? a.label.localeCompare(b.label) : pa.localeCompare(pb);
+  });
+  const subGrid = placeGrid(subdomains, ROOT_Y + 86, "asset");
+  subGrid.positions.forEach((node, id) => positions.set(id, node));
+  placed.push(...subGrid.placed);
+
+  const sourceX = (nodeId: string, fallback: number): number => {
+    const firstSource = (ipSources.get(nodeId) || serviceHosts.get(nodeId) || [])[0];
+    return firstSource ? positions.get(firstSource)?.x ?? fallback : fallback;
   };
+  const ips = graph.nodes.filter((node) => graphBand(node) === "ip").slice();
+  ips.sort((a, b) => sourceX(a.node_id, 0) - sourceX(b.node_id, 0) || a.label.localeCompare(b.label));
+  const ipGrid = placeGrid(ips, subGrid.bottom + 48, "asset");
+  ipGrid.positions.forEach((node, id) => positions.set(id, node));
+  placed.push(...ipGrid.placed);
 
-  assignGroup(assetNodes, 172, "left", distribute(assetNodes.length, canvasTop, canvasBottom));
-  assignGroup(serviceNodes, 828, "right", distribute(serviceNodes.length, canvasTop, canvasBottom));
-  assignGroup(externalNodes, 500, "center", distribute(externalNodes.length, 500, 534));
-  assignGroup(
-    fallbackNodes,
-    500,
-    "center",
-    distribute(fallbackNodes.length, 252, 388),
-  );
+  const services = graph.nodes.filter((node) => graphBand(node) === "service").slice();
+  services.sort((a, b) => sourceX(a.node_id, 0) - sourceX(b.node_id, 0) || a.label.localeCompare(b.label));
+  const serviceGrid = placeGrid(services, ipGrid.bottom + 48, "service");
+  serviceGrid.positions.forEach((node, id) => positions.set(id, node));
+  placed.push(...serviceGrid.placed);
+
+  const externals = graph.nodes.filter((node) => graphBand(node) === "external").slice();
+  externals.sort((a, b) => a.label.localeCompare(b.label));
+  const externalGrid = placeGrid(externals, serviceGrid.bottom + 54, "external");
+  externalGrid.positions.forEach((node, id) => positions.set(id, node));
+  placed.push(...externalGrid.placed);
+
+  const others = graph.nodes.filter((node) => graphBand(node) === "other").slice();
+  others.sort((a, b) => a.label.localeCompare(b.label));
+  const otherGrid = placeGrid(others, externalGrid.bottom + 54, "asset");
+  otherGrid.positions.forEach((node, id) => positions.set(id, node));
+  placed.push(...otherGrid.placed);
 
   const renderedEdges = graph.edges.map((edge) => {
     const source = positions.get(edge.source_id);
@@ -134,19 +191,22 @@ function layoutGraph(graph: AssetGraphResponse): {
     const sourceY = source?.y ?? 260;
     const targetX = target?.x ?? 500;
     const targetY = target?.y ?? 260;
-    const sourceOffset = source?.anchor === "right" ? -56 : 56;
-    const targetOffset = target?.anchor === "left" ? 56 : -56;
-    const curve = Math.max(120, Math.abs(targetX - sourceX) * 0.42);
-    const control1X = sourceX + (sourceX <= targetX ? curve : -curve);
-    const control2X = targetX - (sourceX <= targetX ? curve : -curve);
+    const sourceRadius = source?.kind === "asset" || source?.kind === "service" ? 30 : 22;
+    const targetRadius = target?.kind === "asset" || target?.kind === "service" ? 30 : 22;
+    const startY = sourceY + sourceRadius;
+    const endY = targetY - targetRadius;
+    const dy = Math.max(36, Math.abs(endY - startY));
+    const control1Y = startY + dy * 0.45;
+    const control2Y = endY - dy * 0.45;
     return {
       ...edge,
       opacity: Math.min(0.95, 0.32 + edge.confidence * 0.63),
-      path: `M ${sourceX + sourceOffset} ${sourceY} C ${control1X} ${sourceY}, ${control2X} ${targetY}, ${targetX + targetOffset} ${targetY}`,
+      path: `M ${sourceX} ${startY} C ${sourceX} ${control1Y}, ${targetX} ${control2Y}, ${targetX} ${endY}`,
     };
   });
 
-  return { nodes: placed, edges: renderedEdges };
+  const height = Math.max(660, otherGrid.bottom + 60);
+  return { nodes: placed, edges: renderedEdges, height };
 }
 
 function GraphNodePill({
@@ -163,6 +223,13 @@ function GraphNodePill({
   const title = `${node.label}${node.status ? ` · ${nodeStatus}` : ""}`;
   const tone = statusTone(node.status);
   const className = ["graph-node", node.kind, selected ? "selected" : "", tone].filter(Boolean).join(" ");
+  const riskFlags = Array.isArray(node.metadata?.risk_flags) ? node.metadata.risk_flags : [];
+  const riskClass =
+    riskFlags.length >= 3
+      ? "graph-risk-dot risk-high"
+      : riskFlags.length >= 1
+        ? "graph-risk-dot risk-mid"
+        : null;
 
   if (node.kind === "service") {
     return (
@@ -195,6 +262,7 @@ function GraphNodePill({
     <g className={className} transform={`translate(${node.x}, ${node.y})`} onClick={onClick}>
       <title>{title}</title>
       <circle r={34} />
+      {riskClass ? <circle className={riskClass} cx={26} cy={-26} r={6} /> : null}
       <text className="graph-label graph-label-center" textAnchor="middle" y={4}>
         {shortLabel(node.label, 24)}
       </text>
@@ -230,8 +298,9 @@ export function AssetGraphViz({
         <span className="graph-chip service">{L("generated.webService")}</span>
         <span className="graph-chip external">{L("generated.externalRef")}</span>
         <span className="graph-chip selected">{L("generated.selected.efd4ebc5")}</span>
+        <span className="graph-chip risk">{L("generated.risk")}</span>
       </div>
-      <svg className="graph-canvas" viewBox="0 0 1000 560" role="img" aria-label={L("generated.assetRelationGraph")}>
+      <svg className="graph-canvas" viewBox={`0 0 1000 ${layout.height}`} role="img" aria-label={L("generated.assetRelationGraph")}>
         <defs>
           <marker id="graph-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
             <path d="M 0 0 L 10 5 L 0 10 z" />

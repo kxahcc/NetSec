@@ -184,7 +184,10 @@ def test_passive_discovery_worker_carries_relation_matrix_for_ingested_candidate
 def test_passive_discovery_tool_failure_warning_mentions_domain() -> None:
     worker = PassiveDiscoveryWorker(connectors=(SubfinderConnector(),), runner=FailingRunner())
 
-    result = worker.run(scope_snapshot(), profile=PassiveDiscoveryProfile(dry_run=False))
+    result = worker.run(
+        scope_snapshot(),
+        profile=PassiveDiscoveryProfile(dry_run=False, include_dns_resolution=False),
+    )
 
     assert result.discoveries == ()
     assert result.warnings == ("subfinder exited 1 for example.test: rate limited",)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import hashlib
+import re
 from collections.abc import Iterable, Sequence
 from typing import Any, Protocol
 
@@ -12,6 +13,11 @@ from netsec_v2_contracts import AssetRelation, AssetType, RelationType, ScopePol
 
 from .domains import is_subdomain, registrable_domain
 from .normalization import DiscoveredAsset, asset_id_for, normalize_asset_value
+
+_DIG_ANSWER_LINE = re.compile(
+    r"^(\S+)\s+(?:\d+\s+)?IN\s+(A|AAAA|CNAME|NS|MX|TXT)\s+(.+)$",
+    re.IGNORECASE,
+)
 
 
 class PassiveDiscoverySeed(BaseModel):
@@ -30,6 +36,8 @@ class PassiveDiscoveryProfile(BaseModel):
     connector_names: tuple[str, ...] = Field(default_factory=tuple)
     dry_run: bool = True
     include_scope_seeds: bool = True
+    include_dns_resolution: bool = True
+    dns_resolution_limit: int | None = Field(default=300, ge=0)
     max_candidates: int | None = Field(default=None, ge=0)
 
 
@@ -277,9 +285,25 @@ class PassiveDiscoveryWorker:
         connector_results = tuple(
             connector.collect(seed, profile=active_profile, runner=self.runner) for connector in selected_connectors
         )
-        all_discoveries = _deduplicate_discoveries(
+        discovered = _deduplicate_discoveries(
             discovery for result in connector_results for discovery in result.discoveries
         )
+        if active_profile.include_dns_resolution:
+            hosts = [
+                discovery.value
+                for discovery in discovered
+                if discovery.asset_type in {AssetType.SUBDOMAIN, AssetType.ROOT_DOMAIN}
+            ]
+            hosts.extend(seed.root_domains)
+            dns_result = _dns_resolution_pass(
+                hosts,
+                profile=active_profile,
+                runner=self.runner,
+                scope_roots=seed.discovery_root_domains or seed.root_domains,
+            )
+            connector_results = (*connector_results, dns_result)
+            discovered = _deduplicate_discoveries((*discovered, *dns_result.discoveries))
+        all_discoveries = discovered
         max_candidates = (
             active_profile.max_candidates
             if active_profile.max_candidates is not None
@@ -367,6 +391,163 @@ def parse_amass_jsonl(stdout: str, *, source_uri: str | None = None) -> PassiveD
         connector_name="amass_passive",
         host_fields=("name", "host", "domain"),
         source_uri=source_uri,
+    )
+
+
+def _dns_dig_command(host: str) -> PassiveDiscoveryCommand:
+    return PassiveDiscoveryCommand(
+        connector_name="dns_resolver",
+        argv=("dig", "+noall", "+answer", "+time=3", "+tries=1", host),
+        env_keys=(),
+        passive_only=True,
+    )
+
+
+def parse_dig_answer(
+    stdout: str,
+    *,
+    owner_host: str,
+    scope_roots: tuple[str, ...],
+) -> PassiveDiscoveryConnectorResult:
+    """Parse ``dig +noall +answer`` output into IP/subdomain assets and links.
+
+    Only records owned by the queried host are consumed.  A/AAAA records
+    become IP assets with RESOLVES_TO edges; CNAME targets that stay inside
+    the discovery scope become subdomain assets (CNAME_TO), otherwise they are
+    kept as external references so the graph still shows the delegation.
+    """
+
+    discoveries: list[DiscoveredAsset] = []
+    relations: list[AssetRelation] = []
+    warnings: list[str] = []
+    try:
+        normalized_host = normalize_asset_value(AssetType.SUBDOMAIN, owner_host)
+    except ValueError:
+        normalized_host = owner_host.strip().rstrip(".").lower()
+    from_asset_id = asset_id_for(AssetType.SUBDOMAIN, normalized_host)
+    records: list[tuple[str, str, str]] = []
+    for raw_line in stdout.splitlines():
+        match = _DIG_ANSWER_LINE.match(raw_line.strip())
+        if match is None:
+            continue
+        owner = match.group(1).rstrip(".").lower()
+        record_type = match.group(2).upper()
+        value = match.group(3).strip().rstrip(".").lower()
+        records.append((owner, record_type, value))
+    # Follow CNAME chains: A/AAAA records owned by a chained target are also
+    # answers for the queried host (e.g. www -> revproxy -> 61.150.47.62).
+    chain_owners = {normalized_host}
+    changed = True
+    while changed:
+        changed = False
+        for owner, record_type, value in records:
+            if record_type == "CNAME" and owner in chain_owners and value not in chain_owners:
+                chain_owners.add(value)
+                changed = True
+    for owner, record_type, value in records:
+        if owner not in chain_owners:
+            continue
+        if record_type in {"A", "AAAA"} and _looks_like_ip(value):
+            try:
+                ip_value = str(ipaddress.ip_address(value))
+            except ValueError:
+                continue
+            ip_asset_id = asset_id_for(AssetType.IP, ip_value)
+            discoveries.append(
+                DiscoveredAsset(
+                    asset_type=AssetType.IP,
+                    value=ip_value,
+                    source_id="dns_resolver",
+                    source_type="dns_resolver",
+                )
+            )
+            relations.append(
+                _passive_relation(
+                    from_asset_id,
+                    RelationType.RESOLVES_TO,
+                    ip_asset_id,
+                    confidence=0.95,
+                )
+            )
+        elif record_type == "CNAME":
+            cname_target = _normalize_dns_name(value)
+            if cname_target is None:
+                continue
+            if any(cname_target == root or cname_target.endswith(f".{root}") for root in scope_roots):
+                discoveries.append(
+                    DiscoveredAsset(
+                        asset_type=AssetType.SUBDOMAIN,
+                        value=cname_target,
+                        source_id="dns_resolver",
+                        source_type="dns_resolver",
+                    )
+                )
+                relations.append(
+                    _passive_relation(
+                        from_asset_id,
+                        RelationType.CNAME_TO,
+                        asset_id_for(AssetType.SUBDOMAIN, cname_target),
+                        confidence=0.9,
+                    )
+                )
+            else:
+                relations.append(
+                    _passive_relation(
+                        from_asset_id,
+                        RelationType.CNAME_TO,
+                        _external_node_id("cname", cname_target),
+                        confidence=0.9,
+                    )
+                )
+    return PassiveDiscoveryConnectorResult(
+        connector_name="dns_resolver",
+        discoveries=tuple(_deduplicate_discoveries(discoveries)),
+        relations=tuple(_deduplicate_relations(relations)),
+        warnings=tuple(warnings),
+    )
+
+
+def _dns_resolution_pass(
+    hosts: Iterable[str],
+    *,
+    profile: PassiveDiscoveryProfile,
+    runner: PassiveCommandRunner | None,
+    scope_roots: tuple[str, ...],
+) -> PassiveDiscoveryConnectorResult:
+    unique_hosts = tuple(
+        dict.fromkeys(host.strip().rstrip(".").lower() for host in hosts if host and host.strip())
+    )
+    if profile.dns_resolution_limit is not None:
+        unique_hosts = unique_hosts[: profile.dns_resolution_limit]
+    commands = tuple(_dns_dig_command(host) for host in unique_hosts)
+    if profile.dry_run:
+        return PassiveDiscoveryConnectorResult(connector_name="dns_resolver", planned_commands=commands)
+    if runner is None:
+        return PassiveDiscoveryConnectorResult(
+            connector_name="dns_resolver",
+            planned_commands=commands,
+            warnings=("dns resolver runner is required when dry_run is false",),
+        )
+    discoveries: list[DiscoveredAsset] = []
+    relations: list[AssetRelation] = []
+    warnings: list[str] = []
+    for host, command in zip(unique_hosts, commands):
+        result = runner.run(command)
+        if result.exit_code != 0:
+            warnings.append(
+                f"dns_resolver exited {result.exit_code} for {host}: {result.stderr.strip()[:300]}"
+            )
+            continue
+        parsed = parse_dig_answer(result.stdout, owner_host=host, scope_roots=scope_roots)
+        discoveries.extend(parsed.discoveries)
+        relations.extend(parsed.relations)
+        warnings.extend(parsed.warnings)
+    return PassiveDiscoveryConnectorResult(
+        connector_name="dns_resolver",
+        discoveries=tuple(_deduplicate_discoveries(discoveries)),
+        relations=tuple(_deduplicate_relations(relations)),
+        planned_commands=commands,
+        warnings=tuple(warnings),
     )
 
 
@@ -582,17 +763,19 @@ def _flatten_strings(value: object) -> list[str]:
 def _risk_flags_from_passive_document(document: object) -> tuple[str, ...]:
     text = json.dumps(document, ensure_ascii=False, sort_keys=True).lower() if isinstance(document, (dict, list)) else ""
     flags: list[str] = []
-    if any(token in text for token in ("cloudflare", "akamai", "fastly", "cloudfront", "cdn")):
+    # Word-boundary matching only: a domain such as "nwafu.edu.cn" contains
+    # the substring "waf" and must not be tagged as WAF-protected.
+    if re.search(r"\b(?:cloudflare|akamai|fastly|cloudfront|cdn)\b", text):
         flags.append("cdn")
-    if any(token in text for token in ("waf", "imperva", "sucuri", "aws waf")):
+    if re.search(r"\b(?:waf|imperva|sucuri|aws waf)\b", text):
         flags.append("waf")
-    if any(token in text for token in ("herokuapp", "github.io", "azurewebsites", "vercel", "netlify", "pages.dev")):
+    if re.search(r"\b(?:herokuapp|github\.io|azurewebsites|vercel|netlify|pages\.dev)\b", text):
         flags.append("third_party_saas")
-    if any(token in text for token in ("amazonaws", "azure", "googleusercontent", "cloudapp", "digitaloceanspaces")):
+    if re.search(r"\b(?:amazonaws|azure|googleusercontent|cloudapp|digitaloceanspaces)\b", text):
         flags.append("cloud_shared_infra")
-    if "shared" in text and "ip" in text:
+    if re.search(r"\bshared\b", text) and re.search(r"\bip\b", text):
         flags.append("shared_ip")
-    if "wildcard" in text:
+    if re.search(r"\bwildcard\b", text):
         flags.append("wildcard_dns")
     return tuple(_dedupe(flags))
 

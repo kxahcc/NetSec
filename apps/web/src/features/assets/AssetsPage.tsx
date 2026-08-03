@@ -131,6 +131,59 @@ export function AssetsPage({
   const workerFailures = (lastWebProbe?.run.worker_reports || [])
     .filter((worker) => ["failed", "blocked", "deferred"].includes(worker.status))
     .map((worker) => ({ ...worker }));
+  const riskScoreOf = (asset: Asset): number => {
+    const flags = asset.risk_flags || [];
+    let score = 0;
+    if (flags.includes("waf")) score += 2;
+    if (flags.includes("shared_ip")) score += 2;
+    if (flags.includes("third_party_saas")) score += 2;
+    if (flags.includes("cdn")) score += 1;
+    if (flags.includes("cloud_shared_infra")) score += 1;
+    if (flags.includes("wildcard_dns")) score += 1;
+    if (flags.includes("direct_ip_scope")) score += 1;
+    if (flags.includes("email_delegation_netease")) score += 1;
+    if (flags.includes("probe_inconclusive")) score += 1;
+    if (["low", "unknown"].includes(asset.ownership_confidence)) score += 1;
+    return score;
+  };
+  const riskBucketOf = (score: number): "low" | "mid" | "high" => (score >= 4 ? "high" : score >= 2 ? "mid" : "low");
+  const riskBuckets = { low: 0, mid: 0, high: 0 };
+  const riskFlagCounts: Record<string, number> = {};
+  let firstPartyCount = 0;
+  let thirdPartyCount = 0;
+  let unknownOwnershipCount = 0;
+  const observations = webAssessment?.web_surface?.service_observations || [];
+  const liveCountByAsset = new Map<string, number>();
+  for (const observation of observations) {
+    const host = String(observation.host || "").toLowerCase();
+    for (const asset of assets) {
+      const value = asset.value.toLowerCase();
+      if (value === host || value.endsWith(`.${host}`)) {
+        liveCountByAsset.set(asset.asset_id, (liveCountByAsset.get(asset.asset_id) || 0) + 1);
+      }
+    }
+  }
+  const typeCounts: Record<string, number> = {};
+  for (const asset of assets) {
+    riskBuckets[riskBucketOf(riskScoreOf(asset))] += 1;
+    for (const flag of asset.risk_flags || []) {
+      riskFlagCounts[flag] = (riskFlagCounts[flag] || 0) + 1;
+    }
+    if ((asset.risk_flags || []).some((flag) => flag.includes("first_party"))) firstPartyCount += 1;
+    if ((asset.risk_flags || []).some((flag) => flag.includes("third_party"))) thirdPartyCount += 1;
+    if (["low", "unknown"].includes(asset.ownership_confidence)) unknownOwnershipCount += 1;
+    typeCounts[asset.asset_type] = (typeCounts[asset.asset_type] || 0) + 1;
+  }
+  const scoredAssets = assets
+    .map((asset) => ({
+      asset,
+      score: riskScoreOf(asset),
+      live: liveCountByAsset.get(asset.asset_id) || 0,
+    }))
+    .sort((a, b) => b.score - a.score || b.live - a.live || a.asset.value.localeCompare(b.asset.value));
+  const topAttention = scoredAssets.slice(0, 8);
+  const liveWebTargetCount = new Set(observations.map((observation) => observation.host || observation.url || "")).size;
+  const riskTotal = Math.max(1, assets.length);
 
   return (
     <>
@@ -231,6 +284,65 @@ export function AssetsPage({
             <Button type="primary" onClick={() => runAction(ingestCandidateAsset, L("generated.ingestAssetFailed"))}>{L("generated.addCandidate")}</Button>
           </Form>
         </AdvancedSection>
+      </Panel>
+
+      <Panel title={L("generated.assetAnalysisTitle")} eyebrow={L("generated.assetAnalysisEyebrow")} span="span-12">
+        <div className="metric-grid">
+          <span>{L("generated.assets")}: {assets.length}</span>
+          <span>{L("generated.asset.d5b7f565")} 根域: {typeCounts.root_domain || 0}</span>
+          <span>{L("generated.subdomain")}: {typeCounts.subdomain || 0}</span>
+          <span>IP: {typeCounts.ip || 0}</span>
+          <span>{L("generated.webService")}: {(typeCounts.service || 0) + observations.length}</span>
+          <span>{L("generated.liveWebTargets")}: {liveWebTargetCount}</span>
+          <span>{L("generated.riskHigh")}: {riskBuckets.high}</span>
+        </div>
+        <div className="asset-analysis-grid">
+          <div className="soft-result-card">
+            <strong>{L("generated.riskDistribution")}</strong>
+            {(["high", "mid", "low"] as const).map((bucket) => (
+              <div className="risk-bar-row" key={bucket}>
+                <span>{bucket === "high" ? L("generated.riskHigh") : bucket === "mid" ? L("generated.riskMedium") : L("generated.riskLow")}</span>
+                <div className="risk-bar">
+                  <div
+                    className={`risk-bar-fill ${bucket}`}
+                    style={{ width: `${Math.round((riskBuckets[bucket] / riskTotal) * 100)}%` }}
+                  />
+                </div>
+                <span>{riskBuckets[bucket]}</span>
+              </div>
+            ))}
+            {Object.entries(riskFlagCounts)
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 6)
+              .map(([flag, count]) => (
+                <span className="analysis-tag" key={flag}>{riskFlagLabel(flag, L)} × {count}</span>
+              ))}
+          </div>
+          <div className="soft-result-card">
+            <strong>{L("generated.ownershipMix")}</strong>
+            <span>{L("generated.firstParty")}: {firstPartyCount}</span>
+            <span>{L("generated.thirdParty")}: {thirdPartyCount}</span>
+            <span>{L("generated.unknownOwnership")}: {unknownOwnershipCount}</span>
+          </div>
+          <div className="soft-result-card">
+            <strong>{L("generated.topAttentionAssets")}</strong>
+            {topAttention.length ? (
+              <ul className="analysis-asset-list">
+                {topAttention.map(({ asset, score, live }) => (
+                  <li key={asset.asset_id}>
+                    <span className="analysis-asset-value">{compact(asset.value, 40)}</span>
+                    <Badge tone={score >= 4 ? "danger" : score >= 2 ? "warn" : "ok"}>
+                      {score >= 4 ? L("generated.riskHigh") : score >= 2 ? L("generated.riskMedium") : L("generated.riskLow")}
+                    </Badge>
+                    {live ? <Badge tone="ok">{L("generated.alive")} × {live}</Badge> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="empty">{L("generated.noAttentionAssets")}</p>
+            )}
+          </div>
+        </div>
       </Panel>
 
       <Panel title={L("generated.assets.476cac07")} eyebrow="Inventory" span="span-12">

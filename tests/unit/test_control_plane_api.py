@@ -967,6 +967,7 @@ def test_control_plane_api_action_request_rejects_scope_expansion_then_retries(
             "engagement_id": engagement_id,
             "seed_candidate_assets": True,
             "run_initial_discovery": True,
+            "auto_approve_candidates": False,
         },
     )
     assert committed.status_code == 200
