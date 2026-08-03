@@ -270,6 +270,35 @@ class SqlControlPlaneStore:
         with self.engine.begin() as conn:
             return self._get_engagement(conn, engagement_id)
 
+    def append_scope_roots(
+        self,
+        engagement_id: str,
+        roots: tuple[str, ...],
+        *,
+        actor_id: str = "operator",
+        reason: str = "",
+    ) -> tuple[EngagementRecord, AgentEvent]:
+        with self.engine.begin() as conn:
+            record = self._get_engagement(conn, engagement_id)
+            merged = tuple(dict.fromkeys((*record.scope_snapshot.allowed_roots, *roots)))
+            updated_snapshot = record.scope_snapshot.model_copy(update={"allowed_roots": merged})
+            conn.execute(
+                update(engagements)
+                .where(engagements.c.engagement_id == engagement_id)
+                .values(scope_snapshot=updated_snapshot.model_dump(mode="json"))
+            )
+        event = self.append_event(
+            engagement_id,
+            event_type="scope.amended",
+            actor=actor_id,
+            payload={
+                "added_roots": list(roots),
+                "allowed_roots": list(merged),
+                "reason": reason,
+            },
+        )
+        return self.get_engagement(engagement_id), event
+
     def delete_engagement(
         self,
         engagement_id: str,

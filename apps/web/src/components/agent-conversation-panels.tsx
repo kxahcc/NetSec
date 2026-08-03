@@ -284,7 +284,43 @@ export function TaskProgressTreeCard({
           </li>
         ))}
       </ol>
+      <ExecutionStepsList plan={plan} focusPhase={focusPhase} />
     </section>
+  );
+}
+
+function ExecutionStepsList({
+  plan,
+  focusPhase,
+}: {
+  plan: OperatorIntakePlan | null;
+  focusPhase: string;
+}) {
+  const steps = plan?.execution_steps || [];
+  if (!steps.length) return null;
+  const normalizedPhase = focusPhase.toLowerCase();
+  const activeIndex = steps.findIndex(
+    (step) =>
+      normalizedPhase.includes(step.phase.toLowerCase()) ||
+      step.phase.toLowerCase().includes(normalizedPhase),
+  );
+  const current = activeIndex >= 0 ? activeIndex : -1;
+  return (
+    <div className="execution-steps-list">
+      <p className="eyebrow">计划执行链</p>
+      <ol>
+        {steps.map((step, index) => {
+          const state = current < 0 ? "pending" : index < current ? "done" : index === current ? "current" : "pending";
+          return (
+            <li key={step.step_id} className={state} style={{ display: "flex", gap: 8, alignItems: "baseline", marginTop: 4 }}>
+              <span className="progress-dot">{index + 1}</span>
+              <strong style={{ fontSize: 12 }}>{step.title}</strong>
+              {step.gate ? <small style={{ color: "#999" }}>· {step.gate}</small> : null}
+            </li>
+          );
+        })}
+      </ol>
+    </div>
   );
 }
 

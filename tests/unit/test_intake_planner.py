@@ -16,6 +16,8 @@ from netsec_control_plane.operator_intake import (  # noqa: E402
     _execution_steps_for_start_phase,
     plan_operator_intake_amendment,
 )
+from netsec_control_plane.store import InMemoryControlPlaneStore  # noqa: E402
+from netsec_control_plane.engagements import EngagementCreateRequest  # noqa: E402
 
 
 def test_execution_steps_form_full_plan_chain_for_default_start() -> None:
@@ -58,6 +60,7 @@ def test_amendment_detects_new_scope_and_requires_confirmation() -> None:
     assert response.confirmation_card is not None
     assert response.confirmation_card.action_type == "confirm_scope"
     assert "api.example.net" in response.summary
+    assert "api.example.net" in response.new_roots
 
 
 def test_amendment_without_targets_is_clarification_only() -> None:
@@ -70,3 +73,27 @@ def test_amendment_without_targets_is_clarification_only() -> None:
     )
     assert response.amendment_kind in {"clarification_only", "focus_shift"}
     assert response.requires_confirmation is False
+
+
+def test_append_scope_roots_extends_authorization_and_records_event() -> None:
+    store = InMemoryControlPlaneStore()
+    record = store.create_engagement(
+        EngagementCreateRequest(
+            engagement_id="eng-1",
+            root_domains=("example.com",),
+            cidrs=(),
+            asns=(),
+            risk_mode="safe_mode",
+        )
+    )
+    assert record.scope_snapshot.allowed_roots == ("example.com",)
+
+    updated, event = store.append_scope_roots(
+        "eng-1",
+        ("api.example.net",),
+        actor_id="operator",
+        reason="operator_intake.amended approval",
+    )
+    assert updated.scope_snapshot.allowed_roots == ("example.com", "api.example.net")
+    assert event.event_type == "scope.amended"
+    assert event.payload["added_roots"] == ["api.example.net"]

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Protocol
 from uuid import uuid4
@@ -110,6 +110,15 @@ class ControlPlaneStore(Protocol):
     def list_engagements(self) -> tuple[EngagementRecord, ...]: ...
 
     def get_engagement(self, engagement_id: str) -> EngagementRecord: ...
+
+    def append_scope_roots(
+        self,
+        engagement_id: str,
+        roots: tuple[str, ...],
+        *,
+        actor_id: str = "operator",
+        reason: str = "",
+    ) -> tuple[EngagementRecord, AgentEvent]: ...
 
     def delete_engagement(
         self,
@@ -283,6 +292,31 @@ class InMemoryControlPlaneStore:
         if record is None:
             raise ContractViolation(f"unknown engagement {engagement_id}")
         return record
+
+    def append_scope_roots(
+        self,
+        engagement_id: str,
+        roots: tuple[str, ...],
+        *,
+        actor_id: str = "operator",
+        reason: str = "",
+    ) -> tuple[EngagementRecord, AgentEvent]:
+        record = self.get_engagement(engagement_id)
+        merged = tuple(dict.fromkeys((*record.scope_snapshot.allowed_roots, *roots)))
+        updated_snapshot = record.scope_snapshot.model_copy(update={"allowed_roots": merged})
+        updated_record = replace(record, scope_snapshot=updated_snapshot)
+        self._engagements[engagement_id] = updated_record
+        event = self.append_event(
+            engagement_id,
+            event_type="scope.amended",
+            actor=actor_id,
+            payload={
+                "added_roots": list(roots),
+                "allowed_roots": list(merged),
+                "reason": reason,
+            },
+        )
+        return updated_record, event
 
     def delete_engagement(
         self,

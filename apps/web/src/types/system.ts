@@ -402,6 +402,16 @@ export interface OperatorInteractionCard {
   options: string[];
 }
 
+export interface OperatorIntakeExecutionStep {
+  step_id: string;
+  title: string;
+  phase: string;
+  worker_kinds: string[];
+  gate: string;
+  depends_on: string[];
+  success_criteria: string;
+}
+
 export interface OperatorIntakePlan {
   schema_version: string;
   plan_id: string;
@@ -418,6 +428,7 @@ export interface OperatorIntakePlan {
   agent_context_defaults: Record<string, unknown>;
   runtime_config: OperatorRuntimeConfigPlan;
   intake_route: AgentIntakeRoute;
+  execution_steps?: OperatorIntakeExecutionStep[];
   confirmation_cards: OperatorInteractionCard[];
   next_actions: string[];
   warnings: string[];

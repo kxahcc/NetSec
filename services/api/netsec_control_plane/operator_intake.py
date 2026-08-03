@@ -229,7 +229,10 @@ class OperatorIntakeAmendResponse(BaseModel):
     requires_confirmation: bool
     detected_targets: tuple[OperatorIntakeTarget, ...] = Field(default_factory=tuple)
     existing_roots: tuple[str, ...] = Field(default_factory=tuple)
+    new_roots: tuple[str, ...] = Field(default_factory=tuple)
     confirmation_card: OperatorInteractionCard | None = None
+    action_request_id: str = ""
+    asset_ids: tuple[str, ...] = Field(default_factory=tuple)
 
 
 def build_operator_intake_plan(
@@ -518,6 +521,7 @@ def plan_operator_intake_amendment(
         requires_confirmation=requires_confirmation,
         detected_targets=targets,
         existing_roots=existing,
+        new_roots=new_roots,
         confirmation_card=card,
     )
 

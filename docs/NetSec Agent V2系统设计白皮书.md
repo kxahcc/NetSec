@@ -267,7 +267,9 @@ Stage 1 的攻击通道（candidate_findings 中的 channel_type/url/param/metho
 
 首轮输入不是直接创建任务，而是先由 Planner 层（Supervisor 的规划子角色，LangGraph 的 `operator_intake` 节点）产出结构化执行计划。规划产物除起点阶段、意图、目标、确认卡外，还包含 `execution_steps`：从 Scope 确认 → 被动发现 → DNS 归属 → Web 攻击面 → 安全验证 → Stage 1 摘要 → Host 目标选择 → Host 深测 → 报告恢复的完整步骤链，每步声明 worker kinds、Gate、依赖与成功标准；直接 Host 入口会裁剪为 Host 子链。
 
-任务运行中用户追加信息或纠正指令时，`operator-intake:amend` 对增量消息重新做意图识别与目标提取，输出六类修订：`scope_add`（新目标，必须确认卡）、`phase_advance`（阶段推进建议）、`focus_shift`、`parameter_adjust`、`clarification_only`（信息追问）、`out_of_scope_proposal`。范围变更不会自动生效，始终回到用户确认；纯澄清信息写入 `operator_intake.amended` 事件供下一个规划回合消费，实现“对话中途改计划”而不破坏状态机。
+任务运行中用户追加信息或纠正指令时，`operator-intake:amend` 对增量消息重新做意图识别与目标提取，输出六类修订：`scope_add`（新目标）、`phase_advance`（阶段推进建议）、`focus_shift`、`parameter_adjust`、`clarification_only`（信息追问）、`out_of_scope_proposal`。`scope_add` 会把新目标作为候选资产落库并生成 `scope_amendment` 类型的 ActionRequest（Human Gate）：批准后新根域名加入授权范围（`scope.amended` 事件）且候选资产获批，拒绝则候选资产被拒，范围保持不变。纯澄清信息写入 `operator_intake.amended` 事件供下一个规划回合消费，实现“对话中途改计划”而不破坏状态机。
+
+Cockpit 的任务进度卡片会展示 `execution_steps` 步骤链（Scope 确认 → 发现 → DNS → Web 攻击面 → 验证 → 摘要 → Host 交接 → 深测 → 报告），并按当前阶段标注 done/current/pending，让用户看到任务“正走到哪一步”。
 
 ## 6. LLM 与上下文装配
 

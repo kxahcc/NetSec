@@ -417,6 +417,7 @@ from .operator_intake import (
 )
 from .operator_intake import build_operator_intake_plan
 from .operator_intake import plan_operator_intake_amendment
+from .operator_intake import _initial_discoveries
 from .readiness import ReadinessResponse, build_readiness_summary
 from .recovery import HostRunRecoveryResponse, build_host_run_recovery_response
 from .report_lifecycle import (
@@ -2132,8 +2133,9 @@ class AgentProposalEvaluationResponse(BaseModel):
 class ActionRequestProposalRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    gate_type: Literal["asset_approval", "target_selection"]
+    gate_type: Literal["asset_approval", "target_selection", "scope_amendment"]
     asset_ids: tuple[str, ...] = Field(min_length=1)
+    scope_roots: tuple[str, ...] = Field(default_factory=tuple)
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
     reason: str = Field(default="", max_length=1200)
     title: str | None = Field(default=None, max_length=240)
@@ -3916,10 +3918,12 @@ def create_app(
         if not asset_ids:
             raise ContractViolation("action request proposal requires at least one asset")
         assets = tuple(active_store.get_asset(engagement_id, asset_id) for asset_id in asset_ids)
-        if request.gate_type == "asset_approval":
+        if request.gate_type in {"asset_approval", "scope_amendment"}:
             allowed_ids = tuple(asset.asset_id for asset in assets if asset.status is AssetStatus.CANDIDATE)
             if not allowed_ids:
-                raise ContractViolation("asset approval proposal requires at least one candidate asset")
+                raise ContractViolation(
+                    "asset approval/scope amendment proposal requires at least one candidate asset"
+                )
         else:
             for asset in assets:
                 require_asset_approved(asset)
@@ -3970,6 +3974,7 @@ def create_app(
                     "prepare_host_runs": request.prepare_host_runs,
                     "risk_mode": request.risk_mode.value if request.risk_mode else "",
                     "skill_refs": list(request.skill_refs),
+                    "scope_roots": list(request.scope_roots),
                 },
                 sort_keys=True,
                 ensure_ascii=False,
@@ -3983,10 +3988,11 @@ def create_app(
             "source_checkpoint_namespace": "",
             "proposal_fingerprint": fingerprint,
         }
-        if request.gate_type == "asset_approval":
+        if request.gate_type in {"asset_approval", "scope_amendment"}:
             resume_payload.update(
                 {
                     "candidate_asset_ids": list(allowed_ids),
+                    **({"scope_roots": list(request.scope_roots)} if request.gate_type == "scope_amendment" else {}),
                     "approved_asset_ids": [
                         asset.asset_id for asset in active_store.list_assets(engagement_id) if asset.status is AssetStatus.APPROVED
                     ],
@@ -4019,12 +4025,21 @@ def create_app(
             risk="operator_gate",
             title=request.title
             or (
-                "Approve candidate assets"
+                "Approve candidate assets and extend scope"
+                if request.gate_type == "scope_amendment"
+                else "Approve candidate assets"
                 if request.gate_type == "asset_approval"
                 else "Confirm Host targets"
             ),
             proposed_action=request.proposed_action
             or (
+                (
+                    f"Approve {len(allowed_ids)} new candidate asset(s) and add "
+                    + ", ".join(request.scope_roots[:5])
+                    + " to the authorized scope."
+                )
+                if request.gate_type == "scope_amendment"
+                else
                 f"Approve or reject {len(allowed_ids)} candidate asset(s)."
                 if request.gate_type == "asset_approval"
                 else f"Confirm {len(allowed_ids)} approved target(s) and prepare isolated Host Mission(s)."
@@ -8848,6 +8863,36 @@ def create_app(
             existing_goal="",
             llm_router=_build_llm_intake_router_from_model_config(active_model_config_store),
         )
+        action_request_id = ""
+        asset_ids: tuple[str, ...] = ()
+        if response.amendment_kind == "scope_add" and response.requires_confirmation and response.detected_targets:
+            discoveries = _initial_discoveries(response.detected_targets)
+            ingestion = active_store.ingest_discovered_assets(
+                request.engagement_id,
+                discoveries,
+                actor=request.actor_id,
+            )
+            asset_ids = tuple(asset.asset_id for asset in ingestion.assets)
+            if asset_ids:
+                proposal = propose_action_request(
+                    request.engagement_id,
+                    ActionRequestProposalRequest(
+                        gate_type="scope_amendment",
+                        asset_ids=asset_ids,
+                        scope_roots=response.new_roots,
+                        actor_id=request.actor_id,
+                        reason=f"operator_intake.amended: {response.summary}",
+                        title="确认追加授权范围（operator amendment）",
+                        proposed_action=response.summary,
+                    ),
+                )
+                action_request_id = proposal.action_request.action_request_id
+        response = response.model_copy(
+            update={
+                "action_request_id": action_request_id,
+                "asset_ids": asset_ids,
+            }
+        )
         active_store.append_event(
             request.engagement_id,
             event_type="operator_intake.amended",
@@ -8863,6 +8908,8 @@ def create_app(
                     target.model_dump(mode="json") for target in response.detected_targets
                 ],
                 "existing_roots": list(response.existing_roots),
+                "action_request_id": action_request_id,
+                "asset_ids": list(asset_ids),
             },
         )
         return response
@@ -26662,6 +26709,49 @@ def _apply_action_request_control_plane_effects(
                 reason=reason or f"approve assets through ActionRequest {action_request.action_request_id}",
             )
         else:
+            store.reject_assets(
+                action_request.engagement_id,
+                actionable,
+                actor_id=actor_id,
+                reason=reason or f"reject assets through ActionRequest {action_request.action_request_id}",
+            )
+        return {"applied": True, "gate_type": gate_type, "decision": decision, "asset_ids": list(actionable)}
+
+    if gate_type == "scope_amendment":
+        asset_ids = bounded_ids("candidate_asset_ids")
+        actionable = tuple(
+            asset_id
+            for asset_id in asset_ids
+            if store.get_asset(action_request.engagement_id, asset_id).status is AssetStatus.CANDIDATE
+        )
+        scope_roots = tuple(
+            str(root)
+            for root in (action_request.resume_payload.get("scope_roots") or ())
+            if str(root).strip()
+        )
+        if decision == "approve":
+            if scope_roots:
+                store.append_scope_roots(
+                    action_request.engagement_id,
+                    scope_roots,
+                    actor_id=actor_id,
+                    reason=reason or f"approve scope amendment through ActionRequest {action_request.action_request_id}",
+                )
+            if actionable:
+                store.approve_assets(
+                    action_request.engagement_id,
+                    actionable,
+                    actor_id=actor_id,
+                    reason=reason or f"approve assets through ActionRequest {action_request.action_request_id}",
+                )
+            return {
+                "applied": True,
+                "gate_type": gate_type,
+                "decision": decision,
+                "asset_ids": list(actionable),
+                "scope_roots": list(scope_roots),
+            }
+        if actionable:
             store.reject_assets(
                 action_request.engagement_id,
                 actionable,
