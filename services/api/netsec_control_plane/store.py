@@ -361,16 +361,22 @@ class InMemoryControlPlaneStore:
         self.get_engagement(engagement_id)
         if not coverage:
             return
+        changes: dict[str, str] = {}
         for asset_id, status in coverage.items():
             asset = self._assets[engagement_id].get(asset_id)
             if asset is None:
                 continue
+            if asset.web_coverage == status:
+                continue
+            changes[asset_id] = status
             self._assets[engagement_id][asset_id] = asset.model_copy(update={"web_coverage": status})
+        if not changes:
+            return
         self.append_event(
             engagement_id,
             event_type="assets.web_coverage_updated",
             actor=actor_id,
-            payload={"coverage": dict(coverage)},
+            payload={"coverage": changes},
         )
 
     def approve_assets(

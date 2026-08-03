@@ -245,6 +245,9 @@ export function AssetsPage({
     probing: 0,
   };
   for (const asset of assets) {
+    if (asset.status !== "approved") {
+      continue;
+    }
     const status = asset.web_coverage || "uncovered";
     if (status in coverageCounts) {
       coverageCounts[status as keyof typeof coverageCounts] += 1;
@@ -311,6 +314,11 @@ export function AssetsPage({
           {discoveryWarnings.length ? (
             <span className="pipeline-warning">
               {L("generated.discoveryWarnings")}: {discoveryWarnings.slice(0, 3).join("；")}
+            </span>
+          ) : null}
+          {flowState?.blockers?.length ? (
+            <span className="pipeline-warning">
+              {L("generated.pipelineBlocker")}: {flowState.blockers[0]}
             </span>
           ) : null}
         </div>

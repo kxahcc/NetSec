@@ -3228,7 +3228,10 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "under the appropriate mode. "
                 "Always emit the complete web_assessment object: even when tools fail or the environment blocks a "
                 "probe, record the successful observations you have, mark blocked coverage items as blocked, and put "
-                "the failure causes into failure_attribution/repair_actions - never return an empty contract."
+                "the failure causes into failure_attribution/repair_actions - never return an empty contract. "
+                "If the runtime context already contains WebSurfaceAssessment observations (urls, services, "
+                "technologies, WAF/CDN), treat them as recorded evidence: do not re-probe the same URLs; fill "
+                "missing coverage items and produce channel hypotheses instead."
             ),
             "commit_boundary": (
                 "Only approved task target_asset_ids are committed. Candidate findings stay capped below verified Host proof "

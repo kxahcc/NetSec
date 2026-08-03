@@ -359,19 +359,24 @@ class SqlControlPlaneStore:
             return
         with self.engine.begin() as conn:
             self._get_engagement(conn, engagement_id)
+            changes: dict[str, str] = {}
             for asset_id, status in coverage.items():
                 try:
                     asset = self._get_asset(conn, engagement_id, asset_id)
                 except ContractViolation:
                     continue
+                if asset.web_coverage == status:
+                    continue
+                changes[asset_id] = status
                 self._upsert_asset(conn, engagement_id, asset.model_copy(update={"web_coverage": status}))
-            self._append_event(
-                conn,
-                engagement_id,
-                event_type="assets.web_coverage_updated",
-                actor=actor_id,
-                payload={"coverage": dict(coverage)},
-            )
+            if changes:
+                self._append_event(
+                    conn,
+                    engagement_id,
+                    event_type="assets.web_coverage_updated",
+                    actor=actor_id,
+                    payload={"coverage": changes},
+                )
 
     def approve_assets(
         self,

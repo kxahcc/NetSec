@@ -455,6 +455,8 @@ _web_surface_probe_last_attempt: dict[str, float] = {}
 _web_surface_probe_attempted: dict[str, set[str]] = {}
 _WEB_SURFACE_PROBE_COOLDOWN_SECONDS = 120.0
 _WEB_SURFACE_PROBE_CHUNK_SIZE = 200
+_passive_discovery_graph_continue_last: dict[str, float] = {}
+_PASSIVE_DISCOVERY_GRAPH_CONTINUE_COOLDOWN_SECONDS = 60.0
 
 
 class EngagementResponse(BaseModel):
@@ -10494,12 +10496,42 @@ def create_app(
                 ),
                 event=ingestion_result.event,
             )
+        if ingestion is not None and ingestion.assets and not request.profile.dry_run:
+            # New candidates just landed; nudge the authoritative graph so it
+            # re-evaluates discovery/approval and continues probing instead of
+            # waiting for a worker-triggered pass.
+            now = time.monotonic()
+            with _passive_discovery_bootstrap_lock:
+                last_continue = _passive_discovery_graph_continue_last.get(engagement_id, 0.0)
+                if now - last_continue >= _PASSIVE_DISCOVERY_GRAPH_CONTINUE_COOLDOWN_SECONDS:
+                    _passive_discovery_graph_continue_last[engagement_id] = now
+                    threading.Thread(
+                        target=lambda: _continue_graph_after_passive_discovery(
+                            engagement_id, request.actor_id
+                        ),
+                        daemon=True,
+                    ).start()
         return PassiveDiscoveryResponse(
             engagement_id=engagement_id,
             run=discovery_run,
             ingestion=ingestion,
             event=event,
         )
+
+    def _continue_graph_after_passive_discovery(engagement_id: str, actor: str) -> None:
+        try:
+            _execute_engagement_agent_graph(
+                engagement_id,
+                EngagementAgentGraphRunRequest(
+                    actor_id=actor,
+                    max_nodes=24,
+                    require_langgraph=True,
+                    handler_mode="production_plan",
+                    reason="continue authoritative graph after passive discovery pass",
+                ),
+            )
+        except Exception:  # noqa: BLE001 - best-effort continuation.
+            pass
 
     def _bootstrap_passive_discovery(engagement_id: str, actor: str) -> None:
         """Run one deterministic passive-discovery pass in the background.
@@ -10539,6 +10571,16 @@ def create_app(
                         "truncated": response.run.truncated,
                     },
                 )
+                if response.run.discoveries:
+                    now = time.monotonic()
+                    with _passive_discovery_bootstrap_lock:
+                        last_continue = _passive_discovery_graph_continue_last.get(engagement_id, 0.0)
+                        if now - last_continue >= _PASSIVE_DISCOVERY_GRAPH_CONTINUE_COOLDOWN_SECONDS:
+                            _passive_discovery_graph_continue_last[engagement_id] = now
+                            threading.Thread(
+                                target=lambda: _continue_graph_after_passive_discovery(engagement_id, actor),
+                                daemon=True,
+                            ).start()
             except Exception as exc:  # noqa: BLE001 - best-effort safety net.
                 try:
                     active_store.append_event(
@@ -10587,9 +10629,31 @@ def create_app(
                 if not approved_web_assets:
                     return
                 existing_assessment = active_store.get_web_assessment(engagement_id)
+                # Refresh coverage from the latest assessment first so a
+                # previously interrupted "probing" pass converges instead of
+                # leaving assets stuck in a transient state.
+                try:
+                    active_store.update_asset_web_coverage(
+                        engagement_id,
+                        _derive_asset_web_coverage(approved_web_assets, existing_assessment),
+                        actor_id=actor,
+                    )
+                except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
+                    pass
+                approved_web_assets = tuple(
+                    asset
+                    for asset in active_store.list_assets(engagement_id)
+                    if asset.status is AssetStatus.APPROVED
+                    and asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+                )
                 covered_asset_ids = (
                     set(existing_assessment.asset_ids) if existing_assessment is not None else set()
                 )
+                with _web_surface_bootstrap_lock:
+                    attempted = _web_surface_probe_attempted.setdefault(engagement_id, set())
+                    for asset in approved_web_assets:
+                        if asset.web_coverage == "probing":
+                            attempted.discard(asset.asset_id)
                 assets = tuple(
                     asset
                     for asset in approved_web_assets
@@ -10602,6 +10666,14 @@ def create_app(
                     _web_surface_probe_attempted.setdefault(engagement_id, set()).update(
                         asset.asset_id for asset in assets
                     )
+                try:
+                    active_store.update_asset_web_coverage(
+                        engagement_id,
+                        {asset.asset_id: "probing" for asset in assets},
+                        actor_id=actor,
+                    )
+                except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
+                    pass
                 # Priority: risk-flagged assets first, then deterministic
                 # ordering; large scopes are processed in chunks so each chunk
                 # records its assessment before the next one starts.
