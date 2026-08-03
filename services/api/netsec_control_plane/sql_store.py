@@ -65,7 +65,7 @@ from .store import (
     _utc_now,
 )
 
-SCHEMA_VERSION = "netsec-control-plane/5"
+SCHEMA_VERSION = "netsec-control-plane/6"
 
 metadata = MetaData()
 
@@ -205,6 +205,7 @@ class SqlControlPlaneStore:
     def initialize_schema(engine: Engine) -> None:
         metadata.create_all(engine)
         with engine.begin() as conn:
+            _reconcile_web_assessment_columns(conn)
             current_version = conn.execute(
                 select(control_plane_metadata.c.value).where(control_plane_metadata.c.key == "schema_version")
             ).scalar_one_or_none()
@@ -217,6 +218,7 @@ class SqlControlPlaneStore:
                 "netsec-control-plane/2",
                 "netsec-control-plane/3",
                 "netsec-control-plane/4",
+                "netsec-control-plane/5",
             }:
                 _migrate_schema(conn, current_version)
                 conn.execute(
@@ -1005,8 +1007,15 @@ def _migrate_schema(conn: Connection, current_version: str) -> None:
         "netsec-control-plane/2",
         "netsec-control-plane/3",
         "netsec-control-plane/4",
+        "netsec-control-plane/5",
     }:
         return
+    _reconcile_web_assessment_columns(conn)
+
+
+def _reconcile_web_assessment_columns(conn: Connection) -> None:
+    """Idempotently add JSON columns that newer control-plane builds require."""
+
     columns = {column["name"] for column in inspect(conn).get_columns("control_plane_web_assessments")}
     _add_json_column_if_missing(conn, columns, "asset_ids")
     _add_json_column_if_missing(conn, columns, "relations")
