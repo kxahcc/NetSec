@@ -15,6 +15,12 @@ from netsec_control_plane.agent_runtime import (
     AgentRuntimeTaskClaimRequest,
     claimable_task_from_snapshot,
 )
+from netsec_control_plane.agent_worker_runner import (
+    AGENT_GRAPH_TOOL_IDS,
+    AgentWorkerRunnerConfig,
+    _TaskToolRuntime,
+    _agent_graph_current_agent_id,
+)
 
 
 def _event(
@@ -237,3 +243,62 @@ def test_agent_spawn_task_keeps_parent_lineage_and_normal_claimability() -> None
     )
     assert claimed is not None
     assert claimed.parent_task_id == "task.parent"
+
+
+def test_agent_graph_current_agent_id_prefers_spawned_agent_id() -> None:
+    assert (
+        _agent_graph_current_agent_id(
+            {"task_id": "task.sub", "metadata": {"agent_graph_agent_id": "subagent_abc"}}
+        )
+        == "subagent_abc"
+    )
+    assert _agent_graph_current_agent_id({"task_id": "task.parent"}) == "task.parent"
+    assert {"agent_view_graph", "agent_spawn", "agent_send_message", "agent_wait", "agent_finish", "agent_stop"} <= AGENT_GRAPH_TOOL_IDS
+
+
+def test_agent_graph_tools_dispatch_via_nested_tool_call_and_resolve_agent_id() -> None:
+    class _FakeClient:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict[str, object]]] = []
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            self.posts.append((path, payload))
+            return {"result": {"wait_outcome": "waiting", "agent_id": "subagent_abc"}, "snapshot": {}}
+
+        def get_json(self, path: str) -> dict[str, object]:
+            return {
+                "engagement_id": "eng-graph",
+                "generated_at": "2026-01-01T00:00:00Z",
+                "agents": [],
+                "messages": [],
+                "roots": [],
+                "summary": {"total": 0},
+            }
+
+    client = _FakeClient()
+    runtime = _TaskToolRuntime(
+        client=client,
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://control-plane.test",
+            engagement_id="eng-graph",
+            actor_id="test",
+        ),
+        task={
+            "task_id": "task.sub",
+            "metadata": {"agent_graph_agent_id": "subagent_abc"},
+            "agent_role": "subagent",
+            "worker_kind": "subagent",
+        },
+        envelope={"risk_mode": "safe_mode", "scope_snapshot_id": "ss-1"},
+    )
+
+    # Direct dispatch.
+    runtime._call_tool_runtime("agent_wait", {"reason": "waiting", "timeout_seconds": 60})
+    assert client.posts[-1][0].endswith("/agents/subagent_abc:wait")
+
+    # Nested tool_call dispatch (the stable bootstrap path).
+    runtime._call_tool_runtime(
+        "tool_call",
+        {"tool_id": "agent_finish", "arguments": {"result_summary": "done", "report_to_parent": True}},
+    )
+    assert client.posts[-1][0].endswith("/agents/subagent_abc:finish")

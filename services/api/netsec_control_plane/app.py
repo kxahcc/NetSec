@@ -6124,7 +6124,7 @@ def create_app(
                 agent_role=role,
                 status="ready",
                 mission_id="",
-                conversation_id="",
+                conversation_id=f"session.{engagement_id}.subagent.{agent_id}",
                 graph_run_id="",
                 parent_mission_id="",
                 title=request.name,

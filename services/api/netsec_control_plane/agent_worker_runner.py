@@ -2053,12 +2053,14 @@ class _TaskToolRuntime:
             tool_id = nested_tool_id
             arguments = {
                 **nested_arguments,
-                **(
+                **( 
                     {"reason": str(arguments.get("reason") or nested_arguments.get("reason"))}
                     if arguments.get("reason") or nested_arguments.get("reason")
                     else {}
                 ),
             }
+            if tool_id in AGENT_GRAPH_TOOL_IDS:
+                return self._call_agent_graph_tool(tool_id, arguments)
         else:
             confirmed = self._consume_tool_gate(tool_id, arguments)
         tool_id = _canonical_knowledge_tool_id(tool_id)
@@ -2093,7 +2095,7 @@ class _TaskToolRuntime:
     def _call_agent_graph_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
         engagement_id = self.config.engagement_id
         base = f"/engagements/{quote(engagement_id, safe='')}/agent-graph"
-        current_agent_id = str(self.task.get("task_id") or "")
+        current_agent_id = _agent_graph_current_agent_id(self.task)
         try:
             if tool_id == "agent_view_graph":
                 payload = self.client.get_json(base)
@@ -2587,7 +2589,7 @@ class _TaskToolRuntime:
 
     def _inspect_control_plane_tools(self, tool_id: str, arguments: dict[str, Any]) -> Any | None:
         agent_role = str(self.task.get("agent_role") or "supervisor")
-        if agent_role not in {"supervisor", "web_asset_intelligence", "host_pentest"}:
+        if agent_role not in {"supervisor", "web_asset_intelligence", "host_pentest", "subagent"}:
             agent_role = "supervisor"
         try:
             catalog = self.client.post_json(
@@ -2768,7 +2770,7 @@ class _TaskToolRuntime:
             )
         server_id, tool_name = parts[1], parts[2]
         agent_role = str(self.task.get("agent_role") or "supervisor")
-        if agent_role not in {"supervisor", "web_asset_intelligence", "host_pentest"}:
+        if agent_role not in {"supervisor", "web_asset_intelligence", "host_pentest", "subagent"}:
             agent_role = "supervisor"
         try:
             response = self.client.post_json(
@@ -3879,6 +3881,19 @@ def _agent_inbox_messages_from_task(task: dict[str, Any]) -> tuple[str, ...]:
     if not isinstance(raw, (list, tuple)):
         return ()
     return tuple(str(item).strip() for item in raw if str(item).strip())
+
+
+def _agent_graph_current_agent_id(task: dict[str, Any]) -> str:
+    """Resolve the graph agent id for the currently claimed task.
+
+    A spawned subagent carries ``metadata.agent_graph_agent_id`` (e.g.
+    ``subagent_abc``) which differs from its runtime task id.  Parents that
+    were auto-registered use their task id as the agent id, so the fallback
+    keeps supervisor-originated calls working.
+    """
+
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    return str(metadata.get("agent_graph_agent_id") or task.get("task_id") or "")
 
 
 def _clear_agent_inbox(

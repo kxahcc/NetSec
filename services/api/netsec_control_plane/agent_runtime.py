@@ -2602,12 +2602,16 @@ def _int(value: Any, *, default: int) -> int:
 
 
 def _agent_role(value: str) -> AgentRuntimeRole:
+    if value == "subagent":
+        return "subagent"
     if value in {"web_asset_intelligence", "host_pentest", "knowledge", "skill_distiller", "skill_reviewer", "evidence_judge"}:
         return value  # type: ignore[return-value]
     return "supervisor"
 
 
 def _worker_kind_for_role(role: AgentRuntimeRole, *, current_phase: str) -> AgentRuntimeWorkerKind:
+    if role == "subagent":
+        return "subagent"
     if role == "web_asset_intelligence":
         if current_phase in {"asset_discovery", "scope_confirmation", "asset_review"}:
             return "passive_recon"
