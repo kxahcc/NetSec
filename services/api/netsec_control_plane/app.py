@@ -6107,6 +6107,23 @@ def create_app(
         elif graph.agents:
             parent_id = graph.roots[0] if graph.roots else graph.agents[0].agent_id
         agent_id = new_agent_id("subagent")
+        skills = tuple(
+            str(item).strip()
+            for item in request.skills
+            if str(item).strip()
+        )[:5]
+        if skills:
+            known_skills = {
+                skill.name
+                for skill in active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))
+            }
+            missing_skills = [name for name in skills if name not in known_skills]
+            if missing_skills:
+                raise ContractViolation(
+                    "agent_spawn references unknown or unapproved skills: "
+                    + ", ".join(missing_skills[:5])
+                    + "; list approved skills with skill_search and retry with valid names."
+                )
         role = (
             request.agent_role
             if request.agent_role in _SUBAGENT_AGENT_ROLES
@@ -6141,7 +6158,7 @@ def create_app(
                     "source": "agent_spawn",
                     "agent_graph_parent": parent_id or "",
                     "agent_graph_agent_id": agent_id,
-                    "skills": list(request.skills),
+                    "skills": list(skills),
                     "scope_snapshot_id": request.scope_snapshot_id,
                     "risk_mode": request.risk_mode,
                     "inherit_context": request.inherit_context,
@@ -6178,7 +6195,7 @@ def create_app(
                 "role": task.agent_role,
                 "worker_kind": task.worker_kind,
                 "task_id": task.task_id,
-                "skills": list(request.skills),
+                "skills": list(skills),
                 "objective": request.task,
                 "scope_snapshot_id": request.scope_snapshot_id,
                 "risk_mode": request.risk_mode,
