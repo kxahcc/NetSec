@@ -885,7 +885,7 @@ def _engagement_graph_production_service_caller(
                 except Exception:  # noqa: BLE001 - bootstrap is a best-effort safety net.
                     pass
         if call.node_id == "web_surface_assessment" and web_surface_bootstrap is not None:
-            if not web_surface_bootstrap_started[0] and global_state.web_assessment_id is None:
+            if not web_surface_bootstrap_started[0]:
                 web_surface_bootstrap_started[0] = True
                 try:
                     web_surface_bootstrap()

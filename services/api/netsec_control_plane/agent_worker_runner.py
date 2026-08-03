@@ -3366,6 +3366,13 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
         "failure_attribution",
         "repair_actions",
     )
+    node_contract = _node_output_contract(envelope=envelope, task=task)
+    node_required_refs = tuple(
+        str(item).strip()
+        for item in (node_contract.get("node_required_refs") or ())
+        if str(item).strip()
+    )
+    required_keys = tuple(dict.fromkeys((*contract_keys, *node_required_refs)))
     user = {
         "task_id": task.get("task_id"),
         "worker_kind": task.get("worker_kind"),
@@ -3396,12 +3403,17 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
         "budget": envelope.get("budget"),
         "response_format": {
             "type": "json_object",
-            "required_keys": contract_keys,
+            "required_keys": required_keys,
             "status_values": ["running", "waiting_user", "blocked", "deferred", "completed", "failed"],
             "json_only": True,
             "markdown_fences": False,
             "narrative_outside_json": False,
             "repeat_prior_tool_calls": False,
+            "contract_rule": (
+                "The final JSON object must contain every required key listed above. Web/asset workers must "
+                "include the complete web_assessment object from node_output_contract; do not answer with "
+                "chosen_action/tool_calls/thought_summary-only structures."
+            ),
         },
         "interaction_style": {
             "visible_analysis_before_tools": (
@@ -3452,7 +3464,9 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
                     f"did not emit: {contract_retry_summary}. Retry now and return the complete required "
                     "output contract as one compact JSON object without Markdown fences. Do not re-run "
                     "tools whose observations are already recorded unless a new tool call is genuinely "
-                    "needed to produce the missing contract fields."
+                    "needed to produce the missing contract fields. A response shaped like "
+                    "chosen_action/tool_calls/thought_summary is invalid: the JSON top-level keys must "
+                    "match the required contract keys (for Web workers that includes web_assessment)."
                 ),
             }
         )

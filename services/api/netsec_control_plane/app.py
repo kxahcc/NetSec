@@ -451,7 +451,8 @@ _EXPLICIT_RUNTIME_DISPATCH_WORKERS = {
 _passive_discovery_bootstrap_lock = threading.Lock()
 _passive_discovery_bootstrap_started: set[str] = set()
 _web_surface_bootstrap_lock = threading.Lock()
-_web_surface_bootstrap_started: set[str] = set()
+_web_surface_probe_last_attempt: dict[str, float] = {}
+_WEB_SURFACE_PROBE_COOLDOWN_SECONDS = 120.0
 
 
 class EngagementResponse(BaseModel):
@@ -7308,6 +7309,13 @@ def create_app(
                 engagement_id, request.actor_id
             ),
         )
+        try:
+            # Coverage-driven safety net: every graph pass re-checks approved
+            # Web/domain assets that are not yet covered by an assessment and
+            # probes them in the background (bounded by a cooldown).
+            _bootstrap_web_surface_probe(engagement_id, request.actor_id)
+        except Exception:  # noqa: BLE001 - best-effort safety net.
+            pass
         host_stage_materializations = _materialize_host_stages_after_graph_run(
             engagement_id=engagement_id,
             request=request,
@@ -10471,7 +10479,7 @@ def create_app(
         def _run() -> None:
             try:
                 active_store.get_engagement(engagement_id)
-                run_passive_discovery(
+                response = run_passive_discovery(
                     engagement_id,
                     PassiveDiscoveryRequest(
                         profile=PassiveDiscoveryProfile(dry_run=False),
@@ -10479,8 +10487,27 @@ def create_app(
                         actor_id=actor,
                     ),
                 )
-            except Exception:  # noqa: BLE001 - best-effort safety net.
-                return
+                active_store.append_event(
+                    engagement_id,
+                    event_type="passive_discovery.bootstrap_completed",
+                    actor=actor,
+                    payload={
+                        "discovery_count": len(response.run.discoveries),
+                        "relation_count": len(response.run.relations),
+                        "warnings": list(response.run.warnings)[:20],
+                        "truncated": response.run.truncated,
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - best-effort safety net.
+                try:
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="passive_discovery.bootstrap_failed",
+                        actor=actor,
+                        payload={"error": str(exc)[:1600]},
+                    )
+                except Exception:  # noqa: BLE001 - never raise from a bootstrap.
+                    return
 
         threading.Thread(
             target=_run,
@@ -10489,36 +10516,45 @@ def create_app(
         ).start()
 
     def _bootstrap_web_surface_probe(engagement_id: str, actor: str) -> None:
-        """Run one deterministic Web/API surface probe pass in the background.
+        """Run a coverage-driven deterministic Web/API surface probe in background.
 
         This is the safety net behind the ``web_surface_assessment`` graph
-        node: approved Web/domain assets are probed with the local registry
-        adapters (pd-httpx without tech-detect model download, whatweb, tlsx,
-        wafw00f, cdncheck) and the result is recorded as a target-bound
-        WebAssessmentRecord.  The LLM worker remains the primary path; when it
-        fails its structured-output contract, the recorded assessment still
-        lets Stage 1 complete with real observations instead of an empty skip.
+        node: approved Web/domain assets that are not yet covered by the latest
+        assessment are probed with the local registry adapters (pd-httpx
+        without tech-detect model download, whatweb, tlsx, wafw00f, cdncheck)
+        and the result is recorded as a target-bound WebAssessmentRecord.
+        Every graph pass re-checks coverage (bounded by a cooldown), so
+        subdomains discovered after the first probe still get measured instead
+        of silently staying at "root domain only".
         """
 
+        now = time.monotonic()
         with _web_surface_bootstrap_lock:
-            if engagement_id in _web_surface_bootstrap_started:
+            if now - _web_surface_probe_last_attempt.get(engagement_id, 0.0) < _WEB_SURFACE_PROBE_COOLDOWN_SECONDS:
                 return
-            _web_surface_bootstrap_started.add(engagement_id)
+            _web_surface_probe_last_attempt[engagement_id] = now
 
         def _run() -> None:
             try:
                 active_store.get_engagement(engagement_id)
-                assets = tuple(
+                approved_web_assets = tuple(
                     asset
                     for asset in active_store.list_assets(engagement_id)
                     if asset.status is AssetStatus.APPROVED
                     and asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
                 )
+                if not approved_web_assets:
+                    return
+                existing_assessment = active_store.get_web_assessment(engagement_id)
+                covered_asset_ids = (
+                    set(existing_assessment.asset_ids) if existing_assessment is not None else set()
+                )
+                assets = tuple(
+                    asset
+                    for asset in approved_web_assets
+                    if asset.asset_id not in covered_asset_ids
+                )
                 if not assets:
-                    # No approved Web/domain assets yet; allow a later graph
-                    # pass to retry once the operator approves candidates.
-                    with _web_surface_bootstrap_lock:
-                        _web_surface_bootstrap_started.discard(engagement_id)
                     return
                 active_quotas = _active_quotas_for_engagement(active_store, engagement_id)
                 try:
