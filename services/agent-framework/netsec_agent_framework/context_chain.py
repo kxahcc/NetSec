@@ -42,7 +42,7 @@ class KnowledgeRetrievalGuardState(BaseModel):
     rounds_used: int = Field(default=0, ge=0)
     token_budget: int = Field(default=6000, ge=256, le=100_000)
     tokens_used: int = Field(default=0, ge=0)
-    timeout_seconds: float = Field(default=8.0, ge=0.5, le=120.0)
+    timeout_seconds: float = Field(default=20.0, ge=0.5, le=120.0)
     failure_threshold: int = Field(default=2, ge=1, le=10)
     consecutive_failures: int = Field(default=0, ge=0)
     circuit_open: bool = False

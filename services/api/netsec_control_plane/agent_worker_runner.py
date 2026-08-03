@@ -126,6 +126,9 @@ class AgentWorkerRunnerConfig:
 MAX_CONTRACT_AUTO_RETRIES = 3
 MAX_ARTIFACT_READS = 3
 MAX_RESOURCE_READS_PER_TASK = 15
+_STAGE1_OBSERVATION_WORKERS = frozenset(
+    {"passive_recon", "dns_ownership", "web_surface", "technology_waf", "safe_validation"}
+)
 
 
 @dataclass(frozen=True)
@@ -2026,8 +2029,8 @@ class _TaskToolRuntime:
                 request_arguments=arguments,
             )
         self.knowledge_retrieval_guard["rounds_used"] += 1
-        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-knowledge-gateway")
-        try:
+
+        def _submit_gateway_call() -> Any:
             if tool_id == "knowledge_search":
                 payload = {
                     "query": str(arguments.get("query") or ""),
@@ -2043,25 +2046,23 @@ class _TaskToolRuntime:
                     "include_untrusted": bool(arguments.get("include_untrusted", True)),
                     "include_expired": bool(arguments.get("include_expired", False)),
                 }
-                future = executor.submit(self.client.post_json, "/knowledge:search", payload)
-            elif tool_id == "knowledge_get_chunk":
+                return self.client.post_json("/knowledge:search", payload)
+            if tool_id == "knowledge_get_chunk":
                 source_id = _required_knowledge_argument(arguments, "source_id", tool_id)
                 version = _required_knowledge_argument(arguments, "version", tool_id)
                 chunk_id = _required_knowledge_argument(arguments, "chunk_id", tool_id)
-                future = executor.submit(
-                    self.client.get_json,
-                    f"/knowledge/chunks/{quote(source_id, safe='')}/{quote(version, safe='')}/{quote(chunk_id, safe='')}",
+                return self.client.get_json(
+                    f"/knowledge/chunks/{quote(source_id, safe='')}/{quote(version, safe='')}/{quote(chunk_id, safe='')}"
                 )
-            elif tool_id == "knowledge_get_section":
+            if tool_id == "knowledge_get_section":
                 source_id = _required_knowledge_argument(arguments, "source_id", tool_id)
                 version = _required_knowledge_argument(arguments, "version", tool_id)
                 parent_section_id = _required_knowledge_argument(arguments, "parent_section_id", tool_id)
                 query = urlencode({"max_chars": max(1, min(200_000, int(arguments.get("max_chars") or 12000)))})
-                future = executor.submit(
-                    self.client.get_json,
-                    f"/knowledge/sections/{quote(source_id, safe='')}/{quote(version, safe='')}/{quote(parent_section_id, safe='')}?{query}",
+                return self.client.get_json(
+                    f"/knowledge/sections/{quote(source_id, safe='')}/{quote(version, safe='')}/{quote(parent_section_id, safe='')}?{query}"
                 )
-            elif tool_id == "knowledge_graph_expand":
+            if tool_id == "knowledge_graph_expand":
                 payload = {
                     "entity_ids": list(_strings(arguments.get("entity_ids")))[:20],
                     "entity_names": list(_strings(arguments.get("entity_names")))[:20],
@@ -2070,24 +2071,38 @@ class _TaskToolRuntime:
                     "max_hops": max(1, min(2, int(arguments.get("max_hops") or 1))),
                     "max_results": max(1, min(200, int(arguments.get("max_results") or 40))),
                 }
-                future = executor.submit(self.client.post_json, "/knowledge/graph:expand", payload)
-            elif tool_id == "knowledge_verify_citation":
+                return self.client.post_json("/knowledge/graph:expand", payload)
+            if tool_id == "knowledge_verify_citation":
                 payload = {
                     key: _required_knowledge_argument(arguments, key, tool_id)
                     for key in ("source_id", "version", "chunk_id", "content_sha256", "text_sha256")
                 }
-                future = executor.submit(self.client.post_json, "/knowledge/citations:verify", payload)
-            elif tool_id == "knowledge_get_document_metadata":
+                return self.client.post_json("/knowledge/citations:verify", payload)
+            if tool_id == "knowledge_get_document_metadata":
                 source_id = _required_knowledge_argument(arguments, "source_id", tool_id)
                 version = str(arguments.get("version") or "").strip()
                 query = f"?{urlencode({'version': version})}" if version else ""
-                future = executor.submit(
-                    self.client.get_json,
-                    f"/knowledge/sources/{quote(source_id, safe='')}/metadata{query}",
+                return self.client.get_json(f"/knowledge/sources/{quote(source_id, safe='')}/metadata{query}")
+            raise ValueError(f"unsupported knowledge tool {tool_id}")  # pragma: no cover
+
+        timeout_seconds = float(self.knowledge_retrieval_guard["timeout_seconds"])
+        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-knowledge-gateway")
+        try:
+            future = executor.submit(_submit_gateway_call)
+            try:
+                result = future.result(timeout=timeout_seconds)
+            except TimeoutError:
+                # One internal retry: the first attempt often pays connection
+                # warm-up or a cold reranker/OpenSearch path; retrying inside
+                # the tool avoids burning an extra LLM round on a transient
+                # gateway timeout.
+                executor.shutdown(wait=False)
+                executor = ThreadPoolExecutor(
+                    max_workers=1,
+                    thread_name_prefix="agent-knowledge-gateway-retry",
                 )
-            else:  # pragma: no cover - guarded by NATIVE_KNOWLEDGE_TOOL_IDS.
-                raise ValueError(f"unsupported knowledge tool {tool_id}")
-            result = future.result(timeout=float(self.knowledge_retrieval_guard["timeout_seconds"]))
+                future = executor.submit(_submit_gateway_call)
+                result = future.result(timeout=max(timeout_seconds * 1.5, 30.0))
             result, token_count, truncated = self._fit_knowledge_gateway_result(tool_id, result, arguments)
             self.knowledge_retrieval_guard.update(
                 {
@@ -2134,7 +2149,7 @@ class _TaskToolRuntime:
             "rounds_used": max(0, int(guard.get("rounds_used") or 0)),
             "token_budget": max(256, min(100_000, int(guard.get("token_budget") or 6000))),
             "tokens_used": max(0, int(guard.get("tokens_used") or 0)),
-            "timeout_seconds": max(0.5, min(120.0, float(guard.get("timeout_seconds") or 8.0))),
+            "timeout_seconds": max(0.5, min(120.0, float(guard.get("timeout_seconds") or 20.0))),
             "failure_threshold": max(1, min(10, int(guard.get("failure_threshold") or 2))),
             "consecutive_failures": max(0, int(guard.get("consecutive_failures") or 0)),
             "circuit_open": bool(guard.get("circuit_open", False)),
@@ -2800,6 +2815,13 @@ def _load_task_execution_envelope(
     callable_tools = tool_catalog.get("callable_tools") if isinstance(tool_catalog.get("callable_tools"), list) else []
     gated_tools = tool_catalog.get("gated_tools") if isinstance(tool_catalog.get("gated_tools"), list) else []
     tool_intent_candidates = [*callable_tools, *gated_tools]
+    risk_mode = _risk_mode_from_context(context)
+    if str(task.get("worker_kind") or "") in _STAGE1_OBSERVATION_WORKERS:
+        # Stage 1 is observation-only.  Gated tools (content discovery,
+        # scanners, validators) stay visible but become blocked-with-reason
+        # instead of pausing the whole task on a human gate; their needs are
+        # recorded as Stage 2 candidates.
+        risk_mode = "safe_mode"
     return {
         "schema_version": "netsec.agent_node_execution_envelope/1",
         "execution_id": _stable_execution_id(config.engagement_id, str(task.get("task_id") or ""), str(context.get("context_fingerprint") or "")),
@@ -2811,7 +2833,7 @@ def _load_task_execution_envelope(
         "node_title": str(task.get("title") or "Agent runtime task"),
         "agent_role": role,
         "node_phase": str(task.get("phase") or context.get("current_phase") or ""),
-        "risk_mode": _risk_mode_from_context(context),
+        "risk_mode": risk_mode,
         "autonomy_mode": _autonomy_mode_from_context(context),
         "response_language": "zh-CN" if prompt_brief.get("response_language") == "zh-CN" else "en-US",
         "response_language_instruction": str(prompt_brief.get("response_language_instruction") or ""),

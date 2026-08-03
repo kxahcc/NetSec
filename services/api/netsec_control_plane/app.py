@@ -243,6 +243,7 @@ from netsec_web_intel_agent import (
 )
 
 from .agent_actions import append_runtime_worker_report_action_candidates, collect_agent_action_candidates
+from .agent_worker_runner import MAX_CONTRACT_AUTO_RETRIES
 from .agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 from .agent_framework_bridge import (
     EngagementAgentFrameworkStateResponse,
@@ -449,7 +450,8 @@ _EXPLICIT_RUNTIME_DISPATCH_WORKERS = {
 
 
 _passive_discovery_bootstrap_lock = threading.Lock()
-_passive_discovery_bootstrap_started: set[str] = set()
+_passive_discovery_bootstrap_last: dict[str, float] = {}
+_PASSIVE_DISCOVERY_RERUN_COOLDOWN_SECONDS = 900.0
 _web_surface_bootstrap_lock = threading.Lock()
 _web_surface_probe_last_attempt: dict[str, float] = {}
 _web_surface_probe_attempted: dict[str, set[str]] = {}
@@ -5700,17 +5702,57 @@ def create_app(
             if event.event_type == "agent_runtime.web_assessment_committed"
         )
         web_contract_rejected = any(event.event_type == "agent_runtime.web_output_rejected" for event in web_events)
-        effective_status = "deferred" if request.status == "completed" and web_contract_rejected else request.status
+        task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
+        contract_failure_count = int(task_metadata.get("contract_failure_count") or 0)
+        rejection_reason = next(
+            (
+                str(event.payload.get("reason") or "")
+                for event in web_events
+                if event.event_type == "agent_runtime.web_output_rejected"
+            ),
+            "web_assessment_contract_invalid",
+        )
+        contract_auto_retry = web_contract_rejected and contract_failure_count < MAX_CONTRACT_AUTO_RETRIES
+        effective_status = (
+            "ready"
+            if contract_auto_retry
+            else "deferred" if request.status == "completed" and web_contract_rejected else request.status
+        )
         effective_blockers = (
             _dedupe_preserve_order((*request.blockers, "web_output_contract_rejected"))
             if web_contract_rejected
             else request.blockers
         )
         effective_next_action = (
-            "Repair the structured Worker output contract or approved target binding, then retry this task."
+            (
+                f"自动重试（第 {contract_failure_count + 1}/{MAX_CONTRACT_AUTO_RETRIES} 次）：修正 "
+                f"web_assessment 输出契约（{rejection_reason}）。"
+                if contract_auto_retry
+                else "Repair the structured Worker output contract or approved target binding, then retry this task."
+            )
             if web_contract_rejected
             else request.next_action
         )
+        effective_metadata = {
+            **task.metadata,
+            **request.metadata,
+            "web_output_contract_rejected": web_contract_rejected,
+            "contract_failure_count": (
+                contract_failure_count + 1 if contract_auto_retry else task_metadata.get("contract_failure_count", 0)
+            ),
+            "last_worker_report_id": report_id,
+            "last_worker_report_summary": request.summary,
+            "last_worker_report_at": reported_at.isoformat(),
+            "last_worker_report_metrics": request.metrics,
+            "last_worker_report_artifact_refs": list(request.artifact_refs),
+        }
+        if contract_auto_retry:
+            effective_metadata.update(
+                {
+                    "contract_retry_summary": rejection_reason,
+                    "auto_continue_reason": "web_output_contract_retry",
+                }
+            )
         updated_task = task.model_copy(
             update={
                 "status": effective_status,
@@ -5720,16 +5762,7 @@ def create_app(
                     (*task.evidence_refs, *request.evidence_refs, *committed_web_evidence_refs)
                 ),
                 "updated_at": reported_at,
-                "metadata": {
-                    **task.metadata,
-                    **request.metadata,
-                    "web_output_contract_rejected": web_contract_rejected,
-                    "last_worker_report_id": report_id,
-                    "last_worker_report_summary": request.summary,
-                    "last_worker_report_at": reported_at.isoformat(),
-                    "last_worker_report_metrics": request.metrics,
-                    "last_worker_report_artifact_refs": list(request.artifact_refs),
-                },
+                "metadata": effective_metadata,
             }
         )
         update_event = active_store.append_event(
@@ -8754,6 +8787,12 @@ def create_app(
             model_provider = active_model_config_store.get_role_status("host_pentest")
         except ValueError:
             model_provider = None
+        if model_provider is not None and not model_provider.configured:
+            primary_status = active_model_config_store.get_status()
+            if primary_status.configured:
+                # The host role inherits the configured primary provider; a
+                # missing per-role override must not block Stage 2 readiness.
+                model_provider = model_provider.model_copy(update={"configured": True})
         return _build_flow_state(
             engagement_id,
             assets=active_store.list_assets(engagement_id),
@@ -8781,6 +8820,10 @@ def create_app(
             model_provider = active_model_config_store.get_role_status("host_pentest")
         except ValueError:
             model_provider = None
+        if model_provider is not None and not model_provider.configured:
+            primary_status = active_model_config_store.get_status()
+            if primary_status.configured:
+                model_provider = model_provider.model_copy(update={"configured": True})
         flow_state = _build_flow_state(
             engagement_id,
             assets=assets,
@@ -10545,9 +10588,10 @@ def create_app(
         """
 
         with _passive_discovery_bootstrap_lock:
-            if engagement_id in _passive_discovery_bootstrap_started:
+            now = time.monotonic()
+            if now - _passive_discovery_bootstrap_last.get(engagement_id, 0.0) < _PASSIVE_DISCOVERY_RERUN_COOLDOWN_SECONDS:
                 return
-            _passive_discovery_bootstrap_started.add(engagement_id)
+            _passive_discovery_bootstrap_last[engagement_id] = now
 
         def _run() -> None:
             try:
@@ -10569,6 +10613,10 @@ def create_app(
                         "relation_count": len(response.run.relations),
                         "warnings": list(response.run.warnings)[:20],
                         "truncated": response.run.truncated,
+                        "auto_retry_scheduled": (
+                            len(response.run.discoveries) <= 1
+                            and len(response.run.warnings) > 0
+                        ),
                     },
                 )
                 if response.run.discoveries:

@@ -69,6 +69,7 @@ export function AgentRepairPanel({
           const actionPending = pendingActionId === action.action_id;
           const inspectBeforeRetry = action.action_type === "inspect_host_runtime";
           const blocker = String(action.suggested_profile_updates?.["runtime.blocker_category"] || action.risk || "");
+          const waitingForUser = blocker === "operator_gate" || action.status === "waiting_user";
           const workerKind = String(action.suggested_profile_updates?.["runtime.worker_kind"] || "").replace(/_/g, " ");
           return (
             <div className="gate-card" key={action.action_id}>
@@ -76,7 +77,9 @@ export function AgentRepairPanel({
                 <Space size={8} wrap>
                   <strong>{roleLabel(action.agent_role, L)}</strong>
                   {workerKind ? <Badge tone="neutral">{workerKind}</Badge> : null}
-                  <Badge tone="warn">{L("generated.repairRequired")}</Badge>
+                  <Badge tone={waitingForUser ? "neutral" : "warn"}>
+                    {waitingForUser ? L("generated.waitingForYourConfirmation") : L("generated.repairRequired")}
+                  </Badge>
                 </Space>
                 <Text>{compact(repairOperatorAction(action, L), 240)}</Text>
                 <Space className="gate-actions" size={8} wrap>
