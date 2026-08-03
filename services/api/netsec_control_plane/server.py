@@ -58,6 +58,10 @@ class ServerSettings(BaseModel):
     agent_worker_max_turns_per_task: int = Field(default=12, ge=1, le=64)
     agent_worker_max_total_turns_per_task: int = Field(default=48, ge=1, le=500)
     agent_worker_execute_tools: bool = True
+    interaction_callback_enabled: bool = True
+    interaction_callback_host: str = "127.0.0.1"
+    interaction_callback_port: int = Field(default=19090, ge=1, le=65535)
+    interaction_callback_public_url: str = ""
     system_config_path: str = "runtime/config/system.json"
     system_secret_path: str = "runtime/secrets/system.env"
 

@@ -319,6 +319,15 @@ from .agent_graph import (
     new_message_id,
 )
 from .agent_interrupts import signal_agent_task_interrupt
+from .interactions import (
+    InteractionPollRequest,
+    InteractionPollResponse,
+    InteractionServer,
+    InteractionStartRequest,
+    InteractionStartResponse,
+    InteractionStatusResponse,
+    InteractionStore,
+)
 from .subagent_profiles import SubagentProfileRegistry, apply_profile_to_spawn
 from .conformance import ConformanceReportResponse, build_conformance_report
 from .conversation_memory import (
@@ -3044,6 +3053,16 @@ def create_app(
         if enable_background_services and active_settings.agent_worker_mode == "embedded"
         else None
     )
+    interaction_store = InteractionStore()
+    interaction_server = (
+        InteractionServer(
+            interaction_store,
+            host=active_settings.interaction_callback_host,
+            port=active_settings.interaction_callback_port,
+        )
+        if active_settings.interaction_callback_enabled
+        else None
+    )
 
     def _agent_worker_status_snapshot() -> dict[str, Any]:
         status = (
@@ -3084,11 +3103,15 @@ def create_app(
     async def lifespan(_: FastAPI):
         if agent_worker_daemon is not None:
             agent_worker_daemon.start()
+        if interaction_server is not None:
+            interaction_server.start()
         if knowledge_maintenance_daemon is not None:
             knowledge_maintenance_daemon.start()
         try:
             yield
         finally:
+            if interaction_server is not None:
+                interaction_server.stop()
             if knowledge_maintenance_daemon is not None:
                 knowledge_maintenance_daemon.stop()
             if agent_worker_daemon is not None:
@@ -6640,6 +6663,52 @@ def create_app(
                 events=active_store.list_events(engagement_id),
             ),
         )
+
+    @app.post("/interactions:start", response_model=InteractionStartResponse)
+    def start_interaction(request: InteractionStartRequest) -> InteractionStartResponse:
+        if interaction_server is None:
+            raise ContractViolation(
+                "interaction callback channel is disabled; enable interaction_callback in launch settings."
+            )
+        token, callback_url, expires_at = interaction_store.start(
+            purpose=request.purpose,
+            ttl_seconds=request.ttl_seconds,
+            public_base_url=active_settings.interaction_callback_public_url,
+        )
+        return InteractionStartResponse(
+            token=token,
+            callback_url=callback_url,
+            expires_at=expires_at.isoformat(),
+            purpose=request.purpose,
+        )
+
+    @app.post("/interactions:poll", response_model=InteractionPollResponse)
+    def poll_interaction(request: InteractionPollRequest) -> InteractionPollResponse:
+        after = None
+        if request.after:
+            try:
+                after = datetime.fromisoformat(request.after.replace("Z", "+00:00"))
+            except ValueError:
+                after = None
+        entry, records = interaction_store.poll(request.token, after=after)
+        if entry is None:
+            return InteractionPollResponse(token=request.token, found=False)
+        return InteractionPollResponse(
+            token=request.token,
+            found=True,
+            expires_at=entry.expires_at.isoformat(),
+            purpose=entry.purpose,
+            records=tuple(record.to_dict() for record in records),
+        )
+
+    @app.get("/interactions:status", response_model=InteractionStatusResponse)
+    def interaction_status() -> InteractionStatusResponse:
+        snapshot = interaction_server.snapshot() if interaction_server is not None else {
+            "enabled": False,
+            "host": active_settings.interaction_callback_host,
+            "port": active_settings.interaction_callback_port,
+        }
+        return InteractionStatusResponse(**snapshot)
 
     def _deliver_agent_inbox(
         *,

@@ -940,7 +940,7 @@ def _phase_filters(agent_role: AgentToolRole, current_phase: str) -> tuple[str, 
             return ("asset_discovery", "scope_confirmation", "target_confirmation", "web_enumeration")
         if current_phase in {"web_surface_assessment", "web_surface_coverage"}:
             return ("web_surface_assessment", "web_surface_coverage", "service_enumeration", "web_enumeration", "vulnerability_hypothesis", "validation")
-        return ("web_surface_assessment", "web_enumeration", "service_enumeration")
+        return ("web_surface_assessment", "web_enumeration", "service_enumeration", "vulnerability_hypothesis", "validation")
     if agent_role == "host_pentest":
         if current_phase in {"host_run_start", "host_pentest_running", "host_run_review"}:
             return (

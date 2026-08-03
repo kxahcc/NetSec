@@ -328,6 +328,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Fail the task when the configured model provider is unavailable instead of falling back to dry-run LLM.",
     )
     parser.add_argument(
+        "--interaction-callback-port",
+        type=int,
+        default=int(os.getenv("NETSEC_V2_INTERACTION_CALLBACK_PORT", "19090")),
+        help="Port for the in-process OOB interaction/callback listener.",
+    )
+    parser.add_argument(
+        "--interaction-callback-public-url",
+        default=os.getenv("NETSEC_V2_INTERACTION_CALLBACK_PUBLIC_URL", ""),
+        help="Public base URL (e.g. http://203.0.113.10:19090) targets can reach; defaults to http://127.0.0.1:PORT/.",
+    )
+    parser.add_argument(
         "--agent-worker-no-auto-reap",
         action="store_true",
         help="Disable automatic pre-claim expired lease reaping for this Agent worker runner.",
@@ -422,6 +433,8 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         agent_worker_max_turns_per_task=args.agent_worker_max_turns,
         agent_worker_max_total_turns_per_task=args.agent_worker_max_total_turns,
         agent_worker_execute_tools=args.agent_worker_execute_tools,
+        interaction_callback_port=args.interaction_callback_port,
+        interaction_callback_public_url=args.interaction_callback_public_url,
         system_config_path=args.system_config_path,
         system_secret_path=args.system_secret_path,
     )

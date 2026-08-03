@@ -20,7 +20,11 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_agent_framework.agent_execution import _rank_native_tools_for_worker  # noqa: E402
 from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig  # noqa: E402
-from netsec_control_plane.agent_worker_runner import AGENT_GRAPH_TOOL_IDS, _initial_messages  # noqa: E402
+from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+    AGENT_GRAPH_TOOL_IDS,
+    INTERACTION_TOOL_IDS,
+    _initial_messages,
+)
 from netsec_control_plane.server import ServerSettings  # noqa: E402
 from netsec_control_plane.tool_capabilities import build_agent_tool_catalog  # noqa: E402
 
@@ -33,6 +37,7 @@ AGENT_TOOLS = {
     "agent_finish",
     "agent_stop",
 }
+INTERACTION_TOOLS = {"interaction_start", "interaction_poll"}
 
 
 def test_supervisor_tool_catalog_exposes_all_coordination_tools() -> None:
@@ -47,6 +52,17 @@ def test_supervisor_tool_catalog_exposes_all_coordination_tools() -> None:
 
 def test_registry_constant_matches_tool_contracts() -> None:
     assert AGENT_TOOLS <= AGENT_GRAPH_TOOL_IDS
+    assert INTERACTION_TOOLS <= INTERACTION_TOOL_IDS
+
+
+def test_interaction_tools_are_exposed_to_validation_workers() -> None:
+    catalog = build_agent_tool_catalog(
+        agent_role="web_asset_intelligence",
+        current_phase="validation",
+        max_tools=64,
+    )
+    exposed = {tool.tool_id for tool in catalog.callable_tools}
+    assert INTERACTION_TOOLS <= exposed
 
 
 def test_parallel_worker_execution_is_wired_and_enabled_by_default() -> None:

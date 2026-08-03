@@ -335,7 +335,7 @@ Context Assembly 刻意保留四种不同来源，而不是将它们合并成一
 
 ### 7.2 当前工具矩阵
 
-当前注册表包含 81 个工具契约：低风险 45 个、中风险 17 个、高风险 13 个、关键风险 6 个。
+当前注册表包含 83 个工具契约：低风险 47 个、中风险 17 个、高风险 13 个、关键风险 6 个。
 
 | 能力组 | 工具契约 |
 | --- | --- |
@@ -354,6 +354,7 @@ Context Assembly 刻意保留四种不同来源，而不是将它们合并成一
 | Knowledge | `knowledge_search`、`knowledge_get_chunk`、`knowledge_get_section`、`knowledge_graph_expand`、`knowledge_verify_citation`、`knowledge_get_document_metadata` |
 | Skills | `skill_search`、`skill_load`、`skill_unload`、`skill_suggest`、`skill_chain` |
 | Agent 协作 | `agent_view_graph`、`agent_spawn`、`agent_send_message`、`agent_wait`、`agent_finish`、`agent_stop` |
+| OOB 验证 | `interaction_start`、`interaction_poll` |
 
 高风险参数不会从模型目录中永久删除。模型可以提出完整能力，由动态 Policy 根据 Scope、目标数量、速率、凭据、脚本、PoC、命令和影响参数计算风险，并按照当前模式阻止、放行或创建一次性 Gate。
 
@@ -376,6 +377,10 @@ Context Assembly 刻意保留四种不同来源，而不是将它们合并成一
 ### 7.4 Burp 分析调试工具链（可选）
 
 Burp Suite Professional 以 REST API 形式作为 Agent 的分析与调试工具链接入（依赖已授权的 Pro 实例；Community 版不提供 REST API）。设计目标不是替代 nmap/sqlmap/nuclei，而是给 Agent 一个交互式请求/响应与扫描视图：检查目标 Web 行为、发起主动扫描、轮询进度并拉取 issues，供假设生成与 Stage 2 验证使用。
+
+### 7.5 出网回调验证通道（OOB Interaction）
+
+盲注、SSRF、盲 XSS、XXE 外带和命令注入出网这类“看不到响应”的漏洞，需要 Collaborator 式回调端点来取得决定性证据。控制面内置一个轻量交互监听器（默认 `127.0.0.1:19090`，可用 `--interaction-callback-port` 调整，公网可达地址通过 `--interaction-callback-public-url` 声明），每次 `interaction_start` 生成随机 token 与回调 URL，目标发起的任何请求按 method/path/query/来源 IP/请求体摘要记录；`interaction_poll` 按 token 取回记录作为 Evidence。监听器有界（token 与记录数量上限、请求体截断、不落盘敏感内容），Agent 只在授权目标内使用回调 URL，提示词与 Evidence 契约都要求回调记录必须与 token 精确匹配才算确认。
 
 接入形态：
 

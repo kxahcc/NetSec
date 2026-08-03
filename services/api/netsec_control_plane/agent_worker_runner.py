@@ -61,6 +61,7 @@ AGENT_GRAPH_TOOL_IDS = frozenset(
         "agent_stop",
     }
 )
+INTERACTION_TOOL_IDS = frozenset({"interaction_start", "interaction_poll"})
 
 
 @dataclass
@@ -2044,6 +2045,8 @@ class _TaskToolRuntime:
     def _call_tool_runtime(self, tool_id: str, arguments: dict[str, Any]) -> Any:
         if tool_id in AGENT_GRAPH_TOOL_IDS:
             return self._call_agent_graph_tool(tool_id, arguments)
+        if tool_id in INTERACTION_TOOL_IDS:
+            return self._call_interaction_tool(tool_id, arguments)
         if tool_id in {"tool_search", "tool_detail"}:
             catalog_result = self._inspect_control_plane_tools(tool_id, arguments)
             if catalog_result is not None:
@@ -2351,6 +2354,74 @@ class _TaskToolRuntime:
             stdout={},
             stderr="unknown tool",
             command=("agent-graph", tool_id),
+            request_arguments=arguments,
+        )
+
+    def _call_interaction_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        engagement_id = self.config.engagement_id
+        try:
+            if tool_id == "interaction_start":
+                response = self.client.post_json(
+                    "/interactions:start",
+                    {
+                        "purpose": str(arguments.get("purpose") or "")[:400],
+                        "ttl_seconds": max(60, min(86400, int(arguments.get("ttl_seconds") or 7200))),
+                        "actor_id": self.config.actor_id,
+                    },
+                )
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="success",
+                    summary=(
+                        f"Interaction token created; callback_url={response.get('callback_url')} "
+                        f"expires_at={response.get('expires_at')}."
+                    ),
+                    stdout=response,
+                    stderr="",
+                    command=("interactions", tool_id, engagement_id),
+                    request_arguments=arguments,
+                )
+            if tool_id == "interaction_poll":
+                response = self.client.post_json(
+                    "/interactions:poll",
+                    {
+                        "token": str(arguments.get("token") or "").strip(),
+                        "after": str(arguments.get("after") or "").strip(),
+                        "actor_id": self.config.actor_id,
+                    },
+                )
+                records = response.get("records") if isinstance(response.get("records"), list) else []
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="success" if bool(records) else "dry_run",
+                    summary=(
+                        f"Interaction poll returned {len(records)} callback record(s) for token "
+                        f"{response.get('token')}."
+                        if records
+                        else f"No callback records yet for token {response.get('token')}."
+                    ),
+                    stdout=response,
+                    stderr="",
+                    command=("interactions", tool_id, engagement_id),
+                    request_arguments=arguments,
+                )
+        except Exception as exc:  # noqa: BLE001 - tool errors become observations.
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="failed",
+                summary=f"Interaction tool failed: {type(exc).__name__}: {exc}",
+                stdout={},
+                stderr=str(exc)[:1200],
+                command=("interactions", tool_id, engagement_id),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="invalid_arguments",
+            summary=f"Unknown interaction tool {tool_id}.",
+            stdout={},
+            stderr="unknown tool",
+            command=("interactions", tool_id, engagement_id),
             request_arguments=arguments,
         )
 
@@ -3867,6 +3938,14 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
                 "Subagents must call agent_finish with a structured summary when their work is "
                 "complete; root Agents finish the task normally. "
                 "Use agent_stop only when a child is off-track and will not self-correct."
+            ),
+            "interaction_channel": (
+                "For blind findings use the interaction channel: interaction_start returns a "
+                "callback_url, then make the authorized target request it (SSRF, XXE external "
+                "entity, blind SQLi/boolean-time side channel, blind XSS, command-injection "
+                "outbound), then interaction_poll to collect proof. A recorded callback with a "
+                "matching token is strong evidence; never use the token outside the authorized "
+                "target and never share it in public payloads."
             ),
         },
     }
