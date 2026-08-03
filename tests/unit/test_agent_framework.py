@@ -311,6 +311,81 @@ def test_stage1_prioritizes_llm_web_targets_and_waits_for_probing() -> None:
     assert _engagement_has_probing_web_assets(store, "eng-web-cap-1") is False
 
 
+def test_stage1_validation_plans_and_correlations() -> None:
+    from netsec_control_plane.app import (
+        _build_stage1_correlations,
+        _validation_plan_for_finding,
+        _with_validation_plans,
+    )
+    from netsec_control_plane.store import WebAssessmentRecord
+    from netsec_v2_contracts import (
+        AssetRelation,
+        CandidateFinding,
+        RelationType,
+        WebServiceObservation,
+        WebSurface,
+    )
+
+    finding = CandidateFinding(
+        finding_id="finding-sqli-1",
+        title="SQL injection candidate",
+        category="sqli",
+        channel_type="sqli",
+        url="https://a.example.test/login?id=1",
+        param="id",
+        method="GET",
+    )
+    enriched = _with_validation_plans((finding,))
+    assert enriched[0].validation_plan is not None
+    assert enriched[0].validation_plan["tool"] == "sqlmap_safe_probe"
+    assert enriched[0].validation_plan["gate"] == "manual_review"
+
+    store = InMemoryControlPlaneStore()
+    store.create_engagement(EngagementCreateRequest(engagement_id="eng-corr-1", root_domains=("example.test",)))
+    ingestion = store.ingest_discovered_assets(
+        "eng-corr-1",
+        (
+            DiscoveredAsset(asset_type=AssetType.SUBDOMAIN, value="a.example.test", source_id="t", source_type="s"),
+            DiscoveredAsset(asset_type=AssetType.SUBDOMAIN, value="b.example.test", source_id="t", source_type="s"),
+            DiscoveredAsset(asset_type=AssetType.IP, value="1.2.3.4", source_id="t", source_type="dns"),
+        ),
+        actor="t",
+    )
+    store.approve_assets("eng-corr-1", tuple(asset.asset_id for asset in ingestion.assets), actor_id="op")
+    a_id = next(asset.asset_id for asset in ingestion.assets if asset.value == "a.example.test")
+    b_id = next(asset.asset_id for asset in ingestion.assets if asset.value == "b.example.test")
+    ip_id = next(asset.asset_id for asset in ingestion.assets if asset.asset_type is AssetType.IP)
+    store.append_event(
+        "eng-corr-1",
+        event_type="passive_discovery.completed",
+        actor="t",
+        payload={
+            "relations": [
+                AssetRelation(relation_id="r1", from_asset_id=a_id, to_asset_id=ip_id, relation_type=RelationType.RESOLVES_TO, confidence=0.9).model_dump(mode="json"),
+                AssetRelation(relation_id="r2", from_asset_id=b_id, to_asset_id=ip_id, relation_type=RelationType.RESOLVES_TO, confidence=0.9).model_dump(mode="json"),
+            ]
+        },
+    )
+    store.record_web_assessment(
+        "eng-corr-1",
+        web_surface=WebSurface(
+            urls=("https://a.example.test/login",),
+            service_observations=(
+                WebServiceObservation(service_id="s1", host="a.example.test", port=443, service="https", scheme="https", url="https://a.example.test/login?id=1", technologies=("openresty",), evidence_refs=()),
+                WebServiceObservation(service_id="s2", host="b.example.test", port=443, service="https", scheme="https", url="https://b.example.test/", technologies=("openresty",), evidence_refs=()),
+            ),
+        ),
+        asset_ids=(a_id, b_id),
+        candidate_findings=(enriched[0],),
+        actor="probe",
+    )
+    correlation = _build_stage1_correlations(store, "eng-corr-1")
+    cluster_types = {(cluster.cluster_type, cluster.key) for cluster in correlation.clusters}
+    assert ("shared_ip", "1.2.3.4") in cluster_types
+    assert ("shared_tech", "openresty") in cluster_types
+    assert any(path.channel_type == "sqli" and path.validation_tool == "sqlmap_safe_probe" for path in correlation.candidate_paths)
+
+
 def test_agent_worker_budget_guards_include_tools_output_and_hard_call_limit() -> None:
     estimate = _estimate_llm_request_tokens(
         [{"role": "user", "content": "x" * 400}],

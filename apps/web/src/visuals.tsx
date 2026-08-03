@@ -283,7 +283,36 @@ export function AssetGraphViz({
   onToggleAsset: (assetId: string) => void;
 }) {
   const { locale, L } = useI18n();
-  const layout = useMemo(() => (graph ? layoutGraph(graph) : null), [graph]);
+  const [showAll, setShowAll] = useState(false);
+  const visibleGraph = useMemo(() => {
+    if (!graph) {
+      return null;
+    }
+    if (showAll || graph.nodes.length <= 220) {
+      return graph;
+    }
+    const rank = (node: AssetGraphNode): number => {
+      const flags = Array.isArray(node.metadata?.risk_flags) ? (node.metadata.risk_flags as string[]).length : 0;
+      const coverage = typeof node.metadata?.web_coverage === "string" ? node.metadata.web_coverage : "";
+      let score = flags * 2;
+      if (coverage === "live" || coverage === "waf_blocked") {
+        score += 3;
+      }
+      return score;
+    };
+    const prioritized = [...graph.nodes].sort(
+      (a, b) => rank(b) - rank(a) || a.label.localeCompare(b.label),
+    );
+    const selected = new Set(prioritized.slice(0, 220).map((node) => node.node_id));
+    return {
+      ...graph,
+      nodes: graph.nodes.filter((node) => selected.has(node.node_id)),
+      edges: graph.edges.filter(
+        (edge) => selected.has(edge.source_id) && selected.has(edge.target_id),
+      ),
+    };
+  }, [graph, showAll]);
+  const layout = useMemo(() => (visibleGraph ? layoutGraph(visibleGraph) : null), [visibleGraph]);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; originX: number; originY: number; moved: boolean } | null>(null);
   const movedRef = useRef(false);
@@ -416,6 +445,13 @@ export function AssetGraphViz({
           <button type="button" title={L("generated.zoomOut")} onClick={() => zoomBy(0.8)}>−</button>
           <button type="button" title={L("generated.fitToView")} onClick={() => setViewport(fitViewport)}>{L("generated.fitToView")}</button>
           <button type="button" title={L("generated.resetView")} onClick={() => setViewport({ x: 0, y: 0, k: 1 })}>{L("generated.resetView")}</button>
+          {graph.nodes.length > 220 ? (
+            <button type="button" onClick={() => setShowAll((current) => !current)}>
+              {showAll
+                ? L("generated.graphFocusSubset")
+                : L("generated.graphShowAll", { value1: graph.nodes.length })}
+            </button>
+          ) : null}
         </div>
         <svg
           ref={svgRef}
@@ -455,6 +491,9 @@ export function AssetGraphViz({
       <div className="graph-footer">
         <span>{graph.nodes.length} {L("generated.nodes")}</span>
         <span>{graph.edges.length} {L("generated.relations")}</span>
+        {visibleGraph && visibleGraph.nodes.length !== graph.nodes.length ? (
+          <span>{L("generated.graphNodesShown", { value1: visibleGraph.nodes.length, value2: graph.nodes.length })}</span>
+        ) : null}
         <span>{L("generated.selectedAssetS", { value1: selectedAssetIds.length })}</span>
         <span>{L("generated.graphPanZoomHint")}</span>
       </div>
