@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import json
 import re
 from typing import Any, Literal, Sequence
+from urllib.parse import urlsplit
 
 from .graph import GraphIndexRecords
 from .models import KnowledgeChunk, KnowledgeSource
@@ -375,6 +376,302 @@ class Neo4jKnowledgeGraph:
             "generation_id": generation_id,
         }
 
+    def replace_asset_graph(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Upsert the control-plane asset/attack-surface graph into Neo4j.
+
+        Nodes are namespaced by ``engagement_id`` so multiple engagements stay
+        isolated.  Assets are linked to KnowledgeEntity nodes by matching
+        technology/finding terms, which turns the knowledge graph into a
+        cross-domain attack-surface graph usable by Stage 2 reasoning.
+        """
+
+        engagement_id = str(payload.get("engagement_id") or "")
+        if not engagement_id:
+            raise ValueError("asset graph sync requires engagement_id")
+        assets = payload.get("assets") or []
+        relations = payload.get("relations") or []
+        services = payload.get("services") or []
+        findings = payload.get("findings") or []
+        attack_paths = payload.get("attack_paths") or []
+
+        driver = self._driver()
+        try:
+            with driver.session(database=self.database) as session:
+                session.run(
+                    "CREATE CONSTRAINT netsec_asset_key IF NOT EXISTS "
+                    "FOR (a:NetsecAsset) REQUIRE a.asset_key IS UNIQUE"
+                )
+                session.run(
+                    "CREATE CONSTRAINT netsec_service_key IF NOT EXISTS "
+                    "FOR (s:NetsecService) REQUIRE s.service_key IS UNIQUE"
+                )
+                session.run(
+                    "CREATE CONSTRAINT netsec_finding_key IF NOT EXISTS "
+                    "FOR (f:NetsecFinding) REQUIRE f.finding_key IS UNIQUE"
+                )
+                session.run(
+                    "CREATE CONSTRAINT netsec_path_key IF NOT EXISTS "
+                    "FOR (p:NetsecAttackPath) REQUIRE p.path_key IS UNIQUE"
+                )
+
+                def write_graph(tx: Any) -> None:
+                    tx.run(
+                        "MATCH (n) WHERE (n:NetsecAsset OR n:NetsecService OR n:NetsecFinding "
+                        "OR n:NetsecAttackPath) AND n.engagement_id=$engagement_id DETACH DELETE n",
+                        engagement_id=engagement_id,
+                    )
+                    if assets:
+                        tx.run(
+                            "UNWIND $rows AS row "
+                            "MERGE (a:NetsecAsset {asset_key: row.asset_key}) "
+                            "SET a.engagement_id=row.engagement_id, a.asset_id=row.asset_id, "
+                            "a.asset_type=row.asset_type, a.value=row.value, a.status=row.status, "
+                            "a.ownership_confidence=row.ownership_confidence, "
+                            "a.risk_flags=row.risk_flags, a.web_coverage=row.web_coverage, "
+                            "a.attention_score=row.attention_score",
+                            rows=[
+                                {
+                                    "asset_key": f"{engagement_id}:{asset['asset_id']}",
+                                    "engagement_id": engagement_id,
+                                    "asset_id": asset.get("asset_id"),
+                                    "asset_type": asset.get("asset_type"),
+                                    "value": asset.get("value"),
+                                    "status": asset.get("status"),
+                                    "ownership_confidence": asset.get("ownership_confidence"),
+                                    "risk_flags": list(asset.get("risk_flags") or ()),
+                                    "web_coverage": asset.get("web_coverage"),
+                                    "attention_score": int(asset.get("attention_score") or 0),
+                                }
+                                for asset in assets
+                            ],
+                        )
+                    if services:
+                        tx.run(
+                            "UNWIND $rows AS row "
+                            "MERGE (s:NetsecService {service_key: row.service_key}) "
+                            "SET s.engagement_id=row.engagement_id, s.service_id=row.service_id, "
+                            "s.host=row.host, s.port=row.port, s.service=row.service, s.scheme=row.scheme, "
+                            "s.url=row.url, s.status_code=row.status_code, s.title=row.title, "
+                            "s.technologies=row.technologies",
+                            rows=[
+                                {
+                                    "service_key": f"{engagement_id}:{service['service_id']}",
+                                    "engagement_id": engagement_id,
+                                    "service_id": service.get("service_id"),
+                                    "host": service.get("host"),
+                                    "port": service.get("port"),
+                                    "service": service.get("service"),
+                                    "scheme": service.get("scheme"),
+                                    "url": service.get("url"),
+                                    "status_code": service.get("status_code"),
+                                    "title": service.get("title"),
+                                    "technologies": list(service.get("technologies") or ()),
+                                }
+                                for service in services
+                            ],
+                        )
+                    if findings:
+                        tx.run(
+                            "UNWIND $rows AS row "
+                            "MERGE (f:NetsecFinding {finding_key: row.finding_key}) "
+                            "SET f.engagement_id=row.engagement_id, f.finding_id=row.finding_id, "
+                            "f.title=row.title, f.category=row.category, f.channel_type=row.channel_type, "
+                            "f.url=row.url, f.param=row.param, f.method=row.method, "
+                            "f.severity_signal=row.severity_signal, f.validation_tool=row.validation_tool",
+                            rows=[
+                                {
+                                    "finding_key": f"{engagement_id}:{finding['finding_id']}",
+                                    "engagement_id": engagement_id,
+                                    "finding_id": finding.get("finding_id"),
+                                    "title": finding.get("title"),
+                                    "category": finding.get("category"),
+                                    "channel_type": finding.get("channel_type"),
+                                    "url": finding.get("url"),
+                                    "param": finding.get("param"),
+                                    "method": finding.get("method"),
+                                    "severity_signal": finding.get("severity_signal"),
+                                    "validation_tool": finding.get("validation_tool"),
+                                }
+                                for finding in findings
+                            ],
+                        )
+                    if attack_paths:
+                        tx.run(
+                            "UNWIND $rows AS row "
+                            "MERGE (p:NetsecAttackPath {path_key: row.path_key}) "
+                            "SET p.engagement_id=row.engagement_id, p.path_id=row.path_id, "
+                            "p.title=row.title, p.priority=row.priority, p.confidence=row.confidence, "
+                            "p.rationale=row.rationale, p.chain=row.chain, "
+                            "p.validation_sequence=row.validation_sequence",
+                            rows=[
+                                {
+                                    "path_key": f"{engagement_id}:{path['path_id']}",
+                                    "engagement_id": engagement_id,
+                                    "path_id": path.get("path_id"),
+                                    "title": path.get("title"),
+                                    "priority": path.get("priority"),
+                                    "confidence": float(path.get("confidence") or 0.0),
+                                    "rationale": path.get("rationale"),
+                                    "chain": [
+                                        {
+                                            "order": step.get("order"),
+                                            "kind": step.get("kind"),
+                                            "value": step.get("value"),
+                                            "asset_id": step.get("asset_id"),
+                                        }
+                                        for step in (path.get("chain") or ())
+                                    ],
+                                    "validation_sequence": [
+                                        {
+                                            "tool": step.get("tool"),
+                                            "gate": step.get("gate"),
+                                            "command": step.get("command"),
+                                        }
+                                        for step in (path.get("validation_sequence") or ())
+                                    ],
+                                }
+                                for path in attack_paths
+                            ],
+                        )
+                    if relations:
+                        tx.run(
+                            "UNWIND $rows AS row "
+                            "MERGE (n1:NetsecAsset {asset_key: row.from_key}) "
+                            "SET n1.engagement_id=row.engagement_id "
+                            "MERGE (n2:NetsecAsset {asset_key: row.to_key}) "
+                            "SET n2.engagement_id=row.engagement_id "
+                            "MERGE (n1)-[r:ASSET_RELATION {relation_key: row.relation_key}]->(n2) "
+                            "SET r.engagement_id=row.engagement_id, r.relation_type=row.relation_type, "
+                            "r.confidence=row.confidence",
+                            rows=[
+                                {
+                                    "from_key": f"{engagement_id}:{relation['from_asset_id']}",
+                                    "to_key": f"{engagement_id}:{relation['to_asset_id']}",
+                                    "relation_key": f"{engagement_id}:{relation['relation_id']}",
+                                    "engagement_id": engagement_id,
+                                    "relation_type": relation.get("relation_type"),
+                                    "confidence": float(relation.get("confidence") or 0.0),
+                                }
+                                for relation in relations
+                            ],
+                        )
+                    if services:
+                        tx.run(
+                            "UNWIND $rows AS row "
+                            "MATCH (a:NetsecAsset {engagement_id: row.engagement_id, value: row.host}) "
+                            "MATCH (s:NetsecService {service_key: row.service_key}) "
+                            "MERGE (a)-[r:ASSET_HOSTS_SERVICE {service_key: row.service_key}]->(s) "
+                            "SET r.engagement_id=row.engagement_id",
+                            rows=[
+                                {
+                                    "engagement_id": engagement_id,
+                                    "host": service.get("host"),
+                                    "service_key": f"{engagement_id}:{service['service_id']}",
+                                }
+                                for service in services
+                            ],
+                        )
+                    if findings:
+                        tx.run(
+                            "UNWIND $rows AS row "
+                            "MATCH (a:NetsecAsset {engagement_id: row.engagement_id}) "
+                            "WHERE row.host IS NOT NULL AND a.value = row.host "
+                            "MATCH (f:NetsecFinding {finding_key: row.finding_key}) "
+                            "MERGE (a)-[r:ASSET_HAS_FINDING {finding_key: row.finding_key}]->(f) "
+                            "SET r.engagement_id=row.engagement_id",
+                            rows=[
+                                {
+                                    "engagement_id": engagement_id,
+                                    "host": _host_from_url(finding.get("url")),
+                                    "finding_key": f"{engagement_id}:{finding['finding_id']}",
+                                }
+                                for finding in findings
+                            ],
+                        )
+                    if attack_paths:
+                        tx.run(
+                            "UNWIND $rows AS row "
+                            "MATCH (a:NetsecAsset {asset_key: row.asset_key}) "
+                            "MATCH (p:NetsecAttackPath {path_key: row.path_key}) "
+                            "MERGE (a)-[r:ASSET_IN_PATH {path_key: row.path_key}]->(p) "
+                            "SET r.engagement_id=row.engagement_id, r.path_order=row.path_order",
+                            rows=[
+                                {
+                                    "engagement_id": engagement_id,
+                                    "asset_key": f"{engagement_id}:{asset_id}",
+                                    "path_key": f"{engagement_id}:{path['path_id']}",
+                                    "path_order": index + 1,
+                                }
+                                for path in attack_paths
+                                for index, asset_id in enumerate(path.get("asset_ids") or ())
+                            ],
+                        )
+                    # Cross-domain link: assets -> KnowledgeEntity by terms.
+                    term_links: list[dict[str, Any]] = []
+                    for asset in assets:
+                        terms = _knowledge_link_terms(asset)
+                        for term in terms:
+                            term_links.append(
+                                {
+                                    "engagement_id": engagement_id,
+                                    "asset_key": f"{engagement_id}:{asset['asset_id']}",
+                                    "term": term,
+                                }
+                            )
+                    if term_links:
+                        tx.run(
+                            "UNWIND $rows AS row "
+                            "MATCH (a:NetsecAsset {asset_key: row.asset_key}) "
+                            "MATCH (e:KnowledgeEntity) "
+                            "WHERE e.name = row.term OR row.term IN e.aliases "
+                            "MERGE (a)-[r:RELATES_TO {term: row.term, engagement_id: row.engagement_id}]->(e) "
+                            "SET r.engagement_id=row.engagement_id",
+                            rows=term_links,
+                        )
+
+                session.execute_write(write_graph)
+        finally:
+            driver.close()
+        return {
+            "asset_count": len(assets),
+            "relation_count": len(relations),
+            "service_count": len(services),
+            "finding_count": len(findings),
+            "attack_path_count": len(attack_paths),
+            "engagement_id": engagement_id,
+        }
+
+    def expand_asset_graph(
+        self,
+        *,
+        engagement_id: str,
+        asset_ids: tuple[str, ...],
+        max_hops: int = 2,
+    ) -> dict[str, Any]:
+        """Expand from approved assets across asset/knowledge nodes."""
+
+        driver = self._driver()
+        try:
+            with driver.session(database=self.database) as session:
+                result = session.run(
+                    "MATCH (start:NetsecAsset) "
+                    "WHERE start.engagement_id=$engagement_id AND start.asset_id IN $asset_ids "
+                    "MATCH path = (start)-[:ASSET_RELATION|ASSET_HOSTS_SERVICE|ASSET_HAS_FINDING"
+                    "|ASSET_IN_PATH|RELATES_TO*1..$max_hops]-(other) "
+                    "UNWIND nodes(path) AS node "
+                    "RETURN DISTINCT node",
+                    engagement_id=engagement_id,
+                    asset_ids=list(asset_ids),
+                    max_hops=max_hops,
+                )
+                nodes: list[dict[str, Any]] = []
+                for record in result:
+                    node = record["node"]
+                    nodes.append(dict(node))
+        finally:
+            driver.close()
+        return {"engagement_id": engagement_id, "nodes": nodes}
+
     def _driver(self):
         from neo4j import GraphDatabase
 
@@ -384,3 +681,21 @@ class Neo4jKnowledgeGraph:
             encrypted=self.encrypted,
             connection_timeout=self.timeout_seconds,
         )
+
+
+def _host_from_url(value: str | None) -> str | None:
+    if not value:
+        return None
+    host = urlsplit(value if "://" in value else f"https://{value}").hostname
+    return host.lower() if host else None
+
+
+def _knowledge_link_terms(asset: dict[str, Any]) -> tuple[str, ...]:
+    terms: list[str] = []
+    for tech in (asset.get("technologies") or ()):
+        if isinstance(tech, str) and tech.strip():
+            terms.append(tech.strip().lower())
+    for flag in (asset.get("risk_flags") or ()):
+        if isinstance(flag, str) and flag.strip():
+            terms.append(flag.strip().lower())
+    return tuple(dict.fromkeys(terms))[:12]

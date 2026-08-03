@@ -1214,6 +1214,22 @@ docker compose --env-file runtime/secrets/knowledge-stack.env \
 
 这些 `source` 只用于当前维护终端读取本地服务密码，产品控制面本身仍从 `runtime/secrets/system.env` 加载，不要求日常 export。
 
+### 15.1 资产图 Neo4j 同步（跨域图谱）
+
+控制面会把每个任务的资产/服务/发现/攻击路径同步到 Neo4j（节点 `NetsecAsset`、`NetsecService`、`NetsecFinding`、`NetsecAttackPath`，边 `ASSET_RELATION`、`ASSET_HOSTS_SERVICE`、`ASSET_HAS_FINDING`、`ASSET_IN_PATH`，并按技术栈/风险词与知识实体建立 `RELATES_TO` 边）。要求 `configs/runtime.defaults.yaml` 中 `knowledge.graph.provider: neo4j` 且 `runtime/secrets` 提供 `NETSEC_NEO4J_PASSWORD`。验证：
+
+```bash
+curl -fsS -X POST http://127.0.0.1:8000/engagements/<engagement_id>/asset-graph:sync-neo4j \
+  -H 'Content-Type: application/json' -d '{"asset_ids":["<asset_id>"],"actor_id":"operator"}'
+```
+
+成功返回 `synced: true` 与计数；未启用 Neo4j 时返回 `synced: false` 与原因。跨域图谱扩展（资产 → 知识实体路径）：
+
+```bash
+curl -fsS -X POST http://127.0.0.1:8000/engagements/<engagement_id>/attack-graph:expand \
+  -H 'Content-Type: application/json' -d '{"asset_ids":["<asset_id>"],"max_hops":2,"actor_id":"operator"}'
+```
+
 ## 16. 路径 C：运行、关机重启与日常维护
 
 ### 16.1 启动控制面和 Web

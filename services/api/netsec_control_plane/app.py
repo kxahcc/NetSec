@@ -641,6 +641,31 @@ class Stage1CorrelationResponse(BaseModel):
     generated_at: datetime
 
 
+class AssetGraphNeo4jSyncResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str = Field(min_length=1)
+    synced: bool
+    counts: dict[str, int] = Field(default_factory=dict)
+    reason: str = ""
+
+
+class AttackGraphExpandRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    asset_ids: tuple[str, ...] = Field(min_length=1)
+    max_hops: int = Field(default=2, ge=1, le=4)
+    actor_id: str = Field(default="operator", min_length=1)
+
+
+class AttackGraphExpandResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str = Field(min_length=1)
+    nodes: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    reason: str = ""
+
+
 class AssetIdsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -6072,6 +6097,7 @@ def create_app(
                         "path_ids": [path.path_id for path in assessment.attack_paths],
                     },
                 )
+                _try_sync_asset_graph_neo4j(engagement_id)
                 return (committed,)
             return tuple(web_events)
         raw_assessment = metadata.get("web_assessment_candidate")
@@ -6244,6 +6270,7 @@ def create_app(
             )
         except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
             pass
+        _try_sync_asset_graph_neo4j(engagement_id)
         return tuple([*web_events, assessed_event, committed])
 
     def _process_skill_intelligence_report(
@@ -8335,6 +8362,64 @@ def create_app(
     def get_stage1_correlations(engagement_id: str) -> Stage1CorrelationResponse:
         active_store.get_engagement(engagement_id)
         return _build_stage1_correlations(active_store, engagement_id)
+
+    @app.post(
+        "/engagements/{engagement_id}/asset-graph:sync-neo4j",
+        response_model=AssetGraphNeo4jSyncResponse,
+    )
+    def sync_asset_graph_neo4j(engagement_id: str, request: AssetIdsRequest) -> AssetGraphNeo4jSyncResponse:
+        active_store.get_engagement(engagement_id)
+        if active_knowledge_graph_replica is None:
+            return AssetGraphNeo4jSyncResponse(
+                engagement_id=engagement_id,
+                synced=False,
+                reason="Neo4j knowledge graph replica is not enabled (knowledge.graph.provider != neo4j).",
+            )
+        try:
+            counts = active_knowledge_graph_replica.replace_asset_graph(
+                _asset_graph_sync_payload(active_store, engagement_id)
+            )
+            active_store.append_event(
+                engagement_id,
+                event_type="asset_graph.neo4j_synced",
+                actor=request.actor_id,
+                payload={"counts": counts},
+            )
+            return AssetGraphNeo4jSyncResponse(
+                engagement_id=engagement_id,
+                synced=True,
+                counts=counts,
+            )
+        except Exception as exc:  # noqa: BLE001 - surface sync failure to operator.
+            return AssetGraphNeo4jSyncResponse(
+                engagement_id=engagement_id,
+                synced=False,
+                reason=f"{type(exc).__name__}: {exc}",
+            )
+
+    @app.post(
+        "/engagements/{engagement_id}/attack-graph:expand",
+        response_model=AttackGraphExpandResponse,
+    )
+    def expand_attack_graph(engagement_id: str, request: AttackGraphExpandRequest) -> AttackGraphExpandResponse:
+        active_store.get_engagement(engagement_id)
+        if active_knowledge_graph_replica is None:
+            raise StarletteHTTPException(
+                status_code=409,
+                detail="Neo4j knowledge graph replica is not enabled (knowledge.graph.provider != neo4j).",
+            )
+        try:
+            result = active_knowledge_graph_replica.expand_asset_graph(
+                engagement_id=engagement_id,
+                asset_ids=request.asset_ids,
+                max_hops=request.max_hops,
+            )
+            return AttackGraphExpandResponse(
+                engagement_id=engagement_id,
+                nodes=tuple(result.get("nodes") or ()),
+            )
+        except Exception as exc:  # noqa: BLE001 - surface expand failure to operator.
+            raise StarletteHTTPException(status_code=502, detail=f"{type(exc).__name__}: {exc}")
 
     @app.post("/engagements/{engagement_id}/assets:approve", response_model=AssetApprovalResponse)
     def approve_assets(engagement_id: str, request: AssetIdsRequest) -> AssetApprovalResponse:
@@ -10718,6 +10803,47 @@ def create_app(
             with _graph_continuation_lock:
                 _graph_continuation_running.discard(engagement_id)
 
+    _asset_graph_sync_cooldown: dict[str, float] = {}
+
+    def _try_sync_asset_graph_neo4j(engagement_id: str) -> None:
+        """Best-effort background sync of the asset/attack-surface graph to Neo4j."""
+
+        if active_knowledge_graph_replica is None:
+            return
+        now = time.monotonic()
+        with _web_surface_bootstrap_lock:
+            if now - _asset_graph_sync_cooldown.get(engagement_id, 0.0) < 15.0:
+                return
+            _asset_graph_sync_cooldown[engagement_id] = now
+
+        def _run() -> None:
+            try:
+                counts = active_knowledge_graph_replica.replace_asset_graph(
+                    _asset_graph_sync_payload(active_store, engagement_id)
+                )
+                active_store.append_event(
+                    engagement_id,
+                    event_type="asset_graph.neo4j_synced",
+                    actor="asset_graph_syncer",
+                    payload={"counts": counts},
+                )
+            except Exception as exc:  # noqa: BLE001 - best-effort sync.
+                try:
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="asset_graph.neo4j_sync_failed",
+                        actor="asset_graph_syncer",
+                        payload={"error": f"{type(exc).__name__}: {exc}"[:1200]},
+                    )
+                except Exception:  # noqa: BLE001 - never raise from a sync.
+                    return
+
+        threading.Thread(
+            target=_run,
+            name=f"asset-graph-neo4j-{str(engagement_id)[-8:]}",
+            daemon=True,
+        ).start()
+
     def _bootstrap_passive_discovery(engagement_id: str, actor: str) -> None:
         """Run one deterministic passive-discovery pass in the background.
 
@@ -10944,6 +11070,7 @@ def create_app(
                         "assessment_event_id": last_event_id,
                     },
                 )
+                _try_sync_asset_graph_neo4j(engagement_id)
                 # The deterministic pass just produced real coverage; ask the
                 # authoritative graph to re-evaluate the node so Stage 1 can
                 # continue to summary/handoff instead of waiting for another
@@ -11071,6 +11198,7 @@ def create_app(
                 )
             except ContractViolation:
                 pass
+        _try_sync_asset_graph_neo4j(engagement_id)
         return WebSurfaceProbeResponse(
             engagement_id=engagement_id,
             run=probe_run,
@@ -20382,6 +20510,64 @@ def _build_stage1_correlations(
         ),
         generated_at=datetime.now(timezone.utc),
     )
+
+
+def _asset_graph_sync_payload(
+    store: ControlPlaneStore,
+    engagement_id: str,
+) -> dict[str, Any]:
+    assets = tuple(store.list_assets(engagement_id))
+    assessment = store.get_web_assessment(engagement_id)
+    observations = assessment.web_surface.service_observations if assessment is not None else ()
+    tech_by_asset: dict[str, list[str]] = {}
+    for observation in observations:
+        host = str(observation.host or "").lower()
+        for asset in assets:
+            if asset.value.lower() == host:
+                tech_by_asset.setdefault(asset.asset_id, []).extend(observation.technologies)
+    relations = list(_passive_discovery_relations_from_events(store.list_events(engagement_id)))
+    if assessment is not None:
+        relations.extend(assessment.relations)
+    relations = _dedupe_asset_relations(relations)
+    asset_rows = [
+        {
+            "asset_id": asset.asset_id,
+            "asset_type": asset.asset_type.value,
+            "value": asset.value,
+            "status": asset.status.value,
+            "ownership_confidence": asset.ownership_confidence.value,
+            "risk_flags": list(asset.risk_flags),
+            "web_coverage": asset.web_coverage,
+            "attention_score": _asset_attention_score(asset),
+            "technologies": list(dict.fromkeys(tech_by_asset.get(asset.asset_id, ()))),
+        }
+        for asset in assets
+    ]
+    finding_rows = [
+        {
+            "finding_id": finding.finding_id,
+            "title": finding.title,
+            "category": finding.category,
+            "channel_type": finding.channel_type,
+            "url": finding.url,
+            "param": finding.param,
+            "method": finding.method,
+            "severity_signal": finding.severity_signal,
+            "validation_tool": str((finding.validation_plan or {}).get("tool") or ""),
+        }
+        for finding in (assessment.candidate_findings if assessment is not None else ())
+    ]
+    return {
+        "engagement_id": engagement_id,
+        "assets": asset_rows,
+        "relations": [relation.model_dump(mode="json") for relation in relations],
+        "services": [observation.model_dump(mode="json") for observation in observations],
+        "findings": finding_rows,
+        "attack_paths": [
+            path.model_dump(mode="json")
+            for path in (assessment.attack_paths if assessment is not None else ())
+        ],
+    }
 
 
 def _successful_web_surface_evidence_refs(
