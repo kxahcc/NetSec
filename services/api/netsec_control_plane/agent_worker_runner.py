@@ -3874,18 +3874,20 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
         user["task_prompt"] = task_prompt
     if str(task.get("worker_kind") or "") == "supervisor":
         user["multi_agent_strategy"] = (
-            "You are the coordinating master Agent and the system has real "
-            "multi-agent parallelism. Prefer parallel decomposition over "
-            "sequential work when the objective contains independent subtasks "
-            "(subdomains, services, channels, hosts, evidence review, knowledge "
-            "deep-dives): 1) call agent_view_graph to see existing specialists; "
-            "2) agent_spawn one focused specialist per independent subtask with "
-            "1-3 relevant skills; 3) after spawning, call agent_wait so the "
-            "engagement workers run them concurrently without consuming your "
-            "turns; 4) process each agent_finish completion report and "
-            "synthesize the findings. Keep live subagents bounded (<= 4), never "
-            "spawn for trivial one-shot probes, and stay inside the authorized "
-            "scope shared by every subagent."
+            "You are the coordinating master Agent and the system supports real "
+            "multi-agent parallelism, but whether to use it is your decision. "
+            "Decompose only when the objective genuinely contains independent "
+            "subtasks that benefit from concurrent specialists (e.g. subdomains, "
+            "services, channels, hosts, evidence review, knowledge deep-dives). "
+            "If you decide to: 1) call agent_view_graph first to avoid duplicating "
+            "existing specialists; 2) agent_spawn one focused specialist per "
+            "independent subtask with 1-3 relevant skills; 3) call agent_wait after "
+            "spawning so the engagement workers run them concurrently without "
+            "consuming your turns; 4) process each agent_finish completion report "
+            "and synthesize. Keep live subagents bounded (<= 4), never spawn for "
+            "trivial one-shot probes, and stay inside the authorized scope shared "
+            "by every subagent. Sequential execution is correct whenever subtasks "
+            "depend on each other."
         )
     messages = [
         {"role": "system", "content": system},

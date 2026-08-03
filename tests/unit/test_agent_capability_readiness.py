@@ -51,15 +51,15 @@ def test_registry_constant_matches_tool_contracts() -> None:
 
 def test_parallel_worker_execution_is_wired_and_enabled_by_default() -> None:
     settings = ServerSettings()
-    assert settings.agent_worker_max_parallel_tasks_per_engagement >= 2
+    assert settings.agent_worker_max_parallel_tasks_per_engagement >= 4
     daemon = AgentWorkerDaemon(
         AgentWorkerDaemonConfig(
             control_plane_url="http://control-plane.test",
             max_parallel_tasks_per_engagement=settings.agent_worker_max_parallel_tasks_per_engagement,
         )
     )
-    assert daemon.config.max_parallel_tasks_per_engagement >= 2
-    assert daemon.snapshot()["max_parallel_tasks_per_engagement"] >= 2
+    assert daemon.config.max_parallel_tasks_per_engagement >= 4
+    assert daemon.snapshot()["max_parallel_tasks_per_engagement"] >= 4
 
 
 def test_supervisor_prompt_actively_guides_parallel_decomposition() -> None:

@@ -253,7 +253,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--agent-worker-max-parallel",
         type=int,
-        default=int(os.getenv("NETSEC_V2_AGENT_WORKER_MAX_PARALLEL", "2")),
+        default=int(os.getenv("NETSEC_V2_AGENT_WORKER_MAX_PARALLEL", "4")),
         help="Maximum parallel Agent worker threads per engagement (concurrent subagents).",
     )
     parser.add_argument(

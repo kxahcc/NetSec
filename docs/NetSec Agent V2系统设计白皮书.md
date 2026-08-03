@@ -256,7 +256,7 @@ Stage 1 的攻击通道（candidate_findings 中的 channel_type/url/param/metho
 - **子任务继承父级授权**。`agent_spawn` 创建子 Agent 时复制父任务的 ScopePolicySnapshot、风险模式、预算和证据命名空间。子 Agent 只能在其继承边界内调用工具；超出范围的调用仍由 PolicyEngine 直接阻止，而不是依赖提示词自律。这是 V2 相比“自由子 Agent + 沙箱兜底”的通用框架更强的一点。
 - **Agent 间通信有结构化语义**。`agent_send_message` 向目标收件箱投递 query/instruction/information 消息；`agent_wait` 把当前 Agent 挂起（状态 `waiting_agent`、释放租约、不消耗模型轮次），消息到达后任务自动恢复为可认领；`agent_finish` 将完成报告（摘要、发现、建议）作为结构化消息投递给父 Agent；`agent_stop` 支持叶子优先的级联停止。
 - **模型可全局查看协作图**。`agent_view_graph` 返回缩进树和状态计数，模型在创建子 Agent 前先检查是否已有同类专家，避免重复劳动；Web Cockpit 右侧的“Agent 协作图”面板用同一份投影展示父子关系、状态和待处理消息数。
-- **并行执行与消息中断**。内嵌 Worker Daemon 默认每个 Engagement 并行领取 2 个任务（`--agent-worker-max-parallel`，环境变量 `NETSEC_V2_AGENT_WORKER_MAX_PARALLEL`，上限 16），每个并行 Worker 使用独立 HTTP client 与租约，LangGraph 权威图推进仍由 daemon 级锁串行化。消息投递给正在执行模型调用的 Agent 时，控制面会设置进程内中断信号，Worker 的流式轮询在安全边界中止当前轮次并把任务保持为可认领，下一轮直接处理收件箱——优先级/紧急消息因此是真实的中断语义，而不是只写一条待读记录。
+- **并行执行与消息中断**。内嵌 Worker Daemon 默认每个 Engagement 并行领取 4 个任务（`--agent-worker-max-parallel`，环境变量 `NETSEC_V2_AGENT_WORKER_MAX_PARALLEL`，上限 16），每个并行 Worker 使用独立 HTTP client 与租约，LangGraph 权威图推进仍由 daemon 级锁串行化。是否 spawn 子 Agent 完全由模型自主决定（通过 `agent_spawn` 工具调用触发），提示词只提供决策框架，不强制拆解。消息投递给正在执行模型调用的 Agent 时，控制面会设置进程内中断信号，Worker 的流式轮询在安全边界中止当前轮次并把任务保持为可认领，下一轮直接处理收件箱——优先级/紧急消息因此是真实的中断语义，而不是只写一条待读记录。
 
 协作层不替代安全边界：动态子 Agent 仍然是 Runtime Task，仍然经过 Context Assembly、Tool Runtime、PolicyEngine、Evidence 和 Human Gate 的同一套执行路径。
 
