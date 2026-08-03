@@ -83,6 +83,7 @@ class QuotaAdjustmentResult:
 class WebAssessmentRecord:
     engagement_id: str
     asset_ids: tuple[str, ...] = field(default_factory=tuple)
+    attempted_asset_ids: tuple[str, ...] = field(default_factory=tuple)
     web_surface: WebSurface = field(default_factory=WebSurface)
     relations: tuple[AssetRelation, ...] = field(default_factory=tuple)
     candidate_findings: tuple[CandidateFinding, ...] = field(default_factory=tuple)
@@ -199,6 +200,7 @@ class ControlPlaneStore(Protocol):
         *,
         web_surface: WebSurface,
         asset_ids: tuple[str, ...] = (),
+        attempted_asset_ids: tuple[str, ...] = (),
         relations: tuple[AssetRelation, ...] = (),
         candidate_findings: tuple[CandidateFinding, ...] = (),
         attack_paths: tuple[AttackPath, ...] = (),
@@ -568,6 +570,7 @@ class InMemoryControlPlaneStore:
         *,
         web_surface: WebSurface,
         asset_ids: tuple[str, ...] = (),
+        attempted_asset_ids: tuple[str, ...] = (),
         relations: tuple[AssetRelation, ...] = (),
         candidate_findings: tuple[CandidateFinding, ...] = (),
         attack_paths: tuple[AttackPath, ...] = (),
@@ -579,6 +582,7 @@ class InMemoryControlPlaneStore:
         record = WebAssessmentRecord(
             engagement_id=engagement_id,
             asset_ids=tuple(asset_ids),
+            attempted_asset_ids=tuple(attempted_asset_ids),
             web_surface=web_surface,
             relations=relations,
             candidate_findings=candidate_findings,

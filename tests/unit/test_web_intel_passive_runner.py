@@ -29,6 +29,13 @@ def test_local_passive_runner_blocks_unapproved_binary() -> None:
     assert "not allowed" in result.stderr
 
 
+def test_default_passive_policy_allows_dns_resolver_dig() -> None:
+    runner = LocalPassiveCommandRunner()
+
+    assert "dig" in runner.policy.allowed_binaries
+    assert runner.policy.timeout_seconds >= 300
+
+
 def test_local_passive_runner_executes_allowed_binary_without_shell() -> None:
     runner = LocalPassiveCommandRunner(PassiveToolExecutionPolicy(allowed_binaries=(sys.executable,)))
 

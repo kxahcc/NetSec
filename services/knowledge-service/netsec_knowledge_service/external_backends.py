@@ -651,18 +651,18 @@ class Neo4jKnowledgeGraph:
         """Expand from approved assets across asset/knowledge nodes and edges."""
 
         driver = self._driver()
+        hop_limit = max(1, int(max_hops))
         try:
             with driver.session(database=self.database) as session:
                 node_result = session.run(
                     "MATCH (start:NetsecAsset) "
                     "WHERE start.engagement_id=$engagement_id AND start.asset_id IN $asset_ids "
                     "MATCH path = (start)-[:ASSET_RELATION|ASSET_HOSTS_SERVICE|ASSET_HAS_FINDING"
-                    "|ASSET_IN_PATH|RELATES_TO*1..$max_hops]-(other) "
+                    f"|ASSET_IN_PATH|RELATES_TO*1..{hop_limit}]-(other) "
                     "UNWIND nodes(path) AS node "
                     "RETURN DISTINCT node",
                     engagement_id=engagement_id,
                     asset_ids=list(asset_ids),
-                    max_hops=max_hops,
                 )
                 nodes: list[dict[str, Any]] = []
                 for record in node_result:
@@ -677,12 +677,11 @@ class Neo4jKnowledgeGraph:
                     "MATCH (start:NetsecAsset) "
                     "WHERE start.engagement_id=$engagement_id AND start.asset_id IN $asset_ids "
                     "MATCH path = (start)-[rel:ASSET_RELATION|ASSET_HOSTS_SERVICE|ASSET_HAS_FINDING"
-                    "|ASSET_IN_PATH|RELATES_TO*1..$max_hops]-(other) "
+                    f"|ASSET_IN_PATH|RELATES_TO*1..{hop_limit}]-(other) "
                     "UNWIND relationships(path) AS relationship "
                     "RETURN DISTINCT relationship",
                     engagement_id=engagement_id,
                     asset_ids=list(asset_ids),
-                    max_hops=max_hops,
                 )
                 edges: list[dict[str, Any]] = []
                 seen_edges: set[tuple[str, str, str]] = set()

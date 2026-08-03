@@ -6458,7 +6458,10 @@ def test_control_plane_api_creates_agent_action_candidates_from_web_repair_plan(
 
     assert response.status_code == 200
     assert response.json()["web_surface"]["urls"] == []
-    assert store.get_web_assessment(engagement.engagement_id) is None
+    recorded_assessment = store.get_web_assessment(engagement.engagement_id)
+    assert recorded_assessment is not None
+    assert recorded_assessment.asset_ids == ()
+    assert asset_id in recorded_assessment.attempted_asset_ids
     assert actions.status_code == 200
     assert actions.json()["metrics"]["awaiting_user"] == 1
     assert actions.json()["candidates"][0]["status"] == "awaiting_user"

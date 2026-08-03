@@ -1645,8 +1645,12 @@ def _append_stage1_summary_event(
     assessment = store.get_web_assessment(engagement_id)
     surface = assessment.web_surface if assessment is not None else None
     assessed_asset_ids = tuple(assessment.asset_ids) if assessment is not None else ()
+    attempted_asset_ids = tuple(assessment.attempted_asset_ids) if assessment is not None else ()
+    evaluated_asset_ids = _dedupe_tuple((*assessed_asset_ids, *attempted_asset_ids))
     unassessed_asset_ids = tuple(
-        asset_id for asset_id in global_state.approved_asset_ids if asset_id not in set(assessed_asset_ids)
+        asset_id
+        for asset_id in global_state.approved_asset_ids
+        if asset_id not in set(evaluated_asset_ids)
     )
     stage1_events = store.list_events(engagement_id)
     tool_failures: list[dict[str, Any]] = []
@@ -1682,10 +1686,15 @@ def _append_stage1_summary_event(
                 )
     coverage = {
         "approved_asset_count": len(global_state.approved_asset_ids),
-        "assessed_asset_count": len(assessed_asset_ids),
+        "assessed_asset_count": len(evaluated_asset_ids),
         "assessed_asset_ids": list(assessed_asset_ids),
+        "attempted_asset_ids": list(attempted_asset_ids),
         "unassessed_asset_ids": list(unassessed_asset_ids),
-        "coverage_status": "empty" if not assessed_asset_ids else ("partial" if unassessed_asset_ids else "complete"),
+        "coverage_status": (
+            "empty"
+            if not evaluated_asset_ids
+            else ("partial" if unassessed_asset_ids else "complete")
+        ),
         "url_count": len(surface.urls) if surface is not None else 0,
         "observed_path_count": len(surface.observed_paths) if surface is not None else 0,
         "api_endpoint_count": len(surface.api_endpoints) if surface is not None else 0,

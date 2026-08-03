@@ -996,6 +996,7 @@ docs/Kali部署与人工验证指南.md
 - `resource_read` 现在同时支持 `netsec://artifacts/<relative-path>` 与控制面/本地工件路径；intake 规划模型调用增加 20 秒超时，模型路由慢时会快速回退到确定性解析，而不是长时间转圈。
 - 模型可见工具目录中的必需工具不再被 `max_tools` 截断挤出；intake 的 LLM 输出按“提示覆盖层”容错合并，单个多余字段或畸形 target 数组不会丢弃整轮模型判断。
 - Stage 1 顺序收口：新任务即使根域已被自动批准，也必须先物化 `passive_recon`/`dns_ownership` 发现代，等 worker 完成后才进入 Web 评估代，覆盖与安全验证完成后才产出 `stage1.summary` 与 Host 目标选择门禁。此前“一创建任务就出现证据摘要/直接选择 Host”是三个缺陷叠加导致：`web_surface_assessment` 处理器引用了未定义变量（恒抛 `NameError`）、失败服务节点因缺少 `handler_mode` 审计被当成已完成放行、`stage1_summary` 的 `attack_correlator` worker 不在任务契约 Literal 中。本次一并修复：失败服务节点现在停留在原节点等待重试；`attack_correlator` 成为摘要的异步增强而非交接门禁。
+- Kali 实机发现的运行与数据问题修复：被动发现运行器放行 `dig`（DNS 解析 pass 不再报 `binary 'dig' is not allowed`），默认命令超时从 120 秒提高到 600 秒（大域 amass 枚举不再被 124 秒杀）；Neo4j 图谱扩展把跳数上限内联为字面量（Neo4j 不允许在 `MATCH` 模式中使用参数，修复“图谱扩展失败 CypherSyntaxError”）；Web 覆盖语义修正——探测失败/无响应的资产也记录为“已评估（无响应）”，Stage 1 摘要不再把已尝试的资产长期显示为“未评估”，而 Host 交接仍只允许成功覆盖的资产。
 
 这组修复不会改变 chunk、embedding、OpenSearch alias 或 Neo4j generation。此前因 `context_assembly` 超时而失败的任务不需要删除 Engagement，也不需要重新上传文档或执行 `/knowledge:reindex`；升级并重启控制面后，在原任务上使用“重试并继续”即可。新版事件顺序应当是：
 

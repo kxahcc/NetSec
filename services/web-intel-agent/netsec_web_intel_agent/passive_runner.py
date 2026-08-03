@@ -12,8 +12,10 @@ from .passive_discovery import PassiveDiscoveryCommand, PassiveDiscoveryCommandR
 class PassiveToolExecutionPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    allowed_binaries: tuple[str, ...] = ("subfinder", "amass")
-    timeout_seconds: float = Field(default=120.0, gt=0)
+    # dig is used by the deterministic DNS resolution pass to resolve
+    # discovered hostnames into A/AAAA/CNAME assets and relationships.
+    allowed_binaries: tuple[str, ...] = ("subfinder", "amass", "dig")
+    timeout_seconds: float = Field(default=600.0, gt=0)
     max_stdout_bytes: int = Field(default=2_000_000, ge=1024)
     max_stderr_bytes: int = Field(default=200_000, ge=1024)
 

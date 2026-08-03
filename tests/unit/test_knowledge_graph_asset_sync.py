@@ -196,4 +196,7 @@ def test_expand_asset_graph_uses_variable_length_cypher(monkeypatch: pytest.Monk
     assert result["nodes"]
     assert result["edges"] and result["edges"][0]["type"] == "ASSET_RELATION"
     query = driver.session_.queries[-1][0] if driver.session_.queries else ""
-    assert "..$max_hops" in query
+    # Neo4j rejects parameter maps inside MATCH patterns; the hop limit must
+    # be inlined as a literal integer.
+    assert "..$max_hops" not in query
+    assert "*1..2]-(other)" in query

@@ -20755,7 +20755,33 @@ def _record_web_surface_probe_assessment(
             run_id=probe_run.run_id,
             payload=payload,
         )
-        base_assessment = existing or WebAssessmentRecord(engagement_id=engagement_id)
+        # Persist the attempt even when no command succeeded.  The summary and
+        # coverage view must be able to distinguish "evaluated, no live
+        # response" from "never probed", while Stage 2 eligibility still
+        # depends on assessed asset_ids (successful coverage).
+        merged_attempted_ids = _dedupe_preserve_order(
+            (*((existing.attempted_asset_ids if existing else ())), *requested_asset_ids)
+        )
+        base_assessment = store.record_web_assessment(
+            engagement_id,
+            web_surface=existing.web_surface if existing is not None else WebSurface(),
+            asset_ids=existing.asset_ids if existing is not None else (),
+            attempted_asset_ids=merged_attempted_ids,
+            relations=(
+                tuple(
+                    _dedupe_asset_relations(
+                        (
+                            *_passive_discovery_relations_from_events(store.list_events(engagement_id)),
+                            *(existing.relations if existing is not None else ()),
+                        )
+                    )
+                )
+            ),
+            candidate_findings=existing.candidate_findings if existing is not None else (),
+            evidence_refs=existing.evidence_refs if existing is not None else (),
+            actor=actor,
+            payload=payload,
+        )
         if not probe_run.dry_run:
             try:
                 store.update_asset_web_coverage(
@@ -20774,6 +20800,13 @@ def _record_web_surface_probe_assessment(
     successful_evidence_refs = _successful_web_surface_evidence_refs(probe_run)
     merged_asset_ids = _dedupe_preserve_order(
         (*((existing.asset_ids if existing else ())), *assessed_asset_ids)
+    )
+    merged_attempted_ids = _dedupe_preserve_order(
+        (
+            *((existing.attempted_asset_ids if existing else ())),
+            *((existing.asset_ids if existing else ())),
+            *requested_asset_ids,
+        )
     )
     merged_surface = (
         _merge_agent_web_surfaces(existing.web_surface, probe_run.web_surface)
@@ -20805,6 +20838,7 @@ def _record_web_surface_probe_assessment(
         engagement_id,
         web_surface=merged_surface,
         asset_ids=merged_asset_ids,
+        attempted_asset_ids=merged_attempted_ids,
         relations=tuple(
             _dedupe_asset_relations(
                 (

@@ -143,6 +143,7 @@ web_assessments = Table(
     metadata,
     Column("engagement_id", String(128), primary_key=True),
     Column("asset_ids", JSON, nullable=False),
+    Column("attempted_asset_ids", JSON, nullable=False),
     Column("web_surface", JSON, nullable=False),
     Column("relations", JSON, nullable=False),
     Column("candidate_findings", JSON, nullable=False),
@@ -625,6 +626,7 @@ class SqlControlPlaneStore:
         *,
         web_surface: WebSurface,
         asset_ids: tuple[str, ...] = (),
+        attempted_asset_ids: tuple[str, ...] = (),
         relations: tuple[AssetRelation, ...] = (),
         candidate_findings: tuple[CandidateFinding, ...] = (),
         attack_paths: tuple[AttackPath, ...] = (),
@@ -635,6 +637,7 @@ class SqlControlPlaneStore:
         record = WebAssessmentRecord(
             engagement_id=engagement_id,
             asset_ids=tuple(asset_ids),
+            attempted_asset_ids=tuple(attempted_asset_ids),
             web_surface=web_surface,
             relations=relations,
             candidate_findings=candidate_findings,
@@ -652,6 +655,7 @@ class SqlControlPlaneStore:
             values = {
                 "engagement_id": engagement_id,
                 "asset_ids": list(asset_ids),
+                "attempted_asset_ids": list(attempted_asset_ids),
                 "web_surface": web_surface.model_dump(mode="json"),
                 "relations": [relation.model_dump(mode="json") for relation in relations],
                 "candidate_findings": [finding.model_dump(mode="json") for finding in candidate_findings],
@@ -698,6 +702,11 @@ class SqlControlPlaneStore:
             return WebAssessmentRecord(
                 engagement_id=engagement_id,
                 asset_ids=tuple(row["asset_ids"] or ()),
+                attempted_asset_ids=tuple(
+                    row["attempted_asset_ids"] or ()
+                    if "attempted_asset_ids" in row
+                    else ()
+                ),
                 web_surface=WebSurface.model_validate(row["web_surface"]),
                 relations=tuple(AssetRelation.model_validate(item) for item in row["relations"]),
                 candidate_findings=tuple(
@@ -1018,6 +1027,7 @@ def _reconcile_web_assessment_columns(conn: Connection) -> None:
 
     columns = {column["name"] for column in inspect(conn).get_columns("control_plane_web_assessments")}
     _add_json_column_if_missing(conn, columns, "asset_ids")
+    _add_json_column_if_missing(conn, columns, "attempted_asset_ids")
     _add_json_column_if_missing(conn, columns, "relations")
     _add_json_column_if_missing(conn, columns, "attack_paths")
 
