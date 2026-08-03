@@ -1987,10 +1987,19 @@ def append_graph_interrupt_action_requests(
                 }
             )
         elif pending.interrupt_id == "select_stage2_targets":
-            ready_ids = authoritative_state.metadata.get("stage2_ready_asset_ids", ())
+            ready_ids = tuple(
+                str(item)
+                for item in (authoritative_state.metadata.get("stage2_ready_asset_ids") or ())
+                if str(item)
+            )
+            if not ready_ids:
+                # Never present a Host selection gate over an empty eligible
+                # set: a stale Stage-1 state must recover through re-discovery
+                # instead of asking the operator to confirm nothing.
+                continue
             resume_payload.update(
                 {
-                    "eligible_asset_ids": [str(item) for item in ready_ids if str(item)],
+                    "eligible_asset_ids": list(ready_ids),
                     "approved_asset_ids": list(authoritative_state.approved_asset_ids),
                     "web_assessment_id": authoritative_state.web_assessment_id,
                     "prepare_host_runs": True,

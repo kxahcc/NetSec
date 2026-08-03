@@ -564,7 +564,11 @@ export function buildOperatorIntakeRequest({
     message: form.message,
     explicit_targets: form.explicitTargets,
     actor_id: "operator",
-    engagement_id: blankToNull(form.engagementId),
+    // The composer always creates a NEW authorized task.  Inheriting the
+    // currently open engagement would resume its old graph state (e.g. a
+    // stale stage1_summary/target_selection) instead of starting fresh
+    // discovery, which looks like "no mapping and straight to Host".
+    engagement_id: null,
     preferred_start_phase: form.preferredStartPhase,
     risk_mode: form.riskMode,
     autonomy_mode: form.autonomyMode,

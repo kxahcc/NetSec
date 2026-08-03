@@ -29,7 +29,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import create_engine, text
+from sqlalchemy import bindparam, create_engine, text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from agent.core.config import apply_network_context_environment, apply_runtime_environment, load_app_config
@@ -485,6 +485,7 @@ class EngagementDeleteResponse(BaseModel):
     approval_count: int = 0
     host_run_count: int = 0
     web_assessment_count: int = 0
+    checkpoint_purge: dict[str, int] = Field(default_factory=dict)
 
 
 class ConversationRestoreResponse(BaseModel):
@@ -8336,6 +8337,19 @@ def create_app(
         except ContractViolation:
             # No runtime projection exists yet; deletion proceeds directly.
             pass
+        purge_result: dict[str, int] = {}
+        try:
+            purge_result = _purge_engagement_checkpoints(
+                engagement_id,
+                _langgraph_checkpoint_uri(active_settings),
+            )
+        except Exception as exc:  # noqa: BLE001 - checkpoint purge is best-effort.
+            active_store.append_event(
+                engagement_id,
+                event_type="engagement.checkpoint_purge_failed",
+                actor=actor_id,
+                payload={"error": f"{type(exc).__name__}: {exc}"[:1200]},
+            )
         result = active_store.delete_engagement(engagement_id, actor_id=actor_id, reason=reason)
         return EngagementDeleteResponse(
             engagement_id=engagement_id,
@@ -8346,6 +8360,7 @@ def create_app(
             approval_count=result.approval_count,
             host_run_count=result.host_run_count,
             web_assessment_count=result.web_assessment_count,
+            checkpoint_purge=purge_result,
         )
 
     @app.post("/engagements/{engagement_id}/assets:ingest", response_model=AssetIngestionResponse)
@@ -27055,6 +27070,64 @@ def _langgraph_checkpoint_uri(settings: ServerSettings) -> str:
         or settings.database_url
         or "sqlite:///runtime/state/langgraph-checkpoints.sqlite3"
     )
+
+
+def _purge_engagement_checkpoints(engagement_id: str, checkpoint_uri: str) -> dict[str, int]:
+    """Purge LangGraph checkpoints belonging to a deleted engagement.
+
+    Mission/conversation/graph thread ids are deterministically derived from
+    the engagement id.  Deleting only the control-plane rows would let a later
+    task that reuses the same id resume the old graph state (e.g. a stale
+    stage1_summary/target_selection) instead of starting fresh discovery.
+    """
+
+    derived_thread_ids = tuple(
+        graph_thread_id_for(runtime_conversation_id(engagement_id, role))
+        for role in ("supervisor", "web_asset_intelligence", "host_pentest", "knowledge")
+    )
+    engine = create_engine(checkpoint_uri)
+    try:
+        with engine.begin() as conn:
+            thread_rows = conn.execute(
+                text(
+                    "SELECT DISTINCT thread_id FROM checkpoints "
+                    "WHERE checkpoint LIKE :like OR thread_id IN :ids"
+                ).bindparams(
+                    bindparam("like", value=f"%{engagement_id}%"),
+                    bindparam("ids", value=list(derived_thread_ids), expanding=True),
+                )
+            ).scalars().all()
+            thread_ids = list(dict.fromkeys(str(thread_id) for thread_id in thread_rows))
+            if not thread_ids:
+                return {"purged_threads": 0, "purged_checkpoints": 0, "purged_writes": 0}
+            deleted_checkpoints = (
+                conn.execute(
+                    text("DELETE FROM checkpoints WHERE thread_id IN :ids").bindparams(
+                        bindparam("ids", value=thread_ids, expanding=True)
+                    )
+                ).rowcount
+                or 0
+            )
+            deleted_writes = 0
+            for table in ("writes", "checkpoint_writes", "checkpoint_blobs"):
+                try:
+                    deleted_writes += (
+                        conn.execute(
+                            text(f"DELETE FROM {table} WHERE thread_id IN :ids").bindparams(
+                                bindparam("ids", value=thread_ids, expanding=True)
+                            )
+                        ).rowcount
+                        or 0
+                    )
+                except Exception:  # noqa: BLE001 - table may not exist in this checkpointer version.
+                    pass
+            return {
+                "purged_threads": len(thread_ids),
+                "purged_checkpoints": deleted_checkpoints,
+                "purged_writes": deleted_writes,
+            }
+    finally:
+        engine.dispose()
 
 
 def _redacted_checkpoint_location(uri: str) -> str:

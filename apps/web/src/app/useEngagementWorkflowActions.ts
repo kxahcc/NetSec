@@ -202,7 +202,8 @@ export function useEngagementWorkflowActions({
       cursorFound: true,
       error: "",
     });
-    setIntakeForm((current) => ({ ...current, message: "" }));
+    setOperatorIntakePlan(null);
+    setIntakeForm((current) => ({ ...current, message: "", engagementId: "", explicitTargets: [] }));
     setOperatorIntakeNotice(
       L("generated.newConversationReadyDescribeTheAuthorizedTargetAndDesiredOutcome"),
     );
@@ -235,6 +236,7 @@ export function useEngagementWorkflowActions({
       ...current,
       message: goal || current.message,
       explicitTargets: targets,
+      engagementId: "",
     }));
     setOperatorIntakeNotice(L("cockpit.plan.adjustNotice"));
     setNotice(L("cockpit.plan.adjustNotice"));
