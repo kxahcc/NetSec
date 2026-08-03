@@ -250,6 +250,8 @@ tools:
       urls_or_hosts: allowlisted_targets_only
       probes: optional_probe_flags
       timeout_seconds: optional_integer
+      tech_detect: optional_boolean
+      follow_redirects: optional_boolean
     output_parser: httpx_jsonl_parser
 
   - id: subfinder_passive

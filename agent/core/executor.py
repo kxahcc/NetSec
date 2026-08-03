@@ -1649,6 +1649,28 @@ def _build_whatweb_fingerprint(tool: ToolSpec, args: dict[str, Any]) -> list[str
 
 def _build_httpx_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     command = [_binary(tool), "-silent", "-json", "-no-color"]
+    # Tech detection downloads a .dit model on first run (huggingface.co).
+    # Keep it explicitly off unless requested, so restricted networks never
+    # hang the probe on a model download; pass the model's timeout through so
+    # a slow dependency cannot exceed the requested probe budget.
+    command.append("-td=false" if not _truthy(args.get("tech_detect")) else "-td=true")
+    if not _truthy(args.get("follow_redirects", True)):
+        command.append("-fr=false")
+    command.extend(
+        [
+            "-timeout",
+            str(
+                _bounded_int(
+                    args.get("timeout_seconds") or args.get("timeout"),
+                    default=tool.timeout_seconds,
+                    minimum=3,
+                    maximum=min(_tool_max_timeout(tool), 120),
+                )
+            ),
+            "-retries",
+            "0",
+        ]
+    )
     probes = args.get("probes")
     if probes:
         command.extend(str(probes).split())

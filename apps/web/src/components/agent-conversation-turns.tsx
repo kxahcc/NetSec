@@ -994,6 +994,8 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
               ? contextRetryCount > 0
                 ? "generated.systemRetryExhausted"
                 : "generated.retryAvailable"
+              : turn.status === "ready"
+                ? "generated.autoRetrying"
               : turn.status === "completed"
                 ? "generated.repairSuggestions"
                 : "generated.repairRequired",

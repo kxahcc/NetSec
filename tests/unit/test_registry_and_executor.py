@@ -146,6 +146,28 @@ def test_burp_status_reports_success_with_fake_client(tmp_path: Path, monkeypatc
     assert '"version": "2024.1"' in output.stdout
 
 
+def test_httpx_probe_disables_tech_detect_by_default_and_passes_timeout() -> None:
+    from agent.core.executor import _build_httpx_probe
+
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    tool = registry.get("httpx_probe")
+
+    plan = _build_httpx_probe(
+        tool,
+        {"urls_or_hosts": ["https://example.test"], "timeout_seconds": 25},
+    )
+    assert "-td=false" in plan.argv
+    assert "-timeout" in plan.argv
+    assert "25" in plan.argv
+    assert "-retries" in plan.argv
+
+    plan_td = _build_httpx_probe(
+        tool,
+        {"urls_or_hosts": ["https://example.test"], "tech_detect": True},
+    )
+    assert "-td=true" in plan_td.argv
+
+
 def test_tool_registry_requires_v2_document_schema(tmp_path: Path) -> None:
     registry_path = tmp_path / "tool-registry.yaml"
     registry_path.write_text(

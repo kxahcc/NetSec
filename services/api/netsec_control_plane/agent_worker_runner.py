@@ -3225,7 +3225,10 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "subdomain-takeover candidates (dangling CNAME). "
                 "Stage 1 is observation-only in safe_mode: no payload delivery, no sqlmap/nuclei execution, no "
                 "authentication bypass attempts. These channels feed Stage 2 validation where sqlmap/nuclei/Burp run "
-                "under the appropriate mode."
+                "under the appropriate mode. "
+                "Always emit the complete web_assessment object: even when tools fail or the environment blocks a "
+                "probe, record the successful observations you have, mark blocked coverage items as blocked, and put "
+                "the failure causes into failure_attribution/repair_actions - never return an empty contract."
             ),
             "commit_boundary": (
                 "Only approved task target_asset_ids are committed. Candidate findings stay capped below verified Host proof "

@@ -480,6 +480,8 @@ install -m 755 "$(go env GOPATH)/bin/nuclei" "$HOME/.local/bin/nuclei"
 
 系统 adapter 和预检脚本都使用 `pd-httpx`，避免与 Python HTTPX 同名 CLI 混淆。不要覆盖、替换或为 Python 的 `httpx` 命令创建同名链接；两者可以同时存在。
 
+`pd-httpx` 首次启用技术指纹时会从 huggingface.co 下载一个 `.dit` 模型（存于 `~/.dit/model.json`）。在无法访问 HuggingFace 的网络（或代理仅终端生效）上，探测会卡到超时。系统适配器默认显式传 `-td=false` 并透传模型设定的 `-timeout`，基础探测不再触发模型下载；若你确实需要技术指纹，有两种方式：一是在有网的机器上先运行一次 `pd-httpx -td -u https://example.com` 预下载模型并随环境迁移 `~/.dit/`；二是给 pd-httpx 配置可用的 HTTPS 代理（Docker/daemon 代理与终端代理是两套配置，httpx 走系统/终端代理）。`whatweb`、`curl_http_probe` 不依赖该模型，可作为无外网环境下的指纹替代。
+
 更新 nuclei 模板并记录版本：
 
 ```bash
