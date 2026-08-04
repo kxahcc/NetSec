@@ -751,6 +751,7 @@ class KnowledgeDocumentIngestionService:
                         "max_chunk_count": GRAPH_EXTRACTION_MAX_CHUNKS,
                         "model": self.graph_extraction_model,
                         "reason": "chunk count exceeds graph extraction quota; candidate extraction skipped",
+                        "batch_size": 4,
                     }
                 else:
                     try:
@@ -760,6 +761,7 @@ class KnowledgeDocumentIngestionService:
                             runnable=self.graph_extraction_runnable,
                             model_name=self.graph_extraction_model or "configured-knowledge-role",
                             max_workers=4,
+                            batch_size=4,
                         )
                         self.catalog_store.sql_store.replace_graph_candidates(
                             source.source_id,
@@ -771,9 +773,10 @@ class KnowledgeDocumentIngestionService:
                             "candidate_count": len(graph_candidates),
                             "confirmed_count": sum(1 for item in graph_candidates if item.status.value == "confirmed"),
                             "review_count": sum(1 for item in graph_candidates if item.status.value == "candidate"),
-                            "rejected_count": sum(1 for item in graph_candidates if item.status.value == "rejected"),
-                            "model": self.graph_extraction_model,
-                        }
+                        "rejected_count": sum(1 for item in graph_candidates if item.status.value == "rejected"),
+                        "model": self.graph_extraction_model,
+                        "batch_size": 4,
+                    }
                     except Exception as exc:  # noqa: BLE001 - graph is a rebuildable derived lane.
                         graph_extraction = {
                             "status": "failed",

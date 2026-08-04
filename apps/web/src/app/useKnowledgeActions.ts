@@ -191,10 +191,10 @@ export function useKnowledgeActions({
   }
 
   async function reindexKnowledge() {
-    const payload = (await api.reindexKnowledge({
+    await api.scheduleReindexKnowledge({
       actor_id: "operator",
       reason: "Operator requested Knowledge reindex from Web UI.",
-    })) as { source_count?: number; chunk_count?: number; index_snapshot_path?: string };
+    });
     const [catalogPayload, indexPayload] = await Promise.all([
       api.knowledgeCatalog() as Promise<{ entries: KnowledgeCatalogEntry[] }>,
       api.knowledgeIndexRuns() as Promise<KnowledgeIndexRunListResponse>,
@@ -204,11 +204,7 @@ export function useKnowledgeActions({
     setKnowledgeIndexRuns(indexRuns);
     queryClient.setQueryData(netsecQueryKeys.global.knowledgeCatalog, catalogPayload);
     queryClient.setQueryData(netsecQueryKeys.global.knowledgeIndexRuns, indexPayload);
-    setKnowledgeNotice(
-      indexRuns.length
-        ? L("generated.knowledgeIndexRebuiltSourceSChunkS", { value1: payload.source_count || 0, value2: payload.chunk_count || 0 })
-        : L("generated.knowledgeSnapshotRefreshedSourceSChunkSSqlVectorIndexingIsNot", { value1: payload.source_count || 0, value2: payload.chunk_count || 0 }),
-    );
+    setKnowledgeNotice(L("generated.knowledgeReindexScheduled"));
   }
 
   async function runOnlineKnowledgeSearch() {

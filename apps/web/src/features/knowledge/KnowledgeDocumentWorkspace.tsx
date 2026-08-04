@@ -1194,7 +1194,15 @@ function DocumentMetadata({
         <Descriptions.Item label={t("knowledge.documents.refreshState")}>{formatMetadataValue(document.metadata.refresh_state)}</Descriptions.Item>
         <Descriptions.Item label={t("knowledge.documents.refreshFailures")}>{formatMetadataValue(document.metadata.refresh_failure_count)}</Descriptions.Item>
         <Descriptions.Item label={t("knowledge.documents.lastRefreshError")}>{formatMetadataValue(document.metadata.last_refresh_error)}</Descriptions.Item>
-        <Descriptions.Item label={t("knowledge.documents.replication")}>{replicationSummary(version)}</Descriptions.Item>
+        <Descriptions.Item label={t("knowledge.documents.replication")}>
+          <Space size={[4, 4]} wrap>
+            {replicationLaneStatus(version).map(({ lane, status }) => (
+              <Tag key={lane} color={replicationLaneTagColor(status)}>
+                {lane}: {status}
+              </Tag>
+            ))}
+          </Space>
+        </Descriptions.Item>
       </Descriptions>
       {version?.warnings.length ? (
         <Alert className="knowledge-document-warning" type="warning" showIcon title={version.warnings.join("; ")} />
@@ -1243,14 +1251,29 @@ function IngestionJobTable({ jobs, t }: { jobs: KnowledgeIngestionJobRecord[]; t
   );
 }
 
-function replicationSummary(version?: KnowledgeDocumentVersionRecord): string {
-  if (!version) return "-";
-  const rows = Object.entries(version.replication || {}).map(([name, detail]) => {
-    const status = String(detail.status || "unknown");
-    const generation = String(detail.generation_id || detail.index_id || "");
-    return `${name}: ${status}${generation ? ` (${generation})` : ""}`;
-  });
-  return rows.join("; ") || "-";
+function replicationLaneStatus(
+  version?: KnowledgeDocumentVersionRecord,
+): { lane: string; status: string }[] {
+  if (!version) return [];
+  const preferred = ["vector_index", "search_index", "knowledge_graph", "graph_candidate_extraction"];
+  const entries = Object.entries(version.replication || {});
+  const ordered = [
+    ...entries.filter(([name]) => preferred.includes(name)),
+    ...entries.filter(([name]) => !preferred.includes(name)),
+  ];
+  return ordered.map(([lane, detail]) => ({
+    lane,
+    status: String(detail.status || "unknown"),
+  }));
+}
+
+function replicationLaneTagColor(status: string): string {
+  if (status === "synced") return "green";
+  if (status === "failed") return "red";
+  if (status === "skipped_scale") return "gold";
+  if (status === "pending" || status === "building") return "blue";
+  if (status === "disabled") return "default";
+  return "default";
 }
 
 function formatMetadataValue(value: unknown): string {

@@ -113,6 +113,19 @@ class KnowledgeGraphExtractionProposal(BaseModel):
     relations: tuple[KnowledgeGraphRelationProposal, ...] = Field(default_factory=tuple, max_length=120)
 
 
+class KnowledgeGraphExtractionBatchItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    chunk_id: str = Field(min_length=1, max_length=220)
+    proposal: KnowledgeGraphExtractionProposal
+
+
+class KnowledgeGraphExtractionBatchProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    items: tuple[KnowledgeGraphExtractionBatchItem, ...] = Field(default_factory=tuple, max_length=32)
+
+
 class GraphExtractionRunnable(Protocol):
     def invoke(self, input: dict[str, Any]) -> Any: ...
 
@@ -179,10 +192,32 @@ class GraphExpansion:
     relation_hop_count: int = 0
 
 
-def build_langchain_graph_extractor(chat_model: Any) -> GraphExtractionRunnable:
+def build_langchain_graph_extractor(chat_model: Any, *, batch_mode: bool = False) -> GraphExtractionRunnable:
     """Build a structured graph-candidate extractor using LangChain tool/schema output."""
 
     from langchain_core.prompts import ChatPromptTemplate
+
+    if batch_mode:
+        prompt = ChatPromptTemplate.from_messages(
+            [
+                (
+                    "system",
+                    "Extract cybersecurity knowledge graph candidates from the supplied chunks. "
+                    "Every entity and relation must quote an exact source span from its own chunk. Use only the "
+                    "supplied entity types and relation predicates. A relation must refer to entity keys from the "
+                    "same chunk's response. Do not infer a target observation, successful exploit, credential, or "
+                    "fact that is absent from the chunk. Return exactly one item per input chunk, echoing its "
+                    "chunk_id verbatim.",
+                ),
+                (
+                    "human",
+                    "Source: {source_id}@{version}\n"
+                    "Allowed entity types: {entity_types}\nAllowed predicates: {relation_types}\n\n"
+                    "Chunks:\n{chunk_blocks}",
+                ),
+            ]
+        )
+        return prompt | chat_model.with_structured_output(KnowledgeGraphExtractionBatchProposal)
 
     prompt = ChatPromptTemplate.from_messages(
         [
@@ -215,27 +250,17 @@ def graph_candidate_records_for_chunks(
     entity_confirm_threshold: float = 0.85,
     relation_confirm_threshold: float = 0.90,
     max_workers: int = 1,
+    batch_size: int = 1,
 ) -> tuple[GraphCandidateRecord, ...]:
     """Extract, validate and normalize LLM graph proposals without promoting unsupported facts."""
 
-    def _extract_chunk(chunk: KnowledgeChunk) -> tuple[GraphCandidateRecord, ...]:
+    chunks = tuple(chunks)
+
+    def _records_for_chunk(
+        chunk: KnowledgeChunk,
+        proposal: KnowledgeGraphExtractionProposal,
+    ) -> tuple[GraphCandidateRecord, ...]:
         records: list[GraphCandidateRecord] = []
-        raw = runnable.invoke(
-            {
-                "source_id": source.source_id,
-                "version": source.version,
-                "chunk_id": chunk.chunk_id,
-                "title": chunk.title,
-                "entity_types": ", ".join(sorted(GRAPH_ENTITY_TYPES)),
-                "relation_types": ", ".join(sorted(GRAPH_RELATION_TYPES)),
-                "chunk_text": chunk.text[:24000],
-            }
-        )
-        proposal = (
-            raw
-            if isinstance(raw, KnowledgeGraphExtractionProposal)
-            else KnowledgeGraphExtractionProposal.model_validate(raw)
-        )
         entity_records: dict[str, GraphCandidateRecord] = {}
         entity_ids_by_key: dict[str, str] = {}
         for entity in proposal.entities:
@@ -343,11 +368,69 @@ def graph_candidate_records_for_chunks(
             )
         return tuple(records)
 
+    def _extract_chunk(chunk: KnowledgeChunk) -> tuple[GraphCandidateRecord, ...]:
+        raw = runnable.invoke(
+            {
+                "source_id": source.source_id,
+                "version": source.version,
+                "chunk_id": chunk.chunk_id,
+                "title": chunk.title,
+                "entity_types": ", ".join(sorted(GRAPH_ENTITY_TYPES)),
+                "relation_types": ", ".join(sorted(GRAPH_RELATION_TYPES)),
+                "chunk_text": chunk.text[:24000],
+            }
+        )
+        proposal = (
+            raw
+            if isinstance(raw, KnowledgeGraphExtractionProposal)
+            else KnowledgeGraphExtractionProposal.model_validate(raw)
+        )
+        return _records_for_chunk(chunk, proposal)
+
+    def _extract_batch(batch: tuple[KnowledgeChunk, ...]) -> tuple[GraphCandidateRecord, ...]:
+        chunk_blocks = "\n\n".join(
+            f"### chunk_id: {chunk.chunk_id}\nTitle: {chunk.title}\n{chunk.text[:24000]}"
+            for chunk in batch
+        )
+        raw = runnable.invoke(
+            {
+                "source_id": source.source_id,
+                "version": source.version,
+                "entity_types": ", ".join(sorted(GRAPH_ENTITY_TYPES)),
+                "relation_types": ", ".join(sorted(GRAPH_RELATION_TYPES)),
+                "chunk_blocks": chunk_blocks,
+            }
+        )
+        parsed = (
+            raw
+            if isinstance(raw, KnowledgeGraphExtractionBatchProposal)
+            else KnowledgeGraphExtractionBatchProposal.model_validate(raw)
+        )
+        by_chunk_id = {item.chunk_id: item.proposal for item in parsed.items}
+        records: list[GraphCandidateRecord] = []
+        for chunk in batch:
+            proposal = by_chunk_id.get(chunk.chunk_id)
+            if proposal is not None:
+                records.extend(_records_for_chunk(chunk, proposal))
+        return tuple(records)
+
+    if batch_size <= 1:
+        if max_workers <= 1:
+            extracted = tuple(_extract_chunk(chunk) for chunk in chunks)
+        else:
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                extracted = tuple(pool.map(_extract_chunk, chunks))
+        return tuple(record for records in extracted for record in records)
+
+    batches = tuple(
+        tuple(chunks[index : index + batch_size])
+        for index in range(0, len(chunks), batch_size)
+    )
     if max_workers <= 1:
-        extracted = tuple(_extract_chunk(chunk) for chunk in chunks)
+        extracted = tuple(_extract_batch(batch) for batch in batches)
     else:
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            extracted = tuple(pool.map(_extract_chunk, chunks))
+            extracted = tuple(pool.map(_extract_batch, batches))
     return tuple(record for records in extracted for record in records)
 
 

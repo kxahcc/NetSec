@@ -158,6 +158,7 @@ from netsec_knowledge_service import (
     KnowledgeRetrievalEvaluationRequest,
     KnowledgeReindexRequest,
     KnowledgeReindexResponse,
+    KnowledgeReindexScheduledResponse,
     KnowledgeRegistry,
     KnowledgeSearchHit,
     KnowledgeSearchResponse,
@@ -2937,7 +2938,10 @@ def create_app(
                 environ=active_model_config_store.effective_environment(),
             )
             active_knowledge_query_rewriter = build_langchain_query_rewriter(knowledge_chat_model)
-            active_knowledge_graph_extractor = build_langchain_graph_extractor(knowledge_chat_model)
+            active_knowledge_graph_extractor = build_langchain_graph_extractor(
+                knowledge_chat_model,
+                batch_mode=True,
+            )
             active_knowledge_llm_model_name = knowledge_model_status.model
     except Exception:  # noqa: BLE001 - optional model-backed RAG planners must not prevent control-plane startup.
         # RAG remains available through deterministic retrieval and reviewed
@@ -12293,6 +12297,22 @@ def create_app(
                     # Partial replica failures remain visible in the reindex response.
                     pass
         return response
+
+    @app.post("/knowledge:reindex:schedule", response_model=KnowledgeReindexScheduledResponse)
+    def schedule_knowledge_reindex(request: KnowledgeReindexRequest) -> KnowledgeReindexScheduledResponse:
+        """Queue a replica rebuild and return immediately.
+
+        The synchronous :reindex endpoint remains for scripts that need the
+        authoritative replication result; Web buttons use this scheduled path
+        so the request never blocks on embedding/BM25/Neo4j rebuilds.
+        """
+
+        knowledge_reindex_pending.set()
+        return KnowledgeReindexScheduledResponse(
+            scheduled=True,
+            status="pending",
+            reason=request.reason or "operator scheduled background reindex",
+        )
 
     @app.post("/knowledge/maintenance:run", response_model=KnowledgeMaintenanceRunResponse)
     def run_knowledge_maintenance() -> KnowledgeMaintenanceRunResponse:

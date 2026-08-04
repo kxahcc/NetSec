@@ -951,6 +951,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  scheduleReindexKnowledge: (body: unknown) =>
+    requestJson("/knowledge:reindex:schedule", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   skills: () => requestJson("/skills"),
   createSkill: (body: unknown) =>
     requestJson("/skills", {

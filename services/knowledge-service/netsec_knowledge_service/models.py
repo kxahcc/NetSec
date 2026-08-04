@@ -636,6 +636,14 @@ class KnowledgeReindexResponse(BaseModel):
     replication: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
+class KnowledgeReindexScheduledResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    scheduled: bool = True
+    status: Literal["pending"] = "pending"
+    reason: str = Field(default="", max_length=500)
+
+
 class KnowledgeProjectionReconciliationResponse(BaseModel):
     """Lifecycle records repaired from one fully synced index generation."""
 

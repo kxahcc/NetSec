@@ -5400,6 +5400,10 @@ def test_control_plane_api_manages_runtime_knowledge_catalog() -> None:
             json={"actor_id": "operator", "status": "active", "reason": "publish"},
         )
         reindexed = client.post("/knowledge:reindex", json={"actor_id": "operator", "reason": "refresh"})
+        scheduled = client.post(
+            "/knowledge:reindex:schedule",
+            json={"actor_id": "operator", "reason": "background refresh"},
+        )
         sources = client.get("/knowledge/sources")
         search = client.post("/knowledge:search", json={"query": "target-bound", "max_results": 3})
 
@@ -5411,6 +5415,9 @@ def test_control_plane_api_manages_runtime_knowledge_catalog() -> None:
         assert updated.json()["entry"]["source"]["status"] == "active"
         assert reindexed.status_code == 200
         assert reindexed.json()["chunk_count"] >= 1
+        assert scheduled.status_code == 200
+        assert scheduled.json()["scheduled"] is True
+        assert scheduled.json()["status"] == "pending"
         assert sources.status_code == 200
         assert sources.json()["sources"][0]["source_id"] == "operator-web-note"
         assert search.status_code == 200

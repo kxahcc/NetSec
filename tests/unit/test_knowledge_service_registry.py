@@ -1514,6 +1514,106 @@ def test_graph_llm_candidates_require_schema_span_ontology_and_confidence(tmp_pa
     assert published.relations[0].provenance["model"] == "recorded-graph-model"
 
 
+def test_graph_extraction_batches_chunks_into_one_llm_call() -> None:
+    from netsec_knowledge_service import KnowledgeChunk, KnowledgeSource
+    from netsec_knowledge_service.graph import graph_candidate_records_for_chunks
+
+    class _BatchGraphExtractionRunnable:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def invoke(self, input: dict[str, Any]) -> dict[str, Any]:
+            self.calls += 1
+            blocks = str(input.get("chunk_blocks") or "")
+            chunk_ids = [
+                line.split(":", 1)[1].strip()
+                for line in blocks.splitlines()
+                if line.startswith("### chunk_id:")
+            ]
+            items = []
+            for chunk_id in chunk_ids:
+                items.append(
+                    {
+                        "chunk_id": chunk_id,
+                        "proposal": {
+                            "entities": [
+                                {
+                                    "key": "nginx",
+                                    "entity_type": "product",
+                                    "name": "nginx",
+                                    "aliases": [],
+                                    "span_text": "nginx",
+                                    "span_start": 0,
+                                    "span_end": 5,
+                                    "confidence": 0.97,
+                                },
+                                {
+                                    "key": "http",
+                                    "entity_type": "service",
+                                    "name": "http",
+                                    "aliases": [],
+                                    "span_text": "http",
+                                    "span_start": 18,
+                                    "span_end": 22,
+                                    "confidence": 0.96,
+                                },
+                            ],
+                            "relations": [
+                                {
+                                    "subject_key": "nginx",
+                                    "predicate": "validates",
+                                    "object_key": "http",
+                                    "span_text": "nginx validates http",
+                                    "span_start": 0,
+                                    "span_end": 21,
+                                    "confidence": 0.9,
+                                }
+                            ],
+                        },
+                    }
+                )
+            return {"items": items}
+
+    source = KnowledgeSource(
+        source_id="batch-source",
+        title="Batch source",
+        version="1",
+        content_sha256="0" * 64,
+        summary="Batch extraction test",
+    )
+    chunks = (
+        KnowledgeChunk(
+            chunk_id="chunk-1",
+            source_id="batch-source",
+            ordinal=0,
+            title="C1",
+            text="nginx validates http.",
+            text_sha256="0" * 64,
+        ),
+        KnowledgeChunk(
+            chunk_id="chunk-2",
+            source_id="batch-source",
+            ordinal=1,
+            title="C2",
+            text="nginx validates http.",
+            text_sha256="0" * 64,
+        ),
+    )
+    runnable = _BatchGraphExtractionRunnable()
+
+    candidates = graph_candidate_records_for_chunks(
+        source,
+        chunks,
+        runnable=runnable,
+        model_name="batch-model",
+        batch_size=2,
+    )
+
+    assert runnable.calls == 1
+    assert {candidate.chunk_id for candidate in candidates} == {"chunk-1", "chunk-2"}
+    assert len(candidates) == 6
+
+
 def test_graph_candidate_review_is_audited_and_requires_confirmed_relation_endpoints(tmp_path: Path) -> None:
     sql_store = KnowledgeSqlCatalogStore(
         create_engine(f"sqlite+pysqlite:///{(tmp_path / 'knowledge.sqlite3').as_posix()}", future=True)
