@@ -22,6 +22,7 @@ from netsec_agent_framework.agent_execution import _rank_native_tools_for_worker
 from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig  # noqa: E402
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     AGENT_GRAPH_TOOL_IDS,
+    ATTACK_CHAIN_TOOL_IDS,
     INTERACTION_TOOL_IDS,
     _initial_messages,
 )
@@ -38,6 +39,7 @@ AGENT_TOOLS = {
     "agent_stop",
 }
 INTERACTION_TOOLS = {"interaction_start", "interaction_poll"}
+ATTACK_CHAIN_TOOLS = {"attack_chain_view", "attack_chain_advance"}
 
 
 def test_supervisor_tool_catalog_exposes_all_coordination_tools() -> None:
@@ -53,6 +55,7 @@ def test_supervisor_tool_catalog_exposes_all_coordination_tools() -> None:
 def test_registry_constant_matches_tool_contracts() -> None:
     assert AGENT_TOOLS <= AGENT_GRAPH_TOOL_IDS
     assert INTERACTION_TOOLS <= INTERACTION_TOOL_IDS
+    assert ATTACK_CHAIN_TOOLS <= ATTACK_CHAIN_TOOL_IDS
 
 
 def test_interaction_tools_are_exposed_to_validation_workers() -> None:
@@ -63,6 +66,16 @@ def test_interaction_tools_are_exposed_to_validation_workers() -> None:
     )
     exposed = {tool.tool_id for tool in catalog.callable_tools}
     assert INTERACTION_TOOLS <= exposed
+
+
+def test_attack_chain_tools_are_exposed_to_supervisor() -> None:
+    catalog = build_agent_tool_catalog(
+        agent_role="supervisor",
+        current_phase="validation",
+        max_tools=64,
+    )
+    exposed = {tool.tool_id for tool in catalog.callable_tools}
+    assert ATTACK_CHAIN_TOOLS <= exposed
 
 
 def test_parallel_worker_execution_is_wired_and_enabled_by_default() -> None:

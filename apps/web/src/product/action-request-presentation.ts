@@ -38,6 +38,12 @@ const GATE_COPY: Record<string, GateCopy> = {
     gateLabel: "action.gate.assets.label",
     approveLabel: "action.gate.assets.approve",
   },
+  scope_amendment: {
+    title: "action.gate.scopeAmendment.title",
+    description: "action.gate.scopeAmendment.description",
+    gateLabel: "action.gate.scopeAmendment.label",
+    approveLabel: "action.gate.scopeAmendment.approve",
+  },
   target_selection: {
     title: "action.gate.targets.title",
     description: "action.gate.targets.description",
@@ -178,6 +184,25 @@ function gateDetails(
     details.push({
       label: L("action.gate.detail.afterApproval"),
       value: L("action.gate.assets.afterApproval"),
+    });
+  }
+
+  if (gateType === "scope_amendment") {
+    const resume = request.resume_payload as Record<string, unknown> | undefined;
+    const scopeRoots = Array.isArray(resume?.scope_roots) ? resume.scope_roots.map(String) : [];
+    if (scopeRoots.length) {
+      details.push({
+        label: L("action.gate.detail.scopeRoots"),
+        value: scopeRoots.join(", "),
+      });
+    }
+    const candidates = Array.isArray(resume?.candidate_asset_ids) ? resume.candidate_asset_ids.length : 0;
+    if (candidates) {
+      details.push({ label: L("action.gate.detail.candidates"), value: String(candidates) });
+    }
+    details.push({
+      label: L("action.gate.detail.afterApproval"),
+      value: L("action.gate.scopeAmendment.afterApproval"),
     });
   }
 

@@ -425,6 +425,10 @@ export const api = {
   agentRuntime: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime`),
   agentGraph: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-graph`),
+  agentGraphAgentEvents: (engagementId: string, agentId: string, limit = 30) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/agent-graph/agents/${encodeURIComponent(agentId)}/events?limit=${encodeURIComponent(String(limit))}`,
+    ),
   httpExchanges: (engagementId: string, limit = 50) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/http-exchanges?limit=${encodeURIComponent(String(limit))}`),
   agentRuntimeDispatchJobs: (engagementId: string, limit = 50) =>

@@ -1419,3 +1419,30 @@ tools:
       after: optional_string
     output_parser: generic_command_summary
     notes: "Poll an interaction token created by interaction_start. Returns callback records (method/path/query/source_ip/body preview) that can serve as evidence for blind OOB findings."
+
+  - id: attack_chain_view
+    binary: internal
+    category: attack_chain_orchestration
+    phases: [validation, rce_confirmation, impact_validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema: {}
+    output_parser: generic_command_summary
+    notes: "List cross-host attack chains for this engagement (steps, current step, evidence refs). Use before advancing a chain so the exact ordered step and inherited evidence are visible."
+
+  - id: attack_chain_advance
+    binary: internal
+    category: attack_chain_orchestration
+    phases: [validation, rce_confirmation, impact_validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      chain_id: required_text
+      step_id: required_text
+      status: optional_enum_validated_failed_blocked
+      evidence_refs: optional_string_list
+      note: optional_text
+    output_parser: generic_command_summary
+    notes: "Advance the current step of a cross-host attack chain after validating it. Only the current step can be advanced; the next step becomes current automatically and prior evidence is inherited. Failed/blocked steps pause the chain."

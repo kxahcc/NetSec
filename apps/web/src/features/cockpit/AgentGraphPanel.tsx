@@ -23,6 +23,12 @@ const STATUS_LABEL: Record<string, string> = {
   crashed: "异常",
 };
 
+type AgentEventRow = {
+  event_type: string;
+  summary: string;
+  created_at: string;
+};
+
 export function AgentGraphPanel({
   engagementId,
 }: {
@@ -30,6 +36,8 @@ export function AgentGraphPanel({
 }) {
   const [graph, setGraph] = useState<AgentGraphSnapshot | null>(null);
   const [error, setError] = useState("");
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [agentEvents, setAgentEvents] = useState<AgentEventRow[]>([]);
 
   useEffect(() => {
     if (!engagementId) return;
@@ -53,6 +61,30 @@ export function AgentGraphPanel({
     };
   }, [engagementId]);
 
+  useEffect(() => {
+    if (!engagementId || !selectedAgentId) {
+      setAgentEvents([]);
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const payload = await api.agentGraphAgentEvents(engagementId, selectedAgentId, 30);
+        if (!cancelled) {
+          setAgentEvents((payload as { events: AgentEventRow[] }).events || []);
+        }
+      } catch {
+        if (!cancelled) setAgentEvents([]);
+      }
+    };
+    load();
+    const timer = window.setInterval(load, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [engagementId, selectedAgentId]);
+
   if (!graph || (graph.agents.length === 0 && !error)) return null;
 
   const renderTree = (parentId: string | null, depth: number): ReactNode[] => {
@@ -69,13 +101,35 @@ export function AgentGraphPanel({
             <Tag color="orange">{agent.pending_message_count} 待处理消息</Tag>
           ) : null}
         </Space>
-        {agent.skills.length > 0 ? (
-          <div style={{ marginTop: 2 }}>
-            {agent.skills.map((skill) => (
-              <Tag key={skill} style={{ fontSize: 11 }}>
-                {skill}
-              </Tag>
-            ))}
+        <div style={{ marginTop: 2 }}>
+          {agent.skills.length > 0
+            ? agent.skills.map((skill) => (
+                <Tag key={skill} style={{ fontSize: 11 }}>
+                  {skill}
+                </Tag>
+              ))
+            : null}
+          <Typography.Link
+            onClick={() => setSelectedAgentId(selectedAgentId === agent.agent_id ? null : agent.agent_id)}
+            style={{ fontSize: 11, marginLeft: 4 }}
+          >
+            {selectedAgentId === agent.agent_id ? "收起事件" : "查看会话/事件"}
+          </Typography.Link>
+        </div>
+        {selectedAgentId === agent.agent_id ? (
+          <div style={{ marginTop: 4, paddingLeft: 8, borderLeft: "2px solid #333" }}>
+            {agentEvents.length ? (
+              agentEvents.map((event, index) => (
+                <div key={`${event.created_at}-${index}`} style={{ fontSize: 11, color: "#bbb", marginBottom: 4 }}>
+                  <span style={{ color: "#888" }}>{new Date(event.created_at).toLocaleTimeString()}</span>{" "}
+                  <span>{event.summary}</span>
+                </div>
+              ))
+            ) : (
+              <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                暂无事件；节点可能刚创建。
+              </Typography.Text>
+            )}
           </div>
         ) : null}
         {renderTree(agent.agent_id, depth + 1)}
@@ -113,7 +167,7 @@ export function AgentGraphPanel({
                 </Tag>
               ))}
           </Space>
-          <div style={{ maxHeight: 280, overflowY: "auto" }}>
+          <div style={{ maxHeight: 320, overflowY: "auto" }}>
             {roots.map((rootId) => renderRoot(rootId))}
             {orphanIds.map((agentId) => renderRoot(agentId))}
             {graph.agents.length === 0 ? (

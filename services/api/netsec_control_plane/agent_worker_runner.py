@@ -62,6 +62,7 @@ AGENT_GRAPH_TOOL_IDS = frozenset(
     }
 )
 INTERACTION_TOOL_IDS = frozenset({"interaction_start", "interaction_poll"})
+ATTACK_CHAIN_TOOL_IDS = frozenset({"attack_chain_view", "attack_chain_advance"})
 
 
 @dataclass
@@ -2047,6 +2048,8 @@ class _TaskToolRuntime:
             return self._call_agent_graph_tool(tool_id, arguments)
         if tool_id in INTERACTION_TOOL_IDS:
             return self._call_interaction_tool(tool_id, arguments)
+        if tool_id in ATTACK_CHAIN_TOOL_IDS:
+            return self._call_attack_chain_tool(tool_id, arguments)
         if tool_id in {"tool_search", "tool_detail"}:
             catalog_result = self._inspect_control_plane_tools(tool_id, arguments)
             if catalog_result is not None:
@@ -2422,6 +2425,78 @@ class _TaskToolRuntime:
             stdout={},
             stderr="unknown tool",
             command=("interactions", tool_id, engagement_id),
+            request_arguments=arguments,
+        )
+
+    def _call_attack_chain_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        engagement_id = self.config.engagement_id
+        base = f"/engagements/{quote(engagement_id, safe='')}/attack-chains"
+        try:
+            if tool_id == "attack_chain_view":
+                payload = self.client.get_json(base)
+                chains = payload.get("chains") if isinstance(payload.get("chains"), list) else []
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="success",
+                    summary=f"Attack chain list returned {len(chains)} cross-host chain(s).",
+                    stdout={"chains": chains},
+                    stderr="",
+                    command=("attack-chains", tool_id, engagement_id),
+                    request_arguments=arguments,
+                )
+            if tool_id == "attack_chain_advance":
+                chain_id = str(arguments.get("chain_id") or "").strip()
+                step_id = str(arguments.get("step_id") or "").strip()
+                if not chain_id or not step_id:
+                    return self._synthetic_result(
+                        tool_id=tool_id,
+                        status="invalid_arguments",
+                        summary="attack_chain_advance requires chain_id and step_id.",
+                        stdout={},
+                        stderr="missing chain_id/step_id",
+                        command=("attack-chains", tool_id, engagement_id),
+                        request_arguments=arguments,
+                    )
+                response = self.client.post_json(
+                    f"{base}/{quote(chain_id, safe='')}:advance-step",
+                    {
+                        "step_id": step_id,
+                        "status": str(arguments.get("status") or "validated"),
+                        "evidence_refs": [
+                            str(item)
+                            for item in (arguments.get("evidence_refs") or ())
+                            if str(item).strip()
+                        ],
+                        "note": str(arguments.get("note") or ""),
+                        "actor_id": self.config.actor_id,
+                    },
+                )
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="success",
+                    summary=f"Attack chain {chain_id} advanced at step {step_id}.",
+                    stdout=response,
+                    stderr="",
+                    command=("attack-chains", tool_id, engagement_id),
+                    request_arguments=arguments,
+                )
+        except Exception as exc:  # noqa: BLE001 - tool errors become observations.
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="failed",
+                summary=f"Attack chain tool failed: {type(exc).__name__}: {exc}",
+                stdout={},
+                stderr=str(exc)[:1200],
+                command=("attack-chains", tool_id, engagement_id),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="invalid_arguments",
+            summary=f"Unknown attack chain tool {tool_id}.",
+            stdout={},
+            stderr="unknown tool",
+            command=("attack-chains", tool_id, engagement_id),
             request_arguments=arguments,
         )
 

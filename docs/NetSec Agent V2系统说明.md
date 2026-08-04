@@ -199,7 +199,7 @@ Supervisor 内部还承担 Planner 子角色：首轮输入先产出含 `executi
 3. Kali 二进制：nmap、nuclei、rustscan、fscan、Metasploit 等实际程序。
 4. 外部 MCP：独立服务器发现的工具；审核整个服务器后，其只读目录整体向指定 Agent 可用。
 
-当前 Tool Registry 包含 83 个工具契约（低风险 47、中风险 17、高风险 13、关键风险 6），覆盖资产发现、Web 枚举、主机枚举、漏洞验证、通道验证（webshell/proxy/browser）、出网回调验证（`interaction_start`/`interaction_poll`，支持 HTTP 与 DNS 两种回调，用于盲注、SSRF、盲 XSS、XXE 外带等 OOB 证据）、本地脚本、目标命令、Windows 协议、Metasploit、Burp Pro 可选接入、Knowledge、Skills 和 Agent 协作（`agent_view_graph`、`agent_spawn`、`agent_send_message`、`agent_wait`、`agent_finish`、`agent_stop`）。Cockpit 的 HTTP 交互历史面板会展示 Agent 对目标发起的 curl/httpx/nuclei/ffuf/browser 等请求记录，形成类 Burp 的审计轨迹。
+当前 Tool Registry 包含 85 个工具契约（低风险 49、中风险 17、高风险 13、关键风险 6），覆盖资产发现、Web 枚举、主机枚举、漏洞验证、通道验证（webshell/proxy/browser）、出网回调验证（`interaction_start`/`interaction_poll`，支持 HTTP 与 DNS 两种回调）、跨主机攻击链编排（`attack_chain_view`/`attack_chain_advance`）、本地脚本、目标命令、Windows 协议、Metasploit、Burp Pro 可选接入、Knowledge、Skills 和 Agent 协作（`agent_view_graph`、`agent_spawn`、`agent_send_message`、`agent_wait`、`agent_finish`、`agent_stop`）。Cockpit 的 HTTP 交互历史面板会展示 Agent 对目标发起的 curl/httpx/nuclei/ffuf/browser 等请求记录，形成类 Burp 的审计轨迹。
 
 工具结果统一进入 ToolResultEnvelope。长输出保存为 artifact，模型上下文只保留摘要、关键事实、Evidence 引用和可按需读取的资源 URI。
 

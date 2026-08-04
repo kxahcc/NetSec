@@ -330,6 +330,12 @@ from .interactions import (
 )
 from .dns_interactions import DnsInteractionServer
 from .http_exchanges import HttpExchangeStore, exchange_from_envelope
+from .attack_chains import (
+    AttackChainAdvanceRequest,
+    advance_attack_chain as advance_attack_chain_execution,
+    build_attack_chains_from_events,
+    materialize_attack_chains,
+)
 from .subagent_profiles import SubagentProfileRegistry, apply_profile_to_spawn
 from .conformance import ConformanceReportResponse, build_conformance_report
 from .conversation_memory import (
@@ -6127,6 +6133,53 @@ def create_app(
         events = active_store.list_events(engagement_id)
         return build_agent_graph_snapshot(engagement_id=engagement_id, events=events)
 
+    @app.get("/engagements/{engagement_id}/agent-graph/agents/{agent_id}/events")
+    def get_engagement_agent_graph_agent_events(
+        engagement_id: str,
+        agent_id: str,
+        limit: int = Query(default=30, ge=1, le=200),
+    ) -> dict[str, object]:
+        graph = build_agent_graph_snapshot(
+            engagement_id=engagement_id,
+            events=active_store.list_events(engagement_id),
+        )
+        agent = next((item for item in graph.agents if item.agent_id == agent_id), None)
+        if agent is None:
+            raise ContractViolation(f"unknown agent {agent_id}")
+        task = next(
+            (
+                item
+                for item in current_engagement_agent_runtime(engagement_id).tasks
+                if item.task_id == (agent.task_id or agent.agent_id)
+            ),
+            None,
+        )
+        conversation_id = task.conversation_id if task is not None else ""
+        events = active_store.list_events(engagement_id)
+        selected = []
+        for event in reversed(events):
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            matches_task = str(payload.get("task_id") or "") == (agent.task_id or agent.agent_id)
+            matches_conversation = bool(conversation_id) and event.conversation_id == conversation_id
+            if not (matches_task or matches_conversation):
+                continue
+            selected.append(
+                {
+                    "event_id": event.event_id,
+                    "event_type": event.event_type,
+                    "actor": event.actor,
+                    "summary": _operator_event_summary(event),
+                    "created_at": event.created_at.isoformat(),
+                }
+            )
+            if len(selected) >= limit:
+                break
+        return {
+            "agent_id": agent_id,
+            "task_id": agent.task_id or agent.agent_id,
+            "events": selected,
+        }
+
     @app.post(
         "/engagements/{engagement_id}/agent-graph/agents",
         response_model=AgentGraphMutationResponse,
@@ -6775,6 +6828,63 @@ def create_app(
             ],
         }
 
+    @app.get("/engagements/{engagement_id}/attack-chains")
+    def list_engagement_attack_chains(engagement_id: str) -> dict[str, object]:
+        active_store.get_engagement(engagement_id)
+        chains = build_attack_chains_from_events(
+            engagement_id=engagement_id,
+            events=active_store.list_events(engagement_id),
+        )
+        return {
+            "engagement_id": engagement_id,
+            "chains": [chain.model_dump(mode="json") for chain in chains],
+        }
+
+    @app.post("/engagements/{engagement_id}/attack-chains:materialize")
+    def materialize_engagement_attack_chains(
+        engagement_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> dict[str, object]:
+        active_store.get_engagement(engagement_id)
+        events = materialize_attack_chains(
+            active_store,
+            engagement_id,
+            actor_id=actor_id,
+        )
+        return {
+            "engagement_id": engagement_id,
+            "created_event_count": len(events),
+            "chains": [
+                chain.model_dump(mode="json")
+                for chain in build_attack_chains_from_events(
+                    engagement_id=engagement_id,
+                    events=active_store.list_events(engagement_id),
+                )
+            ],
+        }
+
+    @app.post("/engagements/{engagement_id}/attack-chains/{chain_id}:advance-step")
+    def advance_engagement_attack_chain_step(
+        engagement_id: str,
+        chain_id: str,
+        request: AttackChainAdvanceRequest,
+    ) -> dict[str, object]:
+        active_store.get_engagement(engagement_id)
+        try:
+            chain, events = advance_attack_chain_execution(
+                active_store,
+                engagement_id,
+                chain_id,
+                request,
+            )
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        return {
+            "engagement_id": engagement_id,
+            "chain": chain.model_dump(mode="json"),
+            "event_ids": [event.event_id for event in events],
+        }
+
     def _deliver_agent_inbox(
         *,
         engagement_id: str,
@@ -7020,7 +7130,12 @@ def create_app(
                     },
                 )
                 _try_sync_asset_graph_neo4j(engagement_id)
-                return (committed,)
+                chain_events = materialize_attack_chains(
+                    active_store,
+                    engagement_id,
+                    actor_id="attack_chain_planner",
+                )
+                return (committed, *chain_events)
             return tuple(web_events)
         raw_assessment = metadata.get("web_assessment_candidate")
         if not isinstance(raw_assessment, dict):

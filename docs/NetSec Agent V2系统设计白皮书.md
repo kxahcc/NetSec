@@ -271,6 +271,10 @@ Stage 1 的攻击通道（candidate_findings 中的 channel_type/url/param/metho
 
 Cockpit 的任务进度卡片会展示 `execution_steps` 步骤链（Scope 确认 → 发现 → DNS → Web 攻击面 → 验证 → 摘要 → Host 交接 → 深测 → 报告），并按当前阶段标注 done/current/pending，让用户看到任务“正走到哪一步”。
 
+### 5.3 跨主机攻击链执行
+
+`attack_correlator` 只产生跨主机路径假设；真正执行需要专门的顺序编排。攻击链投影（`attack_chain.*` 事件）把每条跨主机路径物化为有序步骤链：每步绑定 asset/service/channel/impact 与目标资产，只有当前步骤可以被推进（`attack_chain_advance`），前一步的证据自动继承到链级 Evidence，失败/阻塞步骤暂停整条链。Agent 通过 `attack_chain_view` / `attack_chain_advance` 两个工具查看与推进链；控制面在 `agent_runtime.attack_paths_committed` 后自动物化跨主机链。这样 pivot/横向验证从“单 Host 上下文里的一句假设”变成有顺序门禁、有证据继承、可审计的跨机执行模型。
+
 ## 6. LLM 与上下文装配
 
 ### 6.1 模型路由
