@@ -9276,3 +9276,121 @@ def test_control_plane_api_reports_invalid_local_model_config_as_contract_error(
 
         assert response.status_code == 400
         assert "unsupported model provider config schema" in response.json()["detail"]
+
+
+def test_control_plane_api_orchestrates_cross_host_attack_chain() -> None:
+    from netsec_v2_contracts import AttackPath, AttackPathStep
+
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-chain-orchestrate-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    ingestion = store.ingest_discovered_assets(
+        engagement_id,
+        (
+            DiscoveredAsset(asset_type=AssetType.SUBDOMAIN, value="a.example.test", source_id="t", source_type="s"),
+            DiscoveredAsset(asset_type=AssetType.SUBDOMAIN, value="b.example.test", source_id="t", source_type="s"),
+        ),
+        actor="t",
+    )
+    asset_ids = tuple(asset.asset_id for asset in ingestion.assets)
+    store.approve_assets(engagement_id, asset_ids, actor_id="op")
+    path = AttackPath(
+        path_id="path-orch-1",
+        title="Shared credential pivot",
+        priority="high",
+        confidence=0.8,
+        asset_ids=asset_ids,
+        chain=(
+            AttackPathStep(order=1, kind="asset", value="a.example.test", asset_id=asset_ids[0]),
+            AttackPathStep(order=2, kind="asset", value="b.example.test", asset_id=asset_ids[1]),
+        ),
+    )
+    store.record_web_assessment(
+        engagement_id,
+        asset_ids=asset_ids,
+        web_surface=WebSurface(urls=("https://a.example.test",), services=("https",)),
+        attack_paths=(path,),
+    )
+
+    orchestrated = client.post(
+        f"/engagements/{engagement_id}/attack-chains:orchestrate",
+        params={"actor_id": "operator"},
+    )
+    assert orchestrated.status_code == 200
+    payload = orchestrated.json()
+    assert payload["event_count"] >= 1
+    chains = payload["chains"]
+    assert len(chains) == 1
+    chain = chains[0]
+    assert chain["status"] in {"created", "running"}
+    assert chain["steps"][0]["status"] == "current"
+
+    events = store.list_events(engagement_id)
+    step_tasks = [
+        event.payload["task"]
+        for event in events
+        if event.event_type == "agent_runtime.task_created"
+        and isinstance(event.payload.get("task"), dict)
+        and event.payload.get("source") == "attack_chain_orchestrator"
+    ]
+    assert len(step_tasks) == 1
+    task = step_tasks[0]
+    assert task["metadata"]["chain_step_id"] == chain["steps"][0]["step_id"]
+    assert task["metadata"]["chain_id"] == chain["chain_id"]
+    assert task["worker_kind"] == "host_pentest"
+
+    reported = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}:worker-report",
+        json={
+            "status": "completed",
+            "summary": "Step 1 pivot evidence captured.",
+            "evidence_refs": ["ev-chain-step-1"],
+            "actor_id": "chain_worker",
+            "metadata": {
+                "chain_id": chain["chain_id"],
+                "chain_step_id": chain["steps"][0]["step_id"],
+            },
+        },
+    )
+    assert reported.status_code == 200
+
+    chains_after = client.get(f"/engagements/{engagement_id}/attack-chains").json()["chains"]
+    chain_after = chains_after[0]
+    assert chain_after["steps"][0]["status"] == "validated"
+    assert chain_after["steps"][0]["evidence_refs"] == ["ev-chain-step-1"]
+    assert chain_after["current_step_id"] == chain["steps"][1]["step_id"]
+
+    second = client.post(
+        f"/engagements/{engagement_id}/attack-chains:orchestrate",
+        params={"actor_id": "operator"},
+    )
+    assert second.status_code == 200
+    events2 = store.list_events(engagement_id)
+    step2_tasks = [
+        event.payload["task"]
+        for event in events2
+        if event.event_type == "agent_runtime.task_created"
+        and isinstance(event.payload.get("task"), dict)
+        and event.payload.get("source") == "attack_chain_orchestrator"
+    ]
+    assert len(step2_tasks) == 2
+    task2 = step2_tasks[1]
+    reported2 = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task2['task_id']}:worker-report",
+        json={
+            "status": "completed",
+            "summary": "Step 2 validated.",
+            "evidence_refs": ["ev-chain-step-2"],
+            "actor_id": "chain_worker",
+            "metadata": {
+                "chain_id": chain["chain_id"],
+                "chain_step_id": task2["metadata"]["chain_step_id"],
+            },
+        },
+    )
+    assert reported2.status_code == 200
+
+    final_chains = client.get(f"/engagements/{engagement_id}/attack-chains").json()["chains"]
+    assert final_chains[0]["status"] == "completed"
+    assert all(step["status"] == "validated" for step in final_chains[0]["steps"])

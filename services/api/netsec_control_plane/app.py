@@ -337,6 +337,7 @@ from .attack_chains import (
     advance_attack_chain as advance_attack_chain_execution,
     build_attack_chains_from_events,
     materialize_attack_chains,
+    orchestrate_attack_chains,
 )
 from .subagent_profiles import SubagentProfile, SubagentProfileRegistry, apply_profile_to_spawn
 from .conformance import ConformanceReportResponse, build_conformance_report
@@ -5631,6 +5632,15 @@ def create_app(
                     },
                 )
             )
+        try:
+            chain_events = orchestrate_attack_chains(
+                active_store,
+                engagement_id,
+                actor_id="runtime_scheduler",
+            )
+            events.extend(chain_events)
+        except Exception:  # noqa: BLE001 - chain orchestration is best-effort per tick.
+            pass
         return AgentRuntimeSchedulerTickResponse(
             engagement_id=engagement_id,
             tick_id=tick_id,
@@ -6213,6 +6223,31 @@ def create_app(
         )
         if graph_sync_event is not None:
             events.append(graph_sync_event)
+        step_metadata = request.metadata if isinstance(request.metadata, dict) else {}
+        chain_id = str(step_metadata.get("chain_id") or "")
+        chain_step_id = str(step_metadata.get("chain_step_id") or "")
+        if (
+            chain_id
+            and chain_step_id
+            and request.status == "completed"
+            and request.evidence_refs
+        ):
+            try:
+                _chain, advance_events = advance_attack_chain_execution(
+                    active_store,
+                    engagement_id,
+                    chain_id,
+                    AttackChainAdvanceRequest(
+                        step_id=chain_step_id,
+                        status="validated",
+                        evidence_refs=request.evidence_refs,
+                        actor_id=request.actor_id,
+                        note="Auto-advanced by completed chain step worker report.",
+                    ),
+                )
+                events.extend(advance_events)
+            except ValueError:
+                pass
         return AgentRuntimeWorkerReportResponse(
             engagement_id=engagement_id,
             report_id=report_id,
@@ -7037,6 +7072,29 @@ def create_app(
         return {
             "engagement_id": engagement_id,
             "created_event_count": len(events),
+            "chains": [
+                chain.model_dump(mode="json")
+                for chain in build_attack_chains_from_events(
+                    engagement_id=engagement_id,
+                    events=active_store.list_events(engagement_id),
+                )
+            ],
+        }
+
+    @app.post("/engagements/{engagement_id}/attack-chains:orchestrate")
+    def orchestrate_engagement_attack_chains(
+        engagement_id: str,
+        actor_id: str = Query(default="attack_chain_orchestrator", min_length=1, max_length=120),
+    ) -> dict[str, object]:
+        active_store.get_engagement(engagement_id)
+        events = orchestrate_attack_chains(
+            active_store,
+            engagement_id,
+            actor_id=actor_id,
+        )
+        return {
+            "engagement_id": engagement_id,
+            "event_count": len(events),
             "chains": [
                 chain.model_dump(mode="json")
                 for chain in build_attack_chains_from_events(

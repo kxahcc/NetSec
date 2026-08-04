@@ -284,6 +284,7 @@ export function AssetGraphViz({
 }) {
   const { locale, L } = useI18n();
   const [showAll, setShowAll] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(120);
   const visibleGraph = useMemo(() => {
     if (!graph) {
       return null;
@@ -303,15 +304,52 @@ export function AssetGraphViz({
     const prioritized = [...graph.nodes].sort(
       (a, b) => rank(b) - rank(a) || a.label.localeCompare(b.label),
     );
-    const selected = new Set(prioritized.slice(0, 220).map((node) => node.node_id));
+    const byId = new Map(graph.nodes.map((node) => [node.node_id, node]));
+    const adjacency = new Map<string, string[]>();
+    for (const edge of graph.edges) {
+      const source = adjacency.get(edge.source_id) || [];
+      source.push(edge.target_id);
+      adjacency.set(edge.source_id, source);
+      const target = adjacency.get(edge.target_id) || [];
+      target.push(edge.source_id);
+      adjacency.set(edge.target_id, target);
+    }
+    // Start from selected assets and expand their neighbors first, then fill
+    // the remaining budget with the highest-risk assets.  This keeps the
+    // initial render small and gives clicking a node immediate context.
+    const included = new Set<string>();
+    const queue: string[] = [];
+    for (const assetId of selectedAssetIds) {
+      if (byId.has(assetId) && !included.has(assetId)) {
+        included.add(assetId);
+        queue.push(assetId);
+      }
+    }
+    while (queue.length && included.size < visibleLimit) {
+      const current = queue.shift()!;
+      for (const neighbor of adjacency.get(current) || []) {
+        if (!included.has(neighbor)) {
+          included.add(neighbor);
+          queue.push(neighbor);
+        }
+      }
+    }
+    for (const node of prioritized) {
+      if (included.size >= visibleLimit) {
+        break;
+      }
+      if (!included.has(node.node_id)) {
+        included.add(node.node_id);
+      }
+    }
     return {
       ...graph,
-      nodes: graph.nodes.filter((node) => selected.has(node.node_id)),
+      nodes: graph.nodes.filter((node) => included.has(node.node_id)),
       edges: graph.edges.filter(
-        (edge) => selected.has(edge.source_id) && selected.has(edge.target_id),
+        (edge) => included.has(edge.source_id) && included.has(edge.target_id),
       ),
     };
-  }, [graph, showAll]);
+  }, [graph, showAll, visibleLimit, selectedAssetIds]);
   const layout = useMemo(() => (visibleGraph ? layoutGraph(visibleGraph) : null), [visibleGraph]);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; originX: number; originY: number; moved: boolean } | null>(null);
@@ -445,6 +483,11 @@ export function AssetGraphViz({
           <button type="button" title={L("generated.zoomOut")} onClick={() => zoomBy(0.8)}>−</button>
           <button type="button" title={L("generated.fitToView")} onClick={() => setViewport(fitViewport)}>{L("generated.fitToView")}</button>
           <button type="button" title={L("generated.resetView")} onClick={() => setViewport({ x: 0, y: 0, k: 1 })}>{L("generated.resetView")}</button>
+          {!showAll && graph.nodes.length > 220 && visibleGraph && visibleGraph.nodes.length < graph.nodes.length ? (
+            <button type="button" onClick={() => setVisibleLimit((current) => current + 120)}>
+              {L("generated.graphExpandMore")}
+            </button>
+          ) : null}
           {graph.nodes.length > 220 ? (
             <button type="button" onClick={() => setShowAll((current) => !current)}>
               {showAll

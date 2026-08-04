@@ -17,6 +17,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from netsec_v2_contracts import AgentEvent, AttackPath
 
+from .agent_runtime import AgentRuntimeTaskCreateRequest, task_from_create_request
+
 
 ChainStepStatus = Literal["pending", "current", "validated", "failed", "blocked"]
 ChainStatus = Literal["created", "running", "completed", "blocked", "failed"]
@@ -258,3 +260,169 @@ def advance_attack_chain(
         )
         updated_chain = updated_chain.model_copy(update={"status": "completed"})
     return updated_chain, tuple(events)
+
+
+def _active_chain_step_task_exists(
+    events: tuple[AgentEvent, ...],
+    chain_id: str,
+    step_id: str,
+) -> bool:
+    """Return True when an orchestrator-created step task is still actionable."""
+
+    statuses: dict[str, str] = {}
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "agent_runtime.task_created":
+            raw = payload.get("task") if isinstance(payload.get("task"), dict) else {}
+            metadata = raw.get("metadata") if isinstance(raw.get("metadata"), dict) else {}
+            if metadata.get("source") != "attack_chain_orchestrator":
+                continue
+            if metadata.get("chain_id") != chain_id or metadata.get("chain_step_id") != step_id:
+                continue
+            statuses[str(raw.get("task_id") or "")] = str(raw.get("status") or "planned")
+            continue
+        task_id = str(payload.get("task_id") or "")
+        if task_id not in statuses:
+            continue
+        if event.event_type == "agent_runtime.task_updated":
+            update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
+            if update.get("status"):
+                statuses[task_id] = str(update.get("status"))
+        elif event.event_type == "agent_runtime.task_leased":
+            statuses[task_id] = "running"
+        elif event.event_type == "agent_runtime.task_released" and payload.get("status"):
+            statuses[task_id] = str(payload.get("status"))
+    return any(status not in {"completed", "cancelled", "failed"} for status in statuses.values())
+
+
+def materialize_attack_chain_step_task(
+    store: Any,
+    engagement_id: str,
+    chain: AttackChainExecution,
+    step: AttackChainStep,
+    *,
+    actor_id: str,
+) -> AgentEvent | None:
+    """Create one runnable Host task for the current cross-host chain step."""
+
+    if _active_chain_step_task_exists(
+        store.list_events(engagement_id),
+        chain.chain_id,
+        step.step_id,
+    ):
+        return None
+    request = AgentRuntimeTaskCreateRequest(
+        agent_role="host_pentest",
+        worker_kind="host_pentest",
+        phase="host_pentest",
+        title=f"Attack chain step {step.order}: {step.value}",
+        objective=(
+            step.detail
+            or (
+                f"Validate cross-host attack step {step.value} for chain "
+                f"{chain.title} using retained evidence; keep scope on the step asset."
+            )
+        ),
+        status="ready",
+        actor_id=actor_id,
+        target_asset_ids=(step.asset_id,) if step.asset_id else (),
+        metadata={
+            "source": "attack_chain_orchestrator",
+            "chain_id": chain.chain_id,
+            "chain_path_id": chain.path_id,
+            "chain_step_id": step.step_id,
+            "chain_step_order": step.order,
+            "attack_chain_title": chain.title,
+        },
+    )
+    task = task_from_create_request(
+        engagement_id=engagement_id,
+        current_phase="host_pentest",
+        request=request,
+    )
+    return store.append_event(
+        engagement_id,
+        event_type="agent_runtime.task_created",
+        actor=actor_id,
+        run_id=task.host_run_id,
+        mission_id=task.mission_id,
+        conversation_id=task.conversation_id,
+        graph_run_id=task.graph_run_id,
+        payload={"task": task.model_dump(mode="json"), "source": "attack_chain_orchestrator"},
+    )
+
+
+def orchestrate_attack_chains(
+    store: Any,
+    engagement_id: str,
+    *,
+    actor_id: str = "attack_chain_orchestrator",
+) -> tuple[AgentEvent, ...]:
+    """Self-drive cross-host chains.
+
+    Materialize missing chains, create a runnable Host task for the current
+    step, and auto-advance a step when its worker reports completion with
+    evidence.  The step task carries chain_id/chain_step_id metadata so the
+    worker-report path can advance the chain without ad-hoc correlation.
+    """
+
+    emitted = list(materialize_attack_chains(store, engagement_id, actor_id=actor_id))
+    chains = build_attack_chains_from_events(
+        engagement_id=engagement_id,
+        events=store.list_events(engagement_id),
+    )
+    for chain in chains:
+        if chain.status not in {"created", "running"}:
+            continue
+        current = next(
+            (step for step in chain.steps if step.status == "current"),
+            next((step for step in chain.steps if step.status == "pending"), None),
+        )
+        if current is None or current.status == "validated":
+            continue
+        task_event = materialize_attack_chain_step_task(
+            store,
+            engagement_id,
+            chain,
+            current,
+            actor_id=actor_id,
+        )
+        if task_event is not None:
+            emitted.append(task_event)
+
+    for event in store.list_events(engagement_id):
+        if event.event_type != "agent_runtime.worker_reported":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        chain_id = str(metadata.get("chain_id") or "")
+        step_id = str(metadata.get("chain_step_id") or "")
+        if not chain_id or not step_id:
+            continue
+        chain = next((item for item in chains if item.chain_id == chain_id), None)
+        if chain is None or chain.current_step_id != step_id:
+            continue
+        step = next((item for item in chain.steps if item.step_id == step_id), None)
+        if step is None or step.status == "validated":
+            continue
+        if str(payload.get("status") or "") != "completed":
+            continue
+        evidence = tuple(str(item) for item in payload.get("evidence_refs") or ())
+        if not evidence:
+            continue
+        try:
+            _chain, advance_events = advance_attack_chain(
+                store,
+                engagement_id,
+                chain_id,
+                AttackChainAdvanceRequest(
+                    step_id=step_id,
+                    status="validated",
+                    evidence_refs=evidence,
+                    actor_id=actor_id,
+                ),
+            )
+            emitted.extend(advance_events)
+        except ValueError:
+            continue
+    return tuple(emitted)
