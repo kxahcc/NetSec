@@ -585,7 +585,6 @@ export function KnowledgeDocumentWorkspace() {
                   if (key === "purge") {
                     setPurgeTarget({ kind: "document", id: document.document_id, title: document.title });
                     setPurgeConfirmation("");
-                    setPurgeReason("");
                   }
                 },
               }}
@@ -774,7 +773,6 @@ export function KnowledgeDocumentWorkspace() {
                       onClick={() => {
                         setPurgeTarget({ kind: "orphan", id: source.source_id, title: source.title });
                         setPurgeConfirmation("");
-                        setPurgeReason("");
                       }}
                     >
                       {t("common.delete")}
