@@ -6113,6 +6113,39 @@ def test_builtin_knowledge_files_load_in_registry() -> None:
     assert "cwe.top25.2023" in source_ids
 
 
+def test_build_flow_state_accepts_unmeasured_approved_assets() -> None:
+    from netsec_control_plane.app import _build_flow_state
+
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-flow-state-1", root_domains=("example.test",))
+    )
+    discovered = store.ingest_discovered_assets(
+        engagement.engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value="www.example.test",
+                source_id="manual-1",
+                source_type="operator_manual",
+            ),
+        ),
+    )
+    asset_id = discovered.assets[0].asset_id
+    store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+
+    state = _build_flow_state(
+        engagement.engagement_id,
+        assets=tuple(store.list_assets(engagement.engagement_id)),
+        assessment=None,
+        host_runs=(),
+        model_provider=None,
+    )
+
+    assert state.current_phase
+    assert any("probe" in item.lower() for item in state.recommended_actions)
+
+
 def test_agent_context_marks_older_refreshable_tool_envelopes_superseded() -> None:
     store = InMemoryControlPlaneStore()
     engagement = store.create_engagement(

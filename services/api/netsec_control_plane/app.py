@@ -28456,8 +28456,8 @@ def _build_flow_state(
     blockers: list[str] = []
     if approved_unmeasured and not approved_assessed:
         blockers.append(
-            f"{len(approved_unmeasured)} approved Web/domain asset(s) have not been measured yet; "
-            "deterministic probing continues before Stage 2"
+            f"Web surface assessment pending: {len(approved_unmeasured)} approved Web/domain asset(s) "
+            "have not been measured yet; deterministic probing continues before Stage 2"
         )
     current_phase = _current_flow_phase(
         assets=assets,
@@ -28475,7 +28475,7 @@ def _build_flow_state(
         candidate_assets=candidate_assets,
         approved_assets=approved_assets,
         approved_assessed=approved_assessed,
-        approved_unassessed=approved_unmeasured,
+        approved_unmeasured=approved_unmeasured,
         assessment=assessment,
         host_runs=host_runs,
         prepared_runs=prepared_runs,
@@ -28623,7 +28623,12 @@ def _current_flow_phase(
     if approved_assessed:
         return "stage2_handoff"
     if approved_assets and assessment is None:
-        if not events or _stage1_discovery_generation_status(events) != "completed":
+        # Only stay on discovery while a discovery generation is actually
+        # materialized and still running.  A manual/API approval (or a fresh
+        # seed before the scheduler tick) has no discovery tasks at all
+        # ("missing"), and must advance to Web surface probing instead of
+        # stalling at asset_discovery forever.
+        if _stage1_discovery_generation_status(events) == "active":
             return "asset_discovery"
         return "web_surface_assessment"
     if approved_assets and assessment is not None:
