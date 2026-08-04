@@ -735,7 +735,7 @@ def _run_claimed_task_impl(
                             raise _AgentWorkerStreamInterrupted(reason=interrupt_reason or "agent_message")
                         if steering_cursor:
                             try:
-                                _, _, paused = _poll_operator_steering_messages(
+                                _, steering_cursor, paused = _poll_operator_steering_messages(
                                     client,
                                     engagement_id=config.engagement_id,
                                     conversation_id=str(task.get("conversation_id") or ""),
@@ -1128,6 +1128,58 @@ def _run_claimed_task_impl(
             final_next_action = overrun_next_action
             final_blocker = "llm_token_budget_exhausted"
             break
+        # Re-check operator pause after the model call returns and before any
+        # new tool executes.  The model call itself may have started before the
+        # pause event landed, so the top-of-loop check alone is not enough to
+        # keep a paused session from firing another tool batch.
+        steering_messages, steering_cursor, pause_requested = _poll_operator_steering_messages(
+            client,
+            engagement_id=config.engagement_id,
+            conversation_id=str(task.get("conversation_id") or ""),
+            after_event_id=steering_cursor,
+        )
+        if steering_messages:
+            messages.extend(steering_messages)
+        if pause_requested:
+            final_status = "deferred"
+            final_summary = _localized(
+                envelope,
+                "Agent 已在模型调用后的安全边界暂停。",
+                "The Agent paused at the safe boundary after the model call.",
+            )
+            final_next_action = _localized(
+                envelope,
+                "请在会话中输入调整指令并继续；该指令会进入下一轮 Worker 上下文。",
+                "Enter steering guidance in the conversation and continue; it will be included in the next Worker context.",
+            )
+            final_blocker = "operator_pause"
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                llm_message={"role": "assistant", "content": final_summary},
+                status=final_status,
+                summary=final_summary,
+                next_action=final_next_action,
+                failure_attribution={"category": "operator_pause", "blockers": ("operator_pause",)},
+                update_task=True,
+                release_lease=True,
+                metadata={
+                    "provider": provider_meta,
+                    "runner_id": runner_id,
+                    "cooperative_pause": True,
+                    "pause_boundary": "after_model_call",
+                    "steering_message_count": len(steering_messages),
+                },
+            )
+            break
+
         if not tool_calls:
             parsed = _parse_final_model_content(message)
             normalized = _normalize_final_agent_response(
@@ -6211,11 +6263,15 @@ def _poll_operator_steering_messages(
     for event in payload.get("events") or []:
         if not isinstance(event, dict):
             continue
-        if conversation_id and str(event.get("conversation_id") or "") not in {"", conversation_id}:
-            continue
         event_type = str(event.get("event_type") or "")
         if event_type in {"agent_runtime.session_paused", "agent_runtime.session_continued"}:
+            # Session-level pause/continue applies to every task in the
+            # session, including child/conversation-scoped workers.  Filtering
+            # by the worker's own conversation_id would hide the pause from
+            # sub-agents and keep them running after the operator paused.
             latest_session_control = event_type
+            continue
+        if conversation_id and str(event.get("conversation_id") or "") not in {"", conversation_id}:
             continue
         if event_type != "operator.message":
             continue

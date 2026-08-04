@@ -1516,6 +1516,40 @@ def test_worker_runner_classifies_missing_required_argument_as_tool_misuse() -> 
     assert _failure_category_for_output(output) == "tool_misuse"
 
 
+def test_worker_steering_poll_detects_session_pause_across_conversations() -> None:
+    from netsec_control_plane.agent_worker_runner import _poll_operator_steering_messages
+
+    class FakeClient:
+        def get_json(self, path: str) -> dict[str, object]:
+            return {
+                "events": [
+                    {
+                        "event_type": "agent_runtime.session_paused",
+                        "conversation_id": "conv-parent",
+                        "payload": {"reason": "operator pause"},
+                    },
+                    {
+                        "event_type": "operator.message",
+                        "conversation_id": "conv-child",
+                        "payload": {"message": "continue slowly"},
+                    },
+                ],
+                "next_cursor": "cursor-2",
+            }
+
+    messages, cursor, paused = _poll_operator_steering_messages(
+        FakeClient(),
+        engagement_id="eng-1",
+        conversation_id="conv-child",
+        after_event_id="cursor-1",
+    )
+
+    assert paused is True
+    assert cursor == "cursor-2"
+    assert len(messages) == 1
+    assert "continue slowly" in messages[0]["content"]
+
+
 def test_intake_router_classifies_natural_language_entry_points() -> None:
     domain_route = route_operator_intake("帮我从 example.com 开始做外部资产发现和 Web 攻击面识别")
     cidr_route = route_operator_intake("授权范围 192.0.2.0/24，先做 ASM 资产收集")
