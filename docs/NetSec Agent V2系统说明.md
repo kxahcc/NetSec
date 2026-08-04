@@ -284,6 +284,8 @@ Checkpoint 用于恢复同一个任务，Skill 用于在新任务中复用经验
 
 产品默认值位于 `configs/runtime.defaults.yaml`，工具契约位于 `configs/tool-registry.yaml`。Web 保存的非秘密配置进入 `runtime/config`，密钥进入 `runtime/secrets`。正常启动不需要预先 export 大量变量。
 
+设置中心按层次管理运行时配置：模型与角色模型路由决定“用哪个模型思考”；子 Agent 专家 Profile（`runtime/config/subagent-profiles.json`）决定 `agent_spawn` 可引用的专家、其工具集与轮次上限；Agent 运行时上限（`runtime/config/agent-runtime.json`，含并行子 Agent 数与任务/轮次预算）由嵌入式 Worker 每次轮询读取，保存后即时生效；MCP 连接器在设置页探测、批准并启用后，其工具以 `external_mcp:<server_id>:<tool_name>` 进入 Agent 工具目录，受角色安全策略与风险模式门禁约束。
+
 Windows 用于开发和静态验证，Kali 用于真实模型、数据库、MCP 和安全工具验证。完整安装步骤见 [Kali部署与人工验证指南](./Kali部署与人工验证指南.md)。
 
 ## 16. 相关文档

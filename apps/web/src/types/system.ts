@@ -21,6 +21,66 @@ export interface HealthStatus {
   agent_worker_mode?: "embedded" | "external" | "disabled" | string;
 }
 
+export interface EffectiveSubagentProfile {
+  profile_id: string;
+  name: string;
+  description: string;
+  skills: string[];
+  agent_role: string;
+  worker_kind: string;
+  required_tools: string[];
+  max_tool_calls: number;
+  objective_template: string;
+  phases: string[];
+  enabled: boolean;
+  overridden: string[];
+}
+
+export interface SubagentProfileListResponse {
+  schema_version: string;
+  profiles: EffectiveSubagentProfile[];
+  enabled_count: number;
+  disabled_count: number;
+  config_path: string;
+}
+
+export interface SubagentProfileUpdateResponse {
+  schema_version: string;
+  profile_id: string;
+  saved: {
+    enabled?: boolean | null;
+    max_tool_calls?: number | null;
+    required_tools?: string[] | null;
+    skills?: string[] | null;
+    objective_template?: string | null;
+  };
+  effective: EffectiveSubagentProfile;
+}
+
+export interface AgentRuntimeConfigDocument {
+  schema_version: string;
+  max_tasks_per_engagement: number;
+  max_parallel_tasks_per_engagement: number;
+  max_turns_per_task: number;
+  max_total_turns_per_task: number;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface AgentRuntimeConfigResponse {
+  schema_version: string;
+  config: AgentRuntimeConfigDocument;
+  config_path: string;
+  source: "persisted" | "defaults";
+}
+
+export interface AgentRuntimeConfigMutationResponse {
+  schema_version: string;
+  saved: AgentRuntimeConfigDocument;
+  restart_required: boolean;
+  changed_fields: string[];
+}
+
 export interface SystemStatus {
   schema_version: string;
   generated_at: string;

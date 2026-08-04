@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .agent_worker_runner import AgentWorkerRunnerConfig, run_agent_worker_runner
+from .agent_runtime_config import load_agent_runtime_limits
 from .worker_pool_runner import UrlLibJsonHttpClient
 
 
@@ -54,6 +55,7 @@ class AgentWorkerDaemonConfig:
     max_parallel_tasks_per_engagement: int = 1
     max_turns_per_task: int = 16
     max_total_turns_per_task: int = 120
+    agent_runtime_config_path: str = "runtime/config/agent-runtime.json"
     config_path: str = "configs/runtime.defaults.yaml"
     tools_path: str = "configs/tool-registry.yaml"
     model_secret_path: str = "runtime/secrets/model-provider.env"
@@ -101,16 +103,29 @@ class AgentWorkerDaemon:
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             payload = self._state.as_dict()
+        (
+            effective_max_tasks,
+            effective_max_parallel,
+            effective_max_turns,
+            effective_max_total_turns,
+        ) = load_agent_runtime_limits(
+            self.config.agent_runtime_config_path,
+            fallback_max_tasks=self.config.max_tasks_per_engagement,
+            fallback_max_parallel=self.config.max_parallel_tasks_per_engagement,
+            fallback_max_turns=self.config.max_turns_per_task,
+            fallback_max_total_turns=self.config.max_total_turns_per_task,
+        )
         payload.update(
             {
                 "mode": "embedded",
                 "online": bool(self._thread is not None and self._thread.is_alive()),
                 "control_plane_url": self.config.control_plane_url,
                 "poll_interval_seconds": self.config.poll_interval_seconds,
-                "max_tasks_per_engagement": self.config.max_tasks_per_engagement,
-                "max_parallel_tasks_per_engagement": self.config.max_parallel_tasks_per_engagement,
-                "max_turns_per_task": self.config.max_turns_per_task,
-                "max_total_turns_per_task": self.config.max_total_turns_per_task,
+                "max_tasks_per_engagement": effective_max_tasks,
+                "max_parallel_tasks_per_engagement": effective_max_parallel,
+                "max_turns_per_task": effective_max_turns,
+                "max_total_turns_per_task": effective_max_total_turns,
+                "agent_runtime_config_path": self.config.agent_runtime_config_path,
                 "config_path": self.config.config_path,
                 "tools_path": self.config.tools_path,
                 "model_secret_path": self.config.model_secret_path,
@@ -209,9 +224,31 @@ class AgentWorkerDaemon:
     def _run_engagement_workers(self, client: UrlLibJsonHttpClient, *, engagement_id: str) -> list[Any]:
         """Claim and run tasks for one engagement, optionally in parallel."""
 
-        worker_count = max(1, self.config.max_parallel_tasks_per_engagement)
+        (
+            max_tasks,
+            max_parallel,
+            max_turns,
+            max_total_turns,
+        ) = load_agent_runtime_limits(
+            self.config.agent_runtime_config_path,
+            fallback_max_tasks=self.config.max_tasks_per_engagement,
+            fallback_max_parallel=self.config.max_parallel_tasks_per_engagement,
+            fallback_max_turns=self.config.max_turns_per_task,
+            fallback_max_total_turns=self.config.max_total_turns_per_task,
+        )
+        worker_count = max(1, max_parallel)
         if worker_count == 1:
-            return [self._run_single_worker(client, engagement_id=engagement_id, runner_index=0)]
+            return [
+                self._run_single_worker(
+                    client,
+                    engagement_id=engagement_id,
+                    runner_index=0,
+                    max_tasks=max_tasks,
+                    max_parallel=max_parallel,
+                    max_turns=max_turns,
+                    max_total_turns=max_total_turns,
+                )
+            ]
         with ThreadPoolExecutor(
             max_workers=worker_count,
             thread_name_prefix="netsec-agent-worker",
@@ -225,12 +262,26 @@ class AgentWorkerDaemon:
                     ),
                     engagement_id=engagement_id,
                     runner_index=index,
+                    max_tasks=max_tasks,
+                    max_parallel=max_parallel,
+                    max_turns=max_turns,
+                    max_total_turns=max_total_turns,
                 )
                 for index in range(worker_count)
             ]
             return [future.result() for future in futures]
 
-    def _run_single_worker(self, client: UrlLibJsonHttpClient, *, engagement_id: str, runner_index: int) -> Any:
+    def _run_single_worker(
+        self,
+        client: UrlLibJsonHttpClient,
+        *,
+        engagement_id: str,
+        runner_index: int,
+        max_tasks: int,
+        max_parallel: int,
+        max_turns: int,
+        max_total_turns: int,
+    ) -> Any:
         return run_agent_worker_runner(
             AgentWorkerRunnerConfig(
                 control_plane_url=self.config.control_plane_url,
@@ -243,9 +294,9 @@ class AgentWorkerDaemon:
                 # In parallel mode each thread claims exactly one task per pass
                 # so no single worker drains the ready queue.  Serial mode keeps
                 # the historical batch cap.
-                max_tasks=1 if runner_index > 0 or self.config.max_parallel_tasks_per_engagement > 1 else self.config.max_tasks_per_engagement,
-                max_turns_per_task=self.config.max_turns_per_task,
-                max_total_turns_per_task=self.config.max_total_turns_per_task,
+                max_tasks=1 if runner_index > 0 or max_parallel > 1 else max_tasks,
+                max_turns_per_task=max_turns,
+                max_total_turns_per_task=max_total_turns,
                 interval_seconds=0.0,
                 execute_tools=self.config.execute_tools,
                 dry_run_llm=False,

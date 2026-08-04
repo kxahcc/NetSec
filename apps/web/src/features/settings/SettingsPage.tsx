@@ -15,6 +15,7 @@ import {
   ModelProviderSettings,
   RiskModeSettings,
   RoleModelSettings,
+  SubagentSettings,
 } from "./settings-sections";
 import { ArchivedConversationsCard } from "./ArchivedConversationsCard";
 import { RuntimeDataSettings } from "./runtime-data-settings";
@@ -155,6 +156,13 @@ export function SettingsPage(props: SettingsPageProps) {
       detail: toolDetail,
     },
     {
+      id: "settings-subagents",
+      title: "子 Agent",
+      ready: true,
+      status: "",
+      detail: "专家 Profile 与 Agent 运行时并发/轮次配置",
+    },
+    {
       id: "settings-archived",
       title: L("generated.archivedConversations"),
       ready: true,
@@ -253,6 +261,7 @@ export function SettingsPage(props: SettingsPageProps) {
             {activeSection === "settings-mcp" ? <McpConnectorSettings {...props} /> : null}
             {activeSection === "settings-data" ? <RuntimeDataSettings {...props} /> : null}
             {activeSection === "settings-tools" ? <KaliToolRuntimeSettings {...props} /> : null}
+            {activeSection === "settings-subagents" ? <SubagentSettings /> : null}
             {activeSection === "settings-archived" ? <ArchivedConversationsCard /> : null}
           </main>
         </div>

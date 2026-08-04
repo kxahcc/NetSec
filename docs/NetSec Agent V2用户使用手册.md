@@ -56,6 +56,15 @@ API Key 保存到本地 secret store，页面不会回显完整值。模型列�
 
 角色配置与默认模型使用同一套 Provider、模型和高级参数结构。未覆盖的角色继续继承默认值。
 
+### 3.3 子 Agent Profile 与 Agent 运行时
+
+“设置 > 子 Agent”管理两类与模型角色不同层的配置：
+
+- **专家 Profile**：系统内置 6 个可被 `agent_spawn(profile=...)` 引用的子 Agent 专家（子域发现、Web 攻击面探测、SQLi/XSS 通道验证、证据复核、知识深挖）。每个 Profile 映射到模型角色、worker 契约、工具集和单次工具轮次上限；可停用、调整轮次上限与工具集、或一键恢复默认。停用的 Profile 不会被模型 spawn。
+- **Agent 运行时上限**：每任务领取上限、并行子 Agent 数、单段轮次与任务总轮次。这些配置对嵌入式 Agent Worker 即时生效（无需重启控制面）；外部 systemd worker 仍使用各自的 `--agent-worker-*` 参数。
+
+角色模型配置决定“用哪个模型思考”，子 Agent Profile 决定“专家如何组装、允许哪些工具、花多少轮次”，两者相互独立。
+
 ## 4. 设置风险模式
 
 进入“设置 > 边界与风险”。

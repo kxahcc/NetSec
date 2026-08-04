@@ -58,6 +58,8 @@ class ServerSettings(BaseModel):
     agent_worker_max_turns_per_task: int = Field(default=12, ge=1, le=64)
     agent_worker_max_total_turns_per_task: int = Field(default=48, ge=1, le=500)
     agent_worker_execute_tools: bool = True
+    agent_runtime_config_path: str = "runtime/config/agent-runtime.json"
+    subagent_profile_config_path: str = "runtime/config/subagent-profiles.json"
     interaction_callback_enabled: bool = True
     interaction_callback_host: str = "127.0.0.1"
     interaction_callback_port: int = Field(default=19090, ge=1, le=65535)
@@ -93,6 +95,8 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
             "model_secret_path": resolve_project_path(settings.model_secret_path),
             "system_config_path": resolve_project_path(settings.system_config_path),
             "system_secret_path": resolve_project_path(settings.system_secret_path),
+            "agent_runtime_config_path": resolve_project_path(settings.agent_runtime_config_path),
+            "subagent_profile_config_path": resolve_project_path(settings.subagent_profile_config_path),
             "knowledge_inbox_path": resolve_project_path(settings.knowledge_inbox_path),
             "knowledge_inbox_manifest_path": resolve_project_path(settings.knowledge_inbox_manifest_path),
         }

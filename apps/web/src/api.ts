@@ -169,6 +169,20 @@ export const api = {
   health: () => requestJson("/health").then(validateControlPlaneHealth),
   systemStatus: () => requestJson("/system/status"),
   toolInventory: (refresh = false) => requestJson(`/tool-inventory${refresh ? "?refresh=true" : ""}`),
+  subagentProfiles: () => requestJson("/subagent-profiles"),
+  updateSubagentProfile: (profileId: string, body: unknown) =>
+    requestJson(`/subagent-profiles/${encodeURIComponent(profileId)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  resetSubagentProfile: (profileId: string) =>
+    requestJson(`/subagent-profiles/${encodeURIComponent(profileId)}`, { method: "DELETE" }),
+  agentRuntimeConfig: () => requestJson("/agent-runtime-config"),
+  updateAgentRuntimeConfig: (body: unknown) =>
+    requestJson("/agent-runtime-config", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   runtimeConfig: () => requestJson("/runtime-config"),
   updateRuntimeConfig: (body: unknown) =>
     requestJson("/runtime-config", {

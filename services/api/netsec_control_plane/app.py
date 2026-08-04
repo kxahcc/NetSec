@@ -337,7 +337,7 @@ from .attack_chains import (
     build_attack_chains_from_events,
     materialize_attack_chains,
 )
-from .subagent_profiles import SubagentProfileRegistry, apply_profile_to_spawn
+from .subagent_profiles import SubagentProfile, SubagentProfileRegistry, apply_profile_to_spawn
 from .conformance import ConformanceReportResponse, build_conformance_report
 from .conversation_memory import (
     ConversationMemoryAnnotateRequest,
@@ -465,6 +465,21 @@ from .system_config import (
     SearchIndexConfigCheckRequest,
     SystemConfigUpdate,
     VectorIndexConfigDocument,
+)
+from .agent_runtime_config import (
+    AgentRuntimeConfigResponse,
+    AgentRuntimeConfigMutationResponse,
+    AgentRuntimeConfigUpdate,
+    LocalAgentRuntimeConfigStore,
+)
+from .subagent_profile_config import (
+    LocalSubagentProfileConfigStore,
+    SubagentProfileOverride,
+    SubagentProfileListResponse,
+    SubagentProfileUpdate,
+    SubagentProfileUpdateResponse,
+    effective_subagent_profiles,
+    merge_profile_override,
 )
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .sql_store import create_control_plane_store
@@ -2864,6 +2879,12 @@ def create_app(
         secret_path=Path(active_settings.system_secret_path),
         defaults_path=Path(active_settings.runtime_config_path),
     )
+    active_agent_runtime_config_store = LocalAgentRuntimeConfigStore(
+        active_settings.agent_runtime_config_path
+    )
+    active_subagent_profile_config_store = LocalSubagentProfileConfigStore(
+        active_settings.subagent_profile_config_path
+    )
     active_model_config_store = model_config_store or LocalModelConfigStore(
         active_settings.model_defaults,
         config_path=Path(active_settings.model_config_path),
@@ -3057,6 +3078,7 @@ def create_app(
                 max_parallel_tasks_per_engagement=active_settings.agent_worker_max_parallel_tasks_per_engagement,
                 max_turns_per_task=active_settings.agent_worker_max_turns_per_task,
                 max_total_turns_per_task=active_settings.agent_worker_max_total_turns_per_task,
+                agent_runtime_config_path=active_settings.agent_runtime_config_path,
                 config_path=active_settings.runtime_config_path,
                 tools_path=active_settings.tools_path,
                 model_secret_path=str(active_model_config_store.secret_path),
@@ -3261,6 +3283,8 @@ def create_app(
     app.state.mcp_connector_store = active_mcp_connector_store
     app.state.mcp_connector_prober = active_mcp_connector_prober
     app.state.mcp_external_tool_caller = active_mcp_external_tool_caller
+    app.state.agent_runtime_config_store = active_agent_runtime_config_store
+    app.state.subagent_profile_config_store = active_subagent_profile_config_store
     app.state.host_run_scheduler = active_host_scheduler
     app.state.agent_worker_daemon = agent_worker_daemon
     _mount_operator_console(app)
@@ -6288,12 +6312,39 @@ def create_app(
         )[:5]
         profile = None
         if request.profile.strip():
-            profile = _subagent_profile_registry().get(request.profile.strip())
-            if profile is None:
+            effective_profile = next(
+                (
+                    item
+                    for item in effective_subagent_profiles(
+                        _subagent_profile_registry().list(),
+                        active_subagent_profile_config_store,
+                    )
+                    if item.profile_id == request.profile.strip()
+                ),
+                None,
+            )
+            if effective_profile is None:
                 raise ContractViolation(
                     f"unknown subagent profile {request.profile!r}; "
                     "list available profiles with tool_detail agent_spawn."
                 )
+            if not effective_profile.enabled:
+                raise ContractViolation(
+                    f"subagent profile {request.profile!r} is disabled in Agent settings; "
+                    "enable it before spawning this specialist."
+                )
+            profile = SubagentProfile(
+                profile_id=effective_profile.profile_id,
+                name=effective_profile.name,
+                description=effective_profile.description,
+                skills=effective_profile.skills,
+                agent_role=effective_profile.agent_role,
+                worker_kind=effective_profile.worker_kind,
+                required_tools=effective_profile.required_tools,
+                max_tool_calls=effective_profile.max_tool_calls,
+                objective_template=effective_profile.objective_template,
+                phases=effective_profile.phases,
+            )
         profile_overrides: dict[str, Any] = {}
         if profile is not None:
             profile_overrides = apply_profile_to_spawn(
@@ -9122,6 +9173,63 @@ def create_app(
             return response.model_copy(update={"event": event.model_dump(mode="json")})
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
+
+    @app.get("/subagent-profiles", response_model=SubagentProfileListResponse)
+    def list_subagent_profiles() -> SubagentProfileListResponse:
+        profiles = effective_subagent_profiles(
+            _subagent_profile_registry().list(),
+            active_subagent_profile_config_store,
+        )
+        return SubagentProfileListResponse(
+            profiles=profiles,
+            enabled_count=sum(1 for profile in profiles if profile.enabled),
+            disabled_count=sum(1 for profile in profiles if not profile.enabled),
+            config_path=str(active_subagent_profile_config_store.config_path),
+        )
+
+    @app.put("/subagent-profiles/{profile_id}", response_model=SubagentProfileUpdateResponse)
+    def update_subagent_profile(
+        profile_id: str,
+        request: SubagentProfileUpdate,
+    ) -> SubagentProfileUpdateResponse:
+        default = _subagent_profile_registry().get(profile_id)
+        if default is None:
+            raise ContractViolation(f"unknown subagent profile {profile_id!r}")
+        saved = active_subagent_profile_config_store.update(profile_id, request)
+        effective = merge_profile_override(default, saved.saved)
+        return saved.model_copy(update={"effective": effective.model_dump(mode="json")})
+
+    @app.delete("/subagent-profiles/{profile_id}", response_model=SubagentProfileUpdateResponse)
+    def reset_subagent_profile(profile_id: str) -> SubagentProfileUpdateResponse:
+        default = _subagent_profile_registry().get(profile_id)
+        if default is None:
+            raise ContractViolation(f"unknown subagent profile {profile_id!r}")
+        active_subagent_profile_config_store.reset(profile_id)
+        effective = merge_profile_override(default, None)
+        return SubagentProfileUpdateResponse(
+            profile_id=profile_id,
+            saved=SubagentProfileOverride(),
+            effective=effective.model_dump(mode="json"),
+        )
+
+    @app.get("/agent-runtime-config", response_model=AgentRuntimeConfigResponse)
+    def get_agent_runtime_config() -> AgentRuntimeConfigResponse:
+        document = active_agent_runtime_config_store.get_document()
+        return AgentRuntimeConfigResponse(
+            config=document,
+            config_path=str(active_agent_runtime_config_store.config_path),
+            source=(
+                "persisted"
+                if active_agent_runtime_config_store.config_path.is_file()
+                else "defaults"
+            ),
+        )
+
+    @app.put("/agent-runtime-config", response_model=AgentRuntimeConfigMutationResponse)
+    def update_agent_runtime_config(
+        request: AgentRuntimeConfigUpdate,
+    ) -> AgentRuntimeConfigMutationResponse:
+        return active_agent_runtime_config_store.update(request)
 
     @app.get("/", include_in_schema=False)
     def operator_console_root() -> RedirectResponse:

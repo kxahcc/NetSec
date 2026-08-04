@@ -19,6 +19,7 @@ import type {
   ModelProviderStatus,
   RoleModelProviderStatus,
 } from "../../types";
+export { SubagentSettings } from "./subagent-settings";
 import {
   MODEL_AGENT_ROLES,
   PRODUCT_PROVIDER_PRESETS,
