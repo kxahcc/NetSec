@@ -20,6 +20,7 @@ type SearchForm = {
   query: string;
   maxResults: number;
   rewriteMode: "auto" | "always" | "never";
+  fastMode: boolean;
   includeUntrusted: boolean;
   includeExpired: boolean;
   contextTokenBudget: number;
@@ -81,10 +82,12 @@ export function KnowledgeRetrievalWorkspace({
       api.knowledgeSearch({
         query: values.query,
         max_results: values.maxResults,
-        rewrite_mode: values.rewriteMode,
+        rewrite_mode: values.fastMode ? "never" : values.rewriteMode,
         include_untrusted: values.includeUntrusted,
         include_expired: values.includeExpired,
-        context_token_budget: values.contextTokenBudget,
+        include_adjacent_chunks: !values.fastMode,
+        include_parent_section: !values.fastMode,
+        context_token_budget: values.fastMode ? 0 : values.contextTokenBudget,
       }) as Promise<KnowledgeSearchResponse>,
     onSuccess: (response) => {
       setResult(response);
@@ -217,6 +220,7 @@ export function KnowledgeRetrievalWorkspace({
           query: "",
           maxResults: 8,
           rewriteMode: "never",
+          fastMode: true,
           includeUntrusted: true,
           includeExpired: false,
           contextTokenBudget: 2400,
@@ -237,6 +241,9 @@ export function KnowledgeRetrievalWorkspace({
                 { value: "always", label: t("knowledge.retrieval.rewriteAlways") },
                 { value: "never", label: t("knowledge.retrieval.rewriteNever") },
               ]} />
+            </Form.Item>
+            <Form.Item name="fastMode" label={t("knowledge.retrieval.fastMode")} valuePropName="checked">
+              <Switch />
             </Form.Item>
             <Form.Item name="contextTokenBudget" label={t("knowledge.retrieval.contextBudget")}>
               <InputNumber min={0} max={12000} step={200} />

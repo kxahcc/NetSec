@@ -108,7 +108,13 @@ class KnowledgeRegistry:
             for path in sorted(root.glob("**/*.md")):
                 if path.name.upper() == "README.MD":
                     continue
-                source, chunks = load_knowledge_file(path)
+                try:
+                    source, chunks = load_knowledge_file(path)
+                except (FileNotFoundError, OSError, ValueError):
+                    # A concurrent purge/rollback may remove or rewrite a file
+                    # between glob() and read.  Treat it as absent instead of
+                    # failing the whole catalog/status projection.
+                    continue
                 if source.source_id in seen_source_ids:
                     continue
                 loaded.append((source, chunks))

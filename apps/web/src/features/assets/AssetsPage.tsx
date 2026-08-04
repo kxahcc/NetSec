@@ -818,7 +818,7 @@ export function AssetsPage({
             ) : null}
           </div>
         ) : graphExpandError ? null : (
-          <Empty>{L("generated.graphExpandHint")}</Empty>
+          <Empty>{L("generated.graphExpandNotRun")}</Empty>
         )}
       </Panel>
 

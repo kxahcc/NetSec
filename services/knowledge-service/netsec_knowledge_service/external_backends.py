@@ -3,8 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import re
+import time
 from typing import Any, Literal, Sequence
 from urllib.parse import urlsplit
+
+import httpx
 
 from .graph import GraphIndexRecords
 from .models import KnowledgeChunk, KnowledgeSource
@@ -43,6 +46,26 @@ class OpenSearchKnowledgeIndex:
         self.password = password
         self.verify_tls = verify_tls
         self.timeout_seconds = timeout_seconds
+        self._last_health_check = 0.0
+        self._last_available = False
+        self._health_cache_seconds = 30.0
+
+    def available(self) -> bool:
+        """Cheap, cached reachability probe so search can skip BM25 fast."""
+
+        now = time.monotonic()
+        if now - self._last_health_check < self._health_cache_seconds:
+            return self._last_available
+        ok = False
+        try:
+            with httpx.Client(timeout=1.5) as client:
+                client.get(f"{self.base_url}/_cluster/health")
+            ok = True
+        except Exception:  # noqa: BLE001 - availability is best-effort.
+            ok = False
+        self._last_health_check = now
+        self._last_available = ok
+        return ok
 
     def probe(self) -> ExternalBackendProbe:
         try:

@@ -88,7 +88,6 @@ export function KnowledgeDocumentWorkspace() {
   const [markdownModalOpen, setMarkdownModalOpen] = useState(false);
   const [purgeTarget, setPurgeTarget] = useState<PurgeTarget | null>(null);
   const [purgeConfirmation, setPurgeConfirmation] = useState("");
-  const [purgeReason, setPurgeReason] = useState("");
   const [gcDrawerOpen, setGcDrawerOpen] = useState(false);
   const [gcSelectedUris, setGcSelectedUris] = useState<string[]>([]);
   const [gcConfirmation, setGcConfirmation] = useState("");
@@ -379,17 +378,14 @@ export function KnowledgeDocumentWorkspace() {
         ? api.purgeKnowledgeDocument(target.id, {
             actor_id: "operator",
             confirmation: purgeConfirmation.trim(),
-            reason: purgeReason.trim(),
           })
         : api.purgeKnowledgeCatalogSource(target.id, {
             actor_id: "operator",
             confirmation: purgeConfirmation.trim(),
-            reason: purgeReason.trim(),
           })) as Promise<KnowledgeDocumentPurgeResponse>,
     onSuccess: (result) => {
       setPurgeTarget(null);
       setPurgeConfirmation("");
-      setPurgeReason("");
       if (selectedDocumentId === result.document_id) {
         setSelectedDocumentId("");
         setSelectedVersion(undefined);
@@ -813,13 +809,12 @@ export function KnowledgeDocumentWorkspace() {
         cancelText={t("common.cancel")}
         okButtonProps={{
           danger: true,
-          disabled: purgeConfirmation.trim() !== purgeTarget?.id || !purgeReason.trim(),
+          disabled: purgeConfirmation.trim() !== purgeTarget?.id,
         }}
         confirmLoading={purgeMutation.isPending}
         onCancel={() => {
           setPurgeTarget(null);
           setPurgeConfirmation("");
-          setPurgeReason("");
         }}
         onOk={() => {
           if (purgeTarget) purgeMutation.mutate(purgeTarget);
@@ -837,15 +832,6 @@ export function KnowledgeDocumentWorkspace() {
               value={purgeConfirmation}
               placeholder={purgeTarget?.id}
               onChange={(event) => setPurgeConfirmation(event.target.value)}
-            />
-          </Form.Item>
-          <Form.Item label={t("knowledge.documents.purgeReasonLabel")} required>
-            <Input.TextArea
-              value={purgeReason}
-              rows={3}
-              maxLength={500}
-              showCount
-              onChange={(event) => setPurgeReason(event.target.value)}
             />
           </Form.Item>
         </Form>

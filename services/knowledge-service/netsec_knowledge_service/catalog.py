@@ -153,23 +153,27 @@ class KnowledgeCatalogStore:
                 and replication.get("generation_id") == latest.index_id
             )
             if generation_matches:
-                try:
-                    rows = self.search_index.search_bm25(
-                        query=_expanded_search_text(query),
-                        limit=max(int(query.max_results) * 8, 40),
-                        filters=_search_index_filters(query),
-                    )
-                    lexical_candidates = {
-                        (str(row.get("source_id") or ""), str(row.get("version") or ""), str(row.get("chunk_id") or "")): float(row.get("score") or 0.0)
-                        for row in rows
-                        if row.get("source_id")
-                        and row.get("version")
-                        and row.get("chunk_id")
-                        and row.get("index_generation") == latest.index_id
-                    }
-                    notes.append("opensearch_bm25_generation_verified")
-                except Exception as exc:
-                    notes.append(f"opensearch_bm25_failed_using_sql_fallback:{type(exc).__name__}")
+                availability = getattr(self.search_index, "available", None)
+                if callable(availability) and not availability():
+                    notes.append("opensearch_unavailable_skipped")
+                else:
+                    try:
+                        rows = self.search_index.search_bm25(
+                            query=_expanded_search_text(query),
+                            limit=max(int(query.max_results) * 8, 40),
+                            filters=_search_index_filters(query),
+                        )
+                        lexical_candidates = {
+                            (str(row.get("source_id") or ""), str(row.get("version") or ""), str(row.get("chunk_id") or "")): float(row.get("score") or 0.0)
+                            for row in rows
+                            if row.get("source_id")
+                            and row.get("version")
+                            and row.get("chunk_id")
+                            and row.get("index_generation") == latest.index_id
+                        }
+                        notes.append("opensearch_bm25_generation_verified")
+                    except Exception as exc:
+                        notes.append(f"opensearch_bm25_failed_using_sql_fallback:{type(exc).__name__}")
             else:
                 notes.append("opensearch_replica_stale_using_sql_bm25_fallback")
         reranker = None if skip_reranker else self.reranker
