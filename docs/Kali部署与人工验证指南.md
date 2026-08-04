@@ -493,6 +493,8 @@ nuclei -version
 
 `go install` 会把二进制写到 `$(go env GOPATH)/bin`（默认 `~/go/bin`），不一定在当前 PATH 中；上面的 `install -m 755` 步骤会把它复制到 `~/.local/bin` 并确保 PATH 生效。`check-tooling.sh` 会同时检查 PATH、`~/.local/bin`、`~/go/bin`、`/usr/local/bin` 等常见位置：如果工具已安装但不在 PATH，它显示为“Found at … but not on PATH”而不是 MISSING，按提示补 PATH 或建立符号链接即可。tlsx、cdncheck、katana 属于 recommended 深度能力：缺失时基础 Web 探测（`pd-httpx`、`whatweb`、`nuclei`）仍可用，只是 TLS 指纹、CDN 归属和 URL 爬取深度下降。在无法直接访问 GitHub 的网络环境中，`go install` 会失败，应改为下载固定版本的 `linux_amd64` 发布包（或经可用镜像/中转站），解压后 `install -m 755 <binary> ~/.local/bin/<binary>`，再运行 `bash deploy/scripts/kali/check-tooling.sh` 确认。
 
+用户级 systemd worker 服务不会读取 `~/.bashrc`，因此即使终端里能执行 `tlsx`/`katana`，服务进程仍可能因 PATH 不含 `~/.local/bin`/`~/go/bin` 而报告工具缺失。`deploy/systemd/netsec-v2-agent-worker@.service` 与 `netsec-v2-worker-pool@.service` 已显式包含 `PATH=%h/.local/bin:%h/go/bin:...`；升级后重新运行对应的 `install-*-user-service.sh`（或把新单元文件复制到 `~/.config/systemd/user/` 后 `systemctl --user daemon-reload`）并重启服务即可。若希望所有进程（含非 systemd 环境）稳定找到工具，也可把已编译二进制复制到系统 PATH：`sudo install -m 755 "$HOME/go/bin/tlsx" /usr/local/bin/` 等。
+
 ### 13.3 rustscan
 
 ```bash

@@ -7,6 +7,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 Environment=NETSEC_V2_REPO=%h/netsec
+Environment=PATH=%h/.local/bin:%h/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 EnvironmentFile=-%h/.config/netsec-agent/v2-worker-pool/%i.env
 WorkingDirectory=%h/netsec
 ExecStart=/usr/bin/env bash %h/netsec/deploy/scripts/kali/run-worker-pool-service.sh %i
