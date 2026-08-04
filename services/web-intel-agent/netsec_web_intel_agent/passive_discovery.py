@@ -599,6 +599,17 @@ def _parse_jsonl_hosts(
             )
         )
         relations.extend(_passive_relations_for_host(host, document))
+    non_empty_lines = sum(1 for line in stdout.splitlines() if line.strip())
+    if not discoveries and non_empty_lines == 0:
+        warnings.append(
+            f"{connector_name} produced no output; verify the command writes JSONL to stdout "
+            "(e.g. amass -json /dev/stdout) and the binary is installed."
+        )
+    elif not discoveries:
+        warnings.append(
+            f"{connector_name} produced {non_empty_lines} line(s) but no hostname was parsed; "
+            "check the JSONL schema or the tool's output target."
+        )
     return PassiveDiscoveryConnectorResult(
         connector_name=connector_name,
         discoveries=tuple(discoveries),
@@ -848,9 +859,13 @@ def _subfinder_command(domain: str) -> PassiveDiscoveryCommand:
 
 
 def _amass_passive_command(domain: str) -> PassiveDiscoveryCommand:
+    # amass treats the -json value as a *file path*: "-" would create a file
+    # named "-" and leave stdout empty, silently yielding zero discoveries.
+    # /dev/stdout is the POSIX way to stream JSONL lines to our captured
+    # stdout on Kali.
     return PassiveDiscoveryCommand(
         connector_name="amass_passive",
-        argv=("amass", "enum", "-passive", "-d", domain, "-json", "-"),
+        argv=("amass", "enum", "-passive", "-d", domain, "-json", "/dev/stdout"),
     )
 
 

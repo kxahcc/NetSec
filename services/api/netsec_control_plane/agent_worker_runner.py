@@ -2865,7 +2865,16 @@ class _TaskToolRuntime:
                 None,
             )
             status = "success" if matched is not None else "invalid_arguments"
-            payload = {"type": "tool_detail_result", "tool": matched, "catalog_warnings": catalog.get("warnings") or []}
+            payload = {
+                "type": "tool_detail_result",
+                "tool": matched,
+                # Top-level aliases so model-side jsonpath does not have to
+                # guess whether the schema lives under `tool` or at the root.
+                "tool_id": (matched or {}).get("tool_id") if matched else arguments.get("tool_id"),
+                "input_schema": (matched or {}).get("input_schema"),
+                "arguments_schema": (matched or {}).get("input_schema"),
+                "catalog_warnings": catalog.get("warnings") or [],
+            }
             summary = (
                 _localized(
                     self.envelope,

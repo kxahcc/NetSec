@@ -25,7 +25,7 @@ from netsec_web_intel_agent import (  # noqa: E402
 )
 from netsec_web_intel_agent.passive_discovery import (  # noqa: E402
     AmassPassiveConnector,
-    SubfinderConnector,
+    _amass_passive_command,
     _dns_resolution_pass,
 )
 
@@ -115,6 +115,18 @@ def test_parse_amass_jsonl_uses_name_field() -> None:
     assert len(parsed.discoveries) == 1
     assert parsed.discoveries[0].value == "dev.example.test"
     assert parsed.discoveries[0].source_type == "amass_passive"
+
+
+def test_amass_command_streams_jsonl_to_stdout() -> None:
+    command = _amass_passive_command("example.test")
+    assert command.argv[:2] == ("amass", "enum")
+    assert command.argv[-2:] == ("-json", "/dev/stdout")
+
+
+def test_parse_jsonl_empty_output_reports_actionable_warning() -> None:
+    parsed = parse_amass_jsonl("")
+    assert parsed.discoveries == ()
+    assert any("produced no output" in warning for warning in parsed.warnings)
 
 
 def test_parse_amass_jsonl_extracts_address_relations_from_nested_output() -> None:
