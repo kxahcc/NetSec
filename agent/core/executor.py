@@ -50,6 +50,7 @@ class CommandPlan:
     cwd: str | None = None
     stdin: str | None = None
     display_argv: list[str] | None = None
+    note: str | None = None
 
 
 CommandBuilder = Callable[[ToolSpec, dict[str, Any]], list[str] | CommandPlan]
@@ -213,6 +214,9 @@ class ToolExecutor:
             return self._execute_burp_internal(tool, plan, arguments, command, started_at)
 
         if self.dry_run:
+            summary = "Dry-run only. Command was not executed."
+            if plan.note:
+                summary = f"{plan.note}\n{summary}"
             output = ToolOutput(
                 tool_id=tool.id,
                 command=tuple(command),
@@ -222,7 +226,7 @@ class ToolExecutor:
                 stderr="",
                 started_at=started_at,
                 ended_at=_now(),
-                summary="Dry-run only. Command was not executed.",
+                summary=summary,
                 request_arguments=_redacted_arguments(arguments, tool=tool),
             )
             self.evidence_store.record_tool_output(output)
@@ -326,6 +330,9 @@ class ToolExecutor:
             artifact_paths=artifact_paths,
             cwd=plan.cwd,
         )
+        summary = _summary_with_failure_class(tool.id, status, stdout, stderr)
+        if plan.note:
+            summary = f"{plan.note}\n{summary}" if summary else plan.note
         output = ToolOutput(
             tool_id=tool.id,
             command=tuple(command),
@@ -337,7 +344,7 @@ class ToolExecutor:
             ended_at=_now(),
             artifact_paths=tuple(artifact_paths),
             parsed_findings=tuple(findings),
-            summary=_summary_with_failure_class(tool.id, status, stdout, stderr),
+            summary=summary,
             request_arguments=_redacted_arguments(arguments, tool=tool),
         )
         self.evidence_store.record_tool_output(output)
@@ -1714,6 +1721,14 @@ def _build_httpx_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
         for part in probe_parts
         if part.lower() not in {"-tech-detect", "-td", "-td=true", "-td=false"}
     )
+    note = ""
+    if tech_detect and _httpx_tech_detect_model_missing():
+        tech_detect = False
+        note = (
+            "httpx tech-detect skipped: local .dit model is missing "
+            f"({Path.home() / '.dit' / 'model.json'}); run with tech_detect=false "
+            "or install the dit model before requesting fingerprints."
+        )
     command.append("-td=true" if tech_detect else "-td=false")
     if not _truthy(args.get("follow_redirects", True)):
         command.append("-fr=false")
@@ -1740,7 +1755,19 @@ def _build_httpx_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     if not isinstance(values, (list, tuple)):
         values = [values]
     stdin = "\n".join(str(value).strip() for value in values if str(value).strip()) + "\n"
-    return CommandPlan(argv=command, stdin=stdin)
+    return CommandPlan(argv=command, stdin=stdin, note=note or None)
+
+
+def _httpx_tech_detect_model_missing() -> bool:
+    """Return True when the local .dit fingerprint model is unavailable.
+
+    httpx downloads this model from huggingface.co on first tech-detect run.
+    On restricted/offline Kali networks that download hangs until the probe
+    timeout, so the executor degrades to -td=false with an explicit note
+    instead of burning a full probe timeout on the dependency.
+    """
+
+    return not (Path.home() / ".dit" / "model.json").is_file()
 
 
 def _build_subfinder_passive(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:

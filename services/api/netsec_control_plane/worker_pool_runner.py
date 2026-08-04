@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Protocol
 from urllib import request as urllib_request
+from urllib.error import HTTPError
 from urllib.parse import quote
 
 
@@ -72,6 +73,23 @@ class UrlLibJsonHttpClient:
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
 
+    def _raise_with_body(self, exc: HTTPError, url: str) -> None:
+        """Re-raise an HTTP error carrying the server response body.
+
+        urllib's HTTPError loses the body, so a control-plane 400/422 leaves
+        only "Bad Request" in worker failure reports.  Reading the body here
+        makes the actual validation error visible to failure attribution and
+        the operator without changing the exception type or its .code.
+        """
+
+        body = ""
+        try:
+            body = exc.read().decode("utf-8", errors="replace")[:800]
+        except Exception:
+            body = ""
+        message = f"{exc.reason}: {body}" if body else str(exc.reason)
+        raise HTTPError(url, exc.code, message, exc.hdrs, exc.fp) from exc
+
     def post_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         body = json.dumps(payload).encode("utf-8")
         req = urllib_request.Request(
@@ -80,13 +98,19 @@ class UrlLibJsonHttpClient:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib_request.urlopen(req, timeout=self.timeout_seconds) as response:
-            return json.loads(response.read().decode("utf-8"))
+        try:
+            with urllib_request.urlopen(req, timeout=self.timeout_seconds) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except HTTPError as exc:
+            self._raise_with_body(exc, req.full_url)
 
     def get_json(self, path: str) -> dict[str, Any]:
         req = urllib_request.Request(f"{self.base_url}{path}", method="GET")
-        with urllib_request.urlopen(req, timeout=self.timeout_seconds) as response:
-            return json.loads(response.read().decode("utf-8"))
+        try:
+            with urllib_request.urlopen(req, timeout=self.timeout_seconds) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except HTTPError as exc:
+            self._raise_with_body(exc, req.full_url)
 
 
 def run_worker_pool_runner(

@@ -1500,6 +1500,22 @@ def test_worker_runner_treats_not_implemented_as_repairable_failure() -> None:
     assert _tool_result_is_error(SimpleNamespace(output=output, raw={})) is True
 
 
+def test_worker_runner_classifies_missing_required_argument_as_tool_misuse() -> None:
+    output = ToolOutput(
+        tool_id="whatweb_fingerprint",
+        command=("whatweb",),
+        status="invalid_arguments",
+        returncode=1,
+        stdout="",
+        stderr="Invalid tool arguments: Missing required argument: url",
+        started_at="2026-08-04T00:00:00Z",
+        ended_at="2026-08-04T00:00:01Z",
+        summary="Invalid tool arguments: Missing required argument: url",
+    )
+
+    assert _failure_category_for_output(output) == "tool_misuse"
+
+
 def test_intake_router_classifies_natural_language_entry_points() -> None:
     domain_route = route_operator_intake("帮我从 example.com 开始做外部资产发现和 Web 攻击面识别")
     cidr_route = route_operator_intake("授权范围 192.0.2.0/24，先做 ASM 资产收集")

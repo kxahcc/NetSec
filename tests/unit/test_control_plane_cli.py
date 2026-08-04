@@ -398,6 +398,37 @@ def test_control_plane_cli_returns_130_when_worker_pool_runner_is_interrupted(
     assert '"stop_reason": "operator_interrupt"' in output
 
 
+def test_url_lib_http_client_surfaces_control_plane_error_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+    from email.message import Message
+    from urllib.error import HTTPError
+
+    from netsec_control_plane.worker_pool_runner import UrlLibJsonHttpClient
+
+    def fake_urlopen(req: Any, timeout: float | None = None) -> Any:
+        raise HTTPError(
+            req.full_url,
+            400,
+            "Bad Request",
+            Message(),
+            io.BytesIO(b'{"detail":"invalid usage field"}'),
+        )
+
+    monkeypatch.setattr(
+        "netsec_control_plane.worker_pool_runner.urllib_request.urlopen",
+        fake_urlopen,
+    )
+    client = UrlLibJsonHttpClient("http://127.0.0.1:1")
+
+    with pytest.raises(HTTPError) as excinfo:
+        client.post_json("/engagements/e/resources:read", {"uri": "netsec://current-context"})
+
+    assert excinfo.value.code == 400
+    assert "invalid usage field" in str(excinfo.value)
+
+
 def test_worker_pool_service_preflight_reports_ready_background_execution(tmp_path: Path) -> None:
     engagement_id = "eng-preflight-ok-1"
     python_bin = _write_worker_pool_preflight_repo(tmp_path / "repo")

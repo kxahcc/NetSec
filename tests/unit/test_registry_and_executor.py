@@ -146,8 +146,13 @@ def test_burp_status_reports_success_with_fake_client(tmp_path: Path, monkeypatc
     assert '"version": "2024.1"' in output.stdout
 
 
-def test_httpx_probe_disables_tech_detect_by_default_and_passes_timeout() -> None:
+def test_httpx_probe_disables_tech_detect_by_default_and_passes_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from agent.core.executor import _build_httpx_probe
+    from agent.core import executor as executor_module
+
+    monkeypatch.setattr(executor_module, "_httpx_tech_detect_model_missing", lambda: False)
 
     registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     tool = registry.get("httpx_probe")
@@ -784,7 +789,13 @@ def test_content_discovery_defaults_reduce_model_argument_failures(tmp_path: Pat
     assert "/usr/share/wordlists/dirb/common.txt" in ferox_output.command
 
 
-def test_adapter_argument_normalization_handles_common_llm_variants(tmp_path: Path) -> None:
+def test_adapter_argument_normalization_handles_common_llm_variants(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agent.core import executor as executor_module
+
+    monkeypatch.setattr(executor_module, "_httpx_tech_detect_model_missing", lambda: False)
     registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True, registry=registry)
@@ -824,6 +835,40 @@ def test_adapter_argument_normalization_handles_common_llm_variants(tmp_path: Pa
         assert output.command[: len(expected_prefix)] == expected_prefix
         if tool_id in {"gobuster_content_discovery", "feroxbuster_content_discovery", "ffuf_content_discovery"}:
             assert "/usr/share/wordlists/dirb/common.txt" in output.command
+
+
+def test_httpx_tech_detect_falls_back_offline_with_note(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import agent.core.executor as executor_module
+
+    monkeypatch.setattr(executor_module, "_httpx_tech_detect_model_missing", lambda: True)
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    store = EvidenceStore(tmp_path)
+    executor = ToolExecutor(store, dry_run=True, registry=registry)
+    tool = registry.get("httpx_probe")
+
+    output = executor.execute(
+        tool,
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall(
+                tool.id,
+                {
+                    "urls_or_hosts": ["https://example.test"],
+                    "tech_detect": True,
+                    "timeout_seconds": 20,
+                },
+            ),
+        ),
+    )
+
+    assert output.status == "dry_run"
+    assert "-td=false" in output.command
+    assert "tech-detect skipped" in output.summary
+    assert "model.json" in output.summary
 
 
 def test_command_template_blocks_unsafe_paths_and_values(tmp_path: Path) -> None:

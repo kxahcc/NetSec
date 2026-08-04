@@ -5915,6 +5915,11 @@ def _failure_category_for_output(output: ToolOutput) -> str | None:
     if status == "not_implemented":
         return "capability_not_implemented"
     text = f"{output.stderr}\n{output.stdout}\n{output.summary}".lower()
+    if status == "invalid_arguments" or "missing required argument" in text or "invalid tool arguments" in text:
+        # Argument/schema rejections are model-side misuse, not a missing local
+        # dependency.  They must be checked before the generic "missing" rule,
+        # which would otherwise classify them as dependency_missing.
+        return "tool_misuse"
     if "missing" in text or "not found" in text:
         return "dependency_missing"
     if "scope" in text or "policy" in text or "blocked" in text:

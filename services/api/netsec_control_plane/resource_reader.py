@@ -487,6 +487,29 @@ def _read_virtual_resource(
         # netsec://artifacts/<relative-path> resolves like a plain artifact
         # path under the workspace artifacts root.
         return None
+    if route in {"assets", "asset"}:
+        assets = _safe_store_call(lambda: store.list_assets(engagement_id), ())
+        if path_parts:
+            asset_id = path_parts[0]
+            matched = next(
+                (asset for asset in assets if str(getattr(asset, "asset_id", "") or "") == asset_id),
+                None,
+            )
+            if matched is None:
+                return ToolResourceReadResponse(
+                    uri=request.uri,
+                    mode=request.mode,
+                    status="not_found",
+                    warnings=(f"asset {asset_id} was not found in engagement assets",),
+                )
+            return _virtual_json_response(request, _asset_context_row(matched))
+        return _virtual_json_response(
+            request,
+            {
+                "asset_count": len(assets),
+                "assets": [_asset_context_row(asset) for asset in assets],
+            },
+        )
     if virtual_resource_loader is not None:
         payload = virtual_resource_loader(request.uri)
         if payload is not None:

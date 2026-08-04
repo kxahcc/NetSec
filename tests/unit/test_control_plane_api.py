@@ -5984,6 +5984,62 @@ def test_control_plane_resource_read_tool_inventory_via_api() -> None:
     assert "httpx" in payload["text"] or "binary" in payload["text"]
 
 
+def test_control_plane_resource_read_assets_uri(tmp_path: Path) -> None:
+    from netsec_control_plane.resource_reader import read_engagement_resource
+    from netsec_v2_contracts import ToolResourceReadMode, ToolResourceReadRequest
+
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-assets-resource-1", root_domains=("example.test",))
+    )
+    discovered = store.ingest_discovered_assets(
+        engagement.engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value="www.example.test",
+                source_id="manual-1",
+                source_type="operator_manual",
+            ),
+        ),
+    )
+    asset_id = discovered.assets[0].asset_id
+    store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+
+    list_response = read_engagement_resource(
+        store,
+        engagement.engagement_id,
+        ToolResourceReadRequest(
+            actor_id="operator",
+            uri="netsec://assets",
+            mode=ToolResourceReadMode.HEAD,
+            line_count=40,
+            max_chars=4000,
+            reason="map approved asset ids to hostnames",
+        ),
+        workspace_root=tmp_path,
+    )
+    assert list_response.status == "ok"
+    assert '"www.example.test"' in list_response.text
+
+    single_response = read_engagement_resource(
+        store,
+        engagement.engagement_id,
+        ToolResourceReadRequest(
+            actor_id="operator",
+            uri=f"netsec://assets/{asset_id}",
+            mode=ToolResourceReadMode.HEAD,
+            line_count=40,
+            max_chars=4000,
+            reason="read one approved asset row",
+        ),
+        workspace_root=tmp_path,
+    )
+    assert single_response.status == "ok"
+    assert single_response.resolved_uri == f"netsec://assets/{asset_id}"
+    assert '"www.example.test"' in single_response.text
+
+
 def test_agent_context_marks_older_refreshable_tool_envelopes_superseded() -> None:
     store = InMemoryControlPlaneStore()
     engagement = store.create_engagement(
