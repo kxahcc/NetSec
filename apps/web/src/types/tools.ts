@@ -193,6 +193,7 @@ export interface WebAssessmentResponse {
   engagement_id: string;
   assessment_present: boolean;
   asset_ids: string[];
+  attempted_asset_ids?: string[];
   web_surface: WebSurface;
   relations: Record<string, unknown>[];
   candidate_findings: CandidateFinding[];

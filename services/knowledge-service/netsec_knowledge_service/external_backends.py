@@ -699,8 +699,10 @@ class Neo4jKnowledgeGraph:
                             "type": edge_type,
                             "start": start,
                             "start_label": str(list(relationship.start_node.labels)[0] if relationship.start_node.labels else ""),
+                            "start_value": _node_display_value(relationship.start_node),
                             "end": end,
                             "end_label": str(list(relationship.end_node.labels)[0] if relationship.end_node.labels else ""),
+                            "end_value": _node_display_value(relationship.end_node),
                         }
                     )
         finally:
@@ -749,3 +751,29 @@ def _node_id_value(node: Any) -> str:
             return str(value)
     element_id = getattr(node, "element_id", "")
     return str(element_id or node)
+
+
+def _node_display_value(node: Any) -> str:
+    """Return a human-readable value for graph nodes and edge endpoints.
+
+    Asset/service/finding nodes carry readable properties (value/url/title/
+    name/host:port); only fall back to internal ids (asset_id/element_id)
+    when no readable property exists so the Cockpit never shows raw Neo4j
+    element ids to the operator.
+    """
+
+    if node is None:
+        return ""
+    try:
+        props = dict(node)
+    except Exception:  # noqa: BLE001 - defensive for driver-version differences.
+        return _node_id_value(node)
+    for key in ("value", "url", "title", "name"):
+        value = props.get(key)
+        if value:
+            return str(value)
+    host = props.get("host")
+    port = props.get("port")
+    if host and port:
+        return f"{host}:{port}"
+    return _node_id_value(node)

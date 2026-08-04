@@ -148,14 +148,14 @@ TOOLS: list[dict[str, Any]] = [
         "stage": "web_surface",
         "verify": ["pd-httpx", "-version"],
         "identity": "projectdiscovery_httpx",
-        "install_hint": "Install ProjectDiscovery httpx as pd-httpx; do not replace the same-name Python HTTPX CLI.",
+        "install_hint": "Install ProjectDiscovery httpx as pd-httpx into ~/.local/bin (e.g. download the pinned linux_amd64 release archive); do not replace the same-name Python HTTPX CLI.",
     },
     {
         "name": "tlsx",
         "level": "recommended",
         "stage": "web_surface",
         "verify": ["tlsx", "-version"],
-        "install_hint": "Install ProjectDiscovery tlsx from a pinned release or go install.",
+        "install_hint": "Install ProjectDiscovery tlsx into ~/.local/bin from a pinned linux_amd64 release archive (or go install); this check also looks in ~/go/bin.",
     },
     {
         "name": "wafw00f",
@@ -169,14 +169,14 @@ TOOLS: list[dict[str, Any]] = [
         "level": "recommended",
         "stage": "boundary_detection",
         "verify": ["cdncheck", "-version"],
-        "install_hint": "Install ProjectDiscovery cdncheck from a pinned release or go install.",
+        "install_hint": "Install ProjectDiscovery cdncheck into ~/.local/bin from a pinned linux_amd64 release archive (or go install); this check also looks in ~/go/bin.",
     },
     {
         "name": "katana",
         "level": "recommended",
         "stage": "web_surface",
         "verify": ["katana", "-version"],
-        "install_hint": "Install ProjectDiscovery katana for safe URL/path crawling.",
+        "install_hint": "Install ProjectDiscovery katana into ~/.local/bin from a pinned linux_amd64 release archive (or go install); this check also looks in ~/go/bin.",
     },
     {
         "name": "nuclei",
@@ -325,6 +325,35 @@ def run_version(argv: list[str], timeout: float = 5.0) -> tuple[str, str]:
     return output[:500], ""
 
 
+def resolve_binary(name: str) -> tuple[str | None, str]:
+    """Find a binary on PATH first, then in common user install locations.
+
+    ``go install`` and manually extracted release archives commonly land in
+    ``~/go/bin`` or ``~/.local/bin`` even when the shell PATH does not include
+    them.  Returning those locations keeps the check honest ("installed but
+    not on PATH") instead of reporting MISSING and confusing the operator.
+    """
+
+    path = shutil.which(name)
+    if path is not None:
+        return path, "PATH"
+    home = os.path.expanduser("~")
+    common_dirs = (
+        os.path.join(home, ".local", "bin"),
+        os.path.join(home, "go", "bin"),
+        "/usr/local/bin",
+        "/usr/bin",
+        "/usr/sbin",
+        "/opt/homebrew/bin",
+        "/snap/bin",
+    )
+    for directory in common_dirs:
+        candidate = os.path.join(directory, name)
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate, "common_location"
+    return None, ""
+
+
 def identity_check(tool: dict[str, Any], version: str) -> tuple[str, str]:
     identity = str(tool.get("identity") or "")
     if identity != "projectdiscovery_httpx":
@@ -342,10 +371,14 @@ def identity_check(tool: dict[str, Any], version: str) -> tuple[str, str]:
 
 def check_tool(tool: dict[str, Any]) -> dict[str, Any]:
     name = str(tool["name"])
-    path = shutil.which(name)
+    path, path_source = resolve_binary(name)
     present = path is not None
     version = ""
-    warning = ""
+    warning = (
+        f"Found at {path} but it is not on PATH; add its directory to PATH or symlink it into ~/.local/bin."
+        if path_source == "common_location"
+        else ""
+    )
     error = ""
     identity_status = "not_checked"
     sudo_status = "not_checked"
@@ -376,6 +409,7 @@ def check_tool(tool: dict[str, Any]) -> dict[str, Any]:
         "stage": tool["stage"],
         "present": present,
         "path": path or "",
+        "path_source": path_source,
         "version": version,
         "verify_command": " ".join(tool.get("verify") or [name, "--version"]),
         "identity_status": identity_status,

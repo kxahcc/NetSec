@@ -465,6 +465,10 @@ def _auto_resolve_candidate_assets(
     whose registrable domain (or resolved IP/service) is inside that scope are
     safe to approve for non-destructive Stage 1 work.  Out-of-scope rows are
     rejected so the asset review gate does not block the pipeline on noise.
+    Private/reserved addresses resolved from in-scope hosts (split-horizon DNS
+    leaks) are never auto-approved for an external engagement unless the
+    operator explicitly authorized the exact CIDR; they are rejected and
+    surfaced as an informational event.
     Boundary flags (WAF/CDN/third-party SaaS) stay visible as informational
     metadata but do not require a per-asset click in auto mode.
     """
@@ -484,6 +488,7 @@ def _auto_resolve_candidate_assets(
     in_scope_ids.update(
         asset.asset_id for asset in assets if asset.status is AssetStatus.APPROVED
     )
+    private_leak_ids: set[str] = set()
 
     def _domain_like(asset: Asset) -> bool:
         if asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN}:
@@ -504,6 +509,8 @@ def _auto_resolve_candidate_assets(
             address = ipaddress.ip_address(asset.value)
         except ValueError:
             return False
+        # Explicit CIDR roots always count: the operator can authorize a
+        # private range by putting the exact CIDR in the scope snapshot.
         for root in snapshot.allowed_roots:
             if "/" not in root:
                 continue
@@ -512,12 +519,21 @@ def _auto_resolve_candidate_assets(
                     return True
             except ValueError:
                 continue
-        return any(
+        resolved_from_in_scope = any(
             relation.relation_type in {RelationType.RESOLVES_TO, RelationType.CNAME_TO}
             and relation.to_asset_id == asset.asset_id
             and relation.from_asset_id in in_scope_ids
             for relation in relations
         )
+        if not resolved_from_in_scope:
+            return False
+        if not address.is_global:
+            # RFC1918/loopback/link-local/reserved address reached through an
+            # in-scope hostname: keep the evidence visible but never approve
+            # it for external probing without an explicit CIDR authorization.
+            private_leak_ids.add(asset.asset_id)
+            return False
+        return True
 
     for asset in candidates:
         if asset.asset_type is AssetType.IP:
@@ -532,6 +548,7 @@ def _auto_resolve_candidate_assets(
     out_of_scope_ids = tuple(
         asset.asset_id for asset in candidates if asset.asset_id not in in_scope_ids
     )
+    private_leak_ids &= {asset.asset_id for asset in candidates}
     if in_scope_ids:
         store.approve_assets(
             engagement_id,
@@ -540,11 +557,48 @@ def _auto_resolve_candidate_assets(
             reason="auto in-scope approval after operator scope confirmation",
         )
     if out_of_scope_ids:
+        private_leak_ids &= set(out_of_scope_ids)
+        if private_leak_ids:
+            leak_assets = {
+                asset.asset_id: asset.value for asset in assets if asset.asset_id in private_leak_ids
+            }
+            try:
+                store.append_event(
+                    engagement_id,
+                    event_type="asset_review.private_ip_leak",
+                    actor=actor,
+                    payload={
+                        "asset_ids": sorted(private_leak_ids),
+                        "values": sorted(
+                            value for value in leak_assets.values() if isinstance(value, str)
+                        )[:100],
+                        "note": (
+                            "Private/reserved addresses resolved from in-scope hosts "
+                            "were rejected for the external engagement; add the exact "
+                            "CIDR to the authorized scope to probe them explicitly."
+                        ),
+                    },
+                )
+            except Exception:  # noqa: BLE001 - evidence events are best-effort.
+                pass
+        generic_out_of_scope_ids = tuple(
+            asset_id for asset_id in out_of_scope_ids if asset_id not in private_leak_ids
+        )
+        if generic_out_of_scope_ids:
+            store.reject_assets(
+                engagement_id,
+                generic_out_of_scope_ids,
+                actor_id=actor,
+                reason="auto out-of-scope rejection (registrable domain / IP outside confirmed scope)",
+            )
         store.reject_assets(
             engagement_id,
-            out_of_scope_ids,
+            tuple(sorted(private_leak_ids)),
             actor_id=actor,
-            reason="auto out-of-scope rejection (registrable domain / IP outside confirmed scope)",
+            reason=(
+                "auto out-of-scope rejection (private/reserved address outside "
+                "external authorized scope; split-horizon DNS leak)"
+            ),
         )
 
 
@@ -895,6 +949,12 @@ def _engagement_graph_production_service_caller(
         service_status, blockers = _production_service_status(
             call,
             global_state,
+            approved_assets=tuple(
+                asset
+                for asset in store.list_assets(engagement_id)
+                if asset.status is AssetStatus.APPROVED
+            ),
+            web_assessment=store.get_web_assessment(engagement_id),
             specs=tuple(specs),
             task_records=tuple(task_records),
         )
@@ -1793,6 +1853,8 @@ def _production_service_status(
     call: AgentGraphServiceCall,
     global_state: NetSecAgentGlobalState,
     *,
+    approved_assets: tuple[Asset, ...] = (),
+    web_assessment: WebAssessmentRecord | None = None,
     specs: tuple[_RuntimeTaskSpec, ...],
     task_records: tuple[dict[str, Any], ...],
 ) -> tuple[Literal["completed", "deferred", "blocked", "failed"], tuple[str, ...]]:
@@ -1812,13 +1874,33 @@ def _production_service_status(
     if call.node_id == "web_surface_assessment":
         status, failures = _runtime_generation_status(task_records)
         if global_state.web_assessment_id:
+            # An active LLM generation still owns the node; never complete
+            # past running workers just because deterministic coverage exists.
+            if _generation_has_active_tasks(task_records):
+                return (status if status in {"failed", "blocked"} else "deferred"), failures
             # A deterministic probe may already have recorded a target-bound
-            # assessment (the safety net behind this node).  That is a real
-            # completion even when the LLM worker generation failed or ended
-            # deferred; only keep the node waiting while workers are running.
-            if status == "completed" or not _generation_has_active_tasks(task_records):
+            # assessment (the safety net behind this node).  The node is only
+            # complete when every approved Web/domain asset has been measured
+            # (successful coverage or a recorded no-response attempt); assets
+            # that were never attempted keep the node active so the
+            # deterministic bootstrap keeps making progress.  Terminal-but-
+            # failed LLM workers no longer force completion on their own.
+            assessed_ids = set(web_assessment.asset_ids) if web_assessment is not None else set()
+            attempted_ids = (
+                set(web_assessment.attempted_asset_ids) if web_assessment is not None else set()
+            )
+            unmeasured_asset_ids = tuple(
+                asset.asset_id
+                for asset in approved_assets
+                if asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+                and asset.asset_id not in assessed_ids
+                and asset.asset_id not in attempted_ids
+            )
+            if not unmeasured_asset_ids:
                 return "completed", ()
-            return status, failures
+            # No LLM generation is running and coverage is still incomplete;
+            # stay on this node and let the deterministic bootstrap converge it.
+            return "deferred", ()
         return status, failures
     if call.node_id == "stage1_summary":
         # The attack-correlator generation is an enrichment lane, not a

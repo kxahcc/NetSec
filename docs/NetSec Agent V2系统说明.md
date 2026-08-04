@@ -286,24 +286,7 @@ Checkpoint 用于恢复同一个任务，Skill 用于在新任务中复用经验
 
 Windows 用于开发和静态验证，Kali 用于真实模型、数据库、MCP 和安全工具验证。完整安装步骤见 [Kali部署与人工验证指南](./Kali部署与人工验证指南.md)。
 
-## 16. 当前状态
-
-当前版本已完成 Kali 部署、Knowledge 数据栈（pgvector/BM25/Neo4j）同步和 Stage 1 核心流程的本地回归验证。前端 i18n、TypeScript typecheck、production build、Python compileall 和核心契约测试已通过。
-
-最近一轮增强收口了三件事：一是新增动态 Agent 协作层（`agent_spawn`/`agent_send_message`/`agent_wait`/`agent_finish`/`agent_stop`/`agent_view_graph`），子 Agent 继承父级授权，等待时不消耗模型轮次，Cockpit 展示 Agent 树；二是修复“失败归因后必须人工点确认”的链路，模型输出契约类问题改为平台有界自愈重试，不再生成无意义的等待确认卡片；三是 bootstrap 确定性通道失败带 `failure_class`/`repair_hint`，Supervisor 可自行降级到策略化通用 shell 补救。
-
-以下内容仍必须在 Kali 验证后才能确认：
-
-- 动态子 Agent、wait/wake 与自愈重试在 Kali 实机的真实事件流。
-- Stage 1 顺序修复在 Kali 实机的真实事件流。
-- 真实 LiteLLM provider 和角色模型行为。
-- PostgreSQL/pgvector、OpenSearch、Neo4j 和 Ollama 的长期稳定性。
-- 原生 Kali 工具版本与 parser 兼容性。
-- MCP 外部工具真实调用。
-- 授权目标上的 Stage 1、Host、报告和 Skill 完整闭环。
-- 跨进程重启、长任务和高风险 Gate 的实机表现。
-
-## 17. 相关文档
+## 16. 相关文档
 
 - [系统设计白皮书](./NetSec%20Agent%20V2系统设计白皮书.md)
 - [用户使用手册](./NetSec%20Agent%20V2用户使用手册.md)

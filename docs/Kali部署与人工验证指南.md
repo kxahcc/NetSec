@@ -491,6 +491,8 @@ nuclei -version
 
 首轮真实测试前应固定并记录具体工具版本。上面的 `@latest` 适合首次实验环境准备；形成稳定基线后，应把验证通过的版本固定到内部安装清单。
 
+`go install` 会把二进制写到 `$(go env GOPATH)/bin`（默认 `~/go/bin`），不一定在当前 PATH 中；上面的 `install -m 755` 步骤会把它复制到 `~/.local/bin` 并确保 PATH 生效。`check-tooling.sh` 会同时检查 PATH、`~/.local/bin`、`~/go/bin`、`/usr/local/bin` 等常见位置：如果工具已安装但不在 PATH，它显示为“Found at … but not on PATH”而不是 MISSING，按提示补 PATH 或建立符号链接即可。tlsx、cdncheck、katana 属于 recommended 深度能力：缺失时基础 Web 探测（`pd-httpx`、`whatweb`、`nuclei`）仍可用，只是 TLS 指纹、CDN 归属和 URL 爬取深度下降。在无法直接访问 GitHub 的网络环境中，`go install` 会失败，应改为下载固定版本的 `linux_amd64` 发布包（或经可用镜像/中转站），解压后 `install -m 755 <binary> ~/.local/bin/<binary>`，再运行 `bash deploy/scripts/kali/check-tooling.sh` 确认。
+
 ### 13.3 rustscan
 
 ```bash
@@ -951,54 +953,9 @@ Evidence、报告和任务 artifacts
 
 不要用 Windows 的 `runtime`、`.venv`、`node_modules` 或密钥覆盖 Kali。若采用 Git 更新，先确认本地运行配置均已被 `.gitignore` 排除；若采用 SFTP，只覆盖本轮提交涉及的受版本控制文件。
 
-本轮 Stage 1 顺序收口修复涉及以下受版本控制文件：
+增量升级覆盖全部受版本控制的代码、配置、Compose 与部署脚本：使用 Git 时切换到已验收的 `dev/v2-development`（或 `main`）后拉取即可；使用 SFTP 时只覆盖提交涉及的受版本控制文件。若从更早版本一次性升级，推荐 Git 拉取完整仓库代码，只保留 Kali 的 `runtime/`、`.venv/`、`node_modules/`、Docker 数据卷和密钥，不逐文件核对历史清单。控制面必须重启，Knowledge Stack 和已完成索引不需要重建。
 
-```text
-services/api/netsec_control_plane/agent_runtime.py
-services/api/netsec_control_plane/agent_framework_bridge.py
-services/api/netsec_control_plane/app.py
-services/agent-framework/netsec_agent_framework/service_handlers.py
-services/agent-framework/netsec_agent_framework/langgraph_backend.py
-tests/unit/test_agent_framework.py
-README.md
-docs/NetSec Agent V2系统说明.md
-docs/NetSec Agent V2系统设计白皮书.md
-docs/NetSec Agent V2用户使用手册.md
-docs/Kali部署与人工验证指南.md
-```
-
-如果使用 Git，直接切换到已验收的 `dev/v2-development`（或 `main`）后按下面的增量命令执行；如果使用 SFTP 且上一轮已同步，只覆盖以上文件即可。若从更早版本一次性升级，推荐 Git 拉取完整仓库代码，只保留 Kali 的 `runtime/`、`.venv/`、`node_modules/`、Docker 数据卷和密钥，不逐文件核对历史清单。控制面必须重启，Knowledge Stack 和已完成索引不需要重建。
-
-本轮迭代中直接关系到真实任务可用性的修复包括：
-
-- 模型可见的工具目录不再包含无执行器的 `v2_*` 能力（如 `v2_amass_passive`）；Agent 只会看到 Tool Runtime 注册表中可执行的真实工具 id（`httpx_probe`、`curl_http_probe`、`whatweb_fingerprint`、`subfinder_passive`、`amass_passive` 等）。如果模型仍按旧记忆调用 `v2_*`/`legacy_*` 名称，Tool Runtime 现在会自动映射到当前注册工具（`v2_amass_passive → amass_passive`），`tool_detail` 与 `tool_call` 均支持，不再出现 “Unknown registered tool_id” 卡死。
-- 工具失败后的反思指令现在附带具体恢复提示：被 scope 策略拦截的 OSINT/HTTP 请求会直接提示改用本地授权工具（`subfinder_passive`/`amass_passive` 做被动发现、`httpx_probe` 做 HTTP 指纹），并明确第三方 OSINT 网页接口（crt.sh、dnsdumpster、hackertarget、securitytrails 等）会被拦截；依赖缺失、超时、参数错误也会给出对应纠正路径，减少模型反复试错。
-- 执行过程可观测性补齐：每个工具结果 envelope 现在带 `result_preview`（真实 stdout/JSON 的脱敏截断预览，上限 1400 字符），`key_facts`/`parsed_findings_preview`（结构化发现）会随事件与工具循环历史下发；对话里每个“工具执行与观察”会展示模型意图（reason）、结果预览、解析发现、实际命令、退出码与产出文件，不再只有“完成/exit 0”的空壳。紧凑提示投影同样携带 600 字符的结果预览，减少模型为确认结果而反复重读同一 artifact 的无效轮次。
-- 会话体验接近成熟 Agent 对话：Worker 提示模型在每轮工具调用前先输出 1-2 句可见分析（显示在对话流中），历史记录携带 `llm_message`（模型原文 + 工具调用）；对话时间线把“模型分析文字 + 工具执行详情 + 结果预览”作为同一卡片呈现（角色为 agent），模型调用进行中还会出现“模型实时分析”气泡，逐字流式刷新。
-- 主 Agent（supervisor）从“只能协调”改为通用执行者：工具目录不再对其返回空集，而是暴露完整的安全工具目录（nmap/subfinder/amass/httpx/curl/whatweb/知识库/Skills 等，执行时仍受 scope/mode/gate 约束），一个 case 可以在同一循环里完成发现→枚举→探测→分析→结论，不再因为主 Agent 无工具而弹回“需要注册适配器”。执行策略明确要求：schema 只读一次、确认注册后直接执行、同一 artifact 最多重读 3 次且整个任务 artifact 读取总预算 15 次（超限由运行时拒绝并提示继续），最终响应的 asset_discoveries/candidate_findings/web_assessment/service 观察统一落库供资产管线使用。
-- Stage 1 角色边界修正：`web_asset_intelligence` 不再暴露 nmap/rustscan/masscan/fscan 等端口/服务枚举工具，攻击面识别阶段严格限定为资产发现（子域/归属）与 Web/API 攻击面探测（curl/httpx/whatweb/ffuf/gobuster）；端口与服务枚举归 Stage 2 Host 阶段。UI 文案已将 “Stage 1” 统一改名为“资产攻击面识别（Attack Surface Recon）”。
-- 启动提速：系统启动时不再等待 LiteLLM 拉取远程模型成本表（内置 `LITELLM_LOCAL_MODEL_COST_MAP=True`，只用随包本地备份，零网络请求），受限网络下不会再卡几十秒。
-- 工具超时模型可调：每个工具保留默认 `timeout_seconds`，并新增 `max_timeout_seconds` 硬上限（如 nmap 3600s、subfinder/amass 1800s、httpx 600s、shell 类 3600s）。模型可在调用时自行设置 `timeout_seconds`（快探给短超时、全量扫描给长超时），运行时按“默认值 ≤ 请求值 ≤ 上限”夹取；预计数分钟以上的任务应使用 `kali_bash_exec background:true` + `kali_bash_status` 轮询，而不是无限阻塞。
-- Stage 1 资产结果落库：所有攻击面识别 worker（passive_recon / dns_ownership / web_surface 等）最终响应中的 `asset_discoveries` 都会作为候选资产摄入资产管线，显示在“资产与 Web 攻击面”页与对话时间线（“候选资产已入资产管线 · N”），无需再从 JSON 里肉眼找结果。dns_ownership 新增 `ownership_conclusions` 输出契约。
-- 对话结论卡片：worker 的最终响应不再以大段原始 JSON 呈现；会解析为“Agent 结论”卡片，展示分析结论、本轮结果（资产发现/归属结论/候选发现/证据裁判计数）、下一步与修复项；“已完成但含建议修复项”的回合显示“已提交，含建议修复项”，不再误标为“需要失败修复”。
-- 对话紧凑化：工具执行项默认折叠，头部一行显示“工具名 · 状态 · 结果摘要”，点开才见请求参数/实际命令/结果预览/解析发现；结论卡中的候选发现（漏洞标题）、发现资产与 Web URL 以标签形式直接展示。
-- Stage 1 攻击面通道：`web_surface`/`safe_validation` 输出契约新增通道枚举指导——为每个表单/查询参数/JSON·XML 输入/上传端点记录候选发现（channel_type、url、param、method），类别覆盖 sqli/xss/command_injection/ssrf/open_redirect 等；Stage 1 只做观测级假设（safe_mode 不执行 sqlmap/nuclei 验证），这些通道作为 Stage 2 的攻击面/通道交接。sqlmap_safe_probe 保持 manual_review（Stage 2 验证用）。
-- Burp 集成（分析调试）：新增 `burp_status`/`burp_active_scan`/`burp_scan_status`/`burp_findings` 工具，通过 Burp Suite Professional REST API（默认 http://127.0.0.1:1337）让 Agent 检查工具链、对已授权 URL 发起主动扫描、轮询进度并拉取 issues。默认关闭；Kali 配置：Burp Professional → Settings → Suite → REST API 启用并复制 API key，写入 `runtime/secrets/model-provider.env`（或系统环境）的 `NETSEC_BURP_API_KEY`，并在 `configs/runtime.defaults.yaml` 的 `integrations.burp` 置 `enabled: true`。主动扫描受 manual_review 门禁与 scope 校验约束，状态/结果读取在 safe_mode 可用。
-- 资产审批自动化：默认按已在 intake 确认的 scope 自动批准范围内候选资产（子域、URL、由其解析出的 IP、服务），范围外候选自动拒绝；只有显式关闭（intake/配额 `auto_approve_candidates=false`）时才保留逐个人工审批。资产评审不再阻塞 Stage 1，自动批准后直接进入 Web/API 攻击面探测。
-- 资产测绘增强：被动发现新增 DNS 解析 pass（`dig`），为每个子域补齐 A/AAAA/CNAME 记录并落库 IP 资产与 `resolves_to`/`cname_to` 关系；修复 subfinder 结果把域名中的 `waf`（如 nwafu.edu.cn）误判为 WAF 标志的缺陷；修复 LLM 把多个域名塞进一条发现值时生成脏资产的问题（自动按 `;`/`,` 拆分）。
-- 资产图拓扑化与风险预估：Web 资产图改为分层拓扑布局（根域 → 子域 → IP → 服务/外部引用），节点带风险标记点；新增“资产分析与风险预估”面板（风险分布、归属构成、高关注资产、存活 Web 目标），风险等级为本地启发式预估，仅用于排序关注度，不等同漏洞判定。
-- 特权工具与 sudo 处理：Agent 在非交互环境中无法输入 sudo 密码，因此 Kali 上所有会触发 sudo 密码提示的工具都必须提前处理。通用原则是“能不用 sudo 就不用，必须提权就 NOPASSWD 或 setcap”。具体做法：`amass enum -passive` 不需要 root，若系统上的 amass 被 sudo 包装（报 `sudo: a terminal is required` / `a password is required`），把它重装到用户 PATH（如 `go install github.com/owasp-amass/amass/v4/...@latest` 到 `~/go/bin`）或删除 sudo 包装，必要时用 `sudo visudo` 加 `kali ALL=(ALL) NOPASSWD: /usr/bin/amass`；`nmap` 的 SYN 扫描需要 root，用一次性 `sudo setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip $(command -v nmap)` 授权后普通用户即可运行，避免每次交互式提权；sqlmap、metasploit 等按需验证工具如确需提权同样用 NOPASSWD 或用户级安装处理。`deploy/scripts/kali/check-tooling.sh` 现在会探测 amass 的 sudo 包装与 nmap 的 capability，并输出精确修复命令（`sudo_password_required` 计数），运行 `bash deploy/scripts/kali/check-tooling.sh --strict` 可在测试前一次发现这类阻塞。
-- 性能修复：事件读取改为 SQL 游标分页（`/events`、SSE stream、工具循环历史、快照均只加载最近窗口，不再每次全量拉取并 pydantic 校验全部历史）；工具循环写入路径的证据验收只读最近 500 条事件；SQLite 启用 WAL + busy_timeout + 跨线程连接，Worker 轮询与页面读写不再互相阻塞。压测 1500 条事件写入单次 ≤ 300ms、`/events?limit=1000` 读取 43ms。
-- 达到 `max_turns_per_task` 时，Worker 会自动进入下一段持续执行（status=ready）而不是要求人工重试；默认单段 16 轮、任务级总预算 120 轮（可用 `--agent-worker-max-total-turns` 调整）。只有真正耗尽总轮次预算、token 预算或遇到需要人工的 Gate 才会暂停，摘要里会说明已完成多少次工具调用、保留了多少观测。
-- 预算现在按模型驱动：控制面会依据所选模型上下文窗口推导各角色生效的 `max_context_tokens`（窗口 90%）、`max_output_tokens`（窗口 25%，上限 16k）、`per_run_token_budget`（至少窗口 ×10）与 `max_tool_calls`（随窗口缩放，下限 64）。角色配置中的显式数值仍作为下限/上限参与合并：上下文和输出永远不会超过模型窗口；任务轮次不再成为常见瓶颈，真正停止条件是 token 预算、窗口容量或需要人工的 Gate。
-- 模型调用现在实时流式输出：Agent 的推理文本会逐段写入控制面内存流，工具调用只显示“正在构造工具调用: <tool>”的简洁行（不再刷原始 JSON 参数），Cockpit 的“模型实时输出”面板每 350ms 刷新显示（不落库，完成事件仍以 model_call/tool-loop 事件为准）。
-- 模型调用中途可被安全中断：daemon 停机或会话暂停时会立即中止当前流式调用并释放租约，任务以 `deferred`（`worker_stopped`/`operator_pause`）保留待恢复，不会继续消耗 token 或把任务打成 failed。
-- `resource_read` 现在同时支持 `netsec://artifacts/<relative-path>` 与控制面/本地工件路径；intake 规划模型调用增加 20 秒超时，模型路由慢时会快速回退到确定性解析，而不是长时间转圈。
-- 模型可见工具目录中的必需工具不再被 `max_tools` 截断挤出；intake 的 LLM 输出按“提示覆盖层”容错合并，单个多余字段或畸形 target 数组不会丢弃整轮模型判断。
-- Stage 1 顺序收口：新任务即使根域已被自动批准，也必须先物化 `passive_recon`/`dns_ownership` 发现代，等 worker 完成后才进入 Web 评估代，覆盖与安全验证完成后才产出 `stage1.summary` 与 Host 目标选择门禁。此前“一创建任务就出现证据摘要/直接选择 Host”是三个缺陷叠加导致：`web_surface_assessment` 处理器引用了未定义变量（恒抛 `NameError`）、失败服务节点因缺少 `handler_mode` 审计被当成已完成放行、`stage1_summary` 的 `attack_correlator` worker 不在任务契约 Literal 中。本次一并修复：失败服务节点现在停留在原节点等待重试；`attack_correlator` 成为摘要的异步增强而非交接门禁。
-- Kali 实机发现的运行与数据问题修复：被动发现运行器放行 `dig`（DNS 解析 pass 不再报 `binary 'dig' is not allowed`），默认命令超时从 120 秒提高到 600 秒（大域 amass 枚举不再被 124 秒杀）；Neo4j 图谱扩展把跳数上限内联为字面量（Neo4j 不允许在 `MATCH` 模式中使用参数，修复“图谱扩展失败 CypherSyntaxError”）；Web 覆盖语义修正——探测失败/无响应的资产也记录为“已评估（无响应）”，Stage 1 摘要不再把已尝试的资产长期显示为“未评估”，而 Host 交接仍只允许成功覆盖的资产。
-
-这组修复不会改变 chunk、embedding、OpenSearch alias 或 Neo4j generation。此前因 `context_assembly` 超时而失败的任务不需要删除 Engagement，也不需要重新上传文档或执行 `/knowledge:reindex`；升级并重启控制面后，在原任务上使用“重试并继续”即可。新版事件顺序应当是：
+增量升级不附带“本轮修复清单”：功能、架构与运行语义以系统说明和白皮书为准，升级完成后按下方“按变更范围执行维护”与第 19～34 节验收。升级不会改变 chunk、embedding、OpenSearch alias 或 Neo4j generation；已有任务、Knowledge 索引、Evidence 与报告保持不变，重启控制面后可在原任务上继续（必要时使用“重试并继续”）。预期的执行事件顺序如下：
 
 ```text
 agent_runtime.task_leased

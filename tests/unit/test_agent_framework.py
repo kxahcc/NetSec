@@ -55,12 +55,14 @@ from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneSt
 from netsec_control_plane import agent_worker_runner as agent_worker_runner_module  # noqa: E402
 from netsec_control_plane.app import _approved_host_gate_ids_from_action_request  # noqa: E402
 from netsec_control_plane.agent_framework_bridge import (  # noqa: E402
+    _auto_resolve_candidate_assets,
     _engagement_has_probing_web_assets,
     _prioritized_web_target_ids,
     _production_service_status,
     _host_run_evidence_lifecycle,
     append_graph_interrupt_action_requests,
 )
+from netsec_v2_contracts import AssetType  # noqa: E402
 from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore, MCPToolSchemaImportRequest  # noqa: E402
 from netsec_control_plane.mcp_tool_call import MCPExternalToolTransportResult  # noqa: E402
 from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult, HostRunScheduler  # noqa: E402
@@ -234,6 +236,8 @@ def test_stage1_service_status_completes_with_deterministic_results_on_terminal_
         candidate_ids: tuple[str, ...] = (),
         approved_ids: tuple[str, ...] = (),
         task_statuses: tuple[str, ...],
+        approved_assets: tuple[object, ...] = (),
+        web_assessment: object | None = None,
     ):
         call = SimpleNamespace(node_id=node_id)
         global_state = SimpleNamespace(
@@ -250,7 +254,14 @@ def test_stage1_service_status_completes_with_deterministic_results_on_terminal_
         task_records = tuple(
             {"task_id": f"task-{index}", "status": status} for index, status in enumerate(task_statuses)
         )
-        return _production_service_status(call, global_state, specs=(), task_records=task_records)
+        return _production_service_status(
+            call,
+            global_state,
+            approved_assets=tuple(approved_assets),
+            web_assessment=web_assessment,
+            specs=(),
+            task_records=task_records,
+        )
 
     # Web surface: a recorded deterministic assessment completes the node when
     # workers are terminal (deferred/failed), but still waits while running.
@@ -263,6 +274,43 @@ def test_stage1_service_status_completes_with_deterministic_results_on_terminal_
         "web_surface_assessment",
         web_assessment_id="wa-1",
         task_statuses=("ready", "deferred"),
+    )[0] == "deferred"
+    # Coverage still incomplete: an approved Web asset that was never measured
+    # must keep the node active even when all LLM workers are terminal.
+    assert status_for(
+        "web_surface_assessment",
+        web_assessment_id="wa-1",
+        approved_ids=("asset-1",),
+        approved_assets=(SimpleNamespace(asset_id="asset-1", asset_type=AssetType.SUBDOMAIN),),
+        task_statuses=("deferred", "failed"),
+    )[0] == "deferred"
+    # Every approved Web asset has been measured (assessed or attempted), so
+    # the node completes even if the LLM generation was terminal.
+    assert status_for(
+        "web_surface_assessment",
+        web_assessment_id="wa-1",
+        approved_ids=("asset-1",),
+        approved_assets=(SimpleNamespace(asset_id="asset-1", asset_type=AssetType.SUBDOMAIN),),
+        web_assessment=SimpleNamespace(asset_ids=("asset-1",), attempted_asset_ids=()),
+        task_statuses=("deferred", "failed"),
+    )[0] == "completed"
+    assert status_for(
+        "web_surface_assessment",
+        web_assessment_id="wa-1",
+        approved_ids=("asset-1",),
+        approved_assets=(SimpleNamespace(asset_id="asset-1", asset_type=AssetType.SUBDOMAIN),),
+        web_assessment=SimpleNamespace(asset_ids=(), attempted_asset_ids=("asset-1",)),
+        task_statuses=("deferred", "failed"),
+    )[0] == "completed"
+    # Web surface: coverage still incomplete keeps the node active even when
+    # workers are terminal and the deterministic assessment exists.
+    assert status_for(
+        "web_surface_assessment",
+        web_assessment_id="wa-1",
+        approved_ids=("asset-1",),
+        approved_assets=(SimpleNamespace(asset_id="asset-1", asset_type=AssetType.SUBDOMAIN),),
+        web_assessment=SimpleNamespace(asset_ids=(), attempted_asset_ids=()),
+        task_statuses=("deferred", "failed"),
     )[0] == "deferred"
     # Web asset discovery: deterministic candidates unblock a failed generation.
     assert status_for(
@@ -310,6 +358,62 @@ def test_stage1_prioritizes_llm_web_targets_and_waits_for_probing() -> None:
     assert _engagement_has_probing_web_assets(store, "eng-web-cap-1") is True
     store.update_asset_web_coverage("eng-web-cap-1", {asset_ids[0]: "live"}, actor_id="test")
     assert _engagement_has_probing_web_assets(store, "eng-web-cap-1") is False
+
+
+def test_auto_resolve_candidate_assets_rejects_private_ip_leak() -> None:
+    from netsec_v2_contracts import AssetRelation, RelationType
+
+    store = InMemoryControlPlaneStore()
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-private-ip-1", root_domains=("example.test",))
+    )
+    ingestion = store.ingest_discovered_assets(
+        "eng-private-ip-1",
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value="www.example.test",
+                source_id="dns",
+                source_type="dns_resolver",
+            ),
+            DiscoveredAsset(
+                asset_type=AssetType.IP,
+                value="10.3.0.190",
+                source_id="dns",
+                source_type="dns_resolver",
+            ),
+        ),
+        actor="test",
+    )
+    by_value = {asset.value: asset.asset_id for asset in ingestion.assets}
+    subdomain_id = by_value["www.example.test"]
+    private_ip_id = by_value["10.3.0.190"]
+    store.append_event(
+        "eng-private-ip-1",
+        event_type="passive_discovery.completed",
+        actor="test",
+        payload={
+            "relations": [
+                AssetRelation(
+                    relation_id="rel-private-1",
+                    from_asset_id=subdomain_id,
+                    to_asset_id=private_ip_id,
+                    relation_type=RelationType.RESOLVES_TO,
+                    confidence=1.0,
+                ).model_dump(mode="json")
+            ]
+        },
+    )
+
+    _auto_resolve_candidate_assets(store, "eng-private-ip-1", actor="test")
+
+    assets = {asset.asset_id: asset for asset in store.list_assets("eng-private-ip-1")}
+    assert assets[subdomain_id].status is AssetStatus.APPROVED
+    assert assets[private_ip_id].status is AssetStatus.REJECTED
+    assert any(
+        event.event_type == "asset_review.private_ip_leak"
+        for event in store.list_events("eng-private-ip-1")
+    )
 
 
 def test_stage1_validation_plans_and_correlations() -> None:

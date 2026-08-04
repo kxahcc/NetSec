@@ -71,8 +71,10 @@ type GraphExpandEdge = {
   type: string;
   start: string;
   start_label: string;
+  start_value?: string;
   end: string;
   end_label: string;
+  end_value?: string;
 };
 
 export function AssetsPage({
@@ -182,10 +184,24 @@ export function AssetsPage({
     return { id, label, done: status === "done", active: ["active", "ready"].includes(status) };
   });
   const assessedAssetIds = webAssessment?.asset_ids || [];
-  const unassessedAssetIds = assets
-    .filter((asset) => asset.status === "approved" || Boolean(asset.approved_at))
-    .map((asset) => asset.asset_id)
-    .filter((assetId) => !assessedAssetIds.includes(assetId));
+  const attemptedAssetIds = webAssessment?.attempted_asset_ids || [];
+  const unassessedAssetIds =
+    attemptedAssetIds.length || assessedAssetIds.length
+      ? assets
+          .filter(
+            (asset) =>
+              (asset.status === "approved" || Boolean(asset.approved_at)) &&
+              asset.asset_type !== "ip" &&
+              asset.asset_type !== "service",
+          )
+          .map((asset) => asset.asset_id)
+          .filter(
+            (assetId) =>
+              !assessedAssetIds.includes(assetId) && !attemptedAssetIds.includes(assetId),
+          )
+      : flowState?.web_coverage_missing_asset_ids?.length
+        ? flowState.web_coverage_missing_asset_ids
+        : [];
   const stage1Coverage: Record<string, unknown> = {
     approved_asset_count: approvedCount,
     assessed_asset_count: assessedAssetIds.length,
@@ -364,7 +380,7 @@ export function AssetsPage({
   }
   const coverageSummary = String(
     flowState?.web_coverage_summary ||
-      `live ${coverageCounts.live} / no_response ${coverageCounts.no_response} / waf_blocked ${coverageCounts.waf_blocked} / uncovered ${coverageCounts.uncovered}`,
+      `live ${coverageCounts.live} / no_response ${coverageCounts.no_response} / waf_blocked ${coverageCounts.waf_blocked} / uncovered ${coverageCounts.uncovered} / probing ${coverageCounts.probing}`,
   );
   const discoveryWarnings = flowState?.discovery_warnings || [];
 
@@ -791,7 +807,7 @@ export function AssetsPage({
                   {graphExpand.edges.slice(0, 30).map((edge, index) => (
                     <li key={index}>
                       <span className="analysis-tag">{edge.type}</span>
-                      <span className="muted">{edge.start} → {edge.end}</span>
+                      <span className="muted">{edge.start_value || edge.start} → {edge.end_value || edge.end}</span>
                     </li>
                   ))}
                 </ul>
