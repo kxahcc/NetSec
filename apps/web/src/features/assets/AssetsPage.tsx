@@ -534,7 +534,7 @@ export function AssetsPage({
         <div className="soft-result-card stage-action-card">
           <strong>{stageActionTitle({ assets, selectedAssetIds, selectedApprovedCount, handoffReadyAssetCount: selectedHandoffReadyAssetIds.length, hostRuns: selectedHostRuns }, L)}</strong>
           <span>
-            {L("generated.selected")}: {selectedAssetIds.length} / {L("generated.approved")}: {selectedApprovedCount}
+            已选 {selectedAssetIds.length} 个资产 · 其中已批准 {selectedApprovedCount} 个
           </span>
           <span>{L("generated.hostReady")}: {selectedHandoffReadyAssetIds.length}</span>
           <span>{stageActionHint({ assets, selectedAssetIds, selectedApprovedCount, handoffReadyAssetCount: selectedHandoffReadyAssetIds.length, findingCount, hostRuns: selectedHostRuns }, L)}</span>
@@ -807,7 +807,10 @@ export function AssetsPage({
                   {graphExpand.edges.slice(0, 30).map((edge, index) => (
                     <li key={index}>
                       <span className="analysis-tag">{edge.type}</span>
-                      <span className="muted">{edge.start_value || edge.start} → {edge.end_value || edge.end}</span>
+                      <span className="muted">
+                        {graphEdgeEndpointValue(edge.start, edge.start_value, graphExpand.nodes)} →{" "}
+                        {graphEdgeEndpointValue(edge.end, edge.end_value, graphExpand.nodes)}
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -1182,6 +1185,34 @@ function graphNodeValue(node: GraphExpandNode): string {
     "";
   const value = String(raw);
   return value.length > 42 ? `${value.slice(0, 41)}…` : value;
+}
+
+function graphEdgeEndpointValue(
+  endpointId: string,
+  endpointValue: string | undefined,
+  nodes: GraphExpandNode[],
+): string {
+  // Prefer the backend-provided readable value unless it is still a raw Neo4j
+  // element id (4:<uuid>:<number>), which happens when a node has no readable
+  // property.  In that case resolve the id against the expanded node list.
+  if (endpointValue && !/^\d+:[0-9a-f-]+:\d+$/i.test(endpointValue)) {
+    return endpointValue;
+  }
+  const match = nodes.find((node) => {
+    const props = node.properties || {};
+    return (
+      props.asset_id === endpointId ||
+      props.service_id === endpointId ||
+      props.finding_id === endpointId ||
+      props.path_id === endpointId ||
+      props.entity_id === endpointId ||
+      props.chunk_key === endpointId ||
+      props.name === endpointId ||
+      props.value === endpointId ||
+      props.url === endpointId
+    );
+  });
+  return match ? graphNodeValue(match) : endpointValue || endpointId;
 }
 
 function stageActionTitle(

@@ -25415,6 +25415,23 @@ def _build_agent_prompt_brief(
         task_prompt_parts.append(
             f"Tool catalog: strategy={tool_catalog.discovery_strategy}; groups={tool_groups}; missing={missing_tools}."
         )
+        enabled_mcp_servers = tuple(
+            server
+            for server in tool_catalog.external_mcp_servers
+            if server.enabled and server.approval_status == "approved"
+        )
+        if enabled_mcp_servers:
+            callable_mcp_tools = tuple(
+                tool.tool_id for tool in tool_catalog.external_mcp_tools if tool.callable
+            )[:10]
+            task_prompt_parts.append(
+                "External intelligence channels (external_mcp): "
+                f"servers={', '.join(server.server_id for server in enabled_mcp_servers[:6])}; "
+                f"callable tools={', '.join(callable_mcp_tools) or 'none'}. "
+                "When the current decision needs public CVE, GitHub, or OSINT context, prefer these "
+                "read-only external_mcp tools; treat their results as reference/Knowledge material, "
+                "never as target observation evidence."
+            )
         task_prompt_parts.extend(tool_catalog.prompt_instructions[:3])
     if context_plan is not None:
         lane_status = ", ".join(f"{lane.lane}:{lane.status}" for lane in context_plan.retrieval_lanes[:4])

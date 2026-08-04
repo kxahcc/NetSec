@@ -318,7 +318,13 @@ export function Stage1ResultDetails({
               ? L("conversation.stage1.completeWithIssues")
               : L("conversation.stage1.completeCoverage")
         }
-        description={unassessed.length ? `${L("conversation.stage1.unassessedAssets")}: ${unassessed.join(", ")}` : statusLabel(status, L)}
+        description={
+          unassessed.length
+            ? `${L("conversation.stage1.unassessedAssets")}: ${unassessed.slice(0, 20).join(", ")}${
+                unassessed.length > 20 ? ` … 等 ${unassessed.length} 项` : ""
+              }`
+            : statusLabel(status, L)
+        }
       />
       <Descriptions size="small" bordered column={{ xs: 1, sm: 2, lg: 3 }} items={summaryItems} />
       {collapseItems.length ? <Collapse size="small" items={collapseItems} /> : null}
