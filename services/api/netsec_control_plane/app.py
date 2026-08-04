@@ -3965,6 +3965,15 @@ def create_app(
             asset_ids=allowed_ids,
             conversation_id=conversation_id,
         )
+        if (
+            existing is not None
+            and request.gate_type == "scope_amendment"
+            and set(_strings_from_any(existing.resume_payload.get("scope_roots")))
+            != set(request.scope_roots)
+        ):
+            # A reused scope amendment must present exactly the same new roots;
+            # otherwise create a fresh ActionRequest for the new proposal.
+            existing = None
         if existing is not None:
             event = active_store.append_event(
                 engagement_id,
@@ -6142,6 +6151,13 @@ def create_app(
                 report_id=report_id,
             )
         )
+        graph_sync_event = _sync_subagent_graph_status_from_task(
+            engagement_id=engagement_id,
+            task=final_task,
+            actor_id=request.actor_id,
+        )
+        if graph_sync_event is not None:
+            events.append(graph_sync_event)
         return AgentRuntimeWorkerReportResponse(
             engagement_id=engagement_id,
             report_id=report_id,
@@ -6987,6 +7003,40 @@ def create_app(
             signal_agent_task_interrupt(engagement_id, task.task_id)
             return (event,)
         return ()
+
+    def _sync_subagent_graph_status_from_task(
+        *,
+        engagement_id: str,
+        task: AgentRuntimeTask,
+        actor_id: str,
+    ) -> AgentEvent | None:
+        """Keep the agent-graph node consistent with the runtime task terminal state."""
+
+        metadata = task.metadata if isinstance(task.metadata, dict) else {}
+        agent_id = str(metadata.get("agent_graph_agent_id") or "")
+        if not agent_id:
+            return None
+        status = {
+            "completed": "completed",
+            "failed": "failed",
+            "cancelled": "stopped",
+        }.get(str(task.status or ""))
+        if status is None:
+            return None
+        return active_store.append_event(
+            engagement_id,
+            event_type="agent_graph.status_changed",
+            actor=actor_id,
+            run_id=task.host_run_id,
+            mission_id=task.mission_id or None,
+            conversation_id=task.conversation_id or None,
+            graph_run_id=task.graph_run_id or None,
+            payload={
+                "agent_id": agent_id,
+                "status": status,
+                "reason": f"runtime task terminal state {task.status}",
+            },
+        )
 
     def _agent_inbox_text(
         graph: AgentGraphSnapshot,
@@ -26830,7 +26880,11 @@ def _find_reusable_action_request(
             _action_request_effective_asset_ids(
                 action_request,
                 {},
-                default_key="candidate_asset_ids" if gate_type == "asset_approval" else "eligible_asset_ids",
+                default_key=(
+                    "candidate_asset_ids"
+                    if gate_type in {"asset_approval", "scope_amendment"}
+                    else "eligible_asset_ids"
+                ),
                 fallback_key="approved_asset_ids",
             )
         )

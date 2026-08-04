@@ -127,6 +127,48 @@ def test_agent_graph_projection_tracks_spawn_message_finish_and_stop() -> None:
     assert "subagent_abc" in render_graph_text(snapshot)
 
 
+def test_agent_graph_status_is_synced_from_runtime_task_terminal_state() -> None:
+    events = (
+        _event(
+            "e1",
+            "agent_graph.registered",
+            {
+                "agent_id": "subagent_abc",
+                "parent_id": "task.parent",
+                "name": "Child",
+                "role": "subagent",
+                "worker_kind": "subagent",
+                "task_id": "task.sub",
+            },
+        ),
+        _event(
+            "e2",
+            "agent_graph.completed",
+            {
+                "agent_id": "subagent_abc",
+                "task_id": "task.sub",
+                "success": True,
+                "result_summary": "reported complete",
+                "report_to_parent": True,
+            },
+        ),
+        _event(
+            "e3",
+            "agent_graph.status_changed",
+            {
+                "agent_id": "subagent_abc",
+                "status": "failed",
+                "reason": "runtime task terminal state failed",
+            },
+        ),
+    )
+    snapshot = build_agent_graph_snapshot(engagement_id="eng-graph", events=events)
+    agent = next(item for item in snapshot.agents if item.agent_id == "subagent_abc")
+    # The graph must converge on the runtime task's terminal state: a failed
+    # worker report overrides the premature completion marked by agent_finish.
+    assert agent.status == "failed"
+
+
 def test_agent_message_delivery_marks_pending_and_consumption_clears_it() -> None:
     events = (
         _event(

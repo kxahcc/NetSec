@@ -472,6 +472,11 @@ def _run_claimed_task_impl(
     if not task_id:
         raise ValueError("claimed task payload did not contain task_id")
     clear_agent_task_interrupt(config.engagement_id, task_id)
+    claimed_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    profile_max_tool_calls = _safe_int(
+        claimed_metadata.get("profile_max_tool_calls"),
+        default=0,
+    )
     lease = task.get("lease") if isinstance(task.get("lease"), dict) else {}
     lease_id = str(lease.get("lease_id") or task.get("lease_id") or "")
     worker_id = str(lease.get("worker_id") or task.get("worker_kind") or runner_id)
@@ -1224,6 +1229,12 @@ def _run_claimed_task_impl(
             break
 
         max_tool_calls = _safe_int(provider_meta.get("max_tool_calls"), default=0)
+        if profile_max_tool_calls > 0:
+            max_tool_calls = (
+                profile_max_tool_calls
+                if max_tool_calls <= 0
+                else min(max_tool_calls, profile_max_tool_calls)
+            )
         remaining_tool_calls = _remaining_tool_call_budget(
             used_calls=total_tool_calls,
             max_calls=max_tool_calls,

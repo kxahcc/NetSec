@@ -219,3 +219,33 @@ def test_waiting_user_and_local_environment_keep_human_boundary() -> None:
     candidate = _candidate_from_event(env_event)
     assert candidate.status == AgentActionCandidateStatus.AWAITING_USER
     assert candidate.requires_user_confirmation is True
+
+
+def test_find_reusable_scope_amendment_matches_by_candidate_asset_ids() -> None:
+    from netsec_v2_contracts import ActionRequest, ActionRequestStatus
+
+    from netsec_control_plane.app import _find_reusable_action_request
+
+    action_request = ActionRequest(
+        action_request_id="ar-1",
+        engagement_id="eng-1",
+        mission_id="m",
+        conversation_id="conv-1",
+        graph_run_id="g",
+        gate_type="scope_amendment",
+        risk="operator_gate",
+        title="t",
+        proposed_action="p",
+        status=ActionRequestStatus.WAITING_USER,
+        resume_payload={
+            "candidate_asset_ids": ["asset-a", "asset-b"],
+            "scope_roots": ["example.net"],
+        },
+    )
+    found = _find_reusable_action_request(
+        (action_request,),
+        gate_type="scope_amendment",
+        asset_ids=("asset-a", "asset-b"),
+        conversation_id="conv-1",
+    )
+    assert found is not None

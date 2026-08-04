@@ -5,6 +5,14 @@ import { api } from "../../api";
 import { AdvancedSection } from "../../components/product-workspace";
 import type { HttpExchange } from "../../types";
 
+function exchangeTone(status: string, returncode?: number | null): "success" | "warning" | "danger" | "secondary" {
+  const normalized = String(status || "").toLowerCase();
+  if (["success", "ok", "completed"].includes(normalized)) return "success";
+  if (["failed", "error", "blocked"].includes(normalized) || (returncode ?? 0) > 0) return "danger";
+  if (["dry_run", "waiting", "running", "pending"].includes(normalized)) return "warning";
+  return "secondary";
+}
+
 export function HttpExchangePanel({
   engagementId,
 }: {
@@ -53,7 +61,7 @@ export function HttpExchangePanel({
                 <Typography.Text style={{ fontSize: 12 }} ellipsis>
                   {exchange.url || exchange.target || exchange.task_id}
                 </Typography.Text>
-                <Typography.Text type={exchange.status === "success" || exchange.status === "completed" ? "success" : "warning"} style={{ fontSize: 11 }}>
+                <Typography.Text type={exchangeTone(exchange.status, exchange.returncode)} style={{ fontSize: 11 }}>
                   {exchange.status || (exchange.returncode ?? "")}
                 </Typography.Text>
               </Space>
