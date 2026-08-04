@@ -554,6 +554,20 @@ bash deploy/scripts/kali/check-tooling.sh --strict
 
 首轮可以接受少量 optional 缺失，但 required 工具、`pd-httpx` identity、Docker 和产品实际要调用的 adapter 必须正常。
 
+### 13.7 特权工具与 sudo 处理
+
+Agent 在非交互环境中无法输入 sudo 密码，因此 Kali 上所有会触发 sudo 密码提示的工具都必须提前处理。通用原则是“能不用 sudo 就不用，必须提权就 NOPASSWD 或 setcap”。
+
+**amass 与 libpostal 数据**：Kali 的 `/usr/bin/amass` 是包装脚本，启动时会检查 libpostal 地址解析数据（`/var/lib/libpostal`）。数据已初始化（包含 `address_expansions/`、`numex/`、`transliteration/`、`address_parser/`、`language_classifier/`）后，普通调用不会再触发大文件下载；但包装脚本每次启动仍会做一次快速远程检查，远端出现更新版本时仍可能再次执行 `sudo libpostal_data download all /var/lib/libpostal`。若希望完全跳过检查和下载，把用户级 amass 放到 PATH 最前面（如 `go install github.com/owasp-amass/amass/v4/...@latest` 或固定版本发布包，再 `install -m 755 "$(go env GOPATH)/bin/amass" "$HOME/.local/bin/amass"`），或删除/重命名 Kali 包装脚本；`~/.local/bin` 已在交互终端与 systemd worker 的 PATH 中优先于 `/usr/bin`。保留包装脚本时，为避免未来数据更新触发交互式 sudo，可用 `sudo visudo -f /etc/sudoers.d/netsec-amass` 写入 `kali ALL=(ALL) NOPASSWD: /usr/bin/amass`（该规则同时覆盖包装脚本内部 sudo 与系统 `sudo -n -- amass` 兜底）；只授权 `/usr/bin/libpostal_data` 更窄，但不足以覆盖 amass 整体提权路径。
+
+**nmap**：SYN 扫描需要 root 或原始套接字能力，一次性授权后普通用户即可运行：
+
+```bash
+sudo setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip "$(command -v nmap)"
+```
+
+**sqlmap、Metasploit 等按需验证工具**：如确需提权，同样使用 NOPASSWD 或用户级安装，不要在非交互环境依赖密码。`check-tooling.sh` 会探测 amass 的 sudo 包装与 nmap 的 capability，并在 `sudo_status`/`capability_status` 中输出精确修复提示；测试前运行 `bash deploy/scripts/kali/check-tooling.sh --strict` 可一次发现这类阻塞。
+
 ## 14. 路径 A：全新 Kali 一次性 bootstrap
 
 前置条件全部满足后：
