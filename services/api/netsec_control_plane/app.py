@@ -11731,9 +11731,15 @@ def create_app(
         request: KnowledgeDocumentStatusUpdateRequest,
     ) -> KnowledgeDocumentRecord:
         try:
-            return _require_knowledge_document_service(active_knowledge_document_service).set_status(document_id, request)
+            result = _require_knowledge_document_service(active_knowledge_document_service).set_status(
+                document_id,
+                request,
+                defer_reindex=True,
+            )
         except (FileNotFoundError, ValueError) as exc:
             raise ContractViolation(str(exc)) from exc
+        knowledge_reindex_pending.set()
+        return result
 
     @app.post("/knowledge/documents/{document_id}:rollback", response_model=KnowledgeDocumentMutationResponse)
     def rollback_knowledge_document(
@@ -11741,9 +11747,15 @@ def create_app(
         request: KnowledgeDocumentRollbackRequest,
     ) -> KnowledgeDocumentMutationResponse:
         try:
-            return _require_knowledge_document_service(active_knowledge_document_service).rollback(document_id, request)
+            response = _require_knowledge_document_service(active_knowledge_document_service).rollback(
+                document_id,
+                request,
+                defer_reindex=True,
+            )
         except (FileNotFoundError, ValueError) as exc:
             raise ContractViolation(str(exc)) from exc
+        knowledge_reindex_pending.set()
+        return response
 
     @app.post("/knowledge/documents/{document_id}:retry", response_model=KnowledgeDocumentMutationResponse)
     def retry_knowledge_document(
@@ -11800,11 +11812,17 @@ def create_app(
         request: KnowledgeDocumentPurgeRequest,
     ) -> KnowledgeDocumentPurgeResponse:
         try:
-            return _require_knowledge_document_service(active_knowledge_document_service).purge(document_id, request)
+            response = _require_knowledge_document_service(active_knowledge_document_service).purge(
+                document_id,
+                request,
+                defer_reindex=True,
+            )
         except FileNotFoundError as exc:
             raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
+        knowledge_reindex_pending.set()
+        return response
 
     @app.post("/knowledge/documents/{document_id}:refresh", response_model=KnowledgeDocumentRefreshResponse)
     def refresh_knowledge_document(document_id: str) -> KnowledgeDocumentRefreshResponse:

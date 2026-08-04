@@ -200,7 +200,12 @@ class KnowledgeCatalogStore:
         path = self._managed_source_path(source)
         return source, _read_body(path)
 
-    def remove_managed_source(self, source_id: str) -> tuple[KnowledgeSource, KnowledgeReindexResponse]:
+    def remove_managed_source(
+        self,
+        source_id: str,
+        *,
+        defer_reindex: bool = False,
+    ) -> tuple[KnowledgeSource, KnowledgeReindexResponse | None]:
         """Remove a managed projection and rebuild every derived retrieval lane.
 
         The source directory is first moved to a quarantine path. If the
@@ -216,6 +221,9 @@ class KnowledgeCatalogStore:
         trash_root.mkdir(parents=True, exist_ok=True)
         quarantine = trash_root / f"{_safe_path_part(source.source_id)}-{uuid4().hex}"
         source_dir.replace(quarantine)
+        if defer_reindex:
+            shutil.rmtree(quarantine, ignore_errors=True)
+            return source, None
         try:
             reindex = self.reindex()
         except Exception:
@@ -328,6 +336,8 @@ class KnowledgeCatalogStore:
         self,
         source_id: str,
         request: KnowledgeSourceStatusUpdateRequest,
+        *,
+        defer_reindex: bool = False,
     ) -> KnowledgeCatalogEntry:
         source, _ = self.registry.find_source(source_id)
         if not source.path:
@@ -353,7 +363,8 @@ class KnowledgeCatalogStore:
             }
         )
         self._write_source(runtime_path, updated, body)
-        self.reindex()
+        if not defer_reindex:
+            self.reindex()
         return self._entry_for_path(runtime_path)
 
     def list_source_versions(self, source_id: str) -> KnowledgeSourceVersionListResponse:
@@ -419,6 +430,8 @@ class KnowledgeCatalogStore:
         self,
         source_id: str,
         request: KnowledgeSourceRollbackRequest,
+        *,
+        defer_reindex: bool = False,
     ) -> KnowledgeCatalogEntry:
         normalized = source_id.strip().lower()
         rollback_path, rollback_record = self._resolve_version_path(normalized, request.version_id)
@@ -445,7 +458,8 @@ class KnowledgeCatalogStore:
             }
         )
         self._write_source(runtime_path, restored, body)
-        self.reindex()
+        if not defer_reindex:
+            self.reindex()
         return self._entry_for_path(runtime_path)
 
     def reindex(self) -> KnowledgeReindexResponse:

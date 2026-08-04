@@ -374,7 +374,13 @@ class KnowledgeDocumentIngestionService:
             retained_object_uris=retained,
         )
 
-    def purge(self, document_id: str, request: KnowledgeDocumentPurgeRequest) -> KnowledgeDocumentPurgeResponse:
+    def purge(
+        self,
+        document_id: str,
+        request: KnowledgeDocumentPurgeRequest,
+        *,
+        defer_reindex: bool = False,
+    ) -> KnowledgeDocumentPurgeResponse:
         document = self.document_store.get_document(document_id)
         if request.confirmation not in {document.document_id, document.source_id}:
             raise ValueError("purge confirmation must match the document or source id")
@@ -383,14 +389,20 @@ class KnowledgeDocumentIngestionService:
             for entry in self.catalog_store.list_catalog(statuses=tuple(KnowledgeStatus), include_expired=True)
         )
         if source_exists:
-            _source, reindex = self.catalog_store.remove_managed_source(document.source_id)
+            _source, reindex = self.catalog_store.remove_managed_source(
+                document.source_id,
+                defer_reindex=defer_reindex,
+            )
         else:
-            reindex = self.catalog_store.reindex()
+            reindex = None if defer_reindex else self.catalog_store.reindex()
         source_id, retained = self.document_store.purge_document(document_id)
-        cleanup_pending = any(
-            str(details.get("status") or "") == "failed"
-            for details in reindex.replication.values()
-            if isinstance(details, dict)
+        cleanup_pending = bool(
+            reindex is not None
+            and any(
+                str(details.get("status") or "") == "failed"
+                for details in reindex.replication.values()
+                if isinstance(details, dict)
+            )
         )
         return KnowledgeDocumentPurgeResponse(
             document_id=document_id,
@@ -510,7 +522,13 @@ class KnowledgeDocumentIngestionService:
                 return candidate
         return None
 
-    def rollback(self, document_id: str, request: KnowledgeDocumentRollbackRequest) -> KnowledgeDocumentMutationResponse:
+    def rollback(
+        self,
+        document_id: str,
+        request: KnowledgeDocumentRollbackRequest,
+        *,
+        defer_reindex: bool = False,
+    ) -> KnowledgeDocumentMutationResponse:
         document = self.document_store.get_document(document_id)
         previous = self.document_store.get_version(document_id, request.version)
         object_ref = KnowledgeObjectRef(
@@ -541,9 +559,16 @@ class KnowledgeDocumentIngestionService:
             version=version,
             job_id=job.job_id,
             actor_id=request.actor_id,
+            defer_reindex=defer_reindex,
         )
 
-    def set_status(self, document_id: str, request: KnowledgeDocumentStatusUpdateRequest) -> KnowledgeDocumentRecord:
+    def set_status(
+        self,
+        document_id: str,
+        request: KnowledgeDocumentStatusUpdateRequest,
+        *,
+        defer_reindex: bool = False,
+    ) -> KnowledgeDocumentRecord:
         document = self.document_store.get_document(document_id)
         source_status = KnowledgeStatus.ACTIVE if request.status == "active" else KnowledgeStatus.DISABLED
         self.catalog_store.update_source_status(
@@ -553,6 +578,7 @@ class KnowledgeDocumentIngestionService:
                 status=source_status,
                 reason=request.reason,
             ),
+            defer_reindex=defer_reindex,
         )
         return self.document_store.set_document_status(
             document_id,
@@ -733,6 +759,7 @@ class KnowledgeDocumentIngestionService:
                             chunks,
                             runnable=self.graph_extraction_runnable,
                             model_name=self.graph_extraction_model or "configured-knowledge-role",
+                            max_workers=4,
                         )
                         self.catalog_store.sql_store.replace_graph_candidates(
                             source.source_id,

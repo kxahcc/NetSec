@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Iterable, Protocol
@@ -213,11 +214,12 @@ def graph_candidate_records_for_chunks(
     ontology_version: str = GRAPH_ONTOLOGY_VERSION,
     entity_confirm_threshold: float = 0.85,
     relation_confirm_threshold: float = 0.90,
+    max_workers: int = 1,
 ) -> tuple[GraphCandidateRecord, ...]:
     """Extract, validate and normalize LLM graph proposals without promoting unsupported facts."""
 
-    records: list[GraphCandidateRecord] = []
-    for chunk in chunks:
+    def _extract_chunk(chunk: KnowledgeChunk) -> tuple[GraphCandidateRecord, ...]:
+        records: list[GraphCandidateRecord] = []
         raw = runnable.invoke(
             {
                 "source_id": source.source_id,
@@ -339,7 +341,14 @@ def graph_candidate_records_for_chunks(
                     validation_errors=tuple(errors),
                 )
             )
-    return tuple(records)
+        return tuple(records)
+
+    if max_workers <= 1:
+        extracted = tuple(_extract_chunk(chunk) for chunk in chunks)
+    else:
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            extracted = tuple(pool.map(_extract_chunk, chunks))
+    return tuple(record for records in extracted for record in records)
 
 
 def graph_records_from_confirmed_candidates(
