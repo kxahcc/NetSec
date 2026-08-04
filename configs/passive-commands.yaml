@@ -13,7 +13,8 @@ commands:
   - connector: amass_passive
     binary: amass
     timeout_seconds: 600
-    fallback_hint: "Run amass manually via kali_bash_exec in the authorized scope, or use subfinder as the primary source and treat amass as enrichment."
+    sudo_fallback: true
+    fallback_hint: "The Kali amass wrapper may invoke sudo to update libpostal data; configure NOPASSWD for /usr/bin/libpostal_data (see deployment guide) or run amass manually via kali_bash_exec. Prefer subfinder as the primary passive source and treat amass as enrichment."
   - connector: dns_resolver
     binary: dig
     timeout_seconds: 30

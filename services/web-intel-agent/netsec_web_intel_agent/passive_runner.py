@@ -17,6 +17,13 @@ class PassiveToolCommandPolicy(BaseModel):
     binary: str = Field(min_length=1)
     timeout_seconds: float | None = Field(default=None, gt=0)
     fallback_hint: str = ""
+    # Run the command through `sudo -n --` directly (requires a NOPASSWD
+    # sudoers entry for the exact binary).
+    requires_sudo: bool = False
+    # When a plain run fails with a permission error, retry once through
+    # `sudo -n --`; without NOPASSWD the retry fails fast and the repair hint
+    # explains how to configure it.
+    sudo_fallback: bool = False
 
 
 class PassiveToolExecutionPolicy(BaseModel):
@@ -132,9 +139,59 @@ class LocalPassiveCommandRunner:
             if command_policy is not None and command_policy.timeout_seconds is not None
             else self.policy.timeout_seconds
         )
+        use_sudo = bool(command_policy and command_policy.requires_sudo)
+        result = self._run_argv(
+            command,
+            argv=_sudo_argv(command.argv, use_sudo=use_sudo),
+            timeout_seconds=timeout_seconds,
+            policy_hint=(
+                f"[fallback_hint={command_policy.fallback_hint}]"
+                if command_policy and command_policy.fallback_hint
+                else ""
+            ),
+        )
+        if (
+            result.exit_code != 0
+            and command_policy is not None
+            and command_policy.sudo_fallback
+            and not use_sudo
+            and _looks_like_permission_failure(result)
+        ):
+            result = self._run_argv(
+                command,
+                argv=_sudo_argv(command.argv, use_sudo=True),
+                timeout_seconds=timeout_seconds,
+                policy_hint=(
+                    f"[fallback_hint={command_policy.fallback_hint}]"
+                    if command_policy.fallback_hint
+                    else ""
+                ),
+            )
+            if result.exit_code != 0 and _looks_like_sudo_auth_failure(result):
+                result = result.model_copy(
+                    update={
+                        "repair_hint": (
+                            "The command also failed through `sudo -n` because no password-less "
+                            "sudo entry is configured. Add a NOPASSWD sudoers rule for the exact "
+                            "binary (see the deployment guide), or let the Supervisor run it "
+                            "manually via kali_bash_exec after granting access. "
+                            + result.repair_hint
+                        )
+                    }
+                )
+        return result
+
+    def _run_argv(
+        self,
+        command: PassiveDiscoveryCommand,
+        *,
+        argv: tuple[str, ...],
+        timeout_seconds: float,
+        policy_hint: str,
+    ) -> PassiveDiscoveryCommandResult:
         try:
             completed = subprocess.run(
-                list(command.argv),
+                list(argv),
                 check=False,
                 capture_output=True,
                 text=True,
@@ -144,13 +201,13 @@ class LocalPassiveCommandRunner:
             return PassiveDiscoveryCommandResult(
                 command=command,
                 exit_code=127,
-                stderr=f"binary {command.argv[0]!r} was not found",
+                stderr=f"binary {argv[0]!r} was not found",
                 failure_class="dependency_missing",
                 repair_hint=(
-                    f"binary {command.argv[0]!r} is not installed; install it or use an "
+                    f"binary {argv[0]!r} is not installed; install it or use an "
                     "available fallback connector, or let the Supervisor run the "
                     "equivalent via kali_bash_exec."
-                    + (f" [fallback_hint={command_policy.fallback_hint}]" if command_policy and command_policy.fallback_hint else "")
+                    + policy_hint
                 ),
             )
         except subprocess.TimeoutExpired as exc:
@@ -166,10 +223,10 @@ class LocalPassiveCommandRunner:
                 stderr_truncated=_is_truncated(stderr or "command timed out", self.policy.max_stderr_bytes),
                 failure_class="command_timed_out",
                 repair_hint=(
-                    f"{command.argv[0]!r} exceeded {timeout_seconds:.0f}s; "
+                    f"{argv[0]!r} exceeded {timeout_seconds:.0f}s; "
                     "raise the passive timeout or let the Supervisor run it in the "
                     "background via kali_bash_exec and poll with kali_bash_status."
-                    + (f" [fallback_hint={command_policy.fallback_hint}]" if command_policy and command_policy.fallback_hint else "")
+                    + policy_hint
                 ),
             )
         stdout = completed.stdout or ""
@@ -222,3 +279,44 @@ def _coerce_output(value: str | bytes | None) -> str:
     if isinstance(value, bytes):
         return value.decode("utf-8", errors="replace")
     return value
+
+
+def _sudo_argv(argv: tuple[str, ...], *, use_sudo: bool) -> tuple[str, ...]:
+    if not use_sudo or not argv:
+        return argv
+    return ("sudo", "-n", "--", *argv)
+
+
+def _looks_like_permission_failure(result: PassiveDiscoveryCommandResult) -> bool:
+    stderr = (result.stderr or "").lower()
+    return bool(
+        result.exit_code != 0
+        and any(
+            marker in stderr
+            for marker in (
+                "permission denied",
+                "operation not permitted",
+                "password required",
+                "a terminal is required",
+                "a password is required",
+                "sudo: ",
+            )
+        )
+    )
+
+
+def _looks_like_sudo_auth_failure(result: PassiveDiscoveryCommandResult) -> bool:
+    stderr = (result.stderr or "").lower()
+    return bool(
+        result.exit_code != 0
+        and any(
+            marker in stderr
+            for marker in (
+                "a terminal is required",
+                "no askpass program",
+                "a password is required",
+                "incorrect password",
+                "no password was provided",
+            )
+        )
+    )
