@@ -808,7 +808,7 @@ def test_adapter_argument_normalization_handles_common_llm_variants(tmp_path: Pa
         (
             "httpx_probe",
             {"url": "http://192.168.78.130:8161", "probes": ["-title", "-tech-detect"]},
-            ("pd-httpx", "-silent", "-json", "-no-color", "-title", "-tech-detect"),
+            ("pd-httpx", "-silent", "-json", "-no-color", "-td=true", "-timeout", "120", "-retries", "0", "-title"),
         ),
         (
             "nuclei_fingerprint",

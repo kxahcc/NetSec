@@ -1695,7 +1695,26 @@ def _build_httpx_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     # Keep it explicitly off unless requested, so restricted networks never
     # hang the probe on a model download; pass the model's timeout through so
     # a slow dependency cannot exceed the requested probe budget.
-    command.append("-td=false" if not _truthy(args.get("tech_detect")) else "-td=true")
+    tech_detect = _truthy(args.get("tech_detect"))
+    probes = args.get("probes")
+    probe_text = str(probes) if probes else ""
+    probe_parts = [str(part).strip() for part in probe_text.split() if str(part).strip()]
+    # A model may pass probe flags like "-tech-detect" / "-td=true" instead of
+    # the separate tech_detect argument.  Fold those into the single -td flag
+    # so the command never carries contradictory td flags, then keep the
+    # remaining probe flags in their requested order.
+    for part in probe_parts:
+        lowered = part.lower()
+        if lowered in {"-tech-detect", "-td", "-td=true"}:
+            tech_detect = True
+        elif lowered == "-td=false":
+            tech_detect = False
+    kept_probes = " ".join(
+        part
+        for part in probe_parts
+        if part.lower() not in {"-tech-detect", "-td", "-td=true", "-td=false"}
+    )
+    command.append("-td=true" if tech_detect else "-td=false")
     if not _truthy(args.get("follow_redirects", True)):
         command.append("-fr=false")
     command.extend(
@@ -1713,9 +1732,8 @@ def _build_httpx_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
             "0",
         ]
     )
-    probes = args.get("probes")
-    if probes:
-        command.extend(str(probes).split())
+    if kept_probes:
+        command.extend(kept_probes.split())
     values = args.get("urls_or_hosts")
     if not values:
         raise ToolExecutionError("Missing required argument: urls_or_hosts")

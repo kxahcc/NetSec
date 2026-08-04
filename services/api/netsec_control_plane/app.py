@@ -519,7 +519,7 @@ _web_surface_probe_last_attempt: dict[str, float] = {}
 _web_surface_probe_attempted: dict[str, set[str]] = {}
 _web_surface_retry_until: dict[str, float] = {}
 _WEB_SURFACE_PROBE_COOLDOWN_SECONDS = 120.0
-_WEB_SURFACE_PROBE_CHUNK_SIZE = 200
+_WEB_SURFACE_PROBE_CHUNK_SIZE = 50
 _passive_discovery_graph_continue_last: dict[str, float] = {}
 _PASSIVE_DISCOVERY_GRAPH_CONTINUE_COOLDOWN_SECONDS = 60.0
 _graph_continuation_lock = threading.Lock()
@@ -12418,6 +12418,23 @@ def create_app(
                 and asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
             )
 
+        def _unmeasured_web_asset_count() -> int:
+            latest_assessment = active_store.get_web_assessment(engagement_id)
+            assessed_ids = set(latest_assessment.asset_ids) if latest_assessment is not None else set()
+            attempted_ids = (
+                set(latest_assessment.attempted_asset_ids)
+                if latest_assessment is not None
+                else set()
+            )
+            return sum(
+                1
+                for asset in active_store.list_assets(engagement_id)
+                if asset.status is AssetStatus.APPROVED
+                and asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+                and asset.asset_id not in assessed_ids
+                and asset.asset_id not in attempted_ids
+            )
+
         def _schedule_web_surface_retry() -> None:
             """Schedule one delayed bootstrap retry while coverage is unfinished.
 
@@ -12499,10 +12516,77 @@ def create_app(
                 )
                 if not assets:
                     return
+                # Efficiency: subdomains that the DNS/ownership pass never
+                # resolved (no A/AAAA/CNAME relation) cannot be reached by an
+                # HTTP probe; record them as no_response immediately instead of
+                # burning a per-host timeout.  The skip only applies when the
+                # DNS pass demonstrably ran (at least one resolution exists),
+                # so a missing DNS pass never silently drops live hosts.
+                dns_relations = _passive_discovery_relations_from_events(
+                    active_store.list_events(engagement_id)
+                )
+                dns_pass_ran = any(
+                    relation.relation_type in {RelationType.RESOLVES_TO, RelationType.CNAME_TO}
+                    for relation in dns_relations
+                )
+                resolved_asset_ids = {
+                    relation.from_asset_id
+                    for relation in dns_relations
+                    if relation.relation_type in {RelationType.RESOLVES_TO, RelationType.CNAME_TO}
+                }
+                skipped_unresolved = tuple(
+                    asset
+                    for asset in assets
+                    if dns_pass_ran
+                    and asset.asset_type is AssetType.SUBDOMAIN
+                    and asset.asset_id not in resolved_asset_ids
+                )
+                skipped_unresolved_ids = {asset.asset_id for asset in skipped_unresolved}
+                probe_assets = tuple(
+                    asset for asset in assets if asset.asset_id not in skipped_unresolved_ids
+                )
+                if skipped_unresolved:
+                    existing = active_store.get_web_assessment(engagement_id)
+                    merged_attempted = _dedupe_preserve_order(
+                        (
+                            *((existing.attempted_asset_ids) if existing is not None else ()),
+                            *(asset.asset_id for asset in skipped_unresolved),
+                        )
+                    )
+                    active_store.record_web_assessment(
+                        engagement_id,
+                        web_surface=existing.web_surface if existing is not None else WebSurface(),
+                        asset_ids=existing.asset_ids if existing is not None else (),
+                        attempted_asset_ids=merged_attempted,
+                        relations=existing.relations if existing is not None else (),
+                        candidate_findings=existing.candidate_findings if existing is not None else (),
+                        evidence_refs=existing.evidence_refs if existing is not None else (),
+                        actor=actor,
+                        payload={
+                            "source": "web_surface_bootstrap_unresolved_skip",
+                            "skipped_unresolved_count": len(skipped_unresolved),
+                            "note": (
+                                "Subdomains without A/AAAA/CNAME resolution evidence were "
+                                "recorded as no_response without HTTP probing."
+                            ),
+                        },
+                    )
+                    try:
+                        active_store.update_asset_web_coverage(
+                            engagement_id,
+                            {asset.asset_id: "no_response" for asset in skipped_unresolved},
+                            actor_id=actor,
+                        )
+                    except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
+                        pass
+                if not probe_assets:
+                    return
                 # Priority: risk-flagged assets first, then deterministic
                 # ordering; large scopes are processed in chunks so each chunk
                 # records its assessment before the next one starts.
-                priority_assets = tuple(sorted(assets, key=lambda item: (-len(item.risk_flags), item.value)))
+                priority_assets = tuple(
+                    sorted(probe_assets, key=lambda item: (-len(item.risk_flags), item.value))
+                )
                 chunks = tuple(
                     priority_assets[index : index + _WEB_SURFACE_PROBE_CHUNK_SIZE]
                     for index in range(0, len(priority_assets), _WEB_SURFACE_PROBE_CHUNK_SIZE)
@@ -12513,7 +12597,7 @@ def create_app(
                     engagement_id,
                     AgentContextRequest(
                         agent_role="web_asset_intelligence",
-                        asset_ids=tuple(asset.asset_id for asset in assets),
+                        asset_ids=tuple(asset.asset_id for asset in probe_assets),
                         explicit_goal="Run non-destructive Web surface assessment for approved assets",
                         include_untrusted_knowledge=True,
                         include_expired_knowledge=False,
@@ -12530,7 +12614,7 @@ def create_app(
                 )
                 runner = LocalWebSurfaceCommandRunner()
                 artifact_store = WebSurfaceArtifactStore()
-                selected_asset_ids = tuple(asset.asset_id for asset in assets)
+                selected_asset_ids = tuple(asset.asset_id for asset in probe_assets)
                 with _web_surface_bootstrap_lock:
                     in_flight.update(selected_asset_ids)
                 try:
@@ -12547,7 +12631,7 @@ def create_app(
                     total_failures = 0
                     last_event_id = ""
                     chunk_errors: list[str] = []
-                    for chunk in chunks:
+                    for chunk_index, chunk in enumerate(chunks, start=1):
                         try:
                             probe_run = WebSurfaceProbeWorker(
                                 runner=runner, artifact_store=artifact_store
@@ -12559,7 +12643,7 @@ def create_app(
                                 # probes.
                                 profile=WebSurfaceProbeProfile(
                                     dry_run=False,
-                                    max_parallel_assets=8,
+                                    max_parallel_assets=16,
                                     httpx_timeout_seconds=10,
                                     include_tlsx=False,
                                     include_wafw00f=False,
@@ -12588,6 +12672,24 @@ def create_app(
                             total_assessed += len(assessed_asset_ids)
                             total_failures += len(probe_run.command_failures)
                             last_event_id = event.event_id
+                            try:
+                                active_store.append_event(
+                                    engagement_id,
+                                    event_type="web_surface.bootstrap_chunk_completed",
+                                    actor=actor,
+                                    run_id=probe_run.run_id,
+                                    payload={
+                                        "chunk_index": chunk_index,
+                                        "chunk_count": len(chunks),
+                                        "requested_asset_count": len(chunk),
+                                        "assessed_asset_count": len(assessed_asset_ids),
+                                        "failed_command_count": len(probe_run.command_failures),
+                                        "assessed_total": len(assessment.asset_ids),
+                                        "remaining_unmeasured_count": _unmeasured_web_asset_count(),
+                                    },
+                                )
+                            except Exception:  # noqa: BLE001 - progress events are best-effort.
+                                pass
                         except Exception as exc:  # noqa: BLE001 - one bad chunk must not stop the rest.
                             first_id = chunk[0].asset_id if chunk else ""
                             chunk_errors.append(f"{first_id}: {type(exc).__name__}: {exc}"[:400])
@@ -12630,6 +12732,7 @@ def create_app(
                             "chunk_error_count": len(chunk_errors),
                             "chunk_errors": chunk_errors[:8],
                             "assessment_event_id": last_event_id,
+                            "remaining_unmeasured_count": _unmeasured_web_asset_count(),
                         },
                     )
                 finally:
