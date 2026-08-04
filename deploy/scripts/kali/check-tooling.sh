@@ -354,11 +354,11 @@ def resolve_binary(name: str) -> tuple[str | None, str]:
     return None, ""
 
 
-def identity_check(tool: dict[str, Any], version: str) -> tuple[str, str]:
+def identity_check(tool: dict[str, Any], version: str, path: str) -> tuple[str, str]:
     identity = str(tool.get("identity") or "")
     if identity != "projectdiscovery_httpx":
         return "ok", ""
-    help_text, help_error = run_version(["pd-httpx", "-h"], timeout=5.0)
+    help_text, help_error = run_version([path, "-h"], timeout=5.0)
     combined = f"{version}\n{help_text}".lower()
     markers = ("projectdiscovery", "status-code", "tech-detect", "follow-redirects", "json")
     if any(marker in combined for marker in markers) and not help_error:
@@ -384,11 +384,15 @@ def check_tool(tool: dict[str, Any]) -> dict[str, Any]:
     sudo_status = "not_checked"
     capability_status = "not_checked"
     if present:
-        version, error = run_version(list(tool.get("verify") or [name, "--version"]))
+        verify_argv = list(tool.get("verify") or [name, "--version"])
+        verify_argv[0] = path
+        version, error = run_version(verify_argv, timeout=5.0)
         if tool.get("identity"):
-            identity_status, warning = identity_check(tool, version)
+            identity_status, warning = identity_check(tool, version, path)
         if tool.get("sudo_probe"):
-            probe_output, probe_error = run_version(list(tool["sudo_probe"]), timeout=8.0)
+            probe_argv = list(tool["sudo_probe"])
+            probe_argv[0] = path
+            probe_output, probe_error = run_version(probe_argv, timeout=8.0)
             combined = f"{probe_output} {probe_error}".lower()
             if "sudo: a terminal is required" in combined or "sudo: a password is required" in combined or "password is required" in combined:
                 sudo_status = "password_required"
