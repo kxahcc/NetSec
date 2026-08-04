@@ -139,7 +139,7 @@ TOOLS: list[dict[str, Any]] = [
         "stage": "passive_discovery",
         "verify": ["amass", "-version"],
         "sudo_probe": ["amass", "enum", "-passive", "-d", "localhost", "-json", "/dev/stdout"],
-        "sudo_hint": "amass asks for a sudo password. Passive enum does not need root: install amass into your user PATH (e.g. go install github.com/owasp-amass/amass/v4/...@latest under ~/go/bin) and remove any sudo wrapper, or add a NOPASSWD sudoers entry for /usr/bin/amass (sudo visudo: kali ALL=(ALL) NOPASSWD: /usr/bin/amass).",
+        "sudo_hint": "amass asks for a sudo password. Passive enum does not need root: install amass into your user PATH (e.g. go install github.com/owasp-amass/amass/v5/cmd/amass@latest under ~/go/bin) and remove any sudo wrapper, or add a NOPASSWD sudoers entry for /usr/bin/amass (sudo visudo: kali ALL=(ALL) NOPASSWD: /usr/bin/amass).",
         "install_hint": "Install OWASP Amass through Kali apt or a pinned upstream release under your user PATH.",
     },
     {
