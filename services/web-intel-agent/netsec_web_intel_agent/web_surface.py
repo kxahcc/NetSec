@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Protocol
@@ -90,6 +91,8 @@ class WebSurfaceProbeProfile(BaseModel):
     tool_names: tuple[str, ...] = Field(default_factory=tuple)
     dry_run: bool = True
     max_assets: int | None = Field(default=None, ge=0)
+    max_parallel_assets: int = Field(default=8, ge=1, le=32)
+    httpx_timeout_seconds: int = Field(default=20, ge=3, le=120)
     include_httpx: bool = True
     httpx_tech_detect: bool = False
     include_tlsx: bool = True
@@ -466,10 +469,23 @@ class WebSurfaceProbeWorker:
                     "agent context target mismatch for assets: " + ", ".join(out_of_context_asset_ids[:8])
                 )
 
-        asset_results = tuple(
-            self._probe_asset(asset, profile=active_profile, run_id=run_id, agent_context=context_summary)
-            for asset in selected_assets
-        )
+        def _probe_one(asset: Asset) -> WebSurfaceProbeAssetResult:
+            return self._probe_asset(
+                asset,
+                profile=active_profile,
+                run_id=run_id,
+                agent_context=context_summary,
+            )
+
+        parallel_workers = max(1, active_profile.max_parallel_assets)
+        if parallel_workers == 1:
+            asset_results = tuple(_probe_one(asset) for asset in selected_assets)
+        else:
+            with ThreadPoolExecutor(
+                max_workers=parallel_workers,
+                thread_name_prefix="web-surface-probe",
+            ) as pool:
+                asset_results = tuple(pool.map(_probe_one, selected_assets))
         command_failures = tuple(failure for result in asset_results for failure in result.command_failures)
         repair_plan = build_web_surface_repair_plan(
             run_id=run_id,
@@ -1580,7 +1596,7 @@ def _commands_for_asset(
                     "-status-code",
                     "-location",
                     "-timeout",
-                    "20",
+                    str(profile.httpx_timeout_seconds),
                     "-retries",
                     "0",
                 ),

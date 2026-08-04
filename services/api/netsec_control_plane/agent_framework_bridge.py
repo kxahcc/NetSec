@@ -194,6 +194,13 @@ def build_engagement_agent_framework_state(
     current_node, current_phase = _derive_current_node_and_phase(
         candidate_asset_ids=candidate_asset_ids,
         approved_asset_ids=approved_asset_ids,
+        approved_unmeasured_ids=tuple(
+            asset.asset_id
+            for asset in approved_assets
+            if asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+            and asset.asset_id not in set(assessment.asset_ids if assessment else ())
+            and asset.asset_id not in set(assessment.attempted_asset_ids if assessment else ())
+        ),
         stage2_ready_asset_ids=tuple(asset.asset_id for asset in stage2_ready),
         selected_target_ids=selected_target_ids,
         assessment=assessment,
@@ -2542,6 +2549,7 @@ def _derive_current_node_and_phase(
     *,
     candidate_asset_ids: tuple[str, ...],
     approved_asset_ids: tuple[str, ...],
+    approved_unmeasured_ids: tuple[str, ...] = (),
     stage2_ready_asset_ids: tuple[str, ...],
     selected_target_ids: tuple[str, ...],
     assessment: WebAssessmentRecord | None,
@@ -2565,13 +2573,11 @@ def _derive_current_node_and_phase(
             return "web_asset_discovery", "asset_discovery"
         return "asset_review", "asset_review"
     if assessment is not None:
-        validation_status = graph_worker_generation_status(
-            events,
-            worker_kind="safe_validation",
-            target_asset_ids=approved_asset_ids,
-            metadata_match={"web_assessment_id": web_assessment_id(assessment)},
-        )
-        if approved_asset_ids and validation_status != "completed":
+        # Stage 1 completes when every approved Web/domain asset has been
+        # measured (successful coverage or a recorded no-response attempt).
+        # safe_validation is an enrichment lane, not a completion gate; the
+        # deterministic bootstrap owns unmeasured assets.
+        if approved_asset_ids and approved_unmeasured_ids:
             return "web_surface_assessment", "web_surface_assessment"
         return "stage1_summary", "stage1_summary"
     if approved_asset_ids:

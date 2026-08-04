@@ -12559,6 +12559,8 @@ def create_app(
                                 # probes.
                                 profile=WebSurfaceProbeProfile(
                                     dry_run=False,
+                                    max_parallel_assets=8,
+                                    httpx_timeout_seconds=10,
                                     include_tlsx=False,
                                     include_wafw00f=False,
                                     include_cdncheck=False,
@@ -28119,8 +28121,16 @@ def _build_flow_state(
     approved_assets = tuple(asset for asset in assets if asset.status.value == "approved")
     rejected_assets = tuple(asset for asset in assets if asset.status.value == "rejected")
     assessed_ids = set(assessment.asset_ids) if assessment else set()
+    attempted_ids = set(assessment.attempted_asset_ids) if assessment else set()
     approved_assessed = stage2_ready_assets(approved_assets, assessment)
     approved_unassessed = stage2_web_coverage_missing_assets(approved_assets, assessment)
+    approved_unmeasured = tuple(
+        asset
+        for asset in approved_assets
+        if asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+        and asset.asset_id not in assessed_ids
+        and asset.asset_id not in attempted_ids
+    )
     prepared_runs = tuple(run for run in host_runs if run.status.value == "prepared")
     running_runs = tuple(run for run in host_runs if run.status.value == "running")
     completed_runs = tuple(run for run in host_runs if run.status.value in {"succeeded", "failed", "cancelled"})
@@ -28129,9 +28139,10 @@ def _build_flow_state(
     model_configured = bool(model_provider.configured) if model_provider else False
 
     blockers: list[str] = []
-    if approved_unassessed and not approved_assessed:
+    if approved_unmeasured and not approved_assessed:
         blockers.append(
-            f"{len(approved_unassessed)} approved Web/domain asset(s) still need Web surface assessment coverage before Stage 2"
+            f"{len(approved_unmeasured)} approved Web/domain asset(s) have not been measured yet; "
+            "deterministic probing continues before Stage 2"
         )
     current_phase = _current_flow_phase(
         assets=assets,
@@ -28149,7 +28160,7 @@ def _build_flow_state(
         candidate_assets=candidate_assets,
         approved_assets=approved_assets,
         approved_assessed=approved_assessed,
-        approved_unassessed=approved_unassessed,
+        approved_unassessed=approved_unmeasured,
         assessment=assessment,
         host_runs=host_runs,
         prepared_runs=prepared_runs,
@@ -28189,7 +28200,11 @@ def _build_flow_state(
             if isinstance(raw_warnings, list):
                 discovery_warnings.extend(str(item) for item in raw_warnings[:5])
             break
-        if event.event_type in {"passive_discovery.bootstrap_failed", "web_surface.bootstrap_failed"}:
+        if event.event_type in {
+            "passive_discovery.bootstrap_failed",
+            "web_surface.bootstrap_failed",
+            "web_surface.bootstrap_chunk_failed",
+        }:
             error = str(payload.get("error") or "")
             if error:
                 discovery_warnings.append(f"{event.event_type}: {error}")
@@ -28236,6 +28251,7 @@ def _build_flow_state(
                 approved_assets=approved_assets,
                 approved_assessed=approved_assessed,
                 approved_unassessed=approved_unassessed,
+                approved_unmeasured=approved_unmeasured,
                 assessment=assessment,
                 candidate_findings=candidate_findings,
                 host_runs=host_runs,
@@ -28322,7 +28338,7 @@ def _flow_recommendations(
     candidate_assets: tuple[Asset, ...],
     approved_assets: tuple[Asset, ...],
     approved_assessed: tuple[Asset, ...],
-    approved_unassessed: tuple[Asset, ...],
+    approved_unmeasured: tuple[Asset, ...],
     assessment: WebAssessmentRecord | None,
     host_runs: tuple[HostRunRecord, ...],
     prepared_runs: tuple[HostRunRecord, ...],
@@ -28337,8 +28353,10 @@ def _flow_recommendations(
         recommendations.append("Wait for passive discovery and ownership analysis to finish before reviewing candidate assets.")
     elif candidate_assets:
         recommendations.append("Review ownership/risk flags, then approve in-scope assets or reject out-of-scope assets.")
-    if approved_unassessed:
-        recommendations.append("Run Web surface probe for approved Web/domain assets that are not covered by the latest assessment.")
+    if approved_unmeasured:
+        recommendations.append(
+            "Run Web surface probe for approved Web/domain assets that have not been measured yet."
+        )
     if assessment and assessment.candidate_findings:
         recommendations.append("Review Web Security Candidates and select Skills that match the observed technologies and finding families.")
     if approved_assessed and not host_runs and current_phase == "stage2_handoff":
@@ -28359,6 +28377,7 @@ def _flow_steps(
     approved_assets: tuple[Asset, ...],
     approved_assessed: tuple[Asset, ...],
     approved_unassessed: tuple[Asset, ...],
+    approved_unmeasured: tuple[Asset, ...],
     assessment: WebAssessmentRecord | None,
     candidate_findings: tuple[CandidateFinding, ...],
     host_runs: tuple[HostRunRecord, ...],
@@ -28395,12 +28414,14 @@ def _flow_steps(
         FlowStateStep(
             step_id="web_surface",
             title="Web surface assessment",
-            status="done" if assessment and not approved_unassessed else ("active" if approved_assets else "pending"),
+            status="done" if assessment and not approved_unmeasured else ("active" if approved_assets else "pending"),
             detail=(
                 f"{len(assessment.asset_ids) if assessment else 0} asset(s) covered by latest Web assessment; "
-                f"{len(approved_unassessed)} approved Web/domain asset(s) still need coverage. Direct IP/service assets may continue via Host review."
+                f"{len(approved_unmeasured)} approved Web/domain asset(s) not measured yet; "
+                f"{max(0, len(approved_unassessed) - len(approved_unmeasured))} measured without live response "
+                "(not handoff-ready). Direct IP/service assets may continue via Host review."
             ),
-            action_label="Run web surface probe" if approved_unassessed or (approved_assets and assessment is None) else None,
+            action_label="Run web surface probe" if approved_unmeasured or (approved_assets and assessment is None) else None,
         ),
         FlowStateStep(
             step_id="web_candidates",
@@ -28420,7 +28441,8 @@ def _flow_steps(
             detail=(
                 f"{len(candidate_findings)} candidate finding(s), "
                 f"{len(approved_assessed)} handoff-ready target(s), and "
-                f"{len(approved_unassessed)} Web coverage gap(s)."
+                f"{len(approved_unmeasured)} unmeasured Web asset(s); "
+                f"{max(0, len(approved_unassessed) - len(approved_unmeasured))} measured without live response."
             ),
             action_label="Review Stage 1 summary" if assessment else None,
         ),
