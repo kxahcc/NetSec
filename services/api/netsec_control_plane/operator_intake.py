@@ -493,19 +493,24 @@ def plan_operator_intake_amendment(
             required=True,
             options=tuple(new_roots[:8]),
         )
-    elif route.recommended_start_phase == "host_pentest_direct_review" and existing_goal:
+    elif _message_indicates_phase_intent(request.message) and existing_goal:
+        host_intent = _message_indicates_host_intent(request.message)
         kind = "phase_advance"
-        requires_confirmation = True
-        summary = "指令建议进入 Host 深测阶段；需先完成/确认现有资产与 Web 评估结论。"
-        recommended = ["准备 Host Handoff 并选择目标。", "若资产/评估未完成，先完成 Stage 1 再交接。"]
-    elif route.inferred_intent == "mixed_or_unclear" and not targets:
+        requires_confirmation = host_intent
+        summary = (
+            "指令建议进入 Host 深测阶段；需先完成/确认现有资产与 Web 评估结论。"
+            if host_intent
+            else "指令把关注点切换到 Web 评估阶段。"
+        )
+        recommended = (
+            ["准备 Host Handoff 并选择目标。", "若资产/评估未完成，先完成 Stage 1 再交接。"]
+            if host_intent
+            else ["按 Web 评估继续当前任务。"]
+        )
+    elif route.inferred_intent == "mixed_or_unclear" or not targets:
         kind = "clarification_only"
         summary = "追加指令没有明确目标或阶段变化，已记录为澄清信息；请补充目标、范围或期望阶段。"
         recommended = ["补充目标域名/IP/URL。", "说明希望推进到哪个阶段（资产发现/Web 评估/Host 深测）。"]
-    elif route.recommended_start_phase in {"web_surface_assessment", "asset_discovery"} and existing_goal:
-        kind = "phase_advance"
-        summary = "指令把关注点切换到现有任务的下一个阶段。"
-        recommended = [f"按 {route.recommended_start_phase} 继续当前任务。"]
     else:
         kind = "focus_shift"
         summary = "追加指令已记录，用于调整当前任务的关注重点。"
@@ -523,6 +528,35 @@ def plan_operator_intake_amendment(
         existing_roots=existing,
         new_roots=new_roots,
         confirmation_card=card,
+    )
+
+
+def _message_indicates_phase_intent(message: str) -> bool:
+    """Detect explicit stage-intent phrasing in an incremental message."""
+
+    normalized = message.strip().lower()
+    markers = (
+        "host",
+        "深测",
+        "第二阶段",
+        "第二阶",
+        "stage 2",
+        "web 评估",
+        "web评估",
+        "攻击面",
+        "开始评估",
+        "进入",
+        "推进到",
+        "下一步",
+    )
+    return any(marker in normalized for marker in markers)
+
+
+def _message_indicates_host_intent(message: str) -> bool:
+    normalized = message.strip().lower()
+    return any(
+        marker in normalized
+        for marker in ("host", "深测", "第二阶段", "第二阶", "stage 2", "主機", "主机")
     )
 
 

@@ -75,6 +75,32 @@ def test_amendment_without_targets_is_clarification_only() -> None:
     assert response.requires_confirmation is False
 
 
+def test_amendment_with_explicit_stage_intent_is_phase_advance() -> None:
+    response = plan_operator_intake_amendment(
+        OperatorIntakeAmendRequest(
+            engagement_id="eng-1",
+            message="进入 host 深测",
+        ),
+        existing_roots=("example.com",),
+        existing_goal="对 example.com 做授权外部入口测试",
+    )
+    assert response.amendment_kind == "phase_advance"
+    assert response.requires_confirmation is True
+
+
+def test_amendment_vague_continue_is_not_phase_advance() -> None:
+    response = plan_operator_intake_amendment(
+        OperatorIntakeAmendRequest(
+            engagement_id="eng-1",
+            message="继续",
+        ),
+        existing_roots=("example.com",),
+        existing_goal="对 example.com 做授权外部入口测试",
+    )
+    assert response.amendment_kind in {"clarification_only", "focus_shift"}
+    assert response.requires_confirmation is False
+
+
 def test_append_scope_roots_extends_authorization_and_records_event() -> None:
     store = InMemoryControlPlaneStore()
     record = store.create_engagement(

@@ -4803,6 +4803,32 @@ def create_app(
                 )
             )
             operator_message_event_id = events[-1].event_id
+            try:
+                _amendment_response, amendment_event = _apply_operator_intake_amendment(
+                    OperatorIntakeAmendRequest(
+                        engagement_id=engagement_id,
+                        message=operator_message,
+                        actor_id=request.actor_id,
+                    )
+                )
+                events.append(amendment_event)
+            except Exception as exc:  # noqa: BLE001 - amendment is advisory; never block session continue.
+                events.append(
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="operator_intake.amend_failed",
+                        actor=request.actor_id,
+                        run_id=session.host_run_id,
+                        mission_id=session.mission_id,
+                        conversation_id=session.conversation_id or session.session_id,
+                        graph_run_id=session.graph_run_id,
+                        payload={
+                            "message": operator_message[:400],
+                            "error_type": type(exc).__name__,
+                            "error": str(exc)[:800],
+                        },
+                    )
+                )
         # Continuing a cooperatively paused or recoverable failed task must
         # make work runnable again even when the operator does not add text.
         # When text is present, the operator.message event above is pinned by
@@ -9025,8 +9051,9 @@ def create_app(
             done=tail["done"],
         )
 
-    @app.post("/operator-intake:amend", response_model=OperatorIntakeAmendResponse)
-    def amend_operator_intake(request: OperatorIntakeAmendRequest) -> OperatorIntakeAmendResponse:
+    def _apply_operator_intake_amendment(
+        request: OperatorIntakeAmendRequest,
+    ) -> tuple[OperatorIntakeAmendResponse, AgentEvent]:
         engagement = active_store.get_engagement(request.engagement_id)
         scope = engagement.scope_snapshot
         existing_roots = tuple(str(root) for root in scope.allowed_roots)
@@ -9050,7 +9077,11 @@ def create_app(
         )
         action_request_id = ""
         asset_ids: tuple[str, ...] = ()
-        if response.amendment_kind == "scope_add" and response.requires_confirmation and response.detected_targets:
+        if (
+            response.amendment_kind == "scope_add"
+            and response.requires_confirmation
+            and response.detected_targets
+        ):
             discoveries = _initial_discoveries(response.detected_targets)
             ingestion = active_store.ingest_discovered_assets(
                 request.engagement_id,
@@ -9082,7 +9113,7 @@ def create_app(
                 "asset_ids": asset_ids,
             }
         )
-        active_store.append_event(
+        event = active_store.append_event(
             request.engagement_id,
             event_type="operator_intake.amended",
             actor=request.actor_id,
@@ -9101,6 +9132,11 @@ def create_app(
                 "asset_ids": list(asset_ids),
             },
         )
+        return response, event
+
+    @app.post("/operator-intake:amend", response_model=OperatorIntakeAmendResponse)
+    def amend_operator_intake(request: OperatorIntakeAmendRequest) -> OperatorIntakeAmendResponse:
+        response, _event = _apply_operator_intake_amendment(request)
         return response
 
     @app.post("/operator-intake:commit", response_model=OperatorIntakeCommitResponse)
