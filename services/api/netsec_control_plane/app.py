@@ -6734,6 +6734,12 @@ def create_app(
                     },
                 )
             )
+            if task.status == "running" and task.lease is not None and task.lease.status == "active":
+                signal_agent_task_interrupt(
+                    engagement_id,
+                    task.task_id,
+                    reason="agent_stop",
+                )
         return AgentGraphMutationResponse(
             engagement_id=engagement_id,
             event_ids=tuple(event.event_id for event in events),
@@ -6812,6 +6818,8 @@ def create_app(
             dns_enabled=bool(dns_snapshot.get("enabled")),
             dns_domain=active_settings.interaction_callback_dns_domain,
             dns_port=int(dns_snapshot.get("port") or active_settings.interaction_callback_dns_port),
+            error=str(snapshot.get("error") or ""),
+            dns_error=str(dns_snapshot.get("error") or ""),
         )
 
     @app.get("/engagements/{engagement_id}/http-exchanges")
@@ -9022,10 +9030,22 @@ def create_app(
         engagement = active_store.get_engagement(request.engagement_id)
         scope = engagement.scope_snapshot
         existing_roots = tuple(str(root) for root in scope.allowed_roots)
+        try:
+            projection = current_mission_projection(request.engagement_id)
+            existing_goal = next(
+                (
+                    str(getattr(mission, "objective", "") or "")
+                    for mission in projection.missions
+                    if getattr(mission, "objective", "")
+                ),
+                "",
+            )
+        except Exception:  # noqa: BLE001 - mission projection is advisory for amendment routing.
+            existing_goal = ""
         response = plan_operator_intake_amendment(
             request,
             existing_roots=existing_roots,
-            existing_goal="",
+            existing_goal=existing_goal,
             llm_router=_build_llm_intake_router_from_model_config(active_model_config_store),
         )
         action_request_id = ""
@@ -9037,7 +9057,11 @@ def create_app(
                 discoveries,
                 actor=request.actor_id,
             )
-            asset_ids = tuple(asset.asset_id for asset in ingestion.assets)
+            asset_ids = tuple(
+                asset.asset_id
+                for asset in ingestion.assets
+                if asset.status is AssetStatus.CANDIDATE
+            )
             if asset_ids:
                 proposal = propose_action_request(
                     request.engagement_id,

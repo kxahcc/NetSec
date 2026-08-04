@@ -697,8 +697,12 @@ def _run_claimed_task_impl(
             ),
         )
         try:
-            if agent_task_interrupt_requested(config.engagement_id, task_id):
-                raise _AgentWorkerStreamInterrupted(reason="agent_message")
+            interrupt_requested, interrupt_reason = agent_task_interrupt_requested(
+                config.engagement_id,
+                task_id,
+            )
+            if interrupt_requested:
+                raise _AgentWorkerStreamInterrupted(reason=interrupt_reason or "agent_message")
             stream_chunks: list[LLMStreamChunk] = []
             result: LLMResult | None = None
             stream_call = getattr(provider, "chat_stream", None)
@@ -718,8 +722,12 @@ def _run_claimed_task_impl(
                     now = time.monotonic()
                     if now - last_interrupt_check >= 2.0:
                         last_interrupt_check = now
-                        if agent_task_interrupt_requested(config.engagement_id, task_id):
-                            raise _AgentWorkerStreamInterrupted(reason="agent_message")
+                        interrupt_requested, interrupt_reason = agent_task_interrupt_requested(
+                            config.engagement_id,
+                            task_id,
+                        )
+                        if interrupt_requested:
+                            raise _AgentWorkerStreamInterrupted(reason=interrupt_reason or "agent_message")
                         if steering_cursor:
                             try:
                                 _, _, paused = _poll_operator_steering_messages(
@@ -795,10 +803,15 @@ def _run_claimed_task_impl(
             duration_ms = max(0, round((time.perf_counter() - model_call_started) * 1000))
             interrupted_by_pause = interrupt.pause
             agent_message_interrupt = interrupt.reason == "agent_message"
+            agent_stop_interrupt = interrupt.reason == "agent_stop"
             interrupt_blocker = (
                 "operator_pause"
                 if interrupted_by_pause
-                else "agent_message" if agent_message_interrupt else "worker_stopped"
+                else "agent_message"
+                if agent_message_interrupt
+                else "agent_stopped"
+                if agent_stop_interrupt
+                else "worker_stopped"
             )
             _post_model_call_event(
                 client,
@@ -816,6 +829,8 @@ def _run_claimed_task_impl(
                     if interrupted_by_pause
                     else "stream interrupted by an agent message; inbox will be processed on the next claim"
                     if agent_message_interrupt
+                    else "stream interrupted by agent stop"
+                    if agent_stop_interrupt
                     else "stream interrupted by worker stop"
                 ),
                 retryable=True,
@@ -825,7 +840,11 @@ def _run_claimed_task_impl(
                     f"Model call interrupted ({interrupt_blocker}).",
                 ),
             )
-            final_status = "ready" if agent_message_interrupt else "deferred"
+            final_status = (
+                "cancelled"
+                if agent_stop_interrupt
+                else "ready" if agent_message_interrupt else "deferred"
+            )
             final_summary = _localized(
                 envelope,
                 (
@@ -833,6 +852,8 @@ def _run_claimed_task_impl(
                     if interrupted_by_pause
                     else "收到其他 Agent 的消息，模型调用已安全中断；任务保持可认领，下一轮将处理收件箱。"
                     if agent_message_interrupt
+                    else "Agent 已被停止，模型调用已安全中断，任务保持取消状态。"
+                    if agent_stop_interrupt
                     else "Agent Worker 正在停止，模型调用已安全中断，任务保留待恢复。"
                 ),
                 (
@@ -840,6 +861,8 @@ def _run_claimed_task_impl(
                     if interrupted_by_pause
                     else "An agent message arrived; the model call was interrupted safely and the task stays claimable to process the inbox."
                     if agent_message_interrupt
+                    else "The Agent was stopped; the model call was interrupted safely and the task stays cancelled."
+                    if agent_stop_interrupt
                     else "The Agent Worker is stopping; the model call was interrupted safely and the task is retained for recovery."
                 ),
             )
@@ -850,6 +873,8 @@ def _run_claimed_task_impl(
                     if interrupted_by_pause
                     else "处理收件箱消息后继续当前目标。"
                     if agent_message_interrupt
+                    else "任务已取消；如需继续请创建新的任务分支。"
+                    if agent_stop_interrupt
                     else "Worker 停止；任务保留待恢复。"
                 ),
                 (
@@ -857,6 +882,8 @@ def _run_claimed_task_impl(
                     if interrupted_by_pause
                     else "Process the inbox messages and continue the current objective."
                     if agent_message_interrupt
+                    else "The task is cancelled; create a new task/branch to continue."
+                    if agent_stop_interrupt
                     else "Worker stopped; the task is retained for recovery."
                 ),
             )
@@ -878,7 +905,11 @@ def _run_claimed_task_impl(
                     "category": (
                         "operator_pause"
                         if interrupted_by_pause
-                        else "agent_message_interrupt" if agent_message_interrupt else "worker_stop"
+                        else "agent_message_interrupt"
+                        if agent_message_interrupt
+                        else "agent_stop"
+                        if agent_stop_interrupt
+                        else "worker_stop"
                     ),
                     "blockers": (interrupt_blocker,),
                     "failure_stage": "model_call",

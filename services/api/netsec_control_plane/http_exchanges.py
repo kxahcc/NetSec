@@ -114,11 +114,18 @@ def exchange_from_envelope(
     )
     url = str(arguments.get("url") or arguments.get("target") or "")
     method = str(arguments.get("method") or (command[0] if command else ""))
-    artifact_uris = tuple(
-        str(ref.get("artifact_uri") or ref.get("uri") or "")
-        for ref in (getattr(envelope, "artifact_refs", None) or ())
-        if isinstance(ref, dict) and (ref.get("artifact_uri") or ref.get("uri"))
-    )
+    artifact_uris: list[str] = []
+    for ref in (getattr(envelope, "artifact_refs", None) or ()):
+        if isinstance(ref, dict):
+            uri = str(ref.get("artifact_uri") or ref.get("uri") or "")
+        else:
+            uri = str(
+                getattr(ref, "artifact_uri", "")
+                or getattr(ref, "uri", "")
+                or ""
+            )
+        if uri:
+            artifact_uris.append(uri)
     return HttpExchange(
         exchange_id=f"http_ex_{uuid.uuid4().hex[:16]}",
         engagement_id=engagement_id,
@@ -132,6 +139,6 @@ def exchange_from_envelope(
         returncode=getattr(envelope, "returncode", None),
         summary=str(getattr(envelope, "summary", "") or "")[:800],
         result_preview=str(getattr(envelope, "result_preview", "") or "")[:1200],
-        artifact_uris=artifact_uris,
+        artifact_uris=tuple(artifact_uris),
         observed_at=getattr(envelope, "observed_at", None) or datetime.now(timezone.utc),
     )

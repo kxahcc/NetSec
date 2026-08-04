@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "services" / "skill-service"))
 sys.path.insert(0, str(ROOT / "services" / "knowledge-service"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_v2_contracts import ToolResultEnvelope  # noqa: E402
+from netsec_v2_contracts import ToolArtifactReference, ToolResultEnvelope  # noqa: E402
 
 from netsec_control_plane.http_exchanges import (  # noqa: E402
     HttpExchangeStore,
@@ -45,6 +45,25 @@ def test_http_exchange_projects_curl_probe() -> None:
     assert exchange.url == "https://www.example.com/login"
     assert exchange.method == "GET"
     assert exchange.worker_kind == "web_surface"
+
+
+def test_http_exchange_extracts_pydantic_artifact_refs() -> None:
+    envelope = _envelope("curl_http_probe", url="https://www.example.com/")
+    envelope = envelope.model_copy(
+        update={
+            "artifact_refs": (
+                ToolArtifactReference(artifact_uri="artifacts/runs/x/000001.stdout.json"),
+            )
+        }
+    )
+    exchange = exchange_from_envelope(
+        envelope,
+        engagement_id="eng-1",
+        task_id="task.web",
+        worker_kind="web_surface",
+    )
+    assert exchange is not None
+    assert exchange.artifact_uris == ("artifacts/runs/x/000001.stdout.json",)
 
 
 def test_non_http_tools_are_not_projected() -> None:

@@ -93,15 +93,21 @@ class DnsInteractionServer:
         self.port = port
         self._socket: socket.socket | None = None
         self._thread: threading.Thread | None = None
+        self._start_error: str = ""
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
             return
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((self.host, self.port))
-        if self.port == 0:
-            self.port = int(sock.getsockname()[1])
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((self.host, self.port))
+            if self.port == 0:
+                self.port = int(sock.getsockname()[1])
+        except OSError as exc:
+            self._start_error = f"{type(exc).__name__}: {exc}"
+            self._socket = None
+            return
         self._socket = sock
         self._thread = threading.Thread(
             target=self._serve,
@@ -135,4 +141,5 @@ class DnsInteractionServer:
             "enabled": bool(self._thread is not None and self._thread.is_alive()),
             "host": self.host,
             "port": self.port,
+            "error": self._start_error,
         }

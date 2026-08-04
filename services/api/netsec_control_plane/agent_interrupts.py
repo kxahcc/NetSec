@@ -13,32 +13,43 @@ from __future__ import annotations
 import threading
 
 _lock = threading.Lock()
-_flags: dict[tuple[str, str], threading.Event] = {}
+_flags: dict[tuple[str, str], tuple[threading.Event, str]] = {}
 
 
-def signal_agent_task_interrupt(engagement_id: str, task_id: str) -> None:
+def signal_agent_task_interrupt(
+    engagement_id: str,
+    task_id: str,
+    *,
+    reason: str = "agent_message",
+) -> None:
     """Request the worker to abort the current model call for this task."""
 
     with _lock:
-        event = _flags.setdefault((engagement_id, task_id), threading.Event())
+        existing = _flags.get((engagement_id, task_id))
+        if existing is not None:
+            _flags[(engagement_id, task_id)] = (existing[0], reason)
+            existing[0].set()
+            return
+        event = threading.Event()
+        _flags[(engagement_id, task_id)] = (event, reason)
     event.set()
 
 
-def agent_task_interrupt_requested(engagement_id: str, task_id: str) -> bool:
-    """Return and consume one interrupt request, if any."""
+def agent_task_interrupt_requested(engagement_id: str, task_id: str) -> tuple[bool, str]:
+    """Return and consume one interrupt request, if any: (requested, reason)."""
 
     with _lock:
-        event = _flags.get((engagement_id, task_id))
-        if event is None or not event.is_set():
-            return False
-        event.clear()
-        return True
+        entry = _flags.get((engagement_id, task_id))
+        if entry is None or not entry[0].is_set():
+            return False, ""
+        entry[0].clear()
+        return True, entry[1]
 
 
 def clear_agent_task_interrupt(engagement_id: str, task_id: str) -> None:
     """Best-effort clear used when a claim starts or a task terminates."""
 
     with _lock:
-        event = _flags.get((engagement_id, task_id))
-        if event is not None:
-            event.clear()
+        entry = _flags.get((engagement_id, task_id))
+        if entry is not None:
+            entry[0].clear()

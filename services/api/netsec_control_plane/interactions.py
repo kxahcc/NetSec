@@ -66,6 +66,8 @@ class InteractionStatusResponse(BaseModel):
     dns_enabled: bool = False
     dns_domain: str = ""
     dns_port: int = 0
+    error: str = ""
+    dns_error: str = ""
 
 
 @dataclass(frozen=True)
@@ -228,18 +230,26 @@ class InteractionServer:
         self.port = port
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
+        self._start_error: str = ""
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
             return
-        handler = type(
-            "BoundInteractionHandler",
-            (_InteractionRequestHandler,),
-            {"store": self.store},
-        )
-        self._server = ThreadingHTTPServer((self.host, self.port), handler)
-        if self.port == 0:
-            self.port = int(self._server.server_address[1])
+        try:
+            handler = type(
+                "BoundInteractionHandler",
+                (_InteractionRequestHandler,),
+                {"store": self.store},
+            )
+            self._server = ThreadingHTTPServer((self.host, self.port), handler)
+            if self.port == 0:
+                self.port = int(self._server.server_address[1])
+        except OSError as exc:
+            # A busy port or missing permission must not take down the control
+            # plane; report the failure through /interactions:status instead.
+            self._start_error = f"{type(exc).__name__}: {exc}"
+            self._server = None
+            return
         self._thread = threading.Thread(
             target=self._server.serve_forever,
             name="netsec-interaction-listener",
@@ -258,4 +268,5 @@ class InteractionServer:
             "enabled": bool(self._thread is not None and self._thread.is_alive()),
             "host": self.host,
             "port": self.port,
+            "error": self._start_error,
         }
