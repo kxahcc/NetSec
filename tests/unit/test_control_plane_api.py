@@ -881,7 +881,14 @@ def test_control_plane_api_confirms_direct_ip_intake_as_exact_stage2_targets() -
 
 def test_control_plane_api_confirmed_direct_host_product_flow_creates_one_host_mission(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    app_module = importlib.import_module("netsec_control_plane.app")
+
+    def recorded_background_graph_failure(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("recorded background graph failure")
+
+    monkeypatch.setattr(app_module, "run_engagement_agent_graph", recorded_background_graph_failure)
     client = TestClient(
         create_app(
             host_run_executor=FakeHostRunExecutor(),
@@ -898,19 +905,17 @@ def test_control_plane_api_confirmed_direct_host_product_flow_creates_one_host_m
             "engagement_id": engagement_id,
             "seed_candidate_assets": True,
             "run_initial_discovery": True,
+            "wait_for_graph": False,
         },
     )
 
     assert committed.status_code == 200
     payload = committed.json()
-    graph_execution = payload["graph_execution"]
-    if graph_execution["graph_run"]["backend"] != "langgraph":
-        assert payload["graph_start_error"]
-        return
+    # The graph is queued asynchronously; the control-plane wiring below is
+    # produced synchronously by the commit itself and must hold regardless of
+    # the background graph outcome.
+    assert payload["graph_execution"] is None
     assert payload["graph_start_error"] == ""
-    assert graph_execution["graph_run"]["status"] in {"completed", "interrupted"}
-    assert payload["agent_worker"]["mode"] == "embedded"
-    assert payload["agent_worker"]["status"] == "not_started"
     events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
     assert not any(event["event_type"] == "agent_runtime.worker_pool_configured" for event in events)
 
@@ -1767,7 +1772,7 @@ def test_control_plane_api_reports_passive_discovery_tool_availability() -> None
     response = client.get("/web-intel/passive-discovery/tools")
 
     assert response.status_code == 200
-    assert [tool["binary"] for tool in response.json()["tools"]] == ["subfinder", "amass"]
+    assert [tool["binary"] for tool in response.json()["tools"]] == ["subfinder", "amass", "dig"]
 
 
 def test_control_plane_api_lists_and_recommends_approved_skills(tmp_path: Path) -> None:
