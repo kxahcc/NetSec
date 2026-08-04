@@ -364,7 +364,7 @@ Context Assembly 刻意保留四种不同来源，而不是将它们合并成一
 
 高风险参数不会从模型目录中永久删除。模型可以提出完整能力，由动态 Policy 根据 Scope、目标数量、速率、凭据、脚本、PoC、命令和影响参数计算风险，并按照当前模式阻止、放行或创建一次性 Gate。
 
-通道验证工具不局限于扫描器。除 `sqlmap_safe_probe`、`nuclei_safe_templates`、`ffuf_content_discovery`、`nikto_web_scan` 外，系统还提供：`webshell_probe`（curl 非破坏性验证 webshell/命令通道回显）、`proxy_request`（经 SOCKS/HTTP 代理转发请求，用于 pivot 验证与 WAF 绕过观察）、`browser_verify`（Playwright 无头浏览器验证 XSS/重定向/登录等客户端行为）、`hydra_configured_credential_check` 与 `hydra_wordlist_brute`（已配置凭据与字典爆破，均要求人工门禁）。Burp 系列工具面向 Burp Suite Professional REST API：社区版无 REST API，因此能力按“服务就绪、接入即用”设计——配置 Pro 的 API key 后无需改动系统即可启用主动扫描与 issue 拉取。
+通道验证工具不局限于扫描器。除 `sqlmap_safe_probe`、`nuclei_safe_templates`、`ffuf_content_discovery`、`nikto_web_scan` 外，系统还提供：`webshell_probe`（curl 非破坏性验证 webshell/命令通道回显）、`proxy_request`（经 SOCKS/HTTP 代理转发请求，用于 pivot 验证与 WAF 绕过观察）、`browser_verify`（Playwright 无头浏览器验证 XSS/重定向/登录等客户端行为）、`browser_challenge_solve`（观察级执行反爬/WAF JS 挑战：等待网络空闲、检测瑞数/Cloudflare/Akamai/AWS WAF 等挑战标记、收集 Cookie 并写入可重放 jar，供 curl/httpx 携带后继续探测）、`hydra_configured_credential_check` 与 `hydra_wordlist_brute`（已配置凭据与字典爆破，均要求人工门禁）。Burp 系列工具面向 Burp Suite Professional REST API：社区版无 REST API，因此能力按“服务就绪、接入即用”设计——配置 Pro 的 API key 后无需改动系统即可启用主动扫描与 issue 拉取。
 
 ### 7.3 ToolResultEnvelope
 
@@ -418,6 +418,8 @@ Burp Suite Professional 以 REST API 形式作为 Agent 的分析与调试工具
 ## 9. Knowledge、RAG 与知识图谱
 
 Knowledge 的作用不是给模型增加一段背景文本，而是提供可维护、可引用、可失效的长期事实层。模型参数中的知识无法确认版本，聊天中的资料无法跨任务治理，简单向量库也难以表达文档生命周期和实体关系，因此系统把原始对象、权威版本、检索投影和图谱投影分开管理。
+
+内置 Knowledge 提供 OWASP API Security Top 10 与 CWE Top 25 等轻量审查资料；向量/全文索引健康时走混合检索，索引降级或未同步时自动回退到内置文件投影，确保 Stage 1 上下文仍能获得可引用背景。CVE 情报经 `cve` MCP（VulnCheck/AttackerKB）按需检索，与现场指纹组合成候选假设，但不会自动升级为观察证据。
 
 ### 9.1 数据职责
 
@@ -482,7 +484,7 @@ Skill 保存的是“如何做”，Knowledge 保存的是“已知什么”。�
 | 技能插件 | 用户创建、外部下载或精选包 | Agent 先读 name/description，再搜索并懒加载正文 |
 | 测试经验 | 成功 Mission 自动沉淀 | 用户在 Skills 页审核发布，新任务开始前显式加载 |
 
-普通插件放在 `skills/<package>/SKILL.md`。目录刷新时自动发现，无需用户维护总索引。大型集合可以提供 `.netsec-skill-index.json`；当前 CyberStrike 子集包含 27 个操作型 Skill 和 125 个 OWASP WSTG Skill，系统只常驻轻量元数据，`skill_load` 时才读取单个正文和引用资源。
+普通插件放在 `skills/<package>/SKILL.md`。目录刷新时自动发现，无需用户维护总索引。大型集合可以提供 `.netsec-skill-index.json`；当前 CyberStrike 子集包含 27 个操作型 Skill 和 125 个 OWASP WSTG Skill，另含 4 个普通精选 Skill（含 WAF/反爬挑战处理），系统只常驻轻量元数据，`skill_load` 时才读取单个正文和引用资源。
 
 Skill 工具语义：
 
@@ -492,7 +494,7 @@ Skill 工具语义：
 - `skill_suggest`：根据当前发现推荐下一步 Skill。
 - `skill_chain`：为可能的验证链检索多个候选，但仍逐个加载。
 
-用户在任务开始前选择的 Skill 属于 forced context，不会被自动卸载。Experience Skill 不默认进入 Agent 自动搜索目录，避免把特定目标经验误用为通用事实。旧任务 Evidence 不会随 Skill 迁移到新任务。
+用户在任务开始前选择的 Skill 属于 forced context，不会被自动卸载。Stage 1 的覆盖与候选发现还会自动派生强制 Skill：例如 `waf_blocked` 覆盖或 WAF 指纹注入 `waf-challenge-bypass`，SSRF 候选注入 `attack-ssrf`，JWT 候选注入 `attack-jwt`，使下一阶段直接携带方法正文而不是依赖模型主动搜索。Experience Skill 不默认进入 Agent 自动搜索目录，避免把特定目标经验误用为通用事实。旧任务 Evidence 不会随 Skill 迁移到新任务。
 
 技能插件提供跨目标的通用方法；Experience Skill 保存从成功 proof-loop 中提炼的局部经验。后者需要用户审核，是因为自动沉淀必须去除目标、凭据和偶然环境条件，并明确哪些步骤可以复用、哪些结论必须重新验证。
 

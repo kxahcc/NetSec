@@ -255,6 +255,21 @@ Read `references/checklist.md` only when validating an HTTP claim.
             registry.read_resource("http-evidence-review", "../outside.md", allow_disabled=True)
 
 
+def test_repo_waf_challenge_skill_registers_as_approved_plugin() -> None:
+    repo_skills_root = Path(__file__).resolve().parents[2] / "skills"
+    registry = SkillRegistry(
+        repo_skills_root,
+        availability_store=SkillAvailabilityStore(repo_skills_root / ".runtime" / "availability.json"),
+    )
+
+    skill = registry.get_skill("waf-challenge-bypass", include_disabled=True)
+
+    assert skill.kind.value == "plugin"
+    assert skill.status is SkillStatus.APPROVED
+    assert "browser_challenge_solve" in skill.body
+    assert "River Security" in skill.body
+
+
 def test_default_plugin_directory_keeps_external_packages_as_plugins(monkeypatch: pytest.MonkeyPatch) -> None:
     registry_module = importlib.import_module("netsec_skill_service.registry")
     with disposable_skills_root() as builtin_root, disposable_skills_root() as runtime_root:

@@ -199,7 +199,7 @@ Supervisor 内部还承担 Planner 子角色：首轮输入先产出含 `executi
 3. Kali 二进制：nmap、nuclei、rustscan、fscan、Metasploit 等实际程序。
 4. 外部 MCP：独立服务器发现的工具；审核整个服务器后，其只读目录整体向指定 Agent 可用。
 
-当前 Tool Registry 包含 85 个工具契约（低风险 49、中风险 17、高风险 13、关键风险 6），覆盖资产发现、Web 枚举、主机枚举、漏洞验证、通道验证（webshell/proxy/browser）、出网回调验证（`interaction_start`/`interaction_poll`，支持 HTTP 与 DNS 两种回调）、跨主机攻击链编排（`attack_chain_view`/`attack_chain_advance`）、本地脚本、目标命令、Windows 协议、Metasploit、Burp Pro 可选接入、Knowledge、Skills 和 Agent 协作（`agent_view_graph`、`agent_spawn`、`agent_send_message`、`agent_wait`、`agent_finish`、`agent_stop`）。Cockpit 的 HTTP 交互历史面板会展示 Agent 对目标发起的 curl/httpx/nuclei/ffuf/browser 等请求记录，形成类 Burp 的审计轨迹。
+当前 Tool Registry 包含 86 个工具契约（低风险 50、中风险 17、高风险 13、关键风险 6），覆盖资产发现、Web 枚举、主机枚举、漏洞验证、通道验证（webshell/proxy/browser，含 `browser_challenge_solve` 观察级 WAF/反爬挑战处理）、出网回调验证（`interaction_start`/`interaction_poll`，支持 HTTP 与 DNS 两种回调）、跨主机攻击链编排（`attack_chain_view`/`attack_chain_advance`）、本地脚本、目标命令、Windows 协议、Metasploit、Burp Pro 可选接入、Knowledge、Skills 和 Agent 协作（`agent_view_graph`、`agent_spawn`、`agent_send_message`、`agent_wait`、`agent_finish`、`agent_stop`）。Cockpit 的 HTTP 交互历史面板会展示 Agent 对目标发起的 curl/httpx/nuclei/ffuf/browser 等请求记录，形成类 Burp 的审计轨迹。
 
 工具结果统一进入 ToolResultEnvelope。长输出保存为 artifact，模型上下文只保留摘要、关键事实、Evidence 引用和可按需读取的资源 URI。
 
@@ -224,6 +224,8 @@ Knowledge 支持文件上传、URL 抓取、自动刷新、停用、回滚、重
 
 Knowledge 解决的是跨任务长期事实不能只依赖模型参数和聊天上下文的问题。文档版本、chunk、citation 和图谱关系都可以更新和失效，使 Agent 能引用具体来源，也能在资料变化后重建检索结果。
 
+内置精选提供 OWASP API Security Top 10 与 CWE Top 25 等轻量审查资料。向量/全文索引健康时走混合检索；索引降级或尚未同步时，Agent 上下文自动回退到内置文件投影，避免 Knowledge 通道被空检索清空。CVE 情报由 `cve` MCP（VulnCheck/AttackerKB）按需补充，作为 `source=knowledge` 辅助“指纹 → 已知漏洞”映射，不自动升级为现场观察证据。
+
 ## 11. Skills
 
 系统维护两类 Skill：
@@ -233,9 +235,11 @@ Knowledge 解决的是跨任务长期事实不能只依赖模型参数和聊天�
 | 技能插件 | 用户创建、外部下载、精选安全 Skill | Agent 搜索 name/description，按需读取正文和资源 |
 | 测试经验 | 成功任务自动沉淀 | 用户审核发布后，在新任务开始前显式加载 |
 
-普通插件放在 `skills/<name>/SKILL.md`，无需人工维护总索引。大型集合可以提供 `.netsec-skill-index.json`，先搜索轻量元数据，再懒加载单个正文。当前仓库包含 152 个 CyberStrike 索引 Skill 和 3 个普通精选 Skill。
+普通插件放在 `skills/<name>/SKILL.md`，无需人工维护总索引。大型集合可以提供 `.netsec-skill-index.json`，先搜索轻量元数据，再懒加载单个正文。当前仓库包含 152 个 CyberStrike 索引 Skill 和 4 个普通精选 Skill（含 WAF/反爬挑战处理）。
 
 Skill 解决的是“方法如何复用”，而不是“事实如何存储”。它保留测试步骤、前置条件、判断标准和失败边界，允许 Agent 按需加载；Experience Skill 则把已经验证过的工作方法从具体目标和旧证据中脱敏出来，供后续任务显式复用。
+
+系统还会根据已批准资产的 `waf_blocked` 覆盖、WAF 指纹和候选发现族，自动把对应攻击 Skill（例如 `waf-challenge-bypass`、`attack-ssrf`、`attack-jwt`）作为强制内容注入执行上下文，而不是等待模型自行调用 `skill_load`，从而保证下一阶段从方法正文开始而非仅凭名称推理。
 
 ## 12. MCP
 

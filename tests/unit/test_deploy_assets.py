@@ -255,7 +255,7 @@ def test_kali_tooling_checker_is_read_only_json_and_stage_aware() -> None:
     assert "projectdiscovery_httpx" in checker
     assert '"name": "pd-httpx"' in checker
     assert '["pd-httpx", "-version"]' in checker
-    assert '["pd-httpx", "-h"]' in checker
+    assert '["pd-httpx", "-h"]' not in checker
     assert '["httpx", "-version"]' not in checker
     assert '["httpx", "-h"]' not in checker
     assert "native Tool Runtime adapters" in checker

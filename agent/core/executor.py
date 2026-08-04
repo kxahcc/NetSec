@@ -123,6 +123,7 @@ class ToolExecutor:
             "webshell_probe": _build_webshell_probe,
             "proxy_request": _build_proxy_request,
             "browser_verify": _build_browser_verify,
+            "browser_challenge_solve": _build_browser_challenge_solve,
             "hydra_wordlist_brute": _build_hydra_wordlist_brute,
             "metasploit_module_search": _build_metasploit_module_search,
             "metasploit_module_info": _build_metasploit_module_info,
@@ -1623,6 +1624,15 @@ def _build_curl_http_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
         for key, value in headers.items():
             command.extend(["-H", f"{key}: {value}"])
             display_command.extend(["-H", f"{key}: {value}"])
+    cookie = str(args.get("cookie") or "").strip()
+    if cookie:
+        command.extend(["-H", f"Cookie: {cookie}"])
+        display_command.extend(["-H", "Cookie: <redacted>"])
+    cookie_jar = str(args.get("cookie_jar") or "").strip()
+    if cookie_jar:
+        _require_agent_cookie_jar_path(cookie_jar)
+        command.extend(["-b", cookie_jar])
+        display_command.extend(["-b", cookie_jar])
     auth_mode = str(args.get("auth_mode") or "").strip().lower()
     if auth_mode and auth_mode not in {"none", "anonymous"}:
         username = str(args.get("username") or "").strip()
@@ -1639,6 +1649,24 @@ def _build_curl_http_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     command.append(url)
     display_command.append(url)
     return CommandPlan(argv=command, display_argv=display_command)
+
+
+def _require_agent_cookie_jar_path(path: str) -> None:
+    """Allow cookie replay only from Agent-owned jar paths.
+
+    A cookie jar is a local file read; restricting it to artifacts/tmp keeps
+    the replay channel from reading arbitrary operator files.
+    """
+
+    normalized = path.replace("\\", "/")
+    if (
+        "artifacts/" not in normalized
+        and not normalized.startswith("/tmp/")
+        and not normalized.startswith("tmp/")
+    ):
+        raise ToolExecutionError(
+            "cookie_jar must live under artifacts/ or tmp/ so replay only reads Agent-owned cookie jars"
+        )
 
 
 def _build_webshell_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
@@ -1666,6 +1694,26 @@ def _build_browser_verify(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     command = ["python3", str(helper), "--url", url]
     if script:
         command.extend(["--script", json.dumps(script, ensure_ascii=False)])
+    return CommandPlan(argv=command, display_argv=_redact_command_args(command, tool.policy))
+
+
+def _build_browser_challenge_solve(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    url = _required(args, "url")
+    helper = Path(__file__).resolve().parents[2] / "services" / "web-intel-agent" / "netsec_web_intel_agent" / "browser_verify.py"
+    max_wait = _bounded_int(
+        args.get("max_wait_seconds"),
+        default=15,
+        minimum=3,
+        maximum=45,
+    )
+    command = ["python3", str(helper), "--url", url, "--mode", "challenge", "--challenge-wait", str(max_wait)]
+    cookie_jar = str(args.get("cookie_jar_path") or "").strip()
+    if cookie_jar:
+        _require_agent_cookie_jar_path(cookie_jar)
+        command.extend(["--cookie-jar", cookie_jar])
+    screenshot = str(args.get("screenshot") or "").strip()
+    if screenshot:
+        command.extend(["--screenshot", screenshot])
     return CommandPlan(argv=command, display_argv=_redact_command_args(command, tool.policy))
 
 
@@ -1732,6 +1780,9 @@ def _build_httpx_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     command.append("-td=true" if tech_detect else "-td=false")
     if not _truthy(args.get("follow_redirects", True)):
         command.append("-fr=false")
+    cookie = str(args.get("cookie") or "").strip()
+    if cookie:
+        command.extend(["-H", f"Cookie: {cookie}"])
     command.extend(
         [
             "-timeout",

@@ -11,6 +11,41 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
+
+
+CHALLENGE_MARKERS: dict[str, tuple[str, ...]] = {
+    "river_security_ruishu": ("$_ts", "r='m'", "瑞数", "nsd="),
+    "cloudflare": ("cf-chl", "cf-mitigated", "__cf_chl", "challenge-platform", "cf_clearance"),
+    "akamai": ("_abck", "ak_bmsc", "bm_sz", "akamai"),
+    "incapsula": ("incap_ses", "visid_incap", "incapsula"),
+    "aws_waf": ("awswaf", "awsalb"),
+    "generic_challenge": ("captcha", "challenge", "verify you are human", "access denied"),
+}
+
+
+def _detect_challenge_markers(text: str) -> list[str]:
+    lowered = (text or "").lower()
+    detected: list[str] = []
+    for marker_name, tokens in CHALLENGE_MARKERS.items():
+        if any(token.lower() in lowered for token in tokens):
+            detected.append(marker_name)
+    return detected
+
+
+def _cookie_jar_payload(cookies: list[dict]) -> dict[str, str]:
+    return {
+        str(item.get("name") or ""): str(item.get("value") or "")
+        for item in cookies
+        if item.get("name") and item.get("value")
+    }
+
+
+def _write_cookie_jar(path: str, cookies: list[dict]) -> str:
+    jar_path = Path(path).expanduser()
+    jar_path.parent.mkdir(parents=True, exist_ok=True)
+    jar_path.write_text(json.dumps(_cookie_jar_payload(cookies), ensure_ascii=False, indent=2), encoding="utf-8")
+    return str(jar_path)
 
 
 def _run(url: str, script: dict, screenshot: str) -> dict:
@@ -62,17 +97,107 @@ def _run(url: str, script: dict, screenshot: str) -> dict:
     return result
 
 
+def _run_challenge(url: str, *, wait_seconds: int, cookie_jar: str, screenshot: str) -> dict:
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        return {
+            "ok": False,
+            "url": url,
+            "error": "playwright not installed",
+            "hint": "pip install playwright && python -m playwright install chromium",
+            "detail": f"{type(exc).__name__}: {exc}",
+        }
+    result: dict = {
+        "ok": False,
+        "url": url,
+        "mode": "challenge",
+        "title": "",
+        "final_url": "",
+        "text_sample": "",
+        "challenge_markers": [],
+        "solved": False,
+        "cookie_count": 0,
+        "cookies": [],
+        "cookie_jar": "",
+        "error": "",
+    }
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            context = browser.new_context()
+            page = context.new_page()
+            page.goto(url, timeout=30000, wait_until="domcontentloaded")
+            try:
+                page.wait_for_load_state("networkidle", timeout=wait_seconds * 1000)
+            except Exception:
+                # The challenge may keep the network busy; proceed with what
+                # has loaded so the observation loop can decide next steps.
+                pass
+            page.wait_for_timeout(1500)
+            text = ""
+            try:
+                text = page.locator("body").inner_text(timeout=5000)[:2000]
+            except Exception:
+                pass
+            html = page.content()[:12000]
+            markers = _detect_challenge_markers(html) or _detect_challenge_markers(text)
+            cookies = context.cookies()
+            jar = ""
+            if cookie_jar:
+                jar = _write_cookie_jar(cookie_jar, cookies)
+            result.update(
+                {
+                    "ok": True,
+                    "title": page.title(),
+                    "final_url": page.url,
+                    "text_sample": text,
+                    "challenge_markers": markers,
+                    "solved": not markers,
+                    "cookie_count": len(cookies),
+                    "cookies": [
+                        {
+                            "name": item.get("name"),
+                            "value": item.get("value"),
+                            "domain": item.get("domain"),
+                            "path": item.get("path"),
+                        }
+                        for item in cookies
+                    ],
+                    "cookie_jar": jar,
+                }
+            )
+            if screenshot:
+                page.screenshot(path=screenshot, full_page=True)
+                result["screenshot"] = screenshot
+            browser.close()
+    except Exception as exc:  # noqa: BLE001 - report browser failures to the agent.
+        result["error"] = f"{type(exc).__name__}: {exc}"
+    return result
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", required=True)
     parser.add_argument("--script", default="{}")
     parser.add_argument("--screenshot", default="")
+    parser.add_argument("--mode", choices=("verify", "challenge"), default="verify")
+    parser.add_argument("--challenge-wait", type=int, default=15)
+    parser.add_argument("--cookie-jar", default="")
     args = parser.parse_args()
-    try:
-        script = json.loads(args.script or "{}")
-    except json.JSONDecodeError:
-        script = {}
-    result = _run(args.url, script, args.screenshot)
+    if args.mode == "challenge":
+        result = _run_challenge(
+            args.url,
+            wait_seconds=max(3, min(45, args.challenge_wait)),
+            cookie_jar=args.cookie_jar,
+            screenshot=args.screenshot,
+        )
+    else:
+        try:
+            script = json.loads(args.script or "{}")
+        except json.JSONDecodeError:
+            script = {}
+        result = _run(args.url, script, args.screenshot)
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result.get("ok") else 2
 

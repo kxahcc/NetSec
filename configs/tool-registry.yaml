@@ -208,6 +208,8 @@ tools:
       method: enum_get_head_options
       timeout_seconds: optional_integer
       headers: optional_string_map
+      cookie: optional_string
+      cookie_jar: optional_string
       service: optional_enum_http_https_web
       auth_mode: optional_anonymous_or_configured_credential
       username: optional_configured_username
@@ -252,6 +254,7 @@ tools:
       timeout_seconds: optional_integer
       tech_detect: optional_boolean
       follow_redirects: optional_boolean
+      cookie: optional_string
     output_parser: httpx_jsonl_parser
 
   - id: webshell_probe
@@ -301,6 +304,24 @@ tools:
       script: optional_json
     output_parser: json_output_parser
     notes: Headless Chromium verification (playwright) for XSS/redirect/webshell/client-side markers. Requires pip install playwright && python -m playwright install chromium.
+
+  - id: browser_challenge_solve
+    binary: python3
+    category: browser_validation
+    phases: [web_surface, safe_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 120
+    max_timeout_seconds: 300
+    input_schema:
+      url: url
+      max_wait_seconds: optional_integer
+      cookie_jar_path: optional_string
+      screenshot: optional_string
+    output_parser: json_output_parser
+    policy:
+      path_allowlist_fields: [cookie_jar_path, screenshot]
+    notes: Headless Chromium challenge observation (River Security / Cloudflare / Akamai / AWS WAF / Incapsula) that executes the page, waits for network idle, detects challenge markers, collects cookies and optionally writes a replayable cookie jar. Observation-only; requires pip install playwright && python -m playwright install chromium.
 
   - id: subfinder_passive
     binary: subfinder

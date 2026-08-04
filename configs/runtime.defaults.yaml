@@ -180,13 +180,13 @@ connectors:
         notes: Optional connector. Probe its read-only tools/list catalog, then approve and enable the server as one trust boundary.
         approval_status: pending
       - id: cve
-        enabled: false
+        enabled: true
         transport: stdio
         command: [npx, -y, cve-mcp@0.2.0]
         risk_level: low
         prompt_hint: Retrieve public CVE context as Knowledge, never as target observation evidence.
-        notes: Optional connector. Probe its read-only tools/list catalog, then approve and enable the server as one trust boundary.
-        approval_status: pending
+        notes: Enabled for real-testing CVE enrichment. Public CVE context is Knowledge, not target observation evidence.
+        approval_status: approved
       - id: osint
         enabled: false
         transport: stdio

@@ -536,7 +536,7 @@ command -v hydra curl python3
 python3 services/web-intel-agent/netsec_web_intel_agent/browser_verify.py --url https://example.com
 ```
 
-代理转发验证（SOCKS/HTTP，配合 pivot 场景）使用 curl 自带 `-x`，无需安装。`webshell_probe`、`proxy_request`、`browser_verify`、`hydra_wordlist_brute` 均为人工门禁工具，出现在 Host 阶段工具目录；未安装 Playwright 时 `browser_verify` 会返回明确安装提示，不影响其他工具。Burp 系列工具面向 Professional REST API：社区版无 API，系统在 `integrations.burp.enabled=false` 下自动降级；激活 Pro 后按使用手册 6.1 配置即可。
+代理转发验证（SOCKS/HTTP，配合 pivot 场景）使用 curl 自带 `-x`，无需安装。`webshell_probe`、`proxy_request`、`browser_verify`、`hydra_wordlist_brute` 均为人工门禁工具，出现在 Host 阶段工具目录；`browser_challenge_solve` 是观察级低风险工具（safe_mode 可用），用于执行反爬/WAF JS 挑战并生成可重放的 Cookie jar，再把 Cookie 通过 `curl_http_probe`/`httpx_probe` 的 `cookie`/`cookie_jar` 参数带回探测。未安装 Playwright 时两个 browser 工具都会返回明确安装提示，不影响其他工具。Burp 系列工具面向 Professional REST API：社区版无 API，系统在 `integrations.burp.enabled=false` 下自动降级；激活 Pro 后按使用手册 6.1 配置即可。
 
 ### 13.6 工具预检
 
@@ -1556,6 +1556,8 @@ cve-mcp@0.2.0
 osint-mcp-server@0.2.0
 ```
 
+`cve` connector 默认已启用并批准（VulnCheck/AttackerKB 等只读 CVE 情报工具），供 Agent 把指纹映射到已知漏洞；`github-security` 与 `osint` 保持待审批，按需启用。
+
 可选密钥文件：
 
 ```text
@@ -1818,8 +1820,24 @@ curl -fsS -X POST http://127.0.0.1:8000/knowledge:search \
 
 预期数量基线：
 
-- 普通精选插件至少 3 个。
+- 普通精选插件至少 4 个（含 WAF/反爬挑战处理）。
 - CyberStrike 索引插件 152 个。
+
+知识检索内置回退验证（不依赖向量栈即可命中）：
+```bash
+curl -fsS -X POST http://127.0.0.1:8000/knowledge:search \
+  -H 'Content-Type: application/json' \
+  -d '{"query":"OWASP API Security Top 10 SSRF","max_results":3}' | jq '.hits | length'
+```
+预期至少返回 OWASP API Security Top 10 / CWE Top 25 内置来源；返回 0 时检查 `knowledge/` 内置文件是否随代码更新，以及控制面日志中的 Knowledge bootstrap 告警。
+
+浏览器挑战通道验证：
+```bash
+python3 services/web-intel-agent/netsec_web_intel_agent/browser_verify.py \
+  --url https://example.com --mode challenge --challenge-wait 15 \
+  --cookie-jar /tmp/challenge-cookies.json
+```
+成功返回 `challenge_markers`、`solved` 与 Cookie 集合；随后可用 `curl_http_probe` 的 `cookie_jar` 参数重放。未安装 Playwright 时返回明确安装提示。
 
 验证：
 

@@ -5288,9 +5288,20 @@ def test_control_plane_api_exposes_agent_tool_capability_catalog() -> None:
     ), "LLM-visible catalog must not advertise v2_* ids without a Tool Runtime executor"
     assert any(tool["tool_interface"] == "native_adapter" for tool in payload["callable_tools"] + payload["unavailable_tools"])
     external_servers = payload["external_mcp_servers"]
-    assert {server["server_id"] for server in external_servers} == {"github-security", "cve", "osint"}
-    assert all(server["availability"] == "disabled" for server in external_servers)
-    assert all(server["approval_status"] == "pending" for server in external_servers)
+    by_id = {server["server_id"]: server for server in external_servers}
+    assert set(by_id) == {"github-security", "cve", "osint"}
+    assert by_id["cve"]["availability"] == "configured"
+    assert by_id["cve"]["approval_status"] == "approved"
+    assert all(
+        server["availability"] == "disabled"
+        for server in external_servers
+        if server["server_id"] != "cve"
+    )
+    assert all(
+        server["approval_status"] == "pending"
+        for server in external_servers
+        if server["server_id"] != "cve"
+    )
     assert payload["metrics"]["external_mcp_server_count"] == 3
     assert payload["discovery_strategy"]
     assert "optional_external_mcp_clients" in payload["tool_runtime_model"]
@@ -6038,6 +6049,68 @@ def test_control_plane_resource_read_assets_uri(tmp_path: Path) -> None:
     assert single_response.status == "ok"
     assert single_response.resolved_uri == f"netsec://assets/{asset_id}"
     assert '"www.example.test"' in single_response.text
+
+
+def test_auto_forced_skill_refs_maps_coverage_and_findings() -> None:
+    from netsec_control_plane.app import _auto_forced_skill_refs
+
+    refs = _auto_forced_skill_refs(
+        web_coverage_values=("live", "waf_blocked"),
+        waf="RiverSecurity",
+        finding_categories=("Server-Side Request Forgery", "API Security"),
+        finding_titles=("JWT alg none accepted",),
+    )
+
+    assert "waf-challenge-bypass" in refs
+    assert "attack-ssrf" in refs
+    assert "attack-jwt" in refs
+    assert "wstg-logic-client-api" in refs
+
+    api_only = _auto_forced_skill_refs(finding_categories=("API Security",))
+    assert "wstg-logic-client-api" in api_only
+    # Short keywords like "api" must not fire inside unrelated words.
+    no_false_api = _auto_forced_skill_refs(finding_categories=("Capitalization issue",))
+    assert "wstg-logic-client-api" not in no_false_api
+
+
+def test_search_agent_knowledge_falls_back_to_registry_when_catalog_empty() -> None:
+    from types import SimpleNamespace
+
+    from netsec_control_plane.app import _search_agent_knowledge
+
+    class FakeCatalog:
+        def search(self, query: object, **kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(hits=())
+
+    class FakeRegistry:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def search(self, query: object) -> SimpleNamespace:
+            self.calls += 1
+            return SimpleNamespace(hits=(SimpleNamespace(marker="registry-hit"),))
+
+    registry = FakeRegistry()
+    hits = _search_agent_knowledge(
+        SimpleNamespace(query="ssrf testing"),
+        knowledge_registry=registry,
+        knowledge_sql_store=None,
+        knowledge_embedding_provider=None,
+        knowledge_catalog_store=FakeCatalog(),
+    )
+
+    assert registry.calls == 1
+    assert hits[0].marker == "registry-hit"
+
+
+def test_builtin_knowledge_files_load_in_registry() -> None:
+    from netsec_knowledge_service import KnowledgeRegistry
+
+    registry = KnowledgeRegistry(root=Path.cwd() / "knowledge")
+    source_ids = {source.source_id for source in registry.list_sources()}
+
+    assert "owasp.api-security-top10" in source_ids
+    assert "cwe.top25.2023" in source_ids
 
 
 def test_agent_context_marks_older_refreshable_tool_envelopes_superseded() -> None:

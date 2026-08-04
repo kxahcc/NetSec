@@ -23986,8 +23986,23 @@ def _build_agent_context_response(
         mission_id=mission_id,
         conversation_id=conversation_id,
     )
+    auto_skill_refs = _auto_forced_skill_refs(
+        web_coverage_values=(asset.web_coverage for asset in target_assets),
+        waf=assessment.web_surface.waf if assessment is not None else None,
+        finding_categories=(
+            (finding.category for finding in assessment.candidate_findings)
+            if assessment is not None
+            else ()
+        ),
+        finding_titles=(
+            (finding.title for finding in assessment.candidate_findings)
+            if assessment is not None
+            else ()
+        ),
+    )
+    skill_refs = tuple(dict.fromkeys((*selected_skill_refs, *auto_skill_refs)))
     forced_skill_contents: list[AgentForcedSkillContent] = []
-    for ref in selected_skill_refs:
+    for ref in skill_refs:
         try:
             selected_skill = skill_registry.get_skill(_skill_name_from_ref(ref))
         except FileNotFoundError:
@@ -24695,6 +24710,97 @@ def _build_agent_skill_context(
     )
 
 
+_SKILL_FAMILY_RULES: tuple[tuple[str, str], ...] = (
+    ("sql injection", "wstg-inpv-05"),
+    ("sqli", "wstg-inpv-05"),
+    ("cross-site scripting", "wstg-clnt-01"),
+    ("xss", "wstg-clnt-01"),
+    ("server-side request forgery", "attack-ssrf"),
+    ("ssrf", "attack-ssrf"),
+    ("template injection", "attack-ssti"),
+    ("ssti", "attack-ssti"),
+    ("xml external entity", "attack-xxe"),
+    ("xxe", "attack-xxe"),
+    ("jwt", "attack-jwt"),
+    ("idor", "attack-idor-automation"),
+    ("cors", "attack-cors"),
+    ("graphql", "attack-graphql"),
+    ("websocket", "attack-websocket"),
+    ("open redirect", "attack-open-redirect"),
+    ("host header", "attack-host-header"),
+    ("cache poisoning", "attack-cache-poison"),
+    ("request smuggling", "attack-request-smuggling"),
+    ("prototype pollution", "attack-prototype-pollution"),
+    ("race condition", "attack-race-condition"),
+    ("rate limit", "attack-rate-limit-bypass"),
+    ("subdomain takeover", "attack-subdomain-takeover"),
+    ("river security", "waf-challenge-bypass"),
+    ("ruishu", "waf-challenge-bypass"),
+    ("瑞数", "waf-challenge-bypass"),
+    ("cloudflare", "waf-challenge-bypass"),
+    ("akamai", "waf-challenge-bypass"),
+    ("incapsula", "waf-challenge-bypass"),
+    ("aws waf", "waf-challenge-bypass"),
+    ("waf", "waf-challenge-bypass"),
+    ("challenge", "waf-challenge-bypass"),
+    ("api", "wstg-logic-client-api"),
+)
+
+
+def _auto_forced_skill_refs(
+    *,
+    web_coverage_values: Iterable[str] = (),
+    waf: str | None = None,
+    finding_categories: Iterable[str] = (),
+    finding_titles: Iterable[str] = (),
+) -> tuple[str, ...]:
+    """Map observed coverage and candidate findings to attack Skills.
+
+    Stage 1 routinely stops at "WAF blocked" or a candidate family without
+    loading the matching procedure.  Forcing those Skill bodies into the
+    execution envelope makes the next stage operate from real methodology
+    instead of relying on the model to call skill_load on its own.
+    """
+
+    texts: list[str] = []
+    for value in web_coverage_values:
+        if str(value or "").strip().lower() == "waf_blocked":
+            texts.append("waf blocked")
+    if waf:
+        texts.append(str(waf))
+    texts.extend(str(item or "") for item in finding_categories)
+    texts.extend(str(item or "") for item in finding_titles)
+
+    refs: list[str] = []
+    for raw in texts:
+        text = " ".join(str(raw).lower().replace("-", " ").replace("_", " ").split())
+        if not text:
+            continue
+        for keyword, ref in _SKILL_FAMILY_RULES:
+            if ref in refs:
+                continue
+            if _skill_keyword_matches(text, keyword):
+                refs.append(ref)
+    return tuple(refs)
+
+
+def _skill_keyword_matches(text: str, keyword: str) -> bool:
+    """Whole-word match for short keywords, substring otherwise."""
+
+    if any(ord(char) > 127 for char in keyword):
+        return keyword in text
+    normalized_keyword = " ".join(keyword.lower().replace("-", " ").replace("_", " ").split())
+    if len(normalized_keyword) <= 3:
+        words = set(text.split())
+        return normalized_keyword in words or any(
+            word.startswith(f"{normalized_keyword}-")
+            or word.endswith(f"-{normalized_keyword}")
+            or f"-{normalized_keyword}-" in word
+            for word in words
+        )
+    return normalized_keyword in text
+
+
 def _build_agent_knowledge_query(
     request: AgentContextRequest,
     *,
@@ -24791,7 +24897,7 @@ def _search_agent_knowledge(
         # and is already rich enough for hybrid retrieval.  Skipping the
         # synchronous LLM rewrite keeps context assembly fast and reliable;
         # interactive /knowledge/search still uses the rewrite pipeline.
-        return knowledge_catalog_store.search(
+        catalog_hits = knowledge_catalog_store.search(
             query,
             skip_query_rewrite=True,
             # Bootstrap context should be available before the first model
@@ -24801,6 +24907,13 @@ def _search_agent_knowledge(
             query_embedding_timeout_seconds=4.0,
             bounded_candidates_only=True,
         ).hits
+        if catalog_hits:
+            return catalog_hits
+        # A healthy vector/catalog backend returning zero hits is a legitimate
+        # miss, but a degraded or not-yet-indexed backend must not silently
+        # empty the Knowledge lane.  Fall back to the portable filesystem
+        # projection so builtin reviewed knowledge still reaches the Agent.
+        return knowledge_registry.search(query).hits
     if knowledge_sql_store is not None and knowledge_sql_store.has_indexed_documents():
         return knowledge_sql_store.search(query, embedding_provider=knowledge_embedding_provider).hits
     return knowledge_registry.search(query).hits

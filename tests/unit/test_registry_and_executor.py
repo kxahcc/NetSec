@@ -871,6 +871,105 @@ def test_httpx_tech_detect_falls_back_offline_with_note(
     assert "model.json" in output.summary
 
 
+def test_curl_http_probe_supports_cookie_replay(tmp_path: Path) -> None:
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    store = EvidenceStore(tmp_path)
+    executor = ToolExecutor(store, dry_run=True, registry=registry)
+    tool = registry.get("curl_http_probe")
+
+    output = executor.execute(
+        tool,
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall(
+                tool.id,
+                {
+                    "url": "https://example.test/",
+                    "cookie": "session=abc123",
+                    "cookie_jar": "artifacts/runs/run-a/challenge-cookies.json",
+                },
+            ),
+        ),
+    )
+
+    assert output.status == "dry_run"
+    assert "-H" in output.command
+    assert "Cookie: <redacted>" in output.command
+    assert "-b" in output.command
+    assert "artifacts/runs/run-a/challenge-cookies.json" in output.command
+
+    blocked = executor.execute(
+        tool,
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall(tool.id, {"url": "https://example.test/", "cookie_jar": "/etc/passwd"}),
+        ),
+    )
+    assert blocked.status == "invalid_arguments"
+    assert "cookie_jar" in blocked.summary
+
+
+def test_httpx_probe_supports_cookie_header(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent.core import executor as executor_module
+
+    monkeypatch.setattr(executor_module, "_httpx_tech_detect_model_missing", lambda: False)
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    store = EvidenceStore(tmp_path)
+    executor = ToolExecutor(store, dry_run=True, registry=registry)
+    tool = registry.get("httpx_probe")
+
+    output = executor.execute(
+        tool,
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall(
+                tool.id,
+                {
+                    "urls_or_hosts": ["https://example.test"],
+                    "cookie": "iP188UAHhEoDO=abc",
+                },
+            ),
+        ),
+    )
+
+    assert output.status == "dry_run"
+    assert "-H" in output.command
+    assert "Cookie: iP188UAHhEoDO=abc" in output.command
+
+
+def test_browser_challenge_solve_builds_challenge_command(tmp_path: Path) -> None:
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    store = EvidenceStore(tmp_path)
+    executor = ToolExecutor(store, dry_run=True, registry=registry)
+    tool = registry.get("browser_challenge_solve")
+
+    output = executor.execute(
+        tool,
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall(
+                tool.id,
+                {
+                    "url": "https://example.test/",
+                    "max_wait_seconds": 20,
+                    "cookie_jar_path": "artifacts/runs/run-a/challenge-cookies.json",
+                },
+            ),
+        ),
+    )
+
+    assert output.status == "dry_run"
+    assert "--mode" in output.command
+    assert "challenge" in output.command
+    assert "--challenge-wait" in output.command
+    assert "20" in output.command
+    assert "--cookie-jar" in output.command
+
+
 def test_command_template_blocks_unsafe_paths_and_values(tmp_path: Path) -> None:
     registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
