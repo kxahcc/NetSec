@@ -2148,6 +2148,10 @@ class _TaskToolRuntime:
             }
             if tool_id in AGENT_GRAPH_TOOL_IDS:
                 return self._call_agent_graph_tool(tool_id, arguments)
+            if tool_id in INTERACTION_TOOL_IDS:
+                return self._call_interaction_tool(tool_id, arguments)
+            if tool_id in ATTACK_CHAIN_TOOL_IDS:
+                return self._call_attack_chain_tool(tool_id, arguments)
         else:
             confirmed = self._consume_tool_gate(tool_id, arguments)
         tool_id = _canonical_knowledge_tool_id(tool_id)
@@ -4159,6 +4163,25 @@ def _clear_agent_inbox(
     task_id = str(task.get("task_id") or "")
     if not task_id:
         return
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    message_ids = metadata.get("agent_inbox_message_ids") or ()
+    agent_id = str(
+        metadata.get("agent_graph_agent_id") or task_id
+    )
+    if message_ids:
+        try:
+            client.post_json(
+                (
+                    f"/engagements/{quote(config.engagement_id, safe='')}/agent-graph/"
+                    f"agents/{quote(agent_id, safe='')}:ack"
+                ),
+                {
+                    "message_ids": [str(item) for item in message_ids if str(item)],
+                    "actor_id": config.actor_id,
+                },
+            )
+        except Exception:  # noqa: BLE001 - best-effort; a duplicate inbox is harmless.
+            pass
     try:
         client.post_json(
             f"{task_path}:update",
@@ -4170,6 +4193,7 @@ def _clear_agent_inbox(
                     "agent_wait_state": "active",
                     "agent_pending_messages": 0,
                     "agent_inbox_messages": [],
+                    "agent_inbox_message_ids": [],
                 },
             },
         )

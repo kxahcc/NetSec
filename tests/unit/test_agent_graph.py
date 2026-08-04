@@ -169,6 +169,142 @@ def test_agent_graph_status_is_synced_from_runtime_task_terminal_state() -> None
     assert agent.status == "failed"
 
 
+def test_agent_finish_delivers_exactly_one_completion_message_to_parent() -> None:
+    events = (
+        _event(
+            "e1",
+            "agent_graph.registered",
+            {
+                "agent_id": "task.parent",
+                "name": "Supervisor",
+                "role": "supervisor",
+                "worker_kind": "supervisor",
+                "task_id": "task.parent",
+            },
+        ),
+        _event(
+            "e2",
+            "agent_graph.registered",
+            {
+                "agent_id": "subagent_abc",
+                "parent_id": "task.parent",
+                "name": "Child",
+                "role": "subagent",
+                "worker_kind": "subagent",
+                "task_id": "task.sub",
+            },
+        ),
+        _event(
+            "e3",
+            "agent_graph.completed",
+            {
+                "agent_id": "subagent_abc",
+                "task_id": "task.sub",
+                "success": True,
+                "result_summary": "done",
+                "report_to_parent": True,
+            },
+        ),
+    )
+    snapshot = build_agent_graph_snapshot(engagement_id="eng-graph", events=events)
+    parent = next(item for item in snapshot.agents if item.agent_id == "task.parent")
+    child = next(item for item in snapshot.agents if item.agent_id == "subagent_abc")
+    assert parent.pending_message_count == 1
+    assert child.status == "completed"
+    assert len(snapshot.messages) == 1
+    assert snapshot.messages[0].target_agent_id == "task.parent"
+    assert snapshot.messages[0].message_type == "completion"
+
+
+def test_agent_finish_completion_message_uses_stable_message_id() -> None:
+    events = (
+        _event(
+            "e1",
+            "agent_graph.registered",
+            {
+                "agent_id": "task.parent",
+                "name": "Supervisor",
+                "role": "supervisor",
+                "worker_kind": "supervisor",
+                "task_id": "task.parent",
+            },
+        ),
+        _event(
+            "e2",
+            "agent_graph.registered",
+            {
+                "agent_id": "subagent_abc",
+                "parent_id": "task.parent",
+                "name": "Child",
+                "role": "subagent",
+                "worker_kind": "subagent",
+                "task_id": "task.sub",
+            },
+        ),
+        _event(
+            "e3",
+            "agent_graph.completed",
+            {
+                "agent_id": "subagent_abc",
+                "task_id": "task.sub",
+                "message_id": "msg_completion_123",
+                "success": True,
+                "result_summary": "done",
+                "report_to_parent": True,
+            },
+        ),
+    )
+    snapshot = build_agent_graph_snapshot(engagement_id="eng-graph", events=events)
+    assert len(snapshot.messages) == 1
+    assert snapshot.messages[0].message_id == "msg_completion_123"
+    assert snapshot.messages[0].consumed_at is None
+
+
+def test_clear_agent_inbox_acks_recorded_message_ids() -> None:
+    from netsec_control_plane.agent_worker_runner import (
+        AgentWorkerRunnerConfig,
+        _clear_agent_inbox,
+    )
+
+    class _FakeClient:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict[str, object]]] = []
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            self.posts.append((path, payload))
+            return {}
+
+        def get_json(self, path: str) -> dict[str, object]:
+            return {}
+
+    client = _FakeClient()
+    _clear_agent_inbox(
+        client,
+        AgentWorkerRunnerConfig(
+            control_plane_url="http://control-plane.test",
+            engagement_id="eng-test",
+            actor_id="test",
+        ),
+        task_path="/engagements/eng-test/agent-runtime/tasks/task.sub",
+        task={
+            "task_id": "task.sub",
+            "metadata": {
+                "agent_graph_agent_id": "subagent_abc",
+                "agent_inbox_message_ids": ["msg_completion_123"],
+                "agent_inbox_messages": ["report"],
+            },
+        },
+    )
+    assert any(path.endswith("/agents/subagent_abc:ack") for path, _payload in client.posts)
+    ack_payload = next(
+        payload
+        for path, payload in client.posts
+        if path.endswith("/agents/subagent_abc:ack")
+    )
+    assert ack_payload["message_ids"] == ["msg_completion_123"]
+    assert any(path.endswith(":update") for path, _payload in client.posts)
+
+
 def test_agent_message_delivery_marks_pending_and_consumption_clears_it() -> None:
     events = (
         _event(

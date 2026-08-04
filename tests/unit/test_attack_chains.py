@@ -163,3 +163,55 @@ def test_materialize_is_idempotent_and_skips_single_host_paths() -> None:
     )
     assert len(chains) == 1
     assert chains[0].path_id == "path-1"
+
+
+def test_agent_runner_dispatches_attack_chain_tools_via_nested_tool_call() -> None:
+    from netsec_control_plane.agent_worker_runner import (
+        AgentWorkerRunnerConfig,
+        _TaskToolRuntime,
+    )
+
+    class _FakeClient:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict[str, object]]] = []
+            self.gets: list[str] = []
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            self.posts.append((path, payload))
+            return {"chain": {"chain_id": "chain-1", "steps": []}}
+
+        def get_json(self, path: str) -> dict[str, object]:
+            self.gets.append(path)
+            return {"chains": []}
+
+    client = _FakeClient()
+    runtime = _TaskToolRuntime(
+        client=client,
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://control-plane.test",
+            engagement_id="eng-test",
+            actor_id="test",
+        ),
+        task={
+            "task_id": "task.web",
+            "metadata": {},
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+        },
+        envelope={"risk_mode": "safe_mode"},
+    )
+
+    runtime._call_tool_runtime(
+        "tool_call",
+        {"tool_id": "attack_chain_view", "arguments": {}},
+    )
+    assert client.gets[0].endswith("/attack-chains")
+
+    runtime._call_tool_runtime(
+        "tool_call",
+        {
+            "tool_id": "attack_chain_advance",
+            "arguments": {"chain_id": "chain-1", "step_id": "step-1", "status": "validated"},
+        },
+    )
+    assert client.posts[0][0].endswith("/attack-chains/chain-1:advance-step")

@@ -222,6 +222,8 @@ def advance_attack_chain(
     chain = next((item for item in chains if item.chain_id == chain_id), None)
     if chain is None:
         raise ValueError(f"unknown attack chain {chain_id}")
+    if chain.status == "completed":
+        raise ValueError(f"attack chain {chain_id} is already completed")
     if chain.current_step_id != request.step_id:
         raise ValueError(
             f"attack chain {chain_id} is at step {chain.current_step_id}, not {request.step_id}"

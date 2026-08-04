@@ -114,6 +114,13 @@ class AgentGraphMessageRequest(BaseModel):
     actor_id: str = Field(default="agent_worker", min_length=1, max_length=120)
 
 
+class AgentGraphAckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message_ids: tuple[str, ...] = Field(min_length=1)
+    actor_id: str = Field(default="agent_worker", min_length=1, max_length=120)
+
+
 class AgentGraphWaitRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

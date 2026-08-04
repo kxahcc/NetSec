@@ -113,3 +113,44 @@ def test_agent_runner_dispatches_interaction_tools_via_control_plane() -> None:
     runtime._call_tool_runtime("interaction_start", {"purpose": "ssrf probe", "ttl_seconds": 600})
     assert client.posts[0][0] == "/interactions:start"
     assert client.posts[0][1]["purpose"] == "ssrf probe"
+
+
+def test_agent_runner_dispatches_interaction_tools_via_nested_tool_call() -> None:
+    class _FakeClient:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict[str, object]]] = []
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            self.posts.append((path, payload))
+            return {
+                "token": "t0k3n",
+                "callback_url": "http://127.0.0.1:19090/t0k3n",
+                "expires_at": "2026-01-01T00:00:00+00:00",
+                "records": [],
+            }
+
+        def get_json(self, path: str) -> dict[str, object]:
+            return {}
+
+    client = _FakeClient()
+    runtime = _TaskToolRuntime(
+        client=client,
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://control-plane.test",
+            engagement_id="eng-test",
+            actor_id="test",
+        ),
+        task={
+            "task_id": "task.web",
+            "metadata": {},
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "safe_validation",
+        },
+        envelope={"risk_mode": "safe_mode"},
+    )
+
+    runtime._call_tool_runtime(
+        "tool_call",
+        {"tool_id": "interaction_poll", "arguments": {"token": "t0k3n"}},
+    )
+    assert client.posts[0][0] == "/interactions:poll"

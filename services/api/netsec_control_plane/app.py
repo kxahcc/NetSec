@@ -307,6 +307,7 @@ from .agent_conversations import (
     build_agent_conversation_summaries_from_projection,
 )
 from .agent_graph import (
+    AgentGraphAckRequest,
     AgentGraphAgentCreateRequest,
     AgentGraphFinishRequest,
     AgentGraphMessageRequest,
@@ -6471,6 +6472,15 @@ def create_app(
             task_id=target.task_id or target.agent_id,
             pending_messages=target.pending_message_count + 1,
             inbox_text=_agent_inbox_text(graph, target.agent_id, message_id, request.from_agent_id, request.message_type, request.message),
+            message_ids=(
+                *(
+                    message.message_id
+                    for message in graph.messages
+                    if message.target_agent_id == target.agent_id
+                    and message.consumed_at is None
+                ),
+                message_id,
+            ),
             actor_id=request.actor_id,
         )
         return AgentGraphMutationResponse(
@@ -6488,6 +6498,49 @@ def create_app(
                 events=active_store.list_events(engagement_id),
             ),
         )
+
+    @app.post("/engagements/{engagement_id}/agent-graph/agents/{agent_id}:ack")
+    def ack_engagement_agent_graph_messages(
+        engagement_id: str,
+        agent_id: str,
+        request: AgentGraphAckRequest,
+    ) -> dict[str, object]:
+        active_store.get_engagement(engagement_id)
+        graph = build_agent_graph_snapshot(
+            engagement_id=engagement_id,
+            events=active_store.list_events(engagement_id),
+        )
+        agent = next((item for item in graph.agents if item.agent_id == agent_id), None)
+        if agent is None:
+            raise ContractViolation(f"unknown agent {agent_id}")
+        requested = set(request.message_ids)
+        acked: list[str] = []
+        events: list[AgentEvent] = []
+        for message in graph.messages:
+            if (
+                message.message_id in requested
+                and message.target_agent_id == agent_id
+                and message.consumed_at is None
+            ):
+                events.append(
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="agent_graph.message_consumed",
+                        actor=request.actor_id,
+                        run_id="",
+                        payload={
+                            "message_id": message.message_id,
+                            "target_agent_id": agent_id,
+                        },
+                    )
+                )
+                acked.append(message.message_id)
+        return {
+            "engagement_id": engagement_id,
+            "agent_id": agent_id,
+            "acked_message_ids": acked,
+            "event_ids": [event.event_id for event in events],
+        }
 
     @app.post(
         "/engagements/{engagement_id}/agent-graph/agents/{agent_id}:wait",
@@ -6536,16 +6589,20 @@ def create_app(
                         },
                     )
                 )
-            events.extend(
-                _deliver_agent_inbox(
-                    engagement_id=engagement_id,
-                    agent_id=agent_id,
-                    task_id=agent.task_id or agent.agent_id,
-                    pending_messages=0,
-                    inbox_text="",
-                    actor_id=request.actor_id,
+            if task is not None and task.status == "waiting_agent":
+                # Messages are consumed and returned directly to the running
+                # model turn; only a task that is somehow already parked needs
+                # waking (no extra interrupt for the normal running case).
+                events.extend(
+                    _deliver_agent_inbox(
+                        engagement_id=engagement_id,
+                        agent_id=agent_id,
+                        task_id=agent.task_id or agent.agent_id,
+                        pending_messages=0,
+                        inbox_text="",
+                        actor_id=request.actor_id,
+                    )
                 )
-            )
         else:
             wait_outcome = "waiting"
             if task is not None and task.status != "waiting_agent":
@@ -6617,6 +6674,7 @@ def create_app(
             raise ContractViolation(f"unknown agent {agent_id}")
         if agent.parent_id is None and request.report_to_parent:
             raise ContractViolation("root agents cannot report to a parent; finish the task normally")
+        completion_message_id = new_message_id()
         completion_event = active_store.append_event(
             engagement_id,
             event_type="agent_graph.completed",
@@ -6628,6 +6686,7 @@ def create_app(
             payload={
                 "agent_id": agent.agent_id,
                 "task_id": agent.task_id or agent.agent_id,
+                "message_id": completion_message_id,
                 "success": request.success,
                 "result_summary": request.result_summary,
                 "findings": list(request.findings),
@@ -6639,7 +6698,6 @@ def create_app(
         if request.report_to_parent and agent.parent_id:
             parent = next((item for item in graph.agents if item.agent_id == agent.parent_id), None)
             if parent is not None:
-                message_id = new_message_id()
                 report_lines = [
                     f"== Completion report from {agent.name} ({agent.agent_id}) ==",
                     f"Status: {'SUCCESS' if request.success else 'FAILED'}",
@@ -6655,25 +6713,10 @@ def create_app(
                     report_lines.append("")
                     report_lines.append("Recommendations:")
                     report_lines.extend(f"- {item}" for item in request.final_recommendations)
-                events.append(
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="agent_graph.message_delivered",
-                        actor=request.actor_id,
-                        run_id="",
-                        mission_id=None,
-                        conversation_id=_task_conversation_id_for_agent(engagement_id, parent.task_id or parent.agent_id),
-                        graph_run_id=None,
-                        payload={
-                            "message_id": message_id,
-                            "target_agent_id": parent.agent_id,
-                            "from_agent_id": agent.agent_id,
-                            "message_type": "completion",
-                            "priority": "high",
-                            "content": "\n".join(report_lines),
-                        },
-                    )
-                )
+                # The agent_graph.completed projection already delivers exactly
+                # one completion message to the parent's inbox; writing another
+                # message_delivered here duplicated the report and inflated the
+                # pending counter.  Only wake/queue the parent inbox here.
                 events.extend(
                     _deliver_agent_inbox(
                         engagement_id=engagement_id,
@@ -6683,10 +6726,19 @@ def create_app(
                         inbox_text=_agent_inbox_text(
                             graph,
                             parent.agent_id,
-                            message_id,
+                            completion_message_id,
                             agent.agent_id,
                             "completion",
                             "\n".join(report_lines),
+                        ),
+                        message_ids=(
+                            *(
+                                message.message_id
+                                for message in graph.messages
+                                if message.target_agent_id == parent.agent_id
+                                and message.consumed_at is None
+                            ),
+                            completion_message_id,
                         ),
                         actor_id=request.actor_id,
                     )
@@ -6942,6 +6994,7 @@ def create_app(
         task_id: str,
         pending_messages: int,
         inbox_text: str,
+        message_ids: tuple[str, ...] = (),
         actor_id: str,
     ) -> tuple[AgentEvent, ...]:
         snapshot = current_engagement_agent_runtime(engagement_id)
@@ -6970,6 +7023,7 @@ def create_app(
                                 "agent_wait_state": "woken",
                                 "agent_pending_messages": max(0, pending_messages),
                                 "agent_inbox_messages": existing_inbox,
+                                "agent_inbox_message_ids": list(message_ids),
                             },
                         },
                     },
@@ -6996,6 +7050,7 @@ def create_app(
                             "agent_wait_state": "active",
                             "agent_pending_messages": max(0, pending_messages),
                             "agent_inbox_messages": existing_inbox,
+                            "agent_inbox_message_ids": list(message_ids),
                         },
                     },
                 },
@@ -23089,6 +23144,11 @@ def _operator_event_summary(event: AgentEvent) -> str:
             f"Operator 追加指令已解析 [{payload.get('amendment_kind')}]: "
             f"{_compact_event_text(payload.get('summary'), 240)}; "
             f"需确认={payload.get('requires_confirmation', False)}."
+        )
+    if event_type == "operator_intake.amend_failed":
+        return (
+            "Operator 追加指令解析失败（已记录，未阻塞会话）: "
+            f"{_compact_event_text(payload.get('error'), 200)}."
         )
     if event_type == "engagement.created":
         roots = _scope_roots_from_event(payload)
