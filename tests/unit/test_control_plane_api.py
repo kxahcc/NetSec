@@ -5537,7 +5537,7 @@ def test_control_plane_api_reconciles_reprocesses_and_purges_knowledge_sources()
                 status="active",
             )
         )
-        client = TestClient(
+        with TestClient(
             create_app(
                 settings=ServerSettings(
                     database_url=database_url,
@@ -5546,38 +5546,61 @@ def test_control_plane_api_reconciles_reprocesses_and_purges_knowledge_sources()
                 knowledge_registry=registry,
                 knowledge_catalog_store=catalog,
             )
-        )
+        ) as client:
+            before = client.get("/knowledge/reconciliation")
+            adopted = client.post(
+                "/knowledge/catalog/orphan-api-source:adopt",
+                json={"actor_id": "operator", "reason": "database migration"},
+            )
+            rebuilt = client.post(
+                "/knowledge/documents/orphan-api-source:reprocess",
+                json={"actor_id": "operator", "reason": "new embedding model"},
+            )
 
-        before = client.get("/knowledge/reconciliation")
-        adopted = client.post(
-            "/knowledge/catalog/orphan-api-source:adopt",
-            json={"actor_id": "operator", "reason": "database migration"},
-        )
-        rebuilt = client.post(
-            "/knowledge/documents/orphan-api-source:reprocess",
-            json={"actor_id": "operator", "reason": "new embedding model"},
-        )
-        purged = client.request(
-            "DELETE",
-            "/knowledge/documents/orphan-api-source",
-            json={
-                "actor_id": "operator",
-                "confirmation": "orphan-api-source",
-                "reason": "remove acceptance source",
-            },
-        )
-        after = client.get("/knowledge/reconciliation")
+            assert before.status_code == 200
+            assert before.json()["orphan_sources"][0]["conversion_mode"] == "markdown_snapshot"
+            assert adopted.status_code == 200
+            assert adopted.json()["document"]["active_version"] == 1
+            assert rebuilt.status_code == 200
+            assert rebuilt.json()["job"]["status"] == "queued"
 
-        assert before.status_code == 200
-        assert before.json()["orphan_sources"][0]["conversion_mode"] == "markdown_snapshot"
-        assert adopted.status_code == 200
-        assert adopted.json()["document"]["active_version"] == 1
-        assert rebuilt.status_code == 200
-        assert rebuilt.json()["document"]["active_version"] == 2
-        assert purged.status_code == 200
-        assert purged.json()["reindex"]["source_count"] == 0
-        assert client.get("/knowledge/documents").json()["documents"] == []
-        assert after.json()["orphan_sources"] == []
+            # Reprocess is queued; maintenance processes it, then the new
+            # version becomes active.
+            maintenance = client.post("/knowledge/maintenance:run")
+            assert maintenance.json()["recovered_job_count"] == 1
+            rebuilt_after = client.get("/knowledge/documents/orphan-api-source")
+            assert rebuilt_after.json()["document"]["active_version"] == 2
+
+            before_generation = ""
+            runs = client.get("/knowledge/index-runs").json().get("index_runs") or ()
+            if runs:
+                before_generation = runs[0]["index_id"]
+            purged = client.request(
+                "DELETE",
+                "/knowledge/documents/orphan-api-source",
+                json={
+                    "actor_id": "operator",
+                    "confirmation": "orphan-api-source",
+                    "reason": "remove acceptance source",
+                },
+            )
+            assert purged.status_code == 200
+            assert purged.json()["reindex"] is None
+            assert client.get("/knowledge/documents").json()["documents"] == []
+
+            # The purge schedules a background replica rebuild; wait for the
+            # next published generation, then confirm the orphan is gone.
+            deadline = time.time() + 20
+            generation = before_generation
+            while time.time() < deadline:
+                runs = client.get("/knowledge/index-runs").json().get("index_runs") or ()
+                if runs and runs[0]["index_id"] != before_generation:
+                    generation = runs[0]["index_id"]
+                    break
+                time.sleep(0.2)
+            assert generation != before_generation
+            after = client.get("/knowledge/reconciliation")
+            assert after.json()["orphan_sources"] == []
 
 
 def test_control_plane_api_reviews_graph_candidates_and_rebuilds_the_published_generation() -> None:
