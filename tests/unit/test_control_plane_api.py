@@ -5610,7 +5610,7 @@ def test_control_plane_api_reviews_graph_candidates_and_rebuilds_the_published_g
             },
         )
         sql_store.replace_graph_candidates(source.source_id, source.version, (candidate,))
-        client = TestClient(
+        with TestClient(
             create_app(
                 settings=ServerSettings(
                     database_url=database_url,
@@ -5619,25 +5619,40 @@ def test_control_plane_api_reviews_graph_candidates_and_rebuilds_the_published_g
                 knowledge_registry=registry,
                 knowledge_catalog_store=catalog,
             )
-        )
+        ) as client:
+            before_runs = client.get("/knowledge/index-runs").json().get("index_runs") or ()
+            before_generation = before_runs[0]["index_id"] if before_runs else ""
 
-        listed = client.get("/knowledge/graph/candidates", params={"status": "candidate"})
-        reviewed = client.post(
-            "/knowledge/graph/candidates/candidate-product-review:review",
-            json={
-                "actor_id": "operator",
-                "status": "confirmed",
-                "reason": "The quoted span and canonical entity identity were manually verified.",
-            },
-        )
-        graph = client.get("/knowledge/graph", params={"source_id": source.source_id})
+            listed = client.get("/knowledge/graph/candidates", params={"status": "candidate"})
+            reviewed = client.post(
+                "/knowledge/graph/candidates/candidate-product-review:review",
+                json={
+                    "actor_id": "operator",
+                    "status": "confirmed",
+                    "reason": "The quoted span and canonical entity identity were manually verified.",
+                },
+            )
 
-        assert listed.status_code == 200
-        assert listed.json()["counts"]["candidate"] == 1
-        assert reviewed.status_code == 200
-        assert reviewed.json()["candidate"]["review"]["actor_id"] == "operator"
-        assert reviewed.json()["reindex"]["index_id"]
-        assert any(node["node_id"] == "product:reviewed-product" for node in graph.json()["nodes"])
+            assert listed.status_code == 200
+            assert listed.json()["counts"]["candidate"] == 1
+            assert reviewed.status_code == 200
+            assert reviewed.json()["candidate"]["review"]["actor_id"] == "operator"
+            assert reviewed.json()["reindex"] is None
+
+            # The review schedules a background replica rebuild; wait for the
+            # next published generation before asserting graph projection.
+            deadline = time.time() + 20
+            generation = before_generation
+            while time.time() < deadline:
+                runs = client.get("/knowledge/index-runs").json().get("index_runs") or ()
+                if runs and runs[0]["index_id"] != before_generation:
+                    generation = runs[0]["index_id"]
+                    break
+                time.sleep(0.2)
+            assert generation != before_generation
+
+            graph = client.get("/knowledge/graph", params={"source_id": source.source_id})
+            assert any(node["node_id"] == "product:reviewed-product" for node in graph.json()["nodes"])
 
 
 def test_control_plane_api_runs_and_persists_golden_query_evaluations() -> None:

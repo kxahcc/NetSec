@@ -3053,6 +3053,23 @@ def create_app(
     model_stream_store: dict[str, deque[dict[str, Any]]] = {}
     model_stream_lock = threading.RLock()
     _MODEL_STREAM_ENTRY_LIMIT = 400
+    # Mutations that would otherwise trigger a full synchronous reindex
+    # (graph candidate review, purge, rollback) signal this event instead; a
+    # background worker rebuilds derived replicas once, so HTTP requests stay
+    # fast and the frontend can poll index runs for progress.
+    knowledge_reindex_pending = threading.Event()
+    knowledge_reindex_lock = threading.Lock()
+
+    def _deferred_knowledge_reindex_loop() -> None:
+        while True:
+            knowledge_reindex_pending.wait()
+            knowledge_reindex_pending.clear()
+            try:
+                with knowledge_reindex_lock:
+                    active_knowledge_catalog_store.reindex()
+            except Exception:  # noqa: BLE001 - replica rebuild must never kill the loop.
+                pass
+            time.sleep(2)
     _MODEL_STREAM_KEY_LIMIT = 200
 
     def _model_stream_tail(key: str, after: int) -> dict[str, Any]:
@@ -3155,9 +3172,16 @@ def create_app(
             dns_interaction_server.start()
         if knowledge_maintenance_daemon is not None:
             knowledge_maintenance_daemon.start()
+        knowledge_reindex_thread = threading.Thread(
+            target=_deferred_knowledge_reindex_loop,
+            name="knowledge-deferred-reindex",
+            daemon=True,
+        )
+        knowledge_reindex_thread.start()
         try:
             yield
         finally:
+            knowledge_reindex_pending.set()
             if dns_interaction_server is not None:
                 dns_interaction_server.stop()
             if interaction_server is not None:
@@ -11436,8 +11460,11 @@ def create_app(
                 actor_id=request.actor_id,
                 reason=request.reason,
             )
-            reindex = active_knowledge_catalog_store.reindex()
-            return KnowledgeGraphCandidateReviewResponse(candidate=candidate, reindex=reindex)
+            # Replica rebuild happens in the background so the review request
+            # returns immediately; the frontend polls index runs for the new
+            # generation.
+            knowledge_reindex_pending.set()
+            return KnowledgeGraphCandidateReviewResponse(candidate=candidate, reindex=None)
         except FileNotFoundError as exc:
             raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:

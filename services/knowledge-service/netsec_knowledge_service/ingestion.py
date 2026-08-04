@@ -49,6 +49,13 @@ from .models import (
 from .object_store import KnowledgeObjectRef, KnowledgeObjectStore
 
 
+# Graph extraction issues one LLM call per chunk.  Large imported corpora
+# (CyberStrike bundles, standards dumps) must not turn a single upload into a
+# multi-thousand-call LLM storm; beyond this quota the graph lane is skipped
+# and recorded as skipped_scale instead of failing the whole ingestion.
+GRAPH_EXTRACTION_MAX_CHUNKS = 60
+
+
 @dataclass(frozen=True, slots=True)
 class KnowledgeDocumentUpload:
     data: bytes
@@ -601,8 +608,16 @@ class KnowledgeDocumentIngestionService:
                     job_id=job.job_id,
                     actor_id="knowledge_ingestion_recovery",
                     retry=True,
+                    defer_reindex=True,
                 )
             )
+        if recovered:
+            # One generation rebuild for the whole recovered batch instead of
+            # N full reindexes (one per document).  The last response carries
+            # the authoritative replication result.
+            final_reindex = self.catalog_store.reindex()
+            last = recovered[-1]
+            recovered[-1] = last.model_copy(update={"reindex": final_reindex})
         return tuple(recovered)
 
     def _process(
@@ -613,6 +628,7 @@ class KnowledgeDocumentIngestionService:
         job_id: str,
         actor_id: str,
         retry: bool = False,
+        defer_reindex: bool = False,
     ) -> KnowledgeDocumentMutationResponse:
         try:
             self.document_store.update_job(
@@ -698,34 +714,47 @@ class KnowledgeDocumentIngestionService:
                     stage=KnowledgeIngestionStage.GRAPH_INDEXING,
                     status=KnowledgeIngestionJobStatus.RUNNING,
                 )
-                try:
-                    graph_candidates = graph_candidate_records_for_chunks(
-                        source,
-                        chunks,
-                        runnable=self.graph_extraction_runnable,
-                        model_name=self.graph_extraction_model or "configured-knowledge-role",
-                    )
-                    self.catalog_store.sql_store.replace_graph_candidates(
-                        source.source_id,
-                        source.version,
-                        graph_candidates,
-                    )
+                if len(chunks) > GRAPH_EXTRACTION_MAX_CHUNKS:
+                    # Large corpora would otherwise trigger one LLM call per
+                    # chunk.  Skipping the derived graph lane keeps ingestion
+                    # fast and marks the lane explicitly instead of failing it.
                     graph_extraction = {
-                        "status": "synced",
-                        "candidate_count": len(graph_candidates),
-                        "confirmed_count": sum(1 for item in graph_candidates if item.status.value == "confirmed"),
-                        "review_count": sum(1 for item in graph_candidates if item.status.value == "candidate"),
-                        "rejected_count": sum(1 for item in graph_candidates if item.status.value == "rejected"),
-                        "model": self.graph_extraction_model,
-                    }
-                except Exception as exc:  # noqa: BLE001 - graph is a rebuildable derived lane.
-                    graph_extraction = {
-                        "status": "failed",
+                        "status": "skipped_scale",
                         "candidate_count": 0,
+                        "chunk_count": len(chunks),
+                        "max_chunk_count": GRAPH_EXTRACTION_MAX_CHUNKS,
                         "model": self.graph_extraction_model,
-                        "error_type": type(exc).__name__,
-                        "message": str(exc)[:500],
+                        "reason": "chunk count exceeds graph extraction quota; candidate extraction skipped",
                     }
+                else:
+                    try:
+                        graph_candidates = graph_candidate_records_for_chunks(
+                            source,
+                            chunks,
+                            runnable=self.graph_extraction_runnable,
+                            model_name=self.graph_extraction_model or "configured-knowledge-role",
+                        )
+                        self.catalog_store.sql_store.replace_graph_candidates(
+                            source.source_id,
+                            source.version,
+                            graph_candidates,
+                        )
+                        graph_extraction = {
+                            "status": "synced",
+                            "candidate_count": len(graph_candidates),
+                            "confirmed_count": sum(1 for item in graph_candidates if item.status.value == "confirmed"),
+                            "review_count": sum(1 for item in graph_candidates if item.status.value == "candidate"),
+                            "rejected_count": sum(1 for item in graph_candidates if item.status.value == "rejected"),
+                            "model": self.graph_extraction_model,
+                        }
+                    except Exception as exc:  # noqa: BLE001 - graph is a rebuildable derived lane.
+                        graph_extraction = {
+                            "status": "failed",
+                            "candidate_count": 0,
+                            "model": self.graph_extraction_model,
+                            "error_type": type(exc).__name__,
+                            "message": str(exc)[:500],
+                        }
             self.document_store.update_version(
                 document.document_id,
                 version.version,
@@ -747,8 +776,16 @@ class KnowledgeDocumentIngestionService:
                 stage=KnowledgeIngestionStage.PUBLISHING,
                 status=KnowledgeIngestionJobStatus.RUNNING,
             )
-            entry, reindex = self.catalog_store.publish_ingested_source(source, parsed.markdown)
-            replication = {**reindex.replication, "graph_candidate_extraction": graph_extraction}
+            entry, reindex = self.catalog_store.publish_ingested_source(
+                source,
+                parsed.markdown,
+                defer_reindex=defer_reindex,
+            )
+            replication = (
+                {"deferred_reindex": {"status": "pending", "reason": "batch recovery will rebuild replicas once"}}
+                if reindex is None
+                else {**reindex.replication, "graph_candidate_extraction": graph_extraction}
+            )
             degraded = any(
                 str(details.get("status")) == "failed"
                 for details in replication.values()
@@ -777,7 +814,10 @@ class KnowledgeDocumentIngestionService:
                 job_id,
                 stage=KnowledgeIngestionStage.COMPLETED,
                 status=(KnowledgeIngestionJobStatus.DEGRADED if degraded else KnowledgeIngestionJobStatus.SUCCEEDED),
-                metadata={"index_id": reindex.index_id or "", "replication": replication},
+                metadata={
+                    "index_id": reindex.index_id if reindex is not None else "",
+                    "replication": replication,
+                },
             )
             return KnowledgeDocumentMutationResponse(
                 document=published,

@@ -2254,3 +2254,78 @@ def test_catalog_query_rewrite_trace_is_visible_in_hybrid_retrieval(tmp_path: Pa
     assert response.retrieval.query_rewrite["variant_count"] == 2
     assert response.retrieval.query_rewrite["model"] == "recorded-knowledge-role"
     assert "query_rewrite_applied" in response.retrieval.notes
+
+
+def test_recoverable_jobs_skips_recent_running_and_exhausted_attempts(tmp_path: Path) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import create_engine, update
+
+    from netsec_knowledge_service.document_store import (
+        MAX_RECOVERABLE_JOB_ATTEMPTS,
+        RECOVERABLE_RUNNING_STALE_SECONDS,
+        KnowledgeDocumentSqlStore,
+    )
+    from netsec_knowledge_service.object_store import KnowledgeObjectRef
+    from netsec_knowledge_service.sql_schema import knowledge_ingestion_jobs
+
+    engine = create_engine(f"sqlite+pysqlite:///{(tmp_path / 'jobs.sqlite3').as_posix()}", future=True)
+    store = KnowledgeDocumentSqlStore(engine)
+
+    def add_job(document_id: str) -> str:
+        _version, job = store.create_version(
+            document_id=document_id,
+            source_id=document_id,
+            title=document_id,
+            original_filename=f"{document_id}.md",
+            content_type="text/markdown",
+            object_ref=KnowledgeObjectRef(
+                uri=f"raw://{document_id}",
+                sha256="0" * 64,
+                byte_size=10,
+                content_type="text/markdown",
+            ),
+            source_type=KnowledgeSourceType.IMPORTED_FILE,
+            trust_level=KnowledgeTrustLevel.OPERATOR_REVIEWED,
+            tags=(),
+            actor_id="test",
+        )
+        return job.job_id
+
+    queued_id = add_job("queued-doc")
+    recent_id = add_job("recent-doc")
+    stale_id = add_job("stale-doc")
+    exhausted_id = add_job("exhausted-doc")
+    now = datetime.now(timezone.utc)
+
+    with engine.begin() as conn:
+        conn.execute(
+            update(knowledge_ingestion_jobs)
+            .where(knowledge_ingestion_jobs.c.job_id.in_([recent_id, stale_id, exhausted_id]))
+            .values(status="running")
+        )
+        conn.execute(
+            update(knowledge_ingestion_jobs)
+            .where(knowledge_ingestion_jobs.c.job_id == recent_id)
+            .values(updated_at=now)
+        )
+        conn.execute(
+            update(knowledge_ingestion_jobs)
+            .where(knowledge_ingestion_jobs.c.job_id == stale_id)
+            .values(updated_at=now - timedelta(seconds=RECOVERABLE_RUNNING_STALE_SECONDS + 60))
+        )
+        conn.execute(
+            update(knowledge_ingestion_jobs)
+            .where(knowledge_ingestion_jobs.c.job_id == exhausted_id)
+            .values(
+                updated_at=now - timedelta(seconds=RECOVERABLE_RUNNING_STALE_SECONDS + 60),
+                attempts=MAX_RECOVERABLE_JOB_ATTEMPTS,
+            )
+        )
+
+    recovered_ids = {job.job_id for job in store.recoverable_jobs(limit=10)}
+
+    assert queued_id in recovered_ids
+    assert stale_id in recovered_ids
+    assert recent_id not in recovered_ids
+    assert exhausted_id not in recovered_ids

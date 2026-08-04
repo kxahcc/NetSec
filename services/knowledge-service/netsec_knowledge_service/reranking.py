@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, Protocol
 
@@ -53,6 +54,26 @@ class HttpCrossEncoderReranker:
         self.environ = environ if environ is not None else os.environ
         self.top_n = max(1, int(top_n))
         self.timeout_seconds = float(timeout_seconds)
+        self._last_health_check = 0.0
+        self._last_available = False
+        self._health_cache_seconds = 30.0
+
+    def available(self) -> bool:
+        """Cheap, cached reachability probe so search can skip reranking fast."""
+
+        now = time.monotonic()
+        if now - self._last_health_check < self._health_cache_seconds:
+            return self._last_available
+        ok = False
+        try:
+            with httpx.Client(timeout=1.5) as client:
+                client.get(f"{self.base_url}/health")
+                ok = True
+        except Exception:  # noqa: BLE001 - availability is best-effort.
+            ok = False
+        self._last_health_check = now
+        self._last_available = ok
+        return ok
 
     def rerank(self, query: str, documents: Sequence[str]) -> tuple[float | None, ...]:
         if not documents:

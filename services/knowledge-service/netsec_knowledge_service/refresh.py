@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import mimetypes
 import threading
 from dataclasses import dataclass
@@ -18,6 +19,9 @@ from .models import (
     KnowledgeSourceType,
     KnowledgeTrustLevel,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -343,9 +347,14 @@ class KnowledgeMaintenanceDaemon:
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
-                self.run_once()
+                summary = self.run_once()
+                if summary.recovered_job_count:
+                    logger.info(
+                        "knowledge maintenance recovered %d queued/running job(s)",
+                        summary.recovered_job_count,
+                    )
             except Exception:
-                pass
+                logger.exception("knowledge maintenance cycle failed")
             self._wake.wait(self.interval_seconds)
             self._wake.clear()
 

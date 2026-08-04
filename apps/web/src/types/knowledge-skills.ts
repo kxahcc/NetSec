@@ -443,7 +443,7 @@ export interface KnowledgeGraphCandidateReviewResponse {
     source_count: number;
     chunk_count: number;
     replication: Record<string, Record<string, unknown>>;
-  };
+  } | null;
 }
 
 export interface SkillSummary {

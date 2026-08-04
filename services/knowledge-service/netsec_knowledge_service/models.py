@@ -688,7 +688,7 @@ class KnowledgeGraphCandidateReviewResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     candidate: KnowledgeGraphCandidateRecord
-    reindex: KnowledgeReindexResponse
+    reindex: KnowledgeReindexResponse | None = None
 
 
 class KnowledgeDocumentVersionRecord(BaseModel):

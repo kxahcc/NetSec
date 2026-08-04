@@ -172,12 +172,18 @@ class KnowledgeCatalogStore:
                     notes.append(f"opensearch_bm25_failed_using_sql_fallback:{type(exc).__name__}")
             else:
                 notes.append("opensearch_replica_stale_using_sql_bm25_fallback")
+        reranker = None if skip_reranker else self.reranker
+        if reranker is not None:
+            availability = getattr(reranker, "available", None)
+            if callable(availability) and not availability():
+                notes.append("reranker_unavailable_skipped")
+                reranker = None
         return self.sql_store.search(
             query,
             embedding_provider=self.embedding_provider,
             lexical_candidates=lexical_candidates,
             retrieval_notes=tuple(notes),
-            reranker=None if skip_reranker else self.reranker,
+            reranker=reranker,
             query_embedding_timeout_seconds=query_embedding_timeout_seconds,
         )
 
@@ -287,6 +293,8 @@ class KnowledgeCatalogStore:
         self,
         source: KnowledgeSource,
         body: str,
+        *,
+        defer_reindex: bool = False,
     ) -> tuple[KnowledgeCatalogEntry, KnowledgeReindexResponse]:
         """Atomically publish a parsed document projection and rebuild replicas.
 
@@ -302,6 +310,8 @@ class KnowledgeCatalogStore:
         published = source.model_copy(update={"path": str(source_path)})
         candidate.write_text(knowledge_to_markdown(published, body), encoding="utf-8")
         candidate.replace(source_path)
+        if defer_reindex:
+            return self._entry_for_path(source_path), None  # type: ignore[return-value]
         try:
             response = self.reindex()
         except Exception:

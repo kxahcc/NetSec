@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -28,6 +28,14 @@ from .sql_schema import (
     knowledge_ingestion_jobs,
     knowledge_outbox,
 )
+
+
+# A crashed/restarted daemon leaves RUNNING jobs behind.  Without bounds, every
+# restart retries them forever and a single stuck job blocks the whole queue.
+# RUNNING jobs are only recoverable after they go stale, and each job gets a
+# finite number of recovery attempts before it is left for the operator.
+MAX_RECOVERABLE_JOB_ATTEMPTS = 8
+RECOVERABLE_RUNNING_STALE_SECONDS = 600
 
 
 class KnowledgeDocumentSqlStore:
@@ -551,6 +559,8 @@ class KnowledgeDocumentSqlStore:
         return _job_record(row)
 
     def recoverable_jobs(self, *, limit: int = 20) -> tuple[KnowledgeIngestionJobRecord, ...]:
+        now = datetime.now(timezone.utc)
+        stale_cutoff = now - timedelta(seconds=RECOVERABLE_RUNNING_STALE_SECONDS)
         with self.engine.begin() as conn:
             rows = conn.execute(
                 select(knowledge_ingestion_jobs)
@@ -563,9 +573,21 @@ class KnowledgeDocumentSqlStore:
                     )
                 )
                 .order_by(knowledge_ingestion_jobs.c.updated_at, knowledge_ingestion_jobs.c.created_at)
-                .limit(max(1, min(500, int(limit))))
+                .limit(max(1, min(500, int(limit) * 4)))
             ).mappings()
-            return tuple(_job_record(row) for row in rows)
+            candidates = tuple(_job_record(row) for row in rows)
+        filtered: list[KnowledgeIngestionJobRecord] = []
+        for record in candidates:
+            if record.attempts >= MAX_RECOVERABLE_JOB_ATTEMPTS:
+                continue
+            if record.status is KnowledgeIngestionJobStatus.RUNNING and record.updated_at > stale_cutoff:
+                # A recent RUNNING job may belong to a live worker in another
+                # process; do not double-process it.
+                continue
+            filtered.append(record)
+            if len(filtered) >= max(1, min(500, int(limit))):
+                break
+        return tuple(filtered)
 
     def touch_document_metadata(
         self,
