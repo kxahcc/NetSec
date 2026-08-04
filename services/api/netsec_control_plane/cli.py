@@ -13,7 +13,7 @@ from netsec_knowledge_service import KnowledgeEmbeddingConfig
 
 from .app import create_app
 from .flow_eval import FlowEvalRequest, run_flow_eval_scenario
-from .model_config import ModelProviderDefaults, model_defaults_from_env
+from .model_config import LocalModelConfigStore, ModelProviderDefaults, model_defaults_from_env
 from .server import ServerSettings, require_safe_bind
 from .system_config import LocalSystemConfigStore
 from .agent_worker_runner import AgentWorkerRunnerConfig, run_agent_worker_runner
@@ -562,13 +562,34 @@ def main(argv: list[str] | None = None) -> int:
     app = create_app(settings=settings, enable_background_services=True)
     print(f"NetSec V2 Web: http://{settings.host}:{settings.port}/app/")
     if settings.database_url:
-        print("Control-plane store: SQL database")
+        backend = (
+            "PostgreSQL/pgvector"
+            if str(settings.database_url).startswith("postgresql")
+            else "SQLite"
+        )
+        print(f"Control-plane store: SQL database ({backend})")
     else:
         print("Control-plane store: in-memory alpha store")
-    print(f"Default Host Agent model: {settings.model_defaults.provider}/{settings.model_defaults.model}")
+    try:
+        effective_model = LocalModelConfigStore(
+            settings.model_defaults,
+            config_path=Path(settings.model_config_path),
+            secret_path=Path(settings.model_secret_path),
+        ).get_role_status("host_pentest")
+        print(f"Default Host Agent model: {effective_model.provider}/{effective_model.model}")
+    except Exception:
+        print(f"Default Host Agent model: {settings.model_defaults.provider}/{settings.model_defaults.model}")
     print(
         "Knowledge embedding: "
         f"{settings.knowledge_embedding.provider}/{settings.knowledge_embedding.model}"
+    )
+    print(
+        "Knowledge vector index: "
+        + (
+            "pgvector (PostgreSQL ANN)"
+            if str(settings.database_url or "").startswith("postgresql")
+            else "not enabled (SQLite knowledge store)"
+        )
     )
     uvicorn.run(
         app,
