@@ -1,0 +1,4 @@
+# Development/test dependencies for the NetSec V2 workspace.
+-r requirements.txt
+pytest>=8.0
+pytest-timeout>=1.4

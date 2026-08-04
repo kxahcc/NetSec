@@ -2469,6 +2469,10 @@ def test_control_plane_api_conversation_message_retries_terminal_worker_task() -
             "next_action": "Adjust and retry.",
             "release_lease": True,
             "actor_id": "worker-1",
+            "metadata": {
+                "requires_user_confirmation": True,
+                "failure_category": "operator_review_required",
+            },
         },
     )
     assert failed.status_code == 200
@@ -2813,6 +2817,7 @@ def test_control_plane_api_returns_agent_runtime_session_cockpit() -> None:
                 "create_agent_action": True,
                 "failure_category": "operator_review_required",
                 "blocker_category": "operator_review_required",
+                "requires_user_confirmation": True,
                 "stale_or_superseded_refs": ["toolenv-cockpit-old"],
                 "reflection_outcome": {
                     "status": "strategy_adjusted",
