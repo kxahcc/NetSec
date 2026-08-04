@@ -1316,6 +1316,8 @@ def test_document_reprocess_cleanup_and_purge_rebuild_authoritative_generation(t
         "managed-lifecycle",
         KnowledgeDocumentReprocessRequest(reason="embedding and graph configuration changed"),
     )
+    recovered = service.recover_pending_jobs()
+    rebuilt = recovered[-1] if recovered else rebuilt
     purged = service.purge(
         "managed-lifecycle",
         KnowledgeDocumentPurgeRequest(
@@ -1380,6 +1382,8 @@ def test_reprocess_preserves_operator_disabled_document_availability(tmp_path: P
         "disabled-rebuild",
         KnowledgeDocumentReprocessRequest(reason="rebuild derived replicas after backend change"),
     )
+    recovered = service.recover_pending_jobs()
+    rebuilt = recovered[-1] if recovered else rebuilt
 
     assert rebuilt.document.status.value == "disabled"
     assert rebuilt.document.active_version == 2

@@ -11725,13 +11725,16 @@ def create_app(
         actor_id: str = "operator",
     ) -> KnowledgeDocumentMutationResponse:
         try:
-            return _require_knowledge_document_service(active_knowledge_document_service).retry(
+            response = _require_knowledge_document_service(active_knowledge_document_service).retry(
                 document_id,
                 version=version,
                 actor_id=actor_id,
             )
         except (FileNotFoundError, ValueError) as exc:
             raise ContractViolation(str(exc)) from exc
+        if knowledge_maintenance_daemon is not None:
+            knowledge_maintenance_daemon.wake()
+        return response
 
     @app.post("/knowledge/documents/{document_id}:reprocess", response_model=KnowledgeDocumentMutationResponse)
     def reprocess_knowledge_document(
@@ -11739,9 +11742,12 @@ def create_app(
         request: KnowledgeDocumentReprocessRequest,
     ) -> KnowledgeDocumentMutationResponse:
         try:
-            return _require_knowledge_document_service(active_knowledge_document_service).reprocess(document_id, request)
+            response = _require_knowledge_document_service(active_knowledge_document_service).reprocess(document_id, request)
         except (FileNotFoundError, ValueError) as exc:
             raise ContractViolation(str(exc)) from exc
+        if knowledge_maintenance_daemon is not None:
+            knowledge_maintenance_daemon.wake()
+        return response
 
     @app.delete(
         "/knowledge/documents/{document_id}/versions/{version}",

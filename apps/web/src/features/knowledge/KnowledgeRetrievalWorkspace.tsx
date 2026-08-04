@@ -216,7 +216,7 @@ export function KnowledgeRetrievalWorkspace({
         initialValues={{
           query: "",
           maxResults: 8,
-          rewriteMode: "auto",
+          rewriteMode: "never",
           includeUntrusted: true,
           includeExpired: false,
           contextTokenBudget: 2400,

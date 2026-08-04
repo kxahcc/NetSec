@@ -190,7 +190,16 @@ class KnowledgeDocumentIngestionService:
         if record.status not in {KnowledgeDocumentStatus.FAILED, KnowledgeDocumentStatus.DEGRADED}:
             raise ValueError("only failed or degraded document versions can be retried")
         job = self.document_store.create_retry_job(document_id, target_version, actor_id=actor_id)
-        return self._process(document=document, version=record, job_id=job.job_id, actor_id=actor_id, retry=True)
+        # Queue the retry instead of blocking the request: the maintenance
+        # daemon resumes durable queued jobs and reports stage/status through
+        # the document lifecycle.  The frontend polls status instead of
+        # waiting on one synchronous request.
+        return KnowledgeDocumentMutationResponse(
+            document=document,
+            version=record,
+            job=self.document_store.get_job(job.job_id),
+            reindex=None,
+        )
 
     def reprocess(
         self,
@@ -225,11 +234,15 @@ class KnowledgeDocumentIngestionService:
                 "reprocess_reason": request.reason or "",
             },
         )
-        return self._process(
+        # Queue the rebuild and let the maintenance daemon run the full
+        # pipeline (parse -> chunk -> embed -> BM25/Neo4j replicas).  A
+        # synchronous rebuild can take minutes when the embedding or graph
+        # model backend is slow, which blocks the Web confirm dialog.
+        return KnowledgeDocumentMutationResponse(
             document=self.document_store.get_document(document_id),
             version=version,
-            job_id=job.job_id,
-            actor_id=request.actor_id,
+            job=self.document_store.get_job(job.job_id),
+            reindex=None,
         )
 
     def reconcile_catalog(self) -> KnowledgeCatalogReconciliationResponse:

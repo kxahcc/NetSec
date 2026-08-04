@@ -326,7 +326,7 @@ export function KnowledgeDocumentWorkspace() {
           || t("knowledge.documents.reprocessFailed"),
         );
       } else if (isProcessingDocumentStatus(result.version.status)) {
-        void message.info(t("knowledge.documents.ingestQueued"));
+        void message.info(t("knowledge.documents.reprocessQueued"));
       } else {
         void message.success(t(
           result.document.status === "disabled"
