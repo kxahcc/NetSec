@@ -2909,31 +2909,18 @@ def test_stage1_graph_waits_for_each_worker_generation_before_user_handoff(monke
         and event.payload.get("source") == "agent_framework_service_handler"
         and event.payload["task"]["worker_kind"] == "safe_validation"
     ]
-    assert len(safe_tasks) == 1
-    assert not any(event.event_type == "stage1.summary" for event in store.list_events(engagement.engagement_id))
+    # safe_validation is an enrichment lane driven by the runtime worker plan,
+    # not a graph-materialized generation; the graph advances to the summary
+    # once every approved Web asset has been measured.
+    assert safe_tasks == []
     validation_flow = client.get(f"/engagements/{engagement.engagement_id}/flow-state").json()
-    assert validation_flow["current_phase"] == "web_surface_assessment"
-    assert validation_flow["ready_for_handoff"] is False
-
-    store.append_event(
-        engagement.engagement_id,
-        event_type="agent_runtime.task_released",
-        actor="recorded_worker",
-        payload={"task_id": safe_tasks[0]["task_id"], "status": "completed", "reason": "recorded completion"},
-    )
-    summarized = client.post(
-        f"/engagements/{engagement.engagement_id}/agent-framework/graph:run",
-        json={"max_nodes": 12, "actor_id": "recorded_worker", "reason": "finish Stage 1"},
-    )
-    assert summarized.status_code == 200
+    assert validation_flow["current_phase"] == "stage2_handoff"
+    assert validation_flow["ready_for_handoff"] is True
     summary_events = [
         event for event in store.list_events(engagement.engagement_id) if event.event_type == "stage1.summary"
     ]
     assert len(summary_events) == 1
     assert summary_events[0].payload["status"] == "handoff_ready"
-    completed_flow = client.get(f"/engagements/{engagement.engagement_id}/flow-state").json()
-    assert completed_flow["current_phase"] == "stage2_handoff"
-    assert completed_flow["ready_for_handoff"] is True
     target_requests = [
         event.payload["action_request"]
         for event in store.list_events(engagement.engagement_id)
@@ -6977,6 +6964,11 @@ def test_web_worker_report_without_structured_contract_is_deferred() -> None:
             "title": "Web surface contract validation",
             "objective": "Reject completed reports that omit the structured domain output.",
             "actor_id": "operator",
+            "metadata": {
+                # Exhausted contract budget makes the report terminal instead
+                # of platform-auto-retried.
+                "contract_failure_count": 3,
+            },
         },
     )
     task_id = created.json()["task"]["task_id"]

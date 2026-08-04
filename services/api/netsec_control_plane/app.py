@@ -28661,15 +28661,19 @@ def _current_flow_phase(
                 return "asset_discovery"
         return "asset_review"
     if assessment is not None and approved_assets and events:
-        validation_status = graph_worker_generation_status(
-            events,
-            worker_kind="safe_validation",
-            target_asset_ids=tuple(asset.asset_id for asset in approved_assets),
-            metadata_match={"web_assessment_id": _framework_web_assessment_id(assessment)},
-        )
-        if validation_status != "completed":
-            return "web_surface_assessment"
         if not _flow_has_stage1_summary(events):
+            # Stage 1 is not complete until the Supervisor summary exists.
+            # safe_validation is an enrichment lane driven by the runtime
+            # worker plan; it must not gate handoff (it may never materialize
+            # as a graph generation), so it is only consulted before summary.
+            validation_status = graph_worker_generation_status(
+                events,
+                worker_kind="safe_validation",
+                target_asset_ids=tuple(asset.asset_id for asset in approved_assets),
+                metadata_match={"web_assessment_id": _framework_web_assessment_id(assessment)},
+            )
+            if validation_status != "completed":
+                return "web_surface_assessment"
             return "stage1_summary"
     if approved_assessed:
         return "stage2_handoff"

@@ -159,8 +159,10 @@ def append_runtime_worker_report_action_candidates(
             candidate.suggested_profile_updates.get("runtime.blocker_category") or ""
         )
         if category == "output_contract":
-            if task.status == "ready":
-                return None
+            # The worker-report endpoint owns output-contract retries and its
+            # bounded budget; it requeues while budget remains and leaves the
+            # task deferred when exhausted.  Never override that boundary here.
+            return None
         else:
             used_retries = int(task.metadata.get("auto_retry_count") or 0)
             if used_retries < MAX_RUNTIME_AUTO_RETRIES:
@@ -308,8 +310,6 @@ def _runtime_worker_report_action_candidate(
     )
     if candidate_status is not AgentActionCandidateStatus.READY_FOR_RETRY:
         auto_retry_eligible = False
-    elif not requires_user_confirmation and retry_after_action:
-        auto_retry_eligible = True
 
     signature = _runtime_report_signature(task, category, status, blockers, metadata)
     report_id = str(report_event.payload.get("report_id") or "")
