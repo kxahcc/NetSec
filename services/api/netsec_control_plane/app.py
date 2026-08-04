@@ -12027,6 +12027,104 @@ def create_app(
         engagement_id: str,
         request: ToolResourceReadRequest,
     ) -> ToolResourceReadResponse:
+        def _global_virtual_resource_payload(uri: str) -> dict[str, Any] | None:
+            """Resolve operator-visible virtual resources advertised to Agents.
+
+            The MCP surface and Agent context both advertise netsec://
+            tool-inventory, tool-registration-templates, skills, knowledge and
+            run-index.  The worker-side resource_read route must answer these
+            with the same control-plane views instead of returning unsupported.
+            """
+
+            parsed = urlparse(uri)
+            if parsed.scheme != "netsec":
+                return None
+            route = parsed.netloc
+            if route == "tool-inventory":
+                inventory = build_platform_tool_inventory(
+                    tools_path=active_settings.tools_path,
+                    mcp_servers_path=active_mcp_connector_store.catalog_path(),
+                    mcp_runtime_store_path=str(active_mcp_connector_store.config_path),
+                )
+                return inventory.model_dump(mode="json")
+            if route == "tool-registration-templates":
+                from agent.core.tool_discovery import registration_templates_for_available_tools
+                from agent.core.tool_registry import ToolRegistry
+
+                registry = ToolRegistry.from_file(active_settings.tools_path)
+                return {
+                    "templates": registration_templates_for_available_tools(
+                        registry,
+                        include_registered=True,
+                        require_available=False,
+                    ),
+                    "policy": (
+                        "Known templates may be enabled at runtime through tool_registration_enable. "
+                        "Unknown binaries require developer review and must not be executed through raw shell."
+                    ),
+                }
+            if route == "skills":
+                skills = [
+                    _skill_summary(
+                        skill,
+                        enabled=active_skill_registry.is_enabled(skill.name),
+                    ).model_dump(mode="json")
+                    for skill in active_skill_registry.list_skills(
+                        statuses=tuple(SkillStatus),
+                        include_disabled=True,
+                    )
+                ]
+                return {"skills": skills[:60]}
+            if route == "knowledge":
+                sources = active_knowledge_registry.list_sources(
+                    statuses=tuple(KnowledgeStatus),
+                    include_expired=True,
+                )
+                return {
+                    "knowledge": {
+                        "source_count": len(sources),
+                        "catalog": [
+                            {
+                                "source_id": source.source_id,
+                                "title": source.title,
+                                "source_type": source.source_type.value,
+                                "status": source.status.value,
+                                "trust_level": source.trust_level.value,
+                                "ttl_state": source.ttl_state(),
+                                "uri": source.uri or "",
+                                "summary": source.summary,
+                            }
+                            for source in sources[:80]
+                        ],
+                    }
+                }
+            if route == "run-index":
+                runs_root = Path.cwd() / "artifacts" / "runs"
+                runs: list[dict[str, Any]] = []
+                if runs_root.is_dir():
+                    for child in sorted(
+                        runs_root.iterdir(),
+                        key=lambda item: (item.stat().st_mtime if item.is_dir() else 0),
+                        reverse=True,
+                    )[:40]:
+                        if child.is_dir():
+                            runs.append(
+                                {
+                                    "run_id": child.name,
+                                    "path": str(child),
+                                    "mtime": datetime.fromtimestamp(
+                                        child.stat().st_mtime,
+                                        tz=timezone.utc,
+                                    ).isoformat(),
+                                }
+                            )
+                return {
+                    "output_root": str(runs_root),
+                    "run_count": len(runs),
+                    "runs": runs,
+                }
+            return None
+
         active_store.get_engagement(engagement_id)
         response = read_engagement_resource(
             active_store,
@@ -12034,6 +12132,7 @@ def create_app(
             request,
             workspace_root=Path.cwd(),
             skill_registry=active_skill_registry,
+            virtual_resource_loader=_global_virtual_resource_payload,
         )
         active_store.append_event(
             engagement_id,

@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -57,6 +58,7 @@ def read_engagement_resource(
     *,
     workspace_root: Path | None = None,
     skill_registry: Any | None = None,
+    virtual_resource_loader: Callable[[str], Any | None] | None = None,
 ) -> ToolResourceReadResponse:
     """Read a narrow slice of an Agent-visible resource or raw artifact.
 
@@ -76,7 +78,14 @@ def read_engagement_resource(
         if error_response is not None:
             return error_response
     else:
-        virtual = _read_virtual_resource(request, index, store=store, engagement_id=engagement_id, events=events)
+        virtual = _read_virtual_resource(
+            request,
+            index,
+            store=store,
+            engagement_id=engagement_id,
+            events=events,
+            virtual_resource_loader=virtual_resource_loader,
+        )
         if virtual is not None:
             return virtual
         path, resolved_uri, warnings = _resolve_resource_path(
@@ -424,6 +433,7 @@ def _read_virtual_resource(
     store: ControlPlaneStore,
     engagement_id: str,
     events: tuple[AgentEvent, ...],
+    virtual_resource_loader: Callable[[str], Any | None] | None = None,
 ) -> ToolResourceReadResponse | None:
     parsed = urlparse(request.uri)
     if parsed.scheme != "netsec":
@@ -477,6 +487,10 @@ def _read_virtual_resource(
         # netsec://artifacts/<relative-path> resolves like a plain artifact
         # path under the workspace artifacts root.
         return None
+    if virtual_resource_loader is not None:
+        payload = virtual_resource_loader(request.uri)
+        if payload is not None:
+            return _virtual_json_response(request, payload)
     return ToolResourceReadResponse(
         uri=request.uri,
         mode=request.mode,

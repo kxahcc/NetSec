@@ -5924,6 +5924,66 @@ def test_control_plane_resource_read_supports_netsec_artifacts_uri(tmp_path: Pat
     assert '"example.test"' in response.text
 
 
+def test_control_plane_resource_read_uses_virtual_resource_loader(tmp_path: Path) -> None:
+    from netsec_control_plane.resource_reader import read_engagement_resource
+    from netsec_v2_contracts import ToolResourceReadMode, ToolResourceReadRequest
+
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-virtual-loader-1", root_domains=("example.test",))
+    )
+
+    def loader(uri: str) -> dict[str, object] | None:
+        if uri == "netsec://tool-inventory":
+            return {"tools": [{"binary": "httpx", "available": True}]}
+        return None
+
+    response = read_engagement_resource(
+        store,
+        engagement.engagement_id,
+        ToolResourceReadRequest(
+            actor_id="operator",
+            uri="netsec://tool-inventory",
+            mode=ToolResourceReadMode.HEAD,
+            line_count=20,
+            max_chars=2000,
+            reason="inspect advertised inventory resource",
+        ),
+        workspace_root=tmp_path,
+        virtual_resource_loader=loader,
+    )
+
+    assert response.status == "ok"
+    assert response.mime_type == "application/json"
+    assert response.resolved_uri == "netsec://tool-inventory"
+    assert '"httpx"' in response.text
+
+
+def test_control_plane_resource_read_tool_inventory_via_api() -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-tool-inventory-read-1", root_domains=("example.test",))
+    )
+    client = TestClient(create_app(store=store))
+
+    response = client.post(
+        f"/engagements/{engagement.engagement_id}/resources:read",
+        json={
+            "actor_id": "operator",
+            "uri": "netsec://tool-inventory",
+            "mode": "head",
+            "max_chars": 6000,
+            "reason": "inspect registered tool adapters before probing",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "ok"
+    assert payload["mime_type"] == "application/json"
+    assert "httpx" in payload["text"] or "binary" in payload["text"]
+
+
 def test_agent_context_marks_older_refreshable_tool_envelopes_superseded() -> None:
     store = InMemoryControlPlaneStore()
     engagement = store.create_engagement(
