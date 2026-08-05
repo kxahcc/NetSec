@@ -28861,7 +28861,6 @@ _STATEFUL_EVENT_PREFIXES = (
     "web_surface.",
     "passive_discovery.",
     "host_run.",
-    "agent_framework.",
     "web_assessment",
     "engagement.",
     "scope.",
