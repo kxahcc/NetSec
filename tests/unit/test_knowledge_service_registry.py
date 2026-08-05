@@ -1701,6 +1701,38 @@ def test_graph_normalizer_keeps_exact_field_names_untouched() -> None:
     assert proposal.entities[0].span_end == 20
 
 
+def test_graph_candidate_empty_span_is_rejected_not_blocking() -> None:
+    from netsec_knowledge_service.graph import (
+        KnowledgeGraphExtractionProposal,
+        _candidate_validation_errors,
+    )
+
+    proposal = KnowledgeGraphExtractionProposal.model_validate(
+        {
+            "entities": [
+                {
+                    "key": "x",
+                    "entity_type": "vulnerability",
+                    "name": "X",
+                    "aliases": [],
+                    "span_text": "",
+                    "span_start": None,
+                    "span_end": None,
+                    "confidence": 0.9,
+                }
+            ],
+            "relations": [],
+        }
+    )
+    assert proposal.entities[0].span_text == ""
+    assert _candidate_validation_errors(
+        "some chunk text",
+        span_text="",
+        span_start=None,
+        span_end=None,
+    ) == ["span_not_found_in_chunk"]
+
+
 def test_graph_candidate_review_is_audited_and_requires_confirmed_relation_endpoints(tmp_path: Path) -> None:
     sql_store = KnowledgeSqlCatalogStore(
         create_engine(f"sqlite+pysqlite:///{(tmp_path / 'knowledge.sqlite3').as_posix()}", future=True)

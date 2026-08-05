@@ -64,7 +64,10 @@ class KnowledgeGraphEntityProposal(BaseModel):
     entity_type: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=256)
     aliases: tuple[str, ...] = Field(default_factory=tuple, max_length=20)
-    span_text: str = Field(min_length=1, max_length=1000)
+    # Empty spans are tolerated at the schema layer so one uncitable entity
+    # does not fail a whole extraction batch; _candidate_validation_errors
+    # rejects them explicitly and keeps the suggestion visible for review.
+    span_text: str = Field(default="", max_length=1000)
     span_start: int | None = Field(default=None, ge=0)
     span_end: int | None = Field(default=None, ge=1)
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
@@ -93,7 +96,7 @@ class KnowledgeGraphRelationProposal(BaseModel):
     subject_key: str = Field(min_length=1, max_length=96)
     predicate: str = Field(min_length=1, max_length=96)
     object_key: str = Field(min_length=1, max_length=96)
-    span_text: str = Field(min_length=1, max_length=1000)
+    span_text: str = Field(default="", max_length=1000)
     span_start: int | None = Field(default=None, ge=0)
     span_end: int | None = Field(default=None, ge=1)
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
@@ -871,6 +874,9 @@ def _candidate_validation_errors(
     span_end: int | None,
 ) -> list[str]:
     errors: list[str] = []
+    if not span_text:
+        errors.append("span_not_found_in_chunk")
+        return errors
     located_at = chunk_text.find(span_text)
     if located_at < 0:
         errors.append("span_not_found_in_chunk")
