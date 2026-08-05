@@ -476,54 +476,6 @@ export function AssetsPage({
             {L("generated.clearSelection")}
           </Button>
         ) : null}
-        <Select
-          style={{ minWidth: 220 }}
-          placeholder={L("generated.batchAction")}
-          value={undefined}
-          onChange={(value) => {
-            if (value === "approve") {
-              runAction(async () => {
-                const approved = await approveSelectedAssets();
-                if (approved) {
-                  selectAssets([]);
-                  onRefresh();
-                }
-              }, L("generated.approveAssetsFailed"));
-            } else if (value === "reject") {
-              runAction(async () => {
-                await rejectSelectedAssets();
-                selectAssets([]);
-                onRefresh();
-              }, L("generated.rejectAssetsFailed"));
-            } else if (value === "probe") {
-              runAction(runWebSurfaceProbe, L("generated.webSurfaceProbeFailed"));
-            } else if (value === "handoff") {
-              runAction(() => prepareHostRuns(handoffTargetsWithoutRun), L("generated.createHostPentestFailed"));
-            }
-          }}
-          options={[
-            {
-              value: "approve",
-              label: L("generated.approveTargets"),
-              disabled: !selectedAssetIds.length || selectedApprovedCount >= selectedAssetIds.length,
-            },
-            {
-              value: "reject",
-              label: L("generated.rejectSelected"),
-              disabled: !selectedAssetIds.length,
-            },
-            {
-              value: "probe",
-              label: L("generated.probeWebSurface"),
-              disabled: !selectedAssetIds.length || !selectedAllApproved,
-            },
-            {
-              value: "handoff",
-              label: L("generated.previewHostHandoff"),
-              disabled: !handoffTargetsWithoutRun.length,
-            },
-          ]}
-        />
       </div>
 
       <Panel title={L("generated.assetGraph")} eyebrow={L("generated.relationsOwnership")} span="span-7">
@@ -850,6 +802,78 @@ export function AssetsPage({
           />
           <span className="muted">{L("generated.filteredCount", { value1: filteredAssets.length })}</span>
         </Space>
+        <div
+          className="asset-batch-actions"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 8,
+            marginBottom: 12,
+            padding: "8px 12px",
+            border: "1px solid rgba(255,255,255,0.08)",
+            borderRadius: 8,
+            background: "rgba(255,255,255,0.03)",
+          }}
+        >
+          <Badge tone={selectedAssetIds.length ? "info" : "default"}>
+            {L("generated.selectedAssetsCount", { value1: selectedAssetIds.length })}
+          </Badge>
+          {selectedAssetIds.length ? (
+            <>
+              <Button
+                size="small"
+                type="primary"
+                disabled={selectedAllApproved}
+                onClick={() =>
+                  runAction(async () => {
+                    const approved = await approveSelectedAssets();
+                    if (approved) {
+                      selectAssets([]);
+                      onRefresh();
+                    }
+                  }, L("generated.approveAssetsFailed"))
+                }
+              >
+                {L("generated.approveTargets")}
+              </Button>
+              <Button
+                size="small"
+                danger
+                onClick={() =>
+                  runAction(async () => {
+                    await rejectSelectedAssets();
+                    selectAssets([]);
+                    onRefresh();
+                  }, L("generated.rejectAssetsFailed"))
+                }
+              >
+                {L("generated.rejectSelected")}
+              </Button>
+              <Button
+                size="small"
+                disabled={!selectedAllApproved}
+                onClick={() => runAction(runWebSurfaceProbe, L("generated.webSurfaceProbeFailed"))}
+              >
+                {L("generated.probeWebSurface")}
+              </Button>
+              <Button
+                size="small"
+                disabled={!handoffTargetsWithoutRun.length}
+                onClick={() =>
+                  runAction(() => prepareHostRuns(handoffTargetsWithoutRun), L("generated.createHostPentestFailed"))
+                }
+              >
+                {L("generated.previewHostHandoff")}
+              </Button>
+              <Button size="small" onClick={() => selectAssets([])}>
+                {L("generated.clearSelection")}
+              </Button>
+            </>
+          ) : (
+            <span className="muted">在列表勾选资产后，这里会出现对全部选中资产生效的批量操作。</span>
+          )}
+        </div>
         <div className="table-shell product-table-shell">
           <table>
             <thead>

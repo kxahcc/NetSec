@@ -1,6 +1,8 @@
 import { useState, type ComponentProps } from "react";
-import { Button, Tabs } from "antd";
+import { Button, Space, Switch, Tabs } from "antd";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { api } from "../../api";
 import { KnowledgeCatalogPanel, KnowledgeGatewayPanel } from "../../components/knowledge-board";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { KnowledgeDocumentWorkspace } from "./KnowledgeDocumentWorkspace";
@@ -33,6 +35,22 @@ export function KnowledgePage({
   catalogProps: KnowledgeCatalogPanelProps;
 }) {
   const [retrievalHitCount, setRetrievalHitCount] = useState(0);
+  const queryClient = useQueryClient();
+  const runtimeQuery = useQuery({
+    queryKey: ["netsec", "agent-runtime-config"],
+    queryFn: () => api.agentRuntimeConfig() as Promise<{ config: { enable_knowledge_default: boolean } }>,
+  });
+  const saveRuntime = useMutation({
+    mutationFn: (enabled: boolean) =>
+      api.updateAgentRuntimeConfig({
+        enable_knowledge_default: enabled,
+        actor_id: "operator",
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["netsec", "agent-runtime-config"] });
+    },
+  });
+  const knowledgeEnabled = runtimeQuery.data?.config.enable_knowledge_default ?? true;
 
   return (
     <>
@@ -46,7 +64,18 @@ export function KnowledgePage({
           { label: L("generated.indexRuns.274e3ded"), value: String(indexRunCount) },
           { label: L("generated.networkResults"), value: String(onlineResultCount) },
         ]}
-        actions={<Button onClick={onRefresh}>{t("common.refresh")}</Button>}
+        actions={
+          <Space wrap>
+            <Switch
+              size="small"
+              checked={knowledgeEnabled}
+              loading={saveRuntime.isPending}
+              onChange={(checked) => saveRuntime.mutate(checked)}
+            />
+            <span>启用知识库检索（默认）</span>
+            <Button onClick={onRefresh}>{t("common.refresh")}</Button>
+          </Space>
+        }
       />
       <Tabs
         className="knowledge-main-tabs"

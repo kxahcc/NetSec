@@ -93,7 +93,6 @@ export function SubagentSettings() {
         max_parallel_tasks_per_engagement: document.max_parallel_tasks_per_engagement,
         max_turns_per_task: document.max_turns_per_task,
         max_total_turns_per_task: document.max_total_turns_per_task,
-        enable_knowledge_default: document.enable_knowledge_default,
         actor_id: "operator",
       }),
     onSuccess: () => {
@@ -279,20 +278,6 @@ export function SubagentSettings() {
                               value ?? current.max_total_turns_per_task,
                           }
                         : runtime,
-                    )
-                  }
-                />
-              </span>
-              <span>
-                启用知识库检索（默认）：{" "}
-                <Switch
-                  size="small"
-                  checked={runtime.enable_knowledge_default}
-                  onChange={(checked) =>
-                    setRuntimeDraft((current) =>
-                      current
-                        ? { ...current, enable_knowledge_default: checked }
-                        : { ...runtime, enable_knowledge_default: checked },
                     )
                   }
                 />
