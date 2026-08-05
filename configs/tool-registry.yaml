@@ -698,6 +698,20 @@ tools:
     output_parser: credential_candidate_parser
     notes: Internal planning tool. Returns bounded anonymous/default/configured credential references and budgets; it never exposes secret values or executes target authentication.
 
+  - id: test_identity_read
+    binary: internal
+    category: test_identity
+    phases: [target_confirmation, web_enumeration, vulnerability_hypothesis, validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      label: optional_text
+      identity_id: optional_string
+      reason: required_text
+    output_parser: generic_command_summary
+    notes: "Read an operator-provided test identity (login/session/API key) for this engagement by label or identity_id. The secret is written to a run-local artifact; read it with resource_read before using it against the approved target. Never repeat the secret in evidence, reports or chat."
+
   - id: local_shell_command
     binary: internal
     category: local_kali

@@ -82,6 +82,7 @@ DIRECT_TOOL_PREFERRED = (
     "skill_unload",
     "skill_suggest",
     "skill_chain",
+    "test_identity_read",
     # Passive/Web surface and validation workhorses.
     "subfinder",
     "amass_passive",
@@ -546,7 +547,13 @@ def _run_claimed_task_impl(
     trace.route = str(provider_meta.get("selected_route") or "")
     trace.stage = "prompt_assembly"
     direct_tool_names = _direct_tool_names(envelope=envelope, registry=runtime.registry, cap=20)
-    messages = _initial_messages(envelope=envelope, task=task, direct_tool_names=direct_tool_names)
+    test_identity_summaries = runtime.fetch_test_identity_summaries()
+    messages = _initial_messages(
+        envelope=envelope,
+        task=task,
+        direct_tool_names=direct_tool_names,
+        test_identities=test_identity_summaries,
+    )
     if _agent_inbox_messages_from_task(task):
         _clear_agent_inbox(client, config, task_path=task_path, task=task)
     tools = native_tool_runtime_model_tools(include_knowledge=True)
@@ -2235,6 +2242,8 @@ class _TaskToolRuntime:
             return self._call_interaction_tool(tool_id, arguments)
         if tool_id in ATTACK_CHAIN_TOOL_IDS:
             return self._call_attack_chain_tool(tool_id, arguments)
+        if tool_id == "test_identity_read":
+            return self._call_test_identity_read(arguments)
         if tool_id in {"tool_search", "tool_detail"}:
             catalog_result = self._inspect_control_plane_tools(tool_id, arguments)
             if catalog_result is not None:
@@ -2324,6 +2333,126 @@ class _TaskToolRuntime:
             registry=self.registry,
             event_type="agent_worker_tool_runtime_call",
             method_label="agent-worker/native",
+        )
+
+    def fetch_test_identity_summaries(self) -> tuple[dict[str, Any], ...]:
+        try:
+            payload = self.client.get_json(
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/test-identities"
+            )
+        except Exception:  # noqa: BLE001 - identities are optional context.
+            return ()
+        rows = payload.get("identities") if isinstance(payload, dict) else ()
+        if not isinstance(rows, (list, tuple)):
+            return ()
+        return tuple(
+            {
+                "identity_id": str(item.get("identity_id") or ""),
+                "label": str(item.get("label") or ""),
+                "kind": str(item.get("kind") or ""),
+                "target": str(item.get("target") or ""),
+                "username": str(item.get("username") or ""),
+                "has_secret": bool(item.get("has_secret")),
+            }
+            for item in rows
+            if isinstance(item, dict)
+        )
+
+    def _call_test_identity_read(self, arguments: dict[str, Any]) -> Any:
+        identity_id = str(arguments.get("identity_id") or "").strip()
+        label = str(arguments.get("label") or "").strip()
+        if not identity_id and not label:
+            return self._synthetic_result(
+                tool_id="test_identity_read",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    "test_identity_read 需要 identity_id 或 label。",
+                    "test_identity_read requires identity_id or label.",
+                ),
+                stdout={"error": "identity_id_or_label_required"},
+                stderr="identity_id_or_label_required",
+                command=("control-plane", "test-identities:read"),
+                request_arguments=arguments,
+            )
+        try:
+            payload = self.client.post_json(
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/test-identities:read",
+                {
+                    "actor_id": self.config.actor_id,
+                    "reason": str(arguments.get("reason") or "Agent needs an authenticated test identity"),
+                    "identity_id": identity_id,
+                    "label": label,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - surface as an observation.
+            return self._synthetic_result(
+                tool_id="test_identity_read",
+                status="failed",
+                summary=_localized(
+                    self.envelope,
+                    f"读取测试身份失败：{type(exc).__name__}: {_safe_worker_error_message(exc)}",
+                    f"test identity read failed: {type(exc).__name__}: {_safe_worker_error_message(exc)}",
+                ),
+                stdout={"error": _safe_worker_error_message(exc)},
+                stderr=str(exc),
+                command=("control-plane", "test-identities:read", label or identity_id),
+                request_arguments=arguments,
+            )
+        identity = payload.get("identity") if isinstance(payload.get("identity"), dict) else {}
+        if not identity:
+            return self._synthetic_result(
+                tool_id="test_identity_read",
+                status="failed",
+                summary=_localized(
+                    self.envelope,
+                    "找不到对应的测试身份或身份已吊销。",
+                    "No matching active test identity was found.",
+                ),
+                stdout={"error": "test_identity_not_found"},
+                stderr="test_identity_not_found",
+                command=("control-plane", "test-identities:read", label or identity_id),
+                request_arguments=arguments,
+            )
+        try:
+            artifact_path = self.store.write_tool_artifact(
+                "test_identity_read",
+                "identity",
+                json.dumps(identity, ensure_ascii=False, indent=2),
+                suffix="json",
+            )
+        except Exception as exc:  # noqa: BLE001 - artifact write failure is still actionable.
+            artifact_path = None
+            self.session.record_event(
+                "agent_worker_test_identity_artifact_failed",
+                {"error_type": type(exc).__name__, "error": str(exc)[:300]},
+            )
+        return self._synthetic_result(
+            tool_id="test_identity_read",
+            status="success",
+            summary=_localized(
+                self.envelope,
+                f"已把测试身份 {identity.get('label')} ({identity.get('kind')}) 加载到运行上下文。",
+                f"Loaded test identity {identity.get('label')} ({identity.get('kind')}) into the execution context.",
+            ),
+            stdout={
+                "identity": {
+                    "identity_id": identity.get("identity_id"),
+                    "label": identity.get("label"),
+                    "kind": identity.get("kind"),
+                    "target": identity.get("target"),
+                    "username": identity.get("username"),
+                },
+                "artifact_path": str(artifact_path) if artifact_path else "",
+                "secret_redacted": True,
+                "usage": (
+                    "The full credential/session material is in the artifact above. Read it with resource_read "
+                    "before constructing the authenticated request; never repeat the secret in evidence or chat."
+                ),
+            },
+            stderr="",
+            command=("control-plane", "test-identities:read", label or identity_id),
+            request_arguments=arguments,
         )
 
     def _call_agent_graph_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
@@ -4375,6 +4504,7 @@ def _initial_messages(
     envelope: dict[str, Any],
     task: dict[str, Any],
     direct_tool_names: tuple[str, ...] = (),
+    test_identities: tuple[dict[str, Any], ...] = (),
 ) -> list[dict[str, Any]]:
     system = str(envelope.get("system_prompt") or "").strip()
     if not system:
@@ -4428,6 +4558,7 @@ def _initial_messages(
         "tool_loop_policy": envelope.get("tool_loop_policy"),
         "node_output_contract": _node_output_contract(envelope=envelope, task=task),
         "direct_tool_names": list(direct_tool_names),
+        "test_identities": list(test_identities),
         "budget": envelope.get("budget"),
         "response_format": {
             "type": "json_object",
@@ -4470,6 +4601,13 @@ def _initial_messages(
             ),
             "artifact_read_limit": MAX_ARTIFACT_READS,
             "artifact_read_budget_per_task": MAX_RESOURCE_READS_PER_TASK,
+            "test_identity_policy": (
+                "Operator-provided test identities (labels, kinds, targets) are listed in test_identities. "
+                "Use test_identity_read(label=...) to load one; the credential/session material is written to a "
+                "run-local artifact and must be read with resource_read before constructing the authenticated "
+                "request. Use them only against approved targets and never repeat secret values in evidence, "
+                "reports or chat."
+            ),
             "agent_coordination": (
                 "You can organize work with other Agents through the agent_* tools. "
                 "Before spawning, call agent_view_graph to avoid duplicating an existing specialist. "

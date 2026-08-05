@@ -805,6 +805,20 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  listTestIdentities: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/test-identities`),
+  engagementAnalytics: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/analytics`),
+  createTestIdentity: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/test-identities`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  revokeTestIdentity: (engagementId: string, identityId: string) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/test-identities/${encodeURIComponent(identityId)}:revoke?actor_id=operator`,
+      { method: "POST" },
+    ),
   cancelHostRun: (engagementId: string, runId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}:cancel`, {
       method: "POST",

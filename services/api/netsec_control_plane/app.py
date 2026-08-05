@@ -484,6 +484,14 @@ from .subagent_profile_config import (
     effective_subagent_profiles,
     merge_profile_override,
 )
+from .test_identities import (
+    TestIdentityCreateRequest,
+    TestIdentityListResponse,
+    TestIdentityMutationResponse,
+    TestIdentityReadRequest,
+    TestIdentityReadResponse,
+    TestIdentityStore,
+)
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .sql_store import create_control_plane_store
 from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
@@ -509,6 +517,155 @@ _SAFE_RUNTIME_DISPATCH_WORKERS = {
     "skill_distiller",
     "evidence_judge",
 }
+
+
+def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[str, Any]:
+    """Aggregate per-worker-kind runtime cost/progress from durable events."""
+
+    tasks: dict[str, dict[str, Any]] = {}
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "agent_runtime.task_created":
+            raw = payload.get("task") if isinstance(payload.get("task"), dict) else payload
+            task_id = str(raw.get("task_id") or "")
+            if not task_id:
+                continue
+            tasks.setdefault(
+                task_id,
+                {
+                    "task_id": task_id,
+                    "worker_kind": str(raw.get("worker_kind") or "unknown"),
+                    "agent_role": str(raw.get("agent_role") or ""),
+                    "status": "",
+                    "tool_call_count": 0,
+                    "total_tokens": 0,
+                    "latency_ms": 0,
+                    "envelope_count": 0,
+                    "blocker_count": 0,
+                },
+            )
+        elif event.event_type == "agent_runtime.worker_reported":
+            task_id = str(payload.get("task_id") or "")
+            if not task_id:
+                continue
+            row = tasks.setdefault(
+                task_id,
+                {
+                    "task_id": task_id,
+                    "worker_kind": "unknown",
+                    "agent_role": "",
+                    "status": "",
+                    "tool_call_count": 0,
+                    "total_tokens": 0,
+                    "latency_ms": 0,
+                    "envelope_count": 0,
+                    "blocker_count": 0,
+                },
+            )
+            row["status"] = str(payload.get("status") or row.get("status") or "")
+            metrics = payload.get("metrics") if isinstance(payload.get("metrics"), dict) else {}
+            for key in ("tool_call_count", "total_tokens", "latency_ms", "envelope_count"):
+                row[key] = int(row.get(key) or 0) + int(metrics.get(key) or 0)
+            row["blocker_count"] = int(row.get("blocker_count") or 0) + len(
+                tuple(payload.get("blockers") or ())
+            )
+
+    by_kind: dict[str, dict[str, Any]] = {}
+    for row in tasks.values():
+        kind = str(row.get("worker_kind") or "unknown")
+        bucket = by_kind.setdefault(
+            kind,
+            {
+                "worker_kind": kind,
+                "task_count": 0,
+                "completed": 0,
+                "failed": 0,
+                "blocked": 0,
+                "other": 0,
+                "tool_call_count": 0,
+                "total_tokens": 0,
+                "latency_ms": 0,
+                "envelope_count": 0,
+                "blocker_count": 0,
+            },
+        )
+        bucket["task_count"] += 1
+        status = str(row.get("status") or "")
+        if status == "completed":
+            bucket["completed"] += 1
+        elif status == "failed":
+            bucket["failed"] += 1
+        elif status == "blocked":
+            bucket["blocked"] += 1
+        else:
+            bucket["other"] += 1
+        for key in ("tool_call_count", "total_tokens", "latency_ms", "envelope_count"):
+            bucket[key] += int(row.get(key) or 0)
+        bucket["blocker_count"] += int(row.get("blocker_count") or 0)
+
+    stage_groups = {
+        "stage1_asm": {
+            "passive_recon",
+            "dns_ownership",
+            "web_surface",
+            "technology_waf",
+            "safe_validation",
+            "attack_correlator",
+        },
+        "stage2_host": {"host_pentest", "supervisor", "subagent"},
+        "knowledge_skill_evidence": {
+            "knowledge_retriever",
+            "skill_loader",
+            "skill_distiller",
+            "skill_reviewer",
+            "evidence_judge",
+        },
+    }
+    by_stage: list[dict[str, Any]] = []
+    for stage, kinds in stage_groups.items():
+        bucket: dict[str, Any] = {
+            "stage": stage,
+            "worker_kinds": sorted(kinds),
+            "task_count": 0,
+            "completed": 0,
+            "failed": 0,
+            "blocked": 0,
+            "tool_call_count": 0,
+            "total_tokens": 0,
+            "latency_ms": 0,
+            "envelope_count": 0,
+            "blocker_count": 0,
+        }
+        for kind in kinds:
+            row = by_kind.get(kind)
+            if row is None:
+                continue
+            for key in ("task_count", "completed", "failed", "blocked", "tool_call_count", "total_tokens", "latency_ms", "envelope_count", "blocker_count"):
+                bucket[key] += int(row.get(key) or 0)
+        if bucket["task_count"]:
+            by_stage.append(bucket)
+
+    totals: dict[str, Any] = {
+        "task_count": len(tasks),
+        "completed": 0,
+        "failed": 0,
+        "blocked": 0,
+        "tool_call_count": 0,
+        "total_tokens": 0,
+        "latency_ms": 0,
+        "envelope_count": 0,
+        "blocker_count": 0,
+    }
+    for bucket in by_kind.values():
+        for key in ("completed", "failed", "blocked", "tool_call_count", "total_tokens", "latency_ms", "envelope_count", "blocker_count"):
+            totals[key] += int(bucket.get(key) or 0)
+    return {
+        "schema_version": "netsec.run_analytics/1",
+        "task_count": len(tasks),
+        "by_worker_kind": sorted(by_kind.values(), key=lambda row: -int(row.get("task_count") or 0)),
+        "by_stage": by_stage,
+        "totals": totals,
+    }
 _EXPLICIT_RUNTIME_DISPATCH_WORKERS = {
     "host_pentest",
 }
@@ -2904,6 +3061,7 @@ def create_app(
     active_subagent_profile_config_store = LocalSubagentProfileConfigStore(
         active_settings.subagent_profile_config_path
     )
+    active_test_identity_store = TestIdentityStore(active_settings.test_identities_path)
     active_model_config_store = model_config_store or LocalModelConfigStore(
         active_settings.model_defaults,
         config_path=Path(active_settings.model_config_path),
@@ -3337,6 +3495,7 @@ def create_app(
     app.state.mcp_external_tool_caller = active_mcp_external_tool_caller
     app.state.agent_runtime_config_store = active_agent_runtime_config_store
     app.state.subagent_profile_config_store = active_subagent_profile_config_store
+    app.state.test_identity_store = active_test_identity_store
     app.state.host_run_scheduler = active_host_scheduler
     app.state.agent_worker_daemon = agent_worker_daemon
     _mount_operator_console(app)
@@ -12340,6 +12499,116 @@ def create_app(
             payload=resource_read_audit_payload(request, response),
         )
         return response
+
+    @app.get("/engagements/{engagement_id}/test-identities", response_model=TestIdentityListResponse)
+    def list_test_identities(engagement_id: str) -> TestIdentityListResponse:
+        active_store.get_engagement(engagement_id)
+        identities = tuple(item.redacted() for item in active_test_identity_store.list(engagement_id))
+        return TestIdentityListResponse(
+            engagement_id=engagement_id,
+            identities=identities,
+            count=len(identities),
+        )
+
+    @app.post("/engagements/{engagement_id}/test-identities", response_model=TestIdentityMutationResponse)
+    def create_test_identity(
+        engagement_id: str,
+        request: TestIdentityCreateRequest,
+    ) -> TestIdentityMutationResponse:
+        active_store.get_engagement(engagement_id)
+        record = active_test_identity_store.create(engagement_id, request)
+        event = active_store.append_event(
+            engagement_id,
+            event_type="test_identity.created",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.test_identity_event/1",
+                "identity_id": record.identity_id,
+                "label": record.label,
+                "kind": record.kind,
+                "target": record.target,
+                "username": record.username,
+                "has_secret": bool(record.secret),
+            },
+        )
+        return TestIdentityMutationResponse(
+            identity_id=record.identity_id,
+            status=record.status,
+            event=event.model_dump(mode="json"),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/test-identities:read",
+        response_model=TestIdentityReadResponse,
+    )
+    def read_test_identity(
+        engagement_id: str,
+        request: TestIdentityReadRequest,
+    ) -> TestIdentityReadResponse:
+        active_store.get_engagement(engagement_id)
+        record = None
+        if request.identity_id.strip():
+            record = active_test_identity_store.get(engagement_id, request.identity_id.strip())
+        elif request.label.strip():
+            record = next(
+                (
+                    item
+                    for item in active_test_identity_store.list(engagement_id)
+                    if item.label == request.label.strip()
+                ),
+                None,
+            )
+        if record is None or record.status != "active":
+            raise ContractViolation("test identity not found or revoked")
+        event = active_store.append_event(
+            engagement_id,
+            event_type="test_identity.read",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.test_identity_event/1",
+                "identity_id": record.identity_id,
+                "label": record.label,
+                "reason": request.reason,
+            },
+        )
+        return TestIdentityReadResponse(
+            identity=record.model_dump(mode="json"),
+            event=event.model_dump(mode="json"),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/test-identities/{identity_id}:revoke",
+        response_model=TestIdentityMutationResponse,
+    )
+    def revoke_test_identity(
+        engagement_id: str,
+        identity_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> TestIdentityMutationResponse:
+        active_store.get_engagement(engagement_id)
+        record = active_test_identity_store.revoke(engagement_id, identity_id, actor_id)
+        if record is None:
+            raise ContractViolation("test identity not found")
+        event = active_store.append_event(
+            engagement_id,
+            event_type="test_identity.revoked",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.test_identity_event/1",
+                "identity_id": identity_id,
+                "label": record.label,
+            },
+        )
+        return TestIdentityMutationResponse(
+            identity_id=identity_id,
+            status=record.status,
+            event=event.model_dump(mode="json"),
+        )
+
+    @app.get("/engagements/{engagement_id}/analytics")
+    def engagement_run_analytics(engagement_id: str) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        return _engagement_run_analytics_payload(active_store.list_events(engagement_id))
 
     @app.post(
         "/engagements/{engagement_id}/agent-proposals:evaluate",

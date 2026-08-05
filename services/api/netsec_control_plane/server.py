@@ -60,6 +60,7 @@ class ServerSettings(BaseModel):
     agent_worker_execute_tools: bool = True
     agent_runtime_config_path: str = "runtime/config/agent-runtime.json"
     subagent_profile_config_path: str = "runtime/config/subagent-profiles.json"
+    test_identities_path: str = "runtime/state/test-identities.json"
     interaction_callback_enabled: bool = True
     interaction_callback_host: str = "127.0.0.1"
     interaction_callback_port: int = Field(default=19090, ge=1, le=65535)
@@ -97,6 +98,7 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
             "system_secret_path": resolve_project_path(settings.system_secret_path),
             "agent_runtime_config_path": resolve_project_path(settings.agent_runtime_config_path),
             "subagent_profile_config_path": resolve_project_path(settings.subagent_profile_config_path),
+            "test_identities_path": resolve_project_path(settings.test_identities_path),
             "knowledge_inbox_path": resolve_project_path(settings.knowledge_inbox_path),
             "knowledge_inbox_manifest_path": resolve_project_path(settings.knowledge_inbox_manifest_path),
         }
