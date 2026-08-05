@@ -14,7 +14,7 @@ cd "$REPO"
 # User-level Kali tools (amass v3.23.0, ProjectDiscovery binaries, etc.) live
 # in ~/.local/bin and must shadow the /usr/bin wrapper scripts.  Interactive
 # shells get this from ~/.bashrc; systemd/manual services set it explicitly.
-export PATH="$HOME/.local/bin:$HOME/go/bin:$PATH"
+export PATH="$HOME/.local/bin:$HOME/go/bin:$HOME/.cargo/bin:/usr/local/bin:$PATH"
 
 ARGS=(
   -m netsec_control_plane

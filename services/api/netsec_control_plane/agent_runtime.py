@@ -477,21 +477,42 @@ def build_agent_runtime_snapshot(
     flow_state: Any,
     role_profiles: tuple[Any, ...] = (),
     latest_context: MappingLike | None = None,
+    lightweight: bool = False,
 ) -> AgentRuntimeSnapshot:
     engagement_id = str(getattr(engagement, "engagement_id", ""))
     flow = _dump(flow_state)
     current_phase = str(flow.get("current_phase") or "unknown")
-    context_window = build_agent_runtime_context_window(
-        engagement_id=engagement_id,
-        agent_role="supervisor",
-        current_phase=current_phase,
-        assets=assets,
-        assessment=assessment,
-        host_runs=host_runs,
-        events=events,
-        role_profile=_role_profile(role_profiles, "supervisor"),
-        latest_context=latest_context,
-    )
+    if lightweight:
+        # List/board views only need tasks, sessions and metrics.  Skipping
+        # the full context-window assembly (which walks every asset/event)
+        # keeps mission lists and the runtime board responsive; detail views
+        # can still request the full snapshot.
+        context_window = AgentRuntimeContextWindow(
+            schema_version="netsec.agent_context_window/1",
+            strategy="lightweight",
+            max_context_tokens=1,
+            estimated_input_tokens=0,
+            retained_tokens=0,
+            compressed_tokens=0,
+            raw_item_count=0,
+            retained_item_count=0,
+            compressed_item_count=0,
+            overflow_state="ok",
+            pinned_refs=(),
+            sections=(),
+        )
+    else:
+        context_window = build_agent_runtime_context_window(
+            engagement_id=engagement_id,
+            agent_role="supervisor",
+            current_phase=current_phase,
+            assets=assets,
+            assessment=assessment,
+            host_runs=host_runs,
+            events=events,
+            role_profile=_role_profile(role_profiles, "supervisor"),
+            latest_context=latest_context,
+        )
     workers = _default_workers(
         engagement_id=engagement_id,
         current_phase=current_phase,

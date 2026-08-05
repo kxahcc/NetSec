@@ -436,7 +436,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  agentRuntime: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime`),
+  agentRuntime: (engagementId: string, lightweight = false) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/agent-runtime${lightweight ? "?lightweight=1" : ""}`,
+    ),
   agentGraph: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-graph`),
   agentGraphAgentEvents: (engagementId: string, agentId: string, limit = 30) =>

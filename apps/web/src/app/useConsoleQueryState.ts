@@ -235,7 +235,7 @@ export function useConsoleQueryState({
   );
   const runtime = useSafeQuery(
     engagement.runtime(currentEngagementId),
-    () => api.agentRuntime(currentEngagementId) as Promise<AgentRuntimeSnapshot>,
+    () => api.agentRuntime(currentEngagementId, true) as Promise<AgentRuntimeSnapshot>,
     hasEngagement && (isCockpit || isRuntime),
   );
   const runtimeSessionCockpit = useSafeQuery(

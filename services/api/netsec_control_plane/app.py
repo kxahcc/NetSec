@@ -3661,7 +3661,11 @@ def create_app(
         report = _report_snapshot_by_id(selected.report_id)
         return report.model_copy(update={"is_source_current": report.source_sha256 == live_report.source_sha256})
 
-    def current_engagement_agent_runtime(engagement_id: str) -> AgentRuntimeSnapshot:
+    def current_engagement_agent_runtime(
+        engagement_id: str,
+        *,
+        lightweight: bool = False,
+    ) -> AgentRuntimeSnapshot:
         engagement = active_store.get_engagement(engagement_id)
         assets = active_store.list_assets(engagement_id)
         assessment = active_store.get_web_assessment(engagement_id)
@@ -3674,6 +3678,7 @@ def create_app(
             assessment=assessment,
             host_runs=host_runs,
             events=events,
+            lightweight=lightweight,
         )
 
     def build_current_engagement_agent_runtime(
@@ -3684,6 +3689,7 @@ def create_app(
         assessment: Any,
         host_runs: Any,
         events: Any,
+        lightweight: bool = False,
     ) -> AgentRuntimeSnapshot:
         flow_state = _build_flow_state(
             engagement_id,
@@ -3705,6 +3711,7 @@ def create_app(
             events=events,
             flow_state=flow_state,
             role_profiles=role_profiles,
+            lightweight=lightweight,
         )
 
     def current_mission_projection(engagement_id: str):
@@ -3726,6 +3733,7 @@ def create_app(
                 assessment=assessment,
                 host_runs=host_runs,
                 events=events,
+                lightweight=True,
             ),
             host_runs=host_runs,
             events=events,
@@ -4725,8 +4733,12 @@ def create_app(
         )
 
     @app.get("/engagements/{engagement_id}/agent-runtime", response_model=AgentRuntimeSnapshot)
-    def get_engagement_agent_runtime(engagement_id: str) -> AgentRuntimeSnapshot:
-        return _bounded_agent_runtime_snapshot_for_web(current_engagement_agent_runtime(engagement_id))
+    def get_engagement_agent_runtime(
+        engagement_id: str,
+        lightweight: bool = Query(default=False),
+    ) -> AgentRuntimeSnapshot:
+        snapshot = current_engagement_agent_runtime(engagement_id, lightweight=lightweight)
+        return snapshot if lightweight else _bounded_agent_runtime_snapshot_for_web(snapshot)
 
     @app.get(
         "/engagements/{engagement_id}/agent-runtime/sessions/{session_id}/cockpit",
