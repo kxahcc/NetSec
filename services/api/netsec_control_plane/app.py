@@ -2939,8 +2939,14 @@ def create_app(
                 environ=active_model_config_store.effective_environment(),
             )
             active_knowledge_query_rewriter = build_langchain_query_rewriter(knowledge_chat_model)
+            graph_chat_model = _build_knowledge_langchain_chat_model(
+                knowledge_model_status,
+                environ=active_model_config_store.effective_environment(),
+                max_output_tokens=8192,
+                request_timeout=120.0,
+            )
             active_knowledge_graph_extractor = build_langchain_graph_extractor(
-                knowledge_chat_model,
+                graph_chat_model,
                 batch_mode=True,
             )
             active_knowledge_llm_model_name = knowledge_model_status.model
@@ -29267,7 +29273,13 @@ def _runtime_secret_fingerprint(value: str | None) -> str:
     return hashlib.sha256(secret.encode("utf-8", errors="replace")).hexdigest()
 
 
-def _build_knowledge_langchain_chat_model(status: Any, *, environ: Mapping[str, str]) -> Any:
+def _build_knowledge_langchain_chat_model(
+    status: Any,
+    *,
+    environ: Mapping[str, str],
+    max_output_tokens: int | None = None,
+    request_timeout: float | None = None,
+) -> Any:
     """Create the framework-managed LiteLLM chat model used by RAG planners."""
 
     from langchain_litellm import ChatLiteLLM
@@ -29279,8 +29291,8 @@ def _build_knowledge_langchain_chat_model(status: Any, *, environ: Mapping[str, 
         api_base=litellm_api_base(status.base_url, status.api_path),
         custom_llm_provider=litellm_custom_provider(status.provider),
         temperature=float(status.temperature if status.temperature is not None else 0.0),
-        max_tokens=int(status.max_output_tokens or 2048),
-        request_timeout=45.0,
+        max_tokens=int(max_output_tokens or status.max_output_tokens or 2048),
+        request_timeout=float(request_timeout or 45.0),
         max_retries=2,
     )
 

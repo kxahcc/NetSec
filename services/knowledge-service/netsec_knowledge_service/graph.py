@@ -323,9 +323,10 @@ def build_langchain_graph_extractor(chat_model: Any, *, batch_mode: bool = False
                     "same chunk's response. Do not infer a target observation, successful exploit, credential, or "
                     "fact that is absent from the chunk. Return exactly one item per input chunk, echoing its "
                     "chunk_id verbatim. Return a single JSON object with one key named items; each item has two "
-                    "keys named chunk_id and proposal; each proposal has two keys named entities and relations. "
-                    "Use exactly these field names and do not rename them (do not use id, type, span, from or to). "
-                    "Return no markdown fences and no prose outside the JSON object.",
+                "keys named chunk_id and proposal; each proposal has two keys named entities and relations. "
+                "Use exactly these field names and do not rename them (do not use id, type, span, from or to). "
+                "Be concise: reason briefly and output only the JSON object. Return no markdown fences and no prose "
+                "outside the JSON object.",
                 ),
                 (
                     "human",
@@ -353,7 +354,8 @@ def build_langchain_graph_extractor(chat_model: Any, *, batch_mode: bool = False
                 "entity_type, name, aliases, span_text, span_start, span_end and confidence. Each relation has keys "
                 "named subject_key, predicate, object_key, span_text, span_start, span_end and confidence. Return no "
                 "markdown fences and no prose outside the JSON object. Use exactly these field names and do not "
-                "rename them (do not use id, type, span, from or to).",
+                "rename them (do not use id, type, span, from or to). Be concise: reason briefly and output only the "
+                "JSON object.",
             ),
             (
                 "human",
@@ -507,7 +509,7 @@ def graph_candidate_records_for_chunks(
                 "title": chunk.title,
                 "entity_types": ", ".join(sorted(GRAPH_ENTITY_TYPES)),
                 "relation_types": ", ".join(sorted(GRAPH_RELATION_TYPES)),
-                "chunk_text": chunk.text[:24000],
+                "chunk_text": chunk.text[:6000],
             }
         )
         proposal = (
@@ -519,7 +521,7 @@ def graph_candidate_records_for_chunks(
 
     def _extract_batch(batch: tuple[KnowledgeChunk, ...]) -> tuple[GraphCandidateRecord, ...]:
         chunk_blocks = "\n\n".join(
-            f"### chunk_id: {chunk.chunk_id}\nTitle: {chunk.title}\n{chunk.text[:24000]}"
+            f"### chunk_id: {chunk.chunk_id}\nTitle: {chunk.title}\n{chunk.text[:6000]}"
             for chunk in batch
         )
         raw = runnable.invoke(

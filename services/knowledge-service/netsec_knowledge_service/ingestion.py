@@ -761,7 +761,7 @@ class KnowledgeDocumentIngestionService:
                             runnable=self.graph_extraction_runnable,
                             model_name=self.graph_extraction_model or "configured-knowledge-role",
                             max_workers=4,
-                            batch_size=4,
+                            batch_size=2,
                         )
                         self.catalog_store.sql_store.replace_graph_candidates(
                             source.source_id,
