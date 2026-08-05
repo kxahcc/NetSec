@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 from collections import Counter
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -1939,6 +1940,11 @@ def _pgvector_literal(values: Any) -> str:
     return "[" + ",".join(format(float(value), ".12g") for value in values) + "]"
 
 
+_QUERY_EMBEDDING_CACHE: dict[str, tuple[float, ...]] = {}
+_QUERY_EMBEDDING_CACHE_LOCK = threading.Lock()
+_QUERY_EMBEDDING_CACHE_LIMIT = 256
+
+
 def _query_embedding_or_none(
     query: KnowledgeQuery,
     embedding_provider: KnowledgeEmbeddingProvider | None,
@@ -1950,6 +1956,11 @@ def _query_embedding_or_none(
     query_text = _query_embedding_text(query)
     if not query_text.strip():
         return None
+    cache_key = hashlib.sha256(query_text.encode("utf-8")).hexdigest()
+    with _QUERY_EMBEDDING_CACHE_LOCK:
+        cached = _QUERY_EMBEDDING_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
 
     def _embed() -> tuple[tuple[float, ...], ...]:
         return embedding_provider.embed_texts((query_text,))
@@ -1963,7 +1974,13 @@ def _query_embedding_or_none(
         return None
     finally:
         executor.shutdown(wait=False, cancel_futures=True)
-    return vectors[0] if vectors else None
+    result = vectors[0] if vectors else None
+    if result is not None:
+        with _QUERY_EMBEDDING_CACHE_LOCK:
+            if len(_QUERY_EMBEDDING_CACHE) >= _QUERY_EMBEDDING_CACHE_LIMIT:
+                _QUERY_EMBEDDING_CACHE.clear()
+            _QUERY_EMBEDDING_CACHE[cache_key] = result
+    return result
 
 
 def _query_embedding_text(query: KnowledgeQuery) -> str:

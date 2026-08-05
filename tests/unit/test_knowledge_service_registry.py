@@ -2640,6 +2640,37 @@ def test_knowledge_maintenance_daemon_recovers_jobs_on_fast_cadence() -> None:
     assert service.calls.index("recover") < service.calls.index("refresh")
 
 
+def test_query_embedding_cache_reuses_identical_queries() -> None:
+    from netsec_knowledge_service.sql_store import (
+        _QUERY_EMBEDDING_CACHE,
+        _query_embedding_or_none,
+    )
+
+    class _CountingProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def embed_texts(self, texts: Any) -> tuple[tuple[float, ...], ...]:
+            self.calls += 1
+            return tuple((1.0, 2.0, 3.0) for _ in texts)
+
+    provider = _CountingProvider()
+    query = KnowledgeQuery(query="nginx request smuggling", max_results=3)
+    first = _query_embedding_or_none(query, provider, timeout_seconds=5)
+    second = _query_embedding_or_none(query, provider, timeout_seconds=5)
+    assert first == (1.0, 2.0, 3.0)
+    assert second == first
+    assert provider.calls == 1
+    other = _query_embedding_or_none(
+        KnowledgeQuery(query="apache httpd", max_results=3),
+        provider,
+        timeout_seconds=5,
+    )
+    assert other == (1.0, 2.0, 3.0)
+    assert provider.calls == 2
+    _QUERY_EMBEDDING_CACHE.clear()
+
+
 def test_catalog_query_rewrite_trace_is_visible_in_hybrid_retrieval(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime-knowledge"
     registry = KnowledgeRegistry(root=runtime_root)
