@@ -1645,6 +1645,8 @@ bash deploy/scripts/kali/import-cyberstrike-knowledge.sh "$PWD"
 curl -fsS -X POST http://127.0.0.1:8000/knowledge/maintenance:run | jq
 ```
 
+维护守护进程以快循环优先恢复 queued/running 摄取任务（通常数秒内拾起），URL 刷新与目录扫描按固定周期有界执行；队列任务不会被慢速刷新拖住。
+
 ### 22.1 之前导入失败时如何恢复
 
 不要把所有异常都当成“清空重导”。先在 Web Knowledge 文档库查看 document、version、ingestion job 和 replication 状态，再按下面三种情况处理。
@@ -1798,6 +1800,8 @@ curl -fsS -X POST http://127.0.0.1:8000/knowledge:search \
 4. 对正确候选执行 Confirm。
 5. 对错误或越权候选执行 Reject，并填写原因。
 6. 确认后系统重新投影到 Neo4j。
+
+重处理（“从原始来源重处理”）会为文档创建新版本并重新抽取候选，发布时替换该 source 的全部旧版本候选，避免旧版本 rejected/confirmed 残留。Confirm 后由后台调度执行一次完整重建（pgvector/OpenSearch/Neo4j），页面可轮询 index-runs 观察新 generation；抽取 lane 对单个 chunk 失败自动隔离并记录 `failed_chunk_count/failed_chunks`，部分成功仍会落库。
 
 通过标准：
 

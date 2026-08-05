@@ -452,6 +452,10 @@ upload / URL / prepared source
 
 更新、停用、回滚和 reindex 通过文档版本和投影状态协调。先提交 PostgreSQL 权威版本，再由幂等投影任务更新 pgvector、OpenSearch 和 Neo4j。旧版本在所有检索通道中统一失效；失败投影进入可重试状态，不能出现一边 active、一边 stale 而无记录。
 
+图谱候选是随文档版本重算的派生 lane：抽取以单个 chunk 为单元调用模型，带次数有界的自动重试；单个 chunk 失败只标记该 chunk 的部分覆盖，不会丢弃同文档其余候选。模型常见的字段别名在进入契约前被归一化，缺少可引用原文 span 的实体/关系按不可引用拒绝，而不是阻塞整批。候选按置信度与 span 校验自动进入 confirmed / candidate / rejected；新版本发布时替换该 source 的全部旧版本候选，避免跨版本残留。抽取结果（含部分失败明细）写入 ingestion job 的复制状态，即使 reindex 延迟也可见；人工 Confirm 后触发后台重建，确认候选并入 Neo4j 投影。投影写入采用有界事务批次，可从 PostgreSQL 权威状态整体重建。
+
+后台维护把摄取任务恢复作为独立快循环，任何 queued/retry 任务在数秒内被拾起，不受慢速 URL/目录刷新周期拖累；URL 与目录刷新仍按固定周期有界执行。
+
 ### 9.3 检索
 
 Agent 根据当前节点生成受约束查询，可执行 Query Rewrite、术语扩展和元数据过滤。检索通道包括：
@@ -461,7 +465,7 @@ Agent 根据当前节点生成受约束查询，可执行 Query Rewrite、术语
 - PostgreSQL 元数据和精确引用查找。
 - Neo4j 1 至 2 hop 有界扩展。
 
-结果先使用 RRF 融合，再由 TEI `BAAI/bge-reranker-v2-m3` 对有限候选执行 cross-encoder 重排，并支持相邻 chunk 和父 section 补全；重排不可用时回退到确定性 RRF 顺序。每个结果必须带 source version、chunk hash、citation 和 ranking trace。单次会话设置总检索轮次、token 预算、超时和熔断，防止 Agent 无限检索。
+结果先使用 RRF 融合，再由 TEI `BAAI/bge-reranker-v2-m3` 对有限候选执行 cross-encoder 重排，并支持相邻 chunk 和父 section 补全；候选过少或重排不可用时回退到确定性 RRF 顺序。查询嵌入按查询文本缓存并按 provider 熔断：后端超时后进入有界降级窗口，期间直接走词法/BM25 通道，不让慢嵌入阻塞上下文组装。每个结果必须带 source version、chunk hash、citation 和 ranking trace。单次会话设置总检索轮次、token 预算、超时和熔断，防止 Agent 无限检索。
 
 ### 9.4 Knowledge 不是 Evidence
 
