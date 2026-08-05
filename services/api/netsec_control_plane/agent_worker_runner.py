@@ -4033,6 +4033,110 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             if channels
             else None,
         }
+    if node_id == "web_attack_channel_review":
+        channels = tuple(
+            ((envelope.get("context_refs") or {}).get("attack_channels") or ())
+            if isinstance(envelope.get("context_refs"), dict)
+            else ()
+        )
+        return {
+            **base,
+            "node_required_refs": ("work_order_refs",),
+            "accepted_shapes": {
+                "work_order_refs": ["work_order:<stable-id>"],
+                "work_orders": [
+                    {
+                        "id": "work_order:<id>",
+                        "channel_finding_id": "candidate:<id> from attack_channels",
+                        "channel_url": "exact URL from attack_channels",
+                        "channel_type": "sqli|xss|idor|auth|known_cve|content_discovery|file_upload|other",
+                        "validation_strategy": "tool/mode + exact request shape",
+                        "evidence_standard": "what proves or refutes this channel",
+                    }
+                ],
+            },
+            "channel_work_order_requirement": (
+                "Every attack_channel must have a work_order. This node binds work orders only; it does not execute "
+                "target-facing probes. A channel without a matching work order is a contract failure and the node "
+                "must retry with the missing channel explicitly addressed."
+            )
+            if channels
+            else None,
+        }
+    if node_id == "web_existence_validation":
+        return {
+            **base,
+            "node_required_refs": ("web_existence_refs", "channel_verdicts"),
+            "accepted_shapes": {
+                "web_existence_refs": ["web_existence:<stable-id>"],
+                "web_existence": [
+                    {
+                        "id": "web_existence:<id>",
+                        "channel_finding_id": "candidate:<id>",
+                        "url": "exact URL",
+                        "method": "GET|POST|...",
+                        "params": "query/body shape",
+                        "probe": "curl request pair | nuclei template id | ffuf wordlist",
+                        "baseline_status": 200,
+                        "probe_status": 200,
+                        "status_delta": "identical|different",
+                        "evidence_ref": "ev:<target-bound-id>",
+                    }
+                ],
+                "channel_verdicts": [
+                    {
+                        "channel_finding_id": "candidate:<id>",
+                        "verdict": "confirmed|refuted|unresolved",
+                        "reason": "cite request-pair delta or exact response marker",
+                        "evidence_ref": "ev:<target-bound-id>",
+                    }
+                ],
+            },
+            "verdict_rule": (
+                "confirmed requires a target-facing request-pair delta (status/body/content-length differs with a "
+                "controlled probe); refuted requires an explicit negative result; unresolved means the probe failed "
+                "or evidence is ambiguous and should trigger a repair action, not a finding."
+            ),
+        }
+    if node_id == "web_access_validation":
+        return {
+            **base,
+            "node_required_refs": ("web_access_refs", "l3_candidate_refs", "channel_verdicts"),
+            "accepted_shapes": {
+                "web_access_refs": ["web_access:<stable-id>"],
+                "l3_candidate_refs": ["candidate:<stable-id>"],
+                "web_access_validations": [
+                    {
+                        "id": "web_access:<id>",
+                        "channel_finding_id": "candidate:<id>",
+                        "url": "exact URL",
+                        "method": "GET|POST|...",
+                        "request_pairs": [
+                            {
+                                "label": "unauthenticated vs authenticated | objectA vs objectB | baseline vs payload",
+                                "delta": "status/body/field-level difference",
+                                "evidence_ref": "ev:<target-bound-id>",
+                            }
+                        ],
+                        "verdict": "confirmed|refuted|unresolved",
+                    }
+                ],
+                "channel_verdicts": [
+                    {
+                        "channel_finding_id": "candidate:<id>",
+                        "verdict": "confirmed|refuted|unresolved",
+                        "reason": "cite exact request pair and response delta",
+                        "evidence_ref": "ev:<target-bound-id>",
+                    }
+                ],
+            },
+            "verdict_rule": (
+                "confirmed requires target-side response deltas (authorization bypass, sensitive data returned for "
+                "object B or without auth, injection echo) or browser-observed behavior; refuted requires explicit "
+                "negative evidence; unresolved triggers a repair action (change tool, params, session, or method) "
+                "instead of a finding. Client-side hints alone are hypotheses."
+            ),
+        }
     if node_id == "l3_safe_validation":
         return {
             **base,

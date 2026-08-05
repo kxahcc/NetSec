@@ -273,7 +273,7 @@ export function useAssetHostActions({
     notifySuccess(L("generated.handoffPreviewPrepared"));
   }
 
-  async function prepareHostRuns(assetIds: string[] = selectedAssetIds) {
+  async function prepareHostRuns(assetIds: string[] = selectedAssetIds, findingIds: string[] = []) {
     if (!currentEngagementId || !assetIds.length) throw new Error("Select handoff-ready assets first.");
     const actionRequest = pendingActionRequest("target_selection");
     if (actionRequest) {
@@ -286,9 +286,12 @@ export function useAssetHostActions({
       gate_type: "target_selection",
       asset_ids: assetIds,
       actor_id: "operator",
-      reason: "Operator requested Host handoff from Web UI.",
+      reason: findingIds.length
+        ? `Operator requested focused deep test for findings: ${findingIds.join(", ")}.`
+        : "Operator requested Host handoff from Web UI.",
       skill_refs: selectedSkillRefs,
       prepare_host_runs: true,
+      finding_ids: findingIds,
       max_steps: null,
     })) as ActionRequestProposalResponse;
     setHandoffPreview(

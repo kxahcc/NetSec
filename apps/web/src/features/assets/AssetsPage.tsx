@@ -135,7 +135,7 @@ export function AssetsPage({
   rejectAsset: (assetId: string) => Promise<unknown> | unknown;
   probeAsset: (assetId: string) => Promise<unknown> | unknown;
   runWebSurfaceProbe: () => Promise<unknown> | unknown;
-  prepareHostRuns: (assetIds?: string[]) => Promise<unknown> | unknown;
+  prepareHostRuns: (assetIds?: string[], findingIds?: string[]) => Promise<unknown> | unknown;
   ingestCandidateAsset: () => Promise<unknown> | unknown;
 }) {
   const candidateCount = assets.filter((asset) => asset.status === "candidate").length;
@@ -302,6 +302,17 @@ export function AssetsPage({
   const [graphExpanding, setGraphExpanding] = useState(false);
   const [graphExpand, setGraphExpand] = useState<{ nodes: GraphExpandNode[]; edges: GraphExpandEdge[] } | null>(null);
   const [graphExpandError, setGraphExpandError] = useState("");
+  const handleDeepTestFinding = (findingId: string) => {
+    if (!findingId) return;
+    const finding = (webAssessment?.candidate_findings || []).find((item) => item.finding_id === findingId);
+    const bindingAssetId = String(finding?.evidence_refs?.[0]?.target_binding?.asset_id || "");
+    const assetIds = bindingAssetId
+      ? [bindingAssetId]
+      : selectedAssetIds.length
+        ? selectedAssetIds
+        : handoffTargetsWithoutRun;
+    runAction(() => prepareHostRuns(assetIds, [findingId]), L("generated.createHostPentestFailed"));
+  };
   const runGraphExpand = async () => {
     if (!engagementId) {
       return;
@@ -1018,6 +1029,7 @@ export function AssetsPage({
             blockers={lastWebProbe?.run.repair_plan?.actions?.map((action) => action.operator_action).filter(Boolean) || []}
             L={L}
             onOpenReports={onOpenReports}
+            onDeepTestFinding={handleDeepTestFinding}
           />
         ) : <Empty>{L("generated.noWebAssessmentCandidatesYet")}</Empty>}
         <Space wrap style={{ marginTop: 12 }}>

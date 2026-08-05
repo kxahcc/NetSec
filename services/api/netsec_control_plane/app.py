@@ -2175,6 +2175,13 @@ class ActionRequestProposalRequest(BaseModel):
     skill_refs: tuple[str, ...] = Field(default_factory=tuple)
     model_overrides: ModelProviderOverrides = Field(default_factory=ModelProviderOverrides)
     prepare_host_runs: bool = False
+    finding_ids: tuple[str, ...] = Field(
+        default_factory=tuple,
+        description=(
+            "Optional focused deep-test filter for target_selection proposals: only these candidate findings "
+            "become handoff hypotheses."
+        ),
+    )
     max_steps: int | None = Field(default=None, ge=1, le=256)
 
 
@@ -2193,6 +2200,13 @@ class HandoffPreviewRequest(BaseModel):
     asset_ids: tuple[str, ...] = Field(min_length=1)
     actor_id: str = Field(default="operator", min_length=1)
     reason: str | None = None
+    finding_ids: tuple[str, ...] = Field(
+        default_factory=tuple,
+        description=(
+            "Optional focused deep-test filter: only these candidate findings become handoff hypotheses. "
+            "When set, each finding must belong to one of the selected assets."
+        ),
+    )
     risk_mode: RiskMode | None = None
     skill_refs: tuple[str, ...] = Field(default_factory=tuple)
     model_overrides: ModelProviderOverrides = Field(default_factory=ModelProviderOverrides)
@@ -4097,6 +4111,7 @@ def create_app(
                     "gate_type": request.gate_type,
                     "asset_ids": list(allowed_ids),
                     "prepare_host_runs": request.prepare_host_runs,
+                    "finding_ids": list(request.finding_ids),
                     "risk_mode": request.risk_mode.value if request.risk_mode else "",
                     "skill_refs": list(request.skill_refs),
                     "scope_roots": list(request.scope_roots),
@@ -4129,6 +4144,7 @@ def create_app(
                     "eligible_asset_ids": list(allowed_ids),
                     "approved_asset_ids": list(allowed_ids),
                     "prepare_host_runs": request.prepare_host_runs,
+                    "finding_ids": list(request.finding_ids),
                     "skill_refs": list(request.skill_refs),
                     "risk_mode": request.risk_mode.value if request.risk_mode else None,
                     "model_overrides": request.model_overrides.model_dump(mode="json"),
@@ -4465,10 +4481,20 @@ def create_app(
                             default_key="eligible_asset_ids",
                             fallback_key="approved_asset_ids",
                         )
+                    selected_finding_ids = tuple(
+                        str(item)
+                        for item in (
+                            selected.resume_payload.get("finding_ids")
+                            or request.resume_payload.get("finding_ids")
+                            or ()
+                        )
+                        if str(item)
+                    )
                     prepared = prepare_host_runs(
                         selected_engagement_id,
                         HandoffPreviewRequest(
                             asset_ids=selected_asset_ids,
+                            finding_ids=selected_finding_ids,
                             actor_id=request.actor_id,
                             reason=request.reason
                             or f"prepare Host Missions through ActionRequest {selected.action_request_id}",
@@ -25329,6 +25355,10 @@ _SKILL_FAMILY_RULES: tuple[tuple[str, str], ...] = (
     ("javascript bundle", "spa-js-surface-mapping"),
     ("js bundle", "spa-js-surface-mapping"),
     ("client side rendered", "spa-js-surface-mapping"),
+    ("request crafting", "web-request-crafting"),
+    ("scripted probe", "web-request-crafting"),
+    ("response diff", "web-request-crafting"),
+    ("http script", "web-request-crafting"),
     ("git exposure", "exposed-source-and-config-discovery"),
     ("git repository", "exposed-source-and-config-discovery"),
     (".git", "exposed-source-and-config-discovery"),
@@ -29675,6 +29705,27 @@ def _build_stage2_handoffs(
     for asset in selected_assets:
         require_asset_approved(asset)
     _assessment_for_stage2_handoff(store, engagement_id, selected_assets)
+    requested_findings = {str(item).strip() for item in request.finding_ids if str(item).strip()}
+    if requested_findings:
+        assessment = store.get_web_assessment(engagement_id)
+        selected_asset_ids = set(request.asset_ids)
+        available_findings = {
+            finding.finding_id
+            for finding in (
+                assessment.candidate_findings if assessment is not None else ()
+            )
+            if not finding.evidence_refs
+            or any(
+                ref.target_binding.asset_id in {None} | selected_asset_ids
+                for ref in finding.evidence_refs
+            )
+        }
+        missing = requested_findings - available_findings
+        if missing:
+            raise ContractViolation(
+                "focused deep-test findings must belong to the selected assets; not found: "
+                + ", ".join(sorted(missing)[:8])
+            )
 
     selection = store.select_targets(
         engagement_id,
@@ -29713,6 +29764,7 @@ def _build_stage2_handoffs(
             chain_evidence_refs=tuple(
                 chain_assignments.get(asset.asset_id, {}).get("chain_evidence_refs") or ()
             ),
+            finding_ids=tuple(request.finding_ids),
         )
         for asset in selection.selected_assets
     )

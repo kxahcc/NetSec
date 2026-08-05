@@ -1,4 +1,4 @@
-import { Alert, Collapse, Descriptions, List, Space, Tag, Typography } from "antd";
+import { Alert, Button, Collapse, Descriptions, List, Space, Tag, Typography } from "antd";
 import type { ReactNode } from "react";
 
 import type { AgentToolLoopTurnRecord } from "../types";
@@ -26,6 +26,7 @@ type Stage1ResultDetailsProps = {
   blockers?: string[];
   L: Localizer;
   onOpenReports?: () => void;
+  onDeepTestFinding?: (findingId: string) => void;
 };
 
 export function ToolTurnDetails({ turn, L }: { turn: AgentToolLoopTurnRecord; L: Localizer }) {
@@ -212,6 +213,7 @@ export function Stage1ResultDetails({
   blockers = [],
   L,
   onOpenReports,
+  onDeepTestFinding,
 }: Stage1ResultDetailsProps) {
   const unassessed = stringArray(coverage.unassessed_asset_ids);
   const coverageStatus = cleanText(String(coverage.coverage_status || (unassessed.length ? "partial" : "complete")));
@@ -280,7 +282,22 @@ export function Stage1ResultDetails({
       key: "findings",
       label: `${L("conversation.stage1.candidateFindings")} (${candidateFindings.length})`,
       children: <List size="small" dataSource={candidateFindings.slice(0, 40)} renderItem={(finding) => (
-        <List.Item onClick={onOpenReports} style={onOpenReports ? { cursor: "pointer" } : undefined}>
+        <List.Item
+          onClick={onOpenReports}
+          style={onOpenReports ? { cursor: "pointer" } : undefined}
+          actions={onDeepTestFinding ? [(
+            <Button
+              key="focused-deep-test"
+              size="small"
+              onClick={(event) => {
+                event.stopPropagation();
+                onDeepTestFinding(String(finding.finding_id || ""));
+              }}
+            >
+              {L("generated.focusedDeepTest")}
+            </Button>
+          )] : undefined}
+        >
           <List.Item.Meta
             title={String(finding.title || finding.finding_id || "-")}
             description={[finding.category, finding.severity_signal, finding.stage_cap].filter(Boolean).join(" · ")}
