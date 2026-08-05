@@ -5809,7 +5809,7 @@ def create_app(
             update={
                 "status": request.status or task.status,
                 "next_action": request.next_action or task.next_action,
-                "blockers": tuple(request.blockers or task.blockers),
+                "blockers": () if request.clear_blockers else tuple(request.blockers or task.blockers),
                 "evidence_refs": tuple(request.evidence_refs or task.evidence_refs),
                 "context_fingerprint": request.context_fingerprint or task.context_fingerprint,
                 "updated_at": datetime.now(timezone.utc),

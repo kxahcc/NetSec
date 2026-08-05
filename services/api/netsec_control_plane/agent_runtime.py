@@ -252,6 +252,10 @@ class AgentRuntimeTaskUpdateRequest(BaseModel):
     summary: str = Field(default="", max_length=1200)
     next_action: str = Field(default="", max_length=1200)
     blockers: tuple[str, ...] = Field(default_factory=tuple)
+    # Explicitly distinguish "leave blockers untouched" (False) from "clear
+    # all blockers" (True).  The default tuple already means "not provided",
+    # so an empty tuple cannot be used to clear.
+    clear_blockers: bool = False
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
     context_fingerprint: str = Field(default="", max_length=160)
     actor_id: str = Field(default="operator", min_length=1, max_length=120)

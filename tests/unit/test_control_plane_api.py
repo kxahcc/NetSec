@@ -4983,6 +4983,41 @@ def test_control_plane_api_classifies_nested_worker_file_error_as_local_environm
     assert actions[0]["suggested_profile_updates"]["runtime.blocker_category"] == "local_environment"
 
 
+def test_control_plane_api_can_clear_task_blockers_explicitly() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-agent-runtime-clear-blockers-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    created = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "title": "Clear blocker fixture",
+            "objective": "Verify operators can clear task blockers through the update API.",
+            "actor_id": "operator",
+        },
+    )
+    task_id = created.json()["task"]["task_id"]
+
+    blocked = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:update",
+        json={"status": "ready", "blockers": ["llm_provider_transient"], "actor_id": "operator"},
+    )
+    assert blocked.json()["task"]["blockers"] == ["llm_provider_transient"]
+
+    # An empty tuple must keep existing blockers (default semantics).
+    untouched = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:update",
+        json={"status": "ready", "blockers": [], "actor_id": "operator"},
+    )
+    assert untouched.json()["task"]["blockers"] == ["llm_provider_transient"]
+
+    cleared = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:update",
+        json={"status": "ready", "clear_blockers": True, "actor_id": "operator"},
+    )
+    assert cleared.json()["task"]["blockers"] == []
+
+
 def test_control_plane_api_supports_runtime_task_lease_heartbeat_release_and_retry() -> None:
     client = TestClient(create_app())
     client.post(
