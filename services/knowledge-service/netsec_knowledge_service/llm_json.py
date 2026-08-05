@@ -51,6 +51,7 @@ def invoke_structured_text(
     raw = chain.invoke(input)
     content = _content_text(getattr(raw, "content", raw))
     last_error: Exception | None = None
+    valid_payloads: list[tuple[T, int]] = []
     for candidate in _json_candidates(content):
         try:
             payload = json.loads(candidate)
@@ -58,10 +59,16 @@ def invoke_structured_text(
                 continue
             if normalize is not None:
                 payload = normalize(payload)
-            return schema.model_validate(payload)
+            proposal = schema.model_validate(payload)
         except Exception as exc:  # noqa: BLE001 - any candidate may be malformed.
             last_error = exc
             continue
+        valid_payloads.append((proposal, _proposal_content_score(proposal)))
+    if valid_payloads:
+        # Reasoning output often contains an early empty placeholder
+        # (e.g. {"items": []}) that validates before the real answer.  Prefer
+        # the richest valid payload so a planning stub can never win.
+        return max(valid_payloads, key=lambda item: item[1])[0]
     preview = " ".join(content.split())[:600]
     raise ValueError(
         f"model output did not contain a valid {schema.__name__} JSON payload: {preview!r}"
@@ -171,3 +178,22 @@ def _content_text(content: Any) -> str:
         if parts:
             return "\n".join(parts)
     return str(content or "")
+
+
+def _proposal_content_score(proposal: Any) -> int:
+    """Rank structured payloads by how much extractable content they carry."""
+
+    items = getattr(proposal, "items", None)
+    if items is not None:
+        total = len(items)
+        for item in items:
+            inner = getattr(item, "proposal", None)
+            if inner is None:
+                continue
+            total += len(getattr(inner, "entities", None) or ()) + len(getattr(inner, "relations", None) or ())
+        return total
+    entities = getattr(proposal, "entities", None)
+    relations = getattr(proposal, "relations", None)
+    if entities is not None or relations is not None:
+        return len(entities or ()) + len(relations or ())
+    return 1

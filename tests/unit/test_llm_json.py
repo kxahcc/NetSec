@@ -96,6 +96,42 @@ def test_invoke_structured_text_skips_invalid_first_candidate() -> None:
     assert proposal.label == "http-probe"
 
 
+def test_invoke_structured_text_prefers_richest_candidate_over_empty_placeholder() -> None:
+    from pydantic import BaseModel, ConfigDict, Field
+
+    class _BatchItem(BaseModel):
+        model_config = ConfigDict(extra="forbid", frozen=True)
+
+        chunk_id: str = Field(min_length=1)
+        proposal: _SampleProposal
+
+    class _BatchProposal(BaseModel):
+        model_config = ConfigDict(extra="forbid", frozen=True)
+
+        items: tuple[_BatchItem, ...] = Field(default_factory=tuple, max_length=8)
+
+    chain = _FakeChain(
+        '{"items": []}\n'
+        '{"items": [{"chunk_id": "c1", "proposal": {"label": "xss", "score": 0.9}}]}'
+    )
+    proposal = invoke_structured_text(chain, {}, _BatchProposal)
+    assert len(proposal.items) == 1
+    assert proposal.items[0].chunk_id == "c1"
+
+
+def test_invoke_structured_text_returns_empty_payload_when_only_placeholder_valid() -> None:
+    from pydantic import BaseModel, ConfigDict, Field
+
+    class _EmptyProposal(BaseModel):
+        model_config = ConfigDict(extra="forbid", frozen=True)
+
+        items: tuple[dict[str, str], ...] = Field(default_factory=tuple, max_length=8)
+
+    chain = _FakeChain('{"items": []}')
+    proposal = invoke_structured_text(chain, {}, _EmptyProposal)
+    assert proposal.items == ()
+
+
 def test_invoke_structured_text_rejects_missing_fields() -> None:
     chain = _FakeChain('{"label": "x"}')
     with pytest.raises(Exception):
