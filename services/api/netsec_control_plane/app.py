@@ -3724,6 +3724,16 @@ def create_app(
         assessment = active_store.get_web_assessment(engagement_id)
         host_runs = active_store.list_host_runs(engagement_id)
         events = active_store.list_recent_events(engagement_id, limit=3000)
+        now = time.monotonic()
+        signature = _stateful_event_signature(events)
+        with _mission_projection_cache_lock:
+            cached = _mission_projection_cache.get(engagement_id)
+            if (
+                cached is not None
+                and cached[1] == signature
+                and now - cached[0] <= _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS
+            ):
+                return cached[2], cached[3]
         projection = build_mission_control_projection(
             engagement=engagement,
             snapshot=build_current_engagement_agent_runtime(
@@ -3738,6 +3748,11 @@ def create_app(
             host_runs=host_runs,
             events=events,
         )
+        with _mission_projection_cache_lock:
+            _mission_projection_cache[engagement_id] = (time.monotonic(), signature, projection, events)
+            if len(_mission_projection_cache) > 64:
+                for key in list(_mission_projection_cache)[:32]:
+                    _mission_projection_cache.pop(key, None)
         return projection, events
 
     def locate_mission(mission_id: str):
@@ -28831,20 +28846,48 @@ def _external_mcp_tool_call_event_payload(
 
 _flow_state_cache: dict[str, tuple[float, str, FlowStateResponse]] = {}
 _flow_state_cache_lock = threading.Lock()
-_FLOW_STATE_CACHE_TTL_SECONDS = 10.0
+_FLOW_STATE_CACHE_MAX_AGE_SECONDS = 60.0
+_mission_projection_cache: dict[str, tuple[float, str, Any, tuple[AgentEvent, ...]]] = {}
+_mission_projection_cache_lock = threading.Lock()
+_MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS = 60.0
+_STATEFUL_EVENT_PREFIXES = (
+    "assets.",
+    "web_surface.",
+    "passive_discovery.",
+    "host_run.",
+    "agent_framework.",
+    "agent_runtime.task_",
+    "web_assessment",
+    "engagement.",
+    "scope.",
+    "operator_intake",
+    "stage1",
+    "flow_state",
+)
 
 
-def _cached_flow_state(engagement_id: str, last_event_id: str, now: float) -> FlowStateResponse | None:
+def _stateful_event_signature(events: tuple[AgentEvent, ...] | list[AgentEvent]) -> str:
+    """Hash only state-changing events so model/tool churn does not bust caches."""
+
+    parts: list[str] = []
+    for event in events:
+        event_type = str(getattr(event, "event_type", "") or "")
+        if event_type.startswith(_STATEFUL_EVENT_PREFIXES):
+            parts.append(f"{getattr(event, 'event_id', '')}:{event_type}")
+    return hashlib.sha256("|".join(parts[-80:]).encode("utf-8")).hexdigest()[:24]
+
+
+def _cached_flow_state(engagement_id: str, signature: str, now: float) -> FlowStateResponse | None:
     with _flow_state_cache_lock:
-        cached = _flow_state_cache.get(f"{engagement_id}:{last_event_id}")
-        if cached is not None and now - cached[0] <= _FLOW_STATE_CACHE_TTL_SECONDS:
+        cached = _flow_state_cache.get(engagement_id)
+        if cached is not None and cached[1] == signature and now - cached[0] <= _FLOW_STATE_CACHE_MAX_AGE_SECONDS:
             return cached[2]
     return None
 
 
-def _store_flow_state_cache(engagement_id: str, last_event_id: str, result: FlowStateResponse) -> None:
+def _store_flow_state_cache(engagement_id: str, signature: str, result: FlowStateResponse) -> None:
     with _flow_state_cache_lock:
-        _flow_state_cache[f"{engagement_id}:{last_event_id}"] = (time.monotonic(), last_event_id, result)
+        _flow_state_cache[engagement_id] = (time.monotonic(), signature, result)
         if len(_flow_state_cache) > 64:
             for key in list(_flow_state_cache)[:32]:
                 _flow_state_cache.pop(key, None)
@@ -28859,8 +28902,8 @@ def _build_flow_state(
     model_provider: ModelProviderStatus | None,
     events: tuple[AgentEvent, ...] = (),
 ) -> FlowStateResponse:
-    last_event_id = str(events[-1].event_id) if events else ""
-    cached = _cached_flow_state(engagement_id, last_event_id, time.monotonic())
+    signature = _stateful_event_signature(events)
+    cached = _cached_flow_state(engagement_id, signature, time.monotonic())
     if cached is not None:
         return cached
     candidate_assets = tuple(asset for asset in assets if asset.status.value == "candidate")
@@ -29008,7 +29051,7 @@ def _build_flow_state(
             )
         ),
     )
-    _store_flow_state_cache(engagement_id, last_event_id, result)
+    _store_flow_state_cache(engagement_id, signature, result)
     return result
 
 
