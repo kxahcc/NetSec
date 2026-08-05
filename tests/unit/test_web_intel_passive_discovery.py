@@ -132,6 +132,20 @@ def test_parse_amass_jsonl_detects_unsupported_usage_and_reports_install_hint() 
     assert any("v3.23.0" in warning for warning in parsed.warnings)
 
 
+def test_parse_amass_jsonl_skips_banner_status_lines_silently() -> None:
+    parsed = parse_amass_jsonl(
+        ".+++:.\n"
+        "+W@@@@@@8  OWASP Amass banner line\n"
+        '{"name":"dev.example.test","source":"dns"}\n'
+        '{"name":"api.example.test","source":"dns"}\n'
+        "Discoveries are being migrated into the local database\n"
+    )
+
+    assert [item.value for item in parsed.discoveries] == ["dev.example.test", "api.example.test"]
+    assert not any("could not be parsed" in warning for warning in parsed.warnings)
+    assert any("non-JSON status line" in warning for warning in parsed.warnings)
+
+
 def test_parse_jsonl_empty_output_reports_actionable_warning() -> None:
     parsed = parse_amass_jsonl("")
     assert parsed.discoveries == ()

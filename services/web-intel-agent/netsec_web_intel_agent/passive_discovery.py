@@ -603,6 +603,7 @@ def _parse_jsonl_hosts(
     discoveries: list[DiscoveredAsset] = []
     relations: list[AssetRelation] = []
     warnings: list[str] = []
+    skipped_status_lines = 0
     for line_number, raw_line in enumerate(stdout.splitlines(), start=1):
         line = raw_line.strip()
         if not line:
@@ -610,6 +611,13 @@ def _parse_jsonl_hosts(
         try:
             document = json.loads(line)
         except json.JSONDecodeError as exc:
+            # Amass v3 streams JSONL to stdout but also emits banner/status
+            # text to the same stream when /dev/stdout is used.  Those lines are
+            # expected noise: skip them silently instead of flooding the run
+            # with one warning per line (they only matter when no JSONL exists).
+            if connector_name == "amass_passive" and not line.startswith(("{", "[")):
+                skipped_status_lines += 1
+                continue
             warnings.append(f"{connector_name} JSONL line {line_number} could not be parsed: {exc.msg}")
             continue
         host = _first_string(document, host_fields)
@@ -639,6 +647,11 @@ def _parse_jsonl_hosts(
         warnings.append(
             f"{connector_name} produced {non_empty_lines} line(s) but no hostname was parsed; "
             "check the JSONL schema or the tool's output target."
+        )
+    elif skipped_status_lines and connector_name == "amass_passive":
+        warnings.append(
+            f"{connector_name} printed {skipped_status_lines} non-JSON status line(s); "
+            f"{len(discoveries)} JSONL discoveries were parsed."
         )
     return PassiveDiscoveryConnectorResult(
         connector_name=connector_name,
