@@ -1011,7 +1011,10 @@ def _run_claimed_task_impl(
                     "error": safe_error[:800],
                     "failure_stage": "model_call",
                     "retryable": retryable_model_error,
-                    "blockers": ("llm_provider_transient",) if retryable_model_error else ("llm_provider_unavailable",),
+                    # A transient model failure requeues the task as ready;
+                    # the claim boundary rejects tasks carrying blockers, so
+                    # the audit category stays but the task must stay clear.
+                    "blockers": () if retryable_model_error else ("llm_provider_unavailable",),
                 },
                 repair_actions=(
                     ("retry_agent_worker_task",)
