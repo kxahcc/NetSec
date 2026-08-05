@@ -23171,9 +23171,10 @@ def _agent_action_candidate_from_web_repair_action(
     action: Any,
     safety_notes: tuple[str, ...],
 ) -> AgentActionCandidate:
+    advisory_inspection = str(getattr(action, "action_type", "") or "") == "inspect_tool_output"
     status = (
         AgentActionCandidateStatus.AWAITING_USER
-        if action.requires_user_confirmation
+        if action.requires_user_confirmation and not advisory_inspection
         else (
             AgentActionCandidateStatus.READY_FOR_RETRY
             if action.auto_retry_eligible
