@@ -1777,6 +1777,55 @@ def test_graph_candidate_empty_span_is_rejected_not_blocking() -> None:
     ) == ["span_not_found_in_chunk"]
 
 
+def test_replace_graph_candidates_can_purge_older_extraction_versions(tmp_path: Path) -> None:
+    from sqlalchemy import create_engine
+
+    from netsec_knowledge_service.sql_store import KnowledgeSqlCatalogStore
+
+    sql_store = KnowledgeSqlCatalogStore(
+        create_engine(f"sqlite+pysqlite:///{(tmp_path / 'candidates.sqlite3').as_posix()}", future=True)
+    )
+
+    def record(candidate_id: str, version: str, status: Any) -> GraphCandidateRecord:
+        return GraphCandidateRecord(
+            candidate_id=candidate_id,
+            source_id="replace-source",
+            version=version,
+            chunk_id="chunk-1",
+            candidate_kind="entity",
+            status=status,
+            confidence=0.9,
+            model="recorded-model",
+            prompt_version="prompt/1",
+            ontology_version="ontology/1",
+            payload={"entity_id": f"entity:{candidate_id}", "entity_type": "concept", "name": candidate_id},
+        )
+
+    sql_store.replace_graph_candidates(
+        "replace-source",
+        "13",
+        (record("old-rejected", "13", KnowledgeGraphCandidateStatus.REJECTED),),
+    )
+    sql_store.replace_graph_candidates(
+        "replace-source",
+        "17",
+        (record("new-confirmed", "17", KnowledgeGraphCandidateStatus.CONFIRMED),),
+        replace_all_versions=True,
+    )
+    remaining = sql_store.graph_candidate_records(source_id="replace-source")
+    assert {item.candidate_id for item in remaining} == {"new-confirmed"}
+
+    # Default behavior still preserves other versions for callers that manage
+    # versions independently.
+    sql_store.replace_graph_candidates(
+        "replace-source",
+        "18",
+        (record("newer", "18", KnowledgeGraphCandidateStatus.CANDIDATE),),
+    )
+    remaining = sql_store.graph_candidate_records(source_id="replace-source")
+    assert {item.candidate_id for item in remaining} == {"new-confirmed", "newer"}
+
+
 def test_graph_candidate_review_is_audited_and_requires_confirmed_relation_endpoints(tmp_path: Path) -> None:
     sql_store = KnowledgeSqlCatalogStore(
         create_engine(f"sqlite+pysqlite:///{(tmp_path / 'knowledge.sqlite3').as_posix()}", future=True)
@@ -2482,6 +2531,48 @@ def test_query_rewrite_preserves_original_and_filters_new_target_identifiers() -
     assert rewritten.rewrite_model == "recorded-knowledge-role"
     assert rewritten.rewrite_prompt_version
     assert rewritten.rewrite_confidence == pytest.approx(0.91)
+
+
+def test_knowledge_maintenance_daemon_recovers_jobs_on_fast_cadence() -> None:
+    import time
+
+    from netsec_knowledge_service.refresh import (
+        KnowledgeMaintenanceDaemon,
+        KnowledgeRefreshSummary,
+    )
+
+    class _Ingestion:
+        def __init__(self, calls: list[str]) -> None:
+            self.calls = calls
+            self.recovery_count = 0
+
+        def recover_pending_jobs(self) -> tuple[Any, ...]:
+            self.calls.append("recover")
+            self.recovery_count += 1
+            return ()
+
+    class _Service:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+            self.ingestion = _Ingestion(self.calls)
+
+        def refresh_due_urls(self) -> KnowledgeRefreshSummary:
+            self.calls.append("refresh")
+            return KnowledgeRefreshSummary()
+
+        def scan_local_directory(self) -> KnowledgeRefreshSummary:
+            self.calls.append("scan")
+            return KnowledgeRefreshSummary()
+
+    service = _Service()
+    daemon = KnowledgeMaintenanceDaemon(service, interval_seconds=5.0)  # type: ignore[arg-type]
+    daemon.start()
+    deadline = time.time() + 12.0
+    while service.ingestion.recovery_count < 2 and time.time() < deadline:
+        time.sleep(0.1)
+    daemon.stop()
+    assert service.ingestion.recovery_count >= 2
+    assert service.calls.index("recover") < service.calls.index("refresh")
 
 
 def test_catalog_query_rewrite_trace_is_visible_in_hybrid_retrieval(tmp_path: Path) -> None:

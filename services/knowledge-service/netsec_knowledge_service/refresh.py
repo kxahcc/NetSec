@@ -5,6 +5,7 @@ import json
 import logging
 import mimetypes
 import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -345,17 +346,32 @@ class KnowledgeMaintenanceDaemon:
         )
 
     def _run(self) -> None:
+        # Durable ingestion jobs are the priority lane: poll them on a short
+        # cadence so a slow URL/directory refresh cycle can never starve a
+        # queued reprocess/retry.  The full refresh still runs at most once
+        # per interval, which keeps upstream polling bounded for environments
+        # with slow or unreachable sources.
+        quick_interval = max(5.0, min(10.0, self.interval_seconds / 6.0))
+        last_full_refresh = 0.0
         while not self._stop.is_set():
             try:
-                summary = self.run_once()
-                if summary.recovered_job_count:
+                recovered = self.service.ingestion.recover_pending_jobs()
+                if recovered:
                     logger.info(
                         "knowledge maintenance recovered %d queued/running job(s)",
-                        summary.recovered_job_count,
+                        len(recovered),
                     )
             except Exception:
-                logger.exception("knowledge maintenance cycle failed")
-            self._wake.wait(self.interval_seconds)
+                logger.exception("knowledge maintenance job recovery failed")
+            now = time.monotonic()
+            if now - last_full_refresh >= self.interval_seconds:
+                last_full_refresh = now
+                try:
+                    self.service.refresh_due_urls()
+                    self.service.scan_local_directory()
+                except Exception:
+                    logger.exception("knowledge maintenance refresh cycle failed")
+            self._wake.wait(quick_interval)
             self._wake.clear()
 
 
