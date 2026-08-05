@@ -36,6 +36,10 @@ def parse_json_model_content(content: Any) -> dict[str, Any]:
             value = json.loads(candidate)
         except (json.JSONDecodeError, ValueError, TypeError):
             continue
+        if isinstance(value, list) and len(value) == 1 and isinstance(value[0], dict):
+            # Some providers return a single-element array for one structured
+            # item; unwrap it so single-chunk extraction still validates.
+            value = value[0]
         if isinstance(value, dict):
             return value
     sliced = _json_object_slice(text)
@@ -46,14 +50,15 @@ def parse_json_model_content(content: Any) -> dict[str, Any]:
             value = None
         if isinstance(value, dict):
             return value
-    raise ValueError("model output did not contain a parseable JSON object")
+    preview = " ".join(text.split())[:800]
+    raise ValueError(f"model output did not contain a parseable JSON object: {preview!r}")
 
 
 def invoke_structured_text(chain: Any, input: dict[str, Any], schema: type[T]) -> T:
     """Invoke a plain-text chat chain and validate its JSON payload."""
 
     raw = chain.invoke(input)
-    content = getattr(raw, "content", raw)
+    content = _content_text(getattr(raw, "content", raw))
     payload = parse_json_model_content(content)
     return schema.model_validate(payload)
 
@@ -101,3 +106,22 @@ def _json_object_slice(text: str) -> str:
             if depth == 0:
                 return text[start : index + 1]
     return ""
+
+
+def _content_text(content: Any) -> str:
+    """Normalize provider content blocks (OpenAI-style lists) to plain text."""
+
+    if isinstance(content, str):
+        return content
+    if isinstance(content, (list, tuple)):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict):
+                text = item.get("text") or item.get("content")
+                if isinstance(text, str):
+                    parts.append(text)
+        if parts:
+            return "\n".join(parts)
+    return str(content or "")

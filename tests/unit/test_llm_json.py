@@ -52,12 +52,27 @@ def test_parse_json_model_content_rejects_invalid_output() -> None:
         parse_json_model_content("")
 
 
+def test_parse_json_model_content_unwraps_single_element_array() -> None:
+    payload = parse_json_model_content('[{"label": "nginx", "score": 0.85}]')
+    assert payload == {"label": "nginx", "score": 0.85}
+
+
 def test_invoke_structured_text_validates_schema() -> None:
     chain = _FakeChain('{"label": "cve-2026-0001", "score": 0.95}')
     proposal = invoke_structured_text(chain, {"query": "q"}, _SampleProposal)
     assert proposal.label == "cve-2026-0001"
     assert proposal.score == 0.95
     assert chain.seen_input == {"query": "q"}
+
+
+def test_invoke_structured_text_normalizes_content_blocks() -> None:
+    chain = _FakeChain(
+        [
+            {"type": "text", "text": '{"label": "tls", "score": 0.6}'},
+        ]
+    )
+    proposal = invoke_structured_text(chain, {}, _SampleProposal)
+    assert proposal.label == "tls"
 
 
 def test_invoke_structured_text_rejects_missing_fields() -> None:
