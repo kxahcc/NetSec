@@ -28829,6 +28829,27 @@ def _external_mcp_tool_call_event_payload(
     }
 
 
+_flow_state_cache: dict[str, tuple[float, str, FlowStateResponse]] = {}
+_flow_state_cache_lock = threading.Lock()
+_FLOW_STATE_CACHE_TTL_SECONDS = 2.0
+
+
+def _cached_flow_state(engagement_id: str, last_event_id: str, now: float) -> FlowStateResponse | None:
+    with _flow_state_cache_lock:
+        cached = _flow_state_cache.get(f"{engagement_id}:{last_event_id}")
+        if cached is not None and now - cached[0] <= _FLOW_STATE_CACHE_TTL_SECONDS:
+            return cached[2]
+    return None
+
+
+def _store_flow_state_cache(engagement_id: str, last_event_id: str, result: FlowStateResponse) -> None:
+    with _flow_state_cache_lock:
+        _flow_state_cache[f"{engagement_id}:{last_event_id}"] = (time.monotonic(), last_event_id, result)
+        if len(_flow_state_cache) > 64:
+            for key in list(_flow_state_cache)[:32]:
+                _flow_state_cache.pop(key, None)
+
+
 def _build_flow_state(
     engagement_id: str,
     *,
@@ -28838,6 +28859,10 @@ def _build_flow_state(
     model_provider: ModelProviderStatus | None,
     events: tuple[AgentEvent, ...] = (),
 ) -> FlowStateResponse:
+    last_event_id = str(events[-1].event_id) if events else ""
+    cached = _cached_flow_state(engagement_id, last_event_id, time.monotonic())
+    if cached is not None:
+        return cached
     candidate_assets = tuple(asset for asset in assets if asset.status.value == "candidate")
     approved_assets = tuple(asset for asset in assets if asset.status.value == "approved")
     rejected_assets = tuple(asset for asset in assets if asset.status.value == "rejected")
@@ -28930,7 +28955,7 @@ def _build_flow_state(
             if error:
                 discovery_warnings.append(f"{event.event_type}: {error}")
             break
-    return FlowStateResponse(
+    result = FlowStateResponse(
         engagement_id=engagement_id,
         current_phase=current_phase,
         ready_for_handoff=bool(approved_assessed) and handoff_released,
@@ -28983,6 +29008,8 @@ def _build_flow_state(
             )
         ),
     )
+    _store_flow_state_cache(engagement_id, last_event_id, result)
+    return result
 
 
 def _current_flow_phase(
