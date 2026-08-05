@@ -2942,8 +2942,8 @@ def create_app(
             graph_chat_model = _build_knowledge_langchain_chat_model(
                 knowledge_model_status,
                 environ=active_model_config_store.effective_environment(),
-                max_output_tokens=8192,
-                request_timeout=120.0,
+                max_output_tokens=12000,
+                request_timeout=180.0,
             )
             active_knowledge_graph_extractor = build_langchain_graph_extractor(
                 graph_chat_model,

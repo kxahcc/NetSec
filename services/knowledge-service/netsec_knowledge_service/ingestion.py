@@ -54,6 +54,7 @@ from .object_store import KnowledgeObjectRef, KnowledgeObjectStore
 # multi-thousand-call LLM storm; beyond this quota the graph lane is skipped
 # and recorded as skipped_scale instead of failing the whole ingestion.
 GRAPH_EXTRACTION_MAX_CHUNKS = 60
+GRAPH_EXTRACTION_BATCH_SIZE = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -751,7 +752,7 @@ class KnowledgeDocumentIngestionService:
                         "max_chunk_count": GRAPH_EXTRACTION_MAX_CHUNKS,
                         "model": self.graph_extraction_model,
                         "reason": "chunk count exceeds graph extraction quota; candidate extraction skipped",
-                        "batch_size": 4,
+                        "batch_size": GRAPH_EXTRACTION_BATCH_SIZE,
                     }
                 else:
                     try:
@@ -761,7 +762,7 @@ class KnowledgeDocumentIngestionService:
                             runnable=self.graph_extraction_runnable,
                             model_name=self.graph_extraction_model or "configured-knowledge-role",
                             max_workers=4,
-                            batch_size=2,
+                            batch_size=GRAPH_EXTRACTION_BATCH_SIZE,
                         )
                         self.catalog_store.sql_store.replace_graph_candidates(
                             source.source_id,
@@ -775,7 +776,7 @@ class KnowledgeDocumentIngestionService:
                             "review_count": sum(1 for item in graph_candidates if item.status.value == "candidate"),
                         "rejected_count": sum(1 for item in graph_candidates if item.status.value == "rejected"),
                         "model": self.graph_extraction_model,
-                        "batch_size": 4,
+                        "batch_size": GRAPH_EXTRACTION_BATCH_SIZE,
                     }
                     except Exception as exc:  # noqa: BLE001 - graph is a rebuildable derived lane.
                         graph_extraction = {

@@ -345,10 +345,17 @@ def build_langchain_graph_extractor(chat_model: Any, *, batch_mode: bool = False
                     "same chunk's response. Do not infer a target observation, successful exploit, credential, or "
                     "fact that is absent from the chunk. Return exactly one item per input chunk, echoing its "
                     "chunk_id verbatim. Return a single JSON object with one key named items; each item has two "
-                "keys named chunk_id and proposal; each proposal has two keys named entities and relations. "
-                "Use exactly these field names and do not rename them (do not use id, type, span, from or to). "
-                "Be concise: reason briefly and output only the JSON object. Return no markdown fences and no prose "
-                "outside the JSON object.",
+                    "keys named chunk_id and proposal; each proposal has two keys named entities and relations. "
+                    "Use exactly the field names in this example and do not rename them: "
+                    '{{"items": [{{"chunk_id": "<verbatim chunk id from the ### chunk_id line>", "proposal": '
+                    '{{"entities": [{{"key": "xss", "entity_type": "vulnerability", "name": "cross-site scripting", '
+                    '"aliases": [], "span_text": "Cross-site scripting (XSS)", "span_start": null, "span_end": null, '
+                    '"confidence": 0.95}}], "relations": [{{"subject_key": "xss", "predicate": "detected_by", '
+                    '"object_key": "browser_verify", "span_text": "verify with browser_verify", "span_start": null, '
+                    '"span_end": null, "confidence": 0.9}}]}}]}}. '
+                    "span_start and span_end may be null; set them to real character offsets only when you are sure. "
+                    "If a chunk has no candidates, return it with empty entities and relations. Do not explain; "
+                    "return the JSON object only, with no markdown fences and no prose outside it.",
                 ),
                 (
                     "human",
@@ -374,10 +381,16 @@ def build_langchain_graph_extractor(chat_model: Any, *, batch_mode: bool = False
                 "target observation, successful exploit, credential, or fact that is absent from the chunk. Return "
                 "a single JSON object with two keys named entities and relations. Each entity has keys named key, "
                 "entity_type, name, aliases, span_text, span_start, span_end and confidence. Each relation has keys "
-                "named subject_key, predicate, object_key, span_text, span_start, span_end and confidence. Return no "
-                "markdown fences and no prose outside the JSON object. Use exactly these field names and do not "
-                "rename them (do not use id, type, span, from or to). Be concise: reason briefly and output only the "
-                "JSON object.",
+                "named subject_key, predicate, object_key, span_text, span_start, span_end and confidence. Use "
+                "exactly the field names in this example and do not rename them: "
+                '{{"entities": [{{"key": "xss", "entity_type": "vulnerability", "name": "cross-site scripting", '
+                '"aliases": [], "span_text": "Cross-site scripting (XSS)", "span_start": null, "span_end": null, '
+                '"confidence": 0.95}}], "relations": [{{"subject_key": "xss", "predicate": "detected_by", '
+                '"object_key": "browser_verify", "span_text": "verify with browser_verify", "span_start": null, '
+                '"span_end": null, "confidence": 0.9}}]}}. '
+                "span_start and span_end may be null; set them to real character offsets only when you are sure. "
+                "If there are no candidates, return empty arrays. Do not explain; return the JSON object only, with "
+                "no markdown fences and no prose outside it.",
             ),
             (
                 "human",
