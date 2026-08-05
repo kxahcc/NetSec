@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import threading
+import time
 from collections import Counter
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -1943,6 +1944,9 @@ def _pgvector_literal(values: Any) -> str:
 _QUERY_EMBEDDING_CACHE: dict[str, tuple[float, ...]] = {}
 _QUERY_EMBEDDING_CACHE_LOCK = threading.Lock()
 _QUERY_EMBEDDING_CACHE_LIMIT = 256
+_EMBEDDING_DEGRADED_UNTIL: dict[str, float] = {}
+_EMBEDDING_DEGRADED_LOCK = threading.Lock()
+_EMBEDDING_DEGRADED_SECONDS = 300
 
 
 def _query_embedding_or_none(
@@ -1953,6 +1957,10 @@ def _query_embedding_or_none(
 ) -> tuple[float, ...] | None:
     if embedding_provider is None:
         return None
+    provider_key = (
+        getattr(embedding_provider, "provider_name", None)
+        or type(embedding_provider).__name__
+    )
     query_text = _query_embedding_text(query)
     if not query_text.strip():
         return None
@@ -1961,6 +1969,13 @@ def _query_embedding_or_none(
         cached = _QUERY_EMBEDDING_CACHE.get(cache_key)
     if cached is not None:
         return cached
+    with _EMBEDDING_DEGRADED_LOCK:
+        degraded_until = _EMBEDDING_DEGRADED_UNTIL.get(provider_key, 0.0)
+    if time.monotonic() < degraded_until:
+        # The embedding backend timed out recently; degrade to lexical/BM25
+        # retrieval instead of burning the timeout on every Agent context
+        # assembly.  The latch expires on its own once the backend recovers.
+        return None
 
     def _embed() -> tuple[tuple[float, ...], ...]:
         return embedding_provider.embed_texts((query_text,))
@@ -1971,6 +1986,8 @@ def _query_embedding_or_none(
     except Exception:
         # Degrade to lexical/BM25 retrieval instead of blocking Agent context
         # assembly on a slow embedding backend.
+        with _EMBEDDING_DEGRADED_LOCK:
+            _EMBEDDING_DEGRADED_UNTIL[provider_key] = time.monotonic() + _EMBEDDING_DEGRADED_SECONDS
         return None
     finally:
         executor.shutdown(wait=False, cancel_futures=True)

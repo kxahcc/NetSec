@@ -2642,6 +2642,8 @@ def test_knowledge_maintenance_daemon_recovers_jobs_on_fast_cadence() -> None:
 
 def test_query_embedding_cache_reuses_identical_queries() -> None:
     from netsec_knowledge_service.sql_store import (
+        _EMBEDDING_DEGRADED_LOCK,
+        _EMBEDDING_DEGRADED_UNTIL,
         _QUERY_EMBEDDING_CACHE,
         _query_embedding_or_none,
     )
@@ -2668,6 +2670,40 @@ def test_query_embedding_cache_reuses_identical_queries() -> None:
     )
     assert other == (1.0, 2.0, 3.0)
     assert provider.calls == 2
+    _QUERY_EMBEDDING_CACHE.clear()
+
+
+def test_query_embedding_circuit_breaker_skips_slow_backend() -> None:
+    import time
+
+    from netsec_knowledge_service.sql_store import (
+        _EMBEDDING_DEGRADED_LOCK,
+        _EMBEDDING_DEGRADED_UNTIL,
+        _QUERY_EMBEDDING_CACHE,
+        _query_embedding_or_none,
+    )
+
+    class _SlowProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def embed_texts(self, texts: Any) -> tuple[tuple[float, ...], ...]:
+            self.calls += 1
+            time.sleep(1.0)
+            return tuple((1.0, 2.0, 3.0) for _ in texts)
+
+    with _EMBEDDING_DEGRADED_LOCK:
+        _EMBEDDING_DEGRADED_UNTIL.clear()
+    provider = _SlowProvider()
+    query = KnowledgeQuery(query="slow embedding backend", max_results=3)
+    first = _query_embedding_or_none(query, provider, timeout_seconds=0.1)
+    assert first is None
+    assert provider.calls == 1
+    second = _query_embedding_or_none(query, provider, timeout_seconds=0.1)
+    assert second is None
+    assert provider.calls == 1
+    with _EMBEDDING_DEGRADED_LOCK:
+        _EMBEDDING_DEGRADED_UNTIL.clear()
     _QUERY_EMBEDDING_CACHE.clear()
 
 
