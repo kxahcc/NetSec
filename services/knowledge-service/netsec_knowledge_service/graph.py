@@ -193,6 +193,117 @@ class GraphExpansion:
     relation_hop_count: int = 0
 
 
+def _normalize_graph_proposal(payload: dict[str, Any]) -> dict[str, Any]:
+    """Map common model field-name variants onto the extraction schema.
+
+    Reasoning models frequently rename schema keys (id/type/span instead of
+    key/entity_type/span_text, or from/to instead of subject_key/object_key).
+    The prompt requests exact names; this normalizer makes the lane resilient
+    to harmless renames instead of failing the whole extraction.
+    """
+
+    entities = payload.get("entities") or payload.get("nodes") or ()
+    relations = payload.get("relations") or payload.get("edges") or ()
+    normalized_entities: list[dict[str, Any]] = []
+    for entity in entities:
+        if not isinstance(entity, dict):
+            continue
+        key = entity.get("key") or entity.get("id") or entity.get("name") or entity.get("label") or ""
+        entity_type = entity.get("entity_type") or entity.get("entityType") or entity.get("type") or ""
+        name = entity.get("name") or entity.get("label") or key
+        aliases = entity.get("aliases") or entity.get("alias") or entity.get("synonyms") or ()
+        if isinstance(aliases, str):
+            aliases = (aliases,) if aliases else ()
+        span_text = entity.get("span_text") or entity.get("span") or entity.get("quote") or ""
+        span_start = entity.get("span_start")
+        if span_start is None:
+            span_start = entity.get("start") or entity.get("start_offset")
+        span_end = entity.get("span_end")
+        if span_end is None:
+            span_end = entity.get("end") or entity.get("end_offset")
+        confidence = entity.get("confidence")
+        if confidence is None:
+            confidence = entity.get("score")
+        normalized_entity = {
+            "key": key,
+            "entity_type": entity_type,
+            "name": name,
+            "aliases": list(aliases),
+            "span_text": span_text,
+            "span_start": span_start,
+            "span_end": span_end,
+        }
+        if confidence is not None:
+            normalized_entity["confidence"] = confidence
+        normalized_entities.append(normalized_entity)
+    normalized_relations: list[dict[str, Any]] = []
+    for relation in relations:
+        if not isinstance(relation, dict):
+            continue
+        subject_key = (
+            relation.get("subject_key")
+            or relation.get("from")
+            or relation.get("subject")
+            or relation.get("source")
+            or ""
+        )
+        object_key = (
+            relation.get("object_key")
+            or relation.get("to")
+            or relation.get("object")
+            or relation.get("target")
+            or ""
+        )
+        predicate = (
+            relation.get("predicate")
+            or relation.get("relation")
+            or relation.get("relationship")
+            or relation.get("type")
+            or ""
+        )
+        span_text = relation.get("span_text") or relation.get("span") or relation.get("quote") or ""
+        span_start = relation.get("span_start")
+        if span_start is None:
+            span_start = relation.get("start") or relation.get("start_offset")
+        span_end = relation.get("span_end")
+        if span_end is None:
+            span_end = relation.get("end") or relation.get("end_offset")
+        confidence = relation.get("confidence")
+        if confidence is None:
+            confidence = relation.get("score")
+        normalized_relation = {
+            "subject_key": subject_key,
+            "predicate": predicate,
+            "object_key": object_key,
+            "span_text": span_text,
+            "span_start": span_start,
+            "span_end": span_end,
+        }
+        if confidence is not None:
+            normalized_relation["confidence"] = confidence
+        normalized_relations.append(normalized_relation)
+    return {"entities": normalized_entities, "relations": normalized_relations}
+
+
+def _normalize_graph_batch_proposal(payload: dict[str, Any]) -> dict[str, Any]:
+    items = payload.get("items") or payload.get("results") or payload.get("chunks") or ()
+    normalized_items: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        chunk_id = item.get("chunk_id") or item.get("id") or ""
+        proposal = item.get("proposal") or item.get("graph") or {}
+        if not isinstance(proposal, dict):
+            proposal = {}
+        normalized_items.append(
+            {
+                "chunk_id": chunk_id,
+                "proposal": _normalize_graph_proposal(proposal),
+            }
+        )
+    return {"items": normalized_items}
+
+
 def build_langchain_graph_extractor(chat_model: Any, *, batch_mode: bool = False) -> GraphExtractionRunnable:
     """Build a structured graph-candidate extractor using LangChain tool/schema output."""
 
@@ -210,6 +321,7 @@ def build_langchain_graph_extractor(chat_model: Any, *, batch_mode: bool = False
                     "fact that is absent from the chunk. Return exactly one item per input chunk, echoing its "
                     "chunk_id verbatim. Return a single JSON object with one key named items; each item has two "
                     "keys named chunk_id and proposal; each proposal has two keys named entities and relations. "
+                    "Use exactly these field names and do not rename them (do not use id, type, span, from or to). "
                     "Return no markdown fences and no prose outside the JSON object.",
                 ),
                 (
@@ -220,7 +332,11 @@ def build_langchain_graph_extractor(chat_model: Any, *, batch_mode: bool = False
                 ),
             ]
         )
-        return StructuredTextRunnable(prompt | chat_model, KnowledgeGraphExtractionBatchProposal)
+        return StructuredTextRunnable(
+            prompt | chat_model,
+            KnowledgeGraphExtractionBatchProposal,
+            normalize=_normalize_graph_batch_proposal,
+        )
 
     prompt = ChatPromptTemplate.from_messages(
         [
@@ -233,7 +349,8 @@ def build_langchain_graph_extractor(chat_model: Any, *, batch_mode: bool = False
                 "a single JSON object with two keys named entities and relations. Each entity has keys named key, "
                 "entity_type, name, aliases, span_text, span_start, span_end and confidence. Each relation has keys "
                 "named subject_key, predicate, object_key, span_text, span_start, span_end and confidence. Return no "
-                "markdown fences and no prose outside the JSON object.",
+                "markdown fences and no prose outside the JSON object. Use exactly these field names and do not "
+                "rename them (do not use id, type, span, from or to).",
             ),
             (
                 "human",
@@ -242,7 +359,11 @@ def build_langchain_graph_extractor(chat_model: Any, *, batch_mode: bool = False
             ),
         ]
     )
-    return StructuredTextRunnable(prompt | chat_model, KnowledgeGraphExtractionProposal)
+    return StructuredTextRunnable(
+        prompt | chat_model,
+        KnowledgeGraphExtractionProposal,
+        normalize=_normalize_graph_proposal,
+    )
 
 
 def graph_candidate_records_for_chunks(

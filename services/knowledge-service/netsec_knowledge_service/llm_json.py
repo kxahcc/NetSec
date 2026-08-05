@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, TypeVar
+from typing import Any, Callable, TypeVar
 
 from pydantic import BaseModel
 
@@ -39,7 +39,13 @@ def parse_json_model_content(content: Any) -> dict[str, Any]:
     raise ValueError(f"model output did not contain a parseable JSON object: {preview!r}")
 
 
-def invoke_structured_text(chain: Any, input: dict[str, Any], schema: type[T]) -> T:
+def invoke_structured_text(
+    chain: Any,
+    input: dict[str, Any],
+    schema: type[T],
+    *,
+    normalize: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+) -> T:
     """Invoke a plain-text chat chain and validate its JSON payload."""
 
     raw = chain.invoke(input)
@@ -47,7 +53,12 @@ def invoke_structured_text(chain: Any, input: dict[str, Any], schema: type[T]) -
     last_error: Exception | None = None
     for candidate in _json_candidates(content):
         try:
-            return schema.model_validate(json.loads(candidate))
+            payload = json.loads(candidate)
+            if not isinstance(payload, dict):
+                continue
+            if normalize is not None:
+                payload = normalize(payload)
+            return schema.model_validate(payload)
         except Exception as exc:  # noqa: BLE001 - any candidate may be malformed.
             last_error = exc
             continue
@@ -66,12 +77,24 @@ class StructuredTextRunnable:
     expected by knowledge-service callers.
     """
 
-    def __init__(self, chain: Any, schema: type[T]) -> None:
+    def __init__(
+        self,
+        chain: Any,
+        schema: type[T],
+        *,
+        normalize: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    ) -> None:
         self._chain = chain
         self._schema = schema
+        self._normalize = normalize
 
     def invoke(self, input: dict[str, Any]) -> T:
-        return invoke_structured_text(self._chain, input, self._schema)
+        return invoke_structured_text(
+            self._chain,
+            input,
+            self._schema,
+            normalize=self._normalize,
+        )
 
 
 def _json_candidates(text: str) -> list[str]:

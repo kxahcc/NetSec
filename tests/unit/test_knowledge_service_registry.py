@@ -1619,6 +1619,88 @@ def test_graph_extraction_batches_chunks_into_one_llm_call() -> None:
     assert len(candidates) == 6
 
 
+def test_graph_normalizer_maps_common_model_field_variants() -> None:
+    from netsec_knowledge_service.graph import (
+        KnowledgeGraphExtractionBatchProposal,
+        _normalize_graph_batch_proposal,
+        _normalize_graph_proposal,
+    )
+
+    single = _normalize_graph_proposal(
+        {
+            "entities": [
+                {
+                    "id": "Cross-site scripting (XSS)",
+                    "type": "vulnerability",
+                    "span": "Cross-site scripting (XSS)",
+                    "score": 0.95,
+                }
+            ],
+            "relations": [
+                {
+                    "from": "Cross-site scripting (XSS)",
+                    "to": "web apps",
+                    "predicate": "affects",
+                    "span": "affects web apps",
+                    "score": 0.9,
+                }
+            ],
+        }
+    )
+    assert single["entities"][0]["key"] == "Cross-site scripting (XSS)"
+    assert single["entities"][0]["entity_type"] == "vulnerability"
+    assert single["entities"][0]["span_text"] == "Cross-site scripting (XSS)"
+    assert single["entities"][0]["name"] == "Cross-site scripting (XSS)"
+    assert single["relations"][0]["subject_key"] == "Cross-site scripting (XSS)"
+    assert single["relations"][0]["object_key"] == "web apps"
+
+    batch = _normalize_graph_batch_proposal(
+        {
+            "results": [
+                {
+                    "id": "chunk-1",
+                    "graph": {
+                        "nodes": [{"id": "nginx", "type": "product", "span": "nginx", "score": 0.9}],
+                        "edges": [{"from": "nginx", "to": "http", "type": "uses", "span": "nginx uses http"}],
+                    },
+                }
+            ]
+        }
+    )
+    assert batch["items"][0]["chunk_id"] == "chunk-1"
+    assert batch["items"][0]["proposal"]["entities"][0]["key"] == "nginx"
+    assert batch["items"][0]["proposal"]["relations"][0]["predicate"] == "uses"
+    KnowledgeGraphExtractionBatchProposal.model_validate(batch)
+
+
+def test_graph_normalizer_keeps_exact_field_names_untouched() -> None:
+    from netsec_knowledge_service.graph import (
+        KnowledgeGraphExtractionProposal,
+        _normalize_graph_proposal,
+    )
+
+    normalized = _normalize_graph_proposal(
+        {
+            "entities": [
+                {
+                    "key": "xss",
+                    "entity_type": "vulnerability",
+                    "name": "Cross-site scripting",
+                    "aliases": [],
+                    "span_text": "Cross-site scripting",
+                    "span_start": 0,
+                    "span_end": 20,
+                    "confidence": 0.97,
+                }
+            ],
+            "relations": [],
+        }
+    )
+    proposal = KnowledgeGraphExtractionProposal.model_validate(normalized)
+    assert proposal.entities[0].key == "xss"
+    assert proposal.entities[0].span_end == 20
+
+
 def test_graph_candidate_review_is_audited_and_requires_confirmed_relation_endpoints(tmp_path: Path) -> None:
     sql_store = KnowledgeSqlCatalogStore(
         create_engine(f"sqlite+pysqlite:///{(tmp_path / 'knowledge.sqlite3').as_posix()}", future=True)
