@@ -558,7 +558,16 @@ bash deploy/scripts/kali/check-tooling.sh --strict
 
 Agent 在非交互环境中无法输入 sudo 密码，因此 Kali 上所有会触发 sudo 密码提示的工具都必须提前处理。通用原则是“能不用 sudo 就不用，必须提权就 NOPASSWD 或 setcap”。
 
-**amass 与 libpostal 数据**：Kali 的 `/usr/bin/amass` 是包装脚本，启动时会检查 libpostal 地址解析数据（`/var/lib/libpostal`）。数据已初始化（包含 `address_expansions/`、`numex/`、`transliteration/`、`address_parser/`、`language_classifier/`）后，普通调用不会再触发大文件下载；但包装脚本每次启动仍会做一次快速远程检查，远端出现更新版本时仍可能再次执行 `sudo libpostal_data download all /var/lib/libpostal`。若希望完全跳过检查和下载，把用户级 amass 放到 PATH 最前面（如 `go install github.com/owasp-amass/amass/v5/cmd/amass@latest` 或与当前 Kali 包一致的固定版本发布包，再 `install -m 755 "$(go env GOPATH)/bin/amass" "$HOME/.local/bin/amass"`），或删除/重命名 Kali 包装脚本；`~/.local/bin` 已在交互终端与 systemd worker 的 PATH 中优先于 `/usr/bin`。保留包装脚本时，为避免未来数据更新触发交互式 sudo，可用 `sudo visudo -f /etc/sudoers.d/netsec-amass` 写入 `kali ALL=(ALL) NOPASSWD: /usr/bin/amass`（该规则同时覆盖包装脚本内部 sudo 与系统 `sudo -n -- amass` 兜底）；只授权 `/usr/bin/libpostal_data` 更窄，但不足以覆盖 amass 整体提权路径。
+**amass**：产品被动发现适配器使用 v4 的命令行契约（`amass enum -passive -d <domain> -json /dev/stdout` 输出 JSONL），因此 Kali 上必须提供 **amass v4.x（固定 v4.2.0）**。amass v5 移除了 `-json` 输出参数且不再支持单机结果导出，直接使用会导致被动发现被判定为工具误用。同时，Kali 的 `/usr/bin/amass` 是包装脚本，启动时会检查 libpostal 地址解析数据并可能触发交互式 sudo 下载。正确做法是把用户级 v4.2.0 安装到 `~/.local/bin` 并确保其位于 PATH 最前面（交互终端与 systemd worker 均已配置 `~/.local/bin` 优先于 `/usr/bin`），v4 不涉及 libpostal 检查，也无需任何 sudo 授权：
+
+```bash
+go install github.com/owasp-amass/amass/v4/...@v4.2.0
+install -m 755 "$(go env GOPATH)/bin/amass" "$HOME/.local/bin/amass"
+hash -r
+amass -version   # 必须输出 v4.x；若输出 v5.x，说明 PATH 仍优先命中包装脚本，需重命名 /usr/bin/amass
+```
+
+若环境确实需要保留 Kali 包装脚本（例如其他工具依赖 `/usr/bin/amass`），则为其配置 NOPASSWD 授权，避免非交互环境下触发密码提示：`sudo visudo -f /etc/sudoers.d/netsec-amass` 写入 `kali ALL=(ALL) NOPASSWD: /usr/bin/amass`（该规则同时覆盖包装脚本内部 sudo 与系统 `sudo -n -- amass` 兜底）；只授权 `/usr/bin/libpostal_data` 更窄，但不足以覆盖 amass 整体提权路径。
 
 **nmap**：SYN 扫描需要 root 或原始套接字能力，一次性授权后普通用户即可运行：
 

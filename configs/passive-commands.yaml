@@ -14,7 +14,7 @@ commands:
     binary: amass
     timeout_seconds: 600
     sudo_fallback: true
-    fallback_hint: "The Kali amass wrapper may invoke sudo to update libpostal data; configure NOPASSWD for /usr/bin/libpostal_data (see deployment guide) or run amass manually via kali_bash_exec. Prefer subfinder as the primary passive source and treat amass as enrichment."
+    fallback_hint: "Amass must be v4.x: v5 removed -json and standalone result export. Install v4.2.0 (go install github.com/owasp-amass/amass/v4/...@v4.2.0) or run amass manually via kali_bash_exec. Prefer subfinder as the primary passive source and treat amass as enrichment."
   - connector: dns_resolver
     binary: dig
     timeout_seconds: 30

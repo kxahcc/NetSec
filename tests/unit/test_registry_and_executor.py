@@ -173,6 +173,18 @@ def test_httpx_probe_disables_tech_detect_by_default_and_passes_timeout(
     assert "-td=true" in plan_td.argv
 
 
+def test_amass_passive_streams_jsonl_to_dev_stdout() -> None:
+    from agent.core.executor import _build_amass_passive
+
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    tool = registry.get("amass_passive")
+
+    plan = _build_amass_passive(tool, {"domain": "example.test"})
+
+    assert plan.argv[:4] == ["amass", "enum", "-passive", "-d"]
+    assert plan.argv[-2:] == ["-json", "/dev/stdout"]
+
+
 def test_tool_registry_requires_v2_document_schema(tmp_path: Path) -> None:
     registry_path = tmp_path / "tool-registry.yaml"
     registry_path.write_text(

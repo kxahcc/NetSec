@@ -1828,7 +1828,11 @@ def _build_subfinder_passive(tool: ToolSpec, args: dict[str, Any]) -> CommandPla
 
 def _build_amass_passive(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     domain = _required(args, "domain")
-    return CommandPlan(argv=[_binary(tool), "enum", "-passive", "-d", str(domain), "-json", "-"])
+    # amass treats the -json value as a *file path*: "-" creates a file named
+    # "-" and leaves stdout empty.  /dev/stdout streams JSONL lines to the
+    # captured stdout on Kali (v4.x CLI; v5 removed this flag entirely and is
+    # classified separately by the passive runner).
+    return CommandPlan(argv=[_binary(tool), "enum", "-passive", "-d", str(domain), "-json", "/dev/stdout"])
 
 
 def _build_nikto_web_scan(tool: ToolSpec, args: dict[str, Any]) -> list[str]:

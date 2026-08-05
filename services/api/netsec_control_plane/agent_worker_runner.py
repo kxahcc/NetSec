@@ -3743,6 +3743,12 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                     }
                 ]
             },
+            "final_response_boundary": (
+                "asset_discoveries is mandatory: aggregate the subfinder/amass/dns observations "
+                "already recorded in this conversation into one array. If no new in-scope "
+                "discovery was observed, emit an empty array [] - never omit the key. Do not "
+                "re-run discovery tools purely to satisfy the contract."
+            ),
             "commit_boundary": "The control plane re-validates scope and stores every discovery as a candidate; the model cannot approve assets.",
         }
     if worker_kind == "dns_ownership":
@@ -4159,6 +4165,14 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
     contract_failure_count = _safe_int(task_metadata.get("contract_failure_count"), default=0)
     contract_retry_summary = str(task_metadata.get("contract_retry_summary") or "").strip()
     if contract_failure_count > 0 and contract_retry_summary:
+        worker_kind = str(task.get("worker_kind") or "")
+        contract_shape_note = (
+            " For passive_recon, asset_discoveries must be a JSON array (possibly empty) with "
+            "items shaped {asset_type, value, source_id, source_type}; derive it from the "
+            "subfinder/amass/dns observations already recorded instead of re-running tools."
+            if worker_kind == "passive_recon"
+            else ""
+        )
         messages.append(
             {
                 "role": "user",
@@ -4171,6 +4185,7 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
                     "needed to produce the missing contract fields. A response shaped like "
                     "chosen_action/tool_calls/thought_summary is invalid: the JSON top-level keys must "
                     "match the required contract keys (for Web workers that includes web_assessment)."
+                    f"{contract_shape_note}"
                 ),
             }
         )
@@ -6170,6 +6185,16 @@ def _recovery_hints_for_failed_calls(failed_calls: list[dict[str, Any]]) -> list
             "observations. Execute the registered tool now with tool_call (for example nmap_scan/subfinder_passive/"
             "amass_passive/httpx_probe) instead of re-reading metadata."
         )
+    if "resource_read" in tool_ids and (
+        "netsec://tool-inventory" in summaries or "unsupported" in summaries
+    ):
+        hints.append(
+            "resource_read cannot open capability-inventory URIs. Inspect registered tools with "
+            "tool_search (plain keywords such as 'amass passive') or tool_inventory_query, then call "
+            "the concrete tool with tool_call. Supported virtual resources are current-context, "
+            "current-session, event/<id>, evidence/<id>, tool-result-envelope/<id> and "
+            "artifacts/<relative-path>."
+        )
     if "read_budget_suppressed" in categories:
         hints.append(
             "The task-wide artifact read budget is exhausted; further resource_read calls are rejected. "
@@ -6303,11 +6328,36 @@ def _poll_operator_steering_messages(
 def _resource_read_summary(resource: dict[str, Any]) -> str:
     try:
         validated = ToolResourceReadResponse.model_validate(resource)
-        return (
+        summary = (
             f"resource_read {validated.status}: {validated.uri}; "
             f"mode={validated.mode}; lines={validated.returned_line_start}-{validated.returned_line_end}; "
             f"truncated={validated.truncated}"
         )
+        if validated.status == "unsupported":
+            if str(validated.uri or "").startswith("netsec://tool-inventory"):
+                summary += (
+                    " This URI is not a readable resource. Use tool_search or "
+                    "tool_inventory_query to inspect registered capabilities; "
+                    "resource_read only opens netsec://current-context, "
+                    "netsec://current-session, netsec://event/<id>, "
+                    "netsec://evidence/<id>, netsec://tool-result-envelope/<id> "
+                    "and netsec://artifacts/<relative-path>."
+                )
+            elif str(validated.uri or "").startswith("netsec://"):
+                summary += (
+                    " Supported netsec:// virtual resources: current-context, "
+                    "current-session, event/<id>, evidence/<id>, "
+                    "tool-result-envelope/<id>, artifacts/<relative-path>. For "
+                    "tool capability metadata use tool_search/tool_detail/"
+                    "tool_inventory_query instead."
+                )
+        elif validated.status == "not_found":
+            summary += (
+                " The resource does not exist or was not referenced by this "
+                "engagement; run tool_search to discover the correct tool id or "
+                "artifact URI before retrying."
+            )
+        return summary
     except Exception:
         return f"resource_read returned {resource.get('status') or 'unknown'} for {resource.get('uri') or ''}"
 

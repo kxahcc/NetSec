@@ -90,6 +90,37 @@ def test_local_passive_runner_executes_allowed_binary_without_shell() -> None:
     assert result.stdout.strip() == "passive-ok"
 
 
+def test_amass_v5_flag_error_is_classified_with_install_hint(monkeypatch) -> None:
+    runner = LocalPassiveCommandRunner()
+    calls: list[tuple[str, ...]] = []
+    _fake_subprocess_run(
+        monkeypatch,
+        [
+            {
+                "returncode": 2,
+                "stdout": "",
+                "stderr": (
+                    "flag provided but not defined: -json\n"
+                    "Usage of amass enum:\n"
+                    "  -passive deprecated flag\n"
+                ),
+            }
+        ],
+        calls,
+    )
+
+    result = runner.run(
+        PassiveDiscoveryCommand(
+            connector_name="amass_passive",
+            argv=("amass", "enum", "-passive", "-d", "example.test", "-json", "/dev/stdout"),
+        )
+    )
+
+    assert result.exit_code == 2
+    assert result.failure_class == "amass_version_unsupported"
+    assert "v4.2.0" in result.repair_hint
+
+
 def test_local_passive_runner_times_out_commands() -> None:
     runner = LocalPassiveCommandRunner(
         PassiveToolExecutionPolicy(allowed_binaries=(sys.executable,), timeout_seconds=0.2)

@@ -399,7 +399,37 @@ def parse_subfinder_jsonl(stdout: str, *, source_uri: str | None = None) -> Pass
     )
 
 
+def _looks_like_amass_v5_usage(text: str) -> bool:
+    lowered = (text or "").lower()
+    return any(
+        marker in lowered
+        for marker in (
+            "usage: amass",
+            "usage of amass",
+            "subcommand provided but not defined",
+            "flag provided but not defined: -json",
+            "unknown flag: -json",
+            "amass [assoc|engine|enum|subs|track|viz]",
+        )
+    )
+
+
 def parse_amass_jsonl(stdout: str, *, source_uri: str | None = None) -> PassiveDiscoveryConnectorResult:
+    # Amass v5 removed -json and standalone result export; its usage/flag text
+    # would otherwise be mis-parsed as zero discoveries.  Detect it here as a
+    # defensive fallback for exit-0 help output (the runner classifies the
+    # common exit-2 flag error before parsing).
+    if _looks_like_amass_v5_usage(stdout):
+        return PassiveDiscoveryConnectorResult(
+            connector_name="amass_passive",
+            discoveries=(),
+            warnings=(
+                "amass v5 removed the -json output flag and no longer exports standalone "
+                "results; install OWASP Amass v4.2.0 "
+                "(go install github.com/owasp-amass/amass/v4/...@v4.2.0) or rely on "
+                "subfinder_passive as the primary passive source.",
+            ),
+        )
     return _parse_jsonl_hosts(
         stdout,
         connector_name="amass_passive",
@@ -603,7 +633,7 @@ def _parse_jsonl_hosts(
     if not discoveries and non_empty_lines == 0:
         warnings.append(
             f"{connector_name} produced no output; verify the command writes JSONL to stdout "
-            "(e.g. amass -json /dev/stdout) and the binary is installed."
+            "(e.g. amass v4 -json /dev/stdout; amass v5 removed this flag) and the binary is installed."
         )
     elif not discoveries:
         warnings.append(

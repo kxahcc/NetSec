@@ -349,7 +349,7 @@ tools:
       domain: allowlisted_host_only
       timeout_seconds: optional_integer
     output_parser: amass_jsonl_parser
-    notes: Passive OWASP Amass enumeration for an approved root domain; queries only the approved in-scope domain.
+    notes: "Passive OWASP Amass enumeration for an approved root domain; queries only the approved in-scope domain. Requires amass v4.x (v4.2.0); v5 removed the -json output flag and standalone result export."
 
   - id: nikto_web_scan
     binary: nikto
