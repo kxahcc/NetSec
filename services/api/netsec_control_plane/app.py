@@ -28831,7 +28831,7 @@ def _external_mcp_tool_call_event_payload(
 
 _flow_state_cache: dict[str, tuple[float, str, FlowStateResponse]] = {}
 _flow_state_cache_lock = threading.Lock()
-_FLOW_STATE_CACHE_TTL_SECONDS = 2.0
+_FLOW_STATE_CACHE_TTL_SECONDS = 10.0
 
 
 def _cached_flow_state(engagement_id: str, last_event_id: str, now: float) -> FlowStateResponse | None:
