@@ -544,7 +544,7 @@ def graph_candidate_records_for_chunks(
                 "title": chunk.title,
                 "entity_types": ", ".join(sorted(GRAPH_ENTITY_TYPES)),
                 "relation_types": ", ".join(sorted(GRAPH_RELATION_TYPES)),
-                "chunk_text": chunk.text[:6000],
+                "chunk_text": chunk.text[:2500],
             }
         )
         proposal = (
@@ -556,7 +556,7 @@ def graph_candidate_records_for_chunks(
 
     def _extract_batch(batch: tuple[KnowledgeChunk, ...]) -> tuple[GraphCandidateRecord, ...]:
         chunk_blocks = "\n\n".join(
-            f"### chunk_id: {chunk.chunk_id}\nTitle: {chunk.title}\n{chunk.text[:6000]}"
+            f"### chunk_id: {chunk.chunk_id}\nTitle: {chunk.title}\n{chunk.text[:2500]}"
             for chunk in batch
         )
         raw = runnable.invoke(

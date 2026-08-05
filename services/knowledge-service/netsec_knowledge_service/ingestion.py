@@ -761,7 +761,7 @@ class KnowledgeDocumentIngestionService:
                             chunks,
                             runnable=self.graph_extraction_runnable,
                             model_name=self.graph_extraction_model or "configured-knowledge-role",
-                            max_workers=4,
+                            max_workers=2,
                             batch_size=GRAPH_EXTRACTION_BATCH_SIZE,
                         )
                         self.catalog_store.sql_store.replace_graph_candidates(
