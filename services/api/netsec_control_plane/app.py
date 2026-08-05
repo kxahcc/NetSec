@@ -25103,6 +25103,9 @@ def _build_agent_skill_context(
 _SKILL_FAMILY_RULES: tuple[tuple[str, str], ...] = (
     ("sql injection", "wstg-inpv-05"),
     ("sqli", "wstg-inpv-05"),
+    ("login", "wstg-athn-01"),
+    ("login interface", "wstg-athn-01"),
+    ("sso", "attack-jwt"),
     ("cross-site scripting", "wstg-clnt-01"),
     ("xss", "wstg-clnt-01"),
     ("server-side request forgery", "attack-ssrf"),
@@ -25133,7 +25136,8 @@ _SKILL_FAMILY_RULES: tuple[tuple[str, str], ...] = (
     ("aws waf", "waf-challenge-bypass"),
     ("waf", "waf-challenge-bypass"),
     ("challenge", "waf-challenge-bypass"),
-    ("api", "wstg-logic-client-api"),
+    ("api", "wstg-apit-01"),
+    ("api endpoint", "wstg-apit-01"),
 )
 
 

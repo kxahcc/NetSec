@@ -6226,13 +6226,13 @@ def test_auto_forced_skill_refs_maps_coverage_and_findings() -> None:
     assert "waf-challenge-bypass" in refs
     assert "attack-ssrf" in refs
     assert "attack-jwt" in refs
-    assert "wstg-logic-client-api" in refs
+    assert "wstg-apit-01" in refs
 
     api_only = _auto_forced_skill_refs(finding_categories=("API Security",))
-    assert "wstg-logic-client-api" in api_only
+    assert "wstg-apit-01" in api_only
     # Short keywords like "api" must not fire inside unrelated words.
     no_false_api = _auto_forced_skill_refs(finding_categories=("Capitalization issue",))
-    assert "wstg-logic-client-api" not in no_false_api
+    assert "wstg-apit-01" not in no_false_api
 
 
 def test_search_agent_knowledge_falls_back_to_registry_when_catalog_empty() -> None:
