@@ -41,6 +41,12 @@ class HostPentestStageState(BaseModel):
     # channel_type/url/param/method). These are mandatory inputs for L2: every
     # channel must receive a validation work order before the node can close.
     attack_channels: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    # Web-led proof-loop lanes: existence refs prove a channel is reachable and
+    # responsive (L2'), access refs prove authorization/sensitive-data or
+    # injection conditions (L3'). They converge into the shared evidence judge
+    # and, when validated, feed server-side escalation (PoC -> L4 -> L5).
+    web_existence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    web_access_refs: tuple[str, ...] = Field(default_factory=tuple)
     service_finding_refs: tuple[str, ...] = Field(default_factory=tuple)
     hypothesis_refs: tuple[str, ...] = Field(default_factory=tuple)
     work_order_refs: tuple[str, ...] = Field(default_factory=tuple)
@@ -82,6 +88,9 @@ class HostPentestLangGraphState(TypedDict, total=False):
     status: str
     risk_mode: str
     autonomy_mode: str
+    attack_channels: list[dict[str, Any]]
+    web_existence_refs: list[str]
+    web_access_refs: list[str]
     service_finding_refs: list[str]
     hypothesis_refs: list[str]
     work_order_refs: list[str]
@@ -122,6 +131,9 @@ def build_host_pentest_graph_spec() -> AgentGraphSpec:
             "host_run_id": "Isolated Host Pentest run created from PentestHandoff.",
             "handoff_id": "Versioned V2 handoff that binds scope, target, evidence and selected Skills.",
             "target_asset_id": "Approved asset being tested in this isolated Host run.",
+            "attack_channels": "Stage 1 handed-off web attack channels (candidate_findings) with channel_type/url/param/method; mandatory input for Web-led validation lanes.",
+            "web_existence_refs": "Web-led L2 existence proof refs: channel reachable, responsive and worth validating.",
+            "web_access_refs": "Web-led L3 access/authorization/sensitive-data or injection validation proof refs.",
             "service_finding_refs": "L1 port/service findings and parser-backed observations.",
             "hypothesis_refs": "L2 vulnerability hypotheses tied to service/TTP state.",
             "work_order_refs": "AttackWorkOrder refs that prevent skipped service lifecycle stages.",
@@ -148,6 +160,7 @@ def build_host_pentest_graph_spec() -> AgentGraphSpec:
         invariants=(
             "Host Pentest starts only from an approved V2 PentestHandoff.",
             "Every Host run owns its isolated evidence namespace, checkpoint namespace and model budget.",
+            "Web-led Host runs bind every handed-off attack channel into a validation work order before port-only reasoning; direct-IP runs skip straight to L1 service recheck.",
             "Service observations, hypotheses, PoC attempts, command primitives, L4 and L5 are separate evidence levels.",
             "ATT&CK/TTP and AttackWorkOrder state drive progression instead of free-form exploit wandering.",
             "High-risk exploit/control/impact actions are explicit graph gates and can fork before execution.",
@@ -155,6 +168,9 @@ def build_host_pentest_graph_spec() -> AgentGraphSpec:
         ),
         long_task_capabilities=(
             "host_stage_subgraph",
+            "web_attack_channel_review",
+            "web_existence_validation",
+            "web_access_validation",
             "l1_l2_l3_command_primitive_l4_l5_state",
             "attack_work_order_lifecycle",
             "ttp_branching",
@@ -215,7 +231,38 @@ def compile_host_pentest_langgraph(
     for node in _host_nodes():
         graph.add_node(node.node_id, handlers.get(node.node_id, _default_host_handler(node.node_id)))
     graph.set_entry_point(entrypoint or "host_context_bootstrap")
-    graph.add_edge("host_context_bootstrap", "l1_service_recheck")
+    graph.add_conditional_edges(
+        "host_context_bootstrap",
+        _route_after_bootstrap,
+        {
+            "web_attack_channel_review": "web_attack_channel_review",
+            "l1_service_recheck": "l1_service_recheck",
+        },
+    )
+    graph.add_conditional_edges(
+        "web_attack_channel_review",
+        _route_after_web_channel_review,
+        {
+            "web_existence_validation": "web_existence_validation",
+            "l1_service_recheck": "l1_service_recheck",
+        },
+    )
+    graph.add_conditional_edges(
+        "web_existence_validation",
+        _route_after_web_existence,
+        {
+            "web_access_validation": "web_access_validation",
+            "host_evidence_judge": "host_evidence_judge",
+        },
+    )
+    graph.add_conditional_edges(
+        "web_access_validation",
+        _route_after_web_access,
+        {
+            "poc_strategy_selection": "poc_strategy_selection",
+            "host_evidence_judge": "host_evidence_judge",
+        },
+    )
     graph.add_edge("l1_service_recheck", "l2_hypothesis_generation")
     graph.add_conditional_edges(
         "l2_hypothesis_generation",
@@ -248,6 +295,9 @@ def compile_host_pentest_langgraph(
         "host_evidence_judge",
         _route_after_host_evidence,
         {
+            "web_attack_channel_review": "web_attack_channel_review",
+            "web_existence_validation": "web_existence_validation",
+            "web_access_validation": "web_access_validation",
             "l1_service_recheck": "l1_service_recheck",
             "l2_hypothesis_generation": "l2_hypothesis_generation",
             "l3_safe_validation": "l3_safe_validation",
@@ -264,6 +314,9 @@ def compile_host_pentest_langgraph(
         "host_repair_reflection",
         _route_after_repair_reflection,
         {
+            "web_attack_channel_review": "web_attack_channel_review",
+            "web_existence_validation": "web_existence_validation",
+            "web_access_validation": "web_access_validation",
             "l1_service_recheck": "l1_service_recheck",
             "l2_hypothesis_generation": "l2_hypothesis_generation",
             "l3_safe_validation": "l3_safe_validation",
@@ -301,6 +354,9 @@ def host_stage_state_to_langgraph_state(state: HostPentestStageState) -> HostPen
         "status": state.status,
         "risk_mode": state.risk_mode,
         "autonomy_mode": state.autonomy_mode,
+        "attack_channels": [dict(item) for item in state.attack_channels],
+        "web_existence_refs": list(state.web_existence_refs),
+        "web_access_refs": list(state.web_access_refs),
         "service_finding_refs": list(state.service_finding_refs),
         "hypothesis_refs": list(state.hypothesis_refs),
         "work_order_refs": list(state.work_order_refs),
@@ -349,6 +405,37 @@ def _host_nodes() -> tuple[AgentGraphNode, ...]:
             state_reads=("target_asset_id", "tool_manifest_hashes", "work_order_refs"),
             state_writes=("service_finding_refs", "evidence_refs", "tool_result_envelope_refs", "work_order_refs", "next_action"),
             netsec_service="agent.core.work_orders",
+        ),
+        AgentGraphNode(
+            node_id="web_attack_channel_review",
+            title="Web attack channel review and work-order binding",
+            kind="host_stage_worker",
+            agent_role="host_pentest",
+            state_reads=("attack_channels", "work_order_refs", "tool_manifest_hashes"),
+            state_writes=("work_order_refs", "evidence_refs", "tool_result_envelope_refs", "next_action"),
+            netsec_service="agent.core.work_orders",
+        ),
+        AgentGraphNode(
+            node_id="web_existence_validation",
+            title="Web channel existence validation (nuclei-safe/ffuf/endpoint checks)",
+            kind="host_stage_worker",
+            agent_role="host_pentest",
+            owns_tools=True,
+            owns_attack_tools=True,
+            state_reads=("attack_channels", "work_order_refs", "tool_manifest_hashes"),
+            state_writes=("web_existence_refs", "evidence_refs", "tool_result_envelope_refs", "next_action"),
+            netsec_service="agent.core.tool_output_analyst",
+        ),
+        AgentGraphNode(
+            node_id="web_access_validation",
+            title="Web access-control and sensitive-data validation (IDOR/auth/injection)",
+            kind="host_stage_worker",
+            agent_role="host_pentest",
+            owns_tools=True,
+            owns_attack_tools=True,
+            state_reads=("web_existence_refs", "work_order_refs", "tool_manifest_hashes"),
+            state_writes=("web_access_refs", "l3_candidate_refs", "evidence_refs", "repair_actions", "next_action"),
+            netsec_service="agent.core.tool_output_analyst",
         ),
         AgentGraphNode(
             node_id="l2_hypothesis_generation",
@@ -466,7 +553,14 @@ def _host_nodes() -> tuple[AgentGraphNode, ...]:
 
 def _host_edges() -> tuple[AgentGraphEdge, ...]:
     return (
-        AgentGraphEdge(source="host_context_bootstrap", target="l1_service_recheck"),
+        AgentGraphEdge(source="host_context_bootstrap", target="web_attack_channel_review", condition="web_attack_channels_present"),
+        AgentGraphEdge(source="host_context_bootstrap", target="l1_service_recheck", condition="no_web_attack_channels"),
+        AgentGraphEdge(source="web_attack_channel_review", target="web_existence_validation", condition="work_orders_ready"),
+        AgentGraphEdge(source="web_attack_channel_review", target="l1_service_recheck", condition="no_work_orders"),
+        AgentGraphEdge(source="web_existence_validation", target="web_access_validation", condition="existence_refs_ready"),
+        AgentGraphEdge(source="web_existence_validation", target="host_evidence_judge", condition="no_existence_refs"),
+        AgentGraphEdge(source="web_access_validation", target="poc_strategy_selection", condition="candidate_validated"),
+        AgentGraphEdge(source="web_access_validation", target="host_evidence_judge", condition="no_validated_candidate"),
         AgentGraphEdge(source="l1_service_recheck", target="l2_hypothesis_generation"),
         AgentGraphEdge(source="l2_hypothesis_generation", target="l3_safe_validation", condition="hypotheses_ready"),
         AgentGraphEdge(source="l3_safe_validation", target="poc_strategy_selection", condition="l3_candidate_ready"),
@@ -479,6 +573,9 @@ def _host_edges() -> tuple[AgentGraphEdge, ...]:
         AgentGraphEdge(source="l4_control_validation", target="l5_impact_validation", condition="l4_verified_and_l5_enabled"),
         AgentGraphEdge(source="l4_control_validation", target="host_evidence_judge", condition="l4_missing_or_l5_disabled"),
         AgentGraphEdge(source="l5_impact_validation", target="host_evidence_judge"),
+        AgentGraphEdge(source="host_evidence_judge", target="web_attack_channel_review", condition="repair_web_review"),
+        AgentGraphEdge(source="host_evidence_judge", target="web_existence_validation", condition="repair_web_existence"),
+        AgentGraphEdge(source="host_evidence_judge", target="web_access_validation", condition="repair_web_access"),
         AgentGraphEdge(source="host_evidence_judge", target="l1_service_recheck", condition="repair_discovery"),
         AgentGraphEdge(source="host_evidence_judge", target="l2_hypothesis_generation", condition="repair_hypothesis"),
         AgentGraphEdge(source="host_evidence_judge", target="l3_safe_validation", condition="repair_validation"),
@@ -488,6 +585,9 @@ def _host_edges() -> tuple[AgentGraphEdge, ...]:
         AgentGraphEdge(source="host_evidence_judge", target="l5_impact_validation", condition="repair_l5_impact"),
         AgentGraphEdge(source="host_evidence_judge", target="host_repair_reflection", condition="reflection_or_repair_plan_required"),
         AgentGraphEdge(source="host_evidence_judge", target="host_checkpoint_resume", condition="checkpoint_resume_required"),
+        AgentGraphEdge(source="host_repair_reflection", target="web_attack_channel_review", condition="repair_web_review"),
+        AgentGraphEdge(source="host_repair_reflection", target="web_existence_validation", condition="repair_web_existence"),
+        AgentGraphEdge(source="host_repair_reflection", target="web_access_validation", condition="repair_web_access"),
         AgentGraphEdge(source="host_repair_reflection", target="l1_service_recheck", condition="repair_discovery"),
         AgentGraphEdge(source="host_repair_reflection", target="l2_hypothesis_generation", condition="repair_hypothesis"),
         AgentGraphEdge(source="host_repair_reflection", target="l3_safe_validation", condition="repair_validation"),
@@ -513,6 +613,30 @@ def _default_host_handler(node_id: str) -> HostNodeHandler:
         }
 
     return handler
+
+
+def _route_after_bootstrap(state: HostPentestLangGraphState) -> str:
+    if state.get("attack_channels"):
+        return "web_attack_channel_review"
+    return "l1_service_recheck"
+
+
+def _route_after_web_channel_review(state: HostPentestLangGraphState) -> str:
+    if state.get("work_order_refs") or state.get("attack_channels"):
+        return "web_existence_validation"
+    return "l1_service_recheck"
+
+
+def _route_after_web_existence(state: HostPentestLangGraphState) -> str:
+    if state.get("web_existence_refs") or state.get("work_order_refs"):
+        return "web_access_validation"
+    return "host_evidence_judge"
+
+
+def _route_after_web_access(state: HostPentestLangGraphState) -> str:
+    if state.get("l3_candidate_refs") or state.get("web_access_refs") or state.get("evidence_refs"):
+        return "poc_strategy_selection"
+    return "host_evidence_judge"
 
 
 def _route_after_l2(state: HostPentestLangGraphState) -> str:
@@ -553,6 +677,12 @@ def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
     repair_actions = tuple(str(item) for item in state.get("repair_actions") or [])
     if any("checkpoint" in item or "resume" in item or "fork" in item for item in repair_actions):
         return "host_checkpoint_resume"
+    if any("repair_web_review" in item or "web_attack_channel" in item or "web_channel_review" in item for item in repair_actions):
+        return "web_attack_channel_review"
+    if any("repair_web_existence" in item or "web_existence" in item for item in repair_actions):
+        return "web_existence_validation"
+    if any("repair_web_access" in item or "web_access" in item for item in repair_actions):
+        return "web_access_validation"
     if any("repair_l1" in item or "service_recheck" in item for item in repair_actions):
         return "l1_service_recheck"
     if any("repair_l2" in item or "hypothesis" in item for item in repair_actions):
@@ -576,6 +706,12 @@ def _route_after_repair_reflection(state: HostPentestLangGraphState) -> str:
     repair_actions = tuple(str(item) for item in state.get("repair_actions") or [])
     if any("checkpoint" in item or "resume" in item or "fork" in item for item in repair_actions):
         return "host_checkpoint_resume"
+    if any("repair_web_review" in item or "web_attack_channel" in item or "web_channel_review" in item for item in repair_actions):
+        return "web_attack_channel_review"
+    if any("repair_web_existence" in item or "web_existence" in item for item in repair_actions):
+        return "web_existence_validation"
+    if any("repair_web_access" in item or "web_access" in item for item in repair_actions):
+        return "web_access_validation"
     if any("repair_l1" in item or "service_recheck" in item for item in repair_actions):
         return "l1_service_recheck"
     if any("repair_l2" in item or "hypothesis" in item for item in repair_actions):

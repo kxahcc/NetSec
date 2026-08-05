@@ -169,37 +169,41 @@ web_asset_discovery（passive_recon + dns_ownership）
 
 Stage 1 在 safe_mode 下是观测级：不投递载荷、不执行 sqlmap/nuclei 验证、不尝试认证绕过。`candidate_findings` 是带证据引用的假设，不因“被发现”而升级为已验证漏洞。这些攻击通道通过 `PentestHandoff` 交接给 Stage 2，由 `sqlmap_safe_probe`、`nuclei_safe_templates` 或 Burp 在对应风险模式下验证。
 
-### 4.2 Stage 2：Host proof-loop
+### 4.2 Stage 2：Host proof-loop（双入口、分支汇合）
 
-Host 阶段围绕一个已批准目标运行独立子图：
+Stage 2 不再只有“从 IP 扫端口”一条路线。批准目标进入 Host 阶段时按入口分两支，最终在服务器侧汇合：
+
+- **直接 Host 入口**：显式 IP / IP:port / 服务资产，不需要 Stage 1 Web 覆盖，从 `l1_service_recheck` 进入端口/服务主线。
+- **Web 入口**：URL 即 host+port 的 Web/API 资产，先走 Web 攻击通道主线（L1'→L2'→L3'），验证出可利用通道后再汇入服务器侧主线（PoC → L4 → L5 → 内网/横向）。
 
 ```text
 host_context_bootstrap
-  -> l1_service_recheck
-  -> l2_hypothesis_generation
-  -> l3_safe_validation
-  -> poc_strategy_selection
-  -> host_high_risk_gate
-  -> command_primitive_verification
-  -> l4_control_validation
-  -> l5_impact_validation
-  -> host_evidence_judge
-  -> host_repair_reflection
-  -> host_checkpoint_resume
-  -> host_report_recovery
+  ├─ (有 attack_channels / Web 资产) -> web_attack_channel_review
+  │     -> web_existence_validation      (L2' 存在性：nuclei-safe / ffuf / 请求对)
+  │     -> web_access_validation         (L3' 越权/敏感数据/注入/认证验证)
+  │     -> poc_strategy_selection        (汇合：进入服务器侧升级)
+  │     └─ 无存在性/无候选 -> host_evidence_judge
+  └─ (直接 IP/服务) -> l1_service_recheck -> l2_hypothesis_generation -> l3_safe_validation
+        -> poc_strategy_selection
+  -> host_high_risk_gate -> command_primitive_verification
+  -> l4_control_validation -> l5_impact_validation
+  -> host_evidence_judge -> host_repair_reflection -> host_checkpoint_resume -> host_report_recovery
 ```
 
-| 层级 | 设计含义 |
-| --- | --- |
-| L1 | 复核目标可达性、端口、协议和真实服务，不沿用过期扫描结果 |
-| L2 | 基于服务观察、Knowledge 和 Skill 建立可证伪的漏洞假设 |
-| L3 | 使用低影响方式验证漏洞条件，保留失败和反证 |
-| PoC Strategy | 在成熟工具、Metasploit、脚本和自定义探针之间选择策略 |
-| Command Primitive | 证明目标侧命令、会话、回读或回调能力 |
-| L4 | 证明稳定控制和目标侧反馈，不以一次输出替代控制证据 |
-| L5 | 在授权范围内验证有界影响，并记录前后状态 |
+| 层级 | 设计含义 | 阶段产出（每步都有成果/价值/风险评定） |
+| --- | --- | --- |
+| L1' `web_attack_channel_review` | 把 Stage 1 交接的每个攻击通道物化为验证工作单 | 工作单清单：通道 URL/参数/方法 → 验证工具与模式；无通道则直接回退服务主线 |
+| L2' `web_existence_validation` | 验证通道“存在”：URL/参数可达、响应有差异、nuclei-safe/ffuf 命中入口 | 存在性证据：请求对响应差、端点/参数列表、nuclei 模板命中；价值=可验证通道数，无差异即反证 |
+| L3' `web_access_validation` | 验证越权/敏感数据/注入/认证逻辑：未认证 vs 认证请求对、IDOR 对象替换、浏览器行为证明 | 候选漏洞与证据：状态码/内容差异、越权数据、注入回显；价值=可确认漏洞，证据不足降级 |
+| L1 | 复核目标可达性、端口、协议和真实服务 | 服务观察：开放端口、协议、版本指纹 |
+| L2 | 基于服务观察、Knowledge 和 Skill 建立可证伪的漏洞假设 | 假设清单 + TTP/工作单 |
+| L3 | 使用低影响方式验证漏洞条件 | 候选/已证条件，保留失败与反证 |
+| PoC Strategy | 在成熟工具、Metasploit、脚本和自定义探针之间选择策略 | 选定策略与预期证据 |
+| Command Primitive | 证明目标侧命令、会话、回读或回调能力 | 命令/回调证据 |
+| L4 | 证明稳定控制和目标侧反馈，不以一次输出替代控制证据 | 控制证据 |
+| L5 | 在授权范围内验证有界影响，并记录前后状态 | 影响证据与前后状态 |
 
-Evidence Judge 在每轮关键决策后校准证据。证据不足且可修复时，Reflection 生成有界 repair action；不可修复时进入阻塞、报告或恢复路径，不允许无限重试。
+Web 入口的验证工作单不再要求先做端口扫描：`web_attack_channel_review` 直接消费 handoff 的 `attack_channels`，每个通道绑定验证工具（sqli→sqlmap_safe_probe、known_cve→nuclei_safe_templates、auth→浏览器/请求对、idor→请求对、xss→browser_verify）。所有验证产出进入统一的 Evidence Judge 做证据等级与价值评定；证据不足时 Reflection 生成有界 repair action，不可修复时进入阻塞、报告或恢复路径，不允许无限重试。
 
 #### 跨目标攻击链
 
@@ -214,7 +218,7 @@ Evidence Judge 在每轮关键决策后校准证据。证据不足且可修复�
 
 #### 交接通道的强制覆盖与模式体检
 
-Stage 1 的攻击通道（candidate_findings 中的 channel_type/url/param/method）随 `PentestHandoff` 进入 Host 节点上下文（`attack_channels`）。`l2_hypothesis_generation` 的输出契约要求：**每个交接通道必须有一个对应的验证工作单**（指定工具与所需模式，如 `sqlmap_safe_probe` 验证 SQLi、`nuclei_safe_templates` 验证已知 CVE、`burp_active_scan` 交互分析、`curl_http_probe` 反射检查）。缺少任一通道的工作单即视为契约失败，节点自动重试并在纠正信息中列出缺失通道——避免模型只做端口扫描而漏掉 Stage 1 发现的 Web 漏洞。
+Stage 1 的攻击通道（candidate_findings 中的 channel_type/url/param/method）随 `PentestHandoff` 进入 Host 节点上下文（`attack_channels`）。`web_attack_channel_review` 的输出契约要求：**每个交接通道必须有一个对应的验证工作单**（指定工具与所需模式，如 `sqlmap_safe_probe` 验证 SQLi、`nuclei_safe_templates` 验证已知 CVE、`burp_active_scan` 交互分析、`curl_http_probe` 反射检查）。缺少任一通道的工作单即视为契约失败，节点自动重试并在纠正信息中列出缺失通道——避免模型只做端口扫描而漏掉 Stage 1 发现的 Web 漏洞；直接 IP/服务入口仍由 `l2_hypothesis_generation` 承担同样的强制覆盖。
 
 由于 sqlmap/nuclei/Burp 主动验证被 safe_mode 门禁挡住（safe_mode 只允许观测级检查），Host Start 门禁会在“存在未验证交接通道且运行模式为 safe_mode”时显示风险模式警告，提示用户先切换为 manual_review/open_mode 再批准，或批准后在 manual_review 运行中完成验证。这样“先摸面、再切模式、后验证”成为显式流程而不是隐式假设。
 
@@ -490,7 +494,7 @@ Skill 保存的是“如何做”，Knowledge 保存的是“已知什么”。�
 | 技能插件 | 用户创建、外部下载或精选包 | Agent 先读 name/description，再搜索并懒加载正文 |
 | 测试经验 | 成功 Mission 自动沉淀 | 用户在 Skills 页审核发布，新任务开始前显式加载 |
 
-普通插件放在 `skills/<package>/SKILL.md`。目录刷新时自动发现，无需用户维护总索引。大型集合可以提供 `.netsec-skill-index.json`；当前 CyberStrike 子集包含 27 个操作型 Skill 和 125 个 OWASP WSTG Skill，另含 4 个普通精选 Skill（含 WAF/反爬挑战处理），系统只常驻轻量元数据，`skill_load` 时才读取单个正文和引用资源。
+普通插件放在 `skills/<package>/SKILL.md`。目录刷新时自动发现，无需用户维护总索引。大型集合可以提供 `.netsec-skill-index.json`；当前 CyberStrike 子集包含 27 个操作型 Skill 和 125 个 OWASP WSTG Skill，另含一组精选实战 Skill：`waf-challenge-bypass`（瑞数/Cloudflare/Akamai 等反爬挑战）、`captcha-challenge-handling`（验证码/2FA/OTP 等验证墙）、`credential-leak-search`（GitHub/OSINT 公开凭据泄露检索与单次受控登录）、`spa-js-surface-mapping`（JS 重型/SPA 页面网络面与 API 端点挖掘）、`exposed-source-and-config-discovery`（.git/.env/备份/Swagger/Actuator 泄露）、`file-upload-validation`（上传通道的扩展名/类型/魔数校验探测）、`fp-check`、`insecure-defaults`、`variant-analysis`。系统只常驻轻量元数据，`skill_load` 时才读取单个正文和引用资源。
 
 Skill 工具语义：
 
@@ -500,7 +504,7 @@ Skill 工具语义：
 - `skill_suggest`：根据当前发现推荐下一步 Skill。
 - `skill_chain`：为可能的验证链检索多个候选，但仍逐个加载。
 
-用户在任务开始前选择的 Skill 属于 forced context，不会被自动卸载。Stage 1 的覆盖与候选发现还会自动派生强制 Skill：例如 `waf_blocked` 覆盖或 WAF 指纹注入 `waf-challenge-bypass`，SSRF 候选注入 `attack-ssrf`，JWT 候选注入 `attack-jwt`，使下一阶段直接携带方法正文而不是依赖模型主动搜索。Experience Skill 不默认进入 Agent 自动搜索目录，避免把特定目标经验误用为通用事实。旧任务 Evidence 不会随 Skill 迁移到新任务。
+用户在任务开始前选择的 Skill 属于 forced context，不会被自动卸载。Stage 1 的覆盖与候选发现还会自动派生强制 Skill：例如 `waf_blocked` 覆盖或 WAF 指纹注入 `waf-challenge-bypass`，SSRF 候选注入 `attack-ssrf`，JWT 候选注入 `attack-jwt`，登录/认证候选注入 `wstg-athn-01`，越权/授权候选注入 `wstg-authz-01` 与 `attack-idor-automation`，验证码/2FA/OTP 信号注入 `captcha-challenge-handling`，凭据/泄露/OSINT 信号注入 `credential-leak-search`，SPA/JS/源码映射信号注入 `spa-js-surface-mapping`，`.git`/`.env`/备份/Swagger 信号注入 `exposed-source-and-config-discovery`，上传信号注入 `file-upload-validation`，使下一阶段直接携带方法正文而不是依赖模型主动搜索。Experience Skill 不默认进入 Agent 自动搜索目录，避免把特定目标经验误用为通用事实。旧任务 Evidence 不会随 Skill 迁移到新任务。
 
 技能插件提供跨目标的通用方法；Experience Skill 保存从成功 proof-loop 中提炼的局部经验。后者需要用户审核，是因为自动沉淀必须去除目标、凭据和偶然环境条件，并明确哪些步骤可以复用、哪些结论必须重新验证。
 

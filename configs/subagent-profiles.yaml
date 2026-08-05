@@ -67,3 +67,25 @@ profiles:
     max_tool_calls: 6
     objective_template: "Retrieve cited Knowledge for the assigned question, expand bounded graph relations, and return a compact evidence-backed answer with source/version refs."
     phases: [subagent, knowledge]
+
+  - profile_id: access_strategy_researcher
+    name: Access Strategy Researcher
+    description: "Find a legitimate observation-level way past a login or verification wall: public credential-leak search, CAPTCHA/2FA classification, and WAF challenge handling for approved targets."
+    skills: [credential-leak-search, captcha-challenge-handling, waf-challenge-bypass]
+    agent_role: web_asset_intelligence
+    worker_kind: web_surface
+    required_tools: [online_search, resource_read, curl_http_probe, browser_challenge_solve]
+    max_tool_calls: 10
+    objective_template: "Research access options for the assigned approved target blocked by login/verification: classify the wall, search public sources for validated credential candidates (recency + belonging checks), attempt at most one operator-approved login, and record redacted evidence or a blocked-coverage conclusion. Never brute-force, spray, or bypass scope."
+    phases: [subagent, web_enumeration, validation]
+
+  - profile_id: web_access_control_validator
+    name: Web Access-Control Validator
+    description: "Validate candidate IDOR/authorization/sensitive-data channels on approved web targets with bounded, non-destructive requests."
+    skills: [attack-idor-automation, wstg-authz-01]
+    agent_role: web_asset_intelligence
+    worker_kind: safe_validation
+    required_tools: [curl_http_probe, httpx_probe, browser_verify, resource_read]
+    max_tool_calls: 10
+    objective_template: "Validate the assigned access-control channels (IDOR, missing authorization, sensitive data exposure) with low-impact authenticated/unauthenticated request pairs. Confirm or refute with exact URL/method/params, response deltas and evidence refs; never modify data or escalate privileges."
+    phases: [subagent, validation]

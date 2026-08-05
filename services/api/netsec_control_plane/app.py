@@ -21178,6 +21178,95 @@ def create_app(
                 },
             )
 
+        if node_id == "web_attack_channel_review":
+            channels = tuple(stage_state.attack_channels)
+            if channels:
+                return emit(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="completed",
+                    summary=f"Web attack channel review bound {len(channels)} handed-off channel(s) into validation scope.",
+                    next_action="Proceed to Web existence validation (nuclei-safe/ffuf/curl request pairs) for each channel work order.",
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "web_attack_channel_count": len(channels)},
+                    metadata={
+                        "web_attack_channels": [
+                            {
+                                key: item.get(key)
+                                for key in ("finding_id", "channel_type", "url", "param", "method", "category")
+                                if item.get(key)
+                            }
+                            for item in channels[:12]
+                        ],
+                        "work_order_refs": list(stage_state.work_order_refs),
+                        "tool_manifest_hashes": list(stage_state.tool_manifest_hashes),
+                        "tool_result_envelope_refs": list(stage_state.tool_result_envelope_refs[:24]),
+                        "tool_result_resource_refs": list(stage_state.tool_result_resource_refs[:24]),
+                    },
+                )
+            return emit(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="deferred",
+                summary="No handed-off web attack channels for this Host run.",
+                next_action="Continue with L1 service recheck and the port/service-led proof-loop.",
+                blockers=("web_attack_channel_missing",),
+                evidence_refs=stage_state.evidence_refs,
+                metrics=context_summary,
+                metadata={
+                    "failure_category": "evidence_gap",
+                    "tool_names": ["nuclei_safe_templates", "ffuf", "curl_http_probe"],
+                },
+            )
+
+        if node_id in {"web_existence_validation", "web_access_validation"}:
+            web_prefix = "Web existence" if node_id == "web_existence_validation" else "Web access/authorization"
+            web_refs = (
+                stage_state.web_existence_refs
+                if node_id == "web_existence_validation"
+                else stage_state.web_access_refs
+            )
+            if web_refs or stage_state.evidence_refs:
+                return emit(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="completed",
+                    summary=f"{web_prefix} validation produced {len(web_refs)} ref(s); continuing the Web-led proof-loop.",
+                    next_action=(
+                        "Route validated channels toward access validation / PoC strategy, or judge evidence gaps."
+                    ),
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "web_validation_ref_count": len(web_refs)},
+                    metadata={
+                        "web_validation_refs": list(web_refs),
+                        "work_order_refs": list(stage_state.work_order_refs),
+                        "tool_result_envelope_refs": list(stage_state.tool_result_envelope_refs[:24]),
+                        "tool_result_resource_refs": list(stage_state.tool_result_resource_refs[:24]),
+                    },
+                )
+            return emit(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="deferred",
+                summary=f"{web_prefix} validation is queued for the Host runtime worker.",
+                next_action="Let the Host runtime execute bounded validation probes for the handed-off channels, then sync evidence refs.",
+                blockers=(f"{node_id}_worker_pending",),
+                evidence_refs=stage_state.evidence_refs,
+                metrics=context_summary,
+                metadata={
+                    "failure_category": "runtime_pending",
+                    "tool_names": ["nuclei_safe_templates", "ffuf", "curl_http_probe", "sqlmap_safe_probe"],
+                },
+            )
+
         if node_id == "l1_service_recheck":
             service_refs = _dedupe_preserve_order(
                 (*stage_state.service_finding_refs, *_host_stage_service_refs(host_run, active_store.list_events(engagement_id)))
@@ -21897,6 +21986,9 @@ def create_app(
 
     def _host_stage_context_summary(state: HostPentestStageState) -> dict[str, int | float | str | bool]:
         return {
+            "web_attack_channel_count": len(state.attack_channels),
+            "web_existence_ref_count": len(state.web_existence_refs),
+            "web_access_ref_count": len(state.web_access_refs),
             "service_finding_ref_count": len(state.service_finding_refs),
             "hypothesis_ref_count": len(state.hypothesis_refs),
             "work_order_ref_count": len(state.work_order_refs),
@@ -25219,6 +25311,38 @@ _SKILL_FAMILY_RULES: tuple[tuple[str, str], ...] = (
     ("aws waf", "waf-challenge-bypass"),
     ("waf", "waf-challenge-bypass"),
     ("challenge", "waf-challenge-bypass"),
+    ("captcha", "captcha-challenge-handling"),
+    ("2fa", "captcha-challenge-handling"),
+    ("otp", "captcha-challenge-handling"),
+    ("verification code", "captcha-challenge-handling"),
+    ("verification", "captcha-challenge-handling"),
+    ("credential leak", "credential-leak-search"),
+    ("leaked credential", "credential-leak-search"),
+    ("credential", "credential-leak-search"),
+    ("github dork", "credential-leak-search"),
+    ("github", "credential-leak-search"),
+    ("secret leak", "credential-leak-search"),
+    ("osint", "credential-leak-search"),
+    ("spa", "spa-js-surface-mapping"),
+    ("single page application", "spa-js-surface-mapping"),
+    ("source map", "spa-js-surface-mapping"),
+    ("javascript bundle", "spa-js-surface-mapping"),
+    ("js bundle", "spa-js-surface-mapping"),
+    ("client side rendered", "spa-js-surface-mapping"),
+    ("git exposure", "exposed-source-and-config-discovery"),
+    ("git repository", "exposed-source-and-config-discovery"),
+    (".git", "exposed-source-and-config-discovery"),
+    ("env file", "exposed-source-and-config-discovery"),
+    ("backup file", "exposed-source-and-config-discovery"),
+    ("swagger", "exposed-source-and-config-discovery"),
+    ("actuator", "exposed-source-and-config-discovery"),
+    ("source code disclosure", "exposed-source-and-config-discovery"),
+    ("config exposure", "exposed-source-and-config-discovery"),
+    ("file upload", "file-upload-validation"),
+    ("upload", "file-upload-validation"),
+    ("access control", "wstg-authz-01"),
+    ("authorization", "wstg-authz-01"),
+    ("sensitive data", "wstg-authz-01"),
     ("api", "wstg-apit-01"),
     ("api endpoint", "wstg-apit-01"),
 )
@@ -26141,6 +26265,28 @@ def _build_agent_prompt_brief(
     top_tool_names = (
         ", ".join(tool.tool_id for tool in (tool_catalog.callable_tools[:6] if tool_catalog else ())) or "none"
     )
+    has_auth_wall = bool(
+        assessment is not None
+        and (
+            assessment.web_surface.login_interfaces
+            or assessment.web_surface.admin_interfaces
+            or any(
+                str(getattr(finding, "category", "") or "").lower()
+                in {"auth", "access-control", "credential-leak", "authorization", "verification"}
+                for finding in (assessment.candidate_findings if assessment else ())
+            )
+        )
+    )
+    access_strategy_guidance = (
+        "Access strategy: this target currently has a login/auth/verification wall. If the forced Skills include "
+        "credential-leak-search, captcha-challenge-handling or waf-challenge-bypass, follow their procedures before "
+        "improvising: classify the wall, prefer legitimate non-interactive routes, search public GitHub/OSINT sources "
+        "for recent credential candidates (recency + belonging checks), then request an operator gate for any single "
+        "login attempt. Public intelligence is Knowledge (evidence_eligible=false); only target-facing tool results "
+        "become observations."
+        if has_auth_wall
+        else ""
+    )
     system_prompt = (
         f"You are NetSec Agent acting as {agent_role} for engagement {engagement_id}. "
         "You are the judgement layer: choose routes, hypotheses, tools, retrieval needs, and repair attempts from current evidence. "
@@ -26163,6 +26309,7 @@ def _build_agent_prompt_brief(
         f"Recommended skills: {top_skill_names}.",
         f"Enabled Skill catalog: {catalog_preview}.",
         f"Forced Mission Skills: {forced_skill_names}; their complete bodies are attached in forced_skill_contents.",
+        access_strategy_guidance,
         f"Relevant knowledge: {top_knowledge_sources}.",
         f"Visible callable tools: {top_tool_names}.",
         f"Autonomy envelope: {guidance_policy.autonomy_mode}.",
@@ -26222,9 +26369,10 @@ def _build_agent_prompt_brief(
                 "External intelligence channels (external_mcp): "
                 f"servers={', '.join(server.server_id for server in enabled_mcp_servers[:6])}; "
                 f"callable tools={', '.join(callable_mcp_tools) or 'none'}. "
-                "When the current decision needs public CVE, GitHub, or OSINT context, prefer these "
-                "read-only external_mcp tools; treat their results as reference/Knowledge material, "
-                "never as target observation evidence."
+                "Use them by purpose: cve -> component fingerprint to CVE mapping; github-security -> public "
+                "code/credential/config leak search (credential-leak-search skill details the dorks); osint -> "
+                "public exposure and leak clues. online_search is available for general web search. Treat their "
+                "results as reference/Knowledge material, never as target observation evidence."
             )
         task_prompt_parts.extend(tool_catalog.prompt_instructions[:3])
     if context_plan is not None:
@@ -26990,7 +27138,11 @@ def _host_stage_phase(
     if evidence_refs:
         return "host_evidence_judge"
     if host_run.execution_requested:
-        return "l1_service_recheck"
+        return (
+            "web_attack_channel_review"
+            if _host_stage_has_web_attack_channels(host_run)
+            else "l1_service_recheck"
+        )
     return "host_context_bootstrap"
 
 
@@ -27654,6 +27806,15 @@ def _host_stage_target_label(host_run: HostRunRecord) -> str:
     return base
 
 
+def _host_stage_has_web_attack_channels(host_run: HostRunRecord | None) -> bool:
+    if host_run is None:
+        return False
+    return any(
+        bool(getattr(finding, "channel_type", None) or getattr(finding, "url", None))
+        for finding in (host_run.handoff.hypotheses if host_run.handoff else ())
+    )
+
+
 _HOST_STAGE_TARGET_RUNTIME_NODES = frozenset(
     {
         # Context assembly is part of the Host Agent execution contract.  It
@@ -27661,6 +27822,9 @@ _HOST_STAGE_TARGET_RUNTIME_NODES = frozenset(
         # Mission start gate; otherwise the UI says "not started" while the
         # Worker has already begun the Host proof-loop.
         "host_context_bootstrap",
+        "web_attack_channel_review",
+        "web_existence_validation",
+        "web_access_validation",
         "l1_service_recheck",
         "l2_hypothesis_generation",
         "l3_safe_validation",
@@ -27705,6 +27869,9 @@ def _host_stage_node_task_status(
 def _host_stage_node_objective(node_id: str, state: HostPentestStageState) -> str:
     objectives = {
         "host_context_bootstrap": "Load Host Agent context, tool manifest, Knowledge citations, approved Skills and handoff evidence before any tool action.",
+        "web_attack_channel_review": "Bind every handed-off web attack channel (candidate_findings) into a concrete validation work order before any tool execution.",
+        "web_existence_validation": "Validate each web attack channel's existence and reachability with bounded probes (nuclei-safe, ffuf, curl request pairs) and record response-delta evidence.",
+        "web_access_validation": "Validate authorization, sensitive-data, IDOR and injection conditions on existing web channels with authenticated/unauthenticated request pairs and browser-backed proof.",
         "l1_service_recheck": "Reconfirm target-bound port/service facts and create service finding refs before vulnerability reasoning.",
         "l2_hypothesis_generation": "Generate vulnerability hypotheses and ATT&CK/TTP work orders from observed services, Knowledge and Skills.",
         "l3_safe_validation": "Run non-destructive or bounded validation and separate candidate/attempted/vulnerability evidence.",
@@ -27723,6 +27890,9 @@ def _host_stage_node_objective(node_id: str, state: HostPentestStageState) -> st
 
 def _host_stage_node_dependencies(node_id: str) -> tuple[str, ...]:
     dependencies = {
+        "web_attack_channel_review": ("host_context_bootstrap",),
+        "web_existence_validation": ("web_attack_channel_review",),
+        "web_access_validation": ("web_existence_validation",),
         "l1_service_recheck": ("host_context_bootstrap",),
         "l2_hypothesis_generation": ("l1_service_recheck",),
         "l3_safe_validation": ("l2_hypothesis_generation",),
@@ -27742,6 +27912,9 @@ def _host_stage_node_dependencies(node_id: str) -> tuple[str, ...]:
 def _host_stage_node_priority(node_id: str, status: str) -> int:
     base = {
         "host_context_bootstrap": 92,
+        "web_attack_channel_review": 91,
+        "web_existence_validation": 88,
+        "web_access_validation": 85,
         "l1_service_recheck": 90,
         "l2_hypothesis_generation": 86,
         "l3_safe_validation": 84,
@@ -27767,6 +27940,12 @@ def _host_stage_node_priority(node_id: str, status: str) -> int:
 def _host_stage_node_next_action(node_id: str, state: HostPentestStageState, status: str) -> str:
     if _host_stage_node_waits_for_runtime_start(state, node_id):
         return "Review the Host runtime start request, then resume this Host Mission from the same conversation checkpoint."
+    if node_id == "web_attack_channel_review":
+        return "Bind every handed-off web attack channel into a validation work order before running probes."
+    if node_id == "web_existence_validation":
+        return "Run bounded existence probes (nuclei-safe/ffuf/curl request pairs) and record response-delta evidence per channel."
+    if node_id == "web_access_validation":
+        return "Run access/authorization, sensitive-data and injection validation pairs, then route validated candidates toward PoC strategy."
     if node_id == "host_high_risk_gate":
         return "Ask the operator to approve, modify, fork or reject the high-risk Host action proposal."
     if node_id == "host_evidence_judge":

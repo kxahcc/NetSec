@@ -4204,7 +4204,17 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
             "and synthesize. Keep live subagents bounded (<= 4), never spawn for "
             "trivial one-shot probes, and stay inside the authorized scope shared "
             "by every subagent. Sequential execution is correct whenever subtasks "
-            "depend on each other."
+            "depend on each other. "
+            "Prefer the preset profiles for common specialists (agent_spawn(profile=...)): "
+            "subdomain_recon, web_surface_prober, access_strategy_researcher, "
+            "sql_injection_validator, xss_validator, web_access_control_validator, "
+            "evidence_reviewer, knowledge_deep_dive; run tool_detail agent_spawn for "
+            "the authoritative list and per-profile tools. "
+            "A high-value pattern is parallel validation: when Stage 1 handed over "
+            "several independent candidate channels (login/API/upload/IDOR), spawn one "
+            "validator per independent channel, wait for all completions, then aggregate "
+            "the results into a single evidence-ranked conclusion instead of validating "
+            "channels serially in this context."
         )
     messages = [
         {"role": "system", "content": system},
