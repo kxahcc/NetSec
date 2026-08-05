@@ -62,6 +62,7 @@ API Key 保存到本地 secret store，页面不会回显完整值。模型列�
 
 - **专家 Profile**：系统内置 6 个可被 `agent_spawn(profile=...)` 引用的子 Agent 专家（子域发现、Web 攻击面探测、SQLi/XSS 通道验证、证据复核、知识深挖）。每个 Profile 映射到模型角色、worker 契约、工具集和单次工具轮次上限；可停用、调整轮次上限与工具集、或一键恢复默认。停用的 Profile 不会被模型 spawn。
 - **Agent 运行时上限**：每任务领取上限、并行子 Agent 数、单段轮次与任务总轮次。这些配置对嵌入式 Agent Worker 即时生效（无需重启控制面）；外部 systemd worker 仍使用各自的 `--agent-worker-*` 参数。
+- **知识库检索默认开关**：在“Agent 运行时”设置中可关闭“启用知识库检索（默认）”，关闭后新任务默认跳过 Knowledge 检索（上下文组装更快），Skills、MCP 与原生工具不受影响；单个任务仍可通过任务接口的 `enable_knowledge` 显式覆盖。
 
 角色模型配置决定“用哪个模型思考”，子 Agent Profile 决定“专家如何组装、允许哪些工具、花多少轮次”，两者相互独立。
 

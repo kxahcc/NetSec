@@ -1647,6 +1647,8 @@ curl -fsS -X POST http://127.0.0.1:8000/knowledge/maintenance:run | jq
 
 维护守护进程以快循环优先恢复 queued/running 摄取任务（通常数秒内拾起），URL 刷新与目录扫描按固定周期有界执行；队列任务不会被慢速刷新拖住。
 
+知识库检索可按任务关闭：`runtime/config/agent-runtime.json` 的 `enable_knowledge_default` 控制新任务默认是否加载 Knowledge（Web 设置 → Agent 运行时 → 启用知识库检索（默认）），任务接口的 `enable_knowledge` 可逐任务覆盖；关闭后上下文组装跳过嵌入/重排，Skills、MCP 与原生工具不受影响。
+
 ### 22.1 之前导入失败时如何恢复
 
 不要把所有异常都当成“清空重导”。先在 Web Knowledge 文档库查看 document、version、ingestion job 和 replication 状态，再按下面三种情况处理。

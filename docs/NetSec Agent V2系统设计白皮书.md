@@ -467,6 +467,8 @@ Agent 根据当前节点生成受约束查询，可执行 Query Rewrite、术语
 
 结果先使用 RRF 融合，再由 TEI `BAAI/bge-reranker-v2-m3` 对有限候选执行 cross-encoder 重排，并支持相邻 chunk 和父 section 补全；候选过少或重排不可用时回退到确定性 RRF 顺序。查询嵌入按查询文本缓存并按 provider 熔断：后端超时后进入有界降级窗口，期间直接走词法/BM25 通道，不让慢嵌入阻塞上下文组装。每个结果必须带 source version、chunk hash、citation 和 ranking trace。单次会话设置总检索轮次、token 预算、超时和熔断，防止 Agent 无限检索。
 
+知识库检索可按任务整体关闭：任务级 `enable_knowledge` 显式指定时优先，否则继承最新 intake 计划意图（`knowledge_enabled`），最后回退 Agent 运行时默认值。关闭后上下文组装跳过查询改写、嵌入与重排，Knowledge 通道返回空，Skills、MCP 与原生工具不受影响；适合本地嵌入/重排较慢或任务不需要知识背景时提升上下文组装速度。
+
 ### 9.4 Knowledge 不是 Evidence
 
 Knowledge、联网资料和 MCP 公共情报统一标记为 `source=knowledge`、`evidence_eligible=false`。只有绑定批准目标且来自实际工具执行的现场结果才可标记为 `source=observation`。Evidence Judge 和报告生成器必须保留此区分。
