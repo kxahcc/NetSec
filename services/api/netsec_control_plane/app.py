@@ -28855,14 +28855,13 @@ _FLOW_STATE_CACHE_MAX_AGE_SECONDS = 60.0
 _mission_projection_cache: dict[str, tuple[float, str, Any, tuple[AgentEvent, ...]]] = {}
 _mission_projection_cache_lock = threading.Lock()
 _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS = 60.0
-_MISSION_PROJECTION_CACHE_TTL_FALLBACK_SECONDS = 3.0
+_MISSION_PROJECTION_CACHE_TTL_FALLBACK_SECONDS = 8.0
 _STATEFUL_EVENT_PREFIXES = (
     "assets.",
     "web_surface.",
     "passive_discovery.",
     "host_run.",
     "agent_framework.",
-    "agent_runtime.task_",
     "web_assessment",
     "engagement.",
     "scope.",
