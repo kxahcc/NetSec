@@ -1632,7 +1632,7 @@ def test_graph_normalizer_maps_common_model_field_variants() -> None:
                 {
                     "id": "Cross-site scripting (XSS)",
                     "type": "vulnerability",
-                    "span": "Cross-site scripting (XSS)",
+                    "evidence": "Cross-site scripting (XSS)",
                     "score": 0.95,
                 }
             ],
@@ -1641,7 +1641,7 @@ def test_graph_normalizer_maps_common_model_field_variants() -> None:
                     "from": "Cross-site scripting (XSS)",
                     "to": "web apps",
                     "predicate": "affects",
-                    "span": "affects web apps",
+                    "source_span": "affects web apps",
                     "score": 0.9,
                 }
             ],

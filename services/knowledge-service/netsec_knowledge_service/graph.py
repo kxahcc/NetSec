@@ -211,13 +211,28 @@ def _normalize_graph_proposal(payload: dict[str, Any]) -> dict[str, Any]:
     for entity in entities:
         if not isinstance(entity, dict):
             continue
-        key = entity.get("key") or entity.get("id") or entity.get("name") or entity.get("label") or ""
+        key = (
+            entity.get("key")
+            or entity.get("id")
+            or entity.get("name")
+            or entity.get("label")
+            or entity.get("entity")
+            or entity.get("title")
+            or ""
+        )
         entity_type = entity.get("entity_type") or entity.get("entityType") or entity.get("type") or ""
-        name = entity.get("name") or entity.get("label") or key
+        name = entity.get("name") or entity.get("label") or entity.get("entity") or entity.get("title") or key
         aliases = entity.get("aliases") or entity.get("alias") or entity.get("synonyms") or ()
         if isinstance(aliases, str):
             aliases = (aliases,) if aliases else ()
-        span_text = entity.get("span_text") or entity.get("span") or entity.get("quote") or ""
+        span_text = (
+            entity.get("span_text")
+            or entity.get("span")
+            or entity.get("quote")
+            or entity.get("evidence")
+            or entity.get("source_span")
+            or ""
+        )
         span_start = entity.get("span_start")
         if span_start is None:
             span_start = entity.get("start") or entity.get("start_offset")
@@ -264,7 +279,14 @@ def _normalize_graph_proposal(payload: dict[str, Any]) -> dict[str, Any]:
             or relation.get("type")
             or ""
         )
-        span_text = relation.get("span_text") or relation.get("span") or relation.get("quote") or ""
+        span_text = (
+            relation.get("span_text")
+            or relation.get("span")
+            or relation.get("quote")
+            or relation.get("evidence")
+            or relation.get("source_span")
+            or ""
+        )
         span_start = relation.get("span_start")
         if span_start is None:
             span_start = relation.get("start") or relation.get("start_offset")
