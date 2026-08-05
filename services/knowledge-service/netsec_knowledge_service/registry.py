@@ -29,6 +29,13 @@ from .retrieval import (
 
 TOKEN_PATTERN = re.compile(r"[a-z0-9][a-z0-9_.:/-]{1,80}", re.IGNORECASE)
 
+# Parsing and structure-aware chunking of the full corpus (CyberStrike
+# bundles are ~2500 entries) takes seconds per file set.  Sources are
+# immutable and content-addressed, so cache parsed documents keyed by path +
+# mtime + size; the cache auto-invalidates when a file is rewritten.
+_LOAD_CACHE: dict[tuple[str, int, int], tuple[KnowledgeSource, tuple[KnowledgeChunk, ...]]] = {}
+_LOAD_CACHE_LIMIT = 512
+
 
 class KnowledgeRegistry:
     """File projection for built-in and currently published Markdown sources.
@@ -108,6 +115,15 @@ class KnowledgeRegistry:
             for path in sorted(root.glob("**/*.md")):
                 if path.name.upper() == "README.MD":
                     continue
+                relative = path.relative_to(root).parts
+                if any(
+                    part in {"versions", "objects", "import-sources", "inbox", ".runtime"}
+                    for part in relative[:-1]
+                ):
+                    # Only current projections and standalone builtin docs are
+                    # sources; version archives and object-store/inbox files
+                    # must never enter the registry.
+                    continue
                 try:
                     source, chunks = load_knowledge_file(path)
                 except (FileNotFoundError, OSError, ValueError):
@@ -135,6 +151,15 @@ def default_runtime_knowledge_root() -> Path:
 
 def load_knowledge_file(path: str | Path) -> tuple[KnowledgeSource, tuple[KnowledgeChunk, ...]]:
     knowledge_path = Path(path)
+    try:
+        file_stat = knowledge_path.stat()
+        cache_key = (str(knowledge_path), file_stat.st_mtime_ns, file_stat.st_size)
+    except OSError:
+        cache_key = None
+    if cache_key is not None:
+        cached = _LOAD_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
     text = knowledge_path.read_text(encoding="utf-8")
     frontmatter, body = _split_frontmatter(text)
     body = body.strip()
@@ -143,7 +168,12 @@ def load_knowledge_file(path: str | Path) -> tuple[KnowledgeSource, tuple[Knowle
     metadata["content_sha256"] = hashlib.sha256(body.encode("utf-8")).hexdigest()
     source = KnowledgeSource.model_validate(metadata)
     chunks = _chunks_for_source(source, body)
-    return source, chunks
+    result = (source, chunks)
+    if cache_key is not None:
+        if len(_LOAD_CACHE) >= _LOAD_CACHE_LIMIT:
+            _LOAD_CACHE.clear()
+        _LOAD_CACHE[cache_key] = result
+    return result
 
 
 def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
