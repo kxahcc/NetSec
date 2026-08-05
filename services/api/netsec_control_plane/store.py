@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import uuid4
 
 from netsec_v2_contracts import (
@@ -33,6 +33,46 @@ from netsec_web_intel_agent import (
 )
 
 from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
+
+
+_DEFAULT_VIEW_PAYLOAD_TYPES: frozenset[str] = frozenset(
+    {
+        "assets.web_coverage_updated",
+        "assets.ingested",
+        "assets.approved",
+        "assets.rejected",
+        "passive_discovery.completed",
+        "passive_discovery.bootstrap_completed",
+        "passive_discovery.bootstrap_failed",
+        "web_surface.bootstrap_failed",
+        "web_surface.bootstrap_chunk_failed",
+        "web_surface.probe_completed",
+        "agent_framework.graph_run",
+        "agent_framework.service_handler_executed",
+        "agent_runtime.web_assessment_committed",
+        "agent_context.knowledge_selected",
+        "agent_context.skills_selected",
+        "operator_intake.plan_committed",
+        "host_run.prepared",
+        "host_run.updated",
+        "host_run.succeeded",
+        "host_run.failed",
+        "scope.amended",
+        "engagement.created",
+    }
+)
+
+
+@dataclass(frozen=True)
+class AgentEventView:
+    """Lightweight event metadata for read models that do not need full payloads."""
+
+    event_id: str
+    event_type: str
+    actor: str
+    created_at: datetime
+    payload: dict[str, Any] = field(default_factory=dict)
+    sequence_id: int = 0
 
 
 def _utc_now() -> datetime:
@@ -189,6 +229,14 @@ class ControlPlaneStore(Protocol):
     def list_events(self, engagement_id: str) -> tuple[AgentEvent, ...]: ...
 
     def list_recent_events(self, engagement_id: str, *, limit: int) -> tuple[AgentEvent, ...]: ...
+
+    def list_recent_event_views(
+        self,
+        engagement_id: str,
+        *,
+        limit: int,
+        with_payload_types: frozenset[str] | None = None,
+    ) -> tuple[AgentEventView, ...]: ...
 
     def list_events_after(
         self,
@@ -574,6 +622,27 @@ class InMemoryControlPlaneStore:
     def list_recent_events(self, engagement_id: str, *, limit: int) -> tuple[AgentEvent, ...]:
         events = self.list_events(engagement_id)
         return events[-max(1, min(int(limit), 20000)) :]
+
+    def list_recent_event_views(
+        self,
+        engagement_id: str,
+        *,
+        limit: int,
+        with_payload_types: frozenset[str] | None = None,
+    ) -> tuple[AgentEventView, ...]:
+        relevant = with_payload_types or _DEFAULT_VIEW_PAYLOAD_TYPES
+        events = self.list_recent_events(engagement_id, limit=limit)
+        return tuple(
+            AgentEventView(
+                event_id=event.event_id,
+                event_type=event.event_type,
+                actor=event.actor,
+                created_at=event.created_at,
+                payload=event.payload if event.event_type in relevant else {},
+                sequence_id=index,
+            )
+            for index, event in enumerate(events)
+        )
 
     def list_events_after(
         self,

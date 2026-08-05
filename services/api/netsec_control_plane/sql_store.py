@@ -54,6 +54,7 @@ from netsec_web_intel_agent import (
 
 from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
 from .store import (
+    AgentEventView,
     AssetApprovalResult,
     AssetIngestionResult,
     ControlPlaneStore,
@@ -63,6 +64,7 @@ from .store import (
     QuotaAdjustmentResult,
     TargetSelectionResult,
     WebAssessmentRecord,
+    _DEFAULT_VIEW_PAYLOAD_TYPES,
     _utc_now,
 )
 
@@ -603,6 +605,60 @@ class SqlControlPlaneStore:
                 .limit(max(1, min(int(limit), 20000)))
             ).scalars()
             return tuple(reversed([AgentEvent.model_validate(row) for row in rows]))
+
+    def list_recent_event_views(
+        self,
+        engagement_id: str,
+        *,
+        limit: int,
+        with_payload_types: frozenset[str] | None = None,
+    ) -> tuple[AgentEventView, ...]:
+        """Return recent event metadata without parsing heavy JSON payloads.
+
+        Dashboard/flow-state read models only need payloads for a small set of
+        state-changing event types; everything else (tool-loop turns, model
+        calls, task churn) stays as metadata so page loads stay fast even with
+        thousands of fat events.
+        """
+
+        relevant = with_payload_types or _DEFAULT_VIEW_PAYLOAD_TYPES
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            rows = conn.execute(
+                select(
+                    events.c.sequence_id,
+                    events.c.event_id,
+                    events.c.event_type,
+                    events.c.actor,
+                    events.c.created_at,
+                )
+                .where(events.c.engagement_id == engagement_id)
+                .order_by(events.c.sequence_id.desc())
+                .limit(max(1, min(int(limit), 20000)))
+            ).all()
+            rows = list(reversed(rows))
+            payload_by_id: dict[str, dict[str, Any]] = {}
+            relevant_ids = [row.event_id for row in rows if row.event_type in relevant]
+            if relevant_ids:
+                payload_rows = conn.execute(
+                    select(events.c.event_id, events.c.event).where(
+                        events.c.event_id.in_(relevant_ids)
+                    )
+                ).all()
+                for event_id, payload in payload_rows:
+                    if isinstance(payload, dict):
+                        payload_by_id[event_id] = payload
+        return tuple(
+            AgentEventView(
+                event_id=row.event_id,
+                event_type=row.event_type,
+                actor=row.actor,
+                created_at=row.created_at,
+                payload=payload_by_id.get(row.event_id, {}),
+                sequence_id=row.sequence_id,
+            )
+            for row in rows
+        )
 
     def list_events_after(
         self,

@@ -3730,8 +3730,10 @@ def create_app(
             cached = _mission_projection_cache.get(engagement_id)
             if (
                 cached is not None
-                and cached[1] == signature
-                and now - cached[0] <= _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS
+                and (
+                    (cached[1] == signature and now - cached[0] <= _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS)
+                    or now - cached[0] <= _MISSION_PROJECTION_CACHE_TTL_FALLBACK_SECONDS
+                )
             ):
                 return cached[2], cached[3]
         projection = build_mission_control_projection(
@@ -3885,7 +3887,7 @@ def create_app(
         return conversation_timeline(
             projection=projection,
             conversation_id=conversation_id,
-            events=active_store.list_recent_events(engagement_id, limit=600),
+            events=active_store.list_recent_event_views(engagement_id, limit=600),
         )
 
     @app.get(
@@ -28850,6 +28852,7 @@ _FLOW_STATE_CACHE_MAX_AGE_SECONDS = 60.0
 _mission_projection_cache: dict[str, tuple[float, str, Any, tuple[AgentEvent, ...]]] = {}
 _mission_projection_cache_lock = threading.Lock()
 _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS = 60.0
+_MISSION_PROJECTION_CACHE_TTL_FALLBACK_SECONDS = 3.0
 _STATEFUL_EVENT_PREFIXES = (
     "assets.",
     "web_surface.",
