@@ -1619,6 +1619,50 @@ def test_graph_extraction_batches_chunks_into_one_llm_call() -> None:
     assert len(candidates) == 6
 
 
+def test_graph_extraction_single_chunk_uses_single_chunk_inputs() -> None:
+    from netsec_knowledge_service import KnowledgeChunk, KnowledgeSource
+    from netsec_knowledge_service.graph import graph_candidate_records_for_chunks
+
+    class _RecordingRunnable:
+        def __init__(self) -> None:
+            self.inputs: list[dict[str, Any]] = []
+
+        def invoke(self, input: dict[str, Any]) -> dict[str, Any]:
+            self.inputs.append(input)
+            return {"entities": [], "relations": []}
+
+    source = KnowledgeSource(
+        source_id="single-source",
+        title="Single source",
+        version="1",
+        content_sha256="0" * 64,
+        summary="Single extraction test",
+    )
+    chunks = (
+        KnowledgeChunk(
+            chunk_id="chunk-1",
+            source_id="single-source",
+            ordinal=0,
+            title="C1",
+            text="nginx validates http.",
+            text_sha256="0" * 64,
+        ),
+    )
+    runnable = _RecordingRunnable()
+    graph_candidate_records_for_chunks(
+        source,
+        chunks,
+        runnable=runnable,
+        model_name="single-model",
+        batch_size=1,
+    )
+    assert len(runnable.inputs) == 1
+    assert "chunk_blocks" not in runnable.inputs[0]
+    assert runnable.inputs[0]["chunk_id"] == "chunk-1"
+    assert runnable.inputs[0]["title"] == "C1"
+    assert runnable.inputs[0]["chunk_text"] == "nginx validates http."
+
+
 def test_graph_normalizer_maps_common_model_field_variants() -> None:
     from netsec_knowledge_service.graph import (
         KnowledgeGraphExtractionBatchProposal,

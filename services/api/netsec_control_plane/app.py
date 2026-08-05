@@ -2947,7 +2947,7 @@ def create_app(
             )
             active_knowledge_graph_extractor = build_langchain_graph_extractor(
                 graph_chat_model,
-                batch_mode=True,
+                batch_mode=False,
             )
             active_knowledge_llm_model_name = knowledge_model_status.model
     except Exception:  # noqa: BLE001 - optional model-backed RAG planners must not prevent control-plane startup.
