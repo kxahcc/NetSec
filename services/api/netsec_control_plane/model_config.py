@@ -10,7 +10,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from agent.llm.litellm_provider import litellm_api_base, litellm_custom_provider, litellm_model_name, provider_key
+from agent.llm.litellm_provider import (
+    litellm_api_base,
+    litellm_custom_provider,
+    litellm_model_name,
+    provider_key,
+    provider_prefers_direct_client,
+    provider_requires_litellm,
+)
 
 MODEL_CONFIG_SCHEMA_VERSION = "netsec-v2-model-provider/1"
 ModelAgentRole = Literal[
@@ -946,7 +953,15 @@ def model_provider_capability(status: ModelProviderStatus) -> ModelProviderCapab
         context_window_tokens=_context_window_hint(status.model),
         provider_family=family,
         warnings=tuple(warnings),
-        recommended_backend="litellm" if effective_provider not in {"recorded", "recorded_replay", "fixture"} else "recorded_replay",
+        recommended_backend=(
+            "recorded_replay"
+            if effective_provider in {"recorded", "recorded_replay", "fixture"}
+            else "ollama"
+            if normalized.startswith("ollama") or normalized in {"local", "deephat"}
+            else "openai_compatible"
+            if provider_prefers_direct_client(normalized)
+            else "litellm"
+        ),
     )
 
 
@@ -963,6 +978,12 @@ def resolve_provider_backend(*, provider: str, backend: str | None) -> str:
         return "ollama"
     if normalized_backend not in {"", "auto"}:
         return normalized_backend
+    # Auto prefers the built-in direct client for OpenAI-compatible endpoints;
+    # LiteLLM is reserved for wire protocols that need normalization.
+    if provider_prefers_direct_client(normalized_provider):
+        if normalized_provider.startswith("ollama") or normalized_provider in {"local", "deephat"}:
+            return "ollama"
+        return "openai_compatible"
     if litellm_available():
         return "litellm"
     if normalized_provider.startswith("ollama") or normalized_provider in {"local", "deephat"}:

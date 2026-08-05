@@ -18,6 +18,80 @@ os.environ.setdefault("LITELLM_TELEMETRY", "False")
 _DEFAULT_REQUEST_TIMEOUT_SECONDS = 600.0
 
 
+# Providers whose REST APIs are OpenAI-compatible (chat/completions + Bearer
+# auth) and can run through the built-in direct client without LiteLLM.
+_OPENAI_COMPATIBLE_PROVIDERS = frozenset(
+    {
+        "openai",
+        "deepseek",
+        "deepseek_official",
+        "openai_compatible",
+        "openrouter",
+        "siliconflow",
+        "volcengine",
+        "doubao",
+        "doubao_ark",
+        "ark",
+        "bytedance",
+        "moonshot",
+        "kimi",
+        "zhipu",
+        "glm",
+        "qwen",
+        "qwen_dashscope",
+        "dashscope",
+        "alibaba_dashscope",
+        "groq",
+        "mistral",
+        "together",
+        "together_ai",
+        "fireworks",
+        "fireworks_ai",
+        "xai",
+        "grok",
+        "perplexity",
+        "vllm",
+        "lmstudio",
+        "ollama",
+        "local",
+        "local_ollama",
+        "deephat",
+    }
+)
+
+
+# Providers whose APIs are NOT OpenAI-shaped (different auth, endpoint schema
+# or wire protocol) and therefore need LiteLLM's normalization layer.
+_NON_OPENAI_COMPATIBLE_PROVIDERS = frozenset(
+    {
+        "anthropic",
+        "claude",
+        "google",
+        "google_gemini",
+        "gemini",
+        "azure",
+        "azure_openai",
+        "bedrock",
+        "aws_bedrock",
+        "replicate",
+        "cohere",
+    }
+)
+
+
+def provider_prefers_direct_client(provider: str) -> bool:
+    """Return True when ``auto`` should choose the built-in direct client."""
+
+    key = provider_key(provider)
+    return key in _OPENAI_COMPATIBLE_PROVIDERS or key.endswith("_compatible")
+
+
+def provider_requires_litellm(provider: str) -> bool:
+    """Return True when the provider wire protocol is not OpenAI-compatible."""
+
+    return provider_key(provider) in _NON_OPENAI_COMPATIBLE_PROVIDERS
+
+
 class LiteLLMProvider:
     """Mature multi-provider chat backend for NetSec Agent roles.
 

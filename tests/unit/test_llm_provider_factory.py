@@ -57,6 +57,37 @@ def test_provider_factory_can_use_litellm_backend_without_vendor_specific_client
     assert litellm_api_base("https://models.example.test", "/v1/chat/completions") == "https://models.example.test/v1"
 
 
+def test_provider_factory_auto_prefers_direct_client_for_openai_compatible() -> None:
+    provider = build_provider(
+        LLMConfig(
+            provider="deepseek_official",
+            backend="auto",
+            base_url="https://api.deepseek.com",
+            api_path="/chat/completions",
+            model="deepseek-v4-flash",
+            auth_env="DEEPSEEK_API_KEY",
+        )
+    )
+
+    assert isinstance(provider, OpenAICompatibleProvider)
+    assert not isinstance(provider, LiteLLMProvider)
+
+
+def test_provider_factory_auto_keeps_litellm_for_non_openai_compatible() -> None:
+    provider = build_provider(
+        LLMConfig(
+            provider="anthropic",
+            backend="auto",
+            base_url="",
+            api_path="/chat/completions",
+            model="claude-sonnet-4",
+            auth_env="ANTHROPIC_API_KEY",
+        )
+    )
+
+    assert isinstance(provider, LiteLLMProvider)
+
+
 def test_usage_normalizes_deepseek_and_nested_prompt_cache_tokens() -> None:
     deepseek_usage = extract_usage(
         {

@@ -50,6 +50,18 @@ def test_model_defaults_can_be_loaded_from_environment_without_exposing_secret()
     assert "API_KEY_VALUE" not in status.model_dump_json()
 
 
+def test_resolve_provider_backend_auto_prefers_direct_for_openai_compatible(monkeypatch) -> None:
+    from netsec_control_plane.model_config import resolve_provider_backend
+
+    monkeypatch.setattr("netsec_control_plane.model_config.litellm_available", lambda: True)
+
+    assert resolve_provider_backend(provider="deepseek_official", backend="auto") == "openai_compatible"
+    assert resolve_provider_backend(provider="qwen", backend="auto") == "openai_compatible"
+    assert resolve_provider_backend(provider="ollama", backend="auto") == "ollama"
+    assert resolve_provider_backend(provider="anthropic", backend="auto") == "litellm"
+    assert resolve_provider_backend(provider="deepseek_official", backend="litellm") == "litellm"
+
+
 def test_local_model_config_store_writes_non_secret_config_and_secret_env() -> None:
     with workspace_temp_dir("model-config-write") as temp_dir:
         store = LocalModelConfigStore(
