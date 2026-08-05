@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .passive_discovery import PassiveDiscoveryCommand, PassiveDiscoveryCommandResult
 
 
-_AMASS_V5_MISMATCH_MARKERS = (
+_AMASS_UNSUPPORTED_MISMATCH_MARKERS = (
     "flag provided but not defined: -json",
     "unknown flag: -json",
     "subcommand provided but not defined",
@@ -21,24 +21,24 @@ _AMASS_V5_MISMATCH_MARKERS = (
 )
 
 
-def _looks_like_amass_v5_mismatch(*texts: str) -> bool:
-    """Detect amass v5 help/usage output that a v4-only adapter cannot consume.
+def _looks_like_amass_unsupported_mismatch(*texts: str) -> bool:
+    """Detect amass v4/v5 help/usage output that a v3-only adapter cannot consume.
 
-    Amass v5 removed the ``-json`` output flag and standalone result export,
-    so a v4 command (``amass enum -passive -d <domain> -json /dev/stdout``)
-    fails on v5 with usage/flag text instead of JSONL.  The runner classifies
-    this explicitly so the repair hint tells operators to install v4.2.0
-    rather than repeatedly reporting generic tool misuse.
+    Amass v4 and v5 removed the ``-json`` output flag, so the v3 command
+    (``amass enum -passive -d <domain> -json /dev/stdout``) fails on them with
+    usage/flag text instead of JSONL.  The runner classifies this explicitly
+    so the repair hint tells operators to install v3.23.0 rather than
+    repeatedly reporting generic tool misuse.
     """
 
     lowered = " ".join(text or "" for text in texts).lower()
-    return any(marker in lowered for marker in _AMASS_V5_MISMATCH_MARKERS)
+    return any(marker in lowered for marker in _AMASS_UNSUPPORTED_MISMATCH_MARKERS)
 
 
-_AMASS_V5_REPAIR_HINT = (
-    "amass v5 removed the -json output flag and no longer exports standalone "
-    "results; install OWASP Amass v4.2.0 "
-    "(go install github.com/owasp-amass/amass/v4/...@v4.2.0 and place the "
+_AMASS_UNSUPPORTED_REPAIR_HINT = (
+    "amass v4/v5 removed the -json output flag and no longer export standalone "
+    "JSONL results; install OWASP Amass v3.23.0 "
+    "(go install github.com/owasp-amass/amass/v3/cmd/amass@v3.23.0 and place the "
     "binary on PATH) or rely on subfinder_passive as the primary passive source."
 )
 
@@ -183,13 +183,13 @@ class LocalPassiveCommandRunner:
                 else ""
             ),
         )
-        if command.connector_name == "amass_passive" and _looks_like_amass_v5_mismatch(
+        if command.connector_name == "amass_passive" and _looks_like_amass_unsupported_mismatch(
             result.stdout, result.stderr
         ):
             result = result.model_copy(
                 update={
                     "failure_class": "amass_version_unsupported",
-                    "repair_hint": _AMASS_V5_REPAIR_HINT,
+                    "repair_hint": _AMASS_UNSUPPORTED_REPAIR_HINT,
                 }
             )
         if (

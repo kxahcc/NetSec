@@ -90,7 +90,7 @@ def test_local_passive_runner_executes_allowed_binary_without_shell() -> None:
     assert result.stdout.strip() == "passive-ok"
 
 
-def test_amass_v5_flag_error_is_classified_with_install_hint(monkeypatch) -> None:
+def test_amass_unsupported_flag_error_is_classified_with_install_hint(monkeypatch) -> None:
     runner = LocalPassiveCommandRunner()
     calls: list[tuple[str, ...]] = []
     _fake_subprocess_run(
@@ -118,7 +118,7 @@ def test_amass_v5_flag_error_is_classified_with_install_hint(monkeypatch) -> Non
 
     assert result.exit_code == 2
     assert result.failure_class == "amass_version_unsupported"
-    assert "v4.2.0" in result.repair_hint
+    assert "v3.23.0" in result.repair_hint
 
 
 def test_local_passive_runner_times_out_commands() -> None:

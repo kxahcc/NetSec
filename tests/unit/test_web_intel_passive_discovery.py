@@ -123,13 +123,13 @@ def test_amass_command_streams_jsonl_to_stdout() -> None:
     assert command.argv[-2:] == ("-json", "/dev/stdout")
 
 
-def test_parse_amass_jsonl_detects_v5_usage_and_reports_install_hint() -> None:
+def test_parse_amass_jsonl_detects_unsupported_usage_and_reports_install_hint() -> None:
     parsed = parse_amass_jsonl(
         "Usage: amass enum [options] -d DOMAIN\nflag provided but not defined: -json"
     )
 
     assert parsed.discoveries == ()
-    assert any("v4.2.0" in warning for warning in parsed.warnings)
+    assert any("v3.23.0" in warning for warning in parsed.warnings)
 
 
 def test_parse_jsonl_empty_output_reports_actionable_warning() -> None:

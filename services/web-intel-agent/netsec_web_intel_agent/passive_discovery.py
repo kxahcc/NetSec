@@ -399,7 +399,7 @@ def parse_subfinder_jsonl(stdout: str, *, source_uri: str | None = None) -> Pass
     )
 
 
-def _looks_like_amass_v5_usage(text: str) -> bool:
+def _looks_like_amass_unsupported_usage(text: str) -> bool:
     lowered = (text or "").lower()
     return any(
         marker in lowered
@@ -415,18 +415,18 @@ def _looks_like_amass_v5_usage(text: str) -> bool:
 
 
 def parse_amass_jsonl(stdout: str, *, source_uri: str | None = None) -> PassiveDiscoveryConnectorResult:
-    # Amass v5 removed -json and standalone result export; its usage/flag text
-    # would otherwise be mis-parsed as zero discoveries.  Detect it here as a
-    # defensive fallback for exit-0 help output (the runner classifies the
-    # common exit-2 flag error before parsing).
-    if _looks_like_amass_v5_usage(stdout):
+    # Amass v4/v5 removed -json and standalone JSONL export; their usage/flag
+    # text would otherwise be mis-parsed as zero discoveries.  Detect it here
+    # as a defensive fallback for exit-0 help output (the runner classifies
+    # the common exit-2 flag error before parsing).
+    if _looks_like_amass_unsupported_usage(stdout):
         return PassiveDiscoveryConnectorResult(
             connector_name="amass_passive",
             discoveries=(),
             warnings=(
-                "amass v5 removed the -json output flag and no longer exports standalone "
-                "results; install OWASP Amass v4.2.0 "
-                "(go install github.com/owasp-amass/amass/v4/...@v4.2.0) or rely on "
+                "amass v4/v5 removed the -json output flag and no longer export standalone "
+                "JSONL results; install OWASP Amass v3.23.0 "
+                "(go install github.com/owasp-amass/amass/v3/cmd/amass@v3.23.0) or rely on "
                 "subfinder_passive as the primary passive source.",
             ),
         )
@@ -892,7 +892,9 @@ def _amass_passive_command(domain: str) -> PassiveDiscoveryCommand:
     # amass treats the -json value as a *file path*: "-" would create a file
     # named "-" and leave stdout empty, silently yielding zero discoveries.
     # /dev/stdout is the POSIX way to stream JSONL lines to our captured
-    # stdout on Kali.
+    # stdout on Kali.  This is the v3.x CLI; v4 and v5 removed -json and
+    # standalone JSONL export, so the runner reports a targeted install hint
+    # instead of generic tool misuse.
     return PassiveDiscoveryCommand(
         connector_name="amass_passive",
         argv=("amass", "enum", "-passive", "-d", domain, "-json", "/dev/stdout"),

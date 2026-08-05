@@ -558,13 +558,13 @@ bash deploy/scripts/kali/check-tooling.sh --strict
 
 Agent 在非交互环境中无法输入 sudo 密码，因此 Kali 上所有会触发 sudo 密码提示的工具都必须提前处理。通用原则是“能不用 sudo 就不用，必须提权就 NOPASSWD 或 setcap”。
 
-**amass**：产品被动发现适配器使用 v4 的命令行契约（`amass enum -passive -d <domain> -json /dev/stdout` 输出 JSONL），因此 Kali 上必须提供 **amass v4.x（固定 v4.2.0）**。amass v5 移除了 `-json` 输出参数且不再支持单机结果导出，直接使用会导致被动发现被判定为工具误用。同时，Kali 的 `/usr/bin/amass` 是包装脚本，启动时会检查 libpostal 地址解析数据并可能触发交互式 sudo 下载。正确做法是把用户级 v4.2.0 安装到 `~/.local/bin` 并确保其位于 PATH 最前面（交互终端与 systemd worker 均已配置 `~/.local/bin` 优先于 `/usr/bin`），v4 不涉及 libpostal 检查，也无需任何 sudo 授权：
+**amass**：产品被动发现适配器使用 v3 的命令行契约（`amass enum -passive -d <domain> -json /dev/stdout` 输出 JSONL），因此 Kali 上必须提供 **amass v3.23.0**。amass v4/v5 移除了 `-json` 输出参数且不再支持单机 JSONL 导出，直接使用会导致被动发现被判定为工具误用。同时，Kali 的 `/usr/bin/amass` 是包装脚本，启动时会检查 libpostal 地址解析数据并可能触发交互式 sudo 下载。正确做法是把用户级 v3.23.0 安装到 `~/.local/bin` 并确保其位于 PATH 最前面（交互终端与 systemd worker 均已配置 `~/.local/bin` 优先于 `/usr/bin`），v3 不涉及 libpostal 检查，也无需任何 sudo 授权：
 
 ```bash
-go install github.com/owasp-amass/amass/v4/...@v4.2.0
+go install github.com/owasp-amass/amass/v3/cmd/amass@v3.23.0
 install -m 755 "$(go env GOPATH)/bin/amass" "$HOME/.local/bin/amass"
 hash -r
-amass -version   # 必须输出 v4.x；若输出 v5.x，说明 PATH 仍优先命中包装脚本，需重命名 /usr/bin/amass
+amass enum -h | grep -E '^-json'   # 必须能看到 -json string 输出参数
 ```
 
 若环境确实需要保留 Kali 包装脚本（例如其他工具依赖 `/usr/bin/amass`），则为其配置 NOPASSWD 授权，避免非交互环境下触发密码提示：`sudo visudo -f /etc/sudoers.d/netsec-amass` 写入 `kali ALL=(ALL) NOPASSWD: /usr/bin/amass`（该规则同时覆盖包装脚本内部 sudo 与系统 `sudo -n -- amass` 兜底）；只授权 `/usr/bin/libpostal_data` 更窄，但不足以覆盖 amass 整体提权路径。

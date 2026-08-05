@@ -1830,7 +1830,7 @@ def _build_amass_passive(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     domain = _required(args, "domain")
     # amass treats the -json value as a *file path*: "-" creates a file named
     # "-" and leaves stdout empty.  /dev/stdout streams JSONL lines to the
-    # captured stdout on Kali (v4.x CLI; v5 removed this flag entirely and is
+    # captured stdout on Kali (v3.x CLI; v4/v5 removed this flag and are
     # classified separately by the passive runner).
     return CommandPlan(argv=[_binary(tool), "enum", "-passive", "-d", str(domain), "-json", "/dev/stdout"])
 
