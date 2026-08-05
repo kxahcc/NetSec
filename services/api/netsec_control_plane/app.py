@@ -3670,7 +3670,7 @@ def create_app(
         assets = active_store.list_assets(engagement_id)
         assessment = active_store.get_web_assessment(engagement_id)
         host_runs = active_store.list_host_runs(engagement_id)
-        events = active_store.list_recent_events(engagement_id, limit=3000)
+        events = active_store.list_recent_events(engagement_id, limit=600)
         return build_current_engagement_agent_runtime(
             engagement_id=engagement_id,
             engagement=engagement,
@@ -3723,7 +3723,7 @@ def create_app(
         assets = active_store.list_assets(engagement_id)
         assessment = active_store.get_web_assessment(engagement_id)
         host_runs = active_store.list_host_runs(engagement_id)
-        events = active_store.list_recent_events(engagement_id, limit=3000)
+        events = active_store.list_recent_events(engagement_id, limit=600)
         now = time.monotonic()
         signature = _stateful_event_signature(events)
         with _mission_projection_cache_lock:
@@ -3885,7 +3885,7 @@ def create_app(
         return conversation_timeline(
             projection=projection,
             conversation_id=conversation_id,
-            events=active_store.list_events(engagement_id),
+            events=active_store.list_recent_events(engagement_id, limit=600),
         )
 
     @app.get(
