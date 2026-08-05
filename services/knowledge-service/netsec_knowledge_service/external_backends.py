@@ -13,6 +13,14 @@ from .graph import GraphIndexRecords
 from .models import KnowledgeChunk, KnowledgeSource
 
 
+GRAPH_WRITE_BATCH_SIZE = 250
+
+
+def _batch_iter(items: Sequence[Any], size: int) -> Any:
+    for index in range(0, len(items), size):
+        yield items[index : index + size]
+
+
 @dataclass(frozen=True)
 class ExternalBackendProbe:
     status: Literal["ok", "warning", "failed"]
@@ -307,11 +315,9 @@ class Neo4jKnowledgeGraph:
             with driver.session(database=self.database) as session:
                 session.run("CREATE CONSTRAINT knowledge_entity_id IF NOT EXISTS FOR (entity:KnowledgeEntity) REQUIRE entity.entity_id IS UNIQUE")
                 session.run("CREATE CONSTRAINT knowledge_chunk_key IF NOT EXISTS FOR (chunk:KnowledgeChunk) REQUIRE chunk.chunk_key IS UNIQUE")
-
-                def write_graph(tx: Any) -> None:
-                    tx.run("MATCH (node) WHERE node:KnowledgeEntity OR node:KnowledgeChunk DETACH DELETE node")
-                    if records.entities:
-                        tx.run(
+                session.run("MATCH (node) WHERE node:KnowledgeEntity OR node:KnowledgeChunk DETACH DELETE node")
+                for batch in _batch_iter(records.entities, GRAPH_WRITE_BATCH_SIZE):
+                    session.run(
                         "UNWIND $rows AS row "
                         "MERGE (entity:KnowledgeEntity {entity_id: row.entity_id}) "
                         "SET entity.entity_type=row.entity_type, entity.name=row.name, entity.aliases=row.aliases, "
@@ -329,12 +335,12 @@ class Neo4jKnowledgeGraph:
                                     separators=(",", ":"),
                                 ),
                             }
-                            for entity in records.entities
+                            for entity in batch
                         ],
                         generation_id=generation_id,
                     )
-                    if records.mentions:
-                        tx.run(
+                for batch in _batch_iter(records.mentions, GRAPH_WRITE_BATCH_SIZE):
+                    session.run(
                         "UNWIND $rows AS row "
                         "MERGE (chunk:KnowledgeChunk {chunk_key: row.chunk_key}) "
                         "SET chunk.source_id=row.source_id, chunk.version=row.version, chunk.chunk_id=row.chunk_id, "
@@ -355,12 +361,12 @@ class Neo4jKnowledgeGraph:
                                 "entity_id": mention.entity_id,
                                 "provenance": mention.provenance,
                             }
-                            for mention in records.mentions
+                            for mention in batch
                         ],
                         generation_id=generation_id,
                     )
-                    if records.relations:
-                        tx.run(
+                for batch in _batch_iter(records.relations, GRAPH_WRITE_BATCH_SIZE):
+                    session.run(
                         "UNWIND $rows AS row "
                         "MATCH (subject:KnowledgeEntity {entity_id: row.subject_entity_id}) "
                         "MATCH (object:KnowledgeEntity {entity_id: row.object_entity_id}) "
@@ -385,11 +391,10 @@ class Neo4jKnowledgeGraph:
                                     separators=(",", ":"),
                                 ),
                             }
-                            for relation in records.relations
+                            for relation in batch
                         ],
                         generation_id=generation_id,
                     )
-                session.execute_write(write_graph)
         finally:
             driver.close()
         return {
