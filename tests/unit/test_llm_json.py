@@ -75,6 +75,27 @@ def test_invoke_structured_text_normalizes_content_blocks() -> None:
     assert proposal.label == "tls"
 
 
+def test_invoke_structured_text_finds_json_after_thinking_block() -> None:
+    chain = _FakeChain(
+        [
+            {"type": "thinking", "thinking": "We must answer in JSON only with keys label and score."},
+            {"type": "text", "text": '{"label": "port-scan", "score": 0.73}'},
+        ]
+    )
+    proposal = invoke_structured_text(chain, {}, _SampleProposal)
+    assert proposal.label == "port-scan"
+    assert proposal.score == 0.73
+
+
+def test_invoke_structured_text_skips_invalid_first_candidate() -> None:
+    chain = _FakeChain(
+        "```json\n{\"score\": 0.5}\n```\n"
+        'Later: {"label": "http-probe", "score": 0.88}'
+    )
+    proposal = invoke_structured_text(chain, {}, _SampleProposal)
+    assert proposal.label == "http-probe"
+
+
 def test_invoke_structured_text_rejects_missing_fields() -> None:
     chain = _FakeChain('{"label": "x"}')
     with pytest.raises(Exception):

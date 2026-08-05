@@ -17,21 +17,14 @@ def parse_json_model_content(content: Any) -> dict[str, Any]:
     Some providers reject the ``response_format`` parameter used by LangChain's
     structured-output chains, so model-backed lanes instruct JSON in the prompt
     and parse it here with progressive fallbacks: fenced block, raw payload,
-    then the first balanced ``{...}`` slice.  Invalid output raises instead of
+    then every balanced ``{...}`` slice.  Invalid output raises instead of
     silently producing an empty graph lane.
     """
 
     text = str(content or "").strip()
     if not text:
         raise ValueError("model returned empty content; expected a JSON object")
-    candidates: list[str] = []
-    fence_match = _FENCE_BLOCK.search(text)
-    if fence_match:
-        candidates.append(fence_match.group(1).strip())
-    candidates.append(text)
-    for candidate in candidates:
-        if not candidate:
-            continue
+    for candidate in _json_candidates(text):
         try:
             value = json.loads(candidate)
         except (json.JSONDecodeError, ValueError, TypeError):
@@ -40,14 +33,6 @@ def parse_json_model_content(content: Any) -> dict[str, Any]:
             # Some providers return a single-element array for one structured
             # item; unwrap it so single-chunk extraction still validates.
             value = value[0]
-        if isinstance(value, dict):
-            return value
-    sliced = _json_object_slice(text)
-    if sliced:
-        try:
-            value = json.loads(sliced)
-        except (json.JSONDecodeError, ValueError, TypeError):
-            value = None
         if isinstance(value, dict):
             return value
     preview = " ".join(text.split())[:800]
@@ -59,8 +44,17 @@ def invoke_structured_text(chain: Any, input: dict[str, Any], schema: type[T]) -
 
     raw = chain.invoke(input)
     content = _content_text(getattr(raw, "content", raw))
-    payload = parse_json_model_content(content)
-    return schema.model_validate(payload)
+    last_error: Exception | None = None
+    for candidate in _json_candidates(content):
+        try:
+            return schema.model_validate(json.loads(candidate))
+        except Exception as exc:  # noqa: BLE001 - any candidate may be malformed.
+            last_error = exc
+            continue
+    preview = " ".join(content.split())[:600]
+    raise ValueError(
+        f"model output did not contain a valid {schema.__name__} JSON payload: {preview!r}"
+    ) from last_error
 
 
 class StructuredTextRunnable:
@@ -80,10 +74,39 @@ class StructuredTextRunnable:
         return invoke_structured_text(self._chain, input, self._schema)
 
 
-def _json_object_slice(text: str) -> str:
-    start = text.find("{")
-    if start < 0:
-        return ""
+def _json_candidates(text: str) -> list[str]:
+    seen: set[str] = set()
+
+    def _add(candidate: str) -> None:
+        candidate = candidate.strip()
+        if candidate and candidate not in seen:
+            seen.add(candidate)
+
+    for match in _FENCE_BLOCK.finditer(text):
+        _add(match.group(1))
+    _add(text)
+    for slice_ in _balanced_json_slices(text):
+        _add(slice_)
+    return list(seen)
+
+
+def _balanced_json_slices(text: str) -> list[str]:
+    slices: list[str] = []
+    start = 0
+    while True:
+        start = text.find("{", start)
+        if start < 0:
+            break
+        end = _matching_brace(text, start)
+        if end > start:
+            slices.append(text[start : end + 1])
+            start = end + 1
+        else:
+            start += 1
+    return slices
+
+
+def _matching_brace(text: str, start: int) -> int:
     depth = 0
     in_string = False
     escape = False
@@ -104,8 +127,8 @@ def _json_object_slice(text: str) -> str:
         elif char == "}":
             depth -= 1
             if depth == 0:
-                return text[start : index + 1]
-    return ""
+                return index
+    return -1
 
 
 def _content_text(content: Any) -> str:
@@ -119,7 +142,7 @@ def _content_text(content: Any) -> str:
             if isinstance(item, str):
                 parts.append(item)
             elif isinstance(item, dict):
-                text = item.get("text") or item.get("content")
+                text = item.get("text") or item.get("content") or item.get("thinking") or item.get("reasoning")
                 if isinstance(text, str):
                     parts.append(text)
         if parts:
