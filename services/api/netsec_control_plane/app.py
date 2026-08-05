@@ -10294,7 +10294,10 @@ def create_app(
     @app.get("/engagements/{engagement_id}/agent-actions", response_model=AgentActionCandidateListResponse)
     def list_agent_action_candidates(engagement_id: str) -> AgentActionCandidateListResponse:
         active_store.get_engagement(engagement_id)
-        candidates = collect_agent_action_candidates(active_store.list_events(engagement_id))
+        candidates = _actionable_agent_action_candidates(
+            engagement_id,
+            collect_agent_action_candidates(active_store.list_events(engagement_id)),
+        )
         return AgentActionCandidateListResponse(
             engagement_id=engagement_id,
             candidates=candidates,
@@ -23391,6 +23394,53 @@ def _coverage_from_web_assessment_events(events: tuple[AgentEvent, ...]) -> tupl
         if isinstance(coverage, list):
             return tuple(item for item in coverage if isinstance(item, dict))
     return ()
+
+
+def _actionable_agent_action_candidates(
+    engagement_id: str,
+    candidates: tuple[AgentActionCandidate, ...],
+) -> tuple[AgentActionCandidate, ...]:
+    """Hide repair candidates whose source runtime task is no longer actionable.
+
+    Worker-report candidates are created once and stay in the event stream.
+    When the underlying task is cancelled/completed, or when the platform has
+    already auto-requeued it (task ready/running without blockers), the manual
+    "retry and continue" card is stale noise and must not be offered again.
+    """
+
+    actionable_statuses = {
+        AgentActionCandidateStatus.PROPOSED,
+        AgentActionCandidateStatus.AWAITING_USER,
+        AgentActionCandidateStatus.READY_FOR_RETRY,
+    }
+    try:
+        snapshot = current_engagement_agent_runtime(engagement_id, lightweight=True)
+    except Exception:  # noqa: BLE001 - never let a projection failure resurface stale cards as errors.
+        snapshot = None
+    tasks_by_id = {task.task_id: task for task in snapshot.tasks} if snapshot is not None else {}
+    kept: list[AgentActionCandidate] = []
+    for candidate in candidates:
+        task_id = str((candidate.suggested_profile_updates or {}).get("runtime.task_id") or "")
+        task = tasks_by_id.get(task_id) if task_id else None
+        if task is None:
+            kept.append(candidate)
+            continue
+        if task.status in {"cancelled", "completed"}:
+            # Decided candidates stay for audit; stale actionable ones vanish.
+            if candidate.status in actionable_statuses:
+                continue
+            kept.append(candidate)
+            continue
+        if (
+            candidate.status is AgentActionCandidateStatus.READY_FOR_RETRY
+            and task.status in {"ready", "running"}
+            and not task.blockers
+        ):
+            # The worker already requeued the task (transient LLM retry); the
+            # manual retry card would only duplicate that work.
+            continue
+        kept.append(candidate)
+    return tuple(kept)
 
 
 def _bounded_agent_runtime_snapshot_for_web(snapshot: AgentRuntimeSnapshot) -> AgentRuntimeSnapshot:
