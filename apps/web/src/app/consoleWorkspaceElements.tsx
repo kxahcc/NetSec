@@ -332,6 +332,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("generated.refreshEngagementFailed.a71dd421"))}
         selectExistingEngagement={ctx.selectExistingEngagement}
         createEngagement={ctx.createEngagement}
+        createDemoEngagement={ctx.createDemoEngagement}
         adjustEngagementQuotas={ctx.adjustEngagementQuotas}
       />
     ),

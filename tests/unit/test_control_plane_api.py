@@ -1785,6 +1785,22 @@ def test_operator_console_root_requires_and_serves_react_build(monkeypatch) -> N
         assert missing_asset.status_code == 404
 
 
+def test_control_plane_api_creates_demo_engagement() -> None:
+    client = TestClient(create_app(store=InMemoryControlPlaneStore()))
+    created = client.post(
+        "/engagements",
+        json={"root_domains": ["example.test"], "risk_mode": "safe_mode", "demo_mode": True},
+    )
+    assert created.status_code == 200
+    payload = created.json()
+    assert payload["demo_mode"] is True
+    listed = client.get("/engagements").json()["engagements"]
+    assert any(
+        item["engagement_id"] == payload["engagement_id"] and item["demo_mode"] is True
+        for item in listed
+    )
+
+
 def test_control_plane_api_lists_engagement_summaries_with_flow_metrics() -> None:
     client = TestClient(create_app())
     client.post(

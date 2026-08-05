@@ -19,6 +19,7 @@ class EngagementCreateRequest(BaseModel):
     denied_patterns: tuple[str, ...] = Field(default_factory=tuple)
     risk_mode: RiskMode = RiskMode.MANUAL_REVIEW
     quotas: LayeredQuotas = Field(default_factory=LayeredQuotas)
+    demo_mode: bool = False
 
     @field_validator("root_domains", "cidrs", "asns", "denied_patterns")
     @classmethod

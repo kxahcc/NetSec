@@ -62,6 +62,7 @@ class AgentWorkerDaemonConfig:
     execute_tools: bool = True
     http_timeout_seconds: float = 180.0
     runner_id: str = field(default_factory=lambda: f"embedded-agent-worker:{socket.gethostname()}")
+    recorded_llm_path: str = "configs/replay/demo-full-flow.json"
 
 
 class AgentWorkerDaemon:
@@ -134,6 +135,7 @@ class AgentWorkerDaemon:
                 "execute_tools": self.config.execute_tools,
                 "http_timeout_seconds": self.config.http_timeout_seconds,
                 "runner_id": self.config.runner_id,
+                "recorded_llm_path": self.config.recorded_llm_path,
             }
         )
         return payload
@@ -186,7 +188,11 @@ class AgentWorkerDaemon:
                 continue
             self._set_state(active_engagement_id=engagement_id)
             try:
-                summaries = self._run_engagement_workers(client, engagement_id=engagement_id)
+                summaries = self._run_engagement_workers(
+                    client,
+                    engagement_id=engagement_id,
+                    demo_mode=bool(row.get("demo_mode")),
+                )
                 self._set_state(
                     claimed_count=self._state_value("claimed_count") + sum(item.claimed_count for item in summaries),
                     completed_count=self._state_value("completed_count") + sum(item.completed_count for item in summaries),
@@ -221,7 +227,13 @@ class AgentWorkerDaemon:
                 active_engagement_id="",
             )
 
-    def _run_engagement_workers(self, client: UrlLibJsonHttpClient, *, engagement_id: str) -> list[Any]:
+    def _run_engagement_workers(
+        self,
+        client: UrlLibJsonHttpClient,
+        *,
+        engagement_id: str,
+        demo_mode: bool = False,
+    ) -> list[Any]:
         """Claim and run tasks for one engagement, optionally in parallel."""
 
         (
@@ -247,6 +259,7 @@ class AgentWorkerDaemon:
                     max_parallel=max_parallel,
                     max_turns=max_turns,
                     max_total_turns=max_total_turns,
+                    demo_mode=demo_mode,
                 )
             ]
         with ThreadPoolExecutor(
@@ -266,6 +279,7 @@ class AgentWorkerDaemon:
                     max_parallel=max_parallel,
                     max_turns=max_turns,
                     max_total_turns=max_total_turns,
+                    demo_mode=demo_mode,
                 )
                 for index in range(worker_count)
             ]
@@ -281,6 +295,7 @@ class AgentWorkerDaemon:
         max_parallel: int,
         max_turns: int,
         max_total_turns: int,
+        demo_mode: bool = False,
     ) -> Any:
         return run_agent_worker_runner(
             AgentWorkerRunnerConfig(
@@ -298,9 +313,11 @@ class AgentWorkerDaemon:
                 max_turns_per_task=max_turns,
                 max_total_turns_per_task=max_total_turns,
                 interval_seconds=0.0,
-                execute_tools=self.config.execute_tools,
-                dry_run_llm=False,
-                allow_model_dry_run_fallback=False,
+                execute_tools=False if demo_mode else self.config.execute_tools,
+                dry_run_llm=demo_mode,
+                allow_model_dry_run_fallback=demo_mode,
+                recorded_llm_path=self.config.recorded_llm_path if demo_mode else "",
+                recorded_llm_strict=False if demo_mode else True,
                 # Planned Host nodes are visible on the runtime board,
                 # but only the graph-released `ready` node is eligible
                 # for the production worker.

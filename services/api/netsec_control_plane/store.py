@@ -44,6 +44,7 @@ class EngagementRecord:
     engagement_id: str
     scope_snapshot: ScopePolicySnapshot
     created_at: datetime = field(default_factory=_utc_now)
+    demo_mode: bool = False
 
 
 @dataclass(frozen=True)
@@ -265,7 +266,11 @@ class InMemoryControlPlaneStore:
         if request.engagement_id in self._engagements:
             raise ContractViolation(f"engagement {request.engagement_id} already exists")
         scope_snapshot = create_scope_policy_snapshot(request)
-        record = EngagementRecord(engagement_id=request.engagement_id, scope_snapshot=scope_snapshot)
+        record = EngagementRecord(
+            engagement_id=request.engagement_id,
+            scope_snapshot=scope_snapshot,
+            demo_mode=request.demo_mode,
+        )
         self._engagements[record.engagement_id] = record
         self._assets[record.engagement_id] = {}
         self._events[record.engagement_id] = []

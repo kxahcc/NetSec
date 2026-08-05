@@ -534,6 +534,7 @@ class EngagementResponse(BaseModel):
     engagement_id: str
     scope_snapshot: ScopePolicySnapshot
     created_at: datetime
+    demo_mode: bool = False
 
 
 class EngagementDeleteResponse(BaseModel):
@@ -578,6 +579,7 @@ class EngagementSummary(BaseModel):
     current_phase: str
     ready_for_handoff: bool
     metrics: dict[str, int | bool | str] = Field(default_factory=dict)
+    demo_mode: bool = False
 
 
 class EngagementListResponse(BaseModel):
@@ -9737,6 +9739,7 @@ def create_app(
             engagement_id=record.engagement_id,
             scope_snapshot=record.scope_snapshot,
             created_at=record.created_at,
+            demo_mode=record.demo_mode,
         )
 
     @app.delete("/engagements/{engagement_id}", response_model=EngagementDeleteResponse)
@@ -24733,6 +24736,7 @@ def _engagement_summary(
         current_phase=flow_state.current_phase,
         ready_for_handoff=flow_state.ready_for_handoff,
         metrics=flow_state.metrics,
+        demo_mode=record.demo_mode,
     )
 
 

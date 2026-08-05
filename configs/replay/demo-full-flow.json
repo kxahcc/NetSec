@@ -1,0 +1,8 @@
+{
+  "schema_version": "netsec.recorded_llm_replay/1",
+  "name": "demo-full-flow-stage1-host",
+  "include_fixtures": [
+    "stage1-flow.json",
+    "host-proof-loop.json"
+  ]
+}

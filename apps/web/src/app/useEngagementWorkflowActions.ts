@@ -649,6 +649,19 @@ export function useEngagementWorkflowActions({
     await refreshEngagement(payload.engagement_id);
   }
 
+  async function createDemoEngagement() {
+    const payload = (await api.createEngagement({
+      root_domains: ["example.test"],
+      risk_mode: "safe_mode",
+      demo_mode: true,
+    })) as EngagementResponse;
+    cacheNewEngagement(payload, "scope_confirmation", false);
+    setCurrentEngagementId(payload.engagement_id);
+    setNotice("已创建演示模式项目：模型与工具均为回放，不产生真实流量。");
+    await refreshGlobal();
+    await refreshEngagement(payload.engagement_id);
+  }
+
   async function selectExistingEngagement(engagementId: string) {
     if (!engagementId) {
       return;
@@ -781,6 +794,7 @@ export function useEngagementWorkflowActions({
     planOperatorIntake,
     commitOperatorIntake,
     createEngagement,
+    createDemoEngagement,
     selectExistingEngagement,
     adjustEngagementQuotas,
     toggleAsset,

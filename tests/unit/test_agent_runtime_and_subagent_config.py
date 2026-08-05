@@ -10,6 +10,7 @@ from netsec_control_plane.agent_runtime_config import (  # noqa: E402
     AgentRuntimeConfigUpdate,
     LocalAgentRuntimeConfigStore,
 )
+import netsec_control_plane.agent_worker_daemon as agent_worker_daemon  # noqa: E402
 from netsec_control_plane.subagent_profile_config import (  # noqa: E402
     LocalSubagentProfileConfigStore,
     SubagentProfileOverride,
@@ -55,6 +56,56 @@ def test_agent_runtime_config_defaults_and_persistence(tmp_path: Path) -> None:
     reloaded = LocalAgentRuntimeConfigStore(tmp_path / "agent-runtime.json").get_document()
     assert reloaded.max_parallel_tasks_per_engagement == 2
     assert reloaded.enable_knowledge_default is False
+
+
+def test_agent_worker_daemon_uses_replay_config_for_demo_engagement(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    captured: dict[str, object] = {}
+
+    def fake_runner(config: object, *, client: object = None, sleeper: object = None, stop_requested: object = None) -> object:
+        captured["config"] = config
+        return SimpleNamespace(claimed_count=0, completed_count=0, failed_count=0, tasks=())
+
+    monkeypatch.setattr(agent_worker_daemon, "run_agent_worker_runner", fake_runner)
+    daemon = agent_worker_daemon.AgentWorkerDaemon(
+        agent_worker_daemon.AgentWorkerDaemonConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            execute_tools=True,
+        )
+    )
+
+    daemon._run_single_worker(
+        client=object(),
+        engagement_id="eng-demo-1",
+        runner_index=0,
+        max_tasks=1,
+        max_parallel=1,
+        max_turns=16,
+        max_total_turns=120,
+        demo_mode=True,
+    )
+    demo_config = captured["config"]
+    assert demo_config.dry_run_llm is True
+    assert demo_config.execute_tools is False
+    assert demo_config.allow_model_dry_run_fallback is True
+    assert demo_config.recorded_llm_path.endswith("demo-full-flow.json")
+    assert demo_config.recorded_llm_strict is False
+
+    daemon._run_single_worker(
+        client=object(),
+        engagement_id="eng-real-1",
+        runner_index=0,
+        max_tasks=1,
+        max_parallel=1,
+        max_turns=16,
+        max_total_turns=120,
+        demo_mode=False,
+    )
+    real_config = captured["config"]
+    assert real_config.dry_run_llm is False
+    assert real_config.execute_tools is True
+    assert real_config.recorded_llm_path == ""
 
 
 def test_subagent_profile_override_merge_and_effective_list(tmp_path: Path) -> None:

@@ -5,6 +5,7 @@ from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import (
+    Boolean,
     JSON,
     Column,
     DateTime,
@@ -82,6 +83,7 @@ engagements = Table(
     Column("engagement_id", String(128), primary_key=True),
     Column("scope_snapshot", JSON, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("demo_mode", Boolean, nullable=False, server_default="false"),
 )
 
 assets = Table(
@@ -207,6 +209,7 @@ class SqlControlPlaneStore:
         metadata.create_all(engine)
         with engine.begin() as conn:
             _reconcile_web_assessment_columns(conn)
+            _reconcile_engagement_demo_column(conn)
             current_version = conn.execute(
                 select(control_plane_metadata.c.value).where(control_plane_metadata.c.key == "schema_version")
             ).scalar_one_or_none()
@@ -234,7 +237,11 @@ class SqlControlPlaneStore:
 
     def create_engagement(self, request: EngagementCreateRequest) -> EngagementRecord:
         scope_snapshot = create_scope_policy_snapshot(request)
-        record = EngagementRecord(engagement_id=request.engagement_id, scope_snapshot=scope_snapshot)
+        record = EngagementRecord(
+            engagement_id=request.engagement_id,
+            scope_snapshot=scope_snapshot,
+            demo_mode=request.demo_mode,
+        )
         with self.engine.begin() as conn:
             if self._engagement_exists(conn, request.engagement_id):
                 raise ContractViolation(f"engagement {request.engagement_id} already exists")
@@ -243,6 +250,7 @@ class SqlControlPlaneStore:
                     engagement_id=record.engagement_id,
                     scope_snapshot=scope_snapshot.model_dump(mode="json"),
                     created_at=record.created_at,
+                    demo_mode=record.demo_mode,
                 )
             )
             self._append_event(
@@ -262,6 +270,7 @@ class SqlControlPlaneStore:
                     engagement_id=row["engagement_id"],
                     scope_snapshot=ScopePolicySnapshot.model_validate(row["scope_snapshot"]),
                     created_at=_coerce_datetime(row["created_at"]),
+                    demo_mode=bool(row["demo_mode"]),
                 )
                 for row in rows
             )
@@ -888,6 +897,7 @@ class SqlControlPlaneStore:
             engagement_id=row["engagement_id"],
             scope_snapshot=ScopePolicySnapshot.model_validate(row["scope_snapshot"]),
             created_at=_coerce_datetime(row["created_at"]),
+            demo_mode=bool(row["demo_mode"]),
         )
 
     def _list_assets(self, conn: Connection, engagement_id: str) -> tuple[Asset, ...]:
@@ -1059,6 +1069,20 @@ def _reconcile_web_assessment_columns(conn: Connection) -> None:
     _add_json_column_if_missing(conn, columns, "attempted_asset_ids")
     _add_json_column_if_missing(conn, columns, "relations")
     _add_json_column_if_missing(conn, columns, "attack_paths")
+
+
+def _reconcile_engagement_demo_column(conn: Connection) -> None:
+    """Idempotently add the demo-mode column to existing engagement tables."""
+
+    columns = {column["name"] for column in inspect(conn).get_columns("control_plane_engagements")}
+    if "demo_mode" in columns:
+        return
+    if conn.dialect.name == "postgresql":
+        conn.execute(
+            text("ALTER TABLE control_plane_engagements ADD COLUMN demo_mode BOOLEAN NOT NULL DEFAULT FALSE")
+        )
+        return
+    conn.execute(text("ALTER TABLE control_plane_engagements ADD COLUMN demo_mode BOOLEAN NOT NULL DEFAULT 0"))
 
 
 def _add_json_column_if_missing(conn: Connection, columns: set[str], column_name: str) -> None:

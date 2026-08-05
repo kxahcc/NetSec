@@ -372,6 +372,7 @@ export interface EngagementResponse {
   engagement_id: string;
   scope_snapshot: ScopeSnapshotSummary;
   created_at: string;
+  demo_mode?: boolean;
 }
 
 export interface EngagementSummary extends EngagementResponse {
