@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ from .models import (
 )
 
 _GRAPH_TOKEN = re.compile(r"[a-z0-9][a-z0-9_.:/-]{1,80}", re.IGNORECASE)
+logger = logging.getLogger(__name__)
 GRAPH_ONTOLOGY_VERSION = "netsec-knowledge-ontology/1"
 GRAPH_EXTRACTION_PROMPT_VERSION = "netsec-knowledge-graph-extraction/1"
 GRAPH_ENTITY_TYPES = frozenset(
@@ -418,10 +420,41 @@ def graph_candidate_records_for_chunks(
     relation_confirm_threshold: float = 0.90,
     max_workers: int = 1,
     batch_size: int = 1,
+    failures: dict[str, str] | None = None,
+    extraction_retries: int = 1,
 ) -> tuple[GraphCandidateRecord, ...]:
     """Extract, validate and normalize LLM graph proposals without promoting unsupported facts."""
 
     chunks = tuple(chunks)
+
+    def _run_extraction(
+        extractor: Any,
+        chunk: KnowledgeChunk | tuple[KnowledgeChunk, ...],
+    ) -> tuple[GraphCandidateRecord, ...]:
+        """Run one extraction with a bounded retry and never fail the lane.
+
+        A single chunk whose model output is malformed should not discard the
+        candidates produced for the rest of the document.  Failures are
+        reported through the optional ``failures`` map so ingestion can surface
+        partial coverage instead of a silent success.
+        """
+
+        attempts = 0
+        while True:
+            try:
+                return extractor(chunk)
+            except Exception as exc:  # noqa: BLE001 - derived lane must be resilient.
+                attempts += 1
+                if attempts > extraction_retries:
+                    if isinstance(chunk, tuple):
+                        label = ",".join(item.chunk_id for item in chunk)
+                    else:
+                        label = chunk.chunk_id
+                    message = f"{type(exc).__name__}: {str(exc)[:300]}"
+                    if failures is not None:
+                        failures[label] = message
+                    logger.warning("graph candidate extraction failed for %s: %s", label, message)
+                    return ()
 
     def _records_for_chunk(
         chunk: KnowledgeChunk,
@@ -583,10 +616,10 @@ def graph_candidate_records_for_chunks(
 
     if batch_size <= 1:
         if max_workers <= 1:
-            extracted = tuple(_extract_chunk(chunk) for chunk in chunks)
+            extracted = tuple(_run_extraction(_extract_chunk, chunk) for chunk in chunks)
         else:
             with ThreadPoolExecutor(max_workers=max_workers) as pool:
-                extracted = tuple(pool.map(_extract_chunk, chunks))
+                extracted = tuple(pool.map(lambda chunk: _run_extraction(_extract_chunk, chunk), chunks))
         return tuple(record for records in extracted for record in records)
 
     batches = tuple(
@@ -594,10 +627,10 @@ def graph_candidate_records_for_chunks(
         for index in range(0, len(chunks), batch_size)
     )
     if max_workers <= 1:
-        extracted = tuple(_extract_batch(batch) for batch in batches)
+        extracted = tuple(_run_extraction(_extract_batch, batch) for batch in batches)
     else:
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            extracted = tuple(pool.map(_extract_batch, batches))
+            extracted = tuple(pool.map(lambda batch: _run_extraction(_extract_batch, batch), batches))
     return tuple(record for records in extracted for record in records)
 
 

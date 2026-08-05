@@ -756,6 +756,7 @@ class KnowledgeDocumentIngestionService:
                     }
                 else:
                     try:
+                        extraction_failures: dict[str, str] = {}
                         graph_candidates = graph_candidate_records_for_chunks(
                             source,
                             chunks,
@@ -763,6 +764,7 @@ class KnowledgeDocumentIngestionService:
                             model_name=self.graph_extraction_model or "configured-knowledge-role",
                             max_workers=2,
                             batch_size=GRAPH_EXTRACTION_BATCH_SIZE,
+                            failures=extraction_failures,
                         )
                         self.catalog_store.sql_store.replace_graph_candidates(
                             source.source_id,
@@ -770,15 +772,23 @@ class KnowledgeDocumentIngestionService:
                             graph_candidates,
                             replace_all_versions=True,
                         )
+                        if graph_candidates:
+                            extraction_status = "synced" if not extraction_failures else "partial"
+                        elif extraction_failures:
+                            extraction_status = "failed"
+                        else:
+                            extraction_status = "synced"
                         graph_extraction = {
-                            "status": "synced",
+                            "status": extraction_status,
                             "candidate_count": len(graph_candidates),
                             "confirmed_count": sum(1 for item in graph_candidates if item.status.value == "confirmed"),
                             "review_count": sum(1 for item in graph_candidates if item.status.value == "candidate"),
-                        "rejected_count": sum(1 for item in graph_candidates if item.status.value == "rejected"),
-                        "model": self.graph_extraction_model,
-                        "batch_size": GRAPH_EXTRACTION_BATCH_SIZE,
-                    }
+                            "rejected_count": sum(1 for item in graph_candidates if item.status.value == "rejected"),
+                            "model": self.graph_extraction_model,
+                            "batch_size": GRAPH_EXTRACTION_BATCH_SIZE,
+                            "failed_chunk_count": len(extraction_failures),
+                            "failed_chunks": dict(list(extraction_failures.items())[:10]),
+                        }
                     except Exception as exc:  # noqa: BLE001 - graph is a rebuildable derived lane.
                         graph_extraction = {
                             "status": "failed",
@@ -825,7 +835,7 @@ class KnowledgeDocumentIngestionService:
                 else {**reindex.replication, "graph_candidate_extraction": graph_extraction}
             )
             degraded = any(
-                str(details.get("status")) == "failed"
+                str(details.get("status")) in {"failed", "partial"}
                 for details in replication.values()
                 if isinstance(details, dict)
             )

@@ -1663,6 +1663,71 @@ def test_graph_extraction_single_chunk_uses_single_chunk_inputs() -> None:
     assert runnable.inputs[0]["chunk_text"] == "nginx validates http."
 
 
+def test_graph_extraction_isolates_chunk_failures() -> None:
+    from netsec_knowledge_service import KnowledgeChunk, KnowledgeSource
+    from netsec_knowledge_service.graph import graph_candidate_records_for_chunks
+
+    class _FlakyRunnable:
+        def invoke(self, input: dict[str, Any]) -> dict[str, Any]:
+            if input["chunk_id"] == "chunk-bad":
+                raise ValueError("malformed model output")
+            return {
+                "entities": [
+                    {
+                        "key": "nginx",
+                        "entity_type": "product",
+                        "name": "nginx",
+                        "aliases": [],
+                        "span_text": "nginx",
+                        "span_start": 0,
+                        "span_end": 5,
+                        "confidence": 0.95,
+                    }
+                ],
+                "relations": [],
+            }
+
+    source = KnowledgeSource(
+        source_id="flaky-source",
+        title="Flaky source",
+        version="1",
+        content_sha256="0" * 64,
+        summary="Flaky extraction test",
+    )
+    chunks = (
+        KnowledgeChunk(
+            chunk_id="chunk-good",
+            source_id="flaky-source",
+            ordinal=0,
+            title="Good",
+            text="nginx is a web server.",
+            text_sha256="0" * 64,
+        ),
+        KnowledgeChunk(
+            chunk_id="chunk-bad",
+            source_id="flaky-source",
+            ordinal=1,
+            title="Bad",
+            text="apache is a web server.",
+            text_sha256="0" * 64,
+        ),
+    )
+    failures: dict[str, str] = {}
+    candidates = graph_candidate_records_for_chunks(
+        source,
+        chunks,
+        runnable=_FlakyRunnable(),
+        model_name="flaky-model",
+        batch_size=1,
+        failures=failures,
+        extraction_retries=0,
+    )
+    assert len(candidates) == 1
+    assert candidates[0].chunk_id == "chunk-good"
+    assert "chunk-bad" in failures
+    assert failures["chunk-bad"].startswith("ValueError")
+
+
 def test_graph_normalizer_maps_common_model_field_variants() -> None:
     from netsec_knowledge_service.graph import (
         KnowledgeGraphExtractionBatchProposal,
