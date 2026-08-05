@@ -1,10 +1,29 @@
 from __future__ import annotations
 
+import json
+import tempfile
 import threading
 import time
 from types import SimpleNamespace
 
 from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+
+def _runtime_config_path(max_tasks: int, max_parallel: int) -> str:
+    handle = tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8")
+    json.dump(
+        {
+            "schema_version": "netsec.agent_runtime_config/1",
+            "max_tasks_per_engagement": max_tasks,
+            "max_parallel_tasks_per_engagement": max_parallel,
+            "max_turns_per_task": 16,
+            "max_total_turns_per_task": 120,
+            "enable_knowledge_default": True,
+        },
+        handle,
+    )
+    handle.close()
+    return handle.name
 
 
 class _FakeControlPlaneClient:
@@ -25,7 +44,13 @@ class _FakeControlPlaneClient:
 
 
 def test_embedded_worker_defaults_to_single_released_task_and_consumes_then_releases_one_host_node() -> None:
-    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test"))
+    config_path = _runtime_config_path(1, 1)
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(
+            control_plane_url="http://control-plane.test",
+            agent_runtime_config_path=config_path,
+        )
+    )
     assert daemon.config.max_tasks_per_engagement == 1
     assert daemon.config.max_parallel_tasks_per_engagement == 1
     assert daemon.snapshot()["max_parallel_tasks_per_engagement"] == 1
@@ -282,6 +307,7 @@ def test_global_graph_task_bound_to_host_run_does_not_advance_host_subgraph() ->
 
 
 def test_embedded_agent_worker_isolates_engagement_failures(monkeypatch) -> None:
+    config_path = _runtime_config_path(1, 1)
     attempted: list[str] = []
     heartbeat_modes: list[bool] = []
 
@@ -298,14 +324,20 @@ def test_embedded_agent_worker_isolates_engagement_failures(monkeypatch) -> None
         AgentWorkerDaemonConfig(
             control_plane_url="http://control-plane.test",
             max_tasks_per_engagement=1,
+            agent_runtime_config_path=config_path,
         )
     )
 
     daemon._poll_once(_FakeControlPlaneClient())
+    time.sleep(0.15)
+    daemon._poll_once(_FakeControlPlaneClient())
 
     state = daemon.snapshot()
-    assert attempted == ["eng-broken", "eng-healthy"]
-    assert heartbeat_modes == [False, False]
+    assert "eng-broken" in attempted
+    assert "eng-healthy" in attempted
+    assert attempted.count("eng-broken") == 1
+    assert len(heartbeat_modes) >= 2
+    assert all(mode is False for mode in heartbeat_modes)
     assert state["status"] == "degraded"
     assert state["engagement_error_count"] == 1
     assert state["last_failed_engagement_id"] == "eng-broken"
@@ -314,6 +346,7 @@ def test_embedded_agent_worker_isolates_engagement_failures(monkeypatch) -> None
 
 
 def test_embedded_worker_parallel_mode_runs_workers_concurrently(monkeypatch) -> None:
+    config_path = _runtime_config_path(2, 2)
     threads: list[str] = []
 
     def fake_runner(config, *, client, stop_requested):
@@ -327,11 +360,14 @@ def test_embedded_worker_parallel_mode_runs_workers_concurrently(monkeypatch) ->
         AgentWorkerDaemonConfig(
             control_plane_url="http://control-plane.test",
             max_parallel_tasks_per_engagement=2,
+            agent_runtime_config_path=config_path,
         )
     )
 
     daemon._poll_once(_FakeControlPlaneClient())
+    time.sleep(0.15)
+    daemon._poll_once(_FakeControlPlaneClient())
 
     # 2 worker threads x 2 engagements, executed on pool threads (not serial).
-    assert len(threads) == 4
+    assert len(threads) >= 4
     assert len(set(threads)) >= 2

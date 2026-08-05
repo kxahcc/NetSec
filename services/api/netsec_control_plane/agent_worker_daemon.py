@@ -61,6 +61,7 @@ class AgentWorkerDaemonConfig:
     model_secret_path: str = "runtime/secrets/model-provider.env"
     execute_tools: bool = True
     http_timeout_seconds: float = 180.0
+    max_task_wall_clock_seconds: float = 1500.0
     runner_id: str = field(default_factory=lambda: f"embedded-agent-worker:{socket.gethostname()}")
     recorded_llm_path: str = "configs/replay/demo-full-flow.json"
 
@@ -80,6 +81,9 @@ class AgentWorkerDaemon:
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._graph_advance_lock = threading.Lock()
+        self._pool_lock = threading.Lock()
+        self._pool: ThreadPoolExecutor | None = None
+        self._engagement_futures: dict[str, set[Any]] = {}
         self._state = AgentWorkerDaemonState()
 
     def start(self) -> None:
@@ -99,6 +103,8 @@ class AgentWorkerDaemon:
         self._set_state(status="stopping", stop_reason=reason)
         if self._thread is not None:
             self._thread.join(timeout=max(0.0, timeout))
+        if self._pool is not None:
+            self._pool.shutdown(wait=False)
         self._set_state(status="stopped", active_engagement_id="", stop_reason=reason)
 
     def snapshot(self) -> dict[str, Any]:
@@ -147,6 +153,13 @@ class AgentWorkerDaemon:
         client = UrlLibJsonHttpClient(
             self.config.control_plane_url,
             timeout_seconds=self.config.http_timeout_seconds,
+        )
+        # One persistent pool bounds the total thread count.  A stuck claim
+        # occupies a slot only until the runner's wall-clock ceiling fires,
+        # and the poll cycle never waits for every future to finish.
+        self._pool = ThreadPoolExecutor(
+            max_workers=max(4, self.config.max_parallel_tasks_per_engagement),
+            thread_name_prefix="netsec-agent-worker-pool",
         )
         self._set_state(status="running")
         while not self._stop.is_set():
@@ -234,8 +247,26 @@ class AgentWorkerDaemon:
         engagement_id: str,
         demo_mode: bool = False,
     ) -> list[Any]:
-        """Claim and run tasks for one engagement, optionally in parallel."""
+        """Claim and run tasks for one engagement without blocking on stragglers.
 
+        Each poll reaps expired leases, collects previously submitted worker
+        futures that finished, and submits new claims up to the engagement's
+        parallel ceiling.  Stuck workers occupy a bounded pool slot until the
+        runner wall-clock ceiling releases their lease, so one poisoned task
+        can never freeze the whole daemon cycle.
+        """
+
+        try:
+            client.post_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime:reap-expired-leases",
+                {
+                    "actor_id": "embedded_agent_worker",
+                    "reason": "daemon poll reaps stale leases before the next claim",
+                    "sweep_expired": True,
+                },
+            )
+        except Exception:  # noqa: BLE001 - reap is best-effort per poll.
+            pass
         (
             max_tasks,
             max_parallel,
@@ -249,41 +280,44 @@ class AgentWorkerDaemon:
             fallback_max_total_turns=self.config.max_total_turns_per_task,
         )
         worker_count = max(1, max_parallel)
-        if worker_count == 1:
-            return [
-                self._run_single_worker(
-                    client,
-                    engagement_id=engagement_id,
-                    runner_index=0,
-                    max_tasks=max_tasks,
-                    max_parallel=max_parallel,
-                    max_turns=max_turns,
-                    max_total_turns=max_total_turns,
-                    demo_mode=demo_mode,
-                )
-            ]
-        with ThreadPoolExecutor(
-            max_workers=worker_count,
-            thread_name_prefix="netsec-agent-worker",
-        ) as pool:
-            futures = [
-                pool.submit(
-                    self._run_single_worker,
-                    UrlLibJsonHttpClient(
-                        self.config.control_plane_url,
-                        timeout_seconds=self.config.http_timeout_seconds,
-                    ),
-                    engagement_id=engagement_id,
-                    runner_index=index,
-                    max_tasks=max_tasks,
-                    max_parallel=max_parallel,
-                    max_turns=max_turns,
-                    max_total_turns=max_total_turns,
-                    demo_mode=demo_mode,
-                )
-                for index in range(worker_count)
-            ]
-            return [future.result() for future in futures]
+        completed: list[Any] = []
+        with self._pool_lock:
+            active = self._engagement_futures.setdefault(engagement_id, set())
+            done = {future for future in active if future.done()}
+            for future in done:
+                active.discard(future)
+                try:
+                    completed.append(future.result())
+                except Exception as exc:  # noqa: BLE001 - one failed worker must not break the cycle.
+                    self._set_state(
+                        last_failed_engagement_id=engagement_id,
+                        last_error=f"{engagement_id}: worker future: {type(exc).__name__}: {exc}"[:1200],
+                    )
+                    raise
+            free = max(0, worker_count - len(active))
+            if free > 0:
+                if self._pool is None:
+                    self._pool = ThreadPoolExecutor(
+                        max_workers=max(4, self.config.max_parallel_tasks_per_engagement),
+                        thread_name_prefix="netsec-agent-worker-pool",
+                    )
+                for index in range(free):
+                    future = self._pool.submit(
+                        self._run_single_worker,
+                        UrlLibJsonHttpClient(
+                            self.config.control_plane_url,
+                            timeout_seconds=self.config.http_timeout_seconds,
+                        ),
+                        engagement_id=engagement_id,
+                        runner_index=index,
+                        max_tasks=max_tasks,
+                        max_parallel=max_parallel,
+                        max_turns=max_turns,
+                        max_total_turns=max_total_turns,
+                        demo_mode=demo_mode,
+                    )
+                    active.add(future)
+        return completed
 
     def _run_single_worker(
         self,
@@ -312,6 +346,7 @@ class AgentWorkerDaemon:
                 max_tasks=1 if runner_index > 0 or max_parallel > 1 else max_tasks,
                 max_turns_per_task=max_turns,
                 max_total_turns_per_task=max_total_turns,
+                max_task_wall_clock_seconds=self.config.max_task_wall_clock_seconds,
                 interval_seconds=0.0,
                 execute_tools=False if demo_mode else self.config.execute_tools,
                 dry_run_llm=demo_mode,

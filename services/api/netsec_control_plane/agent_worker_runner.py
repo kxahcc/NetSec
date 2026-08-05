@@ -84,6 +84,10 @@ class _AgentWorkerStreamInterrupted(Exception):
         super().__init__(f"Agent worker model stream interrupted ({self.reason})")
 
 
+def _task_wall_clock_exceeded(*, config: AgentWorkerRunnerConfig, claim_started_at: float) -> bool:
+    return time.monotonic() - claim_started_at > config.max_task_wall_clock_seconds
+
+
 class AgentWorkerExecutionError(RuntimeError):
     """Sanitized stage-aware error propagated to the durable failure report."""
 
@@ -136,6 +140,10 @@ class AgentWorkerRunnerConfig:
     heartbeat_enabled: bool = True
     persistent_runner: bool = False
     http_timeout_seconds: float = 180.0
+    # Hard ceiling for one claim: when exceeded at a safe boundary the task is
+    # released back to the claimable queue with its accumulated observations,
+    # so a stuck worker can never freeze the daemon's claim cycle forever.
+    max_task_wall_clock_seconds: float = 1500.0
     max_context_assembly_retries: int = 0
     reason: str = "external agent worker run"
 
@@ -472,6 +480,7 @@ def _run_claimed_task_impl(
     if not task_id:
         raise ValueError("claimed task payload did not contain task_id")
     clear_agent_task_interrupt(config.engagement_id, task_id)
+    claim_started_at = time.monotonic()
     claimed_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     profile_max_tool_calls = _safe_int(
         claimed_metadata.get("profile_max_tool_calls"),
@@ -670,6 +679,8 @@ def _run_claimed_task_impl(
             )
             break
         last_turn_index = turn_index
+        if _task_wall_clock_exceeded(config=config, claim_started_at=claim_started_at):
+            raise _AgentWorkerStreamInterrupted(reason="task_wall_clock")
         _heartbeat_task(client, config, task_path, lease_id=lease_id, holder_id=holder_id, turn_index=turn_index)
         _post_model_call_event(
             client,
@@ -727,6 +738,8 @@ def _run_claimed_task_impl(
                     now = time.monotonic()
                     if now - last_interrupt_check >= 2.0:
                         last_interrupt_check = now
+                        if _task_wall_clock_exceeded(config=config, claim_started_at=claim_started_at):
+                            raise _AgentWorkerStreamInterrupted(reason="task_wall_clock")
                         interrupt_requested, interrupt_reason = agent_task_interrupt_requested(
                             config.engagement_id,
                             task_id,
@@ -809,6 +822,7 @@ def _run_claimed_task_impl(
             interrupted_by_pause = interrupt.pause
             agent_message_interrupt = interrupt.reason == "agent_message"
             agent_stop_interrupt = interrupt.reason == "agent_stop"
+            task_wall_clock_interrupt = interrupt.reason == "task_wall_clock"
             interrupt_blocker = (
                 "operator_pause"
                 if interrupted_by_pause
@@ -816,6 +830,8 @@ def _run_claimed_task_impl(
                 if agent_message_interrupt
                 else "agent_stopped"
                 if agent_stop_interrupt
+                else "task_wall_clock"
+                if task_wall_clock_interrupt
                 else "worker_stopped"
             )
             _post_model_call_event(
@@ -836,6 +852,8 @@ def _run_claimed_task_impl(
                     if agent_message_interrupt
                     else "stream interrupted by agent stop"
                     if agent_stop_interrupt
+                    else "stream interrupted by the claim wall-clock ceiling"
+                    if task_wall_clock_interrupt
                     else "stream interrupted by worker stop"
                 ),
                 retryable=True,
@@ -848,7 +866,7 @@ def _run_claimed_task_impl(
             final_status = (
                 "cancelled"
                 if agent_stop_interrupt
-                else "ready" if agent_message_interrupt else "deferred"
+                else "ready" if (agent_message_interrupt or task_wall_clock_interrupt) else "deferred"
             )
             final_summary = _localized(
                 envelope,
@@ -859,6 +877,8 @@ def _run_claimed_task_impl(
                     if agent_message_interrupt
                     else "Agent 已被停止，模型调用已安全中断，任务保持取消状态。"
                     if agent_stop_interrupt
+                    else "任务达到单次认领的墙钟上限，已放回可认领队列，保留已积累的观测与证据。"
+                    if task_wall_clock_interrupt
                     else "Agent Worker 正在停止，模型调用已安全中断，任务保留待恢复。"
                 ),
                 (
@@ -868,6 +888,8 @@ def _run_claimed_task_impl(
                     if agent_message_interrupt
                     else "The Agent was stopped; the model call was interrupted safely and the task stays cancelled."
                     if agent_stop_interrupt
+                    else "The task reached the claim wall-clock ceiling; it was released back to the claimable queue with its accumulated observations and evidence."
+                    if task_wall_clock_interrupt
                     else "The Agent Worker is stopping; the model call was interrupted safely and the task is retained for recovery."
                 ),
             )
@@ -880,6 +902,8 @@ def _run_claimed_task_impl(
                     if agent_message_interrupt
                     else "任务已取消；如需继续请创建新的任务分支。"
                     if agent_stop_interrupt
+                    else "下一轮认领将继续该任务，从已保留的观测继续推进。"
+                    if task_wall_clock_interrupt
                     else "Worker 停止；任务保留待恢复。"
                 ),
                 (
@@ -889,6 +913,8 @@ def _run_claimed_task_impl(
                     if agent_message_interrupt
                     else "The task is cancelled; create a new task/branch to continue."
                     if agent_stop_interrupt
+                    else "The next claim continues this task from the retained observations."
+                    if task_wall_clock_interrupt
                     else "Worker stopped; the task is retained for recovery."
                 ),
             )
@@ -914,9 +940,11 @@ def _run_claimed_task_impl(
                         if agent_message_interrupt
                         else "agent_stop"
                         if agent_stop_interrupt
+                        else "task_wall_clock"
+                        if task_wall_clock_interrupt
                         else "worker_stop"
                     ),
-                    "blockers": (interrupt_blocker,),
+                    "blockers": () if task_wall_clock_interrupt else (interrupt_blocker,),
                     "failure_stage": "model_call",
                 },
                 update_task=True,
@@ -925,6 +953,7 @@ def _run_claimed_task_impl(
                     "provider": provider_meta,
                     "runner_id": runner_id,
                     "interrupt_reason": interrupt_blocker,
+                    **({"task_wall_clock_exceeded": True} if task_wall_clock_interrupt else {}),
                     **({"agent_wait_state": "active"} if agent_message_interrupt else {}),
                 },
             )

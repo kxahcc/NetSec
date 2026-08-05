@@ -18,6 +18,7 @@ from pathlib import Path
 import sys
 from typing import Any, Literal
 from urllib.parse import parse_qs, quote, urlparse
+import urllib.request
 from uuid import uuid4
 
 from fastapi import FastAPI, File, Form, Query, UploadFile, WebSocket, WebSocketDisconnect
@@ -4725,7 +4726,7 @@ def create_app(
 
     @app.get("/engagements/{engagement_id}/agent-runtime", response_model=AgentRuntimeSnapshot)
     def get_engagement_agent_runtime(engagement_id: str) -> AgentRuntimeSnapshot:
-        return current_engagement_agent_runtime(engagement_id)
+        return _bounded_agent_runtime_snapshot_for_web(current_engagement_agent_runtime(engagement_id))
 
     @app.get(
         "/engagements/{engagement_id}/agent-runtime/sessions/{session_id}/cockpit",
@@ -11304,6 +11305,21 @@ def create_app(
         if not approved_assessed_assets:
             raise ContractViolation("Skill Distiller requires approved assets covered by the latest Web assessment")
         host_runs = active_store.list_host_runs(engagement_id) if include_host_runs else ()
+        candidate_evidence = tuple(
+            {
+                ref.evidence_id: ref
+                for finding in assessment.candidate_findings
+                for ref in (finding.evidence_refs or ())
+                if getattr(ref, "evidence_id", None)
+            }.values()
+        )
+        evidence_refs = tuple(
+            {
+                ref.evidence_id: ref
+                for ref in (*assessment.evidence_refs, *candidate_evidence)
+                if getattr(ref, "evidence_id", None)
+            }.values()
+        )
         existing_skills = (
             *active_skill_registry.list_skills(statuses=tuple(SkillStatus)),
             *active_skill_draft_store.list_drafts(),
@@ -11315,7 +11331,7 @@ def create_app(
                 assets=approved_assessed_assets,
                 web_surface=assessment.web_surface,
                 candidate_findings=assessment.candidate_findings,
-                evidence_refs=assessment.evidence_refs,
+                evidence_refs=evidence_refs,
                 host_runs=host_runs,
                 existing_skills=existing_skills,
             ),
@@ -13024,6 +13040,91 @@ def create_app(
             daemon=True,
         ).start()
 
+    _cve_enrichment_inflight: set[str] = set()
+
+    def _auto_cve_enrich_web_assessment(engagement_id: str) -> None:
+        """Deterministically map fingerprinted technologies to known CVEs.
+
+        Runs asynchronously after Web probing: versioned/technology fingerprints
+        are sent to the approved cve MCP connector (cve_by_product or
+        nvd_search), and the result is stored as an auditable artifact + event.
+        This is the "fingerprint -> CVE" loop that turns technology lists into
+        concrete known-vulnerability candidates without depending on the LLM to
+        remember to query external sources.
+        """
+
+        if engagement_id in _cve_enrichment_inflight:
+            return
+        _cve_enrichment_inflight.add(engagement_id)
+        try:
+            assessment = active_store.get_web_assessment(engagement_id)
+            if assessment is None:
+                return
+            technologies = tuple(
+                dict.fromkeys(
+                    str(tech).strip()
+                    for tech in assessment.web_surface.technologies
+                    if str(tech).strip() and not str(tech).strip().lower().startswith("title:")
+                )
+            )
+            queries: list[tuple[str, str]] = []
+            for tech in technologies[:8]:
+                query = tech.split(":", 1)[0] if ":" in tech else tech
+                if not query:
+                    continue
+                queries.append((tech, query[:60]))
+            if not queries:
+                return
+            schemas = active_mcp_connector_store.list_tool_schema_documents("cve")
+            tool = next((item for item in schemas if item.tool_name == "cve_by_product"), None)
+            if tool is None:
+                tool = next((item for item in schemas if item.tool_name == "nvd_search"), None)
+            if tool is None:
+                return
+            host = active_settings.host if active_settings.host in {"127.0.0.1", "localhost"} else "127.0.0.1"
+            base_url = f"http://{host}:{active_settings.port}"
+            results: list[dict[str, Any]] = []
+            for tech, query in queries:
+                try:
+                    response = _post_json_urllib(
+                        (
+                            f"{base_url}/engagements/{quote(engagement_id, safe='')}/"
+                            f"mcp-connectors/cve/tools/{quote(tool.tool_name, safe='')}:call"
+                        ),
+                        {
+                            "agent_role": "web_asset_intelligence",
+                            "current_phase": "web_surface_assessment",
+                            "arguments": {"keyword": query, "limit": 5},
+                            "dry_run": False,
+                            "confirmed": True,
+                            "risk_mode": "safe_mode",
+                            "actor_id": "cve_auto_enricher",
+                            "reason": f"auto CVE enrichment for fingerprinted technology {tech}",
+                            "timeout_seconds": 60.0,
+                            "redact_response": True,
+                            "max_response_chars": 8000,
+                        },
+                        timeout=90.0,
+                    )
+                    results.append({"technology": tech, "query": query, "response": response})
+                except Exception as exc:  # noqa: BLE001 - enrichment must never break probing.
+                    results.append({"technology": tech, "query": query, "error": f"{type(exc).__name__}: {str(exc)[:300]}"})
+            artifact_uri = _write_cve_enrichment_artifact(engagement_id, results)
+            active_store.append_event(
+                engagement_id,
+                event_type="web_surface.cve_enrichment_completed",
+                actor="cve_auto_enricher",
+                payload={
+                    "schema_version": "netsec.web_surface_cve_enrichment/1",
+                    "technology_count": len(queries),
+                    "result_count": len(results),
+                    "artifact_uri": artifact_uri,
+                    "technologies": [item.get("technology") for item in results],
+                },
+            )
+        finally:
+            _cve_enrichment_inflight.discard(engagement_id)
+
     @app.post("/engagements/{engagement_id}/web-surface:probe", response_model=WebSurfaceProbeResponse)
     def run_web_surface_probe(engagement_id: str, request: WebSurfaceProbeRequest) -> WebSurfaceProbeResponse:
         record = active_store.get_engagement(engagement_id)
@@ -13106,6 +13207,13 @@ def create_app(
                 )
             except ContractViolation:
                 pass
+        if assessment is not None and (assessment.web_surface.technologies or assessment.candidate_findings):
+            threading.Thread(
+                target=_auto_cve_enrich_web_assessment,
+                args=(engagement_id,),
+                name=f"cve-enrich-{str(engagement_id)[-10:]}",
+                daemon=True,
+            ).start()
         _try_sync_asset_graph_neo4j(engagement_id)
         return WebSurfaceProbeResponse(
             engagement_id=engagement_id,
@@ -23253,6 +23361,61 @@ def _coverage_from_web_assessment_events(events: tuple[AgentEvent, ...]) -> tupl
     return ()
 
 
+def _bounded_agent_runtime_snapshot_for_web(snapshot: AgentRuntimeSnapshot) -> AgentRuntimeSnapshot:
+    """Trim per-session context refs for the interactive read model.
+
+    The full snapshot is the authoritative in-process view; the Web board only
+    needs bounded ref lists (asset ids and context hints) to render live state.
+    The claim/lease logic never reads these lists, so trimming here is safe.
+    """
+
+    def bound_window(window: AgentRuntimeContextWindow | None) -> AgentRuntimeContextWindow | None:
+        if window is None:
+            return window
+        return window.model_copy(
+            update={
+                "pinned_refs": window.pinned_refs[:96],
+                "sections": tuple(
+                    section.model_copy(update={"refs": section.refs[:64]})
+                    for section in window.sections
+                ),
+                "deferred_resource_hints": window.deferred_resource_hints[:32],
+            }
+        )
+
+    return snapshot.model_copy(
+        update={
+            "sessions": tuple(
+                session.model_copy(update={"context_window": bound_window(session.context_window)})
+                for session in snapshot.sessions
+            )
+        }
+    )
+
+
+def _post_json_urllib(url: str, payload: dict[str, Any], *, timeout: float = 90.0) -> dict[str, Any]:
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def _write_cve_enrichment_artifact(engagement_id: str, results: list[dict[str, Any]]) -> str:
+    run_dir = Path("artifacts/runs") / f"aw-cve-enrichment-{engagement_id}-{uuid4().hex[:12]}"
+    evidence_dir = run_dir / "evidence"
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    artifact = evidence_dir / "000001.cve_enrichment.stdout.json"
+    artifact.write_text(
+        json.dumps({"engagement_id": engagement_id, "results": results}, ensure_ascii=False, indent=2, default=str),
+        encoding="utf-8",
+    )
+    return artifact.as_posix()
+
+
 def _web_assessment_response(
     engagement_id: str,
     assessment: WebAssessmentRecord | None,
@@ -23260,13 +23423,25 @@ def _web_assessment_response(
 ) -> WebAssessmentResponse:
     if assessment is None:
         return WebAssessmentResponse(engagement_id=engagement_id)
+    # Keep the interactive payload bounded: the Web board only needs a sample
+    # of relations and service observations; the full record stays in the
+    # store and is available through the asset-graph/evidence endpoints.
+    web_surface = assessment.web_surface.model_copy(
+        update={
+            "urls": assessment.web_surface.urls[:600],
+            "technologies": assessment.web_surface.technologies[:200],
+            "observed_paths": assessment.web_surface.observed_paths[:300],
+            "service_observations": assessment.web_surface.service_observations[:300],
+            "screenshots": assessment.web_surface.screenshots[:50],
+        }
+    )
     return WebAssessmentResponse(
         engagement_id=engagement_id,
         assessment_present=True,
         asset_ids=assessment.asset_ids,
         attempted_asset_ids=assessment.attempted_asset_ids,
-        web_surface=assessment.web_surface,
-        relations=assessment.relations,
+        web_surface=web_surface,
+        relations=assessment.relations[:300],
         candidate_findings=assessment.candidate_findings,
         evidence_refs=assessment.evidence_refs,
         coverage=_coverage_from_web_assessment_events(events),
