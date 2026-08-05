@@ -812,7 +812,13 @@ class KnowledgeDocumentIngestionService:
                 defer_reindex=defer_reindex,
             )
             replication = (
-                {"deferred_reindex": {"status": "pending", "reason": "batch recovery will rebuild replicas once"}}
+                {
+                    "deferred_reindex": {"status": "pending", "reason": "batch recovery will rebuild replicas once"},
+                    # Keep the derived graph lane visible even when the
+                    # synchronous reindex is deferred, otherwise extraction
+                    # failures are silently lost from the job record.
+                    "graph_candidate_extraction": graph_extraction,
+                }
                 if reindex is None
                 else {**reindex.replication, "graph_candidate_extraction": graph_extraction}
             )

@@ -14,11 +14,31 @@ from .models import KnowledgeChunk, KnowledgeSource
 
 
 GRAPH_WRITE_BATCH_SIZE = 250
+GRAPH_DELETE_BATCH_SIZE = 5000
 
 
 def _batch_iter(items: Sequence[Any], size: int) -> Any:
     for index in range(0, len(items), size):
         yield items[index : index + size]
+
+
+def _delete_graph_nodes_in_batches(session: Any, *, batch_size: int = GRAPH_DELETE_BATCH_SIZE) -> None:
+    """Drop the previous graph generation in bounded transactions.
+
+    DETACH DELETE over a large corpus in a single transaction can exceed the
+    Neo4j transaction memory cap (e.g. 136k mention edges), so chunk the
+    deletion by label.  Labels are fixed code constants, never user input.
+    """
+
+    for label in ("KnowledgeChunk", "KnowledgeEntity"):
+        while True:
+            result = session.run(
+                f"MATCH (node:{label}) WITH node LIMIT {batch_size} "
+                "DETACH DELETE node RETURN count(*) AS deleted"
+            )
+            deleted = int((result.single() or {"deleted": 0})["deleted"])
+            if deleted < batch_size:
+                break
 
 
 @dataclass(frozen=True)
@@ -315,7 +335,7 @@ class Neo4jKnowledgeGraph:
             with driver.session(database=self.database) as session:
                 session.run("CREATE CONSTRAINT knowledge_entity_id IF NOT EXISTS FOR (entity:KnowledgeEntity) REQUIRE entity.entity_id IS UNIQUE")
                 session.run("CREATE CONSTRAINT knowledge_chunk_key IF NOT EXISTS FOR (chunk:KnowledgeChunk) REQUIRE chunk.chunk_key IS UNIQUE")
-                session.run("MATCH (node) WHERE node:KnowledgeEntity OR node:KnowledgeChunk DETACH DELETE node")
+                _delete_graph_nodes_in_batches(session)
                 for batch in _batch_iter(records.entities, GRAPH_WRITE_BATCH_SIZE):
                     session.run(
                         "UNWIND $rows AS row "

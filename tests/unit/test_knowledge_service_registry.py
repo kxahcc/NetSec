@@ -915,6 +915,10 @@ def test_neo4j_projection_serializes_nested_properties(monkeypatch: pytest.Monke
         def run(self, statement: str, **parameters: Any) -> None:
             calls.append((statement, parameters))
 
+    class _Result:
+        def single(self) -> dict[str, Any]:
+            return {"deleted": 0}
+
     class _Session:
         def __enter__(self) -> "_Session":
             return self
@@ -924,6 +928,7 @@ def test_neo4j_projection_serializes_nested_properties(monkeypatch: pytest.Monke
 
         def run(self, statement: str, **parameters: Any) -> None:
             calls.append((statement, parameters))
+            return _Result()
 
         def execute_write(self, callback: Any) -> None:
             callback(_Transaction())
