@@ -5,6 +5,7 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .llm_json import StructuredTextRunnable
 from .models import KnowledgeQuery
 
 QUERY_REWRITE_PROMPT_VERSION = "netsec-knowledge-query-rewrite/1"
@@ -53,7 +54,9 @@ def build_langchain_query_rewriter(chat_model: Any) -> QueryRewriteRunnable:
                 "You rewrite cybersecurity knowledge-retrieval queries. Produce at most four concise variants that "
                 "improve terminology, product/version, CVE, protocol, prerequisite, validation, or remediation recall. "
                 "Preserve the user's authorized target identifiers exactly and never invent another domain, IP, CIDR, "
-                "account, credential, or target. Return only the structured schema.",
+                "account, credential, or target. Return a single JSON object with three keys named variants, reason "
+                "and confidence. variants is an array of strings, reason is a short string, confidence is a number "
+                "between 0 and 1. Return no markdown fences and no prose outside the JSON object.",
             ),
             (
                 "human",
@@ -63,7 +66,7 @@ def build_langchain_query_rewriter(chat_model: Any) -> QueryRewriteRunnable:
             ),
         ]
     )
-    return prompt | chat_model.with_structured_output(KnowledgeQueryRewriteProposal)
+    return StructuredTextRunnable(prompt | chat_model, KnowledgeQueryRewriteProposal)
 
 
 def rewrite_knowledge_query(

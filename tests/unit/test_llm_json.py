@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from pydantic import BaseModel, ConfigDict, Field
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
+
+from netsec_knowledge_service.llm_json import (
+    StructuredTextRunnable,
+    invoke_structured_text,
+    parse_json_model_content,
+)
+
+
+class _SampleProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    label: str = Field(min_length=1)
+    score: float = Field(ge=0.0, le=1.0)
+
+
+class _FakeChain:
+    def __init__(self, content: Any) -> None:
+        self.content = content
+
+    def invoke(self, input: dict[str, Any]) -> Any:
+        self.seen_input = input
+        return type("Message", (), {"content": self.content})()
+
+
+def test_parse_json_model_content_accepts_fenced_block() -> None:
+    payload = parse_json_model_content('```json\n{"label": "nginx", "score": 0.9}\n```')
+    assert payload == {"label": "nginx", "score": 0.9}
+
+
+def test_parse_json_model_content_accepts_prose_wrapped_json() -> None:
+    payload = parse_json_model_content(
+        'Here is the result: {"label": "nginx", "score": 0.8}. End.'
+    )
+    assert payload == {"label": "nginx", "score": 0.8}
+
+
+def test_parse_json_model_content_rejects_invalid_output() -> None:
+    with pytest.raises(ValueError, match="parseable JSON"):
+        parse_json_model_content("no json here")
+    with pytest.raises(ValueError, match="empty content"):
+        parse_json_model_content("")
+
+
+def test_invoke_structured_text_validates_schema() -> None:
+    chain = _FakeChain('{"label": "cve-2026-0001", "score": 0.95}')
+    proposal = invoke_structured_text(chain, {"query": "q"}, _SampleProposal)
+    assert proposal.label == "cve-2026-0001"
+    assert proposal.score == 0.95
+    assert chain.seen_input == {"query": "q"}
+
+
+def test_invoke_structured_text_rejects_missing_fields() -> None:
+    chain = _FakeChain('{"label": "x"}')
+    with pytest.raises(Exception):
+        invoke_structured_text(chain, {}, _SampleProposal)
+
+
+def test_structured_text_runnable_returns_schema_instance() -> None:
+    runnable = StructuredTextRunnable(_FakeChain('{"label": "http", "score": 0.7}'), _SampleProposal)
+    result = runnable.invoke({})
+    assert isinstance(result, _SampleProposal)
+    assert result.label == "http"

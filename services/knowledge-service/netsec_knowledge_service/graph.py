@@ -9,6 +9,7 @@ from typing import Any, Iterable, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .llm_json import StructuredTextRunnable
 from .models import (
     KnowledgeChunk,
     KnowledgeGraphCandidateStatus,
@@ -207,7 +208,9 @@ def build_langchain_graph_extractor(chat_model: Any, *, batch_mode: bool = False
                     "supplied entity types and relation predicates. A relation must refer to entity keys from the "
                     "same chunk's response. Do not infer a target observation, successful exploit, credential, or "
                     "fact that is absent from the chunk. Return exactly one item per input chunk, echoing its "
-                    "chunk_id verbatim.",
+                    "chunk_id verbatim. Return a single JSON object with one key named items; each item has two "
+                    "keys named chunk_id and proposal; each proposal has two keys named entities and relations. "
+                    "Return no markdown fences and no prose outside the JSON object.",
                 ),
                 (
                     "human",
@@ -217,7 +220,7 @@ def build_langchain_graph_extractor(chat_model: Any, *, batch_mode: bool = False
                 ),
             ]
         )
-        return prompt | chat_model.with_structured_output(KnowledgeGraphExtractionBatchProposal)
+        return StructuredTextRunnable(prompt | chat_model, KnowledgeGraphExtractionBatchProposal)
 
     prompt = ChatPromptTemplate.from_messages(
         [
@@ -227,7 +230,10 @@ def build_langchain_graph_extractor(chat_model: Any, *, batch_mode: bool = False
                 "Every entity and relation must quote an exact source span. Use only the supplied entity types and "
                 "relation predicates. A relation must refer to entity keys from the same response. Do not infer a "
                 "target observation, successful exploit, credential, or fact that is absent from the chunk. Return "
-                "only the structured schema.",
+                "a single JSON object with two keys named entities and relations. Each entity has keys named key, "
+                "entity_type, name, aliases, span_text, span_start, span_end and confidence. Each relation has keys "
+                "named subject_key, predicate, object_key, span_text, span_start, span_end and confidence. Return no "
+                "markdown fences and no prose outside the JSON object.",
             ),
             (
                 "human",
@@ -236,7 +242,7 @@ def build_langchain_graph_extractor(chat_model: Any, *, batch_mode: bool = False
             ),
         ]
     )
-    return prompt | chat_model.with_structured_output(KnowledgeGraphExtractionProposal)
+    return StructuredTextRunnable(prompt | chat_model, KnowledgeGraphExtractionProposal)
 
 
 def graph_candidate_records_for_chunks(
