@@ -746,17 +746,27 @@ class KnowledgeSqlCatalogStore:
         source_id: str,
         version: str,
         candidates: tuple[GraphCandidateRecord, ...],
+        *,
+        replace_all_versions: bool = False,
     ) -> None:
-        """Replace one source version's extraction candidates transactionally."""
+        """Replace a source's extraction candidates transactionally.
+
+        By default only the given version's candidates are replaced.  Document
+        reprocessing bumps the extraction version on every run, so callers that
+        publish a fresh extraction should pass ``replace_all_versions=True`` to
+        avoid leaving stale candidates from older document versions visible.
+        """
 
         now = _utc_now()
         with self.engine.begin() as conn:
-            conn.execute(
-                delete(knowledge_graph_candidates).where(
-                    knowledge_graph_candidates.c.source_id == source_id,
+            delete_statement = delete(knowledge_graph_candidates).where(
+                knowledge_graph_candidates.c.source_id == source_id,
+            )
+            if not replace_all_versions:
+                delete_statement = delete_statement.where(
                     knowledge_graph_candidates.c.version == version,
                 )
-            )
+            conn.execute(delete_statement)
             if candidates:
                 conn.execute(
                     insert(knowledge_graph_candidates),

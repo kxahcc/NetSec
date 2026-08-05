@@ -768,6 +768,7 @@ class KnowledgeDocumentIngestionService:
                             source.source_id,
                             source.version,
                             graph_candidates,
+                            replace_all_versions=True,
                         )
                         graph_extraction = {
                             "status": "synced",
