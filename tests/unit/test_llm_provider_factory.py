@@ -114,6 +114,61 @@ def test_litellm_provider_sends_role_output_budget(monkeypatch) -> None:
     assert result.usage["total_tokens"] == 5
 
 
+def test_litellm_provider_sends_request_timeout(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def completion(**payload):
+        captured.update(payload)
+        return {
+            "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        }
+
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(completion=completion))
+    provider = LiteLLMProvider(
+        LLMConfig(
+            provider="deepseek_official",
+            backend="litellm",
+            base_url="https://api.deepseek.com",
+            api_path="/chat/completions",
+            model="deepseek-v4-flash",
+            auth_env="",
+            timeout_seconds=123.0,
+        )
+    )
+
+    provider.chat([{"role": "user", "content": "ping"}], temperature=0)
+
+    assert captured["timeout"] == 123.0
+
+
+def test_litellm_provider_defaults_request_timeout(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def completion(**payload):
+        captured.update(payload)
+        return {
+            "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        }
+
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(completion=completion))
+    provider = LiteLLMProvider(
+        LLMConfig(
+            provider="deepseek_official",
+            backend="litellm",
+            base_url="https://api.deepseek.com",
+            api_path="/chat/completions",
+            model="deepseek-v4-flash",
+            auth_env="",
+        )
+    )
+
+    provider.chat([{"role": "user", "content": "ping"}], temperature=0)
+
+    assert captured["timeout"] == 600.0
+
+
 def test_provider_factory_routes_modern_providers_through_litellm() -> None:
     provider_cases = {
         "groq": "groq/llama-3.3-70b-versatile",

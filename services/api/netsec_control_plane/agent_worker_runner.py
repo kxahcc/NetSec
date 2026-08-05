@@ -953,6 +953,7 @@ def _run_claimed_task_impl(
         except Exception as exc:  # noqa: BLE001 - converted into a task-visible failure report.
             duration_ms = max(0, round((time.perf_counter() - model_call_started) * 1000))
             safe_error = _safe_worker_error_message(exc)
+            retryable_model_error = _worker_error_is_retryable(exc, stage="model_call")
             _post_model_call_event(
                 client,
                 config,
@@ -965,7 +966,7 @@ def _run_claimed_task_impl(
                 failure_stage="model_call",
                 error_type=type(exc).__name__,
                 error_message=safe_error,
-                retryable=_worker_error_is_retryable(exc, stage="model_call"),
+                retryable=retryable_model_error,
                 summary=_localized(
                     envelope,
                     f"模型调用失败：{type(exc).__name__}: {safe_error}",
@@ -982,6 +983,11 @@ def _run_claimed_task_impl(
                 "请检查角色模型的 provider 配置、API key、base URL 与 fallback chain，然后重试任务。",
                 "Check role model provider configuration, API key, base URL and fallback chain, then retry the task.",
             )
+            retry_next_action = _localized(
+                envelope,
+                "LLM 调用暂时失败（超时或网络异常），任务已回到可认领队列，等待随后自动重试。",
+                "The LLM call failed transiently (timeout or network error); the task is back in the claimable queue and retries automatically.",
+            )
             _post_tool_loop_turn(
                 client,
                 config,
@@ -996,21 +1002,30 @@ def _run_claimed_task_impl(
                     "role": "assistant",
                     "content": f"{provider_failure} {type(exc).__name__}: {safe_error}",
                 },
-                status="failed",
+                status="ready" if retryable_model_error else "failed",
                 summary=provider_failure,
-                next_action=provider_repair,
+                next_action=retry_next_action if retryable_model_error else provider_repair,
                 failure_attribution={
-                    "category": "llm_provider_error",
+                    "category": "llm_provider_transient_error" if retryable_model_error else "llm_provider_error",
                     "error_type": type(exc).__name__,
                     "error": safe_error[:800],
                     "failure_stage": "model_call",
-                    "retryable": _worker_error_is_retryable(exc, stage="model_call"),
-                    "blockers": ("llm_provider_unavailable",),
+                    "retryable": retryable_model_error,
+                    "blockers": ("llm_provider_transient",) if retryable_model_error else ("llm_provider_unavailable",),
                 },
-                repair_actions=("repair_model_provider_configuration", "retry_agent_worker_task"),
+                repair_actions=(
+                    ("retry_agent_worker_task",)
+                    if retryable_model_error
+                    else ("repair_model_provider_configuration", "retry_agent_worker_task")
+                ),
                 update_task=True,
                 release_lease=True,
-                metadata={"provider": provider_meta, "runner_id": runner_id},
+                metadata={
+                    "provider": provider_meta,
+                    "runner_id": runner_id,
+                    "model_call_auto_retry": retryable_model_error,
+                    "model_call_duration_ms": duration_ms,
+                },
             )
             return AgentWorkerTaskSummary(
                 task_id=task_id,
@@ -1018,13 +1033,13 @@ def _run_claimed_task_impl(
                 worker_kind=str(task.get("worker_kind") or ""),
                 host_run_id=str(task.get("host_run_id") or ""),
                 lease_id=lease_id,
-                status="failed",
+                status="ready" if retryable_model_error else "failed",
                 turn_count=turn_index,
                 tool_call_count=total_tool_calls,
                 envelope_count=total_envelopes,
                 summary=provider_failure,
-                next_action=provider_repair,
-                blocker="llm_provider_error",
+                next_action=retry_next_action if retryable_model_error else provider_repair,
+                blocker="llm_provider_transient" if retryable_model_error else "llm_provider_error",
                 execution_id=execution_id,
                 llm_provider=str(provider_meta.get("provider") or ""),
                 llm_model=str(provider_meta.get("model") or ""),
@@ -3595,6 +3610,7 @@ def _build_task_provider(
                         api_path=str(route.get("api_path") or "/chat/completions"),
                         auth_env=str(route.get("auth_env") or ""),
                         max_output_tokens=_safe_int(route.get("max_output_tokens"), default=0) or None,
+                        timeout_seconds=float(route.get("timeout_seconds") or 600.0),
                     )
                 ),
                 configured=not route.get("auth_env") or bool(os.environ.get(str(route.get("auth_env") or ""))),
@@ -3630,6 +3646,7 @@ def _provider_from_status(status: dict[str, Any]) -> LLMProvider:
         model=str(status.get("model") or ""),
         auth_env=str(status.get("auth_env") or ""),
         max_output_tokens=_safe_int(status.get("max_output_tokens"), default=0) or None,
+        timeout_seconds=float(status.get("timeout_seconds") or 600.0),
     )
     return build_provider(config)
 

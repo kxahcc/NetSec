@@ -10,6 +10,8 @@ from agent.llm.base import LLMResult, LLMStreamChunk, extract_message_and_tool_c
 
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
+_DEFAULT_REQUEST_TIMEOUT_SECONDS = 600.0
+
 
 class LiteLLMProvider:
     """Mature multi-provider chat backend for NetSec Agent roles.
@@ -41,6 +43,14 @@ class LiteLLMProvider:
             "model": litellm_model_name(self.config.provider, self.config.model),
             "messages": messages,
             "temperature": temperature,
+            # Bound every provider request: without this, a stalled streaming
+            # connection can block a worker thread indefinitely.  Read/idle
+            # timeouts raise, and the worker auto-requeues retryable failures.
+            "timeout": (
+                float(self.config.timeout_seconds)
+                if self.config.timeout_seconds is not None
+                else _DEFAULT_REQUEST_TIMEOUT_SECONDS
+            ),
         }
         if self.config.max_output_tokens:
             payload["max_tokens"] = int(self.config.max_output_tokens)
@@ -92,6 +102,11 @@ class LiteLLMProvider:
             "messages": messages,
             "temperature": temperature,
             "stream": True,
+            "timeout": (
+                float(self.config.timeout_seconds)
+                if self.config.timeout_seconds is not None
+                else _DEFAULT_REQUEST_TIMEOUT_SECONDS
+            ),
         }
         if self.config.max_output_tokens:
             payload["max_tokens"] = int(self.config.max_output_tokens)
