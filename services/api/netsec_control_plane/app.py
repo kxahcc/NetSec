@@ -3922,7 +3922,10 @@ def create_app(
     ) -> ActionRequestListResponse:
         projection = current_mission_projection(engagement_id)
         if not any(item.conversation_id == conversation_id for item in projection.conversations):
-            raise ValueError(f"unknown conversation {conversation_id} in engagement {engagement_id}")
+            # A session may have been archived or its projection evicted while
+            # the Web still holds the conversation id.  Return an empty list
+            # instead of a 500 so stale conversation pages degrade gracefully.
+            return ActionRequestListResponse(action_requests=(), pending_count=0)
         requests = tuple(item for item in projection.action_requests if item.conversation_id == conversation_id)
         return ActionRequestListResponse(
             action_requests=requests,

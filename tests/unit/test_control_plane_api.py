@@ -5018,6 +5018,20 @@ def test_control_plane_api_can_clear_task_blockers_explicitly() -> None:
     assert cleared.json()["task"]["blockers"] == []
 
 
+def test_control_plane_api_action_requests_for_unknown_conversation_returns_empty() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-action-requests-unknown-conv-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+
+    response = client.get(
+        f"/engagements/{engagement_id}/conversations/session.{engagement_id}.missing.main/action-requests"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["action_requests"] == []
+    assert response.json()["pending_count"] == 0
+
+
 def test_control_plane_api_supports_runtime_task_lease_heartbeat_release_and_retry() -> None:
     client = TestClient(create_app())
     client.post(
