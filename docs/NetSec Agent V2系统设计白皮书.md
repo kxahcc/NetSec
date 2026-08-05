@@ -629,4 +629,6 @@ OpenSearch 和 Neo4j 是可重建投影，但生产使用仍应配置快照和�
 3. 录制回放：recorded provider 配合 fake tools 验证真实 tool-loop，不用规则 planner 冒充模型。
 4. Kali 实机：真实 LiteLLM、数据栈、Ollama、MCP、原生工具和授权目标端到端验证。
 
+除测试层外，产品内提供独立的演示/回放通道：以 `demo_mode=true` 创建的 Engagement 是演示项目（Scope 页面提供“演示模式”入口，默认 `example.test`），嵌入式 Worker 对该项目强制使用录制模型回复（`configs/replay/demo-full-flow.json`）并禁用真实工具执行（`execute_tools=false`），因此不产生任何真实流量、不依赖模型密钥与外部工具；时间线、任务与证据展示和真实项目一致。演示项目与真实项目隔离：标记随 engagement 持久化，Worker 按项目决定运行配置，演示证据不进入正式报告。
+
 Windows 验证可以证明工程结构和理论流程收口，但不能替代 Kali 工具版本、外部服务、真实模型和真实授权目标验证。完整步骤见 [Kali 部署与人工验证指南](./Kali部署与人工验证指南.md)。

@@ -1649,6 +1649,8 @@ curl -fsS -X POST http://127.0.0.1:8000/knowledge/maintenance:run | jq
 
 知识库检索可按任务关闭：`runtime/config/agent-runtime.json` 的 `enable_knowledge_default` 控制新任务默认是否加载 Knowledge（Web Knowledge 页面顶部的“启用知识库检索（默认）”开关），任务接口的 `enable_knowledge` 可逐任务覆盖；关闭后上下文组装跳过嵌入/重排，Skills、MCP 与原生工具不受影响。
 
+演示模式：Scope 页面创建 `demo_mode=true` 的演示项目后，嵌入式 Worker 对该项目强制使用 `configs/replay/demo-full-flow.json` 录制回复并禁用真实工具执行（`execute_tools=false`），不产生真实流量；演示标记随 engagement 持久化（`control_plane_engagements.demo_mode`），演示项目与真实项目在 Worker 运行配置与证据边界上相互隔离。
+
 ### 22.1 之前导入失败时如何恢复
 
 不要把所有异常都当成“清空重导”。先在 Web Knowledge 文档库查看 document、version、ingestion job 和 replication 状态，再按下面三种情况处理。
