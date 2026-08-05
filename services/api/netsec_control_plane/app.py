@@ -26287,6 +26287,19 @@ def _build_agent_prompt_brief(
         if has_auth_wall
         else ""
     )
+    candidate_channel_count = sum(
+        1
+        for finding in (assessment.candidate_findings if assessment is not None else ())
+        if getattr(finding, "channel_type", None) or getattr(finding, "url", None)
+    )
+    parallel_validation_guidance = (
+        f"Parallel validation: {candidate_channel_count} independent attack channels were handed over. "
+        "If they are truly independent, prefer agent_spawn per-channel validators (profiles: sql_injection_validator, "
+        "xss_validator, web_access_control_validator, access_strategy_researcher), then agent_wait and synthesize "
+        "the completion reports; do not validate every channel serially in this context. Keep live subagents <= 4."
+        if agent_role == "supervisor" and candidate_channel_count >= 2
+        else ""
+    )
     system_prompt = (
         f"You are NetSec Agent acting as {agent_role} for engagement {engagement_id}. "
         "You are the judgement layer: choose routes, hypotheses, tools, retrieval needs, and repair attempts from current evidence. "
@@ -26310,6 +26323,7 @@ def _build_agent_prompt_brief(
         f"Enabled Skill catalog: {catalog_preview}.",
         f"Forced Mission Skills: {forced_skill_names}; their complete bodies are attached in forced_skill_contents.",
         access_strategy_guidance,
+        parallel_validation_guidance,
         f"Relevant knowledge: {top_knowledge_sources}.",
         f"Visible callable tools: {top_tool_names}.",
         f"Autonomy envelope: {guidance_policy.autonomy_mode}.",

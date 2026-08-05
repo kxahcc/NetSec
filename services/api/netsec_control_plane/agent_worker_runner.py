@@ -32,6 +32,7 @@ from agent.integrations.mcp import (
     BOOTSTRAP_TOOL_IDS,
     NATIVE_KNOWLEDGE_TOOL_IDS,
     call_registered_tool,
+    mcp_tools_to_deepseek_tools,
     native_tool_runtime_model_tools,
 )
 from agent.storage.evidence import EvidenceStore
@@ -63,6 +64,46 @@ AGENT_GRAPH_TOOL_IDS = frozenset(
 )
 INTERACTION_TOOL_IDS = frozenset({"interaction_start", "interaction_poll"})
 ATTACK_CHAIN_TOOL_IDS = frozenset({"attack_chain_view", "attack_chain_advance"})
+DIRECT_TOOL_PREFERRED = (
+    # Agent/product orchestration tools are always exposed so multi-agent and
+    # Skill flows are first-class function calls instead of hidden wrappers.
+    "agent_view_graph",
+    "agent_spawn",
+    "agent_send_message",
+    "agent_wait",
+    "agent_finish",
+    "agent_stop",
+    "interaction_start",
+    "interaction_poll",
+    "attack_chain_view",
+    "attack_chain_advance",
+    "skill_search",
+    "skill_load",
+    "skill_unload",
+    "skill_suggest",
+    "skill_chain",
+    # Passive/Web surface and validation workhorses.
+    "subfinder",
+    "amass_passive",
+    "dns_resolver",
+    "httpx_probe",
+    "whatweb_fingerprint",
+    "curl_http_probe",
+    "wafw00f",
+    "cdncheck",
+    "nuclei_safe_templates",
+    "ffuf",
+    "sqlmap_safe_probe",
+    "browser_challenge_solve",
+    "browser_verify",
+    "katana",
+    # Host stage workhorses.
+    "nmap_scan",
+    "nmap_service_scan",
+    "naabu",
+    "rustscan_fast_ports",
+    "fscan",
+)
 
 
 @dataclass
@@ -504,10 +545,13 @@ def _run_claimed_task_impl(
     trace.model = str(provider_meta.get("model") or "")
     trace.route = str(provider_meta.get("selected_route") or "")
     trace.stage = "prompt_assembly"
-    messages = _initial_messages(envelope=envelope, task=task)
+    direct_tool_names = _direct_tool_names(envelope=envelope, registry=runtime.registry, cap=20)
+    messages = _initial_messages(envelope=envelope, task=task, direct_tool_names=direct_tool_names)
     if _agent_inbox_messages_from_task(task):
         _clear_agent_inbox(client, config, task_path=task_path, task=task)
-    tools = native_tool_runtime_model_tools(include_knowledge=True) if config.dynamic_bootstrap_tools else []
+    tools = native_tool_runtime_model_tools(include_knowledge=True)
+    if config.dynamic_bootstrap_tools:
+        tools.extend(_direct_model_tools(envelope=envelope, cap=20))
     total_tool_calls = 0
     total_envelopes = 0
     total_llm_tokens = 0
@@ -4069,12 +4113,171 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
     return base
 
 
-def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list[dict[str, Any]]:
+def _direct_model_tools(
+    *,
+    envelope: dict[str, Any],
+    registry: ToolRegistry | None = None,
+    cap: int = 20,
+) -> list[dict[str, Any]]:
+    """Return bounded native/MCP function schemas the model can call directly.
+
+    Mature coding agents expose their real tool set with schemas instead of
+    forcing every call through a discover-then-nest wrapper.  We keep the
+    discovery tools for the long tail, but also expose a phase-bounded,
+    availability-checked subset (Agent coordination, Skill, native Kali
+    adapters and approved MCP tools) so the model can call them by name.
+    """
+
+    catalog = envelope.get("tool_catalog") if isinstance(envelope.get("tool_catalog"), dict) else {}
+    rows: dict[str, dict[str, Any]] = {}
+    for key in ("callable_tools", "external_mcp_tools"):
+        for item in catalog.get(key) or ():
+            if not isinstance(item, dict):
+                continue
+            tool_id = str(item.get("tool_id") or "").strip()
+            if not tool_id or tool_id in BOOTSTRAP_TOOL_IDS or tool_id in NATIVE_KNOWLEDGE_TOOL_IDS:
+                continue
+            if not bool(item.get("callable", True)):
+                continue
+            rows[tool_id] = item
+    if registry is not None:
+        # Agent/product coordination and Skill tools must be visible to every
+        # role regardless of phase filters: they are the harness itself, not
+        # target-facing capabilities.
+        product_tool_ids = {
+            str(item)
+            for item in (
+                *AGENT_GRAPH_TOOL_IDS,
+                *INTERACTION_TOOL_IDS,
+                *ATTACK_CHAIN_TOOL_IDS,
+                "skill_search",
+                "skill_load",
+                "skill_unload",
+                "skill_suggest",
+                "skill_chain",
+            )
+        }
+        for tool in registry.to_deepseek_tools():
+            function = tool.get("function") if isinstance(tool.get("function"), dict) else {}
+            name = str(function.get("name") or "")
+            if name not in product_tool_ids or name in rows:
+                continue
+            rows[name] = {
+                "tool_id": name,
+                "title": name,
+                "source": "native_registry",
+                "callable": True,
+                "input_schema": function.get("parameters") or {},
+                "phases": ("all",),
+                "risk_level": "low",
+                "notes": str(function.get("description") or ""),
+            }
+    if not rows:
+        return []
+
+    current_phase = str(envelope.get("node_phase") or "").strip().lower()
+
+    def _phase_overlap(row: dict[str, Any]) -> bool:
+        if not current_phase:
+            return False
+        phases = tuple(str(part).lower() for part in (row.get("phases") or ()))
+        return current_phase in phases or any(current_phase in part or part in current_phase for part in phases)
+
+    def _sort_key(row: dict[str, Any]) -> tuple[int, int, int, str]:
+        tool_id = str(row.get("tool_id") or "")
+        preferred = tool_id in DIRECT_TOOL_PREFERRED
+        mcp = str(row.get("source") or "") == "external_mcp"
+        return (
+            0 if preferred else 1,
+            0 if _phase_overlap(row) else 1,
+            0 if mcp else 2,
+            tool_id,
+        )
+
+    preferred = sorted(
+        (row for row in rows.values() if str(row.get("tool_id") or "") in DIRECT_TOOL_PREFERRED),
+        key=lambda row: (DIRECT_TOOL_PREFERRED.index(str(row.get("tool_id") or "")), str(row.get("tool_id") or "")),
+    )
+    mcp_rows = sorted(
+        (row for row in rows.values() if str(row.get("source") or "") == "external_mcp"),
+        key=lambda row: str(row.get("tool_id") or ""),
+    )
+    others = sorted(rows.values(), key=_sort_key)
+
+    def _append(row: dict[str, Any]) -> None:
+        tool_id = str(row.get("tool_id") or "")
+        if tool_id in seen or len(result) >= cap:
+            return
+        schema = row.get("input_schema") if isinstance(row.get("input_schema"), dict) else {}
+        if not schema and row.get("input_keys"):
+            schema = {
+                "type": "object",
+                "properties": {key: {"type": "string"} for key in row["input_keys"]},
+            }
+        seen.add(tool_id)
+        title = str(row.get("title") or "")
+        description = " ".join(
+            part
+            for part in (
+                title,
+                str(row.get("notes") or ""),
+                str(row.get("usage_hint") or ""),
+            )
+            if part
+        ).strip()[:700]
+        result.append(
+            {
+                "name": tool_id,
+                "title": title or tool_id,
+                "description": description or tool_id,
+                "inputSchema": schema or {"type": "object", "properties": {}},
+                "annotations": {
+                    "readOnlyHint": str(row.get("risk_level") or "") in {"low", "info"},
+                    "destructiveHint": bool(row.get("requires_human_gate")),
+                    "idempotentHint": True,
+                    "riskLevel": str(row.get("risk_level") or "unknown"),
+                },
+            }
+        )
+
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    mcp_budget = min(6, max(2, cap // 5))
+    preferred_budget = max(0, cap - mcp_budget)
+    for row in preferred[:preferred_budget]:
+        _append(row)
+    for row in mcp_rows[:mcp_budget]:
+        _append(row)
+    for row in others:
+        _append(row)
+    return mcp_tools_to_deepseek_tools(result)
+
+
+def _direct_tool_names(
+    *,
+    envelope: dict[str, Any],
+    registry: ToolRegistry | None = None,
+    cap: int = 20,
+) -> tuple[str, ...]:
+    return tuple(
+        str((item.get("function") or {}).get("name") or "")
+        for item in _direct_model_tools(envelope=envelope, registry=registry, cap=cap)
+        if (item.get("function") or {}).get("name")
+    )
+
+
+def _initial_messages(
+    *,
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    direct_tool_names: tuple[str, ...] = (),
+) -> list[dict[str, Any]]:
     system = str(envelope.get("system_prompt") or "").strip()
     if not system:
         system = (
             "You are a NetSec Agent worker. Decide the next action using ReAct-style tool calls when useful. "
-            "Use tool_search/tool_detail/resource_read/prompt_get/online_search/tool_call instead of inventing hidden tools. "
+            "Use the exposed function tools directly by name; use tool_search/tool_detail/tool_call only for tools "
+            "outside the direct set. "
             "Keep claims separated from evidence and stay within the approved target boundary."
         )
     response_contract = envelope.get("response_contract") if isinstance(envelope.get("response_contract"), dict) else {}
@@ -4120,6 +4323,7 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
         "failure_categories": envelope.get("failure_categories"),
         "tool_loop_policy": envelope.get("tool_loop_policy"),
         "node_output_contract": _node_output_contract(envelope=envelope, task=task),
+        "direct_tool_names": list(direct_tool_names),
         "budget": envelope.get("budget"),
         "response_format": {
             "type": "json_object",

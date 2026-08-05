@@ -66,6 +66,7 @@ class AgentToolCapability(BaseModel):
     requires_adapter: bool = False
     requires_review: bool = False
     input_keys: tuple[str, ...] = Field(default_factory=tuple)
+    input_schema: dict[str, Any] = Field(default_factory=dict)
     output_parser: str | None = None
     retry_strategies: tuple[str, ...] = Field(default_factory=tuple)
     notes: str = ""
@@ -223,6 +224,24 @@ def build_agent_tool_catalog(
         allowed_tool_groups=allowed_tool_groups,
         blocked_tool_groups=blocked_tool_groups,
     )
+    native_schema_by_id = {
+        str((item.get("function") or {}).get("name") or ""): (
+            (item.get("function") or {}).get("parameters") or {}
+        )
+        for item in registry.to_deepseek_tools()
+        if isinstance(item, dict) and isinstance(item.get("function"), dict)
+    }
+    mcp_schema_by_id = {
+        f"external_mcp:{schema.server_id}:{schema.tool_name}": schema.input_schema
+        for schema in external_mcp_tool_schemas
+    }
+
+    def _enrich_schema(row: AgentToolCapability) -> AgentToolCapability:
+        schema = native_schema_by_id.get(row.tool_id) or mcp_schema_by_id.get(row.tool_id)
+        if not schema:
+            return row
+        return row.model_copy(update={"input_schema": dict(schema)})
+
     # The LLM-visible catalog must only contain tool ids that the Agent
     # Worker's Tool Runtime registry can actually execute.  The legacy
     # v2_* capability specs had no executor and were advertised to the model,
@@ -239,6 +258,8 @@ def build_agent_tool_catalog(
         blocked_tool_groups=blocked_tool_groups,
         include_hidden=include_hidden,
     )
+    registered_tools = tuple(_enrich_schema(tool) for tool in registered_tools)
+    external_mcp_tools = tuple(_enrich_schema(tool) for tool in external_mcp_tools)
     unregistered = (
         _available_unregistered_capabilities(registry, max_unregistered=12)
         if include_unregistered
@@ -278,10 +299,11 @@ def build_agent_tool_catalog(
         mcp_servers_path=mcp_servers_path,
         phase_filters=phase_filters,
         discovery_strategy=(
-            "Expose a compact set of built-in function tools first: search capabilities, inspect exact schemas, "
-            "read resources/prompts, then call a registered native adapter through tool_call. Kali tools are "
-            "platform-owned native adapters with policy/parser/evidence metadata. External MCP is an optional "
-            "client connector layer for operator-provided MCP servers, not the default way to wrap local Kali tools."
+            "A phase-bounded set of registered native, Skill, Agent-coordination and approved MCP tools is exposed "
+            "directly with full schemas; call them by name. Built-in discovery tools (tool_search/tool_detail/"
+            "resource_read/online_search/tool_call) remain available for the long tail and for exact schema review. "
+            "Kali tools are platform-owned native adapters with policy/parser/evidence metadata; External MCP is an "
+            "operator-approved connector layer, not the default way to wrap local Kali tools."
         ),
         tool_runtime_model="builtin_function_tools_plus_native_kali_adapters_with_optional_external_mcp_clients",
         bootstrap_tools=bootstrap_tools,
@@ -748,6 +770,7 @@ def _external_mcp_tool_capability_from_schema(
         requires_adapter=not allowed,
         requires_review=not bool(server and server.approval_status == "approved"),
         input_keys=input_keys,
+        input_schema=dict(input_schema),
         output_parser="external_mcp_result_parser",
         retry_strategies=("refresh_mcp_tool_schema", "disable_external_connector", "switch_native_adapter"),
         notes=schema.notes or schema.description,
@@ -795,6 +818,7 @@ def _bootstrap_capability(item: dict[str, Any]) -> AgentToolCapability:
         availability="internal",
         callable=True,
         input_keys=tuple(_dict(_dict(item.get("inputSchema")).get("properties")).keys()),
+        input_schema=_dict(item.get("inputSchema")),
         notes=str(item.get("description") or ""),
         usage_hint="Bootstrap only: discover/read/route capabilities before target-facing execution.",
         mcp_name=name,
