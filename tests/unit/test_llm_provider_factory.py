@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import sys
+import socket
+import urllib.error
 from types import SimpleNamespace
+
+import pytest
 
 from agent.core.models import LLMConfig
 from agent.llm.factory import build_provider
@@ -86,6 +90,94 @@ def test_provider_factory_auto_keeps_litellm_for_non_openai_compatible() -> None
     )
 
     assert isinstance(provider, LiteLLMProvider)
+
+
+def test_openai_compatible_chat_retries_transient_connection_reset(monkeypatch) -> None:
+    import agent.llm.openai_compatible as compatible_module
+
+    calls: list[object] = []
+
+    def fake_post_json(url, payload, headers):
+        calls.append(url)
+        if len(calls) < 3:
+            raise urllib.error.URLError(socket.gaierror(104, "Connection reset by peer"))
+        return {
+            "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        }
+
+    monkeypatch.setattr(compatible_module, "post_json", fake_post_json)
+    provider = OpenAICompatibleProvider(
+        LLMConfig(
+            provider="deepseek_official",
+            backend="openai_compatible",
+            base_url="https://api.deepseek.com",
+            api_path="/chat/completions",
+            model="deepseek-v4-flash",
+            auth_env="",
+        )
+    )
+
+    result = provider.chat([{"role": "user", "content": "ping"}], temperature=0)
+
+    assert len(calls) == 3
+    assert result.usage["total_tokens"] == 2
+
+
+def test_openai_compatible_chat_does_not_retry_client_error(monkeypatch) -> None:
+    import agent.llm.openai_compatible as compatible_module
+
+    calls: list[object] = []
+
+    def fake_post_json(url, payload, headers):
+        calls.append(url)
+        raise urllib.error.HTTPError(url, 400, "Bad Request", {}, None)
+
+    monkeypatch.setattr(compatible_module, "post_json", fake_post_json)
+    provider = OpenAICompatibleProvider(
+        LLMConfig(
+            provider="deepseek_official",
+            backend="openai_compatible",
+            base_url="https://api.deepseek.com",
+            api_path="/chat/completions",
+            model="deepseek-v4-flash",
+            auth_env="",
+        )
+    )
+
+    with pytest.raises(urllib.error.HTTPError):
+        provider.chat([{"role": "user", "content": "ping"}], temperature=0)
+    assert len(calls) == 1
+
+
+def test_openai_compatible_stream_retries_pre_first_byte_reset(monkeypatch) -> None:
+    import agent.llm.openai_compatible as compatible_module
+
+    calls: list[object] = []
+
+    def fake_stream(url, payload, headers):
+        calls.append(url)
+        if len(calls) < 3:
+            raise urllib.error.URLError(socket.gaierror(104, "Connection reset by peer"))
+        yield SimpleNamespace(content="ok", reasoning="", tool_call_deltas=(), usage={}, done=False)
+        yield SimpleNamespace(content="", reasoning="", tool_call_deltas=(), usage={}, done=True)
+
+    monkeypatch.setattr(compatible_module, "streamed_openai_chunks", fake_stream)
+    provider = OpenAICompatibleProvider(
+        LLMConfig(
+            provider="deepseek_official",
+            backend="openai_compatible",
+            base_url="https://api.deepseek.com",
+            api_path="/chat/completions",
+            model="deepseek-v4-flash",
+            auth_env="",
+        )
+    )
+
+    chunks = list(provider.chat_stream([{"role": "user", "content": "ping"}], temperature=0))
+
+    assert len(calls) == 3
+    assert any(getattr(chunk, "done", False) for chunk in chunks)
 
 
 def test_usage_normalizes_deepseek_and_nested_prompt_cache_tokens() -> None:

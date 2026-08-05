@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import os
+import socket
+import time
+import urllib.error
 from typing import Any
 
 from agent.core.models import LLMConfig
@@ -13,6 +16,22 @@ from agent.llm.base import (
     post_json,
     streamed_openai_chunks,
 )
+
+MAX_PROVIDER_RETRIES = 5
+
+
+def _is_transient_provider_error(exc: BaseException) -> bool:
+    """Return True for network jitter and retryable provider status codes."""
+
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in {408, 429} or exc.code >= 500
+    return isinstance(exc, (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError, OSError))
+
+
+def _provider_retry_delay(attempt: int) -> float:
+    # 1s, 2s, 4s, 8s backoff capped at 30s; five total attempts absorb
+    # transient resets without bouncing the whole Agent task back to ready.
+    return min(30.0, float(2 ** attempt))
 
 
 class OpenAICompatibleProvider:
@@ -47,9 +66,19 @@ class OpenAICompatibleProvider:
             payload["tool_choice"] = tool_choice
 
         url = self.config.base_url.rstrip("/") + "/" + self.config.api_path.lstrip("/")
-        raw = post_json(url, payload, headers=bearer_headers(self.config.auth_env))
-        message, tool_calls = extract_message_and_tool_calls(raw)
-        return LLMResult(raw=raw, message=message, tool_calls=tool_calls, usage=extract_usage(raw))
+        headers = bearer_headers(self.config.auth_env)
+        last_exc: BaseException | None = None
+        for attempt in range(1, MAX_PROVIDER_RETRIES + 1):
+            try:
+                raw = post_json(url, payload, headers=headers)
+                message, tool_calls = extract_message_and_tool_calls(raw)
+                return LLMResult(raw=raw, message=message, tool_calls=tool_calls, usage=extract_usage(raw))
+            except Exception as exc:  # noqa: BLE001 - provider transport errors are classified below.
+                last_exc = exc
+                if attempt >= MAX_PROVIDER_RETRIES or not _is_transient_provider_error(exc):
+                    raise
+                time.sleep(_provider_retry_delay(attempt))
+        raise RuntimeError("unreachable") from last_exc
 
     def chat_stream(
         self,
@@ -70,7 +99,25 @@ class OpenAICompatibleProvider:
             payload["tools"] = tools
             payload["tool_choice"] = tool_choice
         url = self.config.base_url.rstrip("/") + "/" + self.config.api_path.lstrip("/")
-        yield from streamed_openai_chunks(url, payload, headers=bearer_headers(self.config.auth_env))
+        headers = bearer_headers(self.config.auth_env)
+        last_exc: BaseException | None = None
+        for attempt in range(1, MAX_PROVIDER_RETRIES + 1):
+            yielded_any = False
+            try:
+                for chunk in streamed_openai_chunks(url, payload, headers=headers):
+                    yielded_any = True
+                    yield chunk
+                    if chunk.done:
+                        return
+            except Exception as exc:  # noqa: BLE001 - provider transport errors are classified below.
+                last_exc = exc
+                # Never retry a stream that already yielded tokens: the caller
+                # already saw partial content, so a fresh request would
+                # duplicate observations.  Retry only pre-first-byte resets.
+                if yielded_any or attempt >= MAX_PROVIDER_RETRIES or not _is_transient_provider_error(exc):
+                    raise
+                time.sleep(_provider_retry_delay(attempt))
+        raise RuntimeError("unreachable") from last_exc
 
     def _require_api_key(self) -> None:
         if self.config.auth_env and not os.environ.get(self.config.auth_env):
