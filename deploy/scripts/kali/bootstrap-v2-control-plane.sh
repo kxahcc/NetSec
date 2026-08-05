@@ -83,6 +83,7 @@ cat <<EOF
 NetSec Agent V2 control plane is ready.
 
 Start it with:
+  export PATH="$HOME/.local/bin:$HOME/go/bin:$PATH"
   source .venv/bin/activate
   python -m netsec_control_plane --host ${HOST} --port ${PORT}
 

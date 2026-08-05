@@ -24,6 +24,7 @@ The normal full Kali preparation path is:
 
 ```bash
 bash deploy/scripts/kali/bootstrap-kali-product.sh
+export PATH="$HOME/.local/bin:$HOME/go/bin:$PATH"
 source .venv/bin/activate
 python -m netsec_control_plane --host 127.0.0.1 --port 8000
 ```
