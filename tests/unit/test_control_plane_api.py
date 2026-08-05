@@ -634,6 +634,62 @@ def test_control_plane_api_plans_operator_intake_from_natural_language() -> None
     assert "operator_intake:commit" in payload["next_actions"]
 
 
+def test_runtime_task_knowledge_enabled_resolves_intent_and_explicit_override() -> None:
+    from netsec_control_plane.agent_runtime import (
+        AgentRuntimeTaskCreateRequest,
+        task_from_create_request,
+    )
+    from netsec_control_plane.app import _runtime_task_knowledge_enabled
+
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-knowledge-toggle-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    intake_plan = client.post(
+        "/operator-intake:plan",
+        json={
+            "message": "Authorized web assessment for example.test.",
+            "skill_mode": "auto",
+            "knowledge_enabled": False,
+        },
+    ).json()
+    store.append_event(
+        engagement_id,
+        event_type="operator_intake.committed",
+        actor="operator",
+        payload={
+            "schema_version": intake_plan["schema_version"],
+            "plan_id": intake_plan["plan_id"],
+            "plan": intake_plan,
+            "operator_message": intake_plan["normalized_goal"],
+            "message_hash": intake_plan["message_hash"],
+            "start_phase": intake_plan["start_phase"],
+        },
+    )
+
+    def make_task(enable_knowledge: bool | None = None) -> Any:
+        kwargs: dict[str, Any] = {
+            "agent_role": "web_asset_intelligence",
+            "title": "KB toggle worker",
+            "objective": "Exercise knowledge toggle.",
+        }
+        if enable_knowledge is not None:
+            kwargs["enable_knowledge"] = enable_knowledge
+        return task_from_create_request(
+            engagement_id=engagement_id,
+            current_phase="web_surface_assessment",
+            request=AgentRuntimeTaskCreateRequest(**kwargs),
+        )
+
+    implicit = make_task()
+    assert "knowledge_enabled" not in implicit.metadata
+    assert _runtime_task_knowledge_enabled(store, implicit, default=True) is False
+
+    explicit_on = make_task(enable_knowledge=True)
+    assert explicit_on.metadata.get("knowledge_enabled") is True
+    assert _runtime_task_knowledge_enabled(store, explicit_on, default=True) is True
+
+
 def test_control_plane_api_replans_with_explicit_operator_targets() -> None:
     client = TestClient(create_app())
 

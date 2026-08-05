@@ -63,6 +63,7 @@ export interface AgentRuntimeConfigDocument {
   max_parallel_tasks_per_engagement: number;
   max_turns_per_task: number;
   max_total_turns_per_task: number;
+  enable_knowledge_default: boolean;
   updated_at: string;
   updated_by: string;
 }

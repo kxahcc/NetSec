@@ -28,17 +28,21 @@ def test_agent_runtime_config_defaults_and_persistence(tmp_path: Path) -> None:
     document = store.get_document()
     assert document.max_parallel_tasks_per_engagement == 4
     assert document.max_tasks_per_engagement == 4
+    assert document.enable_knowledge_default is True
 
     result = store.update(
         AgentRuntimeConfigUpdate(
             max_parallel_tasks_per_engagement=2,
             max_tasks_per_engagement=8,
+            enable_knowledge_default=False,
             actor_id="test",
         )
     )
     assert result.saved.max_parallel_tasks_per_engagement == 2
     assert result.saved.max_tasks_per_engagement == 8
+    assert result.saved.enable_knowledge_default is False
     assert "max_parallel_tasks_per_engagement" in result.changed_fields
+    assert "enable_knowledge_default" in result.changed_fields
 
     limits = store.effective_limits(
         fallback_max_tasks=4,
@@ -50,6 +54,7 @@ def test_agent_runtime_config_defaults_and_persistence(tmp_path: Path) -> None:
 
     reloaded = LocalAgentRuntimeConfigStore(tmp_path / "agent-runtime.json").get_document()
     assert reloaded.max_parallel_tasks_per_engagement == 2
+    assert reloaded.enable_knowledge_default is False
 
 
 def test_subagent_profile_override_merge_and_effective_list(tmp_path: Path) -> None:

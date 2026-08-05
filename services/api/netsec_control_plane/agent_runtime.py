@@ -242,6 +242,7 @@ class AgentRuntimeTaskCreateRequest(BaseModel):
     priority: int = Field(default=50, ge=0, le=100)
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
     metadata: dict[str, Any] = Field(default_factory=dict)
+    enable_knowledge: bool = True
 
 
 class AgentRuntimeTaskUpdateRequest(BaseModel):
@@ -664,7 +665,15 @@ def task_from_create_request(
         session_id=session_id,
         priority=request.priority,
         next_action="Schedule this task when dependencies, scope, and resource budget are ready.",
-        metadata={"execution_owner": "agent_worker", **request.metadata},
+        metadata={
+            "execution_owner": "agent_worker",
+            **(
+                {"knowledge_enabled": request.enable_knowledge}
+                if "enable_knowledge" in request.model_fields_set
+                else {}
+            ),
+            **request.metadata,
+        },
     )
 
 

@@ -16771,6 +16771,11 @@ def create_app(
             if isinstance(previous_framework.get("retrieval_guard"), dict)
             else {}
         )
+        enable_knowledge = _runtime_task_knowledge_enabled(
+            active_store,
+            task,
+            default=active_agent_runtime_config_store.get_document().enable_knowledge_default,
+        )
         return _build_agent_context_response(
             engagement_id,
             AgentContextRequest(
@@ -16796,6 +16801,7 @@ def create_app(
             knowledge_catalog_store=active_knowledge_catalog_store,
             tools_path=active_settings.tools_path,
             mcp_servers_path=active_mcp_connector_store.catalog_path(),
+            enable_knowledge=enable_knowledge,
         )
 
     def _runtime_task_context_role(
@@ -17759,6 +17765,43 @@ def create_app(
         request: AgentRuntimeDispatchRequest,
         context: AgentContextResponse,
     ) -> AgentRuntimeDispatchExecution:
+        knowledge_enabled = _runtime_task_knowledge_enabled(
+            active_store,
+            task,
+            default=active_agent_runtime_config_store.get_document().enable_knowledge_default,
+        )
+        if not knowledge_enabled:
+            event = active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.knowledge_skipped",
+                actor=request.actor_id,
+                run_id=task.host_run_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_dispatch/1",
+                    "task_id": task.task_id,
+                    "context_fingerprint": context.context_fingerprint,
+                    "reason": "knowledge_retrieval_disabled",
+                },
+            )
+            return AgentRuntimeDispatchExecution(
+                status="completed",
+                summary="Knowledge retrieval disabled for this task; Skills, MCP and native tools remain available.",
+                next_action="Enable knowledge on this task or in Agent runtime config to resume retrieval.",
+                blockers=(),
+                context_fingerprint=context.context_fingerprint,
+                context_plan_summary=_runtime_task_context_plan_summary(context),
+                context_recommended_actions=context.context_plan.recommended_actions,
+                metrics={
+                    "knowledge_hit_count": 0,
+                    "knowledge_disabled": True,
+                },
+                metadata={
+                    "knowledge_disabled": True,
+                    "tool_names": [],
+                    "dedupe_key": f"{task.task_id}:knowledge_disabled:{context.context_fingerprint}",
+                },
+                events=(event,),
+            )
         knowledge_lane = _context_plan_lane(context, "knowledge")
         status = "completed" if context.knowledge_hits else "deferred"
         blockers = (
@@ -23636,6 +23679,32 @@ def _latest_operator_intake_event(events: tuple[AgentEvent, ...]) -> AgentEvent 
     return None
 
 
+def _runtime_task_knowledge_enabled(
+    store: ControlPlaneStore,
+    task: AgentRuntimeTask,
+    *,
+    default: bool,
+) -> bool:
+    """Resolve whether a runtime task should load Knowledge into context.
+
+    Explicit per-task metadata wins; otherwise the latest operator intake
+    plan intent is honored; finally the Agent runtime default applies.  The
+    lookup is best-effort so a malformed/absent plan never crashes assembly.
+    """
+
+    if "knowledge_enabled" in task.metadata:
+        return bool(task.metadata.get("knowledge_enabled"))
+    try:
+        latest_plan = _operator_intake_plan_from_event(
+            _latest_operator_intake_event(store.list_events(task.engagement_id))
+        )
+        if latest_plan is not None and latest_plan.runtime_config.knowledge_default == "disabled":
+            return False
+    except Exception:  # noqa: BLE001 - context assembly must never fail on intent lookup.
+        pass
+    return bool(default)
+
+
 def _operator_intake_plan_from_event(event: AgentEvent | None) -> OperatorIntakePlan | None:
     if event is None:
         return None
@@ -24005,6 +24074,7 @@ def _build_agent_context_response(
     knowledge_catalog_store: KnowledgeCatalogStore | None = None,
     tools_path: str = "configs/tool-registry.yaml",
     mcp_servers_path: str = "configs/runtime.defaults.yaml",
+    enable_knowledge: bool = True,
 ) -> AgentContextResponse:
     engagement = store.get_engagement(engagement_id)
     events = store.list_events(engagement_id)
@@ -24177,32 +24247,38 @@ def _build_agent_context_response(
         flow_state=flow_state,
     )
     knowledge_bootstrap_warning = ""
-    knowledge_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-context-knowledge")
-    knowledge_future = knowledge_executor.submit(
-        _search_agent_knowledge,
-        knowledge_query,
-        knowledge_registry=knowledge_registry,
-        knowledge_sql_store=knowledge_sql_store,
-        knowledge_embedding_provider=knowledge_embedding_provider,
-        knowledge_catalog_store=knowledge_catalog_store,
-    )
-    try:
-        knowledge_hits = knowledge_future.result(timeout=8.0)
-    except FutureTimeoutError:
-        knowledge_future.cancel()
-        knowledge_hits = ()
-        knowledge_bootstrap_warning = (
-            "Knowledge bootstrap exceeded 8 seconds and was skipped; "
-            "the Agent may use knowledge_search after the first model turn."
+    knowledge_hits: tuple[Any, ...] = ()
+    if enable_knowledge:
+        knowledge_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-context-knowledge")
+        knowledge_future = knowledge_executor.submit(
+            _search_agent_knowledge,
+            knowledge_query,
+            knowledge_registry=knowledge_registry,
+            knowledge_sql_store=knowledge_sql_store,
+            knowledge_embedding_provider=knowledge_embedding_provider,
+            knowledge_catalog_store=knowledge_catalog_store,
         )
-    except Exception as exc:
-        knowledge_hits = ()
+        try:
+            knowledge_hits = knowledge_future.result(timeout=8.0)
+        except FutureTimeoutError:
+            knowledge_future.cancel()
+            knowledge_hits = ()
+            knowledge_bootstrap_warning = (
+                "Knowledge bootstrap exceeded 8 seconds and was skipped; "
+                "the Agent may use knowledge_search after the first model turn."
+            )
+        except Exception as exc:
+            knowledge_hits = ()
+            knowledge_bootstrap_warning = (
+                f"Knowledge bootstrap degraded after {type(exc).__name__}; "
+                "the Agent may retry with knowledge_search after startup."
+            )
+        finally:
+            knowledge_executor.shutdown(wait=False, cancel_futures=True)
+    else:
         knowledge_bootstrap_warning = (
-            f"Knowledge bootstrap degraded after {type(exc).__name__}; "
-            "the Agent may retry with knowledge_search after startup."
+            "Knowledge retrieval disabled for this task; Skills, MCP and native tools remain available."
         )
-    finally:
-        knowledge_executor.shutdown(wait=False, cancel_futures=True)
     selected_knowledge_refs, _selection_event = _mission_knowledge_selection(
         events,
         mission_id=mission_id,

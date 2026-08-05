@@ -26,6 +26,7 @@ class AgentRuntimeConfigDocument(BaseModel):
     max_parallel_tasks_per_engagement: int = Field(default=4, ge=1, le=16)
     max_turns_per_task: int = Field(default=16, ge=1, le=64)
     max_total_turns_per_task: int = Field(default=120, ge=1, le=500)
+    enable_knowledge_default: bool = True
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_by: str = "system"
 
@@ -37,6 +38,7 @@ class AgentRuntimeConfigUpdate(BaseModel):
     max_parallel_tasks_per_engagement: int | None = Field(default=None, ge=1, le=16)
     max_turns_per_task: int | None = Field(default=None, ge=1, le=64)
     max_total_turns_per_task: int | None = Field(default=None, ge=1, le=500)
+    enable_knowledge_default: bool | None = None
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
 
 
