@@ -137,7 +137,11 @@ scope:
 
 llm:
   provider: deepseek_official
-  backend: auto
+  # DeepSeek is an OpenAI-compatible endpoint; use the direct client so the
+  # worker never depends on LiteLLM's external cost-map/telemetry fetches in
+  # restricted Kali networks.  LiteLLM remains available for providers that
+  # need its normalization layer by selecting backend: litellm explicitly.
+  backend: openai_compatible
   base_url: https://api.deepseek.com
   api_path: /chat/completions
   model: deepseek-v4-pro

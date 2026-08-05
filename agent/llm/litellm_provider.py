@@ -9,6 +9,11 @@ from agent.llm.base import LLMResult, LLMStreamChunk, extract_message_and_tool_c
 
 
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+# Prevent LiteLLM from reaching GitHub (model cost map) and its telemetry
+# endpoint on every call when the network is restricted.  The cost map is
+# bundled locally with the installed package; the flag makes LiteLLM use it
+# instead of fetching the remote JSON.
+os.environ.setdefault("LITELLM_TELEMETRY", "False")
 
 _DEFAULT_REQUEST_TIMEOUT_SECONDS = 600.0
 
@@ -38,6 +43,7 @@ class LiteLLMProvider:
             raise RuntimeError(
                 "LiteLLM backend is not installed. Install requirements.txt or set provider backend to auto/openai_compatible."
             ) from exc
+        litellm.telemetry = False
 
         payload: dict[str, Any] = {
             "model": litellm_model_name(self.config.provider, self.config.model),
@@ -96,6 +102,7 @@ class LiteLLMProvider:
             raise RuntimeError(
                 "LiteLLM backend is not installed. Install requirements.txt or set provider backend to auto/openai_compatible."
             ) from exc
+        litellm.telemetry = False
 
         payload: dict[str, Any] = {
             "model": litellm_model_name(self.config.provider, self.config.model),
