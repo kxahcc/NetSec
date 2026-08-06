@@ -1,0 +1,106 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from netsec_control_plane.browser_sessions import (  # noqa: E402
+    BrowserSessionCreateRequest,
+    BrowserSessionStore,
+    detect_challenge,
+)
+
+
+def test_detect_challenge_classifies_providers() -> None:
+    assert detect_challenge(
+        response_status=403,
+        response_headers={"Ruix": "Mozilla", "Server": "nginx"},
+        response_body_preview="",
+    )["challenge_kind"] == "ruiyin"
+    assert detect_challenge(
+        response_status=403,
+        response_headers={"cf-chl": "1", "cf-ray": "abc"},
+        response_body_preview="challenge",
+    )["challenge_kind"] == "cloudflare"
+    assert detect_challenge(
+        response_status=403,
+        response_headers={"Akamai": "x", "_abck": "1"},
+        response_body_preview="",
+    )["challenge_kind"] == "akamai"
+    assert detect_challenge(
+        response_status=403,
+        response_headers={"awswaf-token": "x"},
+        response_body_preview="",
+    )["challenge_kind"] == "aws_waf"
+    assert detect_challenge(
+        response_status=403,
+        response_headers={},
+        response_body_preview="Please enable JavaScript and continue",
+    )["challenge_kind"] == "generic_js"
+    assert detect_challenge(
+        response_status=200,
+        response_headers={},
+        response_body_preview="captcha required",
+    )["challenge_kind"] == "captcha"
+    assert detect_challenge(
+        response_status=200,
+        response_headers={"content-type": "text/html"},
+        response_body_preview="welcome",
+    )["challenge_kind"] == "none"
+
+
+def test_detect_challenge_recommends_browser_solve() -> None:
+    result = detect_challenge(
+        response_status=403,
+        response_headers={"cf-chl": "1"},
+        response_body_preview="challenge",
+    )
+    assert result["recommended_action"] == "browser_solve"
+    captcha = detect_challenge(
+        response_status=200,
+        response_headers={},
+        response_body_preview="captcha",
+    )
+    assert captcha["recommended_action"] == "captcha_human"
+
+
+def test_browser_session_store_roundtrip_and_observation(tmp_path: Path) -> None:
+    store = BrowserSessionStore(tmp_path / "browser-sessions.json")
+    session = store.create(
+        "eng-1",
+        BrowserSessionCreateRequest(
+            target="https://portal.example.test/login",
+            source="browser_verify",
+        ),
+    )
+    assert session.correlation_group == "portal.example.test"
+    assert session.challenge_solved is False
+
+    updated = store.update_from_observation(
+        "eng-1",
+        session.session_id,
+        cookies={"session": "abc"},
+        challenge_kind="none",
+        challenge_solved=True,
+    )
+    assert updated is not None
+    assert updated.cookies == {"session": "abc"}
+    assert updated.challenge_solved is True
+    assert updated.last_verified_at is not None
+    assert len(store.list("eng-1", solved_only=True)) == 1
+    assert len(store.list("eng-1", solved_only=False)) == 1
+
+
+def test_browser_session_mark_solved_and_missing(tmp_path: Path) -> None:
+    store = BrowserSessionStore(tmp_path / "browser-sessions.json")
+    session = store.create(
+        "eng-1",
+        BrowserSessionCreateRequest(
+            target="https://portal.example.test/",
+            correlation_group="portal.example.test",
+        ),
+    )
+    updated = store.mark_solved("eng-1", session.session_id, actor_id="agent_worker")
+    assert updated is not None and updated.challenge_solved is True
+    assert store.mark_solved("eng-1", "missing", actor_id="agent_worker") is None
