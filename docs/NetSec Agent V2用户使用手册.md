@@ -295,11 +295,11 @@ Fork 后左侧应同时出现原会话和新分支，新分支显示来源 Check
 | OpenSearch 或 Neo4j 无数据 | 文档版本和 projection 状态、维护任务、连接测试和审核状态 |
 | MCP 已启用但模型看不到 | 服务器是否已批准、probe 是否成功、工具目录是否非空 |
 | 工具数量很少 | 区分 Kali 二进制、原生 adapter、内置工具和 MCP；重新运行工具探测 |
-| Human Gate 不出现 | 当前是否为 manual_review、动作动态风险是否命中、RoE 是否允许、是否查看正确 Conversation |
+| Human Gate 不出现 | 当前是否为 `manual_review`、动作动态风险是否命中、RoE 是否允许、是否查看正确 Conversation |
 | RoE 拒绝动作 | 检查范围根、方法、破坏性上限、认证/canary/OOB 许可 |
 | 通道状态不更新 | 确认工具执行已落库（replay/intruder/browser 会自动投影） |
 | Canary 一直不确认 | 是否 ≥2 个独立通道命中或 OOB 回调命中、canary 是否过期/撤销 |
-| 新任务直接跳到“证据摘要/选择 Host” | 正确顺序应先出现 passive_recon/dns_ownership，再出现 Web 评估 worker，最后才是摘要 |
+| 新任务直接跳到“证据摘要/选择 Host” | 正确顺序应先出现 `passive_recon`/`dns_ownership`，再出现 Web 评估 worker，最后才是摘要 |
 | Fork 没有新会话 | 是否从持久 Checkpoint fork，检查 parent/source checkpoint |
 | 报告只有摘要 | Mission 是否已创建草稿并进入审核生命周期 |
 | Knowledge 被写成漏洞证据 | 检查来源标记，Knowledge 必须是 `evidence_eligible=false` |

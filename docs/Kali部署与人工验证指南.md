@@ -28,7 +28,7 @@
 
 | 组件 | 默认形态 | 说明 |
 | --- | --- | --- |
-| 控制面 | `python -m netsec_control_plane --host 127.0.0.1 --port 8000` | 含 Web 静态资源与嵌入式 Worker |
+| 控制面 | `python -m `netsec_control_plane` --host 127.0.0.1 --port 8000` | 含 Web 静态资源与嵌入式 Worker |
 | 数据库 | PostgreSQL + pgvector | SQLite 仅用于 Windows 初验与轻量 fallback |
 | 知识栈 | Docker Compose（OpenSearch、Neo4j、TEI）+ Ollama | pgvector 随 PostgreSQL 提供 |
 | Embedding | Ollama `bge-m3`（1024 维） | 本地推理，不依赖外部服务 |
@@ -42,7 +42,7 @@
 | 文件 | 职责 |
 | --- | --- |
 | `configs/runtime.defaults.yaml` | 只读产品默认值与 Kali bootstrap 基线 |
-| `configs/tool-registry.yaml` | 只读原生工具契约（含 http_replay/intruder、浏览器会话、PoC、CVE、治理工具） |
+| `configs/tool-registry.yaml` | 只读原生工具契约（含 `http_replay`/intruder、浏览器会话、PoC、CVE、治理工具） |
 | `configs/subagent-profiles.yaml` | 子 Agent 专家 Profile |
 | `runtime/config/` | Web 保存的系统、模型、MCP 当前配置 |
 | `runtime/secrets/` | 数据库、模型、MCP 和集成密钥 |
@@ -109,7 +109,7 @@ OpenSearch 需要 `vm.max_map_count>=262144`，否则容器启动失败。确认
 | mitmproxy（M5） | `apt install mitmproxy` | `mitmproxy --version` | 可选代理面 |
 | seclists（M5） | `apt install seclists` | 检查 `/usr/share/seclists` | 词库接入 Intruder/目录发现 |
 | wfuzz / arjun（M5） | apt / pipx | `wfuzz -h`、`arjun --help` | 参数发现 |
-| jwt_tool / ysoserial / phpggc / responder（M5） | apt / git / release | 各工具 `-h` | 构造助手与内网场景 |
+| `jwt_tool` / ysoserial / phpggc / responder（M5） | apt / git / release | 各工具 `-h` | 构造助手与内网场景 |
 
 安装完成后执行控制面工具预检；二进制存在但没有经过审核的 adapter 时，不会自动成为结构化 Tool。
 

@@ -45,7 +45,7 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 | C13 | 子 Agent 并行状态一致性 | Codex/Claude 子代理模式 | ✅ 已完成（一致性检查 + 报告） | C1 |
 | C14 | 指纹 → CVE 漏洞情报闭环 | CyberSecEval / CVE MCP | ✅ 已完成（本地精选表 + 缓存 + Agent 工具；MCP 适配器可后续挂接） | C2, C5 |
 | C15 | 阶段质量门（Stage Gate） | PentestEval 阶段化 | ✅ 已完成 | C0, C6 |
-| C16 | 跨主机攻击链编排（Pivot/横向） | XBOW 长链 / 既有 attack_chains | ✅ 已完成（显式对象+图投影+回滚） | C6, C13 |
+| C16 | 跨主机攻击链编排（Pivot/横向） | XBOW 长链 / 既有 `attack_chains` | ✅ 已完成（显式对象+图投影+回滚） | C6, C13 |
 | C17 | 授权边界与 RoE 管理 | XBOW gating | ✅ 已完成 | C7 |
 | C18 | 工具矩阵扩充与自建工具面 | pentestMCP / Strix / Postman MCP / Mulot | 🔲 待实现 | M4 Kali 安装联动 |
 | F1 | Web 性能与渲染（虚拟化/懒加载/分块） | Strix dashboard | 🔲 待实现 | - |
@@ -155,25 +155,25 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 ```mermaid
 flowchart LR
     subgraph Operator
-        Web[Web 控制台<br/>资产/任务/深测看板/设置]
+        Web["Web 控制台<br/>资产/任务/深测看板/设置"]
     end
     subgraph ControlPlane[控制面]
         API[FastAPI 端点]
-        Store[(事件/SQL 存储)]
-        Journal[ChannelTestJournal<br/>+ FADE]
+        Store[("事件/SQL 存储")]
+        Journal["ChannelTestJournal<br/>+ FADE"]
         Canary[双通道 Canary]
-        Traffic[语义化流量<br/>Repeater/Intruder]
-        Browser[浏览器会话<br/>挑战感知]
+        Traffic["语义化流量<br/>Repeater/Intruder"]
+        Browser["浏览器会话<br/>挑战感知"]
         POC[PoC 契约]
-        Judge[Evidence Judge<br/>独立复核]
-        Actions[动作治理<br/>破坏性指数/回滚]
+        Judge["Evidence Judge<br/>独立复核"]
+        Actions["动作治理<br/>破坏性指数/回滚"]
         CVE[CVE 情报闭环]
     end
     subgraph Workers[Agent 运行时]
         LLM[LLM Worker]
-        Tools[Tool Runtime<br/>原生工具 + MCP]
+        Tools["Tool Runtime<br/>原生工具 + MCP"]
         Skills[Skills]
-        Knowledge[Knowledge/RAG]
+        Knowledge["Knowledge/RAG"]
         Sub[子 Agent]
     end
     Web --> API
@@ -201,8 +201,7 @@ flowchart LR
     Canary --> Judge
     CVE --> Journal
     Judge --> Store
-    Actions --> Store
-```
+    Actions --> Store```
 
 ### 6.2 Stage 2 状态图（含循环）
 
@@ -254,23 +253,21 @@ stateDiagram-v2
     host_repair_reflection --> host_report_recovery
     host_checkpoint_resume --> host_context_bootstrap: 恢复执行
     host_checkpoint_resume --> host_report_recovery: 停止
-    host_report_recovery --> [*]
-```
+    host_report_recovery --> [*]```
 
 ### 6.3 通道级测试状态与验证闭环
 
 ```mermaid
 flowchart LR
-    Probe[Replay/Intruder/浏览器] --> Exchange[语义化流量]
+    Probe["Replay/Intruder/浏览器"] --> Exchange[语义化流量]
     Exchange --> Journal[ChannelTestJournal]
-    Journal --> FADE[FADE 难度/归因]
+    Journal --> FADE["FADE 难度/归因"]
     FADE --> Planner[Planner 决策]
     Planner --> Probe
     Journal --> PoC[PoC 契约]
     PoC --> Judge[Evidence Judge]
     Canary[Canary 双通道] --> Judge
-    Diff[结构化差分/artifact 复核] --> Judge
+    Diff["结构化差分/artifact 复核"] --> Judge
     Judge --> Verdict{confirmed?}
     Verdict -- 否 --> Journal
-    Verdict -- 是 --> Report[证据升级/报告]
-```
+    Verdict -- 是 --> Report["证据升级/报告"]```

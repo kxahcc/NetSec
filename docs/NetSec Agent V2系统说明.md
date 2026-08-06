@@ -84,7 +84,18 @@ Web 界面由八个主要工作区组成：
 
 ### 5.1 Stage 1：资产攻击面识别
 
-Stage 1 处理域名、URL、CIDR、ASN 和 Web/API 入口，主要包括：规范化用户输入并建立授权边界；被动子域、DNS、ASN、证书和公开信息发现；CDN、WAF、共享基础设施和第三方 SaaS 边界判断；Web 服务、技术栈、路径、API、管理入口和登录面的识别；对每个表单/查询参数/JSON·XML 输入/上传端点记录候选攻击通道（channel_type、url、param、method），类别覆盖 SQLi、XSS、命令注入、SSTI、路径遍历、XXE、SSRF、开放重定向、文件上传等；低风险安全验证、候选漏洞整理和逐通道验证计划；攻击路径关联把资产、服务、技术栈、WAF/CDN 和候选发现综合成结构化攻击链假设；资产关系图、来源和置信度记录。
+Stage 1 处理域名、URL、CIDR、ASN 和 Web/API 入口，按以下路线推进：
+
+| 步骤 | 主要工作 | 输出 |
+| --- | --- | --- |
+| 意图与边界 | 规范化用户输入，建立授权边界 | Scope 候选与配额 |
+| 被动发现 | 子域、DNS、ASN、证书和公开信息 | 候选资产与来源 |
+| 边界判断 | CDN、WAF、共享基础设施、第三方 SaaS | 归属结论 |
+| 攻击面评估 | Web 服务、技术栈、路径、API、管理/登录入口 | 覆盖状态与候选发现 |
+| 通道假设 | 表单/查询参数/JSON·XML/上传端点 → `channel_type/url/param/method` | SQLi、XSS、命令注入、SSTI、路径遍历、XXE、SSRF、开放重定向、上传等候选 |
+| 安全验证 | 低影响验证与候选整理 | 逐通道验证计划 |
+| 攻击路径 | 资产/服务/技术栈/WAF/CDN 综合关联 | 结构化攻击链假设 |
+| 关系记录 | 资产关系图、来源与置信度 | 资产图同步 Neo4j |
 
 发现的资产默认是 candidate。默认部署会按 intake 已确认的 Scope 自动批准范围内候选（子域、URL、由其解析出的 IP 和服务），范围外候选自动拒绝；只有显式关闭自动批准（`auto_approve_candidates=false`）时才出现逐个人工审核门禁。无论哪种方式，主动探测和 Host Handoff 都只作用于已批准资产。
 
@@ -172,14 +183,14 @@ Rules of Engagement（RoE）为真实目标绑定持久授权：范围根与拒�
 | 能力组 | 代表工具 | 状态 |
 | --- | --- | --- |
 | 发现/端口/Web 枚举 | nmap、rustscan、fscan、httpx、whatweb、ffuf、gobuster、katana | ✅ |
-| 漏洞验证 | nuclei、sqlmap_safe_probe、wpscan、searchsploit | ✅ |
+| 漏洞验证 | nuclei、`sqlmap_safe_probe`、wpscan、searchsploit | ✅ |
 | Web 流量 harness | `http_replay`、`http_intruder` | ✅ |
 | 浏览器与 SPA | `browser_verify`、`browser_challenge_solve`、`browser_session_*`、`spa_snapshot_*` | ✅ |
 | PoC 与 Canary | `poc_contract_*`、`interaction_start/poll` | ✅ |
 | 情报 | `cve_lookup` | ✅ |
 | 攻击链与治理 | `attack_chain_*`、`action_*`、`roe_check` | ✅ |
-| Metasploit / Burp / 内网 | metasploit_*、burp_*、smbclient、netexec、hydra | ✅（Burp 需 Pro） |
-| M5 扩充 | ZAP、API 契约测试、mitmproxy/Caido、SecLists、jwt_tool、ysoserial、phpggc | 🔲 规划 |
+| Metasploit / Burp / 内网 | `metasploit_*`、`burp_*`、smbclient、netexec、hydra | ✅（Burp 需 Pro） |
+| M5 扩充 | ZAP、API 契约测试、mitmproxy/Caido、SecLists、`jwt_tool`、ysoserial、phpggc | 🔲 规划 |
 
 ## 10. Knowledge 与知识图谱
 

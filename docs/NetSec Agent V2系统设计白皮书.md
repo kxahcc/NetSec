@@ -39,25 +39,25 @@ NetSec Agent V2 是面向授权安全测试的长任务 Agent 平台。系统的
 ```mermaid
 flowchart LR
     subgraph Operator
-        Web[Web 控制台<br/>会话/资产/Host/报告/设置/深测看板]
+        Web["Web 控制台<br/>会话/资产/Host/报告/设置/深测看板"]
     end
     subgraph ControlPlane[控制面]
         API[FastAPI 端点]
-        Store[(事件/SQL 存储)]
-        Graph[LangGraph 状态机<br/>Stage1 + Stage2 子图]
-        Journal[ChannelTestJournal + FADE]
-        Verify[Canary / Evidence Judge / PoC 契约]
-        Traffic[语义化流量 Repeater/Intruder]
-        Browser[浏览器会话 / SPA 快照]
-        Intel[CVE 情报 / 工具注册表 / MCP]
-        Gov[动作治理 / RoE / 阶段质量门]
-        Learn[学习闭环 / 遥测 / 子 Agent 一致性]
+        Store[("事件/SQL 存储")]
+        Graph["LangGraph 状态机<br/>Stage1 + Stage2 子图"]
+        Journal["ChannelTestJournal + FADE"]
+        Verify["Canary / Evidence Judge / PoC 契约"]
+        Traffic["语义化流量 Repeater/Intruder"]
+        Browser["浏览器会话 / SPA 快照"]
+        Intel["CVE 情报 / 工具注册表 / MCP"]
+        Gov["动作治理 / RoE / 阶段质量门"]
+        Learn["学习闭环 / 遥测 / 子 Agent 一致性"]
     end
     subgraph Workers[Agent 运行时]
         LLM[LLM Worker]
-        Tools[Tool Runtime 原生工具 + MCP]
+        Tools["Tool Runtime 原生工具 + MCP"]
         Skills[Skills]
-        KB[Knowledge/RAG]
+        KB["Knowledge/RAG"]
         Sub[子 Agent]
     end
     Web --> API
@@ -78,8 +78,7 @@ flowchart LR
     Intel --> Journal
     Journal --> Learn
     Verify --> Store
-    Gov --> API
-```
+    Gov --> API```
 
 工程实现采用成熟框架承载通用能力：Web 层使用 React 与 Ant Design；API 层使用 FastAPI 与 Pydantic；Agent 层使用 LangGraph、LangChain 与 LiteLLM；持久化使用 SQLAlchemy 与 PostgreSQL/SQLite；Knowledge 层使用 pgvector、OpenSearch、Neo4j、Hugging Face TEI 与文档解析工具；运行环境为 Kali、Docker Compose 与 Ollama。框架不拥有 NetSec 的安全语义：Scope、工具风险、证据等级、报告状态、RoE 和 Skill 发布规则属于第一方产品契约，升级框架时不能改变这些边界。
 
@@ -137,17 +136,27 @@ Stage 1 按代推进，而不是一次图运行跑完所有节点：LangGraph �
 flowchart LR
     Input[授权目标] --> Intake[operator_intake 规划]
     Intake --> Scope[scope_confirmation 人工确认]
-    Scope --> Gen1[发现代<br/>passive_recon + dns_ownership]
+    Scope --> Gen1["发现代<br/>passive_recon + dns_ownership"]
     Gen1 --> Wait1[代际等待]
-    Wait1 --> Gen2[评估代<br/>web_surface + technology_waf<br/>+ knowledge_retriever + skill_loader<br/>+ safe_validation]
+    Wait1 --> Gen2["评估代<br/>web_surface + technology_waf<br/>+ knowledge_retriever + skill_loader<br/>+ safe_validation"]
     Gen2 --> Wait2[代际等待]
-    Wait2 --> Summary[stage1_summary<br/>覆盖摘要 + 攻击路径]
+    Wait2 --> Summary["stage1_summary<br/>覆盖摘要 + 攻击路径"]
     Summary --> Correlator[attack_correlator 异步增强]
     Summary --> Select[target_selection Host 目标选择]
-    Select --> Handoff[PentestHandoff 交接]
-```
+    Select --> Handoff[PentestHandoff 交接]```
 
-`web_surface` 的输出契约要求模型系统性地覆盖：服务识别（端口到 HTTP/TLS 服务、证书、重定向、虚拟主机）；技术指纹（服务器、框架、语言、前端框架，以及 WAF/CDN 边界）；内容发现（robots.txt、sitemap、常见路径、备份/源码文件、管理入口、登录入口、API 端点与 API 规范）；认证与上传面；安全配置（HSTS/CSP/X-Frame-Options/CORS/TLS）；错误行为；注入通道假设（SQLi、XSS、命令注入、SSTI、路径遍历、XXE、SSRF、开放重定向、文件上传，每个候选记录 `channel_type / url / param / method`）；已知 CVE 候选与子域接管候选。每个清单项在 `coverage` 中标记 observed / not_found / not_applicable / blocked，避免“探测了但没有覆盖结论”。
+`web_surface` 的输出契约要求模型系统性覆盖以下清单，并在 `coverage` 中逐项标记 observed / not_found / not_applicable / blocked，避免“探测了但没有覆盖结论”：
+
+| 清单项 | 覆盖内容 |
+| --- | --- |
+| 服务识别 | 端口到 HTTP/TLS 服务、证书、重定向、虚拟主机 |
+| 技术指纹 | 服务器、框架、语言、前端框架，以及 WAF/CDN 边界 |
+| 内容发现 | robots.txt、sitemap、常见路径、备份/源码文件、管理入口、登录入口、API 端点与 API 规范 |
+| 认证与上传面 | 登录/管理界面、上传端点及其行为 |
+| 安全配置 | HSTS/CSP/X-Frame-Options/X-Content-Type-Options、CORS、TLS 观测 |
+| 错误行为 | 堆栈、框架默认页、详细错误信息等泄露信号 |
+| 注入通道假设 | SQLi、XSS、命令注入、SSTI、路径遍历、XXE、SSRF、开放重定向、文件上传，每项记录 `channel_type / url / param / method` |
+| 已知漏洞候选 | 组件版本 → CVE 候选（`cve_lookup`）、子域接管候选（悬空 CNAME） |
 
 资产测绘不是“把域名列出来”就结束。Stage 1 会继续产出四层分析产物：资产覆盖状态（uncovered/probing/live/waf_blocked/no_response/assessed）；关联簇（同 IP、同技术栈、WAF 前置、暴露面）；逐通道验证计划（每个候选发现映射到明确 Stage 2 验证序列：工具 + 门禁 + 命令模板）；LLM 攻击路径假设（链路、依据、优先级、置信度、验证序列）。这些分析产物与资产图同步到 Neo4j，使“资产 → 服务 → 发现 → 路径 → 知识实体”成为可查询的跨域图。
 
@@ -205,8 +214,7 @@ stateDiagram-v2
     host_repair_reflection --> host_report_recovery
     host_checkpoint_resume --> host_context_bootstrap: 恢复执行
     host_checkpoint_resume --> host_report_recovery: 停止
-    host_report_recovery --> [*]
-```
+    host_report_recovery --> [*]```
 
 | 层级 | 设计含义 | 阶段产出 |
 | --- | --- | --- |
@@ -258,19 +266,18 @@ FADE（Failure-Attribution Difficulty Engine）在任务难度评估的四维信
 
 ```mermaid
 flowchart LR
-    Probe[Replay/Intruder/浏览器/工具] --> Exchange[语义化流量]
+    Probe["Replay/Intruder/浏览器/工具"] --> Exchange[语义化流量]
     Exchange --> Journal[ChannelTestJournal]
-    Journal --> FADE[FADE 难度/归因]
+    Journal --> FADE["FADE 难度/归因"]
     FADE --> Planner[Planner 决策]
     Planner --> Probe
     Journal --> PoC[PoC 契约]
     PoC --> Judge[Evidence Judge]
     Canary[Canary 双通道] --> Judge
-    Diff[结构化差分/artifact 复核] --> Judge
+    Diff["结构化差分/artifact 复核"] --> Judge
     Judge --> Verdict{confirmed?}
     Verdict -- 否 --> Journal
-    Verdict -- 是 --> Report[证据升级/报告]
-```
+    Verdict -- 是 --> Report["证据升级/报告"]```
 
 ### 6.1 Evidence Judge 与独立复核
 
@@ -407,15 +414,14 @@ MCP 是外部能力边界：服务器配置 → 只读 probe → `tools/list` �
 ```mermaid
 flowchart LR
     Parent[父 Agent] --> View[agent_view_graph 查看现有专家]
-    View --> Spawn[agent_spawn 创建子 Agent<br/>继承 Scope/风险/预算]
+    View --> Spawn["agent_spawn 创建子 Agent<br/>继承 Scope/风险/预算"]
     Spawn --> Run[子 Agent 独立执行]
-    Run --> Wait[agent_wait 挂起等待<br/>释放租约不耗轮次]
-    Wait --> Msg[agent_send_message 投递结构化消息<br/>可中断模型调用]
+    Run --> Wait["agent_wait 挂起等待<br/>释放租约不耗轮次"]
+    Wait --> Msg["agent_send_message 投递结构化消息<br/>可中断模型调用"]
     Msg --> Run
     Run --> Finish[agent_finish 结构化完成报告投递父级]
-    Finish --> Check[子 Agent 一致性检查<br/>悬空/未知收件人/饿死]
-    Parent --> Stop[agent_stop 级联停止]
-```
+    Finish --> Check["子 Agent 一致性检查<br/>悬空/未知收件人/饿死"]
+    Parent --> Stop[agent_stop 级联停止]```
 
 ### 10.4 并行工具执行
 
@@ -434,15 +440,14 @@ flowchart LR
 ```mermaid
 flowchart LR
     J[ChannelTestJournal 失败归因] --> A[跨通道聚合 dominant failure mode]
-    A --> R[学习推荐<br/>证据引用 + 建议 Skill]
+    A --> R["学习推荐<br/>证据引用 + 建议 Skill"]
     R --> Q[队列 queue]
     R --> I[忽略 ignore]
-    Q --> D[蒸馏 distill<br/>复用 skills:draft 管线]
+    Q --> D["蒸馏 distill<br/>复用 skills:draft 管线"]
     D --> Draft[Skill 草稿]
-    Draft --> Review[审核：证据/脱敏/适用条件]
+    Draft --> Review["审核：证据/脱敏/适用条件"]
     Review --> Publish[发布入库]
-    Publish --> New[新任务复用]
-```
+    Publish --> New[新任务复用]```
 
 ### 11.2 能力使用遥测
 
@@ -470,9 +475,24 @@ LiteLLM 是统一模型后端依赖。模型配置分为 Provider、Model、Rout
 
 ## 13. 风险、Scope 与人工审核
 
-系统只保留三种风险模式：`safe_mode`（只执行低风险动作）、`manual_review`（高风险动作生成用户可见 Gate）、`open_mode`（Scope 内由模型决定，保留审计与证据判定）。人工审核是绑定 Mission、Conversation、Graph node 和具体动作的 Action Request，Gate 显示目标、工具、参数摘要、风险、预期效果、证据要求以及批准后将进入的节点；批准只消费一次，刷新或重启后未处理 Gate 必须仍可恢复。
+系统只保留三种风险模式：
 
-失败归因与自愈重试：需要操作者权限的类别（Scope 变更、Provider/密钥、配额、本地环境与 sudo、人工 Gate）保持人工边界；可自愈类别（输出契约、知识/技能、证据缺口、普通运行时重试）由平台有界自动重试，每次重试把上次拒绝原因注入下一次模型上下文；重试预算耗尽后才暴露可审计的 `ready_for_retry` 候选。
+| 模式 | 行为 | 典型用途 |
+| --- | --- | --- |
+| `safe_mode` | 只执行低风险、低影响动作；高风险动作被阻止 | 初次查看、只读发现 |
+| `manual_review` | 模型可以规划全部能力，高风险动作生成用户可见 Gate | 推荐的授权测试默认模式 |
+| `open_mode` | Scope 内允许模型自行决定全部行为，保留审计与证据判定 | 隔离靶场、明确授权且可承受影响 |
+
+人工审核是绑定 Mission、Conversation、Graph node 和具体动作的 Action Request：Gate 显示目标、工具、参数摘要、风险、预期效果、证据要求以及批准后将进入的节点；批准只消费一次，刷新或重启后未处理 Gate 必须仍可恢复。
+
+失败归因与自愈重试按下表分流：
+
+| 失败类别 | 处理方式 |
+| --- | --- |
+| Scope 变更、Provider/密钥、配额、本地环境与 sudo、人工 Gate | 保持人工边界，生成可恢复的 Action Request |
+| 输出契约（web_output_contract_rejected、structured_output_invalid 等） | 平台自动重试，最多 3 次，失败原因注入下一次上下文 |
+| 知识/技能、证据缺口、普通运行时重试 | 平台自动重试，最多 2 次 |
+| 重试预算耗尽 | 暴露可审计的 `ready_for_retry` 候选，而不是 `awaiting_user` |
 
 ## 14. Knowledge、RAG 与知识图谱
 
@@ -482,16 +502,15 @@ Knowledge 是提供可维护、可引用、可失效的长期事实层。推荐�
 
 ```mermaid
 flowchart LR
-    S[upload / URL / prepared source] --> V[对象版本 + content hash]
-    V --> P[解析与文本清洗<br/>MarkItDown / pypdf / pdfplumber / HTML]
-    P --> C[文档感知切分<br/>标题段落语义边界 / Tree-sitter 代码切分]
-    C --> PG[(PostgreSQL 权威版本 + chunk 事务)]
-    PG --> EMB[pgvector bge-m3 投影]
+    S["upload / URL / prepared source"] --> V["对象版本 + content hash"]
+    V --> P["解析与文本清洗<br/>MarkItDown / pypdf / pdfplumber / HTML"]
+    P --> C["文档感知切分<br/>标题段落语义边界 / Tree-sitter 代码切分"]
+    C --> PG[("PostgreSQL 权威版本 + chunk 事务")]
+    PG --> EMB["pgvector bge-m3 投影"]
     PG --> BM[OpenSearch BM25 投影]
-    PG --> GC[图谱候选提取<br/>按 chunk 隔离失败]
+    PG --> GC["图谱候选提取<br/>按 chunk 隔离失败"]
     GC --> R[人工确认]
-    R --> NEO[Neo4j 投影]
-```
+    R --> NEO[Neo4j 投影]```
 
 投影采用幂等任务：先提交 PostgreSQL 权威版本，再由独立投影任务更新 pgvector、OpenSearch 与 Neo4j；旧版本在所有检索通道统一失效，失败投影进入可重试状态。图谱候选按文档版本重算：单 chunk 失败只标记部分覆盖，缺少原文引用的候选被拒绝；新版本发布替换该 source 的全部旧候选。
 
@@ -499,22 +518,21 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    Q[Agent 当前节点受约束查询] --> QR[Query Rewrite / 术语扩展 / 元数据过滤]
+    Q[Agent 当前节点受约束查询] --> QR["Query Rewrite / 术语扩展 / 元数据过滤"]
     QR --> M{多通道并行}
     M --> A[OpenSearch BM25]
     M --> B[pgvector HNSW]
-    M --> C[PostgreSQL 元数据/精确引用]
-    M --> D[Neo4j 1-2 hop 有界扩展]
+    M --> C["PostgreSQL 元数据/精确引用"]
+    M --> D["Neo4j 1-2 hop 有界扩展"]
     A --> F[RRF 融合]
     B --> F
     C --> F
     D --> F
-    F --> R[TEI bge-reranker 有限候选重排]
-    R --> O[输出 citation + ranking trace]
+    F --> R["TEI bge-reranker 有限候选重排"]
+    R --> O["输出 citation + ranking trace"]
     R -. 重排不可用/超时 .-> O
     Q --> G{嵌入熔断?}
-    G -. 是 .-> A
-```
+    G -. 是 .-> A```
 
 | 检索通道 | 后端 | 作用 | 降级行为 |
 | --- | --- | --- | --- |
@@ -538,14 +556,13 @@ Skill 保存“如何做”，Knowledge 保存“已知什么”。系统维护�
 
 ```mermaid
 flowchart LR
-    Discover[目录/索引发现<br/>skills/ 目录 + .netsec-skill-index.json] --> Meta[轻量元数据<br/>name / description / tags / CWE]
+    Discover["目录/索引发现<br/>skills/ 目录 + .netsec-skill-index.json"] --> Meta["轻量元数据<br/>name / description / tags / CWE"]
     Meta --> Search[skill_search 搜索候选]
     Search --> Load[skill_load 按需读取单个正文]
     Load --> Use[注入当前运行上下文使用]
     Use --> Unload[skill_unload 释放非强制内容]
-    Use --> Chain[skill_chain 为验证链检索多个候选<br/>仍逐个加载]
-    Forced[强制注入<br/>waf_blocked→waf-challenge-bypass 等] --> Use
-```
+    Use --> Chain["skill_chain 为验证链检索多个候选<br/>仍逐个加载"]
+    Forced["强制注入<br/>waf_blocked→waf-challenge-bypass 等"] --> Use```
 
 | Skill 工具 | 时机 | 行为 |
 | --- | --- | --- |
@@ -565,7 +582,17 @@ MCP 用于接入系统外部的工具服务，不替代原生 Tool Runtime。默
 
 ## 17. 持久化、恢复与分支
 
-PostgreSQL 是 Kali 产品部署的推荐权威数据库，SQLite 保留给 Windows 初验与轻量 fallback。控制面通过 append-only 事件和投影恢复 Mission、Conversation、Gate、报告、通道状态与 Agent 协作图；LangGraph checkpointer 恢复 thread/branch。Pause 停止领取新节点；Continue 恢复同一分支；Resume 从指定 Checkpoint 恢复同一 Mission；Fork 从持久 Checkpoint 创建并存 Conversation 分支，已消费的一次性 Gate 和已完成工具调用不会因为恢复被伪造为未执行。Checkpoint 用于恢复同一任务，Skill 用于在新任务中复用方法。
+PostgreSQL 是 Kali 产品部署的推荐权威数据库，SQLite 保留给 Windows 初验与轻量 fallback。控制面通过 append-only 事件和投影恢复 Mission、Conversation、Gate、报告、通道状态与 Agent 协作图；LangGraph checkpointer 恢复 thread/branch。恢复操作与语义如下：
+
+| 操作 | 语义 | 保证 |
+| --- | --- | --- |
+| Pause | 停止领取新节点 | 已领取节点安全收尾 |
+| Continue | 恢复同一分支 | 从当前图状态继续 |
+| Resume | 从指定 Checkpoint 恢复同一 Mission | 不重复已完成工具调用 |
+| Fork | 从持久 Checkpoint 创建并存 Conversation 分支 | 已消费 Gate 不被伪造为未执行 |
+| 跨重启 | 事件流 + checkpoint + 运行时状态恢复 | 已完成代不重复物化 |
+
+Checkpoint 用于恢复同一任务，Skill 用于在新任务中复用方法，两者不能互换。
 
 需要备份的权威数据包括 PostgreSQL 数据、Knowledge 原始对象、运行 Evidence 与最终 artifact、已发布 Experience Skills、`runtime/config` 与 `runtime/secrets`。OpenSearch 和 Neo4j 是可重建投影，但生产使用仍应配置快照和恢复流程。
 
