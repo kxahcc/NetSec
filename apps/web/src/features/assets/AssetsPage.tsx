@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
-import { Alert, Button, Checkbox, Form, Input, Select, Space } from "antd";
+import { Alert, Button, Checkbox, Form, Input, Pagination, Select, Space } from "antd";
 import { CheckOutlined } from "@ant-design/icons";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
 import { Stage1ResultDetails } from "../../components/agent-execution-details";
@@ -50,6 +50,32 @@ type Stage1PathItem = {
   validation_tool: string;
   gate: string;
   attention_score: number;
+};
+
+type TestIdentityRow = {
+  identity_id: string;
+  label: string;
+  kind: string;
+  target: string;
+  username: string;
+  has_secret?: boolean;
+};
+
+type RunAnalyticsRow = {
+  worker_kind: string;
+  task_count: number;
+  completed: number;
+  failed: number;
+  blocked: number;
+  tool_call_count: number;
+  total_tokens: number;
+  latency_ms: number;
+};
+
+type RunAnalyticsPayload = {
+  task_count: number;
+  totals: RunAnalyticsRow & { envelope_count: number; blocker_count: number };
+  by_worker_kind: RunAnalyticsRow[];
 };
 
 type Stage1AttackPathView = {
@@ -135,7 +161,7 @@ export function AssetsPage({
   rejectAsset: (assetId: string) => Promise<unknown> | unknown;
   probeAsset: (assetId: string) => Promise<unknown> | unknown;
   runWebSurfaceProbe: () => Promise<unknown> | unknown;
-  prepareHostRuns: (assetIds?: string[]) => Promise<unknown> | unknown;
+  prepareHostRuns: (assetIds?: string[], findingIds?: string[]) => Promise<unknown> | unknown;
   ingestCandidateAsset: () => Promise<unknown> | unknown;
 }) {
   const candidateCount = assets.filter((asset) => asset.status === "candidate").length;
@@ -264,6 +290,8 @@ export function AssetsPage({
   const assetReviewActive = Boolean(stageSteps.find((step) => step.id === "asset_review")?.active);
   const [attentionFilter, setAttentionFilter] = useState<"all" | AttentionLevel>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [assetPage, setAssetPage] = useState(1);
+  const [assetsEventCursor, setAssetsEventCursor] = useState("");
   const filteredAssets = assets.filter((asset) => {
     if (attentionFilter !== "all" && attentionLevel(assetAttentionScore(asset)) !== attentionFilter) {
       return false;
@@ -273,6 +301,9 @@ export function AssetsPage({
     }
     return true;
   });
+  const ASSET_PAGE_SIZE = 100;
+  const safeAssetPage = Math.min(assetPage, Math.max(1, Math.ceil(filteredAssets.length / ASSET_PAGE_SIZE)));
+  const visibleAssets = filteredAssets.slice((safeAssetPage - 1) * ASSET_PAGE_SIZE, safeAssetPage * ASSET_PAGE_SIZE);
   const filteredAssetIds = filteredAssets.map((asset) => asset.asset_id);
   const allFilteredSelected = Boolean(
     filteredAssetIds.length && filteredAssetIds.every((assetId) => selectedAssetIds.includes(assetId)),
@@ -298,10 +329,94 @@ export function AssetsPage({
       cancelled = true;
     };
   }, [engagementId, assets.length, webAssessment?.web_surface?.service_observations?.length]);
+
+  useEffect(() => {
+    if (!engagementId) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const payload = (await api.engagementEvents(engagementId, assetsEventCursor)) as {
+          events?: { event_id?: string }[];
+        };
+        const events = payload.events || [];
+        if (events.length > 0) {
+          const last = events[events.length - 1];
+          if (last?.event_id && last.event_id !== assetsEventCursor) {
+            setAssetsEventCursor(last.event_id);
+            onRefresh();
+          }
+        }
+      } catch {
+        // event polling is best-effort and must never break the page
+      }
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [engagementId, assetsEventCursor, onRefresh]);
   const [graphHops, setGraphHops] = useState(2);
   const [graphExpanding, setGraphExpanding] = useState(false);
   const [graphExpand, setGraphExpand] = useState<{ nodes: GraphExpandNode[]; edges: GraphExpandEdge[] } | null>(null);
   const [graphExpandError, setGraphExpandError] = useState("");
+  const [testIdentities, setTestIdentities] = useState<TestIdentityRow[]>([]);
+  const [identityForm, setIdentityForm] = useState({
+    label: "",
+    kind: "login",
+    target: "",
+    username: "",
+    secret: "",
+    notes: "",
+  });
+  const [identityBusy, setIdentityBusy] = useState(false);
+  const [runAnalytics, setRunAnalytics] = useState<RunAnalyticsPayload | null>(null);
+  const handleDeepTestFinding = (findingId: string) => {
+    if (!findingId) return;
+    const finding = (webAssessment?.candidate_findings || []).find((item) => item.finding_id === findingId);
+    const bindingAssetId = String(finding?.evidence_refs?.[0]?.target_binding?.asset_id || "");
+    const assetIds = bindingAssetId
+      ? [bindingAssetId]
+      : selectedAssetIds.length
+        ? selectedAssetIds
+        : handoffTargetsWithoutRun;
+    runAction(() => prepareHostRuns(assetIds, [findingId]), L("generated.createHostPentestFailed"));
+  };
+  const loadTestIdentities = async () => {
+    if (!engagementId) return;
+    try {
+      const payload = (await api.listTestIdentities(engagementId)) as { identities?: TestIdentityRow[] };
+      setTestIdentities(payload.identities || []);
+    } catch {
+      setTestIdentities([]);
+    }
+  };
+  const loadRunAnalytics = async () => {
+    if (!engagementId) return;
+    try {
+      const payload = (await api.engagementAnalytics(engagementId)) as RunAnalyticsPayload;
+      setRunAnalytics(payload);
+    } catch {
+      setRunAnalytics(null);
+    }
+  };
+  useEffect(() => {
+    void loadTestIdentities();
+    void loadRunAnalytics();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engagementId]);
+  const addTestIdentity = async () => {
+    if (!engagementId || !identityForm.label.trim()) return;
+    setIdentityBusy(true);
+    try {
+      await api.createTestIdentity(engagementId, { ...identityForm, actor_id: "operator" });
+      setIdentityForm({ label: "", kind: "login", target: "", username: "", secret: "", notes: "" });
+      await loadTestIdentities();
+    } finally {
+      setIdentityBusy(false);
+    }
+  };
+  const revokeTestIdentity = (identityId: string) =>
+    runAction(async () => {
+      if (!engagementId) return;
+      await api.revokeTestIdentity(engagementId, identityId);
+      await loadTestIdentities();
+    }, L("generated.revokeTestIdentityFailed"));
   const runGraphExpand = async () => {
     if (!engagementId) {
       return;
@@ -907,7 +1022,7 @@ export function AssetsPage({
               </tr>
             </thead>
             <tbody>
-              {filteredAssets.map((asset) => {
+              {visibleAssets.map((asset) => {
                 const expanded = expandedAssetIds.includes(asset.asset_id);
                 const attentionScore = assetAttentionScore(asset);
                 const attention = attentionLevel(attentionScore);
@@ -998,6 +1113,15 @@ export function AssetsPage({
               ) : null}
             </tbody>
           </table>
+          {filteredAssets.length > ASSET_PAGE_SIZE ? (
+            <Pagination
+              current={safeAssetPage}
+              pageSize={ASSET_PAGE_SIZE}
+              total={filteredAssets.length}
+              onChange={setAssetPage}
+              showSizeChanger={false}
+            />
+          ) : null}
         </div>
       </Panel>
 
@@ -1018,6 +1142,7 @@ export function AssetsPage({
             blockers={lastWebProbe?.run.repair_plan?.actions?.map((action) => action.operator_action).filter(Boolean) || []}
             L={L}
             onOpenReports={onOpenReports}
+            onDeepTestFinding={handleDeepTestFinding}
           />
         ) : <Empty>{L("generated.noWebAssessmentCandidatesYet")}</Empty>}
         <Space wrap style={{ marginTop: 12 }}>
@@ -1025,6 +1150,122 @@ export function AssetsPage({
           <Badge tone="neutral">WAF/CDN: {wafCdnSummary}</Badge>
           {findingCount ? <Button onClick={onOpenReports}>{L("conversation.stage1.openReports")}</Button> : null}
         </Space>
+      </Panel>
+
+      <Panel title={L("generated.testIdentities")} eyebrow="Test Identities" span="span-12">
+        <Space direction="vertical" size={12} style={{ width: "100%" }}>
+          {testIdentities.length ? (
+            <ul style={{ margin: 0, paddingLeft: 16 }}>
+              {testIdentities.map((item) => (
+                <li key={item.identity_id} style={{ marginBottom: 6 }}>
+                  <Space wrap>
+                    <strong>{item.label}</strong>
+                    <Badge tone={item.kind === "session" ? "warn" : "neutral"}>{item.kind}</Badge>
+                    <span>{item.target || "-"}</span>
+                    <span>{item.username || "-"}</span>
+                    {item.has_secret ? <Badge tone="ok">secret</Badge> : null}
+                    <Button size="small" onClick={() => revokeTestIdentity(item.identity_id)}>
+                      {L("generated.revoke")}
+                    </Button>
+                  </Space>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <Empty>{L("generated.noTestIdentities")}</Empty>
+          )}
+          <Space wrap>
+            <Input
+              placeholder={L("generated.identityLabel")}
+              value={identityForm.label}
+              onChange={(event) => setIdentityForm({ ...identityForm, label: event.target.value })}
+              style={{ width: 140 }}
+            />
+            <Select
+              value={identityForm.kind}
+              style={{ width: 110 }}
+              onChange={(kind) => setIdentityForm({ ...identityForm, kind })}
+              options={[
+                { value: "login", label: "login" },
+                { value: "session", label: "session" },
+                { value: "api_key", label: "api_key" },
+              ]}
+            />
+            <Input
+              placeholder={L("generated.identityTarget")}
+              value={identityForm.target}
+              onChange={(event) => setIdentityForm({ ...identityForm, target: event.target.value })}
+              style={{ width: 180 }}
+            />
+            <Input
+              placeholder={L("generated.identityUsername")}
+              value={identityForm.username}
+              onChange={(event) => setIdentityForm({ ...identityForm, username: event.target.value })}
+              style={{ width: 120 }}
+            />
+            <Input.Password
+              placeholder={L("generated.identitySecret")}
+              value={identityForm.secret}
+              onChange={(event) => setIdentityForm({ ...identityForm, secret: event.target.value })}
+              style={{ width: 160 }}
+            />
+            <Button
+              type="primary"
+              disabled={!identityForm.label.trim() || identityBusy}
+              onClick={() => runAction(() => addTestIdentity(), L("generated.createTestIdentityFailed"))}
+            >
+              {L("generated.addTestIdentity")}
+            </Button>
+          </Space>
+          <span className="muted">{L("generated.testIdentityHint")}</span>
+        </Space>
+      </Panel>
+
+      <Panel title={L("generated.runAnalytics")} eyebrow="Analytics" span="span-12">
+        {runAnalytics ? (
+          <Space direction="vertical" size={8} style={{ width: "100%" }}>
+            <span>
+              {L("generated.analyticsTotals")}: {(runAnalytics.totals?.task_count || runAnalytics.task_count || 0)} tasks ·{" "}
+              {runAnalytics.totals?.tool_call_count || 0} tool calls · {runAnalytics.totals?.total_tokens || 0} tokens ·{" "}
+              {Math.round((runAnalytics.totals?.latency_ms || 0) / 1000)}s · failed {runAnalytics.totals?.failed || 0} · blocked{" "}
+              {runAnalytics.totals?.blocked || 0}
+            </span>
+            {runAnalytics.by_worker_kind?.length ? (
+              <table className="product-table-shell" style={{ width: "100%" }}>
+                <thead>
+                  <tr>
+                    <th>worker</th>
+                    <th>tasks</th>
+                    <th>done</th>
+                    <th>fail</th>
+                    <th>blocked</th>
+                    <th>tools</th>
+                    <th>tokens</th>
+                    <th>s</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {runAnalytics.by_worker_kind.slice(0, 8).map((row) => (
+                    <tr key={row.worker_kind}>
+                      <td>{row.worker_kind}</td>
+                      <td>{row.task_count}</td>
+                      <td>{row.completed}</td>
+                      <td>{row.failed}</td>
+                      <td>{row.blocked}</td>
+                      <td>{row.tool_call_count}</td>
+                      <td>{row.total_tokens}</td>
+                      <td>{(row.latency_ms / 1000).toFixed(1)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <Empty>{L("generated.noAnalyticsYet")}</Empty>
+            )}
+          </Space>
+        ) : (
+          <Empty>{L("generated.noAnalyticsYet")}</Empty>
+        )}
       </Panel>
     </>
   );

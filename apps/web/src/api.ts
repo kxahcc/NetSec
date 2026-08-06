@@ -259,6 +259,116 @@ export const api = {
     }),
   agentFramework: () => requestJson("/agent-framework"),
   agentFrameworkHostGraph: () => requestJson("/agent-framework/host-graph"),
+  channelJournal: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/channel-journal`),
+  engagementEvents: (engagementId: string, afterEvent = "") =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/events?limit=50${
+        afterEvent ? `&after_event=${encodeURIComponent(afterEvent)}` : ""
+      }`,
+    ),
+  recordChannelJournal: (
+    engagementId: string,
+    payload: Record<string, unknown>,
+  ) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/channel-journal:record`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  canaries: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/canaries`),
+  webTrafficExchanges: (engagementId: string, limit = 50) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/web-traffic/exchanges?limit=${encodeURIComponent(String(limit))}`,
+    ),
+  webTrafficTemplates: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-traffic/templates`),
+  webTrafficIntruderRuns: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-traffic/intruder`),
+  webTrafficCreateTemplate: (
+    engagementId: string,
+    payload: Record<string, unknown>,
+  ) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-traffic/templates`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  webTrafficReplay: (
+    engagementId: string,
+    payload: Record<string, unknown>,
+  ) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-traffic/replay`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  webTrafficIntruderRun: (
+    engagementId: string,
+    payload: Record<string, unknown>,
+  ) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-traffic/intruder:run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  webTrafficIntruderRunDetail: (engagementId: string, runId: string) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/web-traffic/intruder/${encodeURIComponent(runId)}`,
+    ),
+  payloadGenerate: (
+    engagementId: string,
+    payload: Record<string, unknown>,
+  ) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/payloads:generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  secretScanRun: (
+    engagementId: string,
+    payload: Record<string, unknown>,
+  ) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/secret-scan:run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  proxySessionStart: (
+    engagementId: string,
+    payload: Record<string, unknown>,
+  ) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/proxy:start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  proxySessionStop: (
+    engagementId: string,
+    payload: Record<string, unknown>,
+  ) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/proxy:stop`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  apiContractPlan: (engagementId: string, contractId: string) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/api-contracts/${encodeURIComponent(contractId)}:plan`,
+      { method: "POST" },
+    ),
+  channelGraph: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/channel-graph`),
+  capabilityUsage: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/capability-usage`),
+  learningRecommendations: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/learning`),
+  ignoreLearningRecommendation: (engagementId: string, recommendationId: string) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/learning/${encodeURIComponent(recommendationId)}:ignore`,
+      { method: "POST" },
+    ),
   engagementAgentFrameworkState: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-framework/state`),
   engagementAgentFrameworkRuns: (engagementId: string, limit = 20) =>
@@ -805,6 +915,20 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  listTestIdentities: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/test-identities`),
+  engagementAnalytics: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/analytics`),
+  createTestIdentity: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/test-identities`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  revokeTestIdentity: (engagementId: string, identityId: string) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/test-identities/${encodeURIComponent(identityId)}:revoke?actor_id=operator`,
+      { method: "POST" },
+    ),
   cancelHostRun: (engagementId: string, runId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}:cancel`, {
       method: "POST",

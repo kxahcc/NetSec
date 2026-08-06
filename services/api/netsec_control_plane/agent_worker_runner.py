@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import threading
 import time
 import hashlib
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
@@ -32,6 +33,7 @@ from agent.integrations.mcp import (
     BOOTSTRAP_TOOL_IDS,
     NATIVE_KNOWLEDGE_TOOL_IDS,
     call_registered_tool,
+    mcp_tools_to_deepseek_tools,
     native_tool_runtime_model_tools,
 )
 from agent.storage.evidence import EvidenceStore
@@ -62,7 +64,129 @@ AGENT_GRAPH_TOOL_IDS = frozenset(
     }
 )
 INTERACTION_TOOL_IDS = frozenset({"interaction_start", "interaction_poll"})
-ATTACK_CHAIN_TOOL_IDS = frozenset({"attack_chain_view", "attack_chain_advance"})
+ATTACK_CHAIN_TOOL_IDS = frozenset(
+    {"attack_chain_view", "attack_chain_advance", "attack_chain_rollback"}
+)
+WEB_TRAFFIC_TOOL_IDS = frozenset({"http_replay", "http_intruder"})
+BROWSER_SESSION_TOOL_IDS = frozenset(
+    {
+        "browser_session_create",
+        "browser_session_observe",
+        "browser_session_mark_solved",
+        "browser_session_list",
+    }
+)
+POC_TOOL_IDS = frozenset(
+    {
+        "poc_contract_create",
+        "poc_contract_verify",
+        "poc_contract_list",
+    }
+)
+CVE_TOOL_IDS = frozenset({"cve_lookup"})
+GOVERNANCE_TOOL_IDS = frozenset(
+    {
+        "action_classify",
+        "action_register",
+        "action_mark_executed",
+        "action_rollback",
+        "roe_check",
+    }
+)
+SPA_SNAPSHOT_TOOL_IDS = frozenset({"spa_snapshot_record", "spa_snapshot_list"})
+ZAP_TOOL_IDS = frozenset(
+    {
+        "zap_status",
+        "zap_spider",
+        "zap_active_scan",
+        "zap_scan_status",
+        "zap_findings",
+    }
+)
+API_CONTRACT_TOOL_IDS = frozenset({"api_contract_import", "api_contract_list"})
+SELF_BUILT_TOOL_IDS = frozenset(
+    {
+        "payload_generate",
+        "secret_scan_run",
+        "proxy_session_start",
+        "proxy_session_status",
+        "proxy_session_stop",
+        "api_contract_plan",
+    }
+)
+DIRECT_TOOL_PREFERRED = (
+    # Agent/product orchestration tools are always exposed so multi-agent and
+    # Skill flows are first-class function calls instead of hidden wrappers.
+    "agent_view_graph",
+    "agent_spawn",
+    "agent_send_message",
+    "agent_wait",
+    "agent_finish",
+    "agent_stop",
+    "interaction_start",
+    "interaction_poll",
+    "attack_chain_view",
+    "attack_chain_advance",
+    "attack_chain_rollback",
+    "http_replay",
+    "http_intruder",
+    "browser_session_create",
+    "browser_session_observe",
+    "browser_session_mark_solved",
+    "browser_session_list",
+    "poc_contract_create",
+    "poc_contract_verify",
+    "poc_contract_list",
+    "cve_lookup",
+    "action_classify",
+    "action_register",
+    "action_mark_executed",
+    "action_rollback",
+    "roe_check",
+    "spa_snapshot_record",
+    "spa_snapshot_list",
+    "zap_status",
+    "zap_spider",
+    "zap_active_scan",
+    "zap_scan_status",
+    "zap_findings",
+    "api_contract_import",
+    "api_contract_list",
+    "payload_generate",
+    "secret_scan_run",
+    "proxy_session_start",
+    "proxy_session_status",
+    "proxy_session_stop",
+    "api_contract_plan",
+    "skill_search",
+    "skill_load",
+    "skill_unload",
+    "skill_suggest",
+    "skill_chain",
+    "test_identity_read",
+    "test_identity_register",
+    # Passive/Web surface and validation workhorses.
+    "subfinder",
+    "amass_passive",
+    "dns_resolver",
+    "httpx_probe",
+    "whatweb_fingerprint",
+    "curl_http_probe",
+    "wafw00f",
+    "cdncheck",
+    "nuclei_safe_templates",
+    "ffuf",
+    "sqlmap_safe_probe",
+    "browser_challenge_solve",
+    "browser_verify",
+    "katana",
+    # Host stage workhorses.
+    "nmap_scan",
+    "nmap_service_scan",
+    "naabu",
+    "rustscan_fast_ports",
+    "fscan",
+)
 
 
 @dataclass
@@ -151,6 +275,28 @@ class AgentWorkerRunnerConfig:
 MAX_CONTRACT_AUTO_RETRIES = 3
 MAX_ARTIFACT_READS = 3
 MAX_RESOURCE_READS_PER_TASK = 15
+
+# Tool calls that are safe to run concurrently inside one model turn: they are
+# read-only, never consume human gates, never mutate target state and never
+# write findings.  Parallel execution preserves order and event semantics.
+_PARALLEL_SAFE_TOOL_IDS = frozenset(
+    {
+        "resource_read",
+        "tool_search",
+        "tool_detail",
+        "prompt_get",
+        "kali_bash_status",
+        "interaction_poll",
+        "online_search",
+        "test_identity_read",
+        "agent_view_graph",
+        "knowledge_search",
+        "knowledge_get_chunk",
+        "knowledge_get_section",
+        "knowledge_verify_citation",
+    }
+)
+_PARALLEL_TOOL_MAX_WORKERS = 3
 _STAGE1_OBSERVATION_WORKERS = frozenset(
     {
         "passive_recon",
@@ -467,6 +613,40 @@ def _run_claimed_task_with_context_retry(
             retries += 1
 
 
+def _fetch_channel_journal_summary(
+    client: JsonHttpClient,
+    engagement_id: str,
+) -> dict[str, Any]:
+    """Best-effort compact channel-state summary for the worker prompt.
+
+    Journaling is a planning aid: any failure here simply yields an empty
+    summary and the worker proceeds with its ordinary context.
+    """
+
+    try:
+        payload = client.get_json(
+            f"/engagements/{quote(engagement_id, safe='')}/channel-journal"
+        )
+    except Exception:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    summary = payload.get("summary")
+    return summary if isinstance(summary, dict) else {}
+
+
+def _parallel_tool_batch_eligible(raw_calls: tuple[dict[str, Any], ...]) -> bool:
+    """A batch is parallelizable when every call is a read-only safe tool."""
+
+    if len(raw_calls) < 2:
+        return False
+    return all(
+        str(tool_call_function_name(call) or "").strip() in _PARALLEL_SAFE_TOOL_IDS
+        for call in raw_calls
+        if isinstance(call, dict)
+    )
+
+
 def _run_claimed_task_impl(
     client: JsonHttpClient,
     config: AgentWorkerRunnerConfig,
@@ -504,10 +684,21 @@ def _run_claimed_task_impl(
     trace.model = str(provider_meta.get("model") or "")
     trace.route = str(provider_meta.get("selected_route") or "")
     trace.stage = "prompt_assembly"
-    messages = _initial_messages(envelope=envelope, task=task)
+    direct_tool_names = _direct_tool_names(envelope=envelope, registry=runtime.registry, cap=20)
+    test_identity_summaries = runtime.fetch_test_identity_summaries()
+    channel_journal_summary = _fetch_channel_journal_summary(client, config.engagement_id)
+    messages = _initial_messages(
+        envelope=envelope,
+        task=task,
+        direct_tool_names=direct_tool_names,
+        test_identities=test_identity_summaries,
+        channel_journal_summary=channel_journal_summary,
+    )
     if _agent_inbox_messages_from_task(task):
         _clear_agent_inbox(client, config, task_path=task_path, task=task)
-    tools = native_tool_runtime_model_tools(include_knowledge=True) if config.dynamic_bootstrap_tools else []
+    tools = native_tool_runtime_model_tools(include_knowledge=True)
+    if config.dynamic_bootstrap_tools:
+        tools.extend(_direct_model_tools(envelope=envelope, cap=20))
     total_tool_calls = 0
     total_envelopes = 0
     total_llm_tokens = 0
@@ -1399,6 +1590,7 @@ def _run_claimed_task_impl(
         tool_messages: list[dict[str, Any]] = []
         failed_batch_calls: list[dict[str, Any]] = []
         trace.stage = "tool_execution"
+        prepared_calls: list[dict[str, Any]] = []
         for raw_call in tool_calls:
             call_id = str(raw_call.get("id") or raw_call.get("call_id") or "")
             try:
@@ -1412,6 +1604,24 @@ def _run_claimed_task_impl(
             prior_failures = failed_call_attempts.get(tool_fingerprint, 0)
             suppress_repeated_failure = prior_failures >= 2
             tool_started = time.perf_counter()
+            prepared_calls.append(
+                {
+                    "raw_call": raw_call,
+                    "call_id": call_id,
+                    "requested_tool_id": requested_tool_id,
+                    "effective_arguments": effective_arguments,
+                    "tool_fingerprint": tool_fingerprint,
+                    "prior_failures": prior_failures,
+                    "suppress_repeated_failure": suppress_repeated_failure,
+                    "started_at": tool_started,
+                    "suppress_reason": (
+                        "The identical tool call already failed twice in this task. The runtime suppressed another "
+                        "execution so the Agent must change tool, parameters, or hypothesis."
+                        if suppress_repeated_failure
+                        else ""
+                    ),
+                }
+            )
             _post_tool_call_event(
                 client,
                 config,
@@ -1428,32 +1638,23 @@ def _run_claimed_task_impl(
                     "repeat_failure_count": prior_failures,
                 },
             )
-            try:
-                call_record, envelope_payload, tool_message = runtime.execute_model_tool_call(
-                    raw_call,
-                    suppress_reason=(
-                        "The identical tool call already failed twice in this task. The runtime suppressed another "
-                        "execution so the Agent must change tool, parameters, or hypothesis."
-                        if suppress_repeated_failure
-                        else ""
-                    ),
-                )
-            except Exception as exc:
-                _post_tool_call_event(
-                    client,
-                    config,
-                    task_path=task_path,
-                    execution_id=execution_id,
-                    turn_index=turn_index,
-                    status="failed",
-                    tool_id=requested_tool_id,
-                    tool_call_id=call_id,
-                    duration_ms=max(0, round((time.perf_counter() - tool_started) * 1000)),
-                    summary=f"Tool {requested_tool_id} failed before producing an observation.",
-                    error_type=type(exc).__name__,
-                    error_message=_safe_worker_error_message(exc),
-                )
-                raise
+        batch_outcomes = runtime.execute_model_tool_calls_batch(
+            tuple((item["raw_call"], item["suppress_reason"]) for item in prepared_calls)
+        )
+        first_failure: tuple[dict[str, Any], BaseException] | None = None
+        for item, outcome in zip(prepared_calls, batch_outcomes):
+            if isinstance(outcome, BaseException):
+                if first_failure is None:
+                    first_failure = (item, outcome)
+                continue
+            call_record, envelope_payload, tool_message = outcome
+            call_id = str(item.get("call_id") or "")
+            requested_tool_id = str(item.get("requested_tool_id") or "invalid_tool_call")
+            effective_arguments = item.get("effective_arguments") or {}
+            tool_fingerprint = str(item.get("tool_fingerprint") or "")
+            prior_failures = _safe_int(item.get("prior_failures"), default=0)
+            suppress_repeated_failure = bool(item.get("suppress_repeated_failure"))
+            tool_started = float(item.get("started_at") or time.perf_counter())
             tool_status = str(call_record.get("status") or "completed")
             _post_tool_call_event(
                 client,
@@ -1503,6 +1704,26 @@ def _run_claimed_task_impl(
             if envelope_payload:
                 envelopes.append(envelope_payload)
             tool_messages.append(tool_message)
+        if first_failure is not None:
+            item, exc = first_failure
+            _post_tool_call_event(
+                client,
+                config,
+                task_path=task_path,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                status="failed",
+                tool_id=str(item.get("requested_tool_id") or "invalid_tool_call"),
+                tool_call_id=str(item.get("call_id") or ""),
+                duration_ms=max(
+                    0,
+                    round((time.perf_counter() - float(item.get("started_at") or time.perf_counter())) * 1000),
+                ),
+                summary=f"Tool {item.get('requested_tool_id')} failed before producing an observation.",
+                error_type=type(exc).__name__,
+                error_message=_safe_worker_error_message(exc),
+            )
+            raise exc
         total_tool_calls += len(tool_records)
         total_envelopes += len(envelopes)
         pending_gate_ids = tuple(
@@ -1968,6 +2189,7 @@ class _TaskToolRuntime:
         self._consumed_tool_gate_fingerprints: set[str] = set()
         self._artifact_read_counts: dict[str, int] = {}
         self._resource_reads_used = 0
+        self._shared_lock = threading.RLock()
         self.knowledge_retrieval_guard = self._initial_knowledge_retrieval_guard()
         self._persist_knowledge_retrieval_guard()
 
@@ -2071,8 +2293,9 @@ class _TaskToolRuntime:
                 else:
                     result = self._call_tool_runtime(tool_id, arguments)
                     if read_uri:
-                        self._artifact_read_counts[read_uri] = self._artifact_read_counts.get(read_uri, 0) + 1
-                        self._resource_reads_used += 1
+                        with self._shared_lock:
+                            self._artifact_read_counts[read_uri] = self._artifact_read_counts.get(read_uri, 0) + 1
+                            self._resource_reads_used += 1
         output = result.output
         observation = ToolObservation(
             tool_id=output.tool_id,
@@ -2184,6 +2407,44 @@ class _TaskToolRuntime:
         }
         return call_record, envelope_payload, tool_message
 
+    def execute_model_tool_calls_batch(
+        self,
+        calls: tuple[tuple[dict[str, Any], str], ...],
+    ) -> tuple[tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | BaseException, ...]:
+        """Execute one model turn's tool calls, parallelizing read-only batches.
+
+        Each outcome is either the normal ``(call_record, envelope, message)``
+        triple or the exception that call raised.  Outcomes preserve call
+        order so the caller can emit events and raise the first failure exactly
+        like the serial path.  Mutating/gated calls always fall back to serial
+        execution.
+        """
+
+        raw_calls = tuple(raw for raw, _ in calls)
+        if not _parallel_tool_batch_eligible(raw_calls):
+            outcomes: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | BaseException] = []
+            for raw, suppress in calls:
+                try:
+                    outcomes.append(self.execute_model_tool_call(raw, suppress_reason=suppress))
+                except Exception as exc:  # noqa: BLE001 - preserved per call
+                    outcomes.append(exc)
+            return tuple(outcomes)
+        outcomes = [None] * len(calls)
+        with ThreadPoolExecutor(
+            max_workers=_PARALLEL_TOOL_MAX_WORKERS,
+            thread_name_prefix="netsec-tool-parallel",
+        ) as pool:
+            futures = [
+                pool.submit(self.execute_model_tool_call, raw, suppress_reason=suppress)
+                for raw, suppress in calls
+            ]
+            for index, future in enumerate(futures):
+                try:
+                    outcomes[index] = future.result()
+                except Exception as exc:  # noqa: BLE001 - preserved per call
+                    outcomes[index] = exc
+        return tuple(outcomes)  # type: ignore[return-value]
+
     def _call_tool_runtime(self, tool_id: str, arguments: dict[str, Any]) -> Any:
         if tool_id in AGENT_GRAPH_TOOL_IDS:
             return self._call_agent_graph_tool(tool_id, arguments)
@@ -2191,6 +2452,28 @@ class _TaskToolRuntime:
             return self._call_interaction_tool(tool_id, arguments)
         if tool_id in ATTACK_CHAIN_TOOL_IDS:
             return self._call_attack_chain_tool(tool_id, arguments)
+        if tool_id in WEB_TRAFFIC_TOOL_IDS:
+            return self._call_web_traffic_tool(tool_id, arguments)
+        if tool_id in BROWSER_SESSION_TOOL_IDS:
+            return self._call_browser_session_tool(tool_id, arguments)
+        if tool_id in POC_TOOL_IDS:
+            return self._call_poc_tool(tool_id, arguments)
+        if tool_id in CVE_TOOL_IDS:
+            return self._call_cve_lookup(arguments)
+        if tool_id in GOVERNANCE_TOOL_IDS:
+            return self._call_governance_tool(tool_id, arguments)
+        if tool_id in SPA_SNAPSHOT_TOOL_IDS:
+            return self._call_spa_snapshot_tool(tool_id, arguments)
+        if tool_id in ZAP_TOOL_IDS:
+            return self._call_zap_tool(tool_id, arguments)
+        if tool_id in API_CONTRACT_TOOL_IDS:
+            return self._call_api_contract_tool(tool_id, arguments)
+        if tool_id in SELF_BUILT_TOOL_IDS:
+            return self._call_self_built_tool(tool_id, arguments)
+        if tool_id == "test_identity_read":
+            return self._call_test_identity_read(arguments)
+        if tool_id == "test_identity_register":
+            return self._call_test_identity_register(arguments)
         if tool_id in {"tool_search", "tool_detail"}:
             catalog_result = self._inspect_control_plane_tools(tool_id, arguments)
             if catalog_result is not None:
@@ -2251,6 +2534,24 @@ class _TaskToolRuntime:
                 return self._call_interaction_tool(tool_id, arguments)
             if tool_id in ATTACK_CHAIN_TOOL_IDS:
                 return self._call_attack_chain_tool(tool_id, arguments)
+            if tool_id in WEB_TRAFFIC_TOOL_IDS:
+                return self._call_web_traffic_tool(tool_id, arguments)
+            if tool_id in BROWSER_SESSION_TOOL_IDS:
+                return self._call_browser_session_tool(tool_id, arguments)
+            if tool_id in POC_TOOL_IDS:
+                return self._call_poc_tool(tool_id, arguments)
+            if tool_id in CVE_TOOL_IDS:
+                return self._call_cve_lookup(arguments)
+            if tool_id in GOVERNANCE_TOOL_IDS:
+                return self._call_governance_tool(tool_id, arguments)
+            if tool_id in SPA_SNAPSHOT_TOOL_IDS:
+                return self._call_spa_snapshot_tool(tool_id, arguments)
+            if tool_id in ZAP_TOOL_IDS:
+                return self._call_zap_tool(tool_id, arguments)
+            if tool_id in API_CONTRACT_TOOL_IDS:
+                return self._call_api_contract_tool(tool_id, arguments)
+            if tool_id in SELF_BUILT_TOOL_IDS:
+                return self._call_self_built_tool(tool_id, arguments)
         else:
             confirmed = self._consume_tool_gate(tool_id, arguments)
         tool_id = _canonical_knowledge_tool_id(tool_id)
@@ -2280,6 +2581,193 @@ class _TaskToolRuntime:
             registry=self.registry,
             event_type="agent_worker_tool_runtime_call",
             method_label="agent-worker/native",
+        )
+
+    def fetch_test_identity_summaries(self) -> tuple[dict[str, Any], ...]:
+        try:
+            payload = self.client.get_json(
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/test-identities"
+            )
+        except Exception:  # noqa: BLE001 - identities are optional context.
+            return ()
+        rows = payload.get("identities") if isinstance(payload, dict) else ()
+        if not isinstance(rows, (list, tuple)):
+            return ()
+        return tuple(
+            {
+                "identity_id": str(item.get("identity_id") or ""),
+                "label": str(item.get("label") or ""),
+                "kind": str(item.get("kind") or ""),
+                "target": str(item.get("target") or ""),
+                "username": str(item.get("username") or ""),
+                "has_secret": bool(item.get("has_secret")),
+            }
+            for item in rows
+            if isinstance(item, dict)
+        )
+
+    def _call_test_identity_read(self, arguments: dict[str, Any]) -> Any:
+        identity_id = str(arguments.get("identity_id") or "").strip()
+        label = str(arguments.get("label") or "").strip()
+        if not identity_id and not label:
+            return self._synthetic_result(
+                tool_id="test_identity_read",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    "test_identity_read 需要 identity_id 或 label。",
+                    "test_identity_read requires identity_id or label.",
+                ),
+                stdout={"error": "identity_id_or_label_required"},
+                stderr="identity_id_or_label_required",
+                command=("control-plane", "test-identities:read"),
+                request_arguments=arguments,
+            )
+        try:
+            payload = self.client.post_json(
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/test-identities:read",
+                {
+                    "actor_id": self.config.actor_id,
+                    "reason": str(arguments.get("reason") or "Agent needs an authenticated test identity"),
+                    "identity_id": identity_id,
+                    "label": label,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - surface as an observation.
+            return self._synthetic_result(
+                tool_id="test_identity_read",
+                status="failed",
+                summary=_localized(
+                    self.envelope,
+                    f"读取测试身份失败：{type(exc).__name__}: {_safe_worker_error_message(exc)}",
+                    f"test identity read failed: {type(exc).__name__}: {_safe_worker_error_message(exc)}",
+                ),
+                stdout={"error": _safe_worker_error_message(exc)},
+                stderr=str(exc),
+                command=("control-plane", "test-identities:read", label or identity_id),
+                request_arguments=arguments,
+            )
+        identity = payload.get("identity") if isinstance(payload.get("identity"), dict) else {}
+        if not identity:
+            return self._synthetic_result(
+                tool_id="test_identity_read",
+                status="failed",
+                summary=_localized(
+                    self.envelope,
+                    "找不到对应的测试身份或身份已吊销。",
+                    "No matching active test identity was found.",
+                ),
+                stdout={"error": "test_identity_not_found"},
+                stderr="test_identity_not_found",
+                command=("control-plane", "test-identities:read", label or identity_id),
+                request_arguments=arguments,
+            )
+        try:
+            artifact_path = self.store.write_tool_artifact(
+                "test_identity_read",
+                "identity",
+                json.dumps(identity, ensure_ascii=False, indent=2),
+                suffix="json",
+            )
+        except Exception as exc:  # noqa: BLE001 - artifact write failure is still actionable.
+            artifact_path = None
+            self.session.record_event(
+                "agent_worker_test_identity_artifact_failed",
+                {"error_type": type(exc).__name__, "error": str(exc)[:300]},
+            )
+        return self._synthetic_result(
+            tool_id="test_identity_read",
+            status="success",
+            summary=_localized(
+                self.envelope,
+                f"已把测试身份 {identity.get('label')} ({identity.get('kind')}) 加载到运行上下文。",
+                f"Loaded test identity {identity.get('label')} ({identity.get('kind')}) into the execution context.",
+            ),
+            stdout={
+                "identity": {
+                    "identity_id": identity.get("identity_id"),
+                    "label": identity.get("label"),
+                    "kind": identity.get("kind"),
+                    "target": identity.get("target"),
+                    "username": identity.get("username"),
+                },
+                "artifact_path": str(artifact_path) if artifact_path else "",
+                "secret_redacted": True,
+                "usage": (
+                    "The full credential/session material is in the artifact above. Read it with resource_read "
+                    "before constructing the authenticated request; never repeat the secret in evidence or chat."
+                ),
+            },
+            stderr="",
+            command=("control-plane", "test-identities:read", label or identity_id),
+            request_arguments=arguments,
+        )
+
+    def _call_test_identity_register(self, arguments: dict[str, Any]) -> Any:
+        label = str(arguments.get("label") or "").strip()
+        secret = str(arguments.get("secret") or "").strip()
+        if not label or not secret:
+            return self._synthetic_result(
+                tool_id="test_identity_register",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    "test_identity_register 需要 label 与 secret。",
+                    "test_identity_register requires label and secret.",
+                ),
+                stdout={"error": "label_and_secret_required"},
+                stderr="label_and_secret_required",
+                command=("control-plane", "test-identities:create"),
+                request_arguments=arguments,
+            )
+        try:
+            payload = self.client.post_json(
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/test-identities",
+                {
+                    "actor_id": self.config.actor_id,
+                    "label": label,
+                    "kind": str(arguments.get("kind") or "login"),
+                    "target": str(arguments.get("target") or "").strip(),
+                    "username": str(arguments.get("username") or "").strip(),
+                    "secret": secret,
+                    "notes": str(arguments.get("notes") or "").strip(),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - surface as an observation.
+            return self._synthetic_result(
+                tool_id="test_identity_register",
+                status="failed",
+                summary=_localized(
+                    self.envelope,
+                    f"注册测试身份失败：{type(exc).__name__}: {_safe_worker_error_message(exc)}",
+                    f"test identity register failed: {type(exc).__name__}: {_safe_worker_error_message(exc)}",
+                ),
+                stdout={"error": _safe_worker_error_message(exc)},
+                stderr=str(exc),
+                command=("control-plane", "test-identities:create", label),
+                request_arguments=arguments,
+            )
+        identity_id = str(payload.get("identity_id") or "")
+        return self._synthetic_result(
+            tool_id="test_identity_register",
+            status="success",
+            summary=_localized(
+                self.envelope,
+                f"已注册测试身份 {label}（{arguments.get('kind') or 'login'}）。",
+                f"Registered test identity {label} ({arguments.get('kind') or 'login'}).",
+            ),
+            stdout={
+                "identity_id": identity_id,
+                "label": label,
+                "status": str(payload.get("status") or "active"),
+                "usage": (
+                    "The identity is now available to this engagement. Use test_identity_read(label=...) to load "
+                    "it before constructing an authenticated request."
+                ),
+            },
+            stderr="",
+            command=("control-plane", "test-identities:create", label),
+            request_arguments=arguments,
         )
 
     def _call_agent_graph_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
@@ -2620,6 +3108,34 @@ class _TaskToolRuntime:
                     tool_id=tool_id,
                     status="success",
                     summary=f"Attack chain {chain_id} advanced at step {step_id}.",
+                    stdout=response,
+                    stderr="",
+                    command=("attack-chains", tool_id, engagement_id),
+                    request_arguments=arguments,
+                )
+            if tool_id == "attack_chain_rollback":
+                chain_id = str(arguments.get("chain_id") or "").strip()
+                if not chain_id:
+                    return self._synthetic_result(
+                        tool_id=tool_id,
+                        status="invalid_arguments",
+                        summary="attack_chain_rollback requires chain_id.",
+                        stdout={},
+                        stderr="missing chain_id",
+                        command=("attack-chains", tool_id, engagement_id),
+                        request_arguments=arguments,
+                    )
+                response = self.client.post_json(
+                    f"{base}/{quote(chain_id, safe='')}:rollback",
+                    {
+                        "note": str(arguments.get("note") or ""),
+                        "actor_id": self.config.actor_id,
+                    },
+                )
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="success",
+                    summary=f"Attack chain {chain_id} rolled back to previous step.",
                     stdout=response,
                     stderr="",
                     command=("attack-chains", tool_id, engagement_id),
@@ -3086,6 +3602,1009 @@ class _TaskToolRuntime:
                 request_arguments=arguments,
             )
 
+    def _call_web_traffic_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        if tool_id == "http_replay":
+            return self._call_http_replay(arguments)
+        if tool_id == "http_intruder":
+            return self._call_http_intruder(arguments)
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="invalid_arguments",
+            summary=_localized(
+                self.envelope,
+                f"未知 Web 流量工具：{tool_id}",
+                f"Unknown web traffic tool: {tool_id}",
+            ),
+            stdout={"tool_id": tool_id, "error": "unknown_web_traffic_tool"},
+            stderr="unknown_web_traffic_tool",
+            command=("web-traffic", "unknown"),
+            request_arguments=arguments,
+        )
+
+    def _ensure_web_traffic_template(self, arguments: dict[str, Any]) -> str:
+        template_id = str(arguments.get("template_id") or "").strip()
+        if template_id:
+            return template_id
+        url = str(arguments.get("url") or "").strip()
+        if not url:
+            return ""
+        try:
+            payload = self.client.post_json(
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/web-traffic/templates",
+                {
+                    "actor_id": self.config.actor_id,
+                    "label": str(arguments.get("label") or "agent-created"),
+                    "method": str(arguments.get("method") or "GET"),
+                    "url": url,
+                    "headers": dict(arguments.get("headers") or {}),
+                    "query_params": {
+                        str(key): [str(item) for item in (values or [])]
+                        for key, values in (arguments.get("query_params") or {}).items()
+                    },
+                    "body": str(arguments.get("body") or ""),
+                    "body_type": str(arguments.get("body_type") or "none"),
+                    "cookies": dict(arguments.get("cookies") or {}),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - template creation failures are observable
+            return ""
+        return str((payload or {}).get("template_id") or "")
+
+    def _call_http_replay(self, arguments: dict[str, Any]) -> Any:
+        template_id = self._ensure_web_traffic_template(arguments)
+        if not template_id:
+            return self._synthetic_result(
+                tool_id="http_replay",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    "http_replay 需要 template_id 或内联 url（模板自动创建）。",
+                    "http_replay requires template_id or an inline url (template is created automatically).",
+                ),
+                stdout={"error": "template_or_url_required"},
+                stderr="template_or_url_required",
+                command=("web-traffic", "replay", ""),
+                request_arguments=arguments,
+            )
+        payload: dict[str, Any] = {
+            "actor_id": self.config.actor_id,
+            "template_id": template_id,
+            "timeout_seconds": max(1, min(60, _safe_int(arguments.get("timeout_seconds"), default=15))),
+        }
+        if arguments.get("method"):
+            payload["method"] = str(arguments["method"])
+        if arguments.get("headers"):
+            payload["headers_override"] = dict(arguments["headers"])
+        if arguments.get("query_params"):
+            payload["query_params_override"] = {
+                str(key): [str(item) for item in (values or [])]
+                for key, values in arguments["query_params"].items()
+            }
+        if arguments.get("body") is not None:
+            payload["body_override"] = str(arguments["body"])
+        try:
+            response = self.client.post_json(
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/web-traffic/replay",
+                payload,
+            )
+            error = str(response.get("error") or "")
+            response_status = response.get("response_status")
+            ok = bool(response_status is not None and not error)
+            summary = _localized(
+                self.envelope,
+                (
+                    f"Replay {response.get('method')} {response.get('url')} → HTTP "
+                    f"{response_status}（{response.get('response_length')}B / {response.get('duration_ms')}ms）。"
+                    if ok
+                    else f"Replay 失败：{error}"
+                ),
+                (
+                    f"Replay {response.get('method')} {response.get('url')} -> HTTP "
+                    f"{response_status} ({response.get('response_length')}B / {response.get('duration_ms')}ms)."
+                    if ok
+                    else f"Replay failed: {error}"
+                ),
+            )
+            return self._synthetic_result(
+                tool_id="http_replay",
+                status="success" if ok else "failed",
+                summary=summary,
+                stdout=response,
+                stderr=error,
+                command=("web-traffic", "replay", str(response.get("url") or "")),
+                request_arguments=arguments,
+            )
+        except Exception as exc:  # noqa: BLE001 - replay failures become repairable observations
+            return self._synthetic_result(
+                tool_id="http_replay",
+                status="failed",
+                summary=_localized(
+                    self.envelope,
+                    f"http_replay 失败：{type(exc).__name__}: {exc}",
+                    f"http_replay failed: {type(exc).__name__}: {exc}",
+                ),
+                stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("web-traffic", "replay", ""),
+                request_arguments=arguments,
+            )
+
+    def _call_http_intruder(self, arguments: dict[str, Any]) -> Any:
+        payloads = arguments.get("payloads")
+        if not isinstance(payloads, (list, tuple)) or not payloads:
+            return self._synthetic_result(
+                tool_id="http_intruder",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    "http_intruder 需要非空 payloads 列表。",
+                    "http_intruder requires a non-empty payloads list.",
+                ),
+                stdout={"error": "payloads_required"},
+                stderr="payloads_required",
+                command=("web-traffic", "intruder", ""),
+                request_arguments=arguments,
+            )
+        insertion_point = str(arguments.get("insertion_point") or "").strip()
+        if not insertion_point:
+            return self._synthetic_result(
+                tool_id="http_intruder",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    "http_intruder 需要 insertion_point（如 query:id / json:name / header:X）。",
+                    "http_intruder requires insertion_point (e.g. query:id / json:name / header:X).",
+                ),
+                stdout={"error": "insertion_point_required"},
+                stderr="insertion_point_required",
+                command=("web-traffic", "intruder", ""),
+                request_arguments=arguments,
+            )
+        template_id = self._ensure_web_traffic_template(arguments)
+        if not template_id:
+            return self._synthetic_result(
+                tool_id="http_intruder",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    "http_intruder 需要 template_id 或内联 url（模板自动创建）。",
+                    "http_intruder requires template_id or an inline url (template is created automatically).",
+                ),
+                stdout={"error": "template_or_url_required"},
+                stderr="template_or_url_required",
+                command=("web-traffic", "intruder", ""),
+                request_arguments=arguments,
+            )
+        conditions: dict[str, Any] = {}
+        for key in (
+            "status_codes",
+            "length_min",
+            "length_max",
+            "regex",
+            "time_ratio_gt",
+            "boolean_diff",
+            "length_delta_threshold",
+        ):
+            if arguments.get(key) is not None:
+                conditions[key] = arguments[key]
+        try:
+            response = self.client.post_json(
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/web-traffic/intruder:run",
+                {
+                    "actor_id": self.config.actor_id,
+                    "template_id": template_id,
+                    "insertion_point": insertion_point,
+                    "payloads": [str(item) for item in payloads[:200]],
+                    "match_conditions": conditions,
+                    "timeout_seconds": max(1, min(60, _safe_int(arguments.get("timeout_seconds"), default=15))),
+                },
+            )
+            results = response.get("results") if isinstance(response.get("results"), list) else []
+            matched = [item for item in results if isinstance(item, dict) and item.get("matched")]
+            summary = _localized(
+                self.envelope,
+                f"Intruder 完成：{len(results)} payloads，{len(matched)} 命中（插入点 {insertion_point}）。",
+                f"Intruder completed: {len(results)} payload(s), {len(matched)} matched (insertion point {insertion_point}).",
+            )
+            stdout = {
+                "run_id": response.get("run_id") or "",
+                "insertion_point": insertion_point,
+                "baseline": response.get("baseline") or {},
+                "matched_count": len(matched),
+                "matched_preview": [
+                    {
+                        "index": item.get("index"),
+                        "payload": item.get("payload"),
+                        "response_status": item.get("response_status"),
+                        "response_length": item.get("response_length"),
+                        "duration_ms": item.get("duration_ms"),
+                        "match_flags": item.get("match_flags"),
+                        "response_preview": (item.get("response_preview") or "")[:300],
+                    }
+                    for item in matched[:10]
+                ],
+            }
+            return self._synthetic_result(
+                tool_id="http_intruder",
+                status="success" if str(response.get("status") or "") == "completed" else "failed",
+                summary=summary,
+                stdout=stdout,
+                stderr="",
+                command=("web-traffic", "intruder", insertion_point),
+                request_arguments=arguments,
+            )
+        except Exception as exc:  # noqa: BLE001 - intruder failures become repairable observations
+            return self._synthetic_result(
+                tool_id="http_intruder",
+                status="failed",
+                summary=_localized(
+                    self.envelope,
+                    f"http_intruder 失败：{type(exc).__name__}: {exc}",
+                    f"http_intruder failed: {type(exc).__name__}: {exc}",
+                ),
+                stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("web-traffic", "intruder", insertion_point),
+                request_arguments=arguments,
+            )
+
+    def _call_browser_session_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        base = f"/engagements/{quote(self.config.engagement_id, safe='')}/browser-sessions"
+        payload: dict[str, Any] = {
+            "actor_id": self.config.actor_id,
+            "reason": str(arguments.get("reason") or "Agent browser session operation"),
+        }
+        if tool_id == "browser_session_create":
+            payload.update(
+                {
+                    "target": str(arguments.get("target") or ""),
+                    "correlation_group": str(arguments.get("correlation_group") or ""),
+                    "cookies": dict(arguments.get("cookies") or {}),
+                    "headers": dict(arguments.get("headers") or {}),
+                    "user_agent": str(arguments.get("user_agent") or ""),
+                    "source": str(arguments.get("source") or "browser_verify"),
+                }
+            )
+            try:
+                response = self.client.post_json(base, payload)
+            except Exception as exc:  # noqa: BLE001
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="failed",
+                    summary=f"browser_session_create failed: {type(exc).__name__}: {exc}",
+                    stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                    stderr=str(exc),
+                    command=("control-plane", "browser-sessions", "create"),
+                    request_arguments=arguments,
+                )
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success",
+                summary=f"Browser session created: {response.get('session_id')}",
+                stdout=response,
+                stderr="",
+                command=("control-plane", "browser-sessions", "create"),
+                request_arguments=arguments,
+            )
+        if tool_id == "browser_session_observe":
+            session_id = str(arguments.get("session_id") or "").strip()
+            if not session_id:
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="invalid_arguments",
+                    summary="browser_session_observe requires session_id.",
+                    stdout={"error": "session_id_required"},
+                    stderr="session_id_required",
+                    command=("control-plane", "browser-sessions", "observe"),
+                    request_arguments=arguments,
+                )
+            try:
+                response = self.client.post_json(
+                    f"{base}/{quote(session_id, safe='')}:observe",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "response_status": arguments.get("response_status"),
+                        "response_headers": dict(arguments.get("response_headers") or {}),
+                        "response_body_preview": str(arguments.get("response_body_preview") or "")[:100_000],
+                        "cookies": dict(arguments.get("cookies") or {}),
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="failed",
+                    summary=f"browser_session_observe failed: {type(exc).__name__}: {exc}",
+                    stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                    stderr=str(exc),
+                    command=("control-plane", "browser-sessions", "observe"),
+                    request_arguments=arguments,
+                )
+            challenge = response.get("challenge") if isinstance(response.get("challenge"), dict) else {}
+            summary = (
+                f"Session {session_id} challenge={challenge.get('challenge_kind')} "
+                f"solved={challenge.get('detected') is not True}"
+            )
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success",
+                summary=summary,
+                stdout=response,
+                stderr="",
+                command=("control-plane", "browser-sessions", "observe"),
+                request_arguments=arguments,
+            )
+        if tool_id == "browser_session_mark_solved":
+            session_id = str(arguments.get("session_id") or "").strip()
+            if not session_id:
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="invalid_arguments",
+                    summary="browser_session_mark_solved requires session_id.",
+                    stdout={"error": "session_id_required"},
+                    stderr="session_id_required",
+                    command=("control-plane", "browser-sessions", "mark-solved"),
+                    request_arguments=arguments,
+                )
+            try:
+                response = self.client.post_json(
+                    f"{base}/{quote(session_id, safe='')}:mark-solved?actor_id={quote(self.config.actor_id, safe='')}",
+                    {"actor_id": self.config.actor_id},
+                )
+            except Exception as exc:  # noqa: BLE001
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="failed",
+                    summary=f"browser_session_mark_solved failed: {type(exc).__name__}: {exc}",
+                    stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                    stderr=str(exc),
+                    command=("control-plane", "browser-sessions", "mark-solved"),
+                    request_arguments=arguments,
+                )
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success",
+                summary=f"Browser session {session_id} marked challenge-solved.",
+                stdout=response,
+                stderr="",
+                command=("control-plane", "browser-sessions", "mark-solved"),
+                request_arguments=arguments,
+            )
+        if tool_id == "browser_session_list":
+            try:
+                response = self.client.get_json(
+                    f"{base}?solved_only={str(bool(arguments.get('solved_only'))).lower()}"
+                )
+            except Exception as exc:  # noqa: BLE001
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="failed",
+                    summary=f"browser_session_list failed: {type(exc).__name__}: {exc}",
+                    stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                    stderr=str(exc),
+                    command=("control-plane", "browser-sessions", "list"),
+                    request_arguments=arguments,
+                )
+            sessions = response.get("sessions") if isinstance(response.get("sessions"), list) else []
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success",
+                summary=f"{len(sessions)} browser session(s) available.",
+                stdout=response,
+                stderr="",
+                command=("control-plane", "browser-sessions", "list"),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="invalid_arguments",
+            summary=f"Unknown browser session tool: {tool_id}",
+            stdout={"tool_id": tool_id, "error": "unknown_browser_session_tool"},
+            stderr="unknown_browser_session_tool",
+            command=("control-plane", "browser-sessions", "unknown"),
+            request_arguments=arguments,
+        )
+
+    def _call_poc_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        base = f"/engagements/{quote(self.config.engagement_id, safe='')}/pocs"
+        if tool_id == "poc_contract_create":
+            criteria: dict[str, Any] = {}
+            for key in ("canary_id", "status_codes", "regex", "min_length", "max_length", "require_oob"):
+                if arguments.get(key) is not None:
+                    criteria[key] = arguments[key]
+            payload: dict[str, Any] = {
+                "actor_id": self.config.actor_id,
+                "channel_id": str(arguments.get("channel_id") or ""),
+                "title": str(arguments.get("title") or ""),
+                "tool": str(arguments.get("tool") or "other"),
+                "script_ref": str(arguments.get("script_ref") or ""),
+                "inputs": dict(arguments.get("inputs") or {}),
+                "success_criteria": criteria,
+                "next_action": str(arguments.get("next_action") or ""),
+            }
+            try:
+                response = self.client.post_json(base, payload)
+            except Exception as exc:  # noqa: BLE001
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="failed",
+                    summary=f"poc_contract_create failed: {type(exc).__name__}: {exc}",
+                    stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                    stderr=str(exc),
+                    command=("control-plane", "pocs", "create"),
+                    request_arguments=arguments,
+                )
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success",
+                summary=f"PoC contract created: {response.get('poc_id')}",
+                stdout=response,
+                stderr="",
+                command=("control-plane", "pocs", "create"),
+                request_arguments=arguments,
+            )
+        if tool_id == "poc_contract_verify":
+            poc_id = str(arguments.get("poc_id") or "").strip()
+            if not poc_id:
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="invalid_arguments",
+                    summary="poc_contract_verify requires poc_id.",
+                    stdout={"error": "poc_id_required"},
+                    stderr="poc_id_required",
+                    command=("control-plane", "pocs", "verify"),
+                    request_arguments=arguments,
+                )
+            try:
+                response = self.client.post_json(
+                    f"{base}/{quote(poc_id, safe='')}:verify",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "response_status": arguments.get("response_status"),
+                        "response_length": arguments.get("response_length"),
+                        "response_text": str(arguments.get("response_text") or "")[:100_000],
+                        "canary_hits": [str(item) for item in (arguments.get("canary_hits") or ())],
+                        "oob_hit": bool(arguments.get("oob_hit", False)),
+                        "reason": str(arguments.get("reason") or "Agent PoC verification"),
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="failed",
+                    summary=f"poc_contract_verify failed: {type(exc).__name__}: {exc}",
+                    stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                    stderr=str(exc),
+                    command=("control-plane", "pocs", "verify"),
+                    request_arguments=arguments,
+                )
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success" if response.get("verdict") == "validated" else "failed",
+                summary=f"PoC verdict: {response.get('verdict')} ({response.get('reason') or ''})",
+                stdout=response,
+                stderr="",
+                command=("control-plane", "pocs", "verify"),
+                request_arguments=arguments,
+            )
+        if tool_id == "poc_contract_list":
+            try:
+                response = self.client.get_json(base)
+            except Exception as exc:  # noqa: BLE001
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="failed",
+                    summary=f"poc_contract_list failed: {type(exc).__name__}: {exc}",
+                    stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                    stderr=str(exc),
+                    command=("control-plane", "pocs", "list"),
+                    request_arguments=arguments,
+                )
+            pocs = response.get("pocs") if isinstance(response.get("pocs"), list) else []
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success",
+                summary=f"{len(pocs)} PoC contract(s) available.",
+                stdout=response,
+                stderr="",
+                command=("control-plane", "pocs", "list"),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="invalid_arguments",
+            summary=f"Unknown PoC tool: {tool_id}",
+            stdout={"tool_id": tool_id, "error": "unknown_poc_tool"},
+            stderr="unknown_poc_tool",
+            command=("control-plane", "pocs", "unknown"),
+            request_arguments=arguments,
+        )
+
+    def _call_cve_lookup(self, arguments: dict[str, Any]) -> Any:
+        component = str(arguments.get("component") or "").strip()
+        version = str(arguments.get("version") or "").strip()
+        if not component:
+            return self._synthetic_result(
+                tool_id="cve_lookup",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    "cve_lookup 需要 component（如 jquery / apache-httpd / openssh）。",
+                    "cve_lookup requires component (e.g. jquery / apache-httpd / openssh).",
+                ),
+                stdout={"error": "component_required"},
+                stderr="component_required",
+                command=("control-plane", "cve-intel", "lookup"),
+                request_arguments=arguments,
+            )
+        try:
+            response = self.client.post_json(
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/cve-intel:lookup",
+                {
+                    "actor_id": self.config.actor_id,
+                    "component": component,
+                    "version": version,
+                    "fingerprint_snapshot": dict(arguments.get("fingerprint_snapshot") or {}),
+                    "reason": str(arguments.get("reason") or "Agent fingerprint-to-CVE lookup"),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - lookup failures become repairable observations
+            return self._synthetic_result(
+                tool_id="cve_lookup",
+                status="failed",
+                summary=f"cve_lookup failed: {type(exc).__name__}: {exc}",
+                stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("control-plane", "cve-intel", "lookup"),
+                request_arguments=arguments,
+            )
+        candidates = response.get("candidates") if isinstance(response.get("candidates"), list) else []
+        summary = (
+            f"{len(candidates)} known CVE candidate(s) for {component} {version or '(any)'}."
+            if candidates
+            else f"No known CVE candidates for {component} {version or '(any)'}."
+        )
+        return self._synthetic_result(
+            tool_id="cve_lookup",
+            status="success",
+            summary=summary,
+            stdout={
+                "component": component,
+                "version": version,
+                "count": len(candidates),
+                "cached": response.get("cached", False),
+                "candidates": [
+                    {
+                        "cve_id": item.get("cve_id"),
+                        "severity": item.get("severity"),
+                        "summary": item.get("summary"),
+                        "source": item.get("source"),
+                    }
+                    for item in candidates[:10]
+                ],
+            },
+            stderr="",
+            command=("control-plane", "cve-intel", "lookup"),
+            request_arguments=arguments,
+        )
+
+    def _call_governance_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        engagement = quote(self.config.engagement_id, safe="")
+        actor = quote(self.config.actor_id, safe="")
+        try:
+            if tool_id == "action_classify":
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/actions:classify",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "tool_id": str(arguments.get("tool_id") or ""),
+                        "arguments": dict(arguments.get("arguments") or {}),
+                    },
+                )
+                summary = (
+                    f"Action {response.get('tool_id')} score={response.get('destructive_score')} "
+                    f"category={response.get('category')} gate={response.get('requires_gate')}"
+                )
+            elif tool_id == "action_register":
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/actions:register",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "tool_id": str(arguments.get("tool_id") or ""),
+                        "summary": str(arguments.get("summary") or ""),
+                        "arguments": dict(arguments.get("arguments") or {}),
+                    },
+                )
+                action = response.get("action") if isinstance(response.get("action"), dict) else {}
+                summary = (
+                    f"Action registered: {action.get('action_id')} "
+                    f"score={action.get('destructive_score')} compensation={action.get('compensation_hint')}"
+                )
+            elif tool_id == "action_mark_executed":
+                action_id = str(arguments.get("action_id") or "").strip()
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/actions/{quote(action_id, safe='')}:execute?actor_id={actor}",
+                    {"actor_id": self.config.actor_id},
+                )
+                action = response.get("action") if isinstance(response.get("action"), dict) else {}
+                summary = f"Action {action_id} marked {action.get('status')}."
+            elif tool_id == "action_rollback":
+                action_id = str(arguments.get("action_id") or "").strip()
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/actions/{quote(action_id, safe='')}:rollback",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "note": str(arguments.get("note") or ""),
+                    },
+                )
+                action = response.get("action") if isinstance(response.get("action"), dict) else {}
+                summary = f"Action {action_id} marked {action.get('status')} (rollback note recorded)."
+            elif tool_id == "roe_check":
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/roe:check",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "tool_id": str(arguments.get("tool_id") or ""),
+                        "arguments": dict(arguments.get("arguments") or {}),
+                    },
+                )
+                reasons = response.get("reasons") or ()
+                summary = (
+                    f"RoE check {'ALLOWED' if response.get('allowed') else 'DENIED'} for "
+                    f"{response.get('tool_id')} (score={response.get('destructive_score')})."
+                    + (f" reasons: {'; '.join(str(item) for item in reasons[:5])}" if reasons else "")
+                )
+            else:
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="invalid_arguments",
+                    summary=f"Unknown governance tool: {tool_id}",
+                    stdout={"tool_id": tool_id, "error": "unknown_governance_tool"},
+                    stderr="unknown_governance_tool",
+                    command=("control-plane", "governance", "unknown"),
+                    request_arguments=arguments,
+                )
+        except Exception as exc:  # noqa: BLE001 - governance failures become repairable observations
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="failed",
+                summary=f"{tool_id} failed: {type(exc).__name__}: {exc}",
+                stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("control-plane", "governance", tool_id),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="success",
+            summary=summary,
+            stdout=response,
+            stderr="",
+            command=("control-plane", "governance", tool_id),
+            request_arguments=arguments,
+        )
+
+    def _call_spa_snapshot_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        base = f"/engagements/{quote(self.config.engagement_id, safe='')}/spa-snapshots"
+        try:
+            if tool_id == "spa_snapshot_record":
+                response = self.client.post_json(
+                    base,
+                    {
+                        "actor_id": self.config.actor_id,
+                        "target": str(arguments.get("target") or ""),
+                        "title": str(arguments.get("title") or ""),
+                        "final_url": str(arguments.get("final_url") or ""),
+                        "routes": [str(item) for item in (arguments.get("routes") or ())],
+                        "api_calls": [
+                            dict(item) for item in (arguments.get("api_calls") or ())
+                            if isinstance(item, dict)
+                        ],
+                        "dom_features": [
+                            str(item) for item in (arguments.get("dom_features") or ())
+                        ],
+                        "js_evaluations": [
+                            dict(item) for item in (arguments.get("js_evaluations") or ())
+                            if isinstance(item, dict)
+                        ],
+                        "source": str(arguments.get("source") or "browser_verify"),
+                    },
+                )
+                summary = (
+                    f"SPA snapshot recorded: {response.get('snapshot_id')} "
+                    f"({len(response.get('routes') or ())} routes, "
+                    f"{len(response.get('api_calls') or ())} API calls)."
+                )
+            elif tool_id == "spa_snapshot_list":
+                response = self.client.get_json(base)
+                snapshots = (
+                    response.get("snapshots")
+                    if isinstance(response.get("snapshots"), list)
+                    else []
+                )
+                summary = f"{len(snapshots)} SPA snapshot(s) available."
+            else:
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="invalid_arguments",
+                    summary=f"Unknown SPA snapshot tool: {tool_id}",
+                    stdout={"tool_id": tool_id, "error": "unknown_spa_snapshot_tool"},
+                    stderr="unknown_spa_snapshot_tool",
+                    command=("control-plane", "spa-snapshots", "unknown"),
+                    request_arguments=arguments,
+                )
+        except Exception as exc:  # noqa: BLE001 - snapshot failures become observations
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="failed",
+                summary=f"{tool_id} failed: {type(exc).__name__}: {exc}",
+                stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("control-plane", "spa-snapshots", tool_id),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="success",
+            summary=summary,
+            stdout=response,
+            stderr="",
+            command=("control-plane", "spa-snapshots", tool_id),
+            request_arguments=arguments,
+        )
+
+    def _call_zap_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        engagement = quote(self.config.engagement_id, safe="")
+        base = f"/engagements/{engagement}/zap"
+        try:
+            if tool_id == "zap_status":
+                response = self.client.get_json(f"{base}:status")
+                summary = (
+                    f"ZAP version={response.get('version')}"
+                    if response.get("ok")
+                    else f"ZAP unavailable: {response.get('error')}"
+                )
+            elif tool_id == "zap_spider":
+                response = self.client.post_json(
+                    f"{base}:spider",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "url": str(arguments.get("url") or ""),
+                        "max_depth": max(0, min(10, _safe_int(arguments.get("max_depth"), default=2))),
+                        "reason": str(arguments.get("reason") or "Agent ZAP spider"),
+                    },
+                )
+                summary = f"ZAP spider started scan_id={response.get('scanId') or response.get('scan_id') or '?'}"
+            elif tool_id == "zap_active_scan":
+                response = self.client.post_json(
+                    f"{base}:active-scan",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "url": str(arguments.get("url") or ""),
+                        "max_depth": max(0, min(10, _safe_int(arguments.get("max_depth"), default=2))),
+                        "reason": str(arguments.get("reason") or "Agent ZAP active scan"),
+                    },
+                )
+                summary = f"ZAP active scan started scan_id={response.get('scanId') or response.get('scan_id') or '?'}"
+            elif tool_id == "zap_scan_status":
+                scan_id = str(arguments.get("scan_id") or "").strip()
+                kind = str(arguments.get("kind") or "spider")
+                response = self.client.get_json(
+                    f"{base}:scan-status?scan_id={quote(scan_id, safe='')}&kind={quote(kind, safe='')}"
+                )
+                summary = (
+                    f"ZAP {kind} scan {scan_id} at {response.get('percent')}% "
+                    f"(poll in {response.get('poll_interval_seconds')}s)"
+                )
+            elif tool_id == "zap_findings":
+                response = self.client.post_json(
+                    f"{base}:findings",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "base_url": str(arguments.get("base_url") or ""),
+                        "reason": str(arguments.get("reason") or "Agent ZAP findings"),
+                    },
+                )
+                alerts = response.get("alerts") or ()
+                summary = f"ZAP returned {response.get('alert_count') or len(alerts)} alert(s) (candidate findings)."
+            else:
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="invalid_arguments",
+                    summary=f"Unknown ZAP tool: {tool_id}",
+                    stdout={"tool_id": tool_id, "error": "unknown_zap_tool"},
+                    stderr="unknown_zap_tool",
+                    command=("control-plane", "zap", "unknown"),
+                    request_arguments=arguments,
+                )
+        except Exception as exc:  # noqa: BLE001 - ZAP failures become repairable observations
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="failed",
+                summary=f"{tool_id} failed: {type(exc).__name__}: {exc}",
+                stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("control-plane", "zap", tool_id),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="success",
+            summary=summary,
+            stdout=response,
+            stderr="",
+            command=("control-plane", "zap", tool_id),
+            request_arguments=arguments,
+        )
+
+    def _call_api_contract_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        base = f"/engagements/{quote(self.config.engagement_id, safe='')}/api-contracts"
+        try:
+            if tool_id == "api_contract_import":
+                spec = arguments.get("spec")
+                if not isinstance(spec, dict) or not spec:
+                    return self._synthetic_result(
+                        tool_id=tool_id,
+                        status="invalid_arguments",
+                        summary="api_contract_import requires a spec object (OpenAPI/Postman JSON).",
+                        stdout={"error": "spec_required"},
+                        stderr="spec_required",
+                        command=("control-plane", "api-contracts", "import"),
+                        request_arguments=arguments,
+                    )
+                response = self.client.post_json(
+                    f"{base}:import",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "source": str(arguments.get("source") or "openapi"),
+                        "name": str(arguments.get("name") or ""),
+                        "base_url": str(arguments.get("base_url") or ""),
+                        "spec": spec,
+                    },
+                )
+                endpoints = response.get("endpoints") or ()
+                summary = (
+                    f"API contract imported: {response.get('contract_id')} "
+                    f"({len(endpoints)} endpoints, source={response.get('source')})."
+                )
+            elif tool_id == "api_contract_list":
+                response = self.client.get_json(base)
+                contracts = (
+                    response.get("contracts")
+                    if isinstance(response.get("contracts"), list)
+                    else []
+                )
+                summary = f"{len(contracts)} API contract(s) available."
+            else:
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="invalid_arguments",
+                    summary=f"Unknown API contract tool: {tool_id}",
+                    stdout={"tool_id": tool_id, "error": "unknown_api_contract_tool"},
+                    stderr="unknown_api_contract_tool",
+                    command=("control-plane", "api-contracts", "unknown"),
+                    request_arguments=arguments,
+                )
+        except Exception as exc:  # noqa: BLE001 - contract failures become repairable observations
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="failed",
+                summary=f"{tool_id} failed: {type(exc).__name__}: {exc}",
+                stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("control-plane", "api-contracts", tool_id),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="success",
+            summary=summary,
+            stdout=response,
+            stderr="",
+            command=("control-plane", "api-contracts", tool_id),
+            request_arguments=arguments,
+        )
+
+    def _call_self_built_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        engagement = quote(self.config.engagement_id, safe="")
+        actor = quote(self.config.actor_id, safe="")
+        try:
+            if tool_id == "payload_generate":
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/payloads:generate",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "payload_class": str(arguments.get("payload_class") or ""),
+                        "limit": max(1, min(100, _safe_int(arguments.get("limit"), default=20))),
+                        "encoding": str(arguments.get("encoding") or "none"),
+                        "reason": str(arguments.get("reason") or "Agent payload generation"),
+                    },
+                )
+                payloads = response.get("payloads") or ()
+                summary = f"{len(payloads)} payload(s) generated for {response.get('payload_class')} ({response.get('encoding')})."
+            elif tool_id == "secret_scan_run":
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/secret-scan:run",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "artifact_uri": str(arguments.get("artifact_uri") or ""),
+                        "path": str(arguments.get("path") or ""),
+                        "reason": str(arguments.get("reason") or "Agent secret scan"),
+                    },
+                )
+                matches = response.get("matches") or ()
+                summary = f"Secret scan found {len(matches)} credential-like match(es) (redacted)."
+            elif tool_id == "proxy_session_start":
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/proxy:start",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "kind": str(arguments.get("kind") or "mitm"),
+                        "listen_port": max(1024, min(65535, _safe_int(arguments.get("listen_port"), default=8081))),
+                        "target": str(arguments.get("target") or ""),
+                        "reason": str(arguments.get("reason") or "Agent proxy session"),
+                    },
+                )
+                summary = (
+                    f"Proxy session {response.get('session_id')} started "
+                    f"({response.get('kind')} on 127.0.0.1:{response.get('listen_port')})."
+                )
+            elif tool_id == "proxy_session_status":
+                session_id = str(arguments.get("session_id") or "").strip()
+                response = self.client.get_json(
+                    f"/engagements/{engagement}/proxy:status?session_id={quote(session_id, safe='')}"
+                )
+                summary = f"Proxy session {session_id} status={response.get('status')}."
+            elif tool_id == "proxy_session_stop":
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/proxy:stop",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "session_id": str(arguments.get("session_id") or ""),
+                        "reason": str(arguments.get("reason") or "Agent proxy stop"),
+                    },
+                )
+                summary = f"Proxy session {response.get('session_id')} stopped."
+            elif tool_id == "api_contract_plan":
+                contract_id = str(arguments.get("contract_id") or "").strip()
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/api-contracts/{quote(contract_id, safe='')}:plan?actor_id={actor}",
+                    {"actor_id": self.config.actor_id},
+                )
+                workorders = response.get("workorders") or ()
+                summary = (
+                    f"API contract {contract_id} planned into "
+                    f"{len(workorders)} channel work order(s) (projected to ChannelTestJournal)."
+                )
+            else:
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="invalid_arguments",
+                    summary=f"Unknown self-built tool: {tool_id}",
+                    stdout={"tool_id": tool_id, "error": "unknown_self_built_tool"},
+                    stderr="unknown_self_built_tool",
+                    command=("control-plane", "self-built", "unknown"),
+                    request_arguments=arguments,
+                )
+        except Exception as exc:  # noqa: BLE001 - failures become repairable observations
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="failed",
+                summary=f"{tool_id} failed: {type(exc).__name__}: {exc}",
+                stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("control-plane", "self-built", tool_id),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="success",
+            summary=summary,
+            stdout=response,
+            stderr="",
+            command=("control-plane", "self-built", tool_id),
+            request_arguments=arguments,
+        )
+
     def _call_external_mcp_tool(
         self,
         tool_id: str,
@@ -3186,44 +4705,45 @@ class _TaskToolRuntime:
 
     def _consume_tool_gate(self, tool_id: str, arguments: dict[str, Any]) -> bool:
         fingerprint = _tool_call_fingerprint(tool_id, arguments)
-        if fingerprint in self._consumed_tool_gate_fingerprints:
-            return False
-        approved = self.task.get("metadata", {}).get("approved_tool_gates", []) if isinstance(self.task.get("metadata"), dict) else []
-        matched = any(
-            isinstance(item, dict)
-            and str(item.get("tool_id") or "") == tool_id
-            and str(item.get("tool_call_fingerprint") or "") == fingerprint
-            for item in approved
-        )
-        if not matched:
-            return False
-        try:
-            response = self.client.post_json(
-                (
-                    f"/engagements/{quote(self.config.engagement_id, safe='')}/agent-runtime/tasks/"
-                    f"{quote(str(self.task.get('task_id') or ''), safe='')}/tool-gates:consume"
-                ),
-                {
-                    "actor_id": self.config.actor_id,
-                    "tool_id": tool_id,
-                    "tool_call_fingerprint": fingerprint,
-                },
+        with self._shared_lock:
+            if fingerprint in self._consumed_tool_gate_fingerprints:
+                return False
+            approved = self.task.get("metadata", {}).get("approved_tool_gates", []) if isinstance(self.task.get("metadata"), dict) else []
+            matched = any(
+                isinstance(item, dict)
+                and str(item.get("tool_id") or "") == tool_id
+                and str(item.get("tool_call_fingerprint") or "") == fingerprint
+                for item in approved
             )
-        except Exception as exc:  # A gate must fail closed if durable consumption cannot be recorded.
-            self.session.record_event(
-                "agent_worker_tool_gate_consumption_failed",
-                {
-                    "tool_id": tool_id,
-                    "tool_call_fingerprint": fingerprint,
-                    "error_type": type(exc).__name__,
-                    "error": str(exc)[:500],
-                },
-            )
-            return False
-        consumed = bool(response.get("consumed"))
-        if consumed:
-            self._consumed_tool_gate_fingerprints.add(fingerprint)
-        return consumed
+            if not matched:
+                return False
+            try:
+                response = self.client.post_json(
+                    (
+                        f"/engagements/{quote(self.config.engagement_id, safe='')}/agent-runtime/tasks/"
+                        f"{quote(str(self.task.get('task_id') or ''), safe='')}/tool-gates:consume"
+                    ),
+                    {
+                        "actor_id": self.config.actor_id,
+                        "tool_id": tool_id,
+                        "tool_call_fingerprint": fingerprint,
+                    },
+                )
+            except Exception as exc:  # A gate must fail closed if durable consumption cannot be recorded.
+                self.session.record_event(
+                    "agent_worker_tool_gate_consumption_failed",
+                    {
+                        "tool_id": tool_id,
+                        "tool_call_fingerprint": fingerprint,
+                        "error_type": type(exc).__name__,
+                        "error": str(exc)[:500],
+                    },
+                )
+                return False
+            consumed = bool(response.get("consumed"))
+            if consumed:
+                self._consumed_tool_gate_fingerprints.add(fingerprint)
+            return consumed
 
     def _read_control_plane_resource(self, arguments: dict[str, Any]) -> dict[str, Any] | None:
         uri = str(arguments.get("uri") or "").strip()
@@ -3989,6 +5509,110 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             if channels
             else None,
         }
+    if node_id == "web_attack_channel_review":
+        channels = tuple(
+            ((envelope.get("context_refs") or {}).get("attack_channels") or ())
+            if isinstance(envelope.get("context_refs"), dict)
+            else ()
+        )
+        return {
+            **base,
+            "node_required_refs": ("work_order_refs",),
+            "accepted_shapes": {
+                "work_order_refs": ["work_order:<stable-id>"],
+                "work_orders": [
+                    {
+                        "id": "work_order:<id>",
+                        "channel_finding_id": "candidate:<id> from attack_channels",
+                        "channel_url": "exact URL from attack_channels",
+                        "channel_type": "sqli|xss|idor|auth|known_cve|content_discovery|file_upload|other",
+                        "validation_strategy": "tool/mode + exact request shape",
+                        "evidence_standard": "what proves or refutes this channel",
+                    }
+                ],
+            },
+            "channel_work_order_requirement": (
+                "Every attack_channel must have a work_order. This node binds work orders only; it does not execute "
+                "target-facing probes. A channel without a matching work order is a contract failure and the node "
+                "must retry with the missing channel explicitly addressed."
+            )
+            if channels
+            else None,
+        }
+    if node_id == "web_existence_validation":
+        return {
+            **base,
+            "node_required_refs": ("web_existence_refs", "channel_verdicts"),
+            "accepted_shapes": {
+                "web_existence_refs": ["web_existence:<stable-id>"],
+                "web_existence": [
+                    {
+                        "id": "web_existence:<id>",
+                        "channel_finding_id": "candidate:<id>",
+                        "url": "exact URL",
+                        "method": "GET|POST|...",
+                        "params": "query/body shape",
+                        "probe": "curl request pair | nuclei template id | ffuf wordlist",
+                        "baseline_status": 200,
+                        "probe_status": 200,
+                        "status_delta": "identical|different",
+                        "evidence_ref": "ev:<target-bound-id>",
+                    }
+                ],
+                "channel_verdicts": [
+                    {
+                        "channel_finding_id": "candidate:<id>",
+                        "verdict": "confirmed|refuted|unresolved",
+                        "reason": "cite request-pair delta or exact response marker",
+                        "evidence_ref": "ev:<target-bound-id>",
+                    }
+                ],
+            },
+            "verdict_rule": (
+                "confirmed requires a target-facing request-pair delta (status/body/content-length differs with a "
+                "controlled probe); refuted requires an explicit negative result; unresolved means the probe failed "
+                "or evidence is ambiguous and should trigger a repair action, not a finding."
+            ),
+        }
+    if node_id == "web_access_validation":
+        return {
+            **base,
+            "node_required_refs": ("web_access_refs", "l3_candidate_refs", "channel_verdicts"),
+            "accepted_shapes": {
+                "web_access_refs": ["web_access:<stable-id>"],
+                "l3_candidate_refs": ["candidate:<stable-id>"],
+                "web_access_validations": [
+                    {
+                        "id": "web_access:<id>",
+                        "channel_finding_id": "candidate:<id>",
+                        "url": "exact URL",
+                        "method": "GET|POST|...",
+                        "request_pairs": [
+                            {
+                                "label": "unauthenticated vs authenticated | objectA vs objectB | baseline vs payload",
+                                "delta": "status/body/field-level difference",
+                                "evidence_ref": "ev:<target-bound-id>",
+                            }
+                        ],
+                        "verdict": "confirmed|refuted|unresolved",
+                    }
+                ],
+                "channel_verdicts": [
+                    {
+                        "channel_finding_id": "candidate:<id>",
+                        "verdict": "confirmed|refuted|unresolved",
+                        "reason": "cite exact request pair and response delta",
+                        "evidence_ref": "ev:<target-bound-id>",
+                    }
+                ],
+            },
+            "verdict_rule": (
+                "confirmed requires target-side response deltas (authorization bypass, sensitive data returned for "
+                "object B or without auth, injection echo) or browser-observed behavior; refuted requires explicit "
+                "negative evidence; unresolved triggers a repair action (change tool, params, session, or method) "
+                "instead of a finding. Client-side hints alone are hypotheses."
+            ),
+        }
     if node_id == "l3_safe_validation":
         return {
             **base,
@@ -4069,12 +5693,173 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
     return base
 
 
-def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list[dict[str, Any]]:
+def _direct_model_tools(
+    *,
+    envelope: dict[str, Any],
+    registry: ToolRegistry | None = None,
+    cap: int = 20,
+) -> list[dict[str, Any]]:
+    """Return bounded native/MCP function schemas the model can call directly.
+
+    Mature coding agents expose their real tool set with schemas instead of
+    forcing every call through a discover-then-nest wrapper.  We keep the
+    discovery tools for the long tail, but also expose a phase-bounded,
+    availability-checked subset (Agent coordination, Skill, native Kali
+    adapters and approved MCP tools) so the model can call them by name.
+    """
+
+    catalog = envelope.get("tool_catalog") if isinstance(envelope.get("tool_catalog"), dict) else {}
+    rows: dict[str, dict[str, Any]] = {}
+    for key in ("callable_tools", "external_mcp_tools"):
+        for item in catalog.get(key) or ():
+            if not isinstance(item, dict):
+                continue
+            tool_id = str(item.get("tool_id") or "").strip()
+            if not tool_id or tool_id in BOOTSTRAP_TOOL_IDS or tool_id in NATIVE_KNOWLEDGE_TOOL_IDS:
+                continue
+            if not bool(item.get("callable", True)):
+                continue
+            rows[tool_id] = item
+    if registry is not None:
+        # Agent/product coordination and Skill tools must be visible to every
+        # role regardless of phase filters: they are the harness itself, not
+        # target-facing capabilities.
+        product_tool_ids = {
+            str(item)
+            for item in (
+                *AGENT_GRAPH_TOOL_IDS,
+                *INTERACTION_TOOL_IDS,
+                *ATTACK_CHAIN_TOOL_IDS,
+                "skill_search",
+                "skill_load",
+                "skill_unload",
+                "skill_suggest",
+                "skill_chain",
+            )
+        }
+        for tool in registry.to_deepseek_tools():
+            function = tool.get("function") if isinstance(tool.get("function"), dict) else {}
+            name = str(function.get("name") or "")
+            if name not in product_tool_ids or name in rows:
+                continue
+            rows[name] = {
+                "tool_id": name,
+                "title": name,
+                "source": "native_registry",
+                "callable": True,
+                "input_schema": function.get("parameters") or {},
+                "phases": ("all",),
+                "risk_level": "low",
+                "notes": str(function.get("description") or ""),
+            }
+    if not rows:
+        return []
+
+    current_phase = str(envelope.get("node_phase") or "").strip().lower()
+
+    def _phase_overlap(row: dict[str, Any]) -> bool:
+        if not current_phase:
+            return False
+        phases = tuple(str(part).lower() for part in (row.get("phases") or ()))
+        return current_phase in phases or any(current_phase in part or part in current_phase for part in phases)
+
+    def _sort_key(row: dict[str, Any]) -> tuple[int, int, int, str]:
+        tool_id = str(row.get("tool_id") or "")
+        preferred = tool_id in DIRECT_TOOL_PREFERRED
+        mcp = str(row.get("source") or "") == "external_mcp"
+        return (
+            0 if preferred else 1,
+            0 if _phase_overlap(row) else 1,
+            0 if mcp else 2,
+            tool_id,
+        )
+
+    preferred = sorted(
+        (row for row in rows.values() if str(row.get("tool_id") or "") in DIRECT_TOOL_PREFERRED),
+        key=lambda row: (DIRECT_TOOL_PREFERRED.index(str(row.get("tool_id") or "")), str(row.get("tool_id") or "")),
+    )
+    mcp_rows = sorted(
+        (row for row in rows.values() if str(row.get("source") or "") == "external_mcp"),
+        key=lambda row: str(row.get("tool_id") or ""),
+    )
+    others = sorted(rows.values(), key=_sort_key)
+
+    def _append(row: dict[str, Any]) -> None:
+        tool_id = str(row.get("tool_id") or "")
+        if tool_id in seen or len(result) >= cap:
+            return
+        schema = row.get("input_schema") if isinstance(row.get("input_schema"), dict) else {}
+        if not schema and row.get("input_keys"):
+            schema = {
+                "type": "object",
+                "properties": {key: {"type": "string"} for key in row["input_keys"]},
+            }
+        seen.add(tool_id)
+        title = str(row.get("title") or "")
+        description = " ".join(
+            part
+            for part in (
+                title,
+                str(row.get("notes") or ""),
+                str(row.get("usage_hint") or ""),
+            )
+            if part
+        ).strip()[:700]
+        result.append(
+            {
+                "name": tool_id,
+                "title": title or tool_id,
+                "description": description or tool_id,
+                "inputSchema": schema or {"type": "object", "properties": {}},
+                "annotations": {
+                    "readOnlyHint": str(row.get("risk_level") or "") in {"low", "info"},
+                    "destructiveHint": bool(row.get("requires_human_gate")),
+                    "idempotentHint": True,
+                    "riskLevel": str(row.get("risk_level") or "unknown"),
+                },
+            }
+        )
+
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    mcp_budget = min(6, max(2, cap // 5))
+    preferred_budget = max(0, cap - mcp_budget)
+    for row in preferred[:preferred_budget]:
+        _append(row)
+    for row in mcp_rows[:mcp_budget]:
+        _append(row)
+    for row in others:
+        _append(row)
+    return mcp_tools_to_deepseek_tools(result)
+
+
+def _direct_tool_names(
+    *,
+    envelope: dict[str, Any],
+    registry: ToolRegistry | None = None,
+    cap: int = 20,
+) -> tuple[str, ...]:
+    return tuple(
+        str((item.get("function") or {}).get("name") or "")
+        for item in _direct_model_tools(envelope=envelope, registry=registry, cap=cap)
+        if (item.get("function") or {}).get("name")
+    )
+
+
+def _initial_messages(
+    *,
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    direct_tool_names: tuple[str, ...] = (),
+    test_identities: tuple[dict[str, Any], ...] = (),
+    channel_journal_summary: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     system = str(envelope.get("system_prompt") or "").strip()
     if not system:
         system = (
             "You are a NetSec Agent worker. Decide the next action using ReAct-style tool calls when useful. "
-            "Use tool_search/tool_detail/resource_read/prompt_get/online_search/tool_call instead of inventing hidden tools. "
+            "Use the exposed function tools directly by name; use tool_search/tool_detail/tool_call only for tools "
+            "outside the direct set. "
             "Keep claims separated from evidence and stay within the approved target boundary."
         )
     response_contract = envelope.get("response_contract") if isinstance(envelope.get("response_contract"), dict) else {}
@@ -4120,6 +5905,9 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
         "failure_categories": envelope.get("failure_categories"),
         "tool_loop_policy": envelope.get("tool_loop_policy"),
         "node_output_contract": _node_output_contract(envelope=envelope, task=task),
+        "direct_tool_names": list(direct_tool_names),
+        "test_identities": list(test_identities),
+        "channel_journal": channel_journal_summary or {},
         "budget": envelope.get("budget"),
         "response_format": {
             "type": "json_object",
@@ -4162,6 +5950,65 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
             ),
             "artifact_read_limit": MAX_ARTIFACT_READS,
             "artifact_read_budget_per_task": MAX_RESOURCE_READS_PER_TASK,
+            "test_identity_policy": (
+                "Operator-provided test identities (labels, kinds, targets) are listed in test_identities. "
+                "If the operator shares credentials in the conversation, register them first with "
+                "test_identity_register(label=..., secret=...) so every worker can use them. Then load one with "
+                "test_identity_read(label=...); the credential/session material is written to a run-local artifact "
+                "and must be read with resource_read before constructing the authenticated request. Use identities "
+                "only against approved targets and never repeat secret values in evidence, reports or chat."
+            ),
+            "channel_journal_policy": (
+                "channel_journal summarizes what has already been tried on each attack channel "
+                "(attempt counts, evidence refs, verdict, difficulty). Use it to avoid repeating failed "
+                "probes, to prioritize high-confidence channels, and to abandon low/intractable branches "
+                "in favor of alternatives. Do not re-run a channel attempt that already produced the same "
+                "failed result unless the tool, payload or evidence standard changed."
+            ),
+            "browser_session_policy": (
+                "Persistent browser sessions survive across channels: browser_session_list finds an "
+                "already-solved session for the same host/correlation group. Pass its cookies via "
+                "load_cookie_jar_path to browser_verify/browser_challenge_solve, and save fresh cookies "
+                "with cookie_jar_save_path (artifacts/ or tmp/ only). After a browser or challenge "
+                "interaction, call browser_session_observe or browser_session_mark_solved so the solved "
+                "state is shared with all channels on that host. For JavaScript-heavy pages, record "
+                "spa_snapshot_record with routes, API calls, DOM features and browser evaluate results "
+                "so JS-only endpoints are not missed."
+            ),
+            "poc_contract_policy": (
+                "Before validating an exploit, register a PoC contract with poc_contract_create and "
+                "explicit success criteria (canary_id/status_codes/regex/length/OOB). After receiving "
+                "the real response, call poc_contract_verify with the response status/length/text and "
+                "canary hits. Only a validated PoC upgrades evidence; never claim success from model "
+                "self-report."
+            ),
+            "cve_intel_policy": (
+                "After fingerprinting a versioned component, call cve_lookup(component=..., version=...) "
+                "and treat known CVE candidates as high-priority channel hypotheses. Add them to the "
+                "channel next_action or verification queue before generic fuzzing when the version is "
+                "affected by a known vulnerability."
+            ),
+            "api_contract_policy": (
+                "When the target exposes an API spec (swagger, openapi.json, Postman export), import it "
+                "with api_contract_import(source=..., base_url=..., spec=...) and use the endpoint matrix "
+                "to plan per-endpoint security tests (auth, IDOR, injection, mass assignment) instead of "
+                "guessing endpoints."
+            ),
+            "self_built_tool_policy": (
+                "Use payload_generate to obtain a bounded, context-aware payload set before fuzzing; "
+                "use api_contract_plan after importing a contract to project per-endpoint channel work "
+                "orders into ChannelTestJournal; use secret_scan_run after pulling exposed source "
+                "(.git/backups/configs) to find credential material; use proxy_session_start for local "
+                "capture (mitm) or pivot-style forwards (forward) inside the approved scope, and always "
+                "stop sessions when done."
+            ),
+            "governance_policy": (
+                "Before executing any high-risk or target-mutating action (write/exploit/persist, or when "
+                "unsure), call roe_check(tool_id=..., arguments=...) first; if denied, stop and choose "
+                "another path. For approved state-changing actions, action_register(...) before execution, "
+                "action_mark_executed after it completes, and action_rollback with a note when compensation "
+                "is performed."
+            ),
             "agent_coordination": (
                 "You can organize work with other Agents through the agent_* tools. "
                 "Before spawning, call agent_view_graph to avoid duplicating an existing specialist. "
@@ -4204,7 +6051,17 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
             "and synthesize. Keep live subagents bounded (<= 4), never spawn for "
             "trivial one-shot probes, and stay inside the authorized scope shared "
             "by every subagent. Sequential execution is correct whenever subtasks "
-            "depend on each other."
+            "depend on each other. "
+            "Prefer the preset profiles for common specialists (agent_spawn(profile=...)): "
+            "subdomain_recon, web_surface_prober, access_strategy_researcher, "
+            "sql_injection_validator, xss_validator, web_access_control_validator, "
+            "evidence_reviewer, knowledge_deep_dive; run tool_detail agent_spawn for "
+            "the authoritative list and per-profile tools. "
+            "A high-value pattern is parallel validation: when Stage 1 handed over "
+            "several independent candidate channels (login/API/upload/IDOR), spawn one "
+            "validator per independent channel, wait for all completions, then aggregate "
+            "the results into a single evidence-ranked conclusion instead of validating "
+            "channels serially in this context."
         )
     messages = [
         {"role": "system", "content": system},

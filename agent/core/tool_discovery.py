@@ -341,7 +341,7 @@ def discover_known_tools(registry: ToolRegistry | None = None, *, include_hidden
 
 
 def _known_tool_path(known: KnownTool) -> str:
-    cache_key = (known, os.environ.get("PATH", ""))
+    cache_key = (known, _augmented_path_env())
     now = time.monotonic()
     with _tool_path_cache_lock:
         cached = _tool_path_cache.get(cache_key)
@@ -372,16 +372,39 @@ def resolve_binary_path(binary: str) -> str:
     still allowing hot-installed Kali tools to appear quickly.
     """
 
-    cache_key = (("binary", binary), os.environ.get("PATH", ""))
+    search_path = _augmented_path_env()
+    cache_key = (("binary", binary), search_path)
     now = time.monotonic()
     with _tool_path_cache_lock:
         cached = _tool_path_cache.get(cache_key)
         if cached is not None and now - cached[0] <= _TOOL_PATH_CACHE_TTL_SECONDS:
             return cached[1]
-    resolved = shutil.which(binary) or ""
+    try:
+        resolved = shutil.which(binary, path=search_path) or ""
+    except TypeError:
+        # Some tests and third-party callers monkeypatch shutil.which with a
+        # positional-only fake; fall back to the default PATH in that case.
+        resolved = shutil.which(binary) or ""
     with _tool_path_cache_lock:
         _tool_path_cache[cache_key] = (now, resolved)
     return resolved
+
+
+def _augmented_path_env() -> str:
+    """Return PATH with user-level Kali tool dirs appended for lookups.
+
+    ProjectDiscovery and pipx tools commonly install into
+    ``~/.local/bin`` and ``~/go/bin``; the control-plane process may not have
+    those directories in its own PATH, which caused installed tools (fscan,
+    rustscan, arjun, tlsx, ...) to report missing.  The lookup path is derived
+    from ``$HOME`` and only used for resolution, not written into the
+    environment.
+    """
+
+    home = Path.home()
+    user_bins = [str(home / ".local" / "bin"), str(home / "go" / "bin")]
+    current = os.environ.get("PATH", "")
+    return os.pathsep.join([*user_bins, current]) if current else os.pathsep.join(user_bins)
 
 
 def clear_tool_discovery_cache() -> None:

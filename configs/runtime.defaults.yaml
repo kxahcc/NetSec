@@ -224,3 +224,11 @@ integrations:
     api_key: ""
     api_key_env: NETSEC_BURP_API_KEY
     request_timeout_seconds: 30
+  zap:
+    enabled: true
+    base_url: http://127.0.0.1:8080
+    # Local ZAP daemon default key; override with NETSEC_ZAP_API_KEY when
+    # deploying a different key. Kept in config because ZAP is a local tool.
+    api_key: netsec-zap-local-key
+    api_key_env: NETSEC_ZAP_API_KEY
+    request_timeout_seconds: 60

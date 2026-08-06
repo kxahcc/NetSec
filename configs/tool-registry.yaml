@@ -221,6 +221,64 @@ tools:
         method: GET
     retry_strategies: [try_http_https, follow_redirects, reduce_timeout]
 
+  - id: http_replay
+    binary: netsec-web-traffic
+    category: web_validation
+    phases: [web_validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 60
+    input_schema:
+      template_id: optional_string
+      method: optional_enum_get_post_put_patch_delete_options_head
+      url: optional_url
+      headers: optional_string_map
+      query_params: optional_string_array_map
+      body: optional_string
+      body_type: optional_enum_none_raw_form_json
+      timeout_seconds: optional_integer
+      reason: optional_string
+    output_parser: http_response_summary
+    policy:
+      defaults:
+        method: GET
+    retry_strategies: [reduce_timeout]
+
+  - id: http_intruder
+    binary: netsec-web-traffic
+    category: web_validation
+    phases: [web_validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 60
+    max_timeout_seconds: 300
+    input_schema:
+      template_id: optional_string
+      method: optional_enum_get_post_put_patch_delete_options_head
+      url: optional_url
+      headers: optional_string_map
+      query_params: optional_string_array_map
+      body: optional_string
+      body_type: optional_enum_none_raw_form_json
+      insertion_point: string
+      payloads: string_array
+      status_codes: optional_integer_array
+      length_min: optional_integer
+      length_max: optional_integer
+      regex: optional_string
+      time_ratio_gt: optional_number
+      boolean_diff: optional_boolean
+      length_delta_threshold: optional_integer
+      timeout_seconds: optional_integer
+      reason: optional_string
+    output_parser: intruder_differential_parser
+    policy:
+      defaults:
+        boolean_diff: true
+        length_delta_threshold: 50
+    retry_strategies: [reduce_timeout]
+
   - id: whatweb_fingerprint
     binary: whatweb
     category: web_enumeration
@@ -302,7 +360,11 @@ tools:
     input_schema:
       url: url
       script: optional_json
+      load_cookie_jar_path: optional_string
+      cookie_jar_save_path: optional_string
     output_parser: json_output_parser
+    policy:
+      path_allowlist_fields: [load_cookie_jar_path, cookie_jar_save_path]
     notes: Headless Chromium verification (playwright) for XSS/redirect/webshell/client-side markers. Requires pip install playwright && python -m playwright install chromium.
 
   - id: browser_challenge_solve
@@ -317,11 +379,734 @@ tools:
       url: url
       max_wait_seconds: optional_integer
       cookie_jar_path: optional_string
+      load_cookie_jar_path: optional_string
       screenshot: optional_string
     output_parser: json_output_parser
     policy:
-      path_allowlist_fields: [cookie_jar_path, screenshot]
+      path_allowlist_fields: [cookie_jar_path, load_cookie_jar_path, screenshot]
     notes: Headless Chromium challenge observation (River Security / Cloudflare / Akamai / AWS WAF / Incapsula) that executes the page, waits for network idle, detects challenge markers, collects cookies and optionally writes a replayable cookie jar. Observation-only; requires pip install playwright && python -m playwright install chromium.
+
+  - id: browser_session_create
+    binary: netsec-control-plane
+    category: browser_validation
+    phases: [validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      target: url
+      correlation_group: optional_string
+      cookies: optional_string_map
+      headers: optional_string_map
+      user_agent: optional_string
+      source: optional_enum_browser_verify_challenge_solve_manual_replay
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Register a persistent browser session for a target so solved WAF/JS challenges and cookies can be reused across channels in the same correlation group.
+
+  - id: browser_session_observe
+    binary: netsec-control-plane
+    category: browser_validation
+    phases: [validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 120
+    input_schema:
+      session_id: string
+      response_status: optional_integer
+      response_headers: optional_string_map
+      response_body_preview: optional_string
+      cookies: optional_string_map
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Feed a browser/HTTP observation into a session; classifies the challenge (Ruiyin/Cloudflare/Akamai/AWS WAF/generic/captcha) and updates solved state.
+
+  - id: browser_session_mark_solved
+    binary: netsec-control-plane
+    category: browser_validation
+    phases: [validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      session_id: string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Mark a browser session as challenge-solved after a successful browser interaction.
+
+  - id: browser_session_list
+    binary: netsec-control-plane
+    category: browser_validation
+    phases: [validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      solved_only: optional_boolean
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: List persistent browser sessions for the engagement, optionally solved-only, so the Agent can reuse a session instead of re-solving a challenge.
+
+  - id: poc_contract_create
+    binary: netsec-control-plane
+    category: poc_validation
+    phases: [exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      channel_id: optional_string
+      title: string
+      tool: optional_enum_curl_python_bash_nuclei_metasploit_manual_other
+      script_ref: optional_string
+      inputs: optional_json
+      canary_id: optional_string
+      status_codes: optional_integer_array
+      regex: optional_string
+      min_length: optional_integer
+      max_length: optional_integer
+      require_oob: optional_boolean
+      next_action: optional_string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Register a PoC contract with explicit success criteria (canary/status/regex/length/OOB) before exploit validation.
+
+  - id: poc_contract_verify
+    binary: netsec-control-plane
+    category: poc_validation
+    phases: [exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 120
+    input_schema:
+      poc_id: string
+      response_status: optional_integer
+      response_length: optional_integer
+      response_text: optional_string
+      canary_hits: optional_string_array
+      oob_hit: optional_boolean
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Evaluate a PoC contract against real response data; only criteria-satisfying results promote the PoC to validated.
+
+  - id: poc_contract_list
+    binary: netsec-control-plane
+    category: poc_validation
+    phases: [exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      channel_id: optional_string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: List PoC contracts so the Agent can resume or reference existing verification work.
+
+  - id: cve_lookup
+    binary: netsec-control-plane
+    category: vulnerability_intelligence
+    phases: [service_enumeration, web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      component: string
+      version: optional_string
+      fingerprint_snapshot: optional_json
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Look up known CVE candidates for a fingerprinted component/version; known-vulnerable versions become high-priority validation channels.
+
+  - id: action_classify
+    binary: netsec-control-plane
+    category: governance
+    phases: [validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      tool_id: string
+      arguments: optional_json
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Classify a proposed tool action on the 0-4 destructive scale and return gate/compensation guidance before executing it.
+
+  - id: action_register
+    binary: netsec-control-plane
+    category: governance
+    phases: [validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      tool_id: string
+      summary: optional_string
+      arguments: optional_json
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Register a proposed action with its compensation plan so side effects are auditable and rollback is possible.
+
+  - id: action_mark_executed
+    binary: netsec-control-plane
+    category: governance
+    phases: [validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      action_id: string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Mark a registered action as executed after it completed.
+
+  - id: action_rollback
+    binary: netsec-control-plane
+    category: governance
+    phases: [validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      action_id: string
+      note: optional_string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Mark a registered action as rolled back with the compensation note for audit.
+
+  - id: roe_check
+    binary: netsec-control-plane
+    category: governance
+    phases: [validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      tool_id: string
+      arguments: optional_json
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Check a proposed action against the engagement's Rules of Engagement (scope, methods, destructive max, auth/canary/OOB permissions) before executing.
+
+  - id: zap_status
+    binary: netsec-control-plane
+    category: zap_analysis
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 90
+    input_schema:
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Check the OWASP ZAP daemon availability and version.
+
+  - id: zap_spider
+    binary: netsec-control-plane
+    category: zap_analysis
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 60
+    max_timeout_seconds: 180
+    input_schema:
+      url: url
+      max_depth: optional_integer
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Start a ZAP spider scan on an approved URL; poll with zap_scan_status.
+
+  - id: zap_active_scan
+    binary: netsec-control-plane
+    category: zap_analysis
+    phases: [validation]
+    min_mode: manual_review
+    risk_level: medium
+    timeout_seconds: 60
+    max_timeout_seconds: 300
+    input_schema:
+      url: url
+      max_depth: optional_integer
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Start a ZAP active scan on an approved URL (real traffic, manual_review gate); poll with zap_scan_status.
+
+  - id: zap_scan_status
+    binary: netsec-control-plane
+    category: zap_analysis
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 90
+    input_schema:
+      scan_id: string
+      kind: optional_enum_spider_ascan
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Poll ZAP spider/active-scan progress.
+
+  - id: zap_findings
+    binary: netsec-control-plane
+    category: zap_analysis
+    phases: [validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 90
+    input_schema:
+      base_url: optional_url
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Pull ZAP alerts as candidate findings; alerts need Evidence calibration before becoming report evidence.
+
+  - id: api_contract_import
+    binary: netsec-control-plane
+    category: api_testing
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 90
+    input_schema:
+      source: optional_enum_openapi_swagger_postman
+      name: optional_string
+      base_url: optional_url
+      spec: json
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Import an OpenAPI/Swagger/Postman spec into the endpoint matrix for per-endpoint security testing.
+
+  - id: api_contract_list
+    binary: netsec-control-plane
+    category: api_testing
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: List imported API contracts for the engagement.
+
+  - id: api_contract_plan
+    binary: netsec-control-plane
+    category: api_testing
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 90
+    input_schema:
+      contract_id: string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Turn an API contract endpoint matrix into per-endpoint channel work orders (auth/IDOR/injection/mass-assignment test plans) in ChannelTestJournal.
+
+  - id: payload_generate
+    binary: netsec-control-plane
+    category: payload_generation
+    phases: [validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      payload_class: string
+      limit: optional_integer
+      encoding: optional_enum_none_url_upper_unicode
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Generate a bounded context-aware payload set for a vulnerability class (SQLi/XSS/command/SSTI/traversal/XXE/SSRF/redirect/upload/IDOR/JWT) with encodings.
+
+  - id: secret_scan_run
+    binary: netsec-control-plane
+    category: secret_scanning
+    phases: [validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 120
+    input_schema:
+      artifact_uri: optional_string
+      path: optional_string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Scan downloaded artifacts (artifacts/ or tmp/) for credential-like material; matches are redacted in output.
+
+  - id: proxy_session_start
+    binary: netsec-control-plane
+    category: proxy_tunnel
+    phases: [validation, exploitation_validation]
+    min_mode: manual_review
+    risk_level: medium
+    timeout_seconds: 30
+    max_timeout_seconds: 90
+    input_schema:
+      kind: optional_enum_mitm_forward
+      listen_port: optional_integer
+      target: optional_string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Start a local mitmdump capture proxy or socat TCP forward (127.0.0.1 only; forward target must be in scope).
+
+  - id: proxy_session_status
+    binary: netsec-control-plane
+    category: proxy_tunnel
+    phases: [validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      session_id: string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Check proxy/tunnel session status.
+
+  - id: proxy_session_stop
+    binary: netsec-control-plane
+    category: proxy_tunnel
+    phases: [validation, exploitation_validation]
+    min_mode: manual_review
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      session_id: string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Stop a proxy/tunnel session and keep the capture artifact.
+
+  - id: tlsx_probe
+    binary: tlsx
+    category: tls_analysis
+    phases: [service_enumeration, web_enumeration]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 120
+    input_schema:
+      target: string
+      reason: optional_string
+    output_parser: json_output_parser
+    policy:
+      command_template: [tlsx, -u, "{target}", -json]
+    notes: TLS/certificate fingerprint with ProjectDiscovery tlsx (SNI, cert SAN, expiry, protocols).
+
+  - id: cdncheck_probe
+    binary: cdncheck
+    category: boundary_detection
+    phases: [asset_discovery, web_enumeration]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 120
+    input_schema:
+      target: string
+      reason: optional_string
+    output_parser: json_output_parser
+    policy:
+      command_template: [cdncheck, -i, "{target}", -json]
+    notes: CDN/WAF/cloud detection with ProjectDiscovery cdncheck.
+
+  - id: arjun_parameter_discovery
+    binary: arjun
+    category: web_enumeration
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    input_schema:
+      url: url
+      wordlist: optional_string
+      method: optional_enum_get_post
+      threads: optional_integer
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [arjun, -u, "{url}"]
+      path_allowlist_fields: [wordlist]
+      optional_args:
+        wordlist: ["-w", "{wordlist}"]
+        method: ["-m", "{method}"]
+        threads: ["-t", "{threads}"]
+    notes: HTTP parameter discovery with arjun (query/body parameters).
+
+  - id: wfuzz_parameter_fuzz
+    binary: wfuzz
+    category: web_enumeration
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    input_schema:
+      url_template: string
+      wordlist: string
+      threads: optional_integer
+      hide_codes: optional_integer
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      defaults:
+        threads: 10
+      command_template: [wfuzz, -u, "{url_template}", -w, "{wordlist}", -t, "{threads}"]
+      path_allowlist_fields: [wordlist]
+      optional_args:
+        hide_codes: ["--hc", "{hide_codes}"]
+    notes: Parameter/content fuzzing with wfuzz (URL contains FUZZ marker).
+
+  - id: jwt_tool_analyze
+    binary: jwt_tool
+    category: token_analysis
+    phases: [validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 120
+    input_schema:
+      token: string
+      mode: optional_enum_at_er_none_cc_jwks
+      request: optional_string
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [jwt_tool, -t, "{token}"]
+      path_allowlist_fields: [request]
+      optional_args:
+        mode: ["-M", "{mode}"]
+        request: ["-r", "{request}"]
+    notes: JWT decode/attack analysis with jwt_tool (token or request file).
+
+  - id: ysoserial_generate
+    binary: ysoserial
+    category: exploit_generation
+    phases: [exploitation_validation]
+    min_mode: manual_review
+    risk_level: critical
+    timeout_seconds: 30
+    max_timeout_seconds: 120
+    requires_human_gate: true
+    input_schema:
+      payload: string
+      command: string
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [ysoserial, "{payload}", "{command}"]
+    notes: Generate a Java deserialization payload (authorized targets only, human gate).
+
+  - id: phpggc_generate
+    binary: phpggc
+    category: exploit_generation
+    phases: [exploitation_validation]
+    min_mode: manual_review
+    risk_level: high
+    timeout_seconds: 30
+    max_timeout_seconds: 120
+    requires_human_gate: true
+    input_schema:
+      gadget: string
+      command: optional_string
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [phpggc, "{gadget}"]
+      optional_args:
+        command: ["-p", "{command}"]
+    notes: Generate a PHP gadget chain with phpggc (authorized targets only, human gate).
+
+  - id: impacket_secretsdump
+    binary: impacket-secretsdump
+    category: windows_credential
+    phases: [exploitation_validation, post_exploitation]
+    min_mode: manual_review
+    risk_level: high
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    requires_human_gate: true
+    input_schema:
+      target: string
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [impacket-secretsdump, "{target}"]
+    notes: Dump Windows secrets via impacket-secretsdump (authorized targets only, human gate).
+
+  - id: impacket_psexec
+    binary: impacket-psexec
+    category: windows_remote_exec
+    phases: [exploitation_validation, post_exploitation]
+    min_mode: manual_review
+    risk_level: critical
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    requires_human_gate: true
+    input_schema:
+      target: string
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [impacket-psexec, "{target}"]
+    notes: Remote command execution via impacket-psexec (authorized targets only, human gate).
+
+  - id: impacket_mssqlclient
+    binary: impacket-mssqlclient
+    category: database_client
+    phases: [exploitation_validation, post_exploitation]
+    min_mode: manual_review
+    risk_level: high
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    requires_human_gate: true
+    input_schema:
+      target: string
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [impacket-mssqlclient, "{target}"]
+    notes: MSSQL client via impacket (authorized targets only, human gate).
+
+  - id: cewl_wordlist
+    binary: cewl
+    category: wordlist_generation
+    phases: [web_enumeration]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    input_schema:
+      url: url
+      depth: optional_integer
+      min_word_length: optional_integer
+      output_path: optional_string
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      defaults:
+        depth: 2
+        min_word_length: 4
+      command_template: [cewl, -d, "{depth}", -m, "{min_word_length}", "{url}"]
+      path_allowlist_fields: [output_path]
+      optional_args:
+        output_path: ["-w", "{output_path}"]
+    notes: Generate a site-specific wordlist with cewl.
+
+  - id: dnsrecon_enum
+    binary: dnsrecon
+    category: dns_enumeration
+    phases: [asset_discovery, service_enumeration]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    input_schema:
+      domain: allowlisted_host_only
+      type: optional_enum_std_brt_srv_axfr
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [dnsrecon, -d, "{domain}"]
+      optional_args:
+        type: ["-t", "{type}"]
+    notes: DNS enumeration with dnsrecon (records, bruteforce, SRV, zone transfer).
+
+  - id: dnsx_probe
+    binary: dnsx
+    category: dns_enumeration
+    phases: [asset_discovery, service_enumeration]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 60
+    max_timeout_seconds: 300
+    input_schema:
+      domain: allowlisted_host_only
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [dnsx, -silent, -d, "{domain}", -a, -resp]
+    notes: Fast DNS resolution with ProjectDiscovery dnsx (A records and responses).
+
+  - id: ssh_audit_scan
+    binary: ssh-audit
+    category: service_audit
+    phases: [service_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 60
+    max_timeout_seconds: 300
+    input_schema:
+      target: string
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [ssh-audit, "{target}"]
+    notes: SSH server hardening audit with ssh-audit (target host[:port]).
+
+  - id: smbmap_share_enum
+    binary: smbmap
+    category: windows_enumeration
+    phases: [service_enumeration, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 60
+    max_timeout_seconds: 300
+    input_schema:
+      host: string
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [smbmap, -H, "{host}"]
+    notes: Enumerate SMB shares with smbmap.
+
+  - id: spa_snapshot_record
+    binary: netsec-control-plane
+    category: browser_validation
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 120
+    input_schema:
+      target: url
+      title: optional_string
+      final_url: optional_string
+      routes: optional_string_array
+      api_calls: optional_json_array
+      dom_features: optional_string_array
+      js_evaluations: optional_json_array
+      source: optional_string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Record a SPA surface snapshot (routes, API calls, DOM features, JS evaluation results) after browser interaction so JS-only endpoints are testable.
+
+  - id: spa_snapshot_list
+    binary: netsec-control-plane
+    category: browser_validation
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: List recorded SPA surface snapshots for the engagement.
 
   - id: subfinder_passive
     binary: subfinder
@@ -697,6 +1482,38 @@ tools:
       max_candidates: optional_integer
     output_parser: credential_candidate_parser
     notes: Internal planning tool. Returns bounded anonymous/default/configured credential references and budgets; it never exposes secret values or executes target authentication.
+
+  - id: test_identity_read
+    binary: internal
+    category: test_identity
+    phases: [target_confirmation, web_enumeration, vulnerability_hypothesis, validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      label: optional_text
+      identity_id: optional_string
+      reason: required_text
+    output_parser: generic_command_summary
+    notes: "Read an operator-provided test identity (login/session/API key) for this engagement by label or identity_id. The secret is written to a run-local artifact; read it with resource_read before using it against the approved target. Never repeat the secret in evidence, reports or chat."
+
+  - id: test_identity_register
+    binary: internal
+    category: test_identity
+    phases: [target_confirmation, web_enumeration, vulnerability_hypothesis, validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      label: required_text
+      kind: optional_enum_login_session_api_key
+      target: optional_text
+      username: optional_text
+      secret: required_text
+      notes: optional_text
+      reason: required_text
+    output_parser: generic_command_summary
+    notes: "Register an operator-provided test identity (login/session/API key) that was shared in the conversation so authenticated testing can use it later. The secret is stored locally for this engagement, redacted from audit/evidence, and readable through test_identity_read."
 
   - id: local_shell_command
     binary: internal
@@ -1355,7 +2172,7 @@ tools:
       inherit_context: optional_boolean
       reason: optional_text
     output_parser: generic_command_summary
-    notes: "Spawn a specialist child Agent for a focused subtask. Optionally reference a system profile (subdomain_recon, web_surface_prober, sql_injection_validator, xss_validator, evidence_reviewer, knowledge_deep_dive) to get a certified role, worker contract and tool hints; the model still supplies the concrete task. The child inherits the parent's scope snapshot, risk mode, budget and evidence namespace; out-of-scope tool calls remain blocked by policy. Call agent_view_graph first to avoid duplicates, and use 1-3 related skills (max 5)."
+    notes: "Spawn a specialist child Agent for a focused subtask. Optionally reference a system profile (subdomain_recon, web_surface_prober, access_strategy_researcher, sql_injection_validator, xss_validator, web_access_control_validator, evidence_reviewer, knowledge_deep_dive) to get a certified role, worker contract and tool hints; the model still supplies the concrete task. The child inherits the parent's scope snapshot, risk mode, budget and evidence namespace; out-of-scope tool calls remain blocked by policy. Call agent_view_graph first to avoid duplicates, and use 1-3 related skills (max 5)."
 
   - id: agent_send_message
     binary: internal
@@ -1467,3 +2284,16 @@ tools:
       note: optional_text
     output_parser: generic_command_summary
     notes: "Advance the current step of a cross-host attack chain after validating it. Only the current step can be advanced; the next step becomes current automatically and prior evidence is inherited. Failed/blocked steps pause the chain."
+
+  - id: attack_chain_rollback
+    binary: internal
+    category: attack_chain_orchestration
+    phases: [validation, rce_confirmation, impact_validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      chain_id: required_text
+      note: optional_text
+    output_parser: generic_command_summary
+    notes: "Roll a cross-host attack chain back to the previous step for retry/repair; the failed step is marked blocked and the previous step becomes current again."

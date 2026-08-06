@@ -34,13 +34,23 @@ def build_pentest_handoff(
     chain_step: int | None = None,
     chain_total: int | None = None,
     chain_evidence_refs: tuple[EvidenceReference, ...] = (),
+    finding_ids: tuple[str, ...] = (),
 ) -> PentestHandoff:
     target_asset = _approved_package_asset(package, target_asset_id)
     handoff_id = f"handoff_{uuid4().hex}"
     target = _pentest_target_from_asset(target_asset)
+    wanted_findings = {str(item).strip() for item in finding_ids if str(item).strip()}
     hypotheses = tuple(
-        finding for finding in package.candidate_findings if _finding_applies_to_asset(finding, target_asset.asset_id)
+        finding
+        for finding in package.candidate_findings
+        if _finding_applies_to_asset(finding, target_asset.asset_id)
+        and (not wanted_findings or finding.finding_id in wanted_findings)
     )
+    if wanted_findings and not hypotheses:
+        raise ContractViolation(
+            f"none of the requested candidate findings apply to asset {target_asset.asset_id}: "
+            + ", ".join(sorted(wanted_findings)[:8])
+        )
     skill_refs = _recommended_skill_refs(package, extra_skill_refs)
     return PentestHandoff(
         handoff_id=handoff_id,

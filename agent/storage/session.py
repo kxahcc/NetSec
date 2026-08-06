@@ -4,6 +4,7 @@ from collections import Counter
 from dataclasses import asdict, is_dataclass
 from hashlib import sha256
 import json
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,7 @@ class SessionStore:
         self.kali_shell_path = self.session_dir / "kali-shell.json"
         self.latest_checkpoint_path = self.checkpoints_dir / "latest.json"
         self.snapshot_manifest_path = self.snapshots_dir / "manifest.json"
+        self._lock = threading.RLock()
         if create:
             self._ensure_dirs()
         self._index = self._load_index()
@@ -171,15 +173,16 @@ class SessionStore:
         )
 
     def record_event(self, event_type: str, payload: dict[str, Any]) -> Path:
-        self._ensure_dirs()
-        line = {
-            "timestamp": utc_now(),
-            "event_type": event_type,
-            "payload": _jsonable(payload),
-        }
-        with self.transcript_path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(line, ensure_ascii=False) + "\n")
-        return self.transcript_path
+        with self._lock:
+            self._ensure_dirs()
+            line = {
+                "timestamp": utc_now(),
+                "event_type": event_type,
+                "payload": _jsonable(payload),
+            }
+            with self.transcript_path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(line, ensure_ascii=False) + "\n")
+            return self.transcript_path
 
     def write_recap(
         self,
@@ -701,13 +704,14 @@ class SessionStore:
         return path
 
     def write_snapshot(self, name: str, payload: Any) -> Path:
-        self._ensure_dirs()
-        filename = name if name.endswith(".json") else f"{name}.json"
-        path = self.snapshots_dir / filename
-        path.write_text(json.dumps(_jsonable(payload), ensure_ascii=False, indent=2), encoding="utf-8")
-        if filename != self.snapshot_manifest_path.name:
-            self._update_snapshot_manifest(filename, path)
-        return path
+        with self._lock:
+            self._ensure_dirs()
+            filename = name if name.endswith(".json") else f"{name}.json"
+            path = self.snapshots_dir / filename
+            path.write_text(json.dumps(_jsonable(payload), ensure_ascii=False, indent=2), encoding="utf-8")
+            if filename != self.snapshot_manifest_path.name:
+                self._update_snapshot_manifest(filename, path)
+            return path
 
     def verify_snapshots(self) -> dict[str, Any]:
         if not self.snapshot_manifest_path.exists():
@@ -1280,14 +1284,16 @@ class SessionStore:
         return json.loads(self.session_path.read_text(encoding="utf-8"))
 
     def _update_index(self, payload: dict[str, Any]) -> None:
-        self._index = payload
-        self._ensure_dirs()
-        self.session_path.write_text(json.dumps(_jsonable(payload), ensure_ascii=False, indent=2), encoding="utf-8")
+        with self._lock:
+            self._index = payload
+            self._ensure_dirs()
+            self.session_path.write_text(json.dumps(_jsonable(payload), ensure_ascii=False, indent=2), encoding="utf-8")
 
     def _ensure_dirs(self) -> None:
-        self.session_dir.mkdir(parents=True, exist_ok=True)
-        self.checkpoints_dir.mkdir(parents=True, exist_ok=True)
-        self.snapshots_dir.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            self.session_dir.mkdir(parents=True, exist_ok=True)
+            self.checkpoints_dir.mkdir(parents=True, exist_ok=True)
+            self.snapshots_dir.mkdir(parents=True, exist_ok=True)
 
     def _update_snapshot_manifest(self, filename: str, path: Path) -> None:
         manifest = {"files": []}

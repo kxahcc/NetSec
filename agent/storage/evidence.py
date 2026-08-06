@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import shutil
 import hashlib
+import threading
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,15 +29,17 @@ class EvidenceStore:
         self.report_json_path = self.run_dir / "report.json"
         self.artifact_index_path = self.run_dir / "artifact-index.jsonl"
         self._artifact_counter = self._load_artifact_counter()
+        self._lock = threading.RLock()
 
     def record_event(self, event_type: str, payload: dict[str, Any]) -> None:
-        event = {
-            "timestamp": utc_now(),
-            "event_type": event_type,
-            "payload": _jsonable(payload),
-        }
-        with self.timeline_path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+        with self._lock:
+            event = {
+                "timestamp": utc_now(),
+                "event_type": event_type,
+                "payload": _jsonable(payload),
+            }
+            with self.timeline_path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(event, ensure_ascii=False) + "\n")
 
     def record_policy_decision(self, decision: PolicyDecision) -> None:
         self.record_event("policy_decision", {"decision": decision})
@@ -45,9 +48,10 @@ class EvidenceStore:
         self.record_event("tool_output", {"output": output})
 
     def write_text_artifact(self, name: str, content: str) -> Path:
-        path = self.evidence_dir / _safe_name(name)
-        path.write_text(content, encoding="utf-8", errors="replace")
-        return path
+        with self._lock:
+            path = self.evidence_dir / _safe_name(name)
+            path.write_text(content, encoding="utf-8", errors="replace")
+            return path
 
     def write_tool_artifact(
         self,
@@ -65,39 +69,41 @@ class EvidenceStore:
         same tool may contain different evidence.
         """
 
-        self._artifact_counter += 1
-        safe_tool = _safe_artifact_segment(tool_id, max_length=24)
-        safe_stream = _safe_name(stream)
-        safe_suffix = _safe_name(suffix.lstrip(".") or "txt")
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        name = f"{self._artifact_counter:06d}.{timestamp}.{safe_tool}.{safe_stream}.{safe_suffix}"
-        path = self.evidence_dir / name
-        path.write_text(content, encoding="utf-8", errors="replace")
-        latest = self.evidence_dir / f"latest.{safe_tool}.{safe_stream}.{safe_suffix}"
-        try:
-            shutil.copyfile(path, latest)
-        except OSError:
-            latest = path
-        record = {
-            "timestamp": utc_now(),
-            "sequence": self._artifact_counter,
-            "tool_id": tool_id,
-            "stream": stream,
-            "path": str(path),
-            "latest_path": str(latest),
-            "bytes": len(content.encode("utf-8", errors="replace")),
-            "chars": len(content),
-            "metadata": metadata or {},
-        }
-        with self.artifact_index_path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(_jsonable(record), ensure_ascii=False) + "\n")
-        return path
+        with self._lock:
+            self._artifact_counter += 1
+            safe_tool = _safe_artifact_segment(tool_id, max_length=24)
+            safe_stream = _safe_name(stream)
+            safe_suffix = _safe_name(suffix.lstrip(".") or "txt")
+            timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            name = f"{self._artifact_counter:06d}.{timestamp}.{safe_tool}.{safe_stream}.{safe_suffix}"
+            path = self.evidence_dir / name
+            path.write_text(content, encoding="utf-8", errors="replace")
+            latest = self.evidence_dir / f"latest.{safe_tool}.{safe_stream}.{safe_suffix}"
+            try:
+                shutil.copyfile(path, latest)
+            except OSError:
+                latest = path
+            record = {
+                "timestamp": utc_now(),
+                "sequence": self._artifact_counter,
+                "tool_id": tool_id,
+                "stream": stream,
+                "path": str(path),
+                "latest_path": str(latest),
+                "bytes": len(content.encode("utf-8", errors="replace")),
+                "chars": len(content),
+                "metadata": metadata or {},
+            }
+            with self.artifact_index_path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(_jsonable(record), ensure_ascii=False) + "\n")
+            return path
 
     def write_report_json(self, payload: dict[str, Any]) -> None:
-        self.report_json_path.write_text(
-            json.dumps(_jsonable(payload), ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        with self._lock:
+            self.report_json_path.write_text(
+                json.dumps(_jsonable(payload), ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
 
     @staticmethod
     def _new_run_id() -> str:

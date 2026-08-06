@@ -1694,6 +1694,14 @@ def _build_browser_verify(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     command = ["python3", str(helper), "--url", url]
     if script:
         command.extend(["--script", json.dumps(script, ensure_ascii=False)])
+    load_jar = str(args.get("load_cookie_jar_path") or args.get("cookie_jar_path") or "").strip()
+    if load_jar:
+        _require_agent_cookie_jar_path(load_jar)
+        command.extend(["--load-cookie-jar", load_jar])
+    save_jar = str(args.get("cookie_jar_save_path") or "").strip()
+    if save_jar:
+        _require_agent_cookie_jar_path(save_jar)
+        command.extend(["--cookie-jar-save", save_jar])
     return CommandPlan(argv=command, display_argv=_redact_command_args(command, tool.policy))
 
 
@@ -1711,6 +1719,10 @@ def _build_browser_challenge_solve(tool: ToolSpec, args: dict[str, Any]) -> Comm
     if cookie_jar:
         _require_agent_cookie_jar_path(cookie_jar)
         command.extend(["--cookie-jar", cookie_jar])
+    load_jar = str(args.get("load_cookie_jar_path") or "").strip()
+    if load_jar:
+        _require_agent_cookie_jar_path(load_jar)
+        command.extend(["--load-cookie-jar", load_jar])
     screenshot = str(args.get("screenshot") or "").strip()
     if screenshot:
         command.extend(["--screenshot", screenshot])

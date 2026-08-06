@@ -1,0 +1,29 @@
+services:
+  juice-shop:
+    image: owasp/juice-shop:latest
+    container_name: netsec-lab-juice-shop
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+
+  dvwa:
+    image: vulnerables/web-dvwa:latest
+    container_name: netsec-lab-dvwa
+    ports:
+      - "8081:80"
+    restart: unless-stopped
+
+  webgoat:
+    image: webgoat/goatandwolf:latest
+    container_name: netsec-lab-webgoat
+    ports:
+      - "8080:8080"
+      - "9090:9090"
+    restart: unless-stopped
+
+  samba-cve:
+    image: vulnerables/cve-2017-7494:latest
+    container_name: netsec-lab-samba
+    ports:
+      - "1445:445"
+    restart: unless-stopped

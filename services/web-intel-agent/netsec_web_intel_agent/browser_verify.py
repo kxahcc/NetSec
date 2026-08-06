@@ -12,6 +12,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 
 CHALLENGE_MARKERS: dict[str, tuple[str, ...]] = {
@@ -33,11 +34,16 @@ def _detect_challenge_markers(text: str) -> list[str]:
     return detected
 
 
-def _cookie_jar_payload(cookies: list[dict]) -> dict[str, str]:
+def _cookie_jar_payload(cookies: list[dict]) -> dict:
+    """Persist full Playwright cookie objects plus a compact name->value map."""
+
     return {
-        str(item.get("name") or ""): str(item.get("value") or "")
-        for item in cookies
-        if item.get("name") and item.get("value")
+        "map": {
+            str(item.get("name") or ""): str(item.get("value") or "")
+            for item in cookies
+            if item.get("name") and item.get("value")
+        },
+        "cookies": [dict(item) for item in cookies],
     }
 
 
@@ -48,7 +54,46 @@ def _write_cookie_jar(path: str, cookies: list[dict]) -> str:
     return str(jar_path)
 
 
-def _run(url: str, script: dict, screenshot: str) -> dict:
+def _load_cookie_jar(path: str, url: str) -> list[dict]:
+    """Load a cookie jar written by this helper (or a legacy flat map)."""
+
+    if not path:
+        return []
+    jar_path = Path(path).expanduser()
+    if not jar_path.is_file():
+        return []
+    try:
+        data = json.loads(jar_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if isinstance(data, dict):
+        cookies = data.get("cookies")
+        mapping = data.get("map")
+        if mapping is None and cookies is None:
+            mapping = data
+    else:
+        cookies = None
+        mapping = data
+    if isinstance(cookies, list) and cookies:
+        return [dict(item) for item in cookies if isinstance(item, dict)]
+    if not isinstance(mapping, dict):
+        return []
+    host = (urlparse(url).hostname or "").lower()
+    return [
+        {"name": str(name), "value": str(value), "domain": host, "path": "/"}
+        for name, value in mapping.items()
+        if name and value and host
+    ]
+
+
+def _run(
+    url: str,
+    script: dict,
+    screenshot: str,
+    *,
+    cookie_jar_load: str = "",
+    cookie_jar_save: str = "",
+) -> dict:
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
@@ -65,13 +110,22 @@ def _run(url: str, script: dict, screenshot: str) -> dict:
         "title": "",
         "final_url": "",
         "text_sample": "",
+        "cookie_count": 0,
+        "cookies": [],
+        "cookie_jar": "",
+        "evaluations": [],
         "error": "",
     }
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
-            page = browser.new_page()
+            context = browser.new_context()
+            loaded_cookies = _load_cookie_jar(cookie_jar_load, url)
+            if loaded_cookies:
+                context.add_cookies(loaded_cookies)
+            page = context.new_page()
             page.goto(url, timeout=30000, wait_until="domcontentloaded")
+            evaluations: list[dict] = []
             for action in (script or {}).get("actions", []):
                 kind = action.get("kind")
                 if kind == "fill":
@@ -80,12 +134,50 @@ def _run(url: str, script: dict, screenshot: str) -> dict:
                     page.click(action.get("selector", ""))
                 elif kind == "wait":
                     page.wait_for_timeout(int(action.get("ms", 500)))
+                elif kind == "evaluate":
+                    try:
+                        evaluated = page.evaluate(action.get("script", ""))
+                        evaluations.append(
+                            {
+                                "kind": "evaluate",
+                                "script": str(action.get("script", ""))[:500],
+                                "result": str(evaluated)[:2000],
+                            }
+                        )
+                    except Exception as exc:  # noqa: BLE001 - report JS failures to the agent
+                        evaluations.append(
+                            {
+                                "kind": "evaluate",
+                                "script": str(action.get("script", ""))[:500],
+                                "error": f"{type(exc).__name__}: {str(exc)[:400]}",
+                            }
+                        )
             result.update(
                 {
                     "ok": True,
                     "title": page.title(),
                     "final_url": page.url,
                     "text_sample": page.locator("body").inner_text(timeout=5000)[:2000],
+                }
+            )
+            cookies = context.cookies()
+            jar = ""
+            if cookie_jar_save:
+                jar = _write_cookie_jar(cookie_jar_save, cookies)
+            result.update(
+                {
+                    "cookie_count": len(cookies),
+                    "cookies": [
+                        {
+                            "name": item.get("name"),
+                            "value": item.get("value"),
+                            "domain": item.get("domain"),
+                            "path": item.get("path"),
+                        }
+                        for item in cookies
+                    ],
+                    "cookie_jar": jar,
+                    "evaluations": evaluations[:20],
                 }
             )
             if screenshot:
@@ -97,7 +189,14 @@ def _run(url: str, script: dict, screenshot: str) -> dict:
     return result
 
 
-def _run_challenge(url: str, *, wait_seconds: int, cookie_jar: str, screenshot: str) -> dict:
+def _run_challenge(
+    url: str,
+    *,
+    wait_seconds: int,
+    cookie_jar: str,
+    cookie_jar_load: str = "",
+    screenshot: str,
+) -> dict:
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
@@ -126,6 +225,9 @@ def _run_challenge(url: str, *, wait_seconds: int, cookie_jar: str, screenshot: 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             context = browser.new_context()
+            loaded_cookies = _load_cookie_jar(cookie_jar_load, url)
+            if loaded_cookies:
+                context.add_cookies(loaded_cookies)
             page = context.new_page()
             page.goto(url, timeout=30000, wait_until="domcontentloaded")
             try:
@@ -184,12 +286,15 @@ def main() -> int:
     parser.add_argument("--mode", choices=("verify", "challenge"), default="verify")
     parser.add_argument("--challenge-wait", type=int, default=15)
     parser.add_argument("--cookie-jar", default="")
+    parser.add_argument("--load-cookie-jar", default="")
+    parser.add_argument("--cookie-jar-save", default="")
     args = parser.parse_args()
     if args.mode == "challenge":
         result = _run_challenge(
             args.url,
             wait_seconds=max(3, min(45, args.challenge_wait)),
             cookie_jar=args.cookie_jar,
+            cookie_jar_load=args.load_cookie_jar,
             screenshot=args.screenshot,
         )
     else:
@@ -197,7 +302,13 @@ def main() -> int:
             script = json.loads(args.script or "{}")
         except json.JSONDecodeError:
             script = {}
-        result = _run(args.url, script, args.screenshot)
+        result = _run(
+            args.url,
+            script,
+            args.screenshot,
+            cookie_jar_load=args.load_cookie_jar,
+            cookie_jar_save=args.cookie_jar_save or args.cookie_jar,
+        )
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result.get("ok") else 2
 

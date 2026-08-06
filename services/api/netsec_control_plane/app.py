@@ -332,13 +332,15 @@ from .interactions import (
     InteractionStore,
 )
 from .dns_interactions import DnsInteractionServer
-from .http_exchanges import HttpExchangeStore, exchange_from_envelope
+from .http_exchanges import HttpExchange, HttpExchangeStore, exchange_from_envelope
 from .attack_chains import (
     AttackChainAdvanceRequest,
+    AttackChainRollbackRequest,
     advance_attack_chain as advance_attack_chain_execution,
     build_attack_chains_from_events,
     materialize_attack_chains,
     orchestrate_attack_chains,
+    rollback_attack_chain,
 )
 from .subagent_profiles import SubagentProfile, SubagentProfileRegistry, apply_profile_to_spawn
 from .conformance import ConformanceReportResponse, build_conformance_report
@@ -484,6 +486,151 @@ from .subagent_profile_config import (
     effective_subagent_profiles,
     merge_profile_override,
 )
+from .test_identities import (
+    TestIdentityCreateRequest,
+    TestIdentityListResponse,
+    TestIdentityMutationResponse,
+    TestIdentityReadRequest,
+    TestIdentityReadResponse,
+    TestIdentityStore,
+)
+from .channel_journal import (
+    ChannelAttempt,
+    ChannelJournalEntryResponse,
+    ChannelJournalListResponse,
+    ChannelJournalRecordRequest,
+    ChannelJournalRecordResponse,
+    ChannelJournalStore,
+    journal_summary_payload,
+)
+from .canary_validation import (
+    CanaryCreateRequest,
+    CanaryListResponse,
+    CanaryMutationResponse,
+    CanaryObserveRequest,
+    CanaryStore,
+)
+from .web_traffic import (
+    HttpRequestTemplate,
+    IntruderRun,
+    IntruderListResponse,
+    IntruderRequest,
+    ReplayRequest,
+    ReplayResponse,
+    TemplateCreateRequest,
+    TemplateListResponse,
+    WebTrafficStore,
+    build_request,
+    intelligence_from_request,
+    run_intruder,
+    url_allowed_by_scope,
+)
+from .poc_contracts import (
+    PoCContract,
+    PoCCreateRequest,
+    PoCListResponse,
+    PoCStore,
+    PoCVerifyRequest,
+    PoCVerifyResponse,
+    verify_poc_response,
+)
+from .browser_sessions import (
+    BrowserSession,
+    BrowserSessionCreateRequest,
+    BrowserSessionListResponse,
+    BrowserSessionMutationResponse,
+    BrowserSessionObserveRequest,
+    BrowserSessionStore,
+    detect_challenge,
+)
+from .evidence_diff import (
+    EvidenceDiffCompareRequest,
+    EvidenceDiffRecheckRequest,
+    compare_response_snapshots,
+    recheck_artifact,
+    verify_evidence_judgements_independently,
+)
+from .action_governance import (
+    ActionClassification,
+    ActionClassifyRequest,
+    ActionGovernanceStore,
+    ActionListResponse,
+    ActionMutationResponse,
+    ActionRegisterRequest,
+    ActionRollbackRequest,
+    classify_action,
+)
+from .cve_intel import (
+    CveIntelStore,
+    CveLookupRequest,
+    CveLookupResponse,
+)
+from .zap_bridge import (
+    ZapApiClient,
+    ZapFindingsRequest,
+    ZapScanRequest,
+    ZapStatusRequest,
+    normalize_zap_alerts,
+    wait_hint,
+    zap_scan_id,
+    zap_status_percent,
+)
+from .api_contracts import (
+    ApiContract,
+    ApiContractImportRequest,
+    ApiContractListResponse,
+    ApiContractStore,
+    plan_api_workorders,
+)
+from .payload_generator import (
+    PayloadRequest,
+    PayloadResponse,
+    generate_payloads,
+)
+from .secret_scan import (
+    SecretScanRequest,
+    SecretScanResponse,
+    scan_artifact_path,
+)
+from .proxy_bridge import (
+    ProxyActionRequest,
+    ProxySession,
+    ProxySessionStore,
+    ProxyStartRequest,
+)
+from .stage_gates import (
+    StageGateEvaluateRequest,
+    StageGateListResponse,
+    StageGateResult,
+    StageGateStore,
+    evaluate_stage_gate,
+)
+from .roe import (
+    RoECheckRequest,
+    RoECheckResult,
+    RoECreateRequest,
+    RoEResponse,
+    RoEStore,
+)
+from .capability_telemetry import CapabilityTelemetryStore
+from .channel_graph import build_channel_graph
+from .learning_loop import (
+    DEFAULT_SKILL_CATALOG,
+    LearningLoopStore,
+    LearningRecommendation,
+    build_learning_recommendations,
+)
+from .subagent_consistency import (
+    AgentConsistencyReport,
+    AgentConsistencyStore,
+    check_agent_consistency,
+)
+from .spa_snapshot import (
+    SpaSnapshot,
+    SpaSnapshotCreateRequest,
+    SpaSnapshotListResponse,
+    SpaSnapshotStore,
+)
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .sql_store import create_control_plane_store
 from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
@@ -509,6 +656,155 @@ _SAFE_RUNTIME_DISPATCH_WORKERS = {
     "skill_distiller",
     "evidence_judge",
 }
+
+
+def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[str, Any]:
+    """Aggregate per-worker-kind runtime cost/progress from durable events."""
+
+    tasks: dict[str, dict[str, Any]] = {}
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "agent_runtime.task_created":
+            raw = payload.get("task") if isinstance(payload.get("task"), dict) else payload
+            task_id = str(raw.get("task_id") or "")
+            if not task_id:
+                continue
+            tasks.setdefault(
+                task_id,
+                {
+                    "task_id": task_id,
+                    "worker_kind": str(raw.get("worker_kind") or "unknown"),
+                    "agent_role": str(raw.get("agent_role") or ""),
+                    "status": "",
+                    "tool_call_count": 0,
+                    "total_tokens": 0,
+                    "latency_ms": 0,
+                    "envelope_count": 0,
+                    "blocker_count": 0,
+                },
+            )
+        elif event.event_type == "agent_runtime.worker_reported":
+            task_id = str(payload.get("task_id") or "")
+            if not task_id:
+                continue
+            row = tasks.setdefault(
+                task_id,
+                {
+                    "task_id": task_id,
+                    "worker_kind": "unknown",
+                    "agent_role": "",
+                    "status": "",
+                    "tool_call_count": 0,
+                    "total_tokens": 0,
+                    "latency_ms": 0,
+                    "envelope_count": 0,
+                    "blocker_count": 0,
+                },
+            )
+            row["status"] = str(payload.get("status") or row.get("status") or "")
+            metrics = payload.get("metrics") if isinstance(payload.get("metrics"), dict) else {}
+            for key in ("tool_call_count", "total_tokens", "latency_ms", "envelope_count"):
+                row[key] = int(row.get(key) or 0) + int(metrics.get(key) or 0)
+            row["blocker_count"] = int(row.get("blocker_count") or 0) + len(
+                tuple(payload.get("blockers") or ())
+            )
+
+    by_kind: dict[str, dict[str, Any]] = {}
+    for row in tasks.values():
+        kind = str(row.get("worker_kind") or "unknown")
+        bucket = by_kind.setdefault(
+            kind,
+            {
+                "worker_kind": kind,
+                "task_count": 0,
+                "completed": 0,
+                "failed": 0,
+                "blocked": 0,
+                "other": 0,
+                "tool_call_count": 0,
+                "total_tokens": 0,
+                "latency_ms": 0,
+                "envelope_count": 0,
+                "blocker_count": 0,
+            },
+        )
+        bucket["task_count"] += 1
+        status = str(row.get("status") or "")
+        if status == "completed":
+            bucket["completed"] += 1
+        elif status == "failed":
+            bucket["failed"] += 1
+        elif status == "blocked":
+            bucket["blocked"] += 1
+        else:
+            bucket["other"] += 1
+        for key in ("tool_call_count", "total_tokens", "latency_ms", "envelope_count"):
+            bucket[key] += int(row.get(key) or 0)
+        bucket["blocker_count"] += int(row.get("blocker_count") or 0)
+
+    stage_groups = {
+        "stage1_asm": {
+            "passive_recon",
+            "dns_ownership",
+            "web_surface",
+            "technology_waf",
+            "safe_validation",
+            "attack_correlator",
+        },
+        "stage2_host": {"host_pentest", "supervisor", "subagent"},
+        "knowledge_skill_evidence": {
+            "knowledge_retriever",
+            "skill_loader",
+            "skill_distiller",
+            "skill_reviewer",
+            "evidence_judge",
+        },
+    }
+    by_stage: list[dict[str, Any]] = []
+    for stage, kinds in stage_groups.items():
+        bucket: dict[str, Any] = {
+            "stage": stage,
+            "worker_kinds": sorted(kinds),
+            "task_count": 0,
+            "completed": 0,
+            "failed": 0,
+            "blocked": 0,
+            "tool_call_count": 0,
+            "total_tokens": 0,
+            "latency_ms": 0,
+            "envelope_count": 0,
+            "blocker_count": 0,
+        }
+        for kind in kinds:
+            row = by_kind.get(kind)
+            if row is None:
+                continue
+            for key in ("task_count", "completed", "failed", "blocked", "tool_call_count", "total_tokens", "latency_ms", "envelope_count", "blocker_count"):
+                bucket[key] += int(row.get(key) or 0)
+        if bucket["task_count"]:
+            by_stage.append(bucket)
+
+    totals: dict[str, Any] = {
+        "task_count": len(tasks),
+        "completed": 0,
+        "failed": 0,
+        "blocked": 0,
+        "tool_call_count": 0,
+        "total_tokens": 0,
+        "latency_ms": 0,
+        "envelope_count": 0,
+        "blocker_count": 0,
+    }
+    for bucket in by_kind.values():
+        for key in ("completed", "failed", "blocked", "tool_call_count", "total_tokens", "latency_ms", "envelope_count", "blocker_count"):
+            totals[key] += int(bucket.get(key) or 0)
+    return {
+        "schema_version": "netsec.run_analytics/1",
+        "task_count": len(tasks),
+        "by_worker_kind": sorted(by_kind.values(), key=lambda row: -int(row.get("task_count") or 0)),
+        "by_stage": by_stage,
+        "totals": totals,
+    }
 _EXPLICIT_RUNTIME_DISPATCH_WORKERS = {
     "host_pentest",
 }
@@ -2175,6 +2471,13 @@ class ActionRequestProposalRequest(BaseModel):
     skill_refs: tuple[str, ...] = Field(default_factory=tuple)
     model_overrides: ModelProviderOverrides = Field(default_factory=ModelProviderOverrides)
     prepare_host_runs: bool = False
+    finding_ids: tuple[str, ...] = Field(
+        default_factory=tuple,
+        description=(
+            "Optional focused deep-test filter for target_selection proposals: only these candidate findings "
+            "become handoff hypotheses."
+        ),
+    )
     max_steps: int | None = Field(default=None, ge=1, le=256)
 
 
@@ -2193,6 +2496,13 @@ class HandoffPreviewRequest(BaseModel):
     asset_ids: tuple[str, ...] = Field(min_length=1)
     actor_id: str = Field(default="operator", min_length=1)
     reason: str | None = None
+    finding_ids: tuple[str, ...] = Field(
+        default_factory=tuple,
+        description=(
+            "Optional focused deep-test filter: only these candidate findings become handoff hypotheses. "
+            "When set, each finding must belong to one of the selected assets."
+        ),
+    )
     risk_mode: RiskMode | None = None
     skill_refs: tuple[str, ...] = Field(default_factory=tuple)
     model_overrides: ModelProviderOverrides = Field(default_factory=ModelProviderOverrides)
@@ -2890,6 +3200,26 @@ def create_app(
     active_subagent_profile_config_store = LocalSubagentProfileConfigStore(
         active_settings.subagent_profile_config_path
     )
+    active_test_identity_store = TestIdentityStore(active_settings.test_identities_path)
+    active_channel_journal_store = ChannelJournalStore(active_settings.channel_journal_path)
+    active_canary_store = CanaryStore(active_settings.canaries_path)
+    active_web_traffic_store = WebTrafficStore(active_settings.web_traffic_path)
+    active_poc_store = PoCStore(active_settings.poc_contracts_path)
+    active_browser_session_store = BrowserSessionStore(active_settings.browser_sessions_path)
+    active_action_governance_store = ActionGovernanceStore(active_settings.action_governance_path)
+    active_cve_intel_store = CveIntelStore(active_settings.cve_intel_path)
+    active_stage_gate_store = StageGateStore(active_settings.stage_gates_path)
+    active_roe_store = RoEStore(active_settings.roe_path)
+    active_capability_telemetry_store = CapabilityTelemetryStore(
+        active_settings.capability_telemetry_path
+    )
+    active_learning_loop_store = LearningLoopStore(active_settings.learning_loop_path)
+    active_subagent_consistency_store = AgentConsistencyStore(
+        active_settings.subagent_consistency_path
+    )
+    active_spa_snapshot_store = SpaSnapshotStore(active_settings.spa_snapshots_path)
+    active_api_contract_store = ApiContractStore(active_settings.api_contracts_path)
+    active_proxy_session_store = ProxySessionStore(active_settings.proxy_sessions_path)
     active_model_config_store = model_config_store or LocalModelConfigStore(
         active_settings.model_defaults,
         config_path=Path(active_settings.model_config_path),
@@ -3323,6 +3653,22 @@ def create_app(
     app.state.mcp_external_tool_caller = active_mcp_external_tool_caller
     app.state.agent_runtime_config_store = active_agent_runtime_config_store
     app.state.subagent_profile_config_store = active_subagent_profile_config_store
+    app.state.test_identity_store = active_test_identity_store
+    app.state.channel_journal_store = active_channel_journal_store
+    app.state.canary_store = active_canary_store
+    app.state.web_traffic_store = active_web_traffic_store
+    app.state.poc_store = active_poc_store
+    app.state.browser_session_store = active_browser_session_store
+    app.state.action_governance_store = active_action_governance_store
+    app.state.cve_intel_store = active_cve_intel_store
+    app.state.stage_gate_store = active_stage_gate_store
+    app.state.roe_store = active_roe_store
+    app.state.capability_telemetry_store = active_capability_telemetry_store
+    app.state.learning_loop_store = active_learning_loop_store
+    app.state.subagent_consistency_store = active_subagent_consistency_store
+    app.state.spa_snapshot_store = active_spa_snapshot_store
+    app.state.api_contract_store = active_api_contract_store
+    app.state.proxy_session_store = active_proxy_session_store
     app.state.host_run_scheduler = active_host_scheduler
     app.state.agent_worker_daemon = agent_worker_daemon
     _mount_operator_console(app)
@@ -4097,6 +4443,7 @@ def create_app(
                     "gate_type": request.gate_type,
                     "asset_ids": list(allowed_ids),
                     "prepare_host_runs": request.prepare_host_runs,
+                    "finding_ids": list(request.finding_ids),
                     "risk_mode": request.risk_mode.value if request.risk_mode else "",
                     "skill_refs": list(request.skill_refs),
                     "scope_roots": list(request.scope_roots),
@@ -4129,6 +4476,7 @@ def create_app(
                     "eligible_asset_ids": list(allowed_ids),
                     "approved_asset_ids": list(allowed_ids),
                     "prepare_host_runs": request.prepare_host_runs,
+                    "finding_ids": list(request.finding_ids),
                     "skill_refs": list(request.skill_refs),
                     "risk_mode": request.risk_mode.value if request.risk_mode else None,
                     "model_overrides": request.model_overrides.model_dump(mode="json"),
@@ -4465,10 +4813,20 @@ def create_app(
                             default_key="eligible_asset_ids",
                             fallback_key="approved_asset_ids",
                         )
+                    selected_finding_ids = tuple(
+                        str(item)
+                        for item in (
+                            selected.resume_payload.get("finding_ids")
+                            or request.resume_payload.get("finding_ids")
+                            or ()
+                        )
+                        if str(item)
+                    )
                     prepared = prepare_host_runs(
                         selected_engagement_id,
                         HandoffPreviewRequest(
                             asset_ids=selected_asset_ids,
+                            finding_ids=selected_finding_ids,
                             actor_id=request.actor_id,
                             reason=request.reason
                             or f"prepare Host Missions through ActionRequest {selected.action_request_id}",
@@ -7165,6 +7523,40 @@ def create_app(
             "engagement_id": engagement_id,
             "chain": chain.model_dump(mode="json"),
             "event_ids": [event.event_id for event in events],
+        }
+
+    @app.post("/engagements/{engagement_id}/attack-chains/{chain_id}:rollback")
+    def rollback_engagement_attack_chain(
+        engagement_id: str,
+        chain_id: str,
+        request: AttackChainRollbackRequest,
+    ) -> dict[str, object]:
+        active_store.get_engagement(engagement_id)
+        chains = build_attack_chains_from_events(
+            engagement_id=engagement_id,
+            events=active_store.list_events(engagement_id),
+        )
+        chain = next(
+            (item for item in chains if item.chain_id == chain_id),
+            None,
+        )
+        if chain is None:
+            raise ContractViolation("attack chain not found")
+        rolled = rollback_attack_chain(chain, note=request.note)
+        event = active_store.append_event(
+            engagement_id,
+            event_type="attack_chain.rolled_back",
+            actor=request.actor_id,
+            payload={
+                "chain_id": chain_id,
+                "chain": rolled.model_dump(mode="json"),
+                "note": request.note,
+            },
+        )
+        return {
+            "engagement_id": engagement_id,
+            "chain": rolled.model_dump(mode="json"),
+            "event_id": event.event_id,
         }
 
     def _deliver_agent_inbox(
@@ -12315,6 +12707,1853 @@ def create_app(
         )
         return response
 
+    @app.get("/engagements/{engagement_id}/test-identities", response_model=TestIdentityListResponse)
+    def list_test_identities(engagement_id: str) -> TestIdentityListResponse:
+        active_store.get_engagement(engagement_id)
+        identities = tuple(item.redacted() for item in active_test_identity_store.list(engagement_id))
+        return TestIdentityListResponse(
+            engagement_id=engagement_id,
+            identities=identities,
+            count=len(identities),
+        )
+
+    @app.post("/engagements/{engagement_id}/test-identities", response_model=TestIdentityMutationResponse)
+    def create_test_identity(
+        engagement_id: str,
+        request: TestIdentityCreateRequest,
+    ) -> TestIdentityMutationResponse:
+        active_store.get_engagement(engagement_id)
+        record = active_test_identity_store.create(engagement_id, request)
+        event = active_store.append_event(
+            engagement_id,
+            event_type="test_identity.created",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.test_identity_event/1",
+                "identity_id": record.identity_id,
+                "label": record.label,
+                "kind": record.kind,
+                "target": record.target,
+                "username": record.username,
+                "has_secret": bool(record.secret),
+            },
+        )
+        return TestIdentityMutationResponse(
+            identity_id=record.identity_id,
+            status=record.status,
+            event=event.model_dump(mode="json"),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/test-identities:read",
+        response_model=TestIdentityReadResponse,
+    )
+    def read_test_identity(
+        engagement_id: str,
+        request: TestIdentityReadRequest,
+    ) -> TestIdentityReadResponse:
+        active_store.get_engagement(engagement_id)
+        record = None
+        if request.identity_id.strip():
+            record = active_test_identity_store.get(engagement_id, request.identity_id.strip())
+        elif request.label.strip():
+            record = next(
+                (
+                    item
+                    for item in active_test_identity_store.list(engagement_id)
+                    if item.label == request.label.strip()
+                ),
+                None,
+            )
+        if record is None or record.status != "active":
+            raise ContractViolation("test identity not found or revoked")
+        event = active_store.append_event(
+            engagement_id,
+            event_type="test_identity.read",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.test_identity_event/1",
+                "identity_id": record.identity_id,
+                "label": record.label,
+                "reason": request.reason,
+            },
+        )
+        return TestIdentityReadResponse(
+            identity=record.model_dump(mode="json"),
+            event=event.model_dump(mode="json"),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/test-identities/{identity_id}:revoke",
+        response_model=TestIdentityMutationResponse,
+    )
+    def revoke_test_identity(
+        engagement_id: str,
+        identity_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> TestIdentityMutationResponse:
+        active_store.get_engagement(engagement_id)
+        record = active_test_identity_store.revoke(engagement_id, identity_id, actor_id)
+        if record is None:
+            raise ContractViolation("test identity not found")
+        event = active_store.append_event(
+            engagement_id,
+            event_type="test_identity.revoked",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.test_identity_event/1",
+                "identity_id": identity_id,
+                "label": record.label,
+            },
+        )
+        return TestIdentityMutationResponse(
+            identity_id=identity_id,
+            status=record.status,
+            event=event.model_dump(mode="json"),
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/channel-journal",
+        response_model=ChannelJournalListResponse,
+    )
+    def list_channel_journal(
+        engagement_id: str,
+        kind: str | None = Query(default=None, pattern="^(web|host)$"),
+        status: str | None = Query(default=None, pattern="^(open|in_progress|validated|rejected|deferred|done)$"),
+    ) -> ChannelJournalListResponse:
+        active_store.get_engagement(engagement_id)
+        entries = tuple(
+            entry
+            for entry in active_channel_journal_store.list(engagement_id)
+            if (kind is None or entry.kind == kind)
+            and (status is None or entry.status == status)
+        )
+        return ChannelJournalListResponse(
+            engagement_id=engagement_id,
+            entries=tuple(entry.model_dump(mode="json") for entry in entries),
+            count=len(entries),
+            summary=journal_summary_payload(
+                entries,
+                skill_catalog=DEFAULT_SKILL_CATALOG,
+            ),
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/channel-journal/{channel_id}",
+        response_model=ChannelJournalEntryResponse,
+    )
+    def get_channel_journal_entry(engagement_id: str, channel_id: str) -> ChannelJournalEntryResponse:
+        active_store.get_engagement(engagement_id)
+        entry = active_channel_journal_store.get(engagement_id, channel_id)
+        if entry is None:
+            raise ContractViolation("channel journal entry not found")
+        return ChannelJournalEntryResponse(
+            engagement_id=engagement_id,
+            entry=entry.model_dump(mode="json"),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/channel-journal:record",
+        response_model=ChannelJournalRecordResponse,
+    )
+    def record_channel_journal_entry(
+        engagement_id: str,
+        request: ChannelJournalRecordRequest,
+    ) -> ChannelJournalRecordResponse:
+        active_store.get_engagement(engagement_id)
+        entry = active_channel_journal_store.ensure(
+            engagement_id,
+            channel_id=request.channel_id,
+            kind=request.kind,
+            label=request.label,
+            target=request.target,
+            finding_id=request.finding_id,
+            priority=request.priority,
+        )
+        updated = active_channel_journal_store.set_verdict(
+            engagement_id,
+            entry.channel_id,
+            verdict=request.verdict,
+            summary=request.summary,
+            evidence_ref_ids=request.evidence_ref_ids,
+            next_action=request.next_action,
+        )
+        final = updated or entry
+        active_store.append_event(
+            engagement_id,
+            event_type="channel_journal.recorded",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.channel_journal_event/1",
+                "channel_id": final.channel_id,
+                "kind": final.kind,
+                "target": final.target,
+                "finding_id": final.finding_id,
+                "verdict": final.verdict,
+                "status": final.status,
+                "attempt_count": len(final.attempts),
+                "next_action": final.next_action,
+            },
+        )
+        return ChannelJournalRecordResponse(
+            engagement_id=engagement_id,
+            channel_id=final.channel_id,
+            entry=final.model_dump(mode="json"),
+        )
+
+    @app.get("/engagements/{engagement_id}/canaries", response_model=CanaryListResponse)
+    def list_canaries(engagement_id: str) -> CanaryListResponse:
+        active_store.get_engagement(engagement_id)
+        canaries = tuple(record.model_dump(mode="json") for record in active_canary_store.list(engagement_id))
+        return CanaryListResponse(
+            engagement_id=engagement_id,
+            canaries=canaries,
+            count=len(canaries),
+        )
+
+    @app.post("/engagements/{engagement_id}/canaries:create", response_model=CanaryMutationResponse)
+    def create_canary(
+        engagement_id: str,
+        request: CanaryCreateRequest,
+    ) -> CanaryMutationResponse:
+        active_store.get_engagement(engagement_id)
+        record = active_canary_store.create(engagement_id, request)
+        active_store.append_event(
+            engagement_id,
+            event_type="canary.created",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.canary_event/1",
+                "canary_id": record.canary_id,
+                "kind": record.kind,
+                "target": record.target,
+                "channel_id": record.channel_id,
+                "purpose": record.purpose,
+                "expected_locations": list(record.expected_locations),
+            },
+        )
+        return CanaryMutationResponse(
+            engagement_id=engagement_id,
+            canary_id=record.canary_id,
+            status=record.status,
+            canary=record.model_dump(mode="json"),
+        )
+
+    @app.post("/engagements/{engagement_id}/canaries:observe", response_model=CanaryMutationResponse)
+    def observe_canary(
+        engagement_id: str,
+        request: CanaryObserveRequest,
+    ) -> CanaryMutationResponse:
+        active_store.get_engagement(engagement_id)
+        primary, matches = active_canary_store.observe(engagement_id, request)
+        if primary is None:
+            raise ContractViolation("no active canary matched")
+        for match in matches:
+            active_store.append_event(
+                engagement_id,
+                event_type="canary.observed",
+                actor=request.actor_id,
+                payload={
+                    "schema_version": "netsec.canary_event/1",
+                    "canary_id": match["canary_id"],
+                    "location": match["location"],
+                    "status": match["status"],
+                    "seen_channels": match["seen_channels"],
+                    "evidence_ref_id": request.evidence_ref_id,
+                },
+            )
+        return CanaryMutationResponse(
+            engagement_id=engagement_id,
+            canary_id=primary.canary_id,
+            status=primary.status,
+            canary=primary.model_dump(mode="json"),
+            matches=matches,
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/canaries/{canary_id}:expire",
+        response_model=CanaryMutationResponse,
+    )
+    def expire_canary(
+        engagement_id: str,
+        canary_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> CanaryMutationResponse:
+        active_store.get_engagement(engagement_id)
+        record = active_canary_store.expire(engagement_id, canary_id, actor_id)
+        if record is None:
+            raise ContractViolation("canary not found")
+        active_store.append_event(
+            engagement_id,
+            event_type="canary.expired",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.canary_event/1",
+                "canary_id": canary_id,
+            },
+        )
+        return CanaryMutationResponse(
+            engagement_id=engagement_id,
+            canary_id=canary_id,
+            status=record.status,
+            canary=record.model_dump(mode="json"),
+        )
+
+    @app.get("/engagements/{engagement_id}/web-traffic/exchanges")
+    def list_web_traffic_exchanges(
+        engagement_id: str,
+        limit: int = Query(default=50, ge=1, le=300),
+    ) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        exchanges = tuple(
+            exchange.to_dict()
+            for exchange in http_exchange_store.list(engagement_id, limit=limit)
+        )
+        return {
+            "engagement_id": engagement_id,
+            "exchanges": exchanges,
+            "count": len(exchanges),
+        }
+
+    @app.post(
+        "/engagements/{engagement_id}/web-traffic/templates",
+        response_model=HttpRequestTemplate,
+    )
+    def create_web_traffic_template(
+        engagement_id: str,
+        request: TemplateCreateRequest,
+    ) -> HttpRequestTemplate:
+        active_store.get_engagement(engagement_id)
+        template = active_web_traffic_store.create_template(engagement_id, request)
+        active_store.append_event(
+            engagement_id,
+            event_type="web_traffic.template_created",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.web_traffic_event/1",
+                "template_id": template.template_id,
+                "method": template.method,
+                "url": template.url,
+                "source_exchange_id": template.source_exchange_id,
+            },
+        )
+        return HttpRequestTemplate.model_validate(template.model_dump(mode="json"))
+
+    @app.get(
+        "/engagements/{engagement_id}/web-traffic/templates",
+        response_model=TemplateListResponse,
+    )
+    def list_web_traffic_templates(engagement_id: str) -> TemplateListResponse:
+        active_store.get_engagement(engagement_id)
+        templates = tuple(
+            template.model_dump(mode="json")
+            for template in active_web_traffic_store.list_templates(engagement_id)
+        )
+        return TemplateListResponse(
+            engagement_id=engagement_id,
+            templates=templates,
+            count=len(templates),
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/web-traffic/templates/{template_id}",
+        response_model=HttpRequestTemplate,
+    )
+    def get_web_traffic_template(
+        engagement_id: str,
+        template_id: str,
+    ) -> HttpRequestTemplate:
+        active_store.get_engagement(engagement_id)
+        template = active_web_traffic_store.get_template(engagement_id, template_id)
+        if template is None:
+            raise ContractViolation("web traffic template not found")
+        return HttpRequestTemplate.model_validate(template.model_dump(mode="json"))
+
+    @app.post(
+        "/engagements/{engagement_id}/web-traffic/replay",
+        response_model=ReplayResponse,
+    )
+    def replay_web_traffic_template(
+        engagement_id: str,
+        request: ReplayRequest,
+    ) -> ReplayResponse:
+        engagement = active_store.get_engagement(engagement_id)
+        if engagement.demo_mode:
+            raise ContractViolation("web traffic execution is disabled in demo mode")
+        template = active_web_traffic_store.get_template(engagement_id, request.template_id)
+        if template is None:
+            raise ContractViolation("web traffic template not found")
+        url, headers, query_params, body = build_request(template)
+        if not url_allowed_by_scope(
+            url,
+            allowed_roots=engagement.scope_snapshot.allowed_roots,
+            denied_patterns=engagement.scope_snapshot.denied_patterns,
+        ):
+            raise ContractViolation("web traffic target is outside the approved scope")
+        method = str(request.method or template.method)
+        started = time.perf_counter()
+        error = ""
+        response_status: int | None = None
+        response_headers: dict[str, str] = {}
+        response_text = ""
+        try:
+            with httpx.Client(timeout=request.timeout_seconds, follow_redirects=True) as client:
+                response = client.request(
+                    method,
+                    url,
+                    headers=headers or None,
+                    params={
+                        key: values[0] if len(values) == 1 else values
+                        for key, values in query_params.items()
+                    }
+                    or None,
+                    content=body if body else None,
+                )
+                response_status = response.status_code
+                response_headers = {
+                    key: value for key, value in response.headers.items()
+                } if response.headers else {}
+                response_text = response.text[:800]
+        except Exception as exc:  # noqa: BLE001 - replay errors become observable results
+            error = f"{type(exc).__name__}: {str(exc)[:400]}"
+        duration_ms = max(0, round((time.perf_counter() - started) * 1000))
+        intelligence = intelligence_from_request(
+            url=url,
+            method=method,
+            headers=headers,
+            body=body,
+            response_status=response_status,
+            response_length=len(response_text) if response_text else None,
+            summary="replay" if not error else f"replay failed: {error}",
+            failure_category="",
+        )
+        exchange = HttpExchange(
+            exchange_id=f"http_ex_{uuid.uuid4().hex[:16]}",
+            engagement_id=engagement_id,
+            task_id="",
+            worker_kind="web_traffic_replay",
+            tool_id="http_replay",
+            target=url[:500],
+            method=method[:40],
+            url=url[:800],
+            status=f"HTTP {response_status}" if response_status is not None else "error",
+            returncode=response_status,
+            summary="replay" if not error else f"replay failed: {error}",
+            result_preview=response_text[:1200],
+            intelligence=intelligence.model_dump(mode="json"),
+        )
+        http_exchange_store.record(exchange)
+        _project_web_traffic_channel_attempt(
+            active_channel_journal_store,
+            engagement_id=engagement_id,
+            channel_id=url.strip().lower(),
+            label=url,
+            target=url,
+            attempt_id=f"attempt_{exchange.exchange_id}",
+            tool_id="http_replay",
+            status="failed" if error else "completed",
+            summary="replay" if not error else f"replay failed: {error}",
+            failure_category=(
+                "waf_blocked"
+                if response_status in {403, 429} or "challenge" in response_text[:400].lower()
+                else ""
+            ),
+            duration_ms=duration_ms,
+        )
+        return ReplayResponse(
+            exchange_id=exchange.exchange_id,
+            template_id=request.template_id,
+            method=method,
+            url=url,
+            response_status=response_status,
+            response_length=len(response_text) if response_text else None,
+            duration_ms=duration_ms,
+            response_headers=response_headers,
+            response_preview=response_text[:800],
+            error=error[:400],
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/web-traffic/intruder:run",
+        response_model=IntruderRun,
+    )
+    def run_web_traffic_intruder(
+        engagement_id: str,
+        request: IntruderRequest,
+    ) -> IntruderRun:
+        engagement = active_store.get_engagement(engagement_id)
+        if engagement.demo_mode:
+            raise ContractViolation("web traffic execution is disabled in demo mode")
+        template = active_web_traffic_store.get_template(engagement_id, request.template_id)
+        if template is None:
+            raise ContractViolation("web traffic template not found")
+        if not url_allowed_by_scope(
+            template.url,
+            allowed_roots=engagement.scope_snapshot.allowed_roots,
+            denied_patterns=engagement.scope_snapshot.denied_patterns,
+        ):
+            raise ContractViolation("web traffic target is outside the approved scope")
+        run = active_web_traffic_store.create_run(engagement_id, request)
+        try:
+            with httpx.Client(timeout=request.timeout_seconds, follow_redirects=True) as client:
+                baseline, results, summary = run_intruder(
+                    template,
+                    insertion_point=request.insertion_point,
+                    payloads=request.payloads,
+                    match_conditions=request.match_conditions,
+                    client=client,
+                    timeout_seconds=request.timeout_seconds,
+                )
+            completed = active_web_traffic_store.finish_run(
+                run,
+                baseline=baseline,
+                results=results,
+                status="completed",
+                summary=summary,
+            )
+        except Exception as exc:  # noqa: BLE001 - intruder failures are observable
+            completed = active_web_traffic_store.finish_run(
+                run,
+                baseline={},
+                results=(),
+                status="failed",
+                summary=f"intruder failed: {type(exc).__name__}: {str(exc)[:400]}",
+            )
+        intelligence = intelligence_from_request(
+            url=template.url,
+            method=template.method,
+            headers=template.headers,
+            body=template.body,
+            summary=f"intruder {completed.run_id} insertion_point={request.insertion_point}",
+            failure_category="",
+        )
+        matched_count = sum(1 for result in completed.results if result.matched)
+        exchange = HttpExchange(
+            exchange_id=f"http_ex_{uuid.uuid4().hex[:16]}",
+            engagement_id=engagement_id,
+            task_id="",
+            worker_kind="web_traffic_intruder",
+            tool_id="http_intruder",
+            target=template.url[:500],
+            method=template.method,
+            url=template.url[:800],
+            status="completed" if completed.status == "completed" else "error",
+            returncode=None,
+            summary=f"intruder {len(completed.results)} payloads, {matched_count} matched",
+            result_preview=f"run_id={completed.run_id} insertion_point={request.insertion_point}",
+            intelligence=intelligence.model_dump(mode="json"),
+        )
+        http_exchange_store.record(exchange)
+        _project_web_traffic_channel_attempt(
+            active_channel_journal_store,
+            engagement_id=engagement_id,
+            channel_id=template.url.strip().lower(),
+            label=template.url,
+            target=template.url,
+            attempt_id=f"attempt_{exchange.exchange_id}",
+            tool_id="http_intruder",
+            status="completed" if completed.status == "completed" else "failed",
+            summary=(
+                f"intruder {len(completed.results)} payloads, {matched_count} matched "
+                f"({request.insertion_point})"
+            ),
+            failure_category="",
+            duration_ms=0,
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="web_traffic.intruder_completed",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.web_traffic_event/1",
+                "run_id": completed.run_id,
+                "template_id": completed.template_id,
+                "insertion_point": completed.insertion_point,
+                "status": completed.status,
+                "payload_count": len(completed.results),
+                "matched_count": matched_count,
+            },
+        )
+        return completed
+
+    @app.get(
+        "/engagements/{engagement_id}/web-traffic/intruder",
+        response_model=IntruderListResponse,
+    )
+    def list_web_traffic_intruder_runs(engagement_id: str) -> IntruderListResponse:
+        active_store.get_engagement(engagement_id)
+        runs = tuple(
+            run.model_dump(mode="json")
+            for run in active_web_traffic_store.list_runs(engagement_id)
+        )
+        return IntruderListResponse(
+            engagement_id=engagement_id,
+            runs=runs,
+            count=len(runs),
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/web-traffic/intruder/{run_id}",
+        response_model=IntruderRun,
+    )
+    def get_web_traffic_intruder_run(
+        engagement_id: str,
+        run_id: str,
+    ) -> IntruderRun:
+        active_store.get_engagement(engagement_id)
+        run = active_web_traffic_store.get_run(engagement_id, run_id)
+        if run is None:
+            raise ContractViolation("intruder run not found")
+        return run
+
+    @app.get("/engagements/{engagement_id}/pocs", response_model=PoCListResponse)
+    def list_poc_contracts(engagement_id: str) -> PoCListResponse:
+        active_store.get_engagement(engagement_id)
+        pocs = tuple(
+            poc.model_dump(mode="json") for poc in active_poc_store.list(engagement_id)
+        )
+        return PoCListResponse(
+            engagement_id=engagement_id,
+            pocs=pocs,
+            count=len(pocs),
+        )
+
+    @app.post("/engagements/{engagement_id}/pocs", response_model=PoCContract)
+    def create_poc_contract(
+        engagement_id: str,
+        request: PoCCreateRequest,
+    ) -> PoCContract:
+        active_store.get_engagement(engagement_id)
+        poc = active_poc_store.create(engagement_id, request)
+        active_store.append_event(
+            engagement_id,
+            event_type="poc_contract.created",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.poc_event/1",
+                "poc_id": poc.poc_id,
+                "channel_id": poc.channel_id,
+                "title": poc.title,
+                "tool": poc.tool,
+                "canary_id": poc.success_criteria.canary_id,
+            },
+        )
+        return poc
+
+    @app.get(
+        "/engagements/{engagement_id}/pocs/{poc_id}",
+        response_model=PoCContract,
+    )
+    def get_poc_contract(engagement_id: str, poc_id: str) -> PoCContract:
+        active_store.get_engagement(engagement_id)
+        poc = active_poc_store.get(engagement_id, poc_id)
+        if poc is None:
+            raise ContractViolation("poc contract not found")
+        return poc
+
+    @app.post(
+        "/engagements/{engagement_id}/pocs/{poc_id}:verify",
+        response_model=PoCVerifyResponse,
+    )
+    def verify_poc_contract(
+        engagement_id: str,
+        poc_id: str,
+        request: PoCVerifyRequest,
+    ) -> PoCVerifyResponse:
+        active_store.get_engagement(engagement_id)
+        poc = active_poc_store.get(engagement_id, poc_id)
+        if poc is None:
+            raise ContractViolation("poc contract not found")
+        canary_id = poc.success_criteria.canary_id.strip()
+        if canary_id:
+            canary = active_canary_store.get(engagement_id, canary_id)
+            if canary is None or canary.status in {"expired", "revoked"}:
+                raise ContractViolation("referenced canary is missing, expired or revoked")
+        verdict, checks, reason = verify_poc_response(
+            poc,
+            response_status=request.response_status,
+            response_length=request.response_length,
+            response_text=request.response_text,
+            canary_hits=request.canary_hits,
+            oob_hit=request.oob_hit,
+        )
+        evidence_ref_ids = tuple(
+            str(item)
+            for item in request.canary_hits
+            if item.startswith("ev:") or item.startswith("evidence:")
+        )
+        updated = active_poc_store.update_verdict(
+            engagement_id,
+            poc_id,
+            verdict=verdict,
+            evidence_ref_ids=evidence_ref_ids,
+            reason=reason,
+        )
+        final = updated or poc
+        active_store.append_event(
+            engagement_id,
+            event_type="poc_contract.verified",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.poc_event/1",
+                "poc_id": poc_id,
+                "verdict": verdict,
+                "reason": reason,
+                "canary_id": canary_id,
+            },
+        )
+        return PoCVerifyResponse(
+            engagement_id=engagement_id,
+            poc_id=poc_id,
+            verdict=verdict,
+            checks=checks,
+            reason=reason,
+            poc=final.model_dump(mode="json"),
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/browser-sessions",
+        response_model=BrowserSessionListResponse,
+    )
+    def list_browser_sessions(
+        engagement_id: str,
+        solved_only: bool = Query(default=False),
+    ) -> BrowserSessionListResponse:
+        active_store.get_engagement(engagement_id)
+        sessions = tuple(
+            session.model_dump(mode="json")
+            for session in active_browser_session_store.list(
+                engagement_id,
+                solved_only=solved_only,
+            )
+        )
+        return BrowserSessionListResponse(
+            engagement_id=engagement_id,
+            sessions=sessions,
+            count=len(sessions),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/browser-sessions",
+        response_model=BrowserSessionMutationResponse,
+    )
+    def create_browser_session(
+        engagement_id: str,
+        request: BrowserSessionCreateRequest,
+    ) -> BrowserSessionMutationResponse:
+        active_store.get_engagement(engagement_id)
+        session = active_browser_session_store.create(engagement_id, request)
+        active_store.append_event(
+            engagement_id,
+            event_type="browser_session.created",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.browser_session_event/1",
+                "session_id": session.session_id,
+                "target": session.target,
+                "correlation_group": session.correlation_group,
+                "source": session.source,
+            },
+        )
+        return BrowserSessionMutationResponse(
+            engagement_id=engagement_id,
+            session_id=session.session_id,
+            session=session.model_dump(mode="json"),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/browser-sessions/{session_id}:observe",
+        response_model=BrowserSessionMutationResponse,
+    )
+    def observe_browser_session(
+        engagement_id: str,
+        session_id: str,
+        request: BrowserSessionObserveRequest,
+    ) -> BrowserSessionMutationResponse:
+        active_store.get_engagement(engagement_id)
+        session = active_browser_session_store.get(engagement_id, session_id)
+        if session is None:
+            raise ContractViolation("browser session not found")
+        challenge = detect_challenge(
+            response_status=request.response_status,
+            response_headers=request.response_headers,
+            response_body_preview=request.response_body_preview,
+        )
+        challenge_solved = (
+            challenge["challenge_kind"] == "none"
+            or bool(session.challenge_solved)
+            or (challenge["recommended_action"] == "none" and request.response_status not in {403, 429, 503})
+        )
+        updated = active_browser_session_store.update_from_observation(
+            engagement_id,
+            session_id,
+            cookies=request.cookies,
+            challenge_kind=challenge["challenge_kind"],  # type: ignore[arg-type]
+            challenge_solved=challenge_solved,
+        )
+        final = updated or session
+        active_store.append_event(
+            engagement_id,
+            event_type="browser_session.observed",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.browser_session_event/1",
+                "session_id": session_id,
+                "challenge_kind": challenge["challenge_kind"],
+                "challenge_solved": final.challenge_solved,
+                "recommended_action": challenge["recommended_action"],
+            },
+        )
+        return BrowserSessionMutationResponse(
+            engagement_id=engagement_id,
+            session_id=session_id,
+            session=final.model_dump(mode="json"),
+            challenge=challenge,
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/browser-sessions/{session_id}:mark-solved",
+        response_model=BrowserSessionMutationResponse,
+    )
+    def mark_browser_session_solved(
+        engagement_id: str,
+        session_id: str,
+        actor_id: str = Query(default="agent_worker", min_length=1, max_length=120),
+    ) -> BrowserSessionMutationResponse:
+        active_store.get_engagement(engagement_id)
+        updated = active_browser_session_store.mark_solved(
+            engagement_id,
+            session_id,
+            actor_id,
+        )
+        if updated is None:
+            raise ContractViolation("browser session not found")
+        active_store.append_event(
+            engagement_id,
+            event_type="browser_session.solved",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.browser_session_event/1",
+                "session_id": session_id,
+            },
+        )
+        return BrowserSessionMutationResponse(
+            engagement_id=engagement_id,
+            session_id=session_id,
+            session=updated.model_dump(mode="json"),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/actions:classify",
+        response_model=ActionClassification,
+    )
+    def classify_action_request(
+        engagement_id: str,
+        request: ActionClassifyRequest,
+    ) -> ActionClassification:
+        active_store.get_engagement(engagement_id)
+        return classify_action(request.tool_id, request.arguments)
+
+    @app.post(
+        "/engagements/{engagement_id}/actions:register",
+        response_model=ActionMutationResponse,
+    )
+    def register_action(
+        engagement_id: str,
+        request: ActionRegisterRequest,
+    ) -> ActionMutationResponse:
+        active_store.get_engagement(engagement_id)
+        action = active_action_governance_store.register(engagement_id, request)
+        active_store.append_event(
+            engagement_id,
+            event_type="action_governance.registered",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.action_governance_event/1",
+                "action_id": action.action_id,
+                "tool_id": action.tool_id,
+                "category": action.category,
+                "destructive_score": action.destructive_score,
+                "requires_gate": action.requires_gate,
+                "compensation_hint": action.compensation_hint,
+            },
+        )
+        return ActionMutationResponse(
+            engagement_id=engagement_id,
+            action=action.model_dump(mode="json"),
+        )
+
+    @app.get("/engagements/{engagement_id}/actions", response_model=ActionListResponse)
+    def list_actions(engagement_id: str) -> ActionListResponse:
+        active_store.get_engagement(engagement_id)
+        actions = tuple(
+            action.model_dump(mode="json")
+            for action in active_action_governance_store.list(engagement_id)
+        )
+        return ActionListResponse(
+            engagement_id=engagement_id,
+            actions=actions,
+            count=len(actions),
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/actions/{action_id}",
+        response_model=ActionMutationResponse,
+    )
+    def get_action(engagement_id: str, action_id: str) -> ActionMutationResponse:
+        active_store.get_engagement(engagement_id)
+        action = active_action_governance_store.get(engagement_id, action_id)
+        if action is None:
+            raise ContractViolation("action not found")
+        return ActionMutationResponse(
+            engagement_id=engagement_id,
+            action=action.model_dump(mode="json"),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/actions/{action_id}:execute",
+        response_model=ActionMutationResponse,
+    )
+    def execute_action(
+        engagement_id: str,
+        action_id: str,
+        actor_id: str = Query(default="agent_worker", min_length=1, max_length=120),
+    ) -> ActionMutationResponse:
+        active_store.get_engagement(engagement_id)
+        action = active_action_governance_store.mark_executed(engagement_id, action_id)
+        if action is None:
+            raise ContractViolation("action not found")
+        active_store.append_event(
+            engagement_id,
+            event_type="action_governance.executed",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.action_governance_event/1",
+                "action_id": action_id,
+                "tool_id": action.tool_id,
+            },
+        )
+        return ActionMutationResponse(
+            engagement_id=engagement_id,
+            action=action.model_dump(mode="json"),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/actions/{action_id}:rollback",
+        response_model=ActionMutationResponse,
+    )
+    def rollback_action(
+        engagement_id: str,
+        action_id: str,
+        request: ActionRollbackRequest,
+    ) -> ActionMutationResponse:
+        active_store.get_engagement(engagement_id)
+        action = active_action_governance_store.mark_rolled_back(
+            engagement_id,
+            action_id,
+            note=request.note,
+        )
+        if action is None:
+            raise ContractViolation("action not found")
+        active_store.append_event(
+            engagement_id,
+            event_type="action_governance.rolled_back",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.action_governance_event/1",
+                "action_id": action_id,
+                "tool_id": action.tool_id,
+                "note": action.rollback_note,
+            },
+        )
+        return ActionMutationResponse(
+            engagement_id=engagement_id,
+            action=action.model_dump(mode="json"),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/cve-intel:lookup",
+        response_model=CveLookupResponse,
+    )
+    def lookup_cve_intel(
+        engagement_id: str,
+        request: CveLookupRequest,
+    ) -> CveLookupResponse:
+        active_store.get_engagement(engagement_id)
+        response = active_cve_intel_store.lookup(engagement_id, request)
+        active_store.append_event(
+            engagement_id,
+            event_type="cve_intel.looked_up",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.cve_intel_event/1",
+                "component": response.component,
+                "version": response.version,
+                "candidate_count": response.count,
+                "cached": response.cached,
+                "cve_ids": [item.get("cve_id") for item in response.candidates],
+            },
+        )
+        return response
+
+    @app.get("/engagements/{engagement_id}/cve-intel")
+    def list_cve_intel(engagement_id: str) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        candidates = tuple(
+            candidate.model_dump(mode="json")
+            for candidate in active_cve_intel_store.list_candidates(engagement_id)
+        )
+        return {
+            "engagement_id": engagement_id,
+            "candidates": candidates,
+            "count": len(candidates),
+        }
+
+    @app.post(
+        "/engagements/{engagement_id}/stage-gates:evaluate",
+        response_model=StageGateResult,
+    )
+    def evaluate_stage_gate_endpoint(
+        engagement_id: str,
+        request: StageGateEvaluateRequest,
+    ) -> StageGateResult:
+        active_store.get_engagement(engagement_id)
+        state = {**request.state, "engagement_id": engagement_id}
+        result = evaluate_stage_gate(request.stage, state)
+        result = result.model_copy(update={"engagement_id": engagement_id})
+        active_stage_gate_store.record(engagement_id, request, result)
+        try:
+            active_capability_telemetry_store.record_stage_gate(
+                engagement_id,
+                stage=result.stage,
+                passed=result.passed,
+                blocker=result.blocker,
+            )
+        except Exception:
+            pass
+        active_store.append_event(
+            engagement_id,
+            event_type="stage_gate.evaluated",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.stage_gate_event/1",
+                "stage": result.stage,
+                "passed": result.passed,
+                "blocker": result.blocker,
+            },
+        )
+        return result
+
+    def _zap_client() -> tuple[ZapApiClient | None, str]:
+        app_config = load_app_config(active_settings.runtime_config_path)
+        zap = app_config.integrations.zap
+        if not zap.enabled:
+            return None, "ZAP integration is disabled (integrations.zap.enabled=false)"
+        client = ZapApiClient(
+            base_url=zap.base_url,
+            api_key=zap.api_key or os.environ.get(zap.api_key_env, ""),
+            timeout_seconds=zap.request_timeout_seconds,
+        )
+        return client, ""
+
+    @app.get("/engagements/{engagement_id}/zap:status")
+    def zap_status(engagement_id: str) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        client, error = _zap_client()
+        if client is None:
+            raise ContractViolation(error)
+        return client.status()
+
+    @app.post("/engagements/{engagement_id}/zap:spider")
+    def zap_spider(
+        engagement_id: str,
+        request: ZapScanRequest,
+    ) -> dict[str, Any]:
+        engagement = active_store.get_engagement(engagement_id)
+        if engagement.demo_mode:
+            raise ContractViolation("ZAP execution is disabled in demo mode")
+        if not url_allowed_by_scope(
+            request.url,
+            allowed_roots=engagement.scope_snapshot.allowed_roots,
+            denied_patterns=engagement.scope_snapshot.denied_patterns,
+        ):
+            raise ContractViolation("ZAP spider target is outside the approved scope")
+        client, error = _zap_client()
+        if client is None:
+            raise ContractViolation(error)
+        payload = client.spider(request.url, max_depth=request.max_depth)
+        _record_zap_scan_exchange(
+            active_channel_journal_store,
+            engagement_id=engagement_id,
+            url=request.url,
+            tool_id="zap_spider",
+            payload=payload,
+            label=f"zap spider {request.url}",
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="zap.spider_started",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.zap_event/1",
+                "url": request.url,
+                "scan_id": zap_scan_id(payload, kind="spider"),
+                "ok": payload.get("ok", False),
+            },
+        )
+        return payload
+
+    @app.post("/engagements/{engagement_id}/zap:active-scan")
+    def zap_active_scan(
+        engagement_id: str,
+        request: ZapScanRequest,
+    ) -> dict[str, Any]:
+        engagement = active_store.get_engagement(engagement_id)
+        if engagement.demo_mode:
+            raise ContractViolation("ZAP execution is disabled in demo mode")
+        if not url_allowed_by_scope(
+            request.url,
+            allowed_roots=engagement.scope_snapshot.allowed_roots,
+            denied_patterns=engagement.scope_snapshot.denied_patterns,
+        ):
+            raise ContractViolation("ZAP active-scan target is outside the approved scope")
+        client, error = _zap_client()
+        if client is None:
+            raise ContractViolation(error)
+        payload = client.active_scan(request.url)
+        _record_zap_scan_exchange(
+            active_channel_journal_store,
+            engagement_id=engagement_id,
+            url=request.url,
+            tool_id="zap_active_scan",
+            payload=payload,
+            label=f"zap active scan {request.url}",
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="zap.active_scan_started",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.zap_event/1",
+                "url": request.url,
+                "scan_id": zap_scan_id(payload, kind="ascan"),
+                "ok": payload.get("ok", False),
+            },
+        )
+        return payload
+
+    @app.get("/engagements/{engagement_id}/zap:scan-status")
+    def zap_scan_status(
+        engagement_id: str,
+        scan_id: str = Query(min_length=1, max_length=120),
+        kind: str = Query(default="spider", pattern="^(spider|ascan)$"),
+    ) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        client, error = _zap_client()
+        if client is None:
+            raise ContractViolation(error)
+        payload = client.scan_status(scan_id, kind=kind)
+        return {
+            **payload,
+            "scan_id": scan_id,
+            "kind": kind,
+            "percent": zap_status_percent(payload, kind=kind),
+            "poll_interval_seconds": wait_hint(payload, kind=kind),
+        }
+
+    @app.post("/engagements/{engagement_id}/zap:findings")
+    def zap_findings(
+        engagement_id: str,
+        request: ZapFindingsRequest,
+    ) -> dict[str, Any]:
+        engagement = active_store.get_engagement(engagement_id)
+        if request.base_url and not url_allowed_by_scope(
+            request.base_url,
+            allowed_roots=engagement.scope_snapshot.allowed_roots,
+            denied_patterns=engagement.scope_snapshot.denied_patterns,
+        ):
+            raise ContractViolation("ZAP findings base URL is outside the approved scope")
+        client, error = _zap_client()
+        if client is None:
+            raise ContractViolation(error)
+        payload = client.findings(base_url=request.base_url)
+        alerts = normalize_zap_alerts(payload)
+        return {
+            "ok": payload.get("ok", False),
+            "alert_count": len(alerts),
+            "alerts": alerts,
+            "source": "zap",
+        }
+
+    @app.get(
+        "/engagements/{engagement_id}/stage-gates",
+        response_model=StageGateListResponse,
+    )
+    def list_stage_gates(engagement_id: str) -> StageGateListResponse:
+        active_store.get_engagement(engagement_id)
+        results = tuple(
+            result.model_dump(mode="json")
+            for result in active_stage_gate_store.list(engagement_id)
+        )
+        return StageGateListResponse(
+            engagement_id=engagement_id,
+            results=results,
+            count=len(results),
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/stage-gates/{stage}",
+        response_model=StageGateResult,
+    )
+    def get_stage_gate_latest(
+        engagement_id: str,
+        stage: str,
+    ) -> StageGateResult:
+        active_store.get_engagement(engagement_id)
+        result = active_stage_gate_store.latest_for_stage(
+            engagement_id,
+            stage=stage,  # type: ignore[arg-type]
+        )
+        if result is None:
+            raise ContractViolation("stage gate result not found")
+        return result
+
+    @app.get("/engagements/{engagement_id}/roe", response_model=RoEResponse)
+    def get_roe(engagement_id: str) -> RoEResponse:
+        active_store.get_engagement(engagement_id)
+        roe = active_roe_store.get_active(engagement_id)
+        return RoEResponse(
+            engagement_id=engagement_id,
+            roe=roe.model_dump(mode="json") if roe else None,
+        )
+
+    @app.post("/engagements/{engagement_id}/roe", response_model=RoEResponse)
+    def upsert_roe(
+        engagement_id: str,
+        request: RoECreateRequest,
+    ) -> RoEResponse:
+        active_store.get_engagement(engagement_id)
+        roe = active_roe_store.upsert(engagement_id, request)
+        active_store.append_event(
+            engagement_id,
+            event_type="roe.updated",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.roe_event/1",
+                "roe_id": roe.roe_id,
+                "scope_roots": list(roe.scope_roots),
+                "destructive_max_score": roe.destructive_max_score,
+                "allow_authenticated": roe.allow_authenticated,
+                "allow_canary": roe.allow_canary,
+                "allow_oob": roe.allow_oob,
+            },
+        )
+        return RoEResponse(
+            engagement_id=engagement_id,
+            roe=roe.model_dump(mode="json"),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/roe:check",
+        response_model=RoECheckResult,
+    )
+    def check_roe_action(
+        engagement_id: str,
+        request: RoECheckRequest,
+    ) -> RoECheckResult:
+        active_store.get_engagement(engagement_id)
+        return active_roe_store.check(
+            engagement_id,
+            request.tool_id,
+            request.arguments,
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/roe/{roe_id}:expire",
+        response_model=RoEResponse,
+    )
+    def expire_roe(
+        engagement_id: str,
+        roe_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> RoEResponse:
+        active_store.get_engagement(engagement_id)
+        roe = active_roe_store.expire(engagement_id, roe_id, actor_id)
+        if roe is None:
+            raise ContractViolation("roe not found")
+        active_store.append_event(
+            engagement_id,
+            event_type="roe.expired",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.roe_event/1",
+                "roe_id": roe_id,
+            },
+        )
+        return RoEResponse(
+            engagement_id=engagement_id,
+            roe=roe.model_dump(mode="json"),
+        )
+
+    @app.get("/engagements/{engagement_id}/capability-usage")
+    def capability_usage_snapshot(engagement_id: str) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        from agent.core.tool_registry import ToolRegistry
+
+        registered_tool_ids: tuple[str, ...] = ()
+        try:
+            registered_tool_ids = tuple(
+                tool.tool_id
+                for tool in ToolRegistry.from_file(active_settings.tools_path).list()
+            )
+        except Exception:
+            registered_tool_ids = ()
+        return active_capability_telemetry_store.snapshot(
+            engagement_id,
+            channel_entries=active_channel_journal_store.list(engagement_id),
+            registered_tool_ids=registered_tool_ids,
+        )
+
+    @app.post("/engagements/{engagement_id}/learning:generate")
+    def generate_learning_recommendations(
+        engagement_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        entries = active_channel_journal_store.list(engagement_id)
+        recommendations = build_learning_recommendations(
+            entries,
+            engagement_id=engagement_id,
+        )
+        stored = active_learning_loop_store.replace_recommendations(
+            engagement_id,
+            recommendations,
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="learning_loop.generated",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.learning_loop_event/1",
+                "recommendation_count": len(stored),
+            },
+        )
+        return {
+            "engagement_id": engagement_id,
+            "recommendations": [
+                recommendation.model_dump(mode="json")
+                for recommendation in stored
+            ],
+            "count": len(stored),
+        }
+
+    @app.get("/engagements/{engagement_id}/learning")
+    def list_learning_recommendations(engagement_id: str) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        recommendations = active_learning_loop_store.list(engagement_id)
+        return {
+            "engagement_id": engagement_id,
+            "recommendations": [
+                recommendation.model_dump(mode="json")
+                for recommendation in recommendations
+            ],
+            "count": len(recommendations),
+        }
+
+    @app.post(
+        "/engagements/{engagement_id}/learning/{recommendation_id}:ignore",
+    )
+    def ignore_learning_recommendation(
+        engagement_id: str,
+        recommendation_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        recommendation = active_learning_loop_store.ignore(
+            engagement_id,
+            recommendation_id,
+        )
+        if recommendation is None:
+            raise ContractViolation("learning recommendation not found")
+        active_store.append_event(
+            engagement_id,
+            event_type="learning_loop.ignored",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.learning_loop_event/1",
+                "recommendation_id": recommendation_id,
+                "failure_mode": recommendation.failure_mode,
+            },
+        )
+        return {
+            "engagement_id": engagement_id,
+            "recommendation": recommendation.model_dump(mode="json"),
+        }
+
+    @app.post(
+        "/engagements/{engagement_id}/learning/{recommendation_id}:queue",
+    )
+    def queue_learning_recommendation(
+        engagement_id: str,
+        recommendation_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        recommendation = active_learning_loop_store.queue(
+            engagement_id,
+            recommendation_id,
+        )
+        if recommendation is None:
+            raise ContractViolation("learning recommendation not found")
+        active_store.append_event(
+            engagement_id,
+            event_type="learning_loop.queued",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.learning_loop_event/1",
+                "recommendation_id": recommendation_id,
+                "failure_mode": recommendation.failure_mode,
+                "suggested_skill_ids": list(recommendation.suggested_skill_ids),
+            },
+        )
+        return {
+            "engagement_id": engagement_id,
+            "recommendation": recommendation.model_dump(mode="json"),
+        }
+
+    @app.post(
+        "/engagements/{engagement_id}/learning/{recommendation_id}:distill",
+        response_model=SkillDraftDistillationResponse,
+    )
+    def distill_learning_recommendation(
+        engagement_id: str,
+        recommendation_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> SkillDraftDistillationResponse:
+        active_store.get_engagement(engagement_id)
+        recommendation = active_learning_loop_store.list(engagement_id)
+        recommendation = next(
+            (
+                item
+                for item in recommendation
+                if item.recommendation_id == recommendation_id
+                and item.status in {"recommended", "queued"}
+            ),
+            None,
+        )
+        if recommendation is None:
+            raise ContractViolation("learning recommendation not found or not distillable")
+        safe_name = _skill_name_from_failure_mode(recommendation.failure_mode)
+        response = _distill_skill_draft_from_web_assessment(
+            engagement_id,
+            actor_id=actor_id,
+            name=safe_name,
+            title=f"Learning loop skill: {recommendation.failure_mode}",
+            source_run_id="",
+            success_level="l3_candidate",
+            include_host_runs=False,
+            event_type_prefix="skill.learning_loop_draft",
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="learning_loop.distilled",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.learning_loop_event/1",
+                "recommendation_id": recommendation_id,
+                "failure_mode": recommendation.failure_mode,
+                "skill_name": safe_name,
+                "draft_path": response.draft_path,
+                "ready_for_review": response.ready_for_review,
+            },
+        )
+        return response
+
+    @app.post(
+        "/engagements/{engagement_id}/subagent-consistency:check",
+        response_model=AgentConsistencyReport,
+    )
+    def check_subagent_consistency(
+        engagement_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> AgentConsistencyReport:
+        active_store.get_engagement(engagement_id)
+        report = check_agent_consistency(
+            active_store.list_events(engagement_id),
+            engagement_id=engagement_id,
+        )
+        active_subagent_consistency_store.record(report)
+        active_store.append_event(
+            engagement_id,
+            event_type="subagent_consistency.checked",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.subagent_consistency_event/1",
+                "report_id": report.report_id,
+                "passed": report.passed,
+                "checks": [
+                    check.model_dump(mode="json") for check in report.checks
+                ],
+            },
+        )
+        return report
+
+    @app.get(
+        "/engagements/{engagement_id}/subagent-consistency",
+        response_model=AgentConsistencyReport,
+    )
+    def latest_subagent_consistency(engagement_id: str) -> AgentConsistencyReport:
+        active_store.get_engagement(engagement_id)
+        report = active_subagent_consistency_store.latest(engagement_id)
+        if report is None:
+            raise ContractViolation("no sub-agent consistency report yet")
+        return report
+
+    @app.post(
+        "/engagements/{engagement_id}/spa-snapshots",
+        response_model=SpaSnapshot,
+    )
+    def create_spa_snapshot(
+        engagement_id: str,
+        request: SpaSnapshotCreateRequest,
+    ) -> SpaSnapshot:
+        active_store.get_engagement(engagement_id)
+        snapshot = active_spa_snapshot_store.create(engagement_id, request)
+        active_store.append_event(
+            engagement_id,
+            event_type="spa_snapshot.created",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.spa_snapshot_event/1",
+                "snapshot_id": snapshot.snapshot_id,
+                "target": snapshot.target,
+                "final_url": snapshot.final_url,
+                "route_count": len(snapshot.routes),
+                "api_call_count": len(snapshot.api_calls),
+            },
+        )
+        return snapshot
+
+    @app.get(
+        "/engagements/{engagement_id}/spa-snapshots",
+        response_model=SpaSnapshotListResponse,
+    )
+    def list_spa_snapshots(engagement_id: str) -> SpaSnapshotListResponse:
+        active_store.get_engagement(engagement_id)
+        snapshots = tuple(
+            snapshot.model_dump(mode="json")
+            for snapshot in active_spa_snapshot_store.list(engagement_id)
+        )
+        return SpaSnapshotListResponse(
+            engagement_id=engagement_id,
+            snapshots=snapshots,
+            count=len(snapshots),
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/spa-snapshots/{snapshot_id}",
+        response_model=SpaSnapshot,
+    )
+    def get_spa_snapshot(engagement_id: str, snapshot_id: str) -> SpaSnapshot:
+        active_store.get_engagement(engagement_id)
+        snapshot = active_spa_snapshot_store.get(engagement_id, snapshot_id)
+        if snapshot is None:
+            raise ContractViolation("spa snapshot not found")
+        return snapshot
+
+    @app.post(
+        "/engagements/{engagement_id}/api-contracts:import",
+        response_model=ApiContract,
+    )
+    def import_api_contract(
+        engagement_id: str,
+        request: ApiContractImportRequest,
+    ) -> ApiContract:
+        active_store.get_engagement(engagement_id)
+        if not request.spec:
+            raise ContractViolation("api contract spec is empty")
+        contract = active_api_contract_store.create(engagement_id, request)
+        active_store.append_event(
+            engagement_id,
+            event_type="api_contract.imported",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.api_contract_event/1",
+                "contract_id": contract.contract_id,
+                "source": contract.source,
+                "name": contract.name,
+                "base_url": contract.base_url,
+                "endpoint_count": len(contract.endpoints),
+            },
+        )
+        return contract
+
+    @app.get(
+        "/engagements/{engagement_id}/api-contracts",
+        response_model=ApiContractListResponse,
+    )
+    def list_api_contracts(engagement_id: str) -> ApiContractListResponse:
+        active_store.get_engagement(engagement_id)
+        contracts = tuple(
+            contract.model_dump(mode="json")
+            for contract in active_api_contract_store.list(engagement_id)
+        )
+        return ApiContractListResponse(
+            engagement_id=engagement_id,
+            contracts=contracts,
+            count=len(contracts),
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/api-contracts/{contract_id}",
+        response_model=ApiContract,
+    )
+    def get_api_contract(engagement_id: str, contract_id: str) -> ApiContract:
+        active_store.get_engagement(engagement_id)
+        contract = active_api_contract_store.get(engagement_id, contract_id)
+        if contract is None:
+            raise ContractViolation("api contract not found")
+        return contract
+
+    @app.post(
+        "/engagements/{engagement_id}/api-contracts/{contract_id}:plan",
+    )
+    def plan_api_contract_workorders(
+        engagement_id: str,
+        contract_id: str,
+        actor_id: str = Query(default="agent_worker", min_length=1, max_length=120),
+    ) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        contract = active_api_contract_store.get(engagement_id, contract_id)
+        if contract is None:
+            raise ContractViolation("api contract not found")
+        workorders = plan_api_workorders(contract)
+        projected: list[str] = []
+        for order in workorders:
+            channel = active_channel_journal_store.ensure(
+                engagement_id,
+                channel_id=order.url.strip().lower(),
+                kind="web",
+                label=f"{order.method} {order.path}",
+                target=order.url,
+                finding_id=order.work_order_id,
+                priority=order.priority,  # type: ignore[arg-type]
+            )
+            active_channel_journal_store.set_verdict(
+                engagement_id,
+                channel.channel_id,
+                verdict="unresolved",
+                summary="; ".join(order.test_plan),
+                source_turn_index=0,
+                next_action=order.next_action,
+            )
+            projected.append(channel.channel_id)
+        active_store.append_event(
+            engagement_id,
+            event_type="api_contract.planned",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.api_contract_event/1",
+                "contract_id": contract_id,
+                "work_order_count": len(workorders),
+                "channel_ids": projected,
+            },
+        )
+        return {
+            "contract_id": contract_id,
+            "workorders": [order.model_dump(mode="json") for order in workorders],
+            "count": len(workorders),
+            "channel_ids": projected,
+        }
+
+    @app.post(
+        "/engagements/{engagement_id}/payloads:generate",
+        response_model=PayloadResponse,
+    )
+    def generate_payloads_endpoint(
+        engagement_id: str,
+        request: PayloadRequest,
+    ) -> PayloadResponse:
+        active_store.get_engagement(engagement_id)
+        payloads = generate_payloads(
+            request.payload_class,
+            limit=request.limit,
+            encoding=request.encoding,
+        )
+        return PayloadResponse(
+            payload_class=request.payload_class,
+            encoding=request.encoding,
+            payloads=payloads,
+            count=len(payloads),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/secret-scan:run",
+        response_model=SecretScanResponse,
+    )
+    def secret_scan_run(
+        engagement_id: str,
+        request: SecretScanRequest,
+    ) -> SecretScanResponse:
+        active_store.get_engagement(engagement_id)
+        target = request.artifact_uri or request.path
+        matches = scan_artifact_path(target)
+        active_store.append_event(
+            engagement_id,
+            event_type="secret_scan.ran",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.secret_scan_event/1",
+                "target": target,
+                "match_count": len(matches),
+                "secret_types": list(dict.fromkeys(item.secret_type for item in matches)),
+            },
+        )
+        return SecretScanResponse(matches=matches, count=len(matches))
+
+    @app.post(
+        "/engagements/{engagement_id}/proxy:start",
+        response_model=ProxySession,
+    )
+    def proxy_session_start(
+        engagement_id: str,
+        request: ProxyStartRequest,
+    ) -> ProxySession:
+        engagement = active_store.get_engagement(engagement_id)
+        if engagement.demo_mode:
+            raise ContractViolation("proxy sessions are disabled in demo mode")
+        if request.kind == "forward" and request.target:
+            host = str(request.target).split(":")[0]
+            if not url_allowed_by_scope(
+                f"http://{host}/",
+                allowed_roots=engagement.scope_snapshot.allowed_roots,
+                denied_patterns=engagement.scope_snapshot.denied_patterns,
+            ):
+                raise ContractViolation("forward target is outside the approved scope")
+        try:
+            session = active_proxy_session_store.start(engagement_id, request)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        active_store.append_event(
+            engagement_id,
+            event_type="proxy_session.started",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.proxy_session_event/1",
+                "session_id": session.session_id,
+                "kind": session.kind,
+                "listen_port": session.listen_port,
+                "target": session.target,
+            },
+        )
+        return session
+
+    @app.get(
+        "/engagements/{engagement_id}/proxy:status",
+        response_model=ProxySession,
+    )
+    def proxy_session_status(
+        engagement_id: str,
+        session_id: str = Query(min_length=1, max_length=200),
+    ) -> ProxySession:
+        active_store.get_engagement(engagement_id)
+        session = active_proxy_session_store.status(engagement_id, session_id)
+        if session is None:
+            raise ContractViolation("proxy session not found")
+        return session
+
+    @app.post(
+        "/engagements/{engagement_id}/proxy:stop",
+        response_model=ProxySession,
+    )
+    def proxy_session_stop(
+        engagement_id: str,
+        request: ProxyActionRequest,
+    ) -> ProxySession:
+        active_store.get_engagement(engagement_id)
+        session = active_proxy_session_store.stop(engagement_id, request.session_id)
+        if session is None:
+            raise ContractViolation("proxy session not found")
+        active_store.append_event(
+            engagement_id,
+            event_type="proxy_session.stopped",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.proxy_session_event/1",
+                "session_id": session.session_id,
+            },
+        )
+        return session
+
+    @app.get("/engagements/{engagement_id}/channel-graph")
+    def channel_graph_snapshot(engagement_id: str) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        chains = build_attack_chains_from_events(
+            engagement_id=engagement_id,
+            events=active_store.list_events(engagement_id),
+        )
+        return build_channel_graph(
+            channel_entries=active_channel_journal_store.list(engagement_id),
+            attack_chains=chains,
+        )
+
+    @app.post("/engagements/{engagement_id}/evidence-diff:compare")
+    def compare_evidence_diff(
+        engagement_id: str,
+        request: EvidenceDiffCompareRequest,
+    ) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        result = compare_response_snapshots(
+            request.baseline,
+            request.candidate,
+            markers=request.markers,
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="evidence_diff.compared",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.evidence_diff/1",
+                "differential": result["differential"],
+                "status_changed": result["status"]["changed"],
+                "length_changed": result["length"]["changed"],
+                "body_similarity": result["body_similarity"],
+                "marker_changed": result["marker_changed"],
+            },
+        )
+        return result
+
+    @app.post("/engagements/{engagement_id}/evidence-diff:recheck")
+    def recheck_evidence_artifact(
+        engagement_id: str,
+        request: EvidenceDiffRecheckRequest,
+    ) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        result = recheck_artifact(
+            request.artifact_uri,
+            expected_sha256=request.expected_sha256,
+            expected_markers=request.expected_markers,
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="evidence_diff.rechecked",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.evidence_diff/1",
+                "artifact_uri": request.artifact_uri,
+                "ok": result["ok"],
+                "reason": result.get("reason") or "",
+                "hash_ok": result.get("hash_ok"),
+                "markers_ok": result.get("markers_ok"),
+            },
+        )
+        return result
+
+    @app.get("/engagements/{engagement_id}/analytics")
+    def engagement_run_analytics(engagement_id: str) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        return _engagement_run_analytics_payload(active_store.list_events(engagement_id))
+
     @app.post(
         "/engagements/{engagement_id}/agent-proposals:evaluate",
         response_model=AgentProposalEvaluationResponse,
@@ -15545,16 +17784,46 @@ def create_app(
             request.evidence_judgements,
             candidate_ids=frozenset((*evidence_ref_ids, *observation_evidence_ref_ids)),
         )
+        evidence_ref_dicts = {
+            ref.evidence_id: {
+                "artifact_uri": ref.artifact_uri,
+                "artifact_hash": ref.artifact_hash or "",
+            }
+            for ref in combined_evidence_refs
+        }
+        try:
+            canary_status_map = {
+                record.canary_id: record.status
+                for record in active_canary_store.list(engagement_id)
+            }
+        except Exception:
+            canary_status_map = {}
+        verified_judgements, evidence_verification_notes = verify_evidence_judgements_independently(
+            normalized_judgements,
+            evidence_by_id=evidence_ref_dicts,
+            canary_status_by_id=canary_status_map,
+        )
         request = request.model_copy(
             update={
                 "evidence_refs": combined_evidence_refs,
-                "evidence_judgements": normalized_judgements,
+                "evidence_judgements": verified_judgements,
                 "metadata": {
                     **request_metadata,
                     "evidence_ref_ids": list(evidence_ref_ids),
                     "observation_evidence_ref_ids": list(observation_evidence_ref_ids),
                     "unresolved_evidence_ref_ids": list(unresolved_evidence_refs),
                     "evidence_acceptance_policy": "judge_accepted_or_previously_accepted_only",
+                    "independent_evidence_verification": {
+                        "verified": len(verified_judgements),
+                        "downgraded_count": sum(
+                            1
+                            for before, after in zip(normalized_judgements, verified_judgements)
+                            if str(before.get("status") or "").lower()
+                            in {"accepted", "confirmed", "validated"}
+                            and str(after.get("status") or "").lower() == "needs_evidence"
+                        ),
+                        "notes": list(evidence_verification_notes),
+                    },
                 },
             }
         )
@@ -15620,6 +17889,40 @@ def create_app(
             payload=payload,
             evidence_refs=combined_evidence_refs,
         )
+        # ChannelTestJournal: project every tool-loop turn into the durable
+        # per-channel journal so the planner can recover state and estimate
+        # difficulty without replaying the full event history.  Projection is
+        # best-effort and must never block or fail the tool-loop commit.
+        try:
+            active_channel_journal_store.project_tool_loop_turn(
+                engagement_id,
+                task=task.model_dump(mode="json") if hasattr(task, "model_dump") else dict(task),
+                metadata=request_metadata,
+                tool_result_envelopes=tuple(
+                    envelope.model_dump(mode="json") for envelope in request.tool_result_envelopes
+                ),
+                evidence_ref_ids=evidence_ref_ids,
+                turn_index=request.turn_index,
+                status=request.status,
+                summary=request.summary or request.thought_summary or request.chosen_action,
+                next_action=request.next_action,
+            )
+        except Exception:
+            # Journaling is an observability/planning aid, not a consistency
+            # requirement for the tool-loop transaction itself.
+            pass
+        try:
+            active_capability_telemetry_store.record_tool_usage(
+                engagement_id,
+                tuple(
+                    str(getattr(call, "tool_id", "") or "")
+                    for call in request.tool_calls
+                ),
+                phase=str(task.worker_kind or ""),
+            )
+        except Exception:
+            # Usage telemetry must never fail the tool-loop commit.
+            pass
         reflection_outcome = request.metadata.get("reflection_outcome") if isinstance(request.metadata, dict) else None
         if isinstance(reflection_outcome, dict) and reflection_outcome:
             active_store.append_event(
@@ -21178,6 +23481,95 @@ def create_app(
                 },
             )
 
+        if node_id == "web_attack_channel_review":
+            channels = tuple(stage_state.attack_channels)
+            if channels:
+                return emit(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="completed",
+                    summary=f"Web attack channel review bound {len(channels)} handed-off channel(s) into validation scope.",
+                    next_action="Proceed to Web existence validation (nuclei-safe/ffuf/curl request pairs) for each channel work order.",
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "web_attack_channel_count": len(channels)},
+                    metadata={
+                        "web_attack_channels": [
+                            {
+                                key: item.get(key)
+                                for key in ("finding_id", "channel_type", "url", "param", "method", "category")
+                                if item.get(key)
+                            }
+                            for item in channels[:12]
+                        ],
+                        "work_order_refs": list(stage_state.work_order_refs),
+                        "tool_manifest_hashes": list(stage_state.tool_manifest_hashes),
+                        "tool_result_envelope_refs": list(stage_state.tool_result_envelope_refs[:24]),
+                        "tool_result_resource_refs": list(stage_state.tool_result_resource_refs[:24]),
+                    },
+                )
+            return emit(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="deferred",
+                summary="No handed-off web attack channels for this Host run.",
+                next_action="Continue with L1 service recheck and the port/service-led proof-loop.",
+                blockers=("web_attack_channel_missing",),
+                evidence_refs=stage_state.evidence_refs,
+                metrics=context_summary,
+                metadata={
+                    "failure_category": "evidence_gap",
+                    "tool_names": ["nuclei_safe_templates", "ffuf", "curl_http_probe"],
+                },
+            )
+
+        if node_id in {"web_existence_validation", "web_access_validation"}:
+            web_prefix = "Web existence" if node_id == "web_existence_validation" else "Web access/authorization"
+            web_refs = (
+                stage_state.web_existence_refs
+                if node_id == "web_existence_validation"
+                else stage_state.web_access_refs
+            )
+            if web_refs or stage_state.evidence_refs:
+                return emit(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="completed",
+                    summary=f"{web_prefix} validation produced {len(web_refs)} ref(s); continuing the Web-led proof-loop.",
+                    next_action=(
+                        "Route validated channels toward access validation / PoC strategy, or judge evidence gaps."
+                    ),
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "web_validation_ref_count": len(web_refs)},
+                    metadata={
+                        "web_validation_refs": list(web_refs),
+                        "work_order_refs": list(stage_state.work_order_refs),
+                        "tool_result_envelope_refs": list(stage_state.tool_result_envelope_refs[:24]),
+                        "tool_result_resource_refs": list(stage_state.tool_result_resource_refs[:24]),
+                    },
+                )
+            return emit(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="deferred",
+                summary=f"{web_prefix} validation is queued for the Host runtime worker.",
+                next_action="Let the Host runtime execute bounded validation probes for the handed-off channels, then sync evidence refs.",
+                blockers=(f"{node_id}_worker_pending",),
+                evidence_refs=stage_state.evidence_refs,
+                metrics=context_summary,
+                metadata={
+                    "failure_category": "runtime_pending",
+                    "tool_names": ["nuclei_safe_templates", "ffuf", "curl_http_probe", "sqlmap_safe_probe"],
+                },
+            )
+
         if node_id == "l1_service_recheck":
             service_refs = _dedupe_preserve_order(
                 (*stage_state.service_finding_refs, *_host_stage_service_refs(host_run, active_store.list_events(engagement_id)))
@@ -21897,6 +24289,9 @@ def create_app(
 
     def _host_stage_context_summary(state: HostPentestStageState) -> dict[str, int | float | str | bool]:
         return {
+            "web_attack_channel_count": len(state.attack_channels),
+            "web_existence_ref_count": len(state.web_existence_refs),
+            "web_access_ref_count": len(state.web_access_refs),
             "service_finding_ref_count": len(state.service_finding_refs),
             "hypothesis_ref_count": len(state.hypothesis_refs),
             "work_order_ref_count": len(state.work_order_refs),
@@ -25219,6 +27614,42 @@ _SKILL_FAMILY_RULES: tuple[tuple[str, str], ...] = (
     ("aws waf", "waf-challenge-bypass"),
     ("waf", "waf-challenge-bypass"),
     ("challenge", "waf-challenge-bypass"),
+    ("captcha", "captcha-challenge-handling"),
+    ("2fa", "captcha-challenge-handling"),
+    ("otp", "captcha-challenge-handling"),
+    ("verification code", "captcha-challenge-handling"),
+    ("verification", "captcha-challenge-handling"),
+    ("credential leak", "credential-leak-search"),
+    ("leaked credential", "credential-leak-search"),
+    ("credential", "credential-leak-search"),
+    ("github dork", "credential-leak-search"),
+    ("github", "credential-leak-search"),
+    ("secret leak", "credential-leak-search"),
+    ("osint", "credential-leak-search"),
+    ("spa", "spa-js-surface-mapping"),
+    ("single page application", "spa-js-surface-mapping"),
+    ("source map", "spa-js-surface-mapping"),
+    ("javascript bundle", "spa-js-surface-mapping"),
+    ("js bundle", "spa-js-surface-mapping"),
+    ("client side rendered", "spa-js-surface-mapping"),
+    ("request crafting", "web-request-crafting"),
+    ("scripted probe", "web-request-crafting"),
+    ("response diff", "web-request-crafting"),
+    ("http script", "web-request-crafting"),
+    ("git exposure", "exposed-source-and-config-discovery"),
+    ("git repository", "exposed-source-and-config-discovery"),
+    (".git", "exposed-source-and-config-discovery"),
+    ("env file", "exposed-source-and-config-discovery"),
+    ("backup file", "exposed-source-and-config-discovery"),
+    ("swagger", "exposed-source-and-config-discovery"),
+    ("actuator", "exposed-source-and-config-discovery"),
+    ("source code disclosure", "exposed-source-and-config-discovery"),
+    ("config exposure", "exposed-source-and-config-discovery"),
+    ("file upload", "file-upload-validation"),
+    ("upload", "file-upload-validation"),
+    ("access control", "wstg-authz-01"),
+    ("authorization", "wstg-authz-01"),
+    ("sensitive data", "wstg-authz-01"),
     ("api", "wstg-apit-01"),
     ("api endpoint", "wstg-apit-01"),
 )
@@ -26141,6 +28572,41 @@ def _build_agent_prompt_brief(
     top_tool_names = (
         ", ".join(tool.tool_id for tool in (tool_catalog.callable_tools[:6] if tool_catalog else ())) or "none"
     )
+    has_auth_wall = bool(
+        assessment is not None
+        and (
+            assessment.web_surface.login_interfaces
+            or assessment.web_surface.admin_interfaces
+            or any(
+                str(getattr(finding, "category", "") or "").lower()
+                in {"auth", "access-control", "credential-leak", "authorization", "verification"}
+                for finding in (assessment.candidate_findings if assessment else ())
+            )
+        )
+    )
+    access_strategy_guidance = (
+        "Access strategy: this target currently has a login/auth/verification wall. If the forced Skills include "
+        "credential-leak-search, captcha-challenge-handling or waf-challenge-bypass, follow their procedures before "
+        "improvising: classify the wall, prefer legitimate non-interactive routes, search public GitHub/OSINT sources "
+        "for recent credential candidates (recency + belonging checks), then request an operator gate for any single "
+        "login attempt. Public intelligence is Knowledge (evidence_eligible=false); only target-facing tool results "
+        "become observations."
+        if has_auth_wall
+        else ""
+    )
+    candidate_channel_count = sum(
+        1
+        for finding in (assessment.candidate_findings if assessment is not None else ())
+        if getattr(finding, "channel_type", None) or getattr(finding, "url", None)
+    )
+    parallel_validation_guidance = (
+        f"Parallel validation: {candidate_channel_count} independent attack channels were handed over. "
+        "If they are truly independent, prefer agent_spawn per-channel validators (profiles: sql_injection_validator, "
+        "xss_validator, web_access_control_validator, access_strategy_researcher), then agent_wait and synthesize "
+        "the completion reports; do not validate every channel serially in this context. Keep live subagents <= 4."
+        if agent_role == "supervisor" and candidate_channel_count >= 2
+        else ""
+    )
     system_prompt = (
         f"You are NetSec Agent acting as {agent_role} for engagement {engagement_id}. "
         "You are the judgement layer: choose routes, hypotheses, tools, retrieval needs, and repair attempts from current evidence. "
@@ -26163,6 +28629,8 @@ def _build_agent_prompt_brief(
         f"Recommended skills: {top_skill_names}.",
         f"Enabled Skill catalog: {catalog_preview}.",
         f"Forced Mission Skills: {forced_skill_names}; their complete bodies are attached in forced_skill_contents.",
+        access_strategy_guidance,
+        parallel_validation_guidance,
         f"Relevant knowledge: {top_knowledge_sources}.",
         f"Visible callable tools: {top_tool_names}.",
         f"Autonomy envelope: {guidance_policy.autonomy_mode}.",
@@ -26222,9 +28690,10 @@ def _build_agent_prompt_brief(
                 "External intelligence channels (external_mcp): "
                 f"servers={', '.join(server.server_id for server in enabled_mcp_servers[:6])}; "
                 f"callable tools={', '.join(callable_mcp_tools) or 'none'}. "
-                "When the current decision needs public CVE, GitHub, or OSINT context, prefer these "
-                "read-only external_mcp tools; treat their results as reference/Knowledge material, "
-                "never as target observation evidence."
+                "Use them by purpose: cve -> component fingerprint to CVE mapping; github-security -> public "
+                "code/credential/config leak search (credential-leak-search skill details the dorks); osint -> "
+                "public exposure and leak clues. online_search is available for general web search. Treat their "
+                "results as reference/Knowledge material, never as target observation evidence."
             )
         task_prompt_parts.extend(tool_catalog.prompt_instructions[:3])
     if context_plan is not None:
@@ -26990,7 +29459,11 @@ def _host_stage_phase(
     if evidence_refs:
         return "host_evidence_judge"
     if host_run.execution_requested:
-        return "l1_service_recheck"
+        return (
+            "web_attack_channel_review"
+            if _host_stage_has_web_attack_channels(host_run)
+            else "l1_service_recheck"
+        )
     return "host_context_bootstrap"
 
 
@@ -27654,6 +30127,15 @@ def _host_stage_target_label(host_run: HostRunRecord) -> str:
     return base
 
 
+def _host_stage_has_web_attack_channels(host_run: HostRunRecord | None) -> bool:
+    if host_run is None:
+        return False
+    return any(
+        bool(getattr(finding, "channel_type", None) or getattr(finding, "url", None))
+        for finding in (host_run.handoff.hypotheses if host_run.handoff else ())
+    )
+
+
 _HOST_STAGE_TARGET_RUNTIME_NODES = frozenset(
     {
         # Context assembly is part of the Host Agent execution contract.  It
@@ -27661,6 +30143,9 @@ _HOST_STAGE_TARGET_RUNTIME_NODES = frozenset(
         # Mission start gate; otherwise the UI says "not started" while the
         # Worker has already begun the Host proof-loop.
         "host_context_bootstrap",
+        "web_attack_channel_review",
+        "web_existence_validation",
+        "web_access_validation",
         "l1_service_recheck",
         "l2_hypothesis_generation",
         "l3_safe_validation",
@@ -27705,6 +30190,9 @@ def _host_stage_node_task_status(
 def _host_stage_node_objective(node_id: str, state: HostPentestStageState) -> str:
     objectives = {
         "host_context_bootstrap": "Load Host Agent context, tool manifest, Knowledge citations, approved Skills and handoff evidence before any tool action.",
+        "web_attack_channel_review": "Bind every handed-off web attack channel (candidate_findings) into a concrete validation work order before any tool execution.",
+        "web_existence_validation": "Validate each web attack channel's existence and reachability with bounded probes (nuclei-safe, ffuf, curl request pairs) and record response-delta evidence.",
+        "web_access_validation": "Validate authorization, sensitive-data, IDOR and injection conditions on existing web channels with authenticated/unauthenticated request pairs and browser-backed proof.",
         "l1_service_recheck": "Reconfirm target-bound port/service facts and create service finding refs before vulnerability reasoning.",
         "l2_hypothesis_generation": "Generate vulnerability hypotheses and ATT&CK/TTP work orders from observed services, Knowledge and Skills.",
         "l3_safe_validation": "Run non-destructive or bounded validation and separate candidate/attempted/vulnerability evidence.",
@@ -27723,6 +30211,9 @@ def _host_stage_node_objective(node_id: str, state: HostPentestStageState) -> st
 
 def _host_stage_node_dependencies(node_id: str) -> tuple[str, ...]:
     dependencies = {
+        "web_attack_channel_review": ("host_context_bootstrap",),
+        "web_existence_validation": ("web_attack_channel_review",),
+        "web_access_validation": ("web_existence_validation",),
         "l1_service_recheck": ("host_context_bootstrap",),
         "l2_hypothesis_generation": ("l1_service_recheck",),
         "l3_safe_validation": ("l2_hypothesis_generation",),
@@ -27742,6 +30233,9 @@ def _host_stage_node_dependencies(node_id: str) -> tuple[str, ...]:
 def _host_stage_node_priority(node_id: str, status: str) -> int:
     base = {
         "host_context_bootstrap": 92,
+        "web_attack_channel_review": 91,
+        "web_existence_validation": 88,
+        "web_access_validation": 85,
         "l1_service_recheck": 90,
         "l2_hypothesis_generation": 86,
         "l3_safe_validation": 84,
@@ -27767,6 +30261,12 @@ def _host_stage_node_priority(node_id: str, status: str) -> int:
 def _host_stage_node_next_action(node_id: str, state: HostPentestStageState, status: str) -> str:
     if _host_stage_node_waits_for_runtime_start(state, node_id):
         return "Review the Host runtime start request, then resume this Host Mission from the same conversation checkpoint."
+    if node_id == "web_attack_channel_review":
+        return "Bind every handed-off web attack channel into a validation work order before running probes."
+    if node_id == "web_existence_validation":
+        return "Run bounded existence probes (nuclei-safe/ffuf/curl request pairs) and record response-delta evidence per channel."
+    if node_id == "web_access_validation":
+        return "Run access/authorization, sensitive-data and injection validation pairs, then route validated candidates toward PoC strategy."
     if node_id == "host_high_risk_gate":
         return "Ask the operator to approve, modify, fork or reject the high-risk Host action proposal."
     if node_id == "host_evidence_judge":
@@ -29482,6 +31982,27 @@ def _build_stage2_handoffs(
     for asset in selected_assets:
         require_asset_approved(asset)
     _assessment_for_stage2_handoff(store, engagement_id, selected_assets)
+    requested_findings = {str(item).strip() for item in request.finding_ids if str(item).strip()}
+    if requested_findings:
+        assessment = store.get_web_assessment(engagement_id)
+        selected_asset_ids = set(request.asset_ids)
+        available_findings = {
+            finding.finding_id
+            for finding in (
+                assessment.candidate_findings if assessment is not None else ()
+            )
+            if not finding.evidence_refs
+            or any(
+                ref.target_binding.asset_id in {None} | selected_asset_ids
+                for ref in finding.evidence_refs
+            )
+        }
+        missing = requested_findings - available_findings
+        if missing:
+            raise ContractViolation(
+                "focused deep-test findings must belong to the selected assets; not found: "
+                + ", ".join(sorted(missing)[:8])
+            )
 
     selection = store.select_targets(
         engagement_id,
@@ -29520,6 +32041,7 @@ def _build_stage2_handoffs(
             chain_evidence_refs=tuple(
                 chain_assignments.get(asset.asset_id, {}).get("chain_evidence_refs") or ()
             ),
+            finding_ids=tuple(request.finding_ids),
         )
         for asset in selection.selected_assets
     )
@@ -29702,3 +32224,101 @@ def _require_knowledge_document_service(
             detail="SQL-backed Knowledge storage is required for document ingestion and version management.",
         )
     return service
+
+
+def _project_web_traffic_channel_attempt(
+    channel_journal_store: ChannelJournalStore,
+    *,
+    engagement_id: str,
+    channel_id: str,
+    label: str,
+    target: str,
+    attempt_id: str,
+    tool_id: str,
+    status: str,
+    summary: str,
+    failure_category: str,
+    duration_ms: int,
+) -> None:
+    """Project one replay/intruder execution into the channel journal."""
+
+    try:
+        entry = channel_journal_store.ensure(
+            engagement_id,
+            channel_id=channel_id,
+            kind="web",
+            label=label,
+            target=target,
+        )
+        channel_journal_store.append_attempt(
+            engagement_id,
+            entry.channel_id,
+            ChannelAttempt(
+                attempt_id=attempt_id,
+                turn_index=0,
+                tool_id=tool_id,
+                status=status,  # type: ignore[arg-type]
+                summary=summary[:2000],
+                failure_category=failure_category[:160],
+                duration_ms=duration_ms,
+            ),
+        )
+    except Exception:
+        # Channel journaling is a planning/observability aid; it must never
+        # block or fail the web-traffic operation itself.
+        pass
+
+
+def _record_zap_scan_exchange(
+    channel_journal_store: ChannelJournalStore,
+    *,
+    engagement_id: str,
+    url: str,
+    tool_id: str,
+    payload: dict[str, Any],
+    label: str,
+) -> None:
+    """Record a ZAP scan start into the exchange history and channel journal."""
+
+    ok = bool(payload.get("ok"))
+    scan_id = zap_scan_id(payload)
+    exchange = HttpExchange(
+        exchange_id=f"http_ex_{uuid4().hex[:16]}",
+        engagement_id=engagement_id,
+        task_id="",
+        worker_kind="zap",
+        tool_id=tool_id,
+        target=url[:500],
+        method="ZAP",
+        url=url[:800],
+        status="completed" if ok else "error",
+        returncode=None,
+        summary=f"zap {tool_id} scan_id={scan_id}",
+        result_preview=json.dumps(
+            {key: payload.get(key) for key in ("ok", "error", "scanId", "scan_id") if key in payload}
+        )[:1200],
+    )
+    http_exchange_store.record(exchange)
+    _project_web_traffic_channel_attempt(
+        channel_journal_store,
+        engagement_id=engagement_id,
+        channel_id=url.strip().lower(),
+        label=label,
+        target=url,
+        attempt_id=f"attempt_{exchange.exchange_id}",
+        tool_id=tool_id,
+        status="completed" if ok else "failed",
+        summary=f"zap {tool_id} scan_id={scan_id}",
+        failure_category="",
+        duration_ms=0,
+    )
+
+
+def _skill_name_from_failure_mode(failure_mode: str) -> str:
+    """Turn a failure mode into a stable skill name slug."""
+
+    safe = "".join(
+        char if char.isalnum() or char in "-_" else "-"
+        for char in (failure_mode or "unknown").strip().lower()
+    ).strip("-")
+    return f"skill-{safe or 'unknown'}"[:120]

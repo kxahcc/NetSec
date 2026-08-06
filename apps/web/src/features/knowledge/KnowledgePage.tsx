@@ -40,6 +40,11 @@ export function KnowledgePage({
     queryKey: ["netsec", "agent-runtime-config"],
     queryFn: () => api.agentRuntimeConfig() as Promise<{ config: { enable_knowledge_default: boolean } }>,
   });
+  const indexRunsQuery = useQuery({
+    queryKey: ["netsec", "knowledge", "index-runs"],
+    queryFn: () => api.knowledgeIndexRuns() as Promise<{ index_runs?: any[] }>,
+    refetchInterval: 10000,
+  });
   const saveRuntime = useMutation({
     mutationFn: (enabled: boolean) =>
       api.updateAgentRuntimeConfig({
@@ -77,6 +82,17 @@ export function KnowledgePage({
           </Space>
         }
       />
+      {(indexRunsQuery.data?.index_runs || []).length ? (
+        <div className="knowledge-index-runs">
+          <h4>{L("generated.knowledgeRecentIndexRuns")}</h4>
+          {(indexRunsQuery.data?.index_runs || []).slice(0, 5).map((run: any) => (
+            <div key={run.index_id}>
+              {run.backend} · sources={run.source_count} · chunks={run.chunk_count} ·{" "}
+              {new Date(run.created_at).toLocaleString()}
+            </div>
+          ))}
+        </div>
+      ) : null}
       <Tabs
         className="knowledge-main-tabs"
         defaultActiveKey="documents"

@@ -1283,6 +1283,9 @@ def _framework_context_assembly_payload(assembly: dict[str, Any]) -> dict[str, A
 def _reasoning_patterns(node_id: str) -> tuple[str, ...]:
     mapping = {
         "host_context_bootstrap": ("context_assembly", "plan_and_execute"),
+        "web_attack_channel_review": ("plan_execute", "work_order_contract_check", "tool_result_summarization"),
+        "web_existence_validation": ("react", "safe_validation", "hypothesis_test_loop", "evidence_calibration"),
+        "web_access_validation": ("react", "request_pair_comparison", "hypothesis_test_loop", "reflection_on_failure", "evidence_calibration"),
         "l1_service_recheck": ("react", "plan_execute", "tool_result_summarization"),
         "l2_hypothesis_generation": ("rag_augmented_planning", "plan_execute", "multi_perspective_hypothesis_review"),
         "l3_safe_validation": ("react", "safe_validation", "reflection_on_failure", "evidence_calibration"),
@@ -1303,6 +1306,9 @@ def _node_objective(node_id: str, state: Any) -> str:
     target = str(getattr(state, "target", "") or "approved target")
     objectives = {
         "host_context_bootstrap": f"Assemble compact Host Agent context for {target}.",
+        "web_attack_channel_review": f"Bind every handed-off Web attack channel into a validation work order for {target}.",
+        "web_existence_validation": f"Prove which handed-off Web channels exist and respond for {target} (nuclei-safe/ffuf/curl request pairs).",
+        "web_access_validation": f"Validate authorization, sensitive-data, IDOR and injection conditions on existing Web channels for {target}.",
         "l1_service_recheck": f"Recheck exposed ports/services and bind observations for {target}.",
         "l2_hypothesis_generation": "Generate vulnerability hypotheses and AttackWorkOrder/TTP branches from current service facts.",
         "l3_safe_validation": "Run or request non-destructive validation and calibrate candidate evidence.",
@@ -1541,6 +1547,18 @@ def _expected_outputs(node_id: str) -> tuple[AgentExecutionOutputContract, ...]:
         ),
     )
     mapping = {
+        "web_attack_channel_review": (
+            AgentExecutionOutputContract(key="work_orders", refs_field="work_order_refs", description="One validation work order per handed-off channel: tool, mode, evidence standard.", required=True),
+        ),
+        "web_existence_validation": (
+            AgentExecutionOutputContract(key="web_existence_refs", refs_field="web_existence_refs", description="Per-channel existence proof: reachable URL/method, response delta, matched probe.", required=True, evidence_level="observation"),
+            AgentExecutionOutputContract(key="channel_verdicts", description="Per-channel verdict journal: confirmed/refuted/unresolved with evidence refs.", required=True),
+        ),
+        "web_access_validation": (
+            AgentExecutionOutputContract(key="web_access_refs", refs_field="web_access_refs", description="Authorization/sensitive-data/injection validation proof per channel.", required=True, evidence_level="l3_candidate"),
+            AgentExecutionOutputContract(key="l3_candidates", refs_field="l3_candidate_refs", description="Validated candidate refs that feed PoC strategy selection.", required=True),
+            AgentExecutionOutputContract(key="channel_verdicts", description="Per-channel verdict journal: confirmed/refuted/unresolved with evidence refs.", required=True),
+        ),
         "l1_service_recheck": (
             AgentExecutionOutputContract(key="service_findings", refs_field="service_finding_refs", description="Target-bound port/service observations.", required=True, evidence_level="observation"),
         ),
@@ -1585,6 +1603,14 @@ def _evidence_requirements(node_id: str) -> tuple[str, ...]:
         "Keep raw tool outputs as artifact refs; quote only focused slices when needed.",
     )
     specific = {
+        "web_existence_validation": (
+            "Existence proof requires a target-facing request pair: baseline vs probe with status/body delta, not a tool banner.",
+            "A probe that returns the same response as baseline is negative evidence for that channel, not a finding.",
+        ),
+        "web_access_validation": (
+            "Access validation requires request pairs (unauthenticated vs authenticated, object A vs object B) with exact URL/method/params.",
+            "Client-side hints are hypotheses; only target-side response deltas or browser-observed behavior upgrade evidence.",
+        ),
         "l1_service_recheck": ("Banner or open port is observation only; it is not vulnerability proof.",),
         "l3_safe_validation": ("Positive L3 requires target-side output, matched template evidence, or explicit safe validation facts.",),
         "command_primitive_verification": ("Command Primitive requires callback, readback, session, or equivalent target-origin proof.",),
@@ -1606,6 +1632,9 @@ def _evidence_requirements(node_id: str) -> tuple[str, ...]:
 def _success_criteria(node_id: str) -> tuple[str, ...]:
     mapping = {
         "host_context_bootstrap": ("Context, Skill, Knowledge, Tool Runtime and deferred resource refs are assembled.",),
+        "web_attack_channel_review": ("Every handed-off channel has a work order, or no-channel is explicitly justified before falling back to L1.",),
+        "web_existence_validation": ("Each channel has a confirmed/refuted/unresolved verdict with request-pair evidence, or the node explicitly requests repair.",),
+        "web_access_validation": ("Each existing channel has an access verdict with exact request pairs; validated candidates carry evidence refs.",),
         "l1_service_recheck": ("Fresh service observations are available or the node explicitly requests a bounded tool run.",),
         "l2_hypothesis_generation": ("At least one service-bound hypothesis/work order exists, or no viable hypothesis is explained.",),
         "l3_safe_validation": ("Validated/negative L3 evidence is separated from attempted execution.",),
@@ -1643,7 +1672,16 @@ def _reflection_policy(node_id: str) -> dict[str, Any]:
 def _judge_policy(node_id: str) -> dict[str, Any]:
     return {
         "enabled": node_id
-        in {"l3_safe_validation", "command_primitive_verification", "l4_control_validation", "l5_impact_validation", "host_evidence_judge", "host_repair_reflection"},
+        in {
+            "web_existence_validation",
+            "web_access_validation",
+            "l3_safe_validation",
+            "command_primitive_verification",
+            "l4_control_validation",
+            "l5_impact_validation",
+            "host_evidence_judge",
+            "host_repair_reflection",
+        },
         "judge_worker": "host_evidence_judge",
         "strict_levels": ["attempted", "l3_candidate", "command_primitive", "l4_control", "l5_impact"],
         "downgrade_policy": "Unbound, stale, superseded, banner-only or attempted-only observations remain candidates or failures.",
@@ -1683,6 +1721,8 @@ def _host_node_task_prompt(*, node_id: str, state: Any, base_prompt: str = "") -
         ),
         f"Service refs: {', '.join(_strings(getattr(state, 'service_finding_refs', ()), limit=8)) or 'none'}",
         f"Hypothesis refs: {', '.join(_strings(getattr(state, 'hypothesis_refs', ()), limit=8)) or 'none'}",
+        f"Web existence refs: {', '.join(_strings(getattr(state, 'web_existence_refs', ()), limit=8)) or 'none'}",
+        f"Web access refs: {', '.join(_strings(getattr(state, 'web_access_refs', ()), limit=8)) or 'none'}",
         f"Evidence refs: {', '.join(_strings(getattr(state, 'evidence_refs', ()), limit=8)) or 'none'}",
         f"Checkpoint refs: {', '.join(_strings(getattr(state, 'checkpoint_refs', ()), limit=8)) or 'none'}",
         f"Resume plan refs: {', '.join(_strings(getattr(state, 'resume_plan_refs', ()), limit=8)) or 'none'}",
@@ -1719,6 +1759,12 @@ def _bootstrap_intent(tool_id: str, *, has_resource_refs: bool) -> str:
 
 
 def _native_intent(node_id: str) -> str:
+    if node_id == "web_attack_channel_review":
+        return "Inspect registered adapters and schemas only; no target-facing execution until work orders are bound."
+    if node_id == "web_existence_validation":
+        return "Run bounded existence probes (nuclei-safe, ffuf, curl request pairs) and record response-delta evidence per channel."
+    if node_id == "web_access_validation":
+        return "Run access/authorization/sensitive-data/injection request pairs; use browser-backed proof when response deltas are ambiguous."
     if node_id == "l1_service_recheck":
         return "Collect service/fingerprint observations inside the approved target boundary."
     if node_id == "l2_hypothesis_generation":

@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from netsec_control_plane.cve_intel import (  # noqa: E402
+    CveIntelStore,
+    CveLookupRequest,
+    lookup_cve_candidates,
+)
+
+
+def test_curated_lookup_matches_known_vulnerable_versions() -> None:
+    jquery = lookup_cve_candidates("jquery", "1.11.3")
+    cve_ids = {item["cve_id"] for item in jquery}
+    assert "CVE-2020-11022" in cve_ids
+    assert "CVE-2020-11023" in cve_ids
+
+    apache = lookup_cve_candidates("apache-httpd", "2.4.49")
+    assert {item["cve_id"] for item in apache} == {"CVE-2021-41773", "CVE-2021-42013"}
+
+    assert lookup_cve_candidates("jquery", "3.7.1") == ()
+    assert lookup_cve_candidates("unknown-component", "1.0") == ()
+
+
+def test_curated_lookup_extends_with_knowledge_source() -> None:
+    calls: list[tuple[str, str]] = []
+
+    def knowledge_lookup(component: str, version: str) -> list[dict]:
+        calls.append((component, version))
+        return [{"cve_id": "CVE-2099-0001", "severity": "high", "summary": "external finding"}]
+
+    results = lookup_cve_candidates(
+        "custom-app",
+        "9.9",
+        knowledge_lookup=knowledge_lookup,
+    )
+    assert calls == [("custom-app", "9.9")]
+    assert results[0]["cve_id"] == "CVE-2099-0001"
+    assert results[0]["source"] == "knowledge"
+
+
+def test_cve_intel_store_caches_lookup(tmp_path: Path) -> None:
+    store = CveIntelStore(tmp_path / "cve-intel.json")
+    request = CveLookupRequest(component="jquery", version="1.11.3")
+    calls: list[str] = []
+
+    def knowledge_lookup(component: str, version: str) -> list[dict]:
+        calls.append(component)
+        return []
+
+    first = store.lookup("eng-1", request, knowledge_lookup=knowledge_lookup)
+    assert first.cached is False
+    assert first.count == 2
+
+    second = store.lookup("eng-1", request, knowledge_lookup=knowledge_lookup)
+    assert second.cached is True
+    assert second.count == 2
+    assert len(calls) == 1
+
+    cached = store.list_candidates("eng-1")
+    assert len(cached) == 2
+    assert all(item.engagement_id == "eng-1" for item in cached)

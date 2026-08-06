@@ -67,6 +67,13 @@ class AttackChainAdvanceRequest(BaseModel):
     note: str = Field(default="", max_length=800)
 
 
+class AttackChainRollbackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="agent_worker", min_length=1, max_length=120)
+    note: str = Field(default="", max_length=800)
+
+
 def chain_from_path(*, engagement_id: str, path: AttackPath) -> AttackChainExecution:
     steps = tuple(
         AttackChainStep(
@@ -96,6 +103,40 @@ def chain_from_path(*, engagement_id: str, path: AttackPath) -> AttackChainExecu
     )
 
 
+def rollback_attack_chain(chain: AttackChainExecution, *, note: str = "") -> AttackChainExecution:
+    """Move the chain back to the previous step for retry/repair."""
+
+    steps = list(chain.steps)
+    index = next(
+        (
+            i
+            for i, step in enumerate(steps)
+            if step.step_id == chain.current_step_id
+        ),
+        None,
+    )
+    if index is None or index == 0:
+        return chain.model_copy(update={"status": "blocked"})
+    current = steps[index]
+    previous = steps[index - 1]
+    updated_steps = list(steps)
+    updated_steps[index] = current.model_copy(
+        update={
+            "status": "blocked",
+            "detail": (note.strip() or current.detail)[:500],
+        }
+    )
+    updated_steps[index - 1] = previous.model_copy(update={"status": "current"})
+    return chain.model_copy(
+        update={
+            "steps": tuple(updated_steps),
+            "current_step_id": previous.step_id,
+            "status": "running",
+            "updated_at": datetime.now(timezone.utc),
+        }
+    )
+
+
 def build_attack_chains_from_events(
     *,
     engagement_id: str,
@@ -103,7 +144,12 @@ def build_attack_chains_from_events(
 ) -> tuple[AttackChainExecution, ...]:
     chains: dict[str, AttackChainExecution] = {}
     for event in events:
-        if event.event_type not in {"attack_chain.created", "attack_chain.advanced", "attack_chain.completed"}:
+        if event.event_type not in {
+            "attack_chain.created",
+            "attack_chain.advanced",
+            "attack_chain.completed",
+            "attack_chain.rolled_back",
+        }:
             continue
         payload = event.payload if isinstance(event.payload, dict) else {}
         if event.event_type == "attack_chain.created":
@@ -113,6 +159,17 @@ def build_attack_chains_from_events(
             except Exception:
                 continue
             if chain.engagement_id == engagement_id:
+                chains[chain.chain_id] = chain
+            continue
+        if event.event_type == "attack_chain.rolled_back":
+            raw = payload.get("chain")
+            if not isinstance(raw, dict):
+                continue
+            try:
+                chain = AttackChainExecution.model_validate(raw)
+            except Exception:
+                continue
+            if chain.engagement_id == engagement_id and chain.chain_id in chains:
                 chains[chain.chain_id] = chain
             continue
         chain_id = str(payload.get("chain_id") or "")

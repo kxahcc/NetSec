@@ -60,6 +60,22 @@ class ServerSettings(BaseModel):
     agent_worker_execute_tools: bool = True
     agent_runtime_config_path: str = "runtime/config/agent-runtime.json"
     subagent_profile_config_path: str = "runtime/config/subagent-profiles.json"
+    test_identities_path: str = "runtime/state/test-identities.json"
+    channel_journal_path: str = "runtime/state/channel-journal.json"
+    canaries_path: str = "runtime/state/canaries.json"
+    web_traffic_path: str = "runtime/state/web-traffic.json"
+    poc_contracts_path: str = "runtime/state/poc-contracts.json"
+    browser_sessions_path: str = "runtime/state/browser-sessions.json"
+    action_governance_path: str = "runtime/state/action-governance.json"
+    cve_intel_path: str = "runtime/state/cve-intel.json"
+    stage_gates_path: str = "runtime/state/stage-gates.json"
+    roe_path: str = "runtime/state/roe.json"
+    capability_telemetry_path: str = "runtime/state/capability-telemetry.json"
+    learning_loop_path: str = "runtime/state/learning-loop.json"
+    subagent_consistency_path: str = "runtime/state/subagent-consistency.json"
+    spa_snapshots_path: str = "runtime/state/spa-snapshots.json"
+    api_contracts_path: str = "runtime/state/api-contracts.json"
+    proxy_sessions_path: str = "runtime/state/proxy-sessions.json"
     interaction_callback_enabled: bool = True
     interaction_callback_host: str = "127.0.0.1"
     interaction_callback_port: int = Field(default=19090, ge=1, le=65535)
@@ -97,6 +113,22 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
             "system_secret_path": resolve_project_path(settings.system_secret_path),
             "agent_runtime_config_path": resolve_project_path(settings.agent_runtime_config_path),
             "subagent_profile_config_path": resolve_project_path(settings.subagent_profile_config_path),
+            "test_identities_path": resolve_project_path(settings.test_identities_path),
+            "channel_journal_path": resolve_project_path(settings.channel_journal_path),
+            "canaries_path": resolve_project_path(settings.canaries_path),
+            "web_traffic_path": resolve_project_path(settings.web_traffic_path),
+            "poc_contracts_path": resolve_project_path(settings.poc_contracts_path),
+            "browser_sessions_path": resolve_project_path(settings.browser_sessions_path),
+            "action_governance_path": resolve_project_path(settings.action_governance_path),
+            "cve_intel_path": resolve_project_path(settings.cve_intel_path),
+            "stage_gates_path": resolve_project_path(settings.stage_gates_path),
+            "roe_path": resolve_project_path(settings.roe_path),
+            "capability_telemetry_path": resolve_project_path(settings.capability_telemetry_path),
+            "learning_loop_path": resolve_project_path(settings.learning_loop_path),
+            "subagent_consistency_path": resolve_project_path(settings.subagent_consistency_path),
+            "spa_snapshots_path": resolve_project_path(settings.spa_snapshots_path),
+            "api_contracts_path": resolve_project_path(settings.api_contracts_path),
+            "proxy_sessions_path": resolve_project_path(settings.proxy_sessions_path),
             "knowledge_inbox_path": resolve_project_path(settings.knowledge_inbox_path),
             "knowledge_inbox_manifest_path": resolve_project_path(settings.knowledge_inbox_manifest_path),
         }

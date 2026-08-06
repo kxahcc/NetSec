@@ -1,33 +1,61 @@
 # NetSec Agent V2
 
-NetSec Agent V2 是一个面向授权安全测试的 Web Agent 平台。它把自然语言任务、资产发现、Web 攻击面分析、主机漏洞验证、人工审核、证据判定、报告和测试经验沉淀，组织成一条可规划、可执行、可恢复、可追溯的测试工作流。
+面向授权安全测试的 Web Agent 平台：用一句话描述目标和测试意图，系统自主完成资产发现、Web 攻击面分析、主机漏洞验证、证据判定、报告与经验沉淀。大模型负责规划与路径决策，LangGraph 负责持久状态与人工中断，Scope、Rules of Engagement、Evidence Judge 与动作治理负责确定性安全边界。仅用于自有资产、明确授权目标、靶场和安全研发环境。
 
-大模型负责规划、工具选择、观察分析和路径修正；LangGraph 负责持久状态与人工中断；Scope、Policy、工具运行时和证据判定负责确定性安全边界。
+## 功能亮点
 
-> 仅用于自有资产、明确授权目标、靶场和安全研发环境。不要对未授权目标运行本系统。
+**智能编排**
+
+- 自然语言入口 + Plan-then-Execute：先产出执行步骤链，中途可追加/纠正指令，新目标需确认卡。
+- 两阶段测试模型：Stage 1 资产攻击面识别 → Stage 2 深测（Web 通道主线 + 直接 IP/服务主线，最终汇合到服务器侧）。
+- 通道级状态（ChannelTestJournal + FADE）：每个攻击通道持久记录尝试、失败归因、证据、难度与下一步，恢复不靠模型记忆。
+- 多 Agent 协作：子 Agent 继承授权范围、消息可中断模型调用、并行执行、生命周期一致性自动检查。
+
+**验证可信**
+
+- 双通道 Canary：≥2 个独立通道或 OOB 回调命中才确认，模型自述不作为证据。
+- Evidence Judge 独立复核：artifact 哈希复核、canary confirmed 校验、结构化差分。
+- PoC 契约：每个证据升级绑定显式输入与成功判据，判据命中才升级。
+
+**工具与情报**
+
+- Web 测试工具面：Repeater/Intruder（差分模糊测试）、挑战感知浏览器、SPA 快照、OOB 回调、ZAP（后端已就绪）。
+- 指纹 → CVE 情报闭环；Knowledge 混合检索（BM25 + 向量 + 图谱 + 重排）；Skills 按需加载与强制注入。
+- MCP 服务器级审批接入外部能力。
+
+**治理与安全**
+
+- Rules of Engagement：范围、方法、破坏性上限、认证/Canary/OOB 许可，越界动作平台层拒绝。
+- 破坏性指数 0–4、补偿动作、执行/回滚审计；阶段质量门阻止带病推进。
+
+**可观测与沉淀**
+
+- 全程时间线 + 运行统计（阶段漏斗、工具使用、难度分布）+ 深测看板（ChannelGraph）。
+- 学习闭环：失败归因 → skill 推荐/蒸馏 → 审核入库；Pause/Continue/Checkpoint/Fork/跨重启恢复。
 
 ## 核心能力
 
-- **自然语言入口**：用一句话描述授权目标和测试意图，系统自动完成规划、执行与结果汇总，不需要手工组织命令行参数。
-- **资产攻击面识别（Stage 1）**：从域名、URL、CIDR 或 ASN 出发，完成子域/资产被动发现、DNS 与归属边界分析、Web/API 攻击面评估，并输出候选漏洞通道（SQLi、XSS、命令注入、SSRF、开放重定向、上传等）与攻击路径假设。
-- **主机深测（Stage 2）**：对批准目标运行 L1-L5 proof-loop，支持跨主机攻击链编排（按步骤推进、证据继承、顺序门禁）；高风险动作始终经过人工门禁。
-- **全过程可观测**：模型分析、工具调用、实际命令、结果预览、证据判定和人工确认统一呈现在时间线中，每个结论都能追溯到原始观测与产物。
-- **知识与技能沉淀**：内置文档知识库（向量 + BM25 + 知识图谱混合检索，图谱实体关系候选经人工确认后入图），支持把成功测试方法提炼为可复用 Skill，供后续任务显式加载。
-- **长任务可靠**：支持暂停、继续、Checkpoint 恢复与分支对比，控制面重启后任务状态自动恢复，不会重复已完成的探测。
-- **动态多 Agent 协作与自愈**：Supervisor 可拆出专家子 Agent，子任务继承授权范围、完成后自动汇报；消息到达可中断正在进行的模型调用，同一任务也可配置并行 Worker 同时执行；模型输出契约等可自愈问题由系统有界自动重试，只有真正需要操作者决定时才出现人工确认。
-- **Plan-then-Execute 与中途纠偏**：首轮输入先产出完整执行步骤链并在界面展示当前进度（发现 → Web 评估 → 验证 → Host 交接 → 深测 → 报告），运行中追加指令会重新识别意图；新目标生成人工确认门禁，批准后才进入授权范围，澄清与纠正信息自动并入后续规划回合。专家子 Agent 还可引用系统 Profile（如 SQLi/XSS 验证、子域测绘、证据复核），获得对应的角色契约与工具提示。
-- **出网回调验证（OOB）**：内置 HTTP 与 DNS 双通道交互监听器，Agent 可用 `interaction_start`/`interaction_poll` 证明盲注、SSRF、盲 XSS、XXE 外带与命令注入出网等盲漏洞，回调记录直接作为 Evidence；Cockpit 同时展示全部 HTTP 工具交互历史，形成可审计的请求/响应轨迹。
+| 能力 | 说明 |
+| --- | --- |
+| 资产攻击面识别 | 子域/资产发现、归属边界、Web/API 评估、覆盖状态、关联簇、攻击路径 |
+| 主机深测 | 通道验证（L1'–L3'）与 L1–L5 proof-loop、跨主机攻击链（顺序门禁/证据继承/回滚） |
+| 通道级状态 | ChannelTestJournal + FADE：尝试/归因/证据/难度/推荐 |
+| 验证体系 | 双通道 Canary、Evidence Judge 独立复核、PoC 契约、OOB 回调 |
+| Web 工具面 | Repeater/Intruder、浏览器会话、SPA 快照、ZAP |
+| 情报与知识 | 指纹→CVE、Knowledge 混合检索、Skills 按需加载、MCP |
+| 治理 | RoE、破坏性指数、补偿/回滚、阶段质量门 |
+| 多 Agent | 子 Agent、消息中断、并行执行、一致性检查 |
+| 可观测 | 时间线、运行统计、深测看板 |
+| 长任务 | Pause/Continue/Checkpoint/Fork/跨重启恢复 |
 
 ## 工作方式
-
-系统把一次安全测试组织为两阶段流程：
 
 ```text
 输入授权目标
   -> 规划与 Scope 确认
   -> Stage 1 资产攻击面识别（发现 -> Web/API 评估 -> 摘要与攻击路径）
-  -> 选择目标并交接
-  -> Stage 2 主机深测（L1-L5 验证与证据判定）
+  -> 选择目标并交接（Web 通道 / 直接 IP 服务）
+  -> Stage 2 深测（通道验证 -> PoC -> 主机 proof-loop -> 跨主机攻击链）
   -> 报告与经验沉淀
 ```
 
@@ -35,27 +63,49 @@ NetSec Agent V2 是一个面向授权安全测试的 Web Agent 平台。它把�
 
 ## 架构概览
 
-```text
-Web Console
-  -> FastAPI Control Plane
-     -> LangGraph 全局状态机 + Host 子图
-     -> Agent Worker（LiteLLM 模型路由、工具运行时、MCP）
-     -> 证据判定、报告、Skill 沉淀
-  -> PostgreSQL / SQLite
-  -> 知识数据栈（pgvector + OpenSearch + Neo4j + TEI）
+```mermaid
+flowchart LR
+    Web[Web 控制台<br/>会话 - 资产 - Host - 报告 - 设置 - 深测看板]
+    API[FastAPI 控制面]
+    Graph[LangGraph 状态机<br/>Stage1 与 Stage2 子图]
+    Worker[Agent Worker<br/>LiteLLM 模型路由 与 Tool Runtime 与 MCP]
+    State[通道状态 与 Canary 与 流量 与 治理 与 遥测]
+    DB[(PostgreSQL 或 SQLite)]
+    KB[知识栈<br/>pgvector 与 OpenSearch 与 Neo4j 与 TEI]
+    Web --> API
+    API --> Graph
+    Graph --> Worker
+    Worker --> API
+    API --> State
+    API --> DB
+    API --> KB
 ```
 
-## 部署与使用
+## 快速开始
 
-系统面向 Kali 单机环境部署，完整安装、数据初始化与验收步骤见 [Kali 部署与人工验证指南](docs/Kali部署与人工验证指南.md)。日常操作与功能说明见 [用户使用手册](docs/NetSec%20Agent%20V2用户使用手册.md)。
+```bash
+# 1. 在 Kali 上安装依赖、Kali 工具与知识数据栈（详见部署指南）
+# 2. 安装 Python/前端依赖并构建
+python -m pip install -e .
+npm --prefix apps/web ci && npm --prefix apps/web run build
+# 3. 启动控制面（含 Web 与嵌入式 Worker）
+python -m netsec_control_plane --host 127.0.0.1 --port 8000
+```
+
+打开 `http://127.0.0.1:8000/app/`，按首次配置顺序完成：设置模型与角色路由 → 选择风险模式 → 配置 Rules of Engagement → 检查数据库/Embedding/重排/搜索/图谱 → 探测并审核 MCP → 导入 Knowledge → 检查 Skills → 新建会话并创建首个任务。
 
 ## 文档
 
+- [系统设计白皮书](docs/NetSec%20Agent%20V2系统设计白皮书.md)：设计目标、架构与实现原理（含架构图、Stage 2 状态图、RAG/Skills 技术路线、工具总表）
 - [系统说明](docs/NetSec%20Agent%20V2系统说明.md)：产品定位、核心概念与系统组成
-- [系统设计白皮书](docs/NetSec%20Agent%20V2系统设计白皮书.md)：设计目标、架构与实现原理
 - [用户使用手册](docs/NetSec%20Agent%20V2用户使用手册.md)：Web 界面操作与任务流程
 - [Kali 部署与人工验证指南](docs/Kali部署与人工验证指南.md)：环境部署、升级、运行维护与验收
+- [能力增强路线图](docs/NetSec%20Agent%20V2能力增强路线图.md)：内部开发计划，随增强完成归档
+
+## 界面预览
+
+> 待补充：控制台总览、资产与 Web 攻击面、深测看板（ChannelGraph）、设置中心等截图。
 
 ## 安全声明
 
-本系统是安全测试工具，使用前必须确认目标已获得明确授权。系统内置 Scope、风险模式与人工门禁，但工具的最终使用者仍应对其行为负全部责任。
+本系统是安全测试工具，使用前必须确认目标已获得明确授权。系统内置 Scope、风险模式、Rules of Engagement、破坏性分级与人工门禁，但工具的最终使用者仍应对其行为负全部责任。不得在未经授权的目标上使用本系统，也不得把 Knowledge 检索结果当作漏洞成立的现场证据。

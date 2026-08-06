@@ -1,2389 +1,420 @@
 # NetSec Agent V2 Kali 部署与人工验证指南
 
-> 适用对象：全新 Kali 部署、已有 Kali 开发环境增量升级与回归验证、验收后的日常运行维护
->
-> 产品入口：Web UI
->
-> CLI/脚本用途：首次安装、服务维护、诊断和自动化验证
+本指南面向 Kali 单机产品部署：覆盖全新部署、增量升级、运行维护、人工验收与故障恢复。Windows 只用于开发和静态验证；真实模型、数据栈、MCP、安全工具与授权目标验证统一在 Kali 完成。
 
 ## 使用路径
 
-这份指南覆盖三个不同阶段。先确定当前场景，再按对应路径执行；不要把首次部署、版本升级和日常启动的命令混在一起运行。
-
-| 当前场景 | 应执行的路径 | 不应执行的操作 |
-| --- | --- | --- |
-| 全新 Kali，没有项目运行状态 | 路径 A：第 4～15 节完成迁移、环境和 bootstrap，跳过“已有 Kali 环境的增量升级”；第 16～25 节完成配置与数据初始化；第 26～34 节验收 | 不复制 Windows 的 `.venv`、`runtime`、密钥和数据库 |
-| Kali 已部署过，需要替换新代码并确认改动 | 路径 B：先执行“已有 Kali 环境的增量升级”，再按改动影响范围复测第 19～34 节 | 不删除 `runtime`、`knowledge/objects` 或 Docker 数据卷；不要无条件重导 Knowledge |
-| 环境已经验收，只是关机重启或日常使用 | 路径 C：只执行第 16 节运行维护和必要健康检查 | 不重跑 bootstrap、migration、MCP 安装、Knowledge 导入或 reindex |
-
 ### 路径 A：全新 Kali 部署
 
-执行顺序：
+从空 Kali 开始安装基础依赖、Kali 原生工具、知识数据栈（PostgreSQL/pgvector、OpenSearch、Neo4j、TEI、Ollama）与控制面，然后完成 Web 首次配置和人工验收。推荐在“验收后的运行维护”路径下持续运行。
 
-```text
-迁移项目文件
-  -> 安装 Kali/Python/Node/Docker/Ollama/安全工具
-  -> 完整 product bootstrap
-  -> 启动控制面和 Web
-  -> 设置模型/API Key
-  -> 验证 Knowledge/MCP/Skills
-  -> 导入 Knowledge 并建立投影
-  -> 跑完整 Agent 用户路径
-  -> 完成最终验收矩阵
-```
+### 路径 B：已有 Kali 环境的增量升级
 
-这是唯一默认需要运行 `bootstrap-kali-product.sh` 的路径。
-
-### 路径 B：开发更新、增量升级与回归确认
-
-执行顺序：
-
-```text
-记录当前提交和运行状态
-  -> 停止控制面
-  -> 备份 runtime 配置/密钥
-  -> 只替换仓库代码和受版本控制文件
-  -> 按变更矩阵更新依赖、Compose、schema 或 MCP
-  -> 重启控制面
-  -> 做连接检查和受影响功能回归
-  -> 必要时恢复 Knowledge 投影
-  -> 更新最终验收矩阵
-```
-
-已成功导入的原始文档、document/version、chunk 和数据卷是应保留的运行状态。代码更新不等于重新部署数据库。
+已有环境升级到新版本时，按“升级前记录与备份 → 替换范围确认 → 按变更范围执行维护 → 重启与分层回归”的顺序进行。升级不是复制整份 `runtime/`；只替换代码与只读配置，保留 Web 配置、密钥、数据库、Knowledge 原始对象与运行证据。回归按“基础服务 → 控制面与 Web → Knowledge → 工具面 → 端到端任务”分层执行。
 
 ### 路径 C：验收后的运行维护
 
-正常开机时 Docker、PostgreSQL、OpenSearch、Neo4j、TEI 和 Ollama 会自动恢复。默认只需重新启动控制面并建立 SSH tunnel。具体命令、异常恢复和日志维护统一放在第 16 节。
+日常使用只需按“启动控制面 → 检查健康状态 → 使用 Web → 关机重启后恢复”维护。安装与配置已经固化，不需要每次启动前手工执行完整 bootstrap。
 
 ### 命令分类
 
-| 类别 | 典型命令 | 使用频率 |
-| --- | --- | --- |
-| 首次安装 | `bootstrap-kali-product.sh`、`import-cyberstrike-knowledge.sh` | 新环境一次 |
-| 增量更新 | `pip install -e .`、Web build、Compose `up -d`、schema migration | 仅对应代码或配置发生变化时 |
-| 日常启动 | `python -m netsec_control_plane ...` | 每次 Kali 重启后一次 |
-| 日常检查 | `/health`、`system/status`、Compose `ps`、MCP `probe` | 按需 |
-| 投影恢复 | `/knowledge:reindex` | 文档、模型、chunk 策略或投影降级时 |
-
-所有路径都遵守两个原则：不要把未认证的控制面暴露到外网；不要执行 `docker compose down -v`，除非明确要永久删除 Knowledge Stack 数据。
+本指南中的命令按可重复性分类：幂等安装/预检命令（可安全重跑）；一次性初始化命令（失败后按故障章节恢复，不重复创建）；日常启动命令（关机重启后使用）；验收命令（只读检查）。涉及 sudo 的命令按 Kali 指南处理。
 
 ## 1. 部署目标与边界
 
-本指南完成以下目标：
-
-1. 把当前 Windows 项目文件夹迁移到 Kali，不制作发布压缩包。
-2. 在 Kali 准备 Python、Node、Docker Compose、Ollama 和原生安全工具。
-3. 启动 PostgreSQL/pgvector、OpenSearch、Neo4j、Ollama `bge-m3` 和 TEI `BAAI/bge-reranker-v2-m3`。
-4. 安装并配置三个固定版本 MCP 连接器。
-5. 构建 Web UI，启动控制面和内嵌 Agent Worker。
-6. 通过 Web 保存模型、API Key、Knowledge、MCP 和风险模式配置。
-7. 导入预处理 Knowledge，建立向量、BM25 和知识图谱投影。
-8. 从真实用户路径验证 Stage 1、Host、报告、Skill、pause/resume/fork/checkpoint 和跨重启恢复。
-
-只允许对明确授权的域名、IP、CIDR、服务或靶场执行测试。首轮应使用自有实验环境，不要直接使用未知公网目标。`open_mode` 只应用于完全隔离、明确授权且可以承受影响的环境。
-
-当前部署基线是单用户、回环监听和 SSH tunnel。不要为了方便直接把未启用认证的控制面暴露到局域网或公网。
+部署目标是单机 Kali 上运行完整平台：控制面（FastAPI + 嵌入式 Agent Worker）、Web 静态资源、知识数据栈（PostgreSQL/pgvector、OpenSearch、Neo4j、TEI、Ollama）、Kali 原生安全工具、可选 Burp Pro / ZAP 接入与 MCP 连接器。所有服务默认只监听回环地址；远程访问通过 SSH tunnel，不在未启用认证时把控制面暴露到网络。
 
 ## 2. 最终部署形态
 
-```text
-浏览器
-  -> SSH tunnel
-    -> FastAPI 控制面 + React Web
-       -> embedded AgentWorkerDaemon
-          -> LangGraph / LiteLLM / native tools / tools from approved MCP servers
-       -> PostgreSQL + pgvector
-       -> OpenSearch
-       -> Neo4j
-       -> Ollama bge-m3
-       -> TEI bge-reranker-v2-m3
-       -> Kali 原生安全工具
-       -> 本地 Knowledge 对象存储
-```
-
-默认端口全部只监听 Kali 回环地址：
-
-| 组件 | 地址 |
-| --- | --- |
-| NetSec Web/API | `127.0.0.1:8000` |
-| PostgreSQL | `127.0.0.1:5432` |
-| OpenSearch | `127.0.0.1:9200` |
-| Neo4j Browser | `127.0.0.1:7474` |
-| Neo4j Bolt | `127.0.0.1:7687` |
-| Ollama | `127.0.0.1:11434` |
-| TEI Reranker | `127.0.0.1:8081` |
-| Metasploit RPC | `127.0.0.1:55552` |
+| 组件 | 默认形态 | 说明 |
+| --- | --- | --- |
+| 控制面 | `python -m `netsec_control_plane` --host 127.0.0.1 --port 8000` | 含 Web 静态资源与嵌入式 Worker |
+| 数据库 | PostgreSQL + pgvector | SQLite 仅用于 Windows 初验与轻量 fallback |
+| 知识栈 | Docker Compose（OpenSearch、Neo4j、TEI）+ Ollama | pgvector 随 PostgreSQL 提供 |
+| Embedding | Ollama `bge-m3`（1024 维） | 本地推理，不依赖外部服务 |
+| 重排 | TEI `BAAI/bge-reranker-v2-m3` | 只重排有限候选集 |
+| 安全工具 | Kali apt / ProjectDiscovery / rustscan / fscan / ZAP / 浏览器 | 由 `configs/tool-registry.yaml` 结构化契约使用 |
+| MCP | GitHub Security / CVE / OSINT stdio 连接器 | 服务器级批准后可用 |
+| 运行时状态 | `runtime/state/` | 通道状态、Canary、流量、浏览器会话、PoC、治理、CVE、阶段门、RoE、遥测、学习推荐、子 Agent 一致性、SPA 快照等 JSON 存储 |
 
 ## 3. 配置文件的职责
 
-迁移前先明确四类配置，避免继续使用 V1 的散乱配置方式。
-
-| 路径 | 作用 | 是否由 Web 修改 |
-| --- | --- | --- |
-| `configs/runtime.defaults.yaml` | 只读产品默认值和首次 bootstrap 配置 | 否 |
-| `configs/tool-registry.yaml` | 经过审核的原生工具 adapter contract | 否 |
-| `runtime/config/*.json|yaml` | Web 管理的当前运行配置 | 是 |
-| `runtime/secrets/*.env` | 本地密钥、数据库密码、模型 Key、MCP Key | 是或 bootstrap 生成 |
-
-Web 不会改写 `runtime.defaults.yaml`。用户在 Web 中修改模型、数据库、Embedding、OpenSearch、Neo4j 或 MCP 后，结果写入 `runtime/config`，密钥写入 `runtime/secrets`。因此正常启动不需要手工 export 一组环境变量。
-
-`tool-registry.yaml` 不是“Kali 所有命令列表”。它只声明可被 Agent 结构化调用的原生 adapter。系统内置工具、Skills 和外部 MCP 不写入这个文件。
+| 文件 | 职责 |
+| --- | --- |
+| `configs/runtime.defaults.yaml` | 只读产品默认值与 Kali bootstrap 基线 |
+| `configs/tool-registry.yaml` | 只读原生工具契约（含 `http_replay`/intruder、浏览器会话、PoC、CVE、治理工具） |
+| `configs/subagent-profiles.yaml` | 子 Agent 专家 Profile |
+| `runtime/config/` | Web 保存的系统、模型、MCP 当前配置 |
+| `runtime/secrets/` | 数据库、模型、MCP 和集成密钥 |
+| `runtime/state/` | 运行时状态（JSON 存储，可备份可迁移） |
+| `knowledge/objects/` | Knowledge 原始对象 |
 
 ## 4. Windows 迁移前检查
 
-在 Windows PowerShell 进入项目根目录：
-
-```powershell
-cd C:\Users\kxahc\Desktop\netsec
-git status --short
-git log -1 --oneline
-```
-
-当前工作区可能包含未提交修改和未跟踪文件。直接复制目录会保留这些文件，但 `git rev-parse HEAD` 只记录基线提交，不能代表未提交内容。迁移后应同时保存 Windows 侧 `git status --short` 输出作为版本记录。
-
-迁移前确认以下关键内容存在：
-
-```powershell
-Test-Path pyproject.toml
-Test-Path requirements.txt
-Test-Path deploy\scripts\kali\bootstrap-kali-product.sh
-Test-Path deploy\compose\knowledge-stack.yaml
-Test-Path knowledge\import-sources\cyberstrike\manifest.json
-Test-Path skills\cyberstrike\.netsec-skill-index.json
-```
-
-六项都应返回 `True`。
+从 Windows 开发仓库迁移到 Kali 前，确认：代码与配置已提交到 Git 或完整复制；`runtime/` 中的密钥与本地状态不被误传（应复制清单见下一节）；Windows 上使用的 SQLite 数据如需保留，先导出或复制对应文件；Node/Python 版本与 Kali 一致（Node 22+、Python 3.13）；Docker 与 Ollama 在 Kali 可用。
 
 ## 5. 应复制和不应复制的内容
 
 ### 5.1 必须复制
 
-```text
-agent/
-apps/
-configs/
-deploy/
-docs/
-knowledge/import-sources/
-packages/
-scripts/
-services/
-skills/
-tests/
-pyproject.toml
-requirements.txt
-README.md
-```
-
-特别注意：
-
-- `knowledge/import-sources/cyberstrike/` 必须复制，否则无法导入预处理 MITRE/NIST 内容。
-- `skills/cyberstrike/` 和普通 `skills/<name>/SKILL.md` 必须复制。
-- `tests/` 建议复制，bootstrap 和 Kali 首轮验证会使用。
-- `.git/` 可选。保留它便于后续查看差异和更新；运行系统本身不依赖它。
+项目代码（排除 `.git` 中的大文件）；`configs/` 只读配置；`skills/` 技能包；`knowledge/objects/`（如已在 Windows 导入）；`runtime/config/`（Web 配置）；`runtime/secrets/`（密钥，通过安全通道传输）；已发布 Experience Skills；SQLite fallback 数据（如需要迁移）。
 
 ### 5.2 不应复制
 
-```text
-.venv/
-.tmp/
-.pytest_cache/
-__pycache__/
-artifacts/
-output/
-data/
-runtime/
-evidence/
-logs/
-model-cache/
-models/
-knowledge/objects/
-apps/web/node_modules/
-apps/web/dist/
-*.db
-*.sqlite
-*.sqlite3
-本地 .env、API Key、证书和私钥
-```
-
-这些目录包含 Windows 依赖、测试产物、运行状态或本地密钥。Kali bootstrap 会重新创建干净的 `.venv`、Web build、`runtime`、Knowledge 对象和数据库状态。
+`node_modules/`、`.venv/`、`.tmp/`、`artifacts/` 运行产物、浏览器缓存、临时日志。Kali 上重新 `npm ci`、重建虚拟环境并重新探测工具。
 
 ### 5.3 `ref/` 的处理
 
-Kali 运行不依赖 `ref/`。迁移时可以跳过该目录，Windows 原目录保持不动。
+参考资料目录仅用于人工查阅，不参与运行；需要进入 Knowledge 时通过 Web 上传或 URL 抓取，不直接复制到服务目录。
 
 ## 6. 直接传输项目文件夹
 
-### 6.1 推荐：WinSCP/SFTP 直接复制目录
-
-1. 在 Kali 执行 `ip addr` 获取 IP。
-2. 确认 SSH 服务：
-
-```bash
-sudo systemctl enable --now ssh
-```
-
-3. 在 WinSCP 连接 `kali@<KALI_IP>`。
-4. 把 `C:\Users\kxahc\Desktop\netsec` 复制到 `/home/kali/netsec`。
-5. 在传输过滤器中排除上一节列出的生成目录和 `ref/`。
-
-这种方式仍是普通文件夹复制，没有创建 zip/tar 包。
-
-### 6.2 简单 SCP
-
-如果 Windows 项目中已经没有需要排除的生成目录，可在 PowerShell 使用：
-
-```powershell
-scp -r C:\Users\kxahc\Desktop\netsec kali@<KALI_IP>:/home/kali/
-```
-
-`scp -r` 没有方便的排除规则。如果 `runtime/` 中有 Windows 密钥或测试状态，不要直接用此命令，优先使用 WinSCP 过滤。
-
-### 6.3 Kali 接收后检查
-
-```bash
-cd ~/netsec
-pwd
-test -f pyproject.toml
-test -d services/api/netsec_control_plane
-test -f knowledge/import-sources/cyberstrike/manifest.json
-test -f skills/cyberstrike/.netsec-skill-index.json
-```
-
-如果文件来自 Windows 且脚本出现 `bash\r` 错误，执行：
-
-```bash
-sudo apt install -y dos2unix
-find deploy/scripts -type f -name '*.sh' -exec dos2unix {} +
-find deploy/scripts -type f -name '*.sh' -exec chmod +x {} +
-```
+推荐使用 WinSCP/SFTP 直接复制目录（保留符号链接与权限），或使用 `scp -r`。接收后检查：`configs/` 与 `skills/` 完整；`runtime/` 权限正确；`.venv` 未随传输（Kali 重建）；关键文件行尾与编码正常（UTF-8）。
 
 ## 7. Kali 主机建议规格
 
-推荐最低配置：
-
-| 资源 | 建议 |
-| --- | --- |
-| CPU | 4 vCPU，推荐 8 vCPU |
-| 内存 | 最低 12 GB，推荐 16 GB 或更多 |
-| 磁盘 | 至少 40 GB 可用空间 |
-| GPU | 非必须；有兼容 GPU 时 Ollama embedding 更快 |
-| 网络 | 能访问 Python/npm/Docker/Ollama/Go 依赖源 |
-
-OpenSearch、Neo4j、PostgreSQL、Ollama、TEI reranker、控制面和安全工具会并行占用资源。TEI 首次启动还会下载 `BAAI/bge-reranker-v2-m3`；内存低于 12 GB 时，应减少并发并避免同时运行大型本地生成模型。
+建议 8 核 16GB 以上，磁盘 100GB 以上（知识栈镜像、模型数据、Evidence 与工具输出均会增长）；Ollama `bge-m3` 与 TEI 重排模型各占数 GB 内存；OpenSearch 需要设置 `vm.max_map_count`。靶场回归建议额外准备本机 Docker 靶机或隔离虚拟机。
 
 ## 8. 基础系统依赖
 
-```bash
-sudo apt update
-sudo apt full-upgrade -y
-sudo apt install -y \
-  git curl wget jq ripgrep unzip ca-certificates gnupg lsb-release \
-  build-essential pkg-config openssl dos2unix tmux \
-  python3 python3-venv python3-pip python3-dev \
-  nodejs npm \
-  docker.io \
-  golang-go cargo
-```
-
-安装 Docker Compose 插件。Kali 软件源的包名可能是以下之一：
-
-```bash
-sudo apt install -y docker.io docker-compose
-sudo systemctl enable --now docker
-
-docker --version
-docker compose version
-```
-
-启动 Docker：
-
-```bash
-sudo systemctl enable --now docker
-sudo usermod -aG docker "$USER"
-newgrp docker
-docker version
-docker compose version
-docker run --rm hello-world
-```
-
-如果 `newgrp docker` 后仍无权限，退出 Kali 图形/SSH 会话并重新登录。
-
-### 8.1 Docker Registry 与 daemon 代理预检
-
-Knowledge Stack 首次启动前，先区分“当前终端能联网”和“Docker daemon 能拉镜像”这两件事：
-
-```bash
-curl -4 -I --connect-timeout 20 https://registry-1.docker.io/v2/
-curl -4 -I --connect-timeout 20 https://ghcr.io/v2/
-docker info | grep -iE 'proxy|mirror|registry'
-docker pull pgvector/pgvector:pg17
-docker pull ghcr.io/huggingface/text-embeddings-inference:cpu-1.8
-```
-
-Docker Hub 或 GHCR 的 `/v2/` 返回 `401 Unauthorized` 是匿名请求的正常结果，表示网络路径已经连通。`curl` 成功但 `docker pull` 超时，通常说明终端代理可用而 Docker daemon 没有代理。终端的 `HTTP_PROXY`、npm proxy 和 Docker daemon proxy 是三套独立配置，不能用其中一项的成功推断另外两项。
-
-需要给 Docker daemon 配置代理时，使用 systemd drop-in，并替换成 Kali 实际可访问的代理地址：
-
-```bash
-sudo systemctl edit docker
-```
-
-写入：
-
-```ini
-[Service]
-Environment="HTTP_PROXY=http://<PROXY_HOST>:<PORT>"
-Environment="HTTPS_PROXY=http://<PROXY_HOST>:<PORT>"
-Environment="NO_PROXY=127.0.0.1,localhost"
-```
-
-然后应用并复查：
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl restart docker
-docker info | grep -iE 'proxy|mirror|registry'
-docker pull pgvector/pgvector:pg17
-docker pull ghcr.io/huggingface/text-embeddings-inference:cpu-1.8
-```
-
-如果代理运行在虚拟机宿主机上，Kali 内的 `127.0.0.1` 指向 Kali 自己，不能用作宿主机代理地址；应填写虚拟机可访问的宿主机 IP，并确认宿主机代理监听该地址。不默认使用来源不明的公共镜像站，避免镜像完整性和可用性不可控。
+安装 Docker Engine、Compose 插件、curl/jq/git、Python 3.13、Node.js 22+ 与 build 工具。Docker Registry 与 daemon 可能需要配置镜像代理（中国网络环境），在 `/etc/docker/daemon.json` 配置 `registry-mirrors` 后重启 Docker，并执行预检确认拉取可用。OpenSearch 需要执行 `sysctl -w vm.max_map_count=262144`（持久化写入 `/etc/sysctl.conf`）。
 
 ## 9. Python 3.13
 
-项目要求 Python `>=3.13`：
-
-```bash
-python3 --version
-```
-
-如果版本已达到 3.13，继续下一节。不要降低 `pyproject.toml` 的版本要求。
-
-如果 Kali Rolling 尚未提供 3.13，可使用 pyenv 安装独立解释器，不替换系统 Python：
-
-```bash
-sudo apt install -y \
-  make libssl-dev zlib1g-dev libbz2-dev libreadline-dev libsqlite3-dev \
-  llvm libncursesw5-dev xz-utils tk-dev libxml2-dev libxmlsec1-dev \
-  libffi-dev liblzma-dev
-
-curl https://pyenv.run | bash
-```
-
-把 pyenv 初始化写入当前 shell 配置，重新登录后选择最新可用的 3.13 patch 版本：
-
-```bash
-LATEST_313="$(pyenv install --list | sed 's/^ *//' | grep '^3\.13\.[0-9][0-9]*$' | tail -1)"
-pyenv install "$LATEST_313"
-pyenv global "$LATEST_313"
-python3 --version
-```
-
-最终 `python3` 必须是 3.13 或更高。
+Kali 默认 Python 可能低于 3.13，按发行版方式安装 `python3.13`，确保 `python3.13 -m venv` 可用。项目虚拟环境统一使用 3.13；依赖通过 `requirements.txt` 安装（含 LiteLLM、Playwright、文档解析与 SQL 驱动）。
 
 ## 10. Node.js
 
-Vite 8 需要较新的 Node。先检查：
-
-```bash
-node --version
-npm --version
-```
-
-建议使用当前 Node LTS。若 Kali apt 版本过低，可用 nvm 安装 LTS：
-
-```bash
-curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
-export NVM_DIR="$HOME/.nvm"
-[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
-nvm install --lts
-nvm alias default 'lts/*'
-node --version
-npm --version
-```
-
-确保 `node` 和 `npm` 在新终端中仍可用，因为 MCP stdio 子进程也需要 Node。
+安装 Node.js 22+ 与 npm。Web 前端在项目内执行 `npm --prefix apps/web ci` 与 `npm --prefix apps/web run build`，产物由控制面静态托管，不需要单独部署 Node 服务。
 
 ## 11. Ollama 与 bge-m3
 
-安装 Ollama：
-
-```bash
-curl -fsSL https://ollama.com/install.sh | sh
-sudo systemctl enable --now ollama
-curl -fsS http://127.0.0.1:11434/api/version | jq
-```
-
-拉取 Embedding 模型：
-
-```bash
-ollama pull bge-m3
-ollama list
-```
-
-`bge-m3` 在当前系统中配置为 1024 维。后续不要在已有索引上直接改维度；修改模型或维度后要执行 migration 并完整 reindex。
+安装 Ollama 并拉取 `bge-m3`：`ollama pull bge-m3`。确认服务监听 `127.0.0.1:11434`，执行样例 embedding 验证。首次嵌入较慢属正常；Embedding 只用于 Knowledge 投影与检索，不影响工具执行。
 
 ## 12. OpenSearch 主机参数
 
-OpenSearch 要求：
-
-```bash
-sudo sysctl -w vm.max_map_count=262144
-echo 'vm.max_map_count=262144' | sudo tee /etc/sysctl.d/99-netsec-opensearch.conf
-sudo sysctl --system
-sysctl vm.max_map_count
-```
-
-输出应至少为 `262144`。
+OpenSearch 需要 `vm.max_map_count>=262144`，否则容器启动失败。确认 `/etc/sysctl.conf` 已持久化，并预留内存（建议 2GB 以上）。
 
 ## 13. Kali 原生安全工具
 
+| 工具 | 安装方式 | 验证命令 | 备注 |
+| --- | --- | --- | --- |
+| nmap / nikto / hydra / john / hashcat / smbclient / enum4linux-ng / netexec / wpscan / gobuster / feroxbuster | `apt install` | 各工具 `--version` / `-h` | 常规 Kali 工具 |
+| subfinder / pd-httpx / tlsx / cdncheck / naabu / katana / nuclei | go install 或固定 release | `subfinder -version`、`pd-httpx -version`、`nuclei -version` | 加入 `$HOME/.local/bin` 与 `$HOME/go/bin` 到 PATH |
+| rustscan | cargo install | `rustscan -V` | 需 2.4.1+ |
+| fscan | release 二进制到 `/usr/local/bin` | `fscan -h` | 仅授权内网/靶场 |
+| sqlmap / ffuf | apt 或官方 | `sqlmap --version`、`ffuf -V` | Web 通道验证 |
+| Playwright Chromium | `python -m playwright install chromium --with-deps` | 运行 `browser_verify` 冒烟 | 控制面 bootstrap 会尝试自动安装 |
+| ZAP | 官方 tar 用户级安装到 `~/apps/`（校验 243895361 字节） | `curl "http://127.0.0.1:8080/JSON/core/view/version/?apikey=netsec-zap-local-key"` | 本地 API key 默认写入配置，`NETSEC_ZAP_API_KEY` 可覆盖 |
+| mitmproxy | 已随 Kali 提供 | `mitmproxy --version` | 可选代理面 |
+| seclists | `git clone --depth 1` 到 `~/tools/SecLists` | 检查 `~/tools/SecLists` | 词库接入 Intruder/目录发现 |
+| wfuzz / arjun | apt / `pipx install arjun` | `wfuzz -h`、`arjun --help` | 参数发现 |
+| jwt_tool / phpggc | `git clone --depth 1` 到 `~/tools/` | `python3 ~/tools/jwt_tool/jwt_tool.py --help`、`php -d phar.readonly=0 ~/tools/phpggc/phpggc -l` | 构造助手 |
+| ysoserial | 下载 jar 到 `~/tools/ysoserial.jar` | `java -jar ~/tools/ysoserial.jar -h` | 反序列化构造 |
+| ssh-audit | `pipx install ssh-audit` | `ssh-audit --help` | SSH 服务审计 |
+| dnsx | `go install github.com/projectdiscovery/dnsx/cmd/dnsx@latest` | `dnsx -version` | 快速 DNS 解析 |
+| responder | 已随 Kali 提供 | `responder --help` | 内网场景 |
+
+安装完成后执行控制面工具预检；二进制存在但没有经过审核的 adapter 时，不会自动成为结构化 Tool。
+
 ### 13.1 apt 工具
 
-先安装常用 Kali 包：
-
-```bash
-sudo apt install -y \
-  nmap masscan arp-scan fping \
-  whatweb wafw00f nikto ffuf gobuster feroxbuster sqlmap \
-  amass enum4linux-ng smbclient \
-  metasploit-framework exploitdb
-```
-
-某个可选包在当前 Kali 源中不存在时，可先移除该包继续安装，再按工具预检的 install hint 单独处理。
+安装 nmap、nikto、hydra、john、hashcat、smbclient、enum4linux-ng、netexec、wpscan、gobuster、feroxbuster、exiftool、curl、wget 等 Kali 常规工具。
 
 ### 13.2 ProjectDiscovery 工具
 
-```bash
-mkdir -p "$HOME/.local/bin"
-grep -q 'HOME/.local/bin' "$HOME/.bashrc" || echo 'export PATH="$HOME/.local/bin:$HOME/go/bin:$PATH"' >> "$HOME/.bashrc"
-export PATH="$HOME/.local/bin:$HOME/go/bin:$PATH"
-
-go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
-go install github.com/projectdiscovery/httpx/cmd/httpx@latest
-go install github.com/projectdiscovery/tlsx/cmd/tlsx@latest
-go install github.com/projectdiscovery/cdncheck/cmd/cdncheck@latest
-go install github.com/projectdiscovery/naabu/v2/cmd/naabu@latest
-go install github.com/projectdiscovery/katana/cmd/katana@latest
-go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
-
-install -m 755 "$(go env GOPATH)/bin/subfinder" "$HOME/.local/bin/subfinder"
-install -m 755 "$(go env GOPATH)/bin/httpx" "$HOME/.local/bin/pd-httpx"
-install -m 755 "$(go env GOPATH)/bin/tlsx" "$HOME/.local/bin/tlsx"
-install -m 755 "$(go env GOPATH)/bin/cdncheck" "$HOME/.local/bin/cdncheck"
-install -m 755 "$(go env GOPATH)/bin/naabu" "$HOME/.local/bin/naabu"
-install -m 755 "$(go env GOPATH)/bin/katana" "$HOME/.local/bin/katana"
-install -m 755 "$(go env GOPATH)/bin/nuclei" "$HOME/.local/bin/nuclei"
-```
-
-系统 adapter 和预检脚本都使用 `pd-httpx`，避免与 Python HTTPX 同名 CLI 混淆。不要覆盖、替换或为 Python 的 `httpx` 命令创建同名链接；两者可以同时存在。
-
-`pd-httpx` 启用技术指纹（`-td`）时，部分版本首次运行会尝试从 huggingface.co 下载 `.dit` 模型（存于 `~/.dit/model.json`）；在无法访问 HuggingFace 的网络（或代理仅终端生效）上，首次探测会卡到超时，模型下载成功后则正常。系统适配器默认显式传 `-td=false` 并透传模型设定的 `-timeout`，基础探测不依赖该模型；需要技术指纹时，先在可联网环境运行一次 `pd-httpx -td -u https://example.com` 完成模型下载（你 Kali 上 v1.10.0 已确认该方式可行），或为 pd-httpx 配置可用代理。注意 `-dashboard` 是 ProjectDiscovery Cloud 功能，需要 PDCP API key，Agent 从不使用，请忽略其 API key 提示。`whatweb`、`curl_http_probe` 不依赖该模型，可作为无外网环境下的指纹替代。
-
-更新 nuclei 模板并记录版本：
-
-```bash
-nuclei -update-templates
-nuclei -version
-```
-
-首轮真实测试前应固定并记录具体工具版本。上面的 `@latest` 适合首次实验环境准备；形成稳定基线后，应把验证通过的版本固定到内部安装清单。
-
-`go install` 会把二进制写到 `$(go env GOPATH)/bin`（默认 `~/go/bin`），不一定在当前 PATH 中；上面的 `install -m 755` 步骤会把它复制到 `~/.local/bin` 并确保 PATH 生效。`check-tooling.sh` 会同时检查 PATH、`~/.local/bin`、`~/go/bin`、`/usr/local/bin` 等常见位置：如果工具已安装但不在 PATH，它显示为“Found at … but not on PATH”而不是 MISSING，按提示补 PATH 或建立符号链接即可。tlsx、cdncheck、katana 属于 recommended 深度能力：缺失时基础 Web 探测（`pd-httpx`、`whatweb`、`nuclei`）仍可用，只是 TLS 指纹、CDN 归属和 URL 爬取深度下降。在无法直接访问 GitHub 的网络环境中，`go install` 会失败，应改为下载固定版本的 `linux_amd64` 发布包（或经可用镜像/中转站），解压后 `install -m 755 <binary> ~/.local/bin/<binary>`，再运行 `bash deploy/scripts/kali/check-tooling.sh` 确认。
-
-用户级 systemd worker 服务不会读取 `~/.bashrc`，因此即使终端里能执行 `tlsx`/`katana`，服务进程仍可能因 PATH 不含 `~/.local/bin`/`~/go/bin` 而报告工具缺失。`deploy/systemd/netsec-v2-agent-worker@.service` 与 `netsec-v2-worker-pool@.service` 已显式包含 `PATH=%h/.local/bin:%h/go/bin:...`；升级后重新运行对应的 `install-*-user-service.sh`（或把新单元文件复制到 `~/.config/systemd/user/` 后 `systemctl --user daemon-reload`）并重启服务即可。若希望所有进程（含非 systemd 环境）稳定找到工具，也可把已编译二进制复制到系统 PATH：`sudo install -m 755 "$HOME/go/bin/tlsx" /usr/local/bin/` 等。
+安装 subfinder、httpx（安装为 `pd-httpx`）、tlsx、cdncheck、naabu、katana、nuclei（固定版本或 go install）。安装后把 `$HOME/.local/bin` 与 `$HOME/go/bin` 加入 PATH，并验证 `subfinder -version`、`pd-httpx -version`、`nuclei -version` 可用。工具探测由控制面预检完成，安装后无需手工注册。
 
 ### 13.3 rustscan
 
-```bash
-sudo apt install -y rustscan || cargo install rustscan
-export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
-rustscan --version
-```
-
-如果通过 Cargo 安装，确保 `~/.cargo/bin` 在控制面启动用户的 PATH 中。
+通过 cargo 安装 `rustscan 2.4.1` 以上版本，确认 `rustscan -V` 可用。
 
 ### 13.4 fscan
 
-从审核过的官方源码构建：
-
-```bash
-mkdir -p "$HOME/tools"
-cd "$HOME/tools"
-git clone https://github.com/shadow1ng/fscan.git
-cd fscan
-go build -trimpath -ldflags='-s -w' -o fscan .
-sudo install -m 755 fscan /usr/local/bin/fscan
-fscan -h
-cd ~/netsec
-```
-
-`fscan` 的高级参数没有在 adapter 层被删除。Scope、风险模式、Policy 和 Human Gate 决定是否执行，输出首先只作为候选发现，仍需后续验证。
+下载官方 release 到 `/usr/local/bin/fscan`，确认 `fscan -h` 输出正常。fscan 仅用于授权内网/靶场场景。
 
 ### 13.5 通道验证与浏览器工具
 
-除 ProjectDiscovery 工具外，通道验证还依赖以下工具（Kali 默认自带 `hydra`、`curl`）：
+Playwright 已写入 `requirements.txt`，控制面 bootstrap 会执行浏览器二进制安装；若失败可手动执行 `python -m playwright install chromium` 与 `--with-deps chromium`。验证 `browser_verify` 能启动无头 Chromium。sqlmap、ffuf 通过 apt 或官方安装。
+
+### 13.6 Web 测试工具面
+
+以下工具按“免 sudo 用户级安装”部署（Kali 访问 GitHub 不稳定时，下载命令需多次重试并校验大小）：
 
 ```bash
-# playwright 已写入 requirements.txt，控制面 bootstrap 会执行浏览器二进制安装；
-# 若 bootstrap 时浏览器安装失败，可手动补齐：
-python -m playwright install chromium
+# ZAP 官方 tar：下载后必须校验大小等于 243895361 字节，否则重新下载
+curl -fL --retry 5 --retry-all-errors -C - -o /tmp/zap.tar.gz \
+  "https://github.com/zaproxy/zaproxy/releases/download/v2.17.0/ZAP_2.17.0_Linux.tar.gz"
+stat -c %s /tmp/zap.tar.gz
+mkdir -p ~/apps && tar -xzf /tmp/zap.tar.gz -C ~/apps
 
-# 验证
-command -v hydra curl python3
-python3 services/web-intel-agent/netsec_web_intel_agent/browser_verify.py --url https://example.com
+# 启动 ZAP daemon（本地默认 API key：netsec-zap-local-key）
+cd ~/apps/ZAP_2.17.0
+nohup ./zap.sh -daemon -host 127.0.0.1 -port 8080 \
+  -config api.key=netsec-zap-local-key \
+  -config api.addrs.addr.name=localhost -config api.addrs.addr.regex=true \
+  > ~/apps/zap-daemon.log 2>&1 &
+# 验证（URL 必须加引号，避免 shell 通配）
+curl -fsS "http://127.0.0.1:8080/JSON/core/view/version/?apikey=netsec-zap-local-key"
+
+# 词库与构造助手（用户级）
+git clone --depth 1 https://github.com/danielmiessler/SecLists.git ~/tools/SecLists
+git clone --depth 1 https://github.com/ticarpi/jwt_tool ~/tools/jwt_tool
+git clone --depth 1 https://github.com/ambionics/phpggc.git ~/tools/phpggc
+curl -fL --retry 5 --retry-all-errors -o ~/tools/ysoserial.jar \
+  https://github.com/frohoff/ysoserial/releases/latest/download/ysoserial-all.jar
+
+# 参数发现与浏览器（用户级）
+pipx install arjun
+pipx install playwright && playwright install chromium
+pipx install ssh-audit
+go install github.com/projectdiscovery/dnsx/cmd/dnsx@latest
+
+# 让脚本工具成为标准二进制（Tool Runtime 以二进制名调用）
+ln -sf /home/kali/tools/jwt_tool/jwt_tool.py ~/.local/bin/jwt_tool
+ln -sf /home/kali/tools/phpggc/phpggc ~/.local/bin/phpggc
+printf '#!/usr/bin/env bash\nexec java -jar /home/kali/tools/ysoserial.jar "$@"\n' > ~/.local/bin/ysoserial
+chmod +x ~/.local/bin/ysoserial
+export PATH="$HOME/.local/bin:$HOME/go/bin:$PATH"
 ```
 
-代理转发验证（SOCKS/HTTP，配合 pivot 场景）使用 curl 自带 `-x`，无需安装。`webshell_probe`、`proxy_request`、`browser_verify`、`hydra_wordlist_brute` 均为人工门禁工具，出现在 Host 阶段工具目录；`browser_challenge_solve` 是观察级低风险工具（safe_mode 可用），用于执行反爬/WAF JS 挑战并生成可重放的 Cookie jar，再把 Cookie 通过 `curl_http_probe`/`httpx_probe` 的 `cookie`/`cookie_jar` 参数带回探测。未安装 Playwright 时两个 browser 工具都会返回明确安装提示，不影响其他工具。Burp 系列工具面向 Professional REST API：社区版无 API，系统在 `integrations.burp.enabled=false` 下自动降级；激活 Pro 后按使用手册 6.1 配置即可。
+配置默认值已写入 `configs/runtime.defaults.yaml` 的 `integrations.zap`：`enabled: true`、`base_url: http://127.0.0.1:8080`、`api_key: netsec-zap-local-key`；部署环境使用不同 key 时通过环境变量 `NETSEC_ZAP_API_KEY` 覆盖，无需改配置。启动控制面后，在“设置 > 工具”确认 `zap_*` 适配器可用，并在“设置 > 边界与风险”为真实目标配置 RoE 后使用。
 
-### 13.6 工具预检
+GitHub 直连缓慢时，有 sudo 的环境也可用 `sudo apt install zaproxy`（仓库版本可能略旧）；安装后启动 daemon 的方式与上述命令一致。
 
-```bash
-cd ~/netsec
-bash deploy/scripts/kali/check-tooling.sh
-bash deploy/scripts/kali/check-tooling.sh --json | tee /tmp/netsec-tooling.json
-```
+### 13.7 工具预检
 
-严格检查：
-
-```bash
-bash deploy/scripts/kali/check-tooling.sh --strict
-```
-
-首轮可以接受少量 optional 缺失，但 required 工具、`pd-httpx` identity、Docker 和产品实际要调用的 adapter 必须正常。
-
-### 13.7 特权工具与 sudo 处理
-
-Agent 在非交互环境中无法输入 sudo 密码，因此 Kali 上所有会触发 sudo 密码提示的工具都必须提前处理。通用原则是“能不用 sudo 就不用，必须提权就 NOPASSWD 或 setcap”。
-
-**amass**：产品被动发现适配器使用 v3 的命令行契约（`amass enum -passive -d <domain> -json /dev/stdout` 输出 JSONL），因此 Kali 上必须提供 **amass v3.23.0**。amass v4/v5 移除了 `-json` 输出参数且不再支持单机 JSONL 导出，直接使用会导致被动发现被判定为工具误用。同时，Kali 的 `/usr/bin/amass` 是包装脚本，启动时会检查 libpostal 地址解析数据并可能触发交互式 sudo 下载。正确做法是把用户级 v3.23.0 安装到 `~/.local/bin` 并确保其位于 PATH 最前面（交互终端与 systemd worker 均已配置 `~/.local/bin` 优先于 `/usr/bin`），v3 不涉及 libpostal 检查，也无需任何 sudo 授权：
-
-```bash
-go install github.com/owasp-amass/amass/v3/cmd/amass@v3.23.0
-install -m 755 "$(go env GOPATH)/bin/amass" "$HOME/.local/bin/amass"
-hash -r
-amass enum -h | grep -E '^-json'   # 必须能看到 -json string 输出参数
-```
-
-若环境确实需要保留 Kali 包装脚本（例如其他工具依赖 `/usr/bin/amass`），则为其配置 NOPASSWD 授权，避免非交互环境下触发密码提示：`sudo visudo -f /etc/sudoers.d/netsec-amass` 写入 `kali ALL=(ALL) NOPASSWD: /usr/bin/amass`（该规则同时覆盖包装脚本内部 sudo 与系统 `sudo -n -- amass` 兜底）；只授权 `/usr/bin/libpostal_data` 更窄，但不足以覆盖 amass 整体提权路径。
-
-**nmap**：SYN 扫描需要 root 或原始套接字能力，一次性授权后普通用户即可运行：
-
-```bash
-sudo setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip "$(command -v nmap)"
-```
-
-**sqlmap、Metasploit 等按需验证工具**：如确需提权，同样使用 NOPASSWD 或用户级安装，不要在非交互环境依赖密码。`check-tooling.sh` 会探测 amass 的 sudo 包装与 nmap 的 capability，并在 `sudo_status`/`capability_status` 中输出精确修复提示；测试前运行 `bash deploy/scripts/kali/check-tooling.sh --strict` 可一次发现这类阻塞。
+控制面提供工具预检命令与 Web“设置 > 工具”页面。预检区分“二进制已安装”与“adapter 已注册”；二进制存在但没有 adapter 时不会自动成为结构化 Tool。对 nmap 这类需要 raw socket 的工具，按提示一次性授予 `setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip`，避免每次 sudo。
 
 ## 14. 路径 A：全新 Kali 一次性 bootstrap
 
-前置条件全部满足后：
-
-先执行严格预检。该步骤会验证 Docker daemon、Docker Hub HTTP 路径、实际 `docker pull`、OpenSearch 主机参数、Ollama 和以下端口：
-
-| 端口 | 服务 |
-| --- | --- |
-| 5432 | PostgreSQL |
-| 9200 | OpenSearch |
-| 7474 | Neo4j HTTP |
-| 7687 | Neo4j Bolt |
-| 8081 | TEI Reranker |
-| 11434 | Ollama |
-
-```bash
-cd ~/netsec
-bash deploy/scripts/kali/bootstrap-knowledge-stack.sh preflight "$PWD"
-```
-
-预检只报告未知占用，不会自动停止服务或容器。若 `5432` 被 Kali 自带 PostgreSQL 占用，先确认它是否还有其他用途：
-
-```bash
-sudo systemctl status postgresql
-sudo ss -ltnp | grep ':5432'
-```
-
-确认无其他用途后，可由操作者明确停用：
-
-```bash
-sudo systemctl disable --now postgresql
-```
-
-再次运行 `preflight`，通过后再执行完整 bootstrap：
-
-```bash
-cd ~/netsec
-find deploy/scripts -type f -name '*.sh' -exec chmod +x {} +
-bash deploy/scripts/kali/bootstrap-kali-product.sh "$PWD"
-```
-
-该脚本按顺序完成：
-
-1. 创建 `.venv`。
-2. 安装 `requirements.txt` 和本地 Python 包。
-3. 安装 Web npm 依赖、执行 typecheck 和 production build。
-4. 运行聚焦后端测试和 Kali 工具快速预检。
-5. 生成 Knowledge 服务本地密码。
-6. 启动 PostgreSQL/pgvector、OpenSearch、Neo4j 和 TEI reranker。
-7. TEI 首次启动下载 `BAAI/bge-reranker-v2-m3`，Ollama 拉取 `bge-m3`。
-8. 把数据库、Embedding、Reranker、OpenSearch、Neo4j 写入 Web 管理配置。
-9. 应用 pgvector/HNSW migration。
-10. 本地安装固定版本 MCP 包并生成连接器配置。
-
-bootstrap 生成的重要本地文件：
-
-```text
-runtime/config/system.json
-runtime/config/mcp-connectors.yaml
-runtime/secrets/system.env
-runtime/secrets/knowledge-stack.env
-runtime/secrets/mcp-connectors.env
-```
-
-检查权限：
-
-```bash
-find runtime/secrets -maxdepth 1 -type f -printf '%m %p\n'
-```
-
-密钥文件应仅当前用户可读写，通常为 `600`。
+全新部署按以下幂等流程执行：安装系统依赖与 Kali 工具；配置 Docker/Ollama/OpenSearch 参数；创建 Python 3.13 虚拟环境并安装 `requirements.txt`；`npm ci` 并构建 Web；启动知识数据栈（PostgreSQL/pgvector、OpenSearch、Neo4j、TEI、Ollama）；启动控制面（首次会自动执行数据库迁移、工具预检与维护任务）；按第 18–25 节完成 Web 首次配置与验收。
 
 ### 14.1 TEI Reranker 部署与恢复
 
-`bge-m3` 和 `bge-reranker-v2-m3` 是两个独立组件：
+TEI 容器加载 `BAAI/bge-reranker-v2-m3`，监听 `127.0.0.1:8081`。首次启动会下载模型，网络慢时可预先手动拉取。TEI 不可用时检索自动回退确定性融合排序；恢复后重新测试连接即可，不需要重建索引。
 
-- Ollama `bge-m3` 生成 1024 维 embedding，结果写入 pgvector。
-- TEI `BAAI/bge-reranker-v2-m3` 对混合检索候选做 Cross-Encoder 重排序。
-- TEI 不参与文档切分或向量生成，TEI 故障不需要重新导入文档。
-
-TEI 镜像来自 GHCR，模型来自 Hugging Face。Kali 宿主机能访问 Hugging Face，并不代表 Docker bridge 中的容器也能访问。需要代理时，在 `runtime/secrets/knowledge-stack.env` 设置容器可访问的代理地址：
-
-```dotenv
-NETSEC_TEI_HTTP_PROXY=http://host.docker.internal:<PORT>
-NETSEC_TEI_HTTPS_PROXY=http://host.docker.internal:<PORT>
-NETSEC_TEI_NO_PROXY=127.0.0.1,localhost,postgres,opensearch,neo4j
-NETSEC_TEI_HF_ENDPOINT=https://huggingface.co
-NETSEC_TEI_HF_TOKEN=
-NETSEC_TEI_HF_HUB_OFFLINE=0
-```
-
-Compose 已把 `host.docker.internal` 映射到宿主网关。代理位于虚拟机外部宿主机时，应改成 Kali 可达的宿主机地址；不能填写容器自身或 Kali 自身的 `127.0.0.1`。修改后只重建 reranker 容器：
-
-```bash
-docker compose \
-  --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml \
-  up -d --force-recreate reranker
-```
-
-首次预热时若 Kali 只有约 8 GB 内存，同时运行 PostgreSQL、OpenSearch、Neo4j，TEI 可能被 OOM Killer 终止：
-
-```
-Out of memory: Killed process ... text-embeddings
-anon-rss: 4175392kB
-```
-
-建议：
-
-- Kali 内存最低 12 GB。
-- 推荐 16 GB。
-- 保留至少 8 GB swap。
-
-不要把 `--max-batch-tokens` 降到模型最大输入长度以下。以下配置会因为模型最大输入长度为 8192 且未启用 `--auto-truncate` 而启动失败：
-
-```
---max-batch-tokens 4096
-```
-
-Compose 使用适合首轮 CPU 验证的受控并发参数。TEI 原始高并发默认值会使预热变慢并增加内存和 swap 压力：
-
-```
-max_concurrent_requests=512
-max_batch_tokens=16384
-max_client_batch_size=32
-```
-
-这会导致 CPU 环境预热很慢、内存和 swap 压力过高。
-
-最终稳定参数为：
-
-```
-command:
-  - --model-id
-  - ${NETSEC_RERANKER_MODEL:-BAAI/bge-reranker-v2-m3}
-  - --port
-  - "80"
-  - --tokenization-workers
-  - "2"
-  - --max-concurrent-requests
-  - "16"
-  - --max-batch-tokens
-  - "8192"
-  - --max-batch-requests
-  - "4"
-  - --max-client-batch-size
-  - "8"
-```
-
-以下日志本身不代表最终启动失败：
-
-```
-Model ONNX files not found
-Could not start ORT backend
-```
-
-`bge-reranker-v2-m3` 仓库没有 TEI 所寻找的 ONNX 文件。TEI 会自动回退：
-
-```
-model.safetensors
-Starting Bert model on Cpu
-Warming up model
-```
-
-最终出现以下日志才表示成功：
-
-```
-Starting HTTP server: 0.0.0.0:80
-Ready
-```
-
-`/health` 正常响应正文为空，不能通过“有没有输出”判断。应检查 HTTP 状态码：
-
-```
-curl -sS -o /dev/null \
-  -w 'TEI health: HTTP %{http_code}\n' \
-  http://127.0.0.1:8081/health
-```
-
-预期为 `HTTP 200`。
-
-**模型存储位置**
-
-模型不是存放在项目目录，而是存放在 Docker Named Volume：
-
-```
-netsec-knowledge_netsec-tei-cache
-```
-
-容器内挂载位置：
-
-```
-/data
-```
-
-Hugging Face 缓存目录：
-
-```
-/data/models--BAAI--bge-reranker-v2-m3/
-```
-
-当前模型快照类似：
-
-```
-/data/models--BAAI--bge-reranker-v2-m3/snapshots/953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e/
-```
-
-Docker 宿主机物理位置通常是：
-
-```
-/var/lib/docker/volumes/netsec-knowledge_netsec-tei-cache/_data
-```
-
-不建议直接操作 `/var/lib/docker`，应通过临时容器导出和恢复。
-
-注意：快照目录中的文件可能是指向 `blobs/` 的符号链接。不能只复制 `snapshots/<revision>`，否则迁移后可能出现断链。应导出整个 Volume。
-
-**导出模型缓存**
-
-在已成功运行 TEI 的机器上：
-
-```
-cd ~/netsec
-mkdir -p ~/netsec-transfer
-
-docker compose \
-  --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml \
-  stop reranker
-
-docker run --rm \
-  --entrypoint sh \
-  -v netsec-knowledge_netsec-tei-cache:/source:ro \
-  -v "$HOME/netsec-transfer:/backup" \
-  pgvector/pgvector:pg17 \
-  -c 'tar -C /source -czf /backup/bge-reranker-v2-m3-tei-cache.tar.gz .'
-
-sha256sum ~/netsec-transfer/bge-reranker-v2-m3-tei-cache.tar.gz
-ls -lh ~/netsec-transfer/bge-reranker-v2-m3-tei-cache.tar.gz
-```
-
-导出后可重新启动源机器服务：
-
-```
-docker compose \
-  --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml \
-  up -d reranker
-```
-
-如果目标服务器也无法访问 GHCR，还应导出 TEI 镜像：
-
-```
-docker save \
-  ghcr.io/huggingface/text-embeddings-inference:cpu-1.8 |
-  gzip -1 > ~/netsec-transfer/tei-cpu-1.8-image.tar.gz
-
-sha256sum ~/netsec-transfer/tei-cpu-1.8-image.tar.gz
-```
-
-**传输到服务器**
-
-```
-scp ~/netsec-transfer/*.tar.gz user@server:/path/to/netsec-transfer/
-```
-
-传输后在服务器验证 SHA256 与源机器一致。
-
-**服务器恢复**
-
-如果同时传输了镜像：
-
-```
-gzip -dc /path/to/netsec-transfer/tei-cpu-1.8-image.tar.gz |
-  docker load
-```
-
-创建并恢复模型卷：
-
-```
-docker volume create netsec-knowledge_netsec-tei-cache
-
-docker run --rm \
-  --entrypoint sh \
-  -v netsec-knowledge_netsec-tei-cache:/target \
-  -v /path/to/netsec-transfer:/backup:ro \
-  pgvector/pgvector:pg17 \
-  -c 'tar -C /target -xzf /backup/bge-reranker-v2-m3-tei-cache.tar.gz'
-```
-
-验证模型：
-
-```
-docker run --rm \
-  --entrypoint sh \
-  -v netsec-knowledge_netsec-tei-cache:/data \
-  pgvector/pgvector:pg17 \
-  -c '
-    find /data/models--BAAI--bge-reranker-v2-m3/snapshots \
-      -mindepth 1 -maxdepth 1 -type d
-    test -e /data/models--BAAI--bge-reranker-v2-m3/snapshots/*/model.safetensors
-  '
-```
-
-随后使用已经调整好的 Compose 参数启动：
-
-```
-docker compose \
-  --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml \
-  up -d reranker
-```
-
-**完全离线启动建议**
-
-如果服务器完全不能访问 Hugging Face，最好让 TEI 直接使用本地快照路径，避免每次启动探测远程 ONNX 文件：
-
-```
-NETSEC_RERANKER_MODEL=/data/models--BAAI--bge-reranker-v2-m3/snapshots/953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e
-```
-
-将这行写入服务器的：
-
-```
-runtime/secrets/knowledge-stack.env
-```
-
-然后强制重建：
-
-```
-docker compose \
-  --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml \
-  up -d --force-recreate reranker
-```
-
-这样 TEI 直接读取迁移过来的本地 `safetensors` 权重，不依赖 Hugging Face。
-
-最终验证：
-
-```
-curl -sS -o /dev/null \
-  -w 'TEI health: HTTP %{http_code}\n' \
-  http://127.0.0.1:8081/health
-
-curl -fsS -X POST http://127.0.0.1:8081/rerank \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "query":"security knowledge",
-    "texts":["security testing guidance","cooking recipe"],
-    "truncate":true
-  }' | jq
-```
-
-迁移过程中不要执行 `docker compose down -v`。该命令会删除 TEI 缓存以及 Knowledge Stack 的其他命名卷。
-
-## 路径 B：已有 Kali 环境的增量升级
-
-这一节用于开发过程中反复替换代码、部署脚本或前端构建后确认系统仍可用。它不重新初始化已部署环境。
+## 15. 路径 B：已有 Kali 环境的增量升级
 
 ### 升级前记录与备份
 
-先停止前台控制面，用下面的命令记录当前基线：
-
-```bash
-cd ~/netsec
-git status --short
-git log -1 --oneline
-
-docker compose \
-  --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml ps
-
-curl -fsS http://127.0.0.1:8000/knowledge/index-runs 2>/dev/null | jq '.index_runs[0] // {}'
-```
-
-备份 Web 管理配置和密钥：
-
-```bash
-cd ~/netsec
-cp -a runtime "../netsec-runtime-backup-$(date +%Y%m%d-%H%M%S)"
-```
-
-数据库已包含真实任务或 Knowledge 后，还应按第 33 节执行数据库与对象存储备份。`runtime` 备份不能替代 PostgreSQL 备份。
+记录当前提交/版本、运行中的服务与端口、`runtime/config` 与 `runtime/secrets` 变更；备份 PostgreSQL 数据、Knowledge 原始对象、Evidence、已发布 Experience Skills、`runtime/state/` 与 `runtime/config`。备份后执行一次健康检查作为升级基线。
 
 ### 替换范围
 
-更新仓库代码、默认配置、Compose、部署脚本、Knowledge 导入源和 Skills。保留下列 Kali 运行状态：
-
-```text
-runtime/config/
-runtime/secrets/
-runtime/state/
-knowledge/objects/
-Docker named volumes
-已发布 Experience Skills
-Evidence、报告和任务 artifacts
-```
-
-不要用 Windows 的 `runtime`、`.venv`、`node_modules` 或密钥覆盖 Kali。若采用 Git 更新，先确认本地运行配置均已被 `.gitignore` 排除；若采用 SFTP，只覆盖本轮提交涉及的受版本控制文件。
-
-增量升级覆盖全部受版本控制的代码、配置、Compose 与部署脚本：使用 Git 时切换到已验收的 `dev/v2-development`（或 `main`）后拉取即可；使用 SFTP 时只覆盖提交涉及的受版本控制文件。若从更早版本一次性升级，推荐 Git 拉取完整仓库代码，只保留 Kali 的 `runtime/`、`.venv/`、`node_modules/`、Docker 数据卷和密钥，不逐文件核对历史清单。控制面必须重启，Knowledge Stack 和已完成索引不需要重建。
-
-增量升级不附带“本轮修复清单”：功能、架构与运行语义以系统说明和白皮书为准，升级完成后按下方“按变更范围执行维护”与第 19～34 节验收。升级不会改变 chunk、embedding、OpenSearch alias 或 Neo4j generation；已有任务、Knowledge 索引、Evidence 与报告保持不变，重启控制面后可在原任务上继续（必要时使用“重试并继续”）。预期的执行事件顺序如下：
-
-```text
-agent_runtime.task_leased
-→ agent_runtime.context_assembly_started
-→ agent_runtime.context_assembly_completed
-→ agent_runtime.model_call_queued / agent_runtime.model_call_started
-→ agent_runtime.tool_call_* 或阶段结果
-```
-
-Stage 1 的节点级事件顺序应当是：
-
-```text
-web_asset_discovery（创建 passive_recon + dns_ownership，等待代际完成）
-→ web_surface_assessment（创建 web_surface + technology_waf + knowledge_retriever + skill_loader，
-   评估记录出现后追加 safe_validation，等待代际完成）
-→ stage1.summary（攻击路径由 attack_correlator 异步增强）
-→ target_selection（选择 Host 深测目标门禁）
-```
+只替换代码与只读配置（`configs/`、`skills/` 按版本说明更新）；保留 `runtime/`、`knowledge/objects/` 与数据库。若升级涉及 `configs/runtime.defaults.yaml` 的默认值，先对比差异，避免覆盖 Web 已保存配置。
 
 ### 按变更范围执行维护
 
-| 本轮变化 | 必要操作 | 通常不需要 |
-| --- | --- | --- |
-| 仅 Python 业务代码 | 保留 `.venv`，执行 `pip install -e .`，重启控制面 | 重建 Knowledge Stack、reindex |
-| `requirements.txt` 或 Python 包元数据 | 在现有 `.venv` 更新依赖并执行 `pip install -e .` | 删除并重建数据库 |
-| React/TypeScript/CSS | `npm ci`（仅 lockfile 变化时）、typecheck、production build | Knowledge migration |
-| Compose 或镜像参数 | `docker compose config` 后 `up -d` | `down -v` |
-| SQL schema、pgvector 维度或 ANN 参数 | 执行 Knowledge migration，再重启控制面 | 重新上传原始文档 |
-| Embedding 模型或 chunk 策略 | migration 后执行新的 reindex generation | 删除 document/version |
-| OpenSearch/Neo4j 投影代码 | 修复连接后执行 reindex | 清空 PostgreSQL 权威数据 |
-| MCP 包版本或默认连接器 | `prepare`、`configure`、重启控制面、`probe` | 重新安装 Knowledge Stack |
-| 普通 Skill 文件 | 刷新 Skills 目录并验证索引/懒加载 | 重启数据库 |
-| Knowledge 导入源新版本 | 通过正式 ingestion 更新，再 reindex | 清理其他来源 |
-
-常见的 Python 代码更新只需要：
-
-```bash
-cd ~/netsec
-source .venv/bin/activate
-python -m pip install -e .
-```
-
-前端源码变化时执行：
-
-```bash
-npm --prefix apps/web ci
-npm --prefix apps/web run typecheck
-npm --prefix apps/web run build
-```
-
-如果 `package-lock.json` 没有变化，可以跳过 `npm ci`，直接 typecheck 和 build。
-
-Compose 变化时先解析配置，再幂等更新容器：
-
-```bash
-docker compose \
-  --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml config --quiet
-
-docker compose \
-  --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml up -d
-```
-
-只有 schema 或向量索引配置变化时才执行：
-
-```bash
-bash deploy/scripts/kali/bootstrap-knowledge-stack.sh migrate "$PWD"
-```
-
-只有 MCP 依赖或连接器基线变化时才执行：
-
-```bash
-bash deploy/scripts/kali/bootstrap-mcp-connectors.sh prepare "$PWD"
-bash deploy/scripts/kali/bootstrap-mcp-connectors.sh configure "$PWD"
-```
-
-`configure` 会刷新默认 Connector 的可执行路径和服务器配置，但保留独立 secrets 文件。重启控制面后再执行 `probe`。
-
-不要把 `bootstrap-kali-product.sh` 当作每次更新命令。它会重新跑依赖安装、Web build、聚焦测试和标准后端配置，只适合全新环境，或操作者已经备份并明确接受当前默认配置覆盖的情况。
+代码变更：重建虚拟环境依赖（`pip install -e .`）并重新构建前端；数据库/契约变更：重启控制面执行迁移；工具契约变更：替换 `configs/tool-registry.yaml` 后重启并重新探测工具；知识栈变更：按第 15 节健康检查与 reindex；MCP 变更：重新 probe 并审核。运行时状态存储（`runtime/state/`）保持向后兼容，必要时先备份再升级。
 
 ### 重启与分层回归
 
-按第 16 节启动控制面后，先做基础健康检查：
-
-```bash
-curl -fsS http://127.0.0.1:8000/health | jq
-curl -fsS http://127.0.0.1:8000/system/status | jq
-bash deploy/scripts/kali/bootstrap-knowledge-stack.sh status "$PWD"
-```
-
-然后按影响范围验证：
-
-1. 基础层：控制面、Web、模型 live probe、工具 inventory。
-2. 组件层：只验证本轮涉及的 Knowledge、MCP、Skills、任务、Host 或报告流程。
-3. 闭环层：进入准备迁移/发布的节点时，按第 26～29 节跑完整用户路径和跨重启恢复。
-4. 验收层：更新第 34 节矩阵，记录提交、配置差异、失败项和恢复结果。
-
-组件测试按改动范围选择，不要求每次小改都在 Kali 跑全量测试：
-
-| 改动范围 | 最小自动验证 | 必要人工验证 |
-| --- | --- | --- |
-| Knowledge/RAG/图谱 | `test_knowledge_service_registry.py`、`test_deploy_assets.py` | 连接测试、reindex 状态、混合检索、citation、Neo4j 计数 |
-| MCP | `test_mcp_and_skills.py`、`test_mcp_probe.py` | server probe、工具目录可见、低风险真实调用 |
-| Skills | `test_skill_service_registry.py`、`test_mcp_and_skills.py` | 普通/索引插件发现、懒加载、强制任务加载 |
-| Agent Runtime | `test_agent_framework.py`、`test_agent_worker_daemon.py` | 会话规划、Gate、工具调用、报告闭环 |
-| Host/Handoff | `test_host_run_scheduler.py`、`test_stage_handoff_builder.py` | Stage 1 到 Host、L1～L5、Evidence Judge |
-| 控制面/API | 受影响的 `test_control_plane_*.py` | 刷新恢复、按钮反馈、状态一致性 |
-| Web | typecheck、production build、相关 Playwright 流程 | 桌面/移动视口、交互反馈、溢出和滚动 |
-| 部署脚本/Compose | `test_deploy_assets.py`、Compose `config --quiet` | 幂等升级、端口、日志和重启恢复 |
-
-示例：只改 Knowledge/RAG 时执行：
-
-```bash
-cd ~/netsec
-source .venv/bin/activate
-python -m pytest \
-  tests/unit/test_knowledge_service_registry.py \
-  tests/unit/test_deploy_assets.py \
-  -q --tb=short
-```
-
-准备进入新的迁移或发布节点时，再执行 bootstrap 脚本列出的聚焦测试集合和第 26～29 节端到端人工验收。耗时全量回归不应替代真实组件连接和用户路径验证。
-
-每次升级至少记录：
-
-```text
-升级前提交 / 升级后提交
-替换的文件或目录
-runtime/config 差异（不记录密钥值）
-执行过的 migration/reindex/MCP 操作
-自动测试命令与结果
-人工验证路径与结果
-最新 Knowledge index_id 及 vector/search/graph 状态
-未解决问题和恢复方式
-```
+按“基础服务 → 控制面与 Web → Knowledge → 工具面 → 端到端任务”分层回归：先确认 PostgreSQL/OpenSearch/Neo4j/TEI/Ollama 健康；再确认控制面健康检查与 Web 可访问；接着检查 Knowledge 检索与图谱投影；然后确认工具预检与 MCP 目录；最后用演示模式或靶场目标跑通一次 Stage 1 → Host 交接 → Stage 2 端到端流程，并抽查通道状态、Canary、RoE 与运行统计。
 
-已有 Knowledge 内容正确、仅 pgvector/OpenSearch/Neo4j 投影降级时，按第 22.1 节原地恢复。不要重新上传 28 个 CyberStrike 文档。旧 failed index run 作为审计记录保留，新 generation 达到 `vector/search/graph = synced` 后才视为恢复完成。
+## 16. Knowledge 服务健康检查
 
-## 15. Knowledge 服务健康检查
+通过 Web“设置 > 存储与 Knowledge”逐一检查：数据库状态（PostgreSQL + pgvector）、Embedding（Ollama bge-m3 探测与样例）、重排（TEI `/rerank` 实际请求）、OpenSearch（连接/索引/cluster health）、Neo4j（连接与投影）、对象存储（读写）。异常时按故障章节恢复；索引投影异常通过 reindex 修复，不手工修改索引文档。
 
-```bash
-cd ~/netsec
-bash deploy/scripts/kali/bootstrap-knowledge-stack.sh status "$PWD"
-```
+### 16.1 资产图 Neo4j 同步（跨域图谱）
 
-也可以直接检查：
+确认 Stage 1 评估落库后，资产/服务/发现/攻击路径节点与 `ASSET_*` 边已按 engagement 命名空间写入 Neo4j，并可按技术栈/风险词 `RELATES_TO` 知识实体。同步失败只记录事件，不阻塞流程。
 
-```bash
-docker compose \
-  --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml ps
+### 16.2 跨目标攻击链验证
 
-curl -fsS 'http://127.0.0.1:9200/_cluster/health?pretty'
-curl -fsS http://127.0.0.1:11434/api/version | jq
-curl -fsS http://127.0.0.1:8081/health
-ollama list
-```
+创建跨目标 Handoff 后，确认攻击链已物化：前一步完成前下一步不启动；后一步继承前序证据；链产物只传引用；可手动 `advance`、`publish-artifact` 与 `rollback`。
 
-验证 reranker 的真实请求契约：
+## 17. 路径 C：运行、关机重启与日常维护
 
-```bash
-curl -fsS -X POST http://127.0.0.1:8081/rerank \
-  -H 'Content-Type: application/json' \
-  -d '{"query":"security knowledge","texts":["security guidance","cooking recipe"],"truncate":true}' | jq
-```
+### 17.1 启动控制面和 Web
 
-返回结果应包含按相关性排序的索引/分数。TEI 第一次启动需要下载模型，在纯 CPU 或网络较慢的机器上可能需要数分钟；查看进度使用：
+激活虚拟环境后运行 `python -m netsec_control_plane --host 127.0.0.1 --port 8000`。控制面启动时自动拉起嵌入式 Worker 与维护任务。Web 访问 `http://127.0.0.1:8000/app/`。
 
-```bash
-docker compose --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml logs -f reranker
-```
-
-检查 PostgreSQL/pgvector：
-
-```bash
-set -a
-source runtime/secrets/knowledge-stack.env
-set +a
-docker compose --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml \
-  exec -T postgres psql -U netsec -d netsec -c '\dx vector'
-```
+### 17.2 Kali 关机重启后的恢复
 
-检查 Neo4j：
+重启后按顺序恢复：启动 Docker（`systemctl start docker`）；启动知识栈（Compose）；启动 Ollama；确认 PostgreSQL/OpenSearch/Neo4j/TEI 健康；启动控制面；确认 Web 可访问、工具预检恢复、MCP 目录恢复、运行时状态（通道状态等）已加载。控制面从 checkpoint 与事件流恢复任务，已完成的代不会重复物化。
 
-```bash
-docker compose --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml \
-  exec -T neo4j cypher-shell -u neo4j -p "$NETSEC_NEO4J_PASSWORD" 'RETURN 1;'
-```
+### 17.3 自动服务没有恢复时
 
-这些 `source` 只用于当前维护终端读取本地服务密码，产品控制面本身仍从 `runtime/secrets/system.env` 加载，不要求日常 export。
+检查 systemd/Docker 服务状态与日志；确认端口未被占用；确认 OpenSearch `vm.max_map_count` 与内存；确认 Ollama 模型已拉取；确认控制面日志无迁移/连接错误；按故障章节逐步恢复，不重跑已成功的初始化。
 
-### 15.1 资产图 Neo4j 同步（跨域图谱）
+### 17.4 日常停止、日志与状态维护
 
-控制面会把每个任务的资产/服务/发现/攻击路径同步到 Neo4j（节点 `NetsecAsset`、`NetsecService`、`NetsecFinding`、`NetsecAttackPath`，边 `ASSET_RELATION`、`ASSET_HOSTS_SERVICE`、`ASSET_HAS_FINDING`、`ASSET_IN_PATH`，并按技术栈/风险词与知识实体建立 `RELATES_TO` 边）。要求 `configs/runtime.defaults.yaml` 中 `knowledge.graph.provider: neo4j` 且 `runtime/secrets` 提供 `NETSEC_NEO4J_PASSWORD`。验证：
+停止顺序建议：先暂停任务（Web 操作），再停止控制面，最后停止知识栈。日志位于控制面 stdout 与 `runtime/` 日志；定期检查磁盘占用（Evidence、Knowledge 对象、Docker 镜像）。不需要每次启动前执行完整 bootstrap。
 
-```bash
-curl -fsS -X POST http://127.0.0.1:8000/engagements/<engagement_id>/asset-graph:sync-neo4j \
-  -H 'Content-Type: application/json' -d '{"asset_ids":["<asset_id>"],"actor_id":"operator"}'
-```
+## 18. 从 Windows 浏览器访问 Web
 
-成功返回 `synced: true` 与计数；未启用 Neo4j 时返回 `synced: false` 与原因。跨域图谱扩展（资产 → 知识实体路径）：
+Kali 控制面默认监听回环。Windows 浏览器通过 SSH tunnel 访问：`ssh -L 8000:127.0.0.1:8000 kali@<host>`，然后打开 `http://127.0.0.1:8000/app/`。不要直接把未启用认证的控制面端口暴露到公网。
 
-```bash
-curl -fsS -X POST http://127.0.0.1:8000/engagements/<engagement_id>/attack-graph:expand \
-  -H 'Content-Type: application/json' -d '{"asset_ids":["<asset_id>"],"max_hops":2,"actor_id":"operator"}'
-```
+## 19. Web 首次配置顺序
 
-### 15.2 跨目标攻击链验证
+### 19.1 语言和基本状态
 
-跨目标攻击链（同一攻击路径的多个目标）默认自动编排：前一步成功后自动启动下一步；也可手动控制：
+选择中文或 English；确认顶部状态无连接失败。
 
-```bash
-# 手动推进当前链
-curl -fsS -X POST http://127.0.0.1:8000/engagements/<engagement_id>/attack-chains/<chain_id>:advance \
-  -H 'Content-Type: application/json' -d '{"asset_ids":["<asset_id>"],"actor_id":"operator"}'
+### 19.2 风险模式
 
-# 从前序步骤发布链产物（凭据引用/会话/代理端点/webshell URL，value_ref 只存引用）
-curl -fsS -X POST http://127.0.0.1:8000/engagements/<engagement_id>/attack-chains/<chain_id>:publish-artifact \
-  -H 'Content-Type: application/json' \
-  -d '{"actor_id":"operator","asset_id":"<source_asset_id>","artifact":{"kind":"credential","value_ref":"secret://chain/step-1","notes":"captured from step 1"}}'
-```
+首次端到端验证选择 `manual_review`；隔离靶场可后续切换 `open_mode`；只读演示使用 `safe_mode`。
 
-链状态体现在 Host run 的 `chain_id / chain_step / chain_total` 与 `chain_artifacts` 字段中；`host_run.chain_artifact_published`、`host_run.chain_evidence_refreshed` 事件可在会话时间线查看。
+### 19.3 模型和 API Key
 
-## 16. 路径 C：运行、关机重启与日常维护
+配置默认 Provider（LiteLLM）、Base URL、模型 ID 与 API Key，执行连接测试；需要时覆盖角色模型。API Key 写入 `runtime/secrets`，不回显。
 
-### 16.1 启动控制面和 Web
+## 20. Web 检查 Knowledge 配置
 
-首轮在前台或 tmux 中启动，便于观察错误：
+按第 16 节逐一检查数据库、Embedding、TEI、OpenSearch、Neo4j 与对象存储；连接测试通过后保存并受控重启，再对已有文档执行重新索引。
 
-```bash
-cd ~/netsec
-source .venv/bin/activate
-python -m netsec_control_plane --host 127.0.0.1 --port 8000
-```
+## 21. MCP 安装、探测和服务器审核
 
-默认行为：
+在“设置 > MCP”新建并保存 Connector（GitHub Security、CVE、OSINT 的 stdio 命令），执行 probe（仅 `initialize` 与 `tools/list`），查看完整工具目录与 Schema，审核服务器来源后批准并启用。启用后其工具以 `external_mcp:<server_id>:<tool_name>` 进入 Agent 目录。npm 首次安装可能无输出或超时，按故障章节处理。
 
-- 从 `runtime/config/system.json` 读取 PostgreSQL/Knowledge 配置。
-- 从 `runtime/config/model-provider.json` 读取模型路由。
-- 从 `runtime/secrets` 读取密钥。
-- 启动 embedded Agent Worker。
-- 启动 Knowledge maintenance daemon。
-- 提供 `/app/` Web UI、REST API、SSE 和 WebSocket。
+## 22. 内置联网能力
 
-不要额外传 `--database-url` 或一组 Knowledge 环境变量覆盖 bootstrap 配置，除非正在诊断。
+系统内置受限联网检索（带引用结果），用于在线搜索与情报获取；结果按 Knowledge 处理。如环境不允许外联，可在配置中关闭或限制。
 
-另开一个 Kali 终端检查：
+## 23. 导入 CyberStrike Knowledge
 
-```bash
-curl -fsS http://127.0.0.1:8000/health | jq
-curl -fsS http://127.0.0.1:8000/system/status | jq
-curl -fsS http://127.0.0.1:8000/tool-inventory | jq '.metrics, .warnings'
-```
+将 CyberStrike 文档包放入 `knowledge/inbox` 或通过 Web 上传。上传后系统解析、切分、嵌入并写入 BM25 与图谱候选。之前导入失败时，检查原始对象与解析状态，重新上传即可恢复，不需要手工重建索引。
 
-### 16.2 Kali 关机重启后的恢复
+## 24. 建立向量和 BM25 索引
 
-首次 bootstrap 完成后，日常开机不需要重新执行环境安装、Knowledge bootstrap、MCP bootstrap、migration、CyberStrike 导入或完整 reindex。各部分的重启行为如下：
+文档入库后执行 reindex：控制面维护任务会把权威 chunk 投影到 pgvector 与 OpenSearch。检查每个文档的投影状态；Embedding 慢属正常，可等待后台任务，不阻塞前端。
 
-| 组件 | 默认重启行为 | 日常操作 |
-| --- | --- | --- |
-| Docker daemon | 安装阶段已执行 `systemctl enable --now docker`，随 Kali 启动 | 通常无需操作 |
-| PostgreSQL/pgvector | Compose 使用 `restart: unless-stopped` | Docker 启动后自动恢复已有数据卷 |
-| OpenSearch | Compose 使用 `restart: unless-stopped` | 自动恢复已有索引和 alias |
-| Neo4j | Compose 使用 `restart: unless-stopped` | 自动恢复已有图投影 |
-| TEI Reranker | Compose 使用 `restart: unless-stopped` | 自动加载 `netsec-tei-cache` 中的模型，CPU 预热需要时间 |
-| Ollama/bge-m3 | 安装阶段已启用 `ollama.service` | 自动启动并复用已下载模型 |
-| 控制面/API/Web | 首轮指南使用前台进程，不是 systemd 服务 | 每次 Kali 重启后手动执行一次启动命令 |
-| embedded Agent Worker | 属于控制面进程 | 随控制面启动，不单独启动 |
-| Knowledge maintenance daemon | 属于控制面进程 | 随控制面启动，不单独启动 |
-| MCP stdio 服务器 | 由 MCP runtime 按需拉起 | 不单独常驻，也不需要重新 bootstrap |
-| Windows SSH tunnel | 连接会随关机断开 | Kali 启动后重新建立 tunnel |
+## 25. 知识图谱候选和 Neo4j
 
-正常开机后先检查自动服务：
+在 Knowledge 页面审核实体/关系候选：确认实体标准化、关系方向、来源 chunk 与 ontology version；批准后触发后台重建并入 Neo4j。新文档版本发布会替换旧版本的候选。
 
-```bash
-cd ~/netsec
+## 26. Skills 验证
 
-systemctl is-active docker ollama
+### 26.1 技能插件
 
-docker compose \
-  --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml ps
-```
+把符合规范的技能包放入 `skills/<name>/SKILL.md`（可含 `references/` 与 `scripts/`）后刷新 Skills 页面即可发现。大型集合可携带 `.netsec-skill-index.json`。
 
-如果四个 Compose 服务均为 `running`/`healthy`，只需启动控制面：
+### 26.2 测试经验与学习推荐
 
-```bash
-cd ~/netsec
-source .venv/bin/activate
-python -m netsec_control_plane --host 127.0.0.1 --port 8000
-```
+完成一个成功任务后，确认 Experience Skill 草稿生成并可审核发布；确认通道失败归因生成学习推荐，推荐可忽略/排队/蒸馏。
 
-该命令同时提供 API、`/app/` Web、SSE/WebSocket、embedded Agent Worker 和 Knowledge maintenance daemon，不需要再单独启动 Web dev server 或 Agent Worker。建议首轮实机验证继续在前台或 tmux 中运行，以便直接看到异常：
+## 27. 首轮完整用户路径
 
-```bash
-tmux new -s netsec
-cd ~/netsec
-source .venv/bin/activate
-python -m netsec_control_plane --host 127.0.0.1 --port 8000
-```
+### 27.1 新建会话和任务
 
-tmux 中使用 `Ctrl+B`、再按 `D` 可退出但保持进程运行；重新进入使用：
+按“设置模型 → 检查数据栈 → 探测 MCP → 导入 Knowledge → 检查 Skills → 配置 RoE → 新建会话”顺序，输入授权目标并确认 Scope。
 
-```bash
-tmux attach -t netsec
-```
+### 27.2 Stage 1 资产与 Web Surface
 
-Kali 关机后 tmux 会话不会保留，因此下次开机仍需重新执行控制面启动命令。控制面启动后会从 PostgreSQL 和 runtime 配置恢复会话、任务、Gate、checkpoint、报告、Knowledge 与 Skill 状态；不会重新执行已经完成的 Agent 节点。
+确认发现代（passive_recon/dns_ownership）先运行，再出现 Web 评估代；检查覆盖状态、关联簇、验证计划与攻击路径；默认自动批准范围内资产。
 
-最后从 Windows 重新建立 SSH tunnel：
+### 27.3 Host Handoff
 
-```powershell
-ssh -L 8000:127.0.0.1:8000 kali@<KALI_IP>
-```
+选择建议目标或自行勾选，确认 Handoff 预览后创建 Host Mission；批准 Host Start Gate（注意 safe_mode 下未验证交接通道的风险模式警告）。
 
-访问 `http://127.0.0.1:8000/app/`。
+### 27.4 Host L1-L5
 
-### 16.3 自动服务没有恢复时
+按阶段查看通道验证（L1'/L2'/L3'）与主机主线（L1–L5）；确认 Evidence Judge 与独立复核；检查通道状态、Canary 与动作治理台账；需要时在深测看板下发结构化转向。
 
-如果 Docker 已启动，但 Compose 服务没有运行，先检查它们是否曾被手工 `stop`：
+### 27.5 报告
 
-```bash
-docker compose \
-  --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml ps -a
-```
+确认实时摘要 → 草稿 → 审核 → 最终报告；高等级结论可跳转 observation/evidence。
 
-`restart: unless-stopped` 不会自动恢复曾被操作员明确停止的容器。此时使用下面的幂等启动命令，不需要重跑 bootstrap：
+### 27.6 Skill 沉淀和复用
 
-```bash
-docker compose \
-  --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml up -d
-```
+审核 Experience Skill 草稿与学习推荐，发布后在新任务开始前显式加载。
 
-如果 Ollama 没有启动：
+## 28. MCP 实际调用验证
 
-```bash
-sudo systemctl start ollama
-sudo systemctl status ollama --no-pager
-```
+在授权目标或靶场上验证已批准 MCP 工具可被 Agent 调用：工具进入目录、调用产生统一 ToolResultEnvelope、Scope/RoE 在调用时生效、公共情报按 Knowledge 标记。注意 MCP 只读工具探测不执行真实工具。
 
-如果 Docker 没有启动：
+## 29. pause、continue、fork 和 checkpoint
 
-```bash
-sudo systemctl start docker
-sudo systemctl status docker --no-pager
-```
+### 29.1 Pause/Continue
 
-服务恢复后只做健康检查，不要因此重新导入 Knowledge：
+运行中 Pause 停止领取新节点；Continue 从当前图状态继续。
 
-```bash
-curl -fsS http://127.0.0.1:11434/api/version | jq
-curl -fsS 'http://127.0.0.1:9200/_cluster/health?pretty'
-curl -fsS -o /dev/null -w 'TEI HTTP %{http_code}\n' http://127.0.0.1:8081/health
-curl -fsS http://127.0.0.1:8000/health | jq
-```
+### 29.2 Fork
 
-TEI 开机后需要重新把模型加载到内存，短时间内处于 `starting` 不代表模型丢失。查看启动日志：
+从持久 Checkpoint 创建新分支，确认原会话与新分支并存、来源 Checkpoint 可见、消息/工具/报告互不覆盖。
 
-```bash
-docker compose \
-  --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml logs -f --tail=100 reranker
-```
+### 29.3 Checkpoint Resume
 
-### 16.4 哪些操作不是日常启动步骤
+选择 Checkpoint 查看恢复预览后批准 Resume Gate，确认不重复已完成工具调用、不重新消费旧 Gate。
 
-下面的操作只在对应条件出现时执行：
+### 29.4 执行动态与人工干预
 
-| 操作 | 需要执行的条件 |
+确认并行 Worker 有界执行、消息投递可中断模型调用、子 Agent 一致性报告可查、可自愈失败自动重试而非生成人工修复卡片。
+
+## 30. 跨重启恢复
+
+运行中重启控制面，确认任务从 checkpoint 恢复、Agent 协作图从事件重建、通道状态与 Canary 从运行时状态恢复、已完成的代不重复物化。
+
+## 31. Recorded provider 离线验收
+
+使用 `demo_mode=true` 演示项目或录制回放配置验证完整流程：录制模型回复 + 禁用工具执行，流程展示与真实项目一致且不产生真实流量。离线验收通过后再接真实模型与真实目标。
+
+## 32. 可选外部 Agent Worker
+
+单机默认使用嵌入式 Worker。需要进程隔离或长期守护时，可用 systemd 运行外部 worker（`--agent-worker-mode external`）；外部 worker 与嵌入式 worker 不能同时竞争同一队列。
+
+## 33. 常见问题
+
+### 33.1 Docker Hub 超时
+
+配置 registry mirror 后重启 Docker，重新拉取；镜像已部分拉取时清理后重试。
+
+### 33.2 端口冲突与 OpenSearch 启动失败
+
+确认 `vm.max_map_count`、内存与端口占用；OpenSearch 首次启动较慢，等待健康后再继续。
+
+### 33.3 MCP npm 安装无输出或超时
+
+确认 npm 网络与 registry；手动执行对应 `npx -y <server>@<version>` 验证，再回到 Web probe。
+
+### 33.4 Bootstrap 中断后的恢复
+
+先查看已经成功的服务与配置写入位置；修复 Registry、端口、`vm.max_map_count` 或 Ollama 后重新预检；不确定中断位置时安全地重跑完整幂等流程。按“服务已启动但配置未写入 / 配置已写入但迁移未完成 / 仅 MCP 失败”三种情况分别处理。
+
+### 33.5 工具状态与安装不一致
+
+确认二进制实际路径与 PATH；执行工具预检；对 nmap 等按提示授予 capability；区分“二进制缺失”与“adapter 未注册”。
+
+## 34. 备份和重建原则
+
+定期备份 PostgreSQL、Knowledge 原始对象、Evidence 与最终 artifact、已发布 Experience Skills、`runtime/config`、`runtime/secrets` 与 `runtime/state`。OpenSearch 与 Neo4j 是可重建投影，但生产使用仍应配置快照；重建时从 PostgreSQL 权威状态整体投影。
+
+## 35. 最终验收矩阵
+
+| 项 | 验收标准 |
 | --- | --- |
-| `bootstrap-v2-control-plane.sh` | 首次部署，或 Python/Node 依赖、Web 构建产物需要完整重建 |
-| `bootstrap-knowledge-stack.sh bootstrap` | 首次部署，或 Knowledge 服务配置需要重新生成和完整预检 |
-| `bootstrap-knowledge-stack.sh migrate` | Schema、pgvector 维度或 ANN 配置发生变化 |
-| `bootstrap-mcp-connectors.sh bootstrap` | 首次安装，或 MCP 包版本/默认服务器配置发生变化 |
-| `import-cyberstrike-knowledge.sh` | 首次导入，或明确需要导入新的上游版本 |
-| `/knowledge:reindex` | 文档、chunk 策略、embedding 模型、OpenSearch 或 Neo4j 投影发生变化/降级 |
-| `ollama pull bge-m3` | 首次安装、模型不存在或明确升级模型 |
-| `npm ci` / Web build | Web 依赖或前端源码发生变化 |
+| 基础服务 | PostgreSQL/pgvector、OpenSearch、Neo4j、TEI、Ollama 全部健康 |
+| 控制面与 Web | 健康检查通过，页面可访问，任务可创建 |
+| 模型路由 | LiteLLM 连接正常，角色模型可覆盖 |
+| Knowledge | 文档可导入/更新/回滚，混合检索命中，图谱候选可审核 |
+| 工具面 | 预检全部计划工具可用，ZAP/浏览器等可选能力就绪 |
+| MCP | 三个连接器可 probe、审核、启用并实际调用 |
+| Stage 1 | 发现代→评估代→摘要顺序正确，覆盖状态与关联簇可见 |
+| Stage 2 | 通道验证与 L1–L5 走通，Evidence Judge 与独立复核生效 |
+| 通道状态 | 尝试/归因/难度/推荐可见，replay/intruder 自动投影 |
+| Canary | 双通道确认规则生效，过期 canary 不再参与 |
+| 治理 | RoE 拒绝越界动作，破坏性指数与回滚审计可见 |
+| 阶段门 | 不满足判据时任务停留本阶段并给出 blocker |
+| 恢复 | pause/continue/fork/resume/跨重启恢复全部通过 |
+| 报告 | 生命周期与证据跳转正确 |
+| 学习 | Experience Skill 与学习推荐可审核、可发布 |
 
-普通关机重启不会改变 schema、模型、文档版本或索引 generation，因此不需要执行这些操作。
+## 36. 三条路径检查清单
 
-### 16.5 日常停止、日志与状态维护
+### 36.1 全新 Kali
 
-正常停止控制面时在其终端按 `Ctrl+C`。控制面会在下次启动时从持久状态恢复。关机前不要求停止 Compose 容器，可以直接正常关闭 Kali；不要删除命名数据卷。
+基础依赖 → 工具 → 知识栈 → 控制面 → Web 首次配置 → MCP → Knowledge → Skills → 演示/靶场端到端 → 验收矩阵。
 
-常用日志命令：
+### 36.2 已有 Kali 增量升级
 
-```bash
-# Knowledge Stack
-docker compose \
-  --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml logs --tail=200 postgres opensearch neo4j reranker
+备份与基线 → 替换代码/只读配置 → 重启 → 分层回归（基础服务/控制面/Knowledge/工具/端到端）→ 验收矩阵。
 
-# Docker 与 Ollama
-journalctl -u docker -n 100 --no-pager
-journalctl -u ollama -n 100 --no-pager
-```
+### 36.3 已验收环境日常开机
 
-常用只读状态检查：
+知识栈 → Ollama → 控制面 → 健康检查 → Web 使用；关机重启按第 17 节恢复。
 
-```bash
-bash deploy/scripts/kali/bootstrap-knowledge-stack.sh status "$PWD"
-bash deploy/scripts/kali/check-tooling.sh --json | jq
-curl -fsS http://127.0.0.1:8000/system/status | jq
-curl -fsS http://127.0.0.1:8000/knowledge/index-runs | jq '.index_runs[0]'
-```
-
-如果 MCP 连接在重启后异常，先执行只读 probe，不要先重装 npm 包：
-
-```bash
-bash deploy/scripts/kali/bootstrap-mcp-connectors.sh probe "$PWD"
-```
-
-只有 probe 明确显示包缺失或配置迁移失败时，才重新运行 MCP bootstrap。
-
-## 17. 从 Windows 浏览器访问 Web
-
-推荐从 Windows 建立 SSH tunnel：
-
-```powershell
-ssh -L 8000:127.0.0.1:8000 kali@<KALI_IP>
-```
-
-保持该终端打开，在 Windows 浏览器访问：
-
-```text
-http://127.0.0.1:8000/app/
-```
-
-如果端口被占用，可使用：
-
-```powershell
-ssh -L 18000:127.0.0.1:8000 kali@<KALI_IP>
-```
-
-然后访问 `http://127.0.0.1:18000/app/`。
-
-## 18. Web 首次配置顺序
-
-### 18.1 语言和基本状态
-
-1. 在左下角设置中选择中文或英文。
-2. 中文模式检查页面是否完整中文，英文模式检查是否完整英文。
-3. 打开“部署验证”或系统状态页面。
-4. 确认 API、数据库、Agent Worker、LangGraph、Knowledge 和工具状态可加载。
-
-### 18.2 风险模式
-
-首轮使用 `manual_review`：
-
-| 模式 | 行为 |
-| --- | --- |
-| `safe_mode` | 只执行安全模式允许的低风险操作 |
-| `manual_review` | 高风险操作产生明确 Human Gate，批准后单次执行 |
-| `open_mode` | Scope 内允许模型自行决定所有行为，仍保留审计和 Evidence Judge |
-
-不要在首轮直接使用 `open_mode`。
-
-### 18.3 模型和 API Key
-
-打开“设置 -> 模型”：
-
-1. 确认后端显示 LiteLLM 可用，而不是 legacy fallback。
-2. 选择 provider。
-3. 填写 provider 的真实模型 ID、Base URL 和 API Key。
-4. 保存默认路由。
-5. 执行配置检查，再执行 live probe。
-6. 根据需要配置角色覆盖。
-
-建议首次最少配置：
-
-- Supervisor：任务理解和全局决策。
-- Web Asset Intelligence：Stage 1。
-- Host Pentest：Stage 2。
-- Knowledge：Query Rewrite 和知识图谱候选提取。
-- Skill Distiller：成功路径沉淀。
-- Skill Reviewer：草稿复核辅助。
-- Evidence Judge：证据判定。
-
-可以先让所有角色继承同一默认模型，验证稳定后再拆分模型。模型列表只是产品候选提示，最终以 provider 实际支持的模型 ID 为准。
-
-密钥保存位置：
-
-```text
-runtime/config/model-provider.json
-runtime/secrets/model-provider.env
-```
-
-API 响应和 Web 不应回显密钥原文。
-
-配置 Knowledge 角色模型后，建议停止控制面并重新启动一次，使 Query Rewrite 和图谱提取 runnable 在本次进程中确定启用。
-
-## 19. Web 检查 Knowledge 配置
-
-打开“设置 -> 数据与 Knowledge”，逐项检查：
-
-### 19.1 数据库
-
-- Backend：PostgreSQL。
-- Host：`127.0.0.1`。
-- Port：`5432`。
-- Database/User：`netsec`。
-- pgvector schema/migration：ready。
-- Vector algorithm：HNSW。
-
-### 19.2 Embedding
-
-- Provider：Ollama。
-- Model：`bge-m3`。
-- Base URL：`http://127.0.0.1:11434`。
-- Dimension：`1024`。
-- Normalize：开启。
-
-执行“Ollama/Embedding 探测”。
-
-### 19.3 Cross-encoder 重排
-
-- Provider：TEI。
-- Model：`BAAI/bge-reranker-v2-m3`。
-- Base URL：`http://127.0.0.1:8081`。
-- API Path：`/rerank`。
-- Top N：首轮使用 `24`。
-
-执行连接测试。测试必须发送真实 query/texts 请求并获得排序结果。TEI 本地服务不需要 API Key；“HTTP Cross-encoder”只用于接入其他兼容服务。
-
-### 19.4 OpenSearch
-
-- Provider：OpenSearch。
-- Base URL：`http://127.0.0.1:9200`。
-- Index：`netsec-knowledge-v1`。
-- TLS verify：关闭，因为当前只使用回环 HTTP。
-
-执行连接测试。
-
-### 19.5 Neo4j
-
-- Provider：Neo4j。
-- URI：`bolt://127.0.0.1:7687`。
-- Database：`neo4j`。
-- User：`neo4j`。
-
-执行连接测试。
-
-### 19.6 对象存储
-
-首轮使用 local：
-
-```text
-knowledge/objects
-```
-
-这里保存上传原始文件的内容寻址对象。PostgreSQL 保存文档版本、URI、哈希、chunk 和生命周期；OpenSearch 和 Neo4j 是可重建投影。以后可在 Web 切换 S3-compatible 存储，但首次验证不需要。
-
-数据库、Embedding、向量维度、Reranker、OpenSearch、Neo4j、对象存储属于 restart-bound 配置。Web 提示 pending restart 时：
-
-1. 暂停活跃任务。
-2. 停止控制面。
-3. 重新启动同一命令。
-4. 数据库或向量配置变化时重新运行 migration。
-5. 完整 reindex。
-
-手动 migration 命令：
-
-```bash
-bash deploy/scripts/kali/bootstrap-knowledge-stack.sh migrate "$PWD"
-```
-
-## 20. MCP 安装、探测和服务器审核
-
-bootstrap 已安装：
-
-```text
-github-security-mcp@0.1.0
-cve-mcp@0.2.0
-osint-mcp-server@0.2.0
-```
-
-`cve` connector 默认已启用并批准（VulnCheck/AttackerKB 等只读 CVE 情报工具），供 Agent 把指纹映射到已知漏洞；`github-security` 与 `osint` 保持待审批，按需启用。
-
-可选密钥文件：
-
-```text
-runtime/secrets/mcp-connectors.env
-```
-
-根据实际拥有的凭据填写，不需要的保持空值：
-
-```bash
-chmod 600 runtime/secrets/mcp-connectors.env
-nano runtime/secrets/mcp-connectors.env
-```
-
-控制面运行时执行 probe：
-
-```bash
-cd ~/netsec
-bash deploy/scripts/kali/bootstrap-mcp-connectors.sh probe "$PWD"
-```
-
-脚本会依次探测三个服务器、保存只读工具目录，然后按默认部署基线批准并启用这三个固定版本服务器。完成后应看到：
-
-- enabled：是。
-- server approval：approved。
-- tool catalog：非空。
-- 工具可用数：等于该服务器当前目录中的工具数；实际调用仍受 Scope 和系统全局风险模式约束。
-
-随后在 Web“设置 -> MCP”：
-
-1. 打开每个连接器。
-2. 查看服务器发布的真实工具目录、参数和描述。
-3. 核对服务器启动命令/地址、来源、完整工具目录和默认执行风险。
-4. 确认服务器已经批准并启用；需要时可整体停用或撤销批准。
-5. 再次 probe，确认目录刷新后新工具自动继承服务器批准，已删除工具不再残留。
-
-系统不逐个审核或启停 MCP 工具。服务器是信任边界；服务器批准并启用后，其当前及后续发现的全部工具一起可用。工具调用仍通过角色/阶段过滤、Scope、三种风险模式、必要的 Human Gate 和 ToolResultEnvelope。
-
-验证密钥隔离时，不要把模型 Key 写入 `mcp-connectors.env`。MCP 子进程只接收该连接器 allowlist 中的密钥。
-
-## 21. 内置联网能力
-
-系统联网搜索是内置 direct HTTP 能力，不依赖 Bing/Google/Search API，也不需要单独开关。
-
-- 明确 URL：直接 HTTP 获取。
-- 自由文本查询：使用配置的 HTML 搜索入口获取候选网页。
-- 网页内容默认是不可信 Knowledge，不是目标现场 observation。
-- 用户或 Agent 可把适合长期使用的内容导入 Knowledge，保留 URL、抓取时间和 citation。
-
-联网失败时应显示真实 HTTP/解析错误，不应伪造搜索结果。
-
-## 22. 导入 CyberStrike Knowledge
-
-在以下条件满足后再导入：
-
-- 控制面正在运行。
-- PostgreSQL/OpenSearch/Neo4j/Ollama/TEI 检查通过。
-- Knowledge 角色模型已经配置并重启控制面。
-- Web 显示 Knowledge maintenance daemon 可用。
-
-执行：
-
-```bash
-cd ~/netsec
-bash deploy/scripts/kali/import-cyberstrike-knowledge.sh "$PWD"
-```
-
-脚本会：
-
-1. 验证 `manifest.json`。
-2. 验证 28 个 bundle 的 SHA256。
-3. 通过正式 Knowledge upload API 上传。
-4. 把 2,504 条 MITRE/NIST 内容排入 ingestion。
-
-在 Web Knowledge 页面观察：
-
-- Document 状态从 queued/processing 进入 active/indexed。
-- 原始对象 URI 和 SHA256 存在。
-- parser、版本、chunk 数量可见。
-- 失败文档有 retry 和错误原因。
-- 更新、停用、回滚不会静默遗留旧索引。
-
-如果需要立即触发维护：
-
-```bash
-curl -fsS -X POST http://127.0.0.1:8000/knowledge/maintenance:run | jq
-```
-
-维护守护进程以快循环优先恢复 queued/running 摄取任务（通常数秒内拾起），URL 刷新与目录扫描按固定周期有界执行；队列任务不会被慢速刷新拖住。
-
-知识库检索可按任务关闭：`runtime/config/agent-runtime.json` 的 `enable_knowledge_default` 控制新任务默认是否加载 Knowledge（Web Knowledge 页面顶部的“启用知识库检索（默认）”开关），任务接口的 `enable_knowledge` 可逐任务覆盖；关闭后上下文组装跳过嵌入/重排，Skills、MCP 与原生工具不受影响。
-
-演示模式：Scope 页面创建 `demo_mode=true` 的演示项目后，嵌入式 Worker 对该项目强制使用 `configs/replay/demo-full-flow.json` 录制回复并禁用真实工具执行（`execute_tools=false`），不产生真实流量；演示标记随 engagement 持久化（`control_plane_engagements.demo_mode`），演示项目与真实项目在 Worker 运行配置与证据边界上相互隔离。
-
-### 22.1 之前导入失败时如何恢复
-
-不要把所有异常都当成“清空重导”。先在 Web Knowledge 文档库查看 document、version、ingestion job 和 replication 状态，再按下面三种情况处理。
-
-**文档和 chunk 已完成，OpenSearch 成功，但 pgvector 或 Neo4j 降级**
-
-这是投影恢复，不是重新导入。保留原始对象、28 个 document/version、现有 chunk、OpenSearch 索引和所有数据卷。更新代码后执行：
-
-```bash
-cd ~/netsec
-source .venv/bin/activate
-python -m pip install -e .
-
-bash deploy/scripts/kali/bootstrap-knowledge-stack.sh configure "$PWD"
-bash deploy/scripts/kali/bootstrap-knowledge-stack.sh migrate "$PWD"
-
-# 按本机采用的启动方式重启控制面，然后确认新进程已加载配置
-curl -fsS http://127.0.0.1:8000/health | jq
-```
-
-`configure` 会把 Ollama 调整为 8 条初始批次、180 秒超时；运行时仍会在批次超时时自动二分。`migrate` 会保留现有表和 pgvector 数据，并增加 embedding 输入指纹字段。重启后执行一次新 generation 的 reindex：
-
-```bash
-curl -fsS -X POST http://127.0.0.1:8000/knowledge:reindex \
-  -H 'Content-Type: application/json' \
-  -d '{"actor_id":"operator","reason":"resume vector and graph projections after backend repair"}' | jq
-```
-
-向量按成功批次立即提交。中途再次超时或进程中断时，已经写入的向量不会清空；下一次 reindex 会按 provider、model 和完整 embedding 输入指纹复用，只补剩余 chunk。另开终端可查看最近运行的进度：
-
-```bash
-watch -n 5 'curl -fsS http://127.0.0.1:8000/knowledge/index-runs | jq ".index_runs[0] | {index_id,chunk_count,embedding_count,vector:.metadata.vector_index,graph:.metadata.replication.knowledge_graph}"'
-```
-
-最终必须同时满足：
-
-- `embedding_count == chunk_count`。
-- `metadata.vector_index.status == "synced"`。
-- `metadata.vector_index.resumable == false`。
-- `metadata.replication.search_index.status == "synced"`。
-- `metadata.replication.knowledge_graph.status == "synced"`。
-
-旧的 failed index run 保留为审计记录，不需要删除。Neo4j 修复后的 reindex 会从权威 SQL 图记录替换投影；不要手工复制 SQL 图表到 Neo4j。
-
-**只有个别文档解析、Embedding 或投影失败**
-
-保留原始文件和文档生命周期记录。在文档详情中使用“重试失败任务”；如果 parser/chunk 策略已经调整，使用“从原始来源重处理”。重处理会创建新版本，不会原地篡改旧 chunk。随后运行维护任务并检查该版本的 PostgreSQL、pgvector、OpenSearch 和 Neo4j replication。
-
-**文档内容正确，只是刚启用 bge-m3、TEI、OpenSearch 或 Neo4j**
-
-不删除文档，也不重新上传。确认配置生效并重启控制面后，直接执行完整 reindex：
-
-```bash
-curl -fsS -X POST http://127.0.0.1:8000/knowledge:reindex \
-  -H 'Content-Type: application/json' \
-  -d '{"actor_id":"operator","reason":"rebuild CyberStrike projections after Knowledge backend activation"}' | jq
-```
-
-这会以 PostgreSQL 中的 active document/version/chunk 为权威状态，重新生成 pgvector、OpenSearch BM25 和 Neo4j 投影。不要直接在 OpenSearch 或 Neo4j 中手工删除单条 chunk/关系，否则会绕开 outbox 和 generation 一致性控制。
-
-**早期错误导入、来源重复或 source id 不正确，需要重新开始**
-
-先只列出带 `cyberstrike` 标签的正式文档，确认不会匹配手工 Knowledge：
-
-```bash
-curl -fsS http://127.0.0.1:8000/knowledge/documents | \
-  jq -r '.documents[] | select((.tags // []) | index("cyberstrike")) | [.document_id,.source_id,.status,.title] | @tsv'
-```
-
-优先在 Web 文档库逐项执行“永久删除”，并输入对应 document id 或 source id 作为确认值。批量恢复时可以使用下面的同等 API 流程；它只处理 `cyberstrike` 标签文档：
-
-```bash
-set -euo pipefail
-curl -fsS http://127.0.0.1:8000/knowledge/documents | \
-  jq -r '.documents[] | select((.tags // []) | index("cyberstrike")) | [.document_id,.source_id] | @tsv' |
-while IFS=$'\t' read -r document_id source_id; do
-  echo "Purging CyberStrike document: $document_id ($source_id)"
-  payload="$(jq -nc \
-    --arg actor 'operator' \
-    --arg confirmation "$document_id" \
-    --arg reason 'reset failed CyberStrike import before clean reimport' \
-    '{actor_id:$actor,confirmation:$confirmation,reason:$reason}')"
-  curl -fsS -X DELETE \
-    "http://127.0.0.1:8000/knowledge/documents/$document_id" \
-    -H 'Content-Type: application/json' \
-    -d "$payload" | jq '{document_id,source_id,replica_cleanup_pending}'
-done
-```
-
-删除结果中的 `replica_cleanup_pending` 如果为 `true`，先修复对应后端并执行一次完整 reindex。Web 如果仍显示“待接管来源”，逐项核对 source id；只删除确认属于旧 CyberStrike 导入的 orphan，不要删除手工上传或联网保存的来源。
-
-确认文档列表中已没有旧 CyberStrike 正式文档后，重新运行导入和维护：
-
-```bash
-bash deploy/scripts/kali/import-cyberstrike-knowledge.sh "$PWD"
-curl -fsS -X POST http://127.0.0.1:8000/knowledge/maintenance:run | jq
-```
-
-等待 28 个 bundle 全部进入 active/indexed，再执行第 23 节的完整 reindex 和混合检索验证。原始对象采用内容寻址存储；文档 purge 不会立即物理删除仍在安全保留期内的对象。最后通过 Web“存储清理”预览无引用对象，人工确认后再回收，不能直接删除 `knowledge/objects`。
-
-## 23. 建立向量和 BM25 索引
-
-等待 ingestion 完成后，在 Web 点击“重建索引”，或使用：
-
-```bash
-curl -fsS -X POST http://127.0.0.1:8000/knowledge:reindex \
-  -H 'Content-Type: application/json' \
-  -d '{"actor_id":"operator","reason":"initial Kali hybrid index build"}' | jq
-```
-
-通过标准：
-
-- `source_count > 0`。
-- `chunk_count > 0`。
-- embedding count 与应索引 chunk 数一致。
-- pgvector replication 为成功。
-- OpenSearch replication 为成功。
-- 不存在 silent partial success；某个投影失败时 Web 明确显示 degraded/stale。
-
-执行混合检索：
-
-```bash
-curl -fsS -X POST http://127.0.0.1:8000/knowledge:search \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "query":"SQL injection authentication bypass testing and evidence requirements",
-    "max_results":5,
-    "rewrite_mode":"auto",
-    "include_adjacent_chunks":true,
-    "include_parent_section":true,
-    "context_token_budget":2400
-  }' | jq
-```
-
-检查响应：
-
-- `information_source` 为 `knowledge`。
-- 每个 hit 有 citation、source version、chunk hash 和 ranking。
-- retrieval channels 包含 lexical/BM25 和 vector；图谱可用时显示 graph。
-- Knowledge chunk 标记 `evidence_eligible=false`。
-
-## 24. 知识图谱候选和 Neo4j
-
-文档 ingestion 可产生 entity/relation 候选。候选不能未经审核直接成为已发布图谱事实。
-
-在 Web Knowledge 页面：
-
-1. 打开“图谱候选”。
-2. 按 source、version、confidence 和 validation error 检查。
-3. 确认实体标准化和关系方向。
-4. 对正确候选执行 Confirm。
-5. 对错误或越权候选执行 Reject，并填写原因。
-6. 确认后系统重新投影到 Neo4j。
-
-重处理（“从原始来源重处理”）会为文档创建新版本并重新抽取候选，发布时替换该 source 的全部旧版本候选，避免旧版本 rejected/confirmed 残留。Confirm 后由后台调度执行一次完整重建（pgvector/OpenSearch/Neo4j），页面可轮询 index-runs 观察新 generation；抽取 lane 对单个 chunk 失败自动隔离并记录 `failed_chunk_count/failed_chunks`，部分成功仍会落库。
-
-通过标准：
-
-- 候选保留模型、prompt version、ontology version 和 source chunk。
-- Confirm/Reject 都有审计记录。
-- 停用或回滚源文档后，旧图谱关系不会继续作为 active 结果。
-- Web 图谱页可以从实体执行 1 至 2 hop 有界扩展。
-- 图谱结果仍带 source/citation，不作为目标现场 observation。
-
-## 25. Skills 验证
-
-打开 Skills 页面，检查两类：
-
-### 25.1 技能插件
-
-- 普通插件：`skills/<name>/SKILL.md`。
-- CyberStrike 大集合：`skills/cyberstrike/.netsec-skill-index.json`。
-- 普通插件无需根索引，刷新后自动发现。
-- 大集合只加载索引元数据，`skill_load` 时才读单个正文。
-
-预期数量基线：
-
-- 普通精选插件至少 4 个（含 WAF/反爬挑战处理）。
-- CyberStrike 索引插件 152 个。
-
-知识检索内置回退验证（不依赖向量栈即可命中）：
-```bash
-curl -fsS -X POST http://127.0.0.1:8000/knowledge:search \
-  -H 'Content-Type: application/json' \
-  -d '{"query":"OWASP API Security Top 10 SSRF","max_results":3}' | jq '.hits | length'
-```
-预期至少返回 OWASP API Security Top 10 / CWE Top 25 内置来源；返回 0 时检查 `knowledge/` 内置文件是否随代码更新，以及控制面日志中的 Knowledge bootstrap 告警。
-
-浏览器挑战通道验证：
-```bash
-python3 services/web-intel-agent/netsec_web_intel_agent/browser_verify.py \
-  --url https://example.com --mode challenge --challenge-wait 15 \
-  --cookie-jar /tmp/challenge-cookies.json
-```
-成功返回 `challenge_markers`、`solved` 与 Cookie 集合；随后可用 `curl_http_probe` 的 `cookie_jar` 参数重放。未安装 Playwright 时返回明确安装提示。
-
-验证：
-
-1. “全部”和“技能插件”筛选数量一致合理。
-2. 搜索一个技术/CWE，只返回元数据结果。
-3. 打开详情时再加载 Markdown 正文和资源。
-4. 禁用后 Agent 自动目录不可见。
-5. 在新 Mission 创建前选择插件后，该 Skill 作为强制上下文提供给 LLM。
-
-### 25.2 测试经验
-
-测试经验来自成功任务：
-
-1. Agent/Skill Distiller 生成草稿。
-2. 草稿在 Skills 页面审核，不要求回到原会话。
-3. 检查脱敏、证据引用、适用条件和失败边界。
-4. 用户批准后发布。
-5. 经验 Skill 默认不自动搜索，在新任务开始前显式选择。
-
-## 26. 首轮完整用户路径
-
-使用自有靶场或明确授权目标。建议先用 `manual_review`。
-
-### 26.1 新建会话和任务
-
-1. 在左侧新建 Agent 会话。
-2. 输入授权目标、测试目标和边界，例如授权域名或实验网 IP。
-3. 在 Composer 选择模型、风险模式、强制 Skill、Knowledge 和 MCP 状态。
-4. 发送后观察 Agent Intake 和规划。
-5. 审核 Scope、阶段、配额和 proposed actions。
-6. 点击确认后创建 Stage 1 Mission，或对明确 IP/IP:port 进入 Host 直达路径。
-
-通过标准：
-
-- 发送按钮在运行时变为中断按钮。
-- 中间时间线显示 Agent 消息、Tool call、Observation、Evidence Judge 和 Gate。
-- “执行动态”必须显示当前聚焦的实际 Worker，而不是只显示 Supervisor 根任务：状态应明确区分排队、调用模型、调用工具、等待人工、失败和完成。
-- 模型调用事件至少显示 provider/model、调用轮次、耗时和缓存状态；工具事件显示真实工具 ID、状态、耗时和安全失败原因。不会展示 API Key、完整 prompt、原始模型响应或隐藏推理内容。
-- 如果任务中心显示运行中，而会话显示“就绪/等待 Worker”，先看执行动态里的 Worker 心跳和有效租约；只有存在活跃租约时才算执行中。任务中心不应在活跃租约期间提供“继续”，应提供“暂停”或等待当前轮完成。
-- 右侧只显示当前任务的阶段、Agent、工具、待确认项、Knowledge/Skill 和下一步。
-- 任务中心出现用户 Mission，不把每个内部节点平铺为用户任务。
-
-页面顶部的短暂“正在处理请求”只覆盖一次状态提交或会话切换；长连接事件流本身不会被当成页面 loading。若超过 10 秒仍未消失，检查浏览器 Network 中是否有失败的控制面请求，并按第 32 节的 Worker/控制面排障处理。
-
-### 26.2 Stage 1 资产与 Web Surface
-
-1. 新建任务后先观察发现代：事件流应出现 `passive_recon`/`dns_ownership` 子任务创建并等待 worker 运行，而不是立刻出现“证据摘要”或“选择 Host 深测目标”。
-2. 检查候选资产、来源、DNS/ASN/证书/CDN/WAF/跳转关系；默认部署按 Scope 自动批准范围内候选、自动拒绝范围外候选，任务随后自动进入 Web 评估代。
-3. 若关闭了自动批准（`auto_approve_candidates=false`），在资产页人工批量批准 in-scope 资产、拒绝第三方/SaaS/共享基础设施，批准后才进入 Web 评估。
-4. 观察 Web 评估代：`web_surface`/`technology_waf`/`knowledge_retriever`/`skill_loader` 子任务创建并运行，评估记录出现后追加 `safe_validation`。
-5. 检查 URL、API、管理入口、登录面、技术栈、覆盖状态和候选攻击通道（channel_type/url/param/method）。
-6. 覆盖与安全验证代完成后，事件流出现 `stage1.summary`，随后出现“选择 Host 深测目标”门禁；攻击路径卡片由 `attack_correlator` 异步补充。
-
-通过标准：
-
-- 新任务的事件顺序严格为“发现代 → Web 评估代 → 摘要 → Host 目标选择”，任一环节失败时任务停留在对应节点等待重试，不会跳到后续节点。
-- 候选资产不自动进入主动扫描范围；banner、CVE Knowledge 或工具 attempted 不被当作成功漏洞。
-- Stage 1 只建立候选、攻击通道和安全验证，实际载荷验证由 Stage 2 在对应风险模式下执行。
-
-### 26.3 Host Handoff
-
-1. 在 Assets 页面选择已批准资产/服务。
-2. 预览 Handoff package。
-3. 检查目标、端口、Web surface、候选漏洞、Skill refs、Knowledge citations 和 evidence refs。
-4. 创建 Host Mission。
-5. 在明确的 Host Start Gate 中查看批准后将启动什么。
-6. 批准后进入独立 Host Conversation 和 Host run。
-
-多选资产应创建相互隔离的 Host Mission，不应混成一个共享 proof-loop。
-
-### 26.4 Host L1-L5
-
-依次观察：
-
-| 阶段 | 验收重点 |
-| --- | --- |
-| L1 | 服务复核，工具和目标严格匹配 |
-| L2 | 漏洞假设有事实、Knowledge citation 和验证计划 |
-| L3 | 安全验证有目标现场 observation，不以 Knowledge 代替证据 |
-| PoC | 选择策略、模块和证据标准 |
-| Command Primitive | 目标侧输出/readback/session/callback 等可验证证据 |
-| L4 | 控制能力 before/after 或目标侧反馈 |
-| L5 | 有界影响验证，必须满足模式和 Gate |
-| Evidence Judge | attempted、banner、check、session、readback、impact 分级正确 |
-| Reflection | 失败能归因并生成 repair action，不无限重试 |
-
-`manual_review` 下高风险动作必须出现在 Cockpit 的 Human Gate：
-
-- 显示工具、参数摘要、目标、风险、预期作用和批准后的下一步。
-- Approve 只消费一次。
-- Reject 后图进入明确的修复/终止状态。
-- 页面刷新后待处理 Gate 仍存在。
-
-### 26.5 报告
-
-任务结果不能只以 `report_id` 表示。验证完整生命周期：
-
-1. 实时摘要随任务更新。
-2. 创建报告草稿。
-3. Markdown 阅读版显示 Scope、资产路径、Web surface、Host chain、证据等级和修复建议。
-4. 提交审核。
-5. 最终确认后生成 final report。
-6. 高级详情显示 artifact URI/hash、event ID 和审计记录。
-
-报告中的高等级结论必须能点回 observation/evidence，Knowledge citation 只能作为背景参考。
-
-### 26.6 Skill 沉淀和复用
-
-1. 成功测试后检查 Experience Skill 草稿。
-2. 在 Skills 页面审核和发布。
-3. 新建会话/新 Mission。
-4. 在任务开始前显式选择该 Experience Skill。
-5. 验证 Context Assembly 标记它为 forced Skill。
-6. LLM 可以参考，但仍需根据当前目标重新验证，不得把旧证据当作新任务证据。
-
-## 27. MCP 实际调用验证
-
-选择一个来自已批准服务器的低风险 MCP 工具，例如 CVE 查询：
-
-1. 在 Web 确认 MCP server approved/enabled，且只读工具目录中存在该工具。
-2. 在 Cockpit 提出需要公开 CVE 背景的任务。
-3. 检查 LLM 是否通过统一 Tool call 调用外部 MCP。
-4. 检查 ToolResultEnvelope、超时、错误和 citation。
-5. 确认 MCP 返回被标为 Knowledge，不是目标 observation。
-
-如果 LLM 看不到 MCP：
-
-- 检查父 MCP 服务器的 approval/enabled 状态。
-- 检查 probe 是否成功保存非空工具目录。
-- 检查 allowed roles/phases。
-- 检查连接器 probe。
-- 检查 `runtime/secrets/mcp-connectors.env` 中该连接器所需密钥。
-
-## 28. pause、continue、fork 和 checkpoint
-
-### 28.1 Pause/Continue
-
-1. 在任务执行时点击暂停。
-2. 确认 embedded worker 不再领取该任务的新节点。
-3. 刷新页面，暂停状态仍存在。
-4. 只在执行动态显示“已暂停、等待人工或可恢复失败”时点击继续；如果存在活跃租约，继续按钮应不可用，避免重复提交同一任务。
-5. 点击继续后，观察 `model_call_queued -> model_call_started -> model_call_completed` 以及后续 `tool_call_*` 事件，任务从当前图位置恢复，不重复已完成工具调用。
-
-### 28.2 Fork
-
-1. 从有持久 checkpoint 的会话创建 Fork。
-2. 左侧会话列表应同时存在原会话和新分支。
-3. 新分支具有 parent/source checkpoint 信息。
-4. Fork 后的消息、工具调用和报告不覆盖原会话。
-
-### 28.3 Checkpoint Resume
-
-1. 在 Host 页面选择 checkpoint。
-2. 查看恢复预览和将恢复的节点。
-3. 通过明确 Resume Gate 执行恢复。
-4. 验证恢复后不会再次消费已完成 Gate 或伪造旧 observation。
-
-### 28.4 执行动态与人工干预
-
-执行动态是会话中观察 Agent 的唯一产品入口。它记录持久化事件而不是前端本地日志：
-
-| 事件 | 含义 | 用户可做的事 |
-| --- | --- | --- |
-| `model_call_queued/started/completed` | 当前 Worker 正在排队或调用所选模型 | 核对模型路由、耗时和 cache 状态；不要重复点击继续 |
-| `model_call_failed` | 模型调用在明确阶段失败 | 查看失败阶段/类型，修复模型配置后在原会话重试 |
-| `tool_call_started/completed` | Worker 正在执行或已完成真实工具调用 | 查看工具 ID、耗时与结果摘要 |
-| `tool_call_failed` | 工具被 Scope、策略、参数或运行环境阻止/失败 | 根据安全失败原因调整目标或参数，再重试；不要把失败当成证据 |
-| `tool_call_waiting_user` | 工具动作已进入人工确认 | 在当前会话批准或拒绝，不能在其它任务页重复批准 |
-| Worker 心跳/有效租约 | 说明哪个任务确实被 Worker 接管 | 无租约时显示“等待 Worker”，先检查 Worker 状态或调度，不要反复继续 |
-
-失败任务仍保留在原会话。发送一条简短的调整指令会创建同一会话下的 `ready` 重试任务；成功后旧失败任务保留审计记录，不会被覆盖。
-
-## 29. 跨重启恢复
-
-1. 创建一个存在 Mission、Conversation、Runtime Task、Gate 或 Host checkpoint 的任务。
-2. 记录 Engagement ID、Mission ID、Conversation ID、Host run ID。
-3. 在控制面终端按 `Ctrl+C` 正常停止。
-4. 不删除 `runtime/`，不执行 Docker volume reset。
-5. 使用原命令重启：
-
-```bash
-cd ~/netsec
-source .venv/bin/activate
-python -m netsec_control_plane --host 127.0.0.1 --port 8000
-```
-
-6. 刷新 Web。
-
-必须仍能看到：
-
-- Engagement、Mission 和主/Fork Conversation。
-- 待处理 Human Gate。
-- LangGraph/checkpoint 位置。
-- Host run 和 Evidence。
-- Knowledge/Skill 选择。
-- 报告草稿和生命周期。
-- embedded worker 恢复轮询，但不重复完成的节点。
-
-## 30. Recorded provider 离线验收
-
-真实 provider 不稳定时，可以使用 recorded replay 验证生产 tool-loop，不应使用规则 planner 假装真实结果。
-
-外部诊断命令示例：
-
-```bash
-source .venv/bin/activate
-python -m netsec_control_plane \
-  --agent-worker-run <ENGAGEMENT_ID> \
-  --control-plane-url http://127.0.0.1:8000 \
-  --agent-worker-recorded-llm <FIXTURE_PATH> \
-  --agent-worker-max-tasks 1 \
-  --agent-worker-max-turns 12 \
-  --no-agent-worker-execute-tools
-```
-
-这是测试/诊断入口。正式单机产品仍使用控制面内嵌 Agent Worker。
-
-## 31. 可选外部 Agent Worker
-
-只有需要独立 systemd 守护或多进程隔离时，才把控制面设置为 external worker 模式，并安装服务。不要让 embedded 和 external 同时抢同一任务。
-
-```bash
-deploy/scripts/kali/install-agent-worker-user-service.sh <ENGAGEMENT_ID> \
-  --repo "$PWD" \
-  --url http://127.0.0.1:8000 \
-  --real-llm \
-  --execute-tools
-```
-
-```bash
-systemctl --user status netsec-v2-agent-worker@<ENGAGEMENT_ID>.service
-journalctl --user -u netsec-v2-agent-worker@<ENGAGEMENT_ID>.service -f
-```
-
-首次 Kali 验收不需要此步骤。
-
-## 32. 常见问题
-
-| 现象 | 原因 | 处理 |
-| --- | --- | --- |
-| `Python 3.13+ is required` | 系统 Python 太旧 | 使用 Kali Rolling 更新或 pyenv 3.13，不改项目要求 |
-| npm/Vite 失败 | Node 太旧或 Windows `node_modules` 被复制 | 删除 Kali 上复制来的 `apps/web/node_modules`，用当前 Node LTS 执行 bootstrap |
-| `docker compose` 不存在 | Compose 未安装或版本不支持该子命令 | 按第 8 节安装并用 `docker compose version` 验证 |
-| Docker permission denied | 用户不在 docker 组 | `usermod -aG docker` 后重新登录 |
-| OpenSearch 启动失败 | `vm.max_map_count` 太低或内存不足 | 设置 262144，检查 Docker logs 和内存 |
-| PostgreSQL ready 但 vector 不可用 | migration 未执行 | 运行 `bootstrap-knowledge-stack.sh migrate` |
-| Embedding disabled/0 | Ollama/bge-m3 未启用或未 reindex | 探测 Ollama，确认 1024 维，重启并 reindex |
-| Reranker disabled/失败 | TEI 未启动、GHCR/模型下载失败或 Web 仍配置为普通 HTTP provider | 检查 8081 `/health` 和 `/rerank`，查看 reranker 日志，在 Web 选择 TEI |
-| OpenSearch 有旧 chunk | 文档状态投影部分失败 | 查看 reindex replication，修复后完整 reindex，不手改索引 |
-| Neo4j 没有关系 | Knowledge 角色模型未启用或候选未审核 | 配置 Knowledge 模型，重新 ingestion/refresh，审核候选 |
-| LiteLLM 显示 fallback | venv 依赖未正确安装 | 激活 `.venv`，检查 `python -c 'import litellm'`，重新 bootstrap |
-| 模型 configured 但不工作 | model ID/Base URL/API Key 不匹配 | 先配置检查，再 live probe；使用 provider 真实模型 ID |
-| Agent 一直 waiting_for_model | 没有可用默认/角色路由 | 在 Web 保存模型并 live probe |
-| 任务中心显示运行中但会话没有模型/工具事件 | Cockpit 聚焦了没有租约的 Supervisor 根任务，或 Worker 尚未接管 | 刷新当前会话，查看执行动态的实际 Worker、心跳和租约；更新后的版本会优先聚焦活跃子 Worker，活跃租约期间不会显示“继续” |
-| 会话一直显示正在处理请求 | 一次提交/切换请求失败或前端状态未收口；事件流长连接本身不是 loading | 等待 10 秒后看 Network/控制面日志；确认 `/system/status`、会话 timeline、runtime 和 events 请求均为 200，再重试一次 |
-| 模型/工具事件只有通用 tool_call | 旧 Worker 只记录动态包装器名称 | 更新 `services/api/netsec_control_plane/agent_worker_runner.py` 后重启控制面；新事件会显示嵌套的真实工具 ID |
-| 工具失败但页面无原因 | 旧事件或未加载当前会话事件流 | 打开同一会话的执行动态并刷新；更新版本会显示 Scope、参数、超时或运行环境的脱敏失败原因 |
-| 工具页显示 2/8 等低数量 | Kali 二进制或 adapter 缺失 | 运行 `check-tooling.sh --json`，按 layer 查看，不把所有二进制等同 adapter |
-| `pd-httpx` identity warning | `pd-httpx` 缺失或不是 ProjectDiscovery 版本 | 将 ProjectDiscovery 二进制安装为 `pd-httpx`；不要改动 Python `httpx` |
-| MCP enabled 但 LLM 看不到 | 父服务器未批准、目录为空或角色/阶段不允许 | probe 服务器目录，在 Web 批准并启用整个服务器，检查角色/阶段 |
-| MCP probe 超时 | Node、包、密钥或 stdio 入口错误 | 检查 `runtime/mcp` 和连接器日志，重新 bootstrap/probe |
-| Knowledge 被当成漏洞证据 | 来源标记或报告使用错误 | 必须保留 `source=knowledge`、`evidence_eligible=false`，仅 observation 可升级证据 |
-| Human Gate 不出现 | 风险模式/工具动态风险未命中或页面焦点不对 | 使用 `manual_review`，检查当前 Conversation 的 action requests 和工具参数 |
-| Fork 看起来覆盖原会话 | 未从持久 checkpoint fork 或 UI 选择错误 | 在会话列表确认 parent/source checkpoint 和两个 conversation ID |
-| 页面打不开 | Web 未 build 或 tunnel 错误 | 检查 `apps/web/dist/index.html`、`/health` 和 SSH tunnel |
-| 控制面重启后数据丢失 | 实际仍用内存/SQLite 临时覆盖 | 检查 Web 数据库状态和 `runtime/config/system.json`，不要传临时 `--database-url` |
-
-### 32.1 Docker Hub 超时
-
-先执行三层检查：
-
-```bash
-curl -4 -I --connect-timeout 20 https://registry-1.docker.io/v2/
-docker info | grep -iE 'proxy|mirror|registry'
-docker pull pgvector/pgvector:pg17
-```
-
-- `401 Unauthorized` 表示 Registry 可达，不是认证失败。
-- `curl` 失败：先处理 Kali 当前终端的 DNS、路由或代理。
-- `curl` 成功而 `docker pull` 失败：按第 8.1 节配置 Docker daemon 代理；终端代理不会自动传入 daemon。
-- 宿主机代理不能在 Kali 虚拟机中写成 `127.0.0.1`。
-- 不用来源不明的镜像站掩盖网络问题。
-
-修复后先运行：
-
-```bash
-bash deploy/scripts/kali/bootstrap-knowledge-stack.sh preflight "$PWD"
-```
-
-### 32.2 端口冲突与 OpenSearch 启动失败
-
-查看本机进程和 Docker 端口：
-
-```bash
-sudo ss -ltnp | grep -E ':(5432|9200|7474|7687|11434)\b'
-docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Ports}}'
-```
-
-`5432` 常被 Kali 自带 PostgreSQL 占用。先检查其用途；确认没有其他数据库后，才由操作者执行：
-
-```bash
-sudo systemctl status postgresql
-sudo systemctl disable --now postgresql
-```
-
-脚本不会自动停止任何未知进程、systemd 服务或容器。若需要保留现有 PostgreSQL，应先自行调整端口和对应 Web 数据库配置，而不是强行抢占端口。
-
-OpenSearch 未健康时查看容器退出码、日志和集群状态：
-
-```bash
-docker compose --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml ps -a
-
-OPENSEARCH_ID="$(docker compose --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml ps -q opensearch)"
-docker inspect --format 'exit={{.State.ExitCode}} status={{.State.Status}} error={{.State.Error}}' "$OPENSEARCH_ID"
-
-docker compose --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml logs --tail=200 opensearch
-
-curl -fsS 'http://127.0.0.1:9200/_cluster/health?pretty'
-```
-
-退出码 `64` 并出现 `setting [plugins.security.disabled] already set`，说明使用了同时传入两个禁用安全插件参数的旧 Compose 文件。更新仓库后只应保留 `DISABLE_SECURITY_PLUGIN: "true"`，再执行：
-
-```bash
-docker compose --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml up -d --force-recreate opensearch
-```
-
-该命令重建容器但保留命名数据卷；不要为修复配置错误执行 `down -v`。
-
-### 32.3 MCP npm 安装无输出或超时
-
-npm Registry、npm 代理和 Docker daemon 代理互不共享。先检查：
-
-```bash
-node --version
-npm --version
-npm config get registry
-npm config get proxy
-npm config get https-proxy
-npm ping --registry=https://registry.npmjs.org/
-curl -4 -I --connect-timeout 20 https://registry.npmjs.org/
-```
-
-需要代理时只在确认地址后配置 npm；虚拟机同样不能用宿主机的 `127.0.0.1`：
-
-```bash
-npm config set proxy http://<PROXY_HOST>:<PORT>
-npm config set https-proxy http://<PROXY_HOST>:<PORT>
-```
-
-安装长时间没有输出时，可中断当前 npm 进程，打开详细日志并只重跑 MCP package 准备阶段：
-
-```bash
-npm_config_loglevel=verbose \
-npm_config_fetch_timeout=60000 \
-npm_config_fetch_retries=2 \
-  bash deploy/scripts/kali/bootstrap-mcp-connectors.sh prepare "$PWD"
-```
-
-成功后继续配置；控制面启动后再 probe：
-
-```bash
-bash deploy/scripts/kali/bootstrap-mcp-connectors.sh configure "$PWD"
-bash deploy/scripts/kali/bootstrap-mcp-connectors.sh probe "$PWD"
-```
-
-### 32.4 Bootstrap 中断后的恢复
-
-Knowledge bootstrap 是幂等流程。失败摘要会显示停止阶段、已有 Compose 服务、Secrets/系统配置是否已写入，以及该阶段的恢复命令。已经下载的镜像层、`runtime/secrets`、`runtime/config` 和命名数据卷会保留，重跑不会从头重复所有下载，也不会清空数据。
-
-通用恢复顺序：
-
-```bash
-# 1. 查看已经成功的服务
-bash deploy/scripts/kali/bootstrap-knowledge-stack.sh status "$PWD"
-
-# 2. 修复 Registry、端口、vm.max_map_count 或 Ollama 后重新预检
-bash deploy/scripts/kali/bootstrap-knowledge-stack.sh preflight "$PWD"
-
-# 3. 不确定中断位置时，安全地重跑完整幂等流程
-bash deploy/scripts/kali/bootstrap-knowledge-stack.sh bootstrap "$PWD"
-```
-
-若只剩后半段失败，可单独恢复：
-
-```bash
-# 服务已启动，但系统配置尚未写入
-bash deploy/scripts/kali/bootstrap-knowledge-stack.sh configure "$PWD"
-
-# 配置已写入，但 pgvector migration 尚未完成
-bash deploy/scripts/kali/bootstrap-knowledge-stack.sh migrate "$PWD"
-
-# 仅 MCP npm 安装或配置失败
-bash deploy/scripts/kali/bootstrap-mcp-connectors.sh bootstrap "$PWD"
-```
-
-除非明确要删除 Knowledge 数据，不执行 `docker compose down -v`，也不删除 `runtime/secrets` 或 `runtime/config`。
-
-查看服务日志：
-
-```bash
-docker compose --env-file runtime/secrets/knowledge-stack.env \
-  -f deploy/compose/knowledge-stack.yaml logs --tail=200 postgres opensearch neo4j
-```
-
-## 33. 备份和重建原则
-
-首轮验证稳定后，应备份：
-
-```text
-runtime/config/
-runtime/secrets/
-knowledge/objects/
-PostgreSQL 数据
-必要的 OpenSearch/Neo4j 快照
-已发布 Experience Skills
-最终报告和 Evidence artifacts
-```
-
-权威数据是 PostgreSQL、原始 Knowledge 对象、运行 Evidence 和发布 Skill。OpenSearch 与 Neo4j 是可重建投影，但生产使用前仍应配置快照与恢复流程。
-
-不要把 `runtime/secrets`、真实目标信息、Evidence 和客户数据提交到 Git。
-
-## 34. 最终验收矩阵
-
-| 验收项 | 通过标准 | 结果 |
-| --- | --- | --- |
-| 项目迁移 | 必需目录齐全，无 Windows venv/runtime 污染 | 待填 |
-| Python | 3.13+，依赖和 editable install 通过 | 待填 |
-| Web | i18n、typecheck、build 通过，页面可访问 | 待填 |
-| Docker | Compose 可用，PostgreSQL/OpenSearch/Neo4j/TEI 四服务运行正常 | 待填 |
-| PostgreSQL/pgvector | schema/migration/HNSW ready | 待填 |
-| OpenSearch | cluster healthy，BM25 投影成功 | 待填 |
-| Neo4j | Bolt 可连接，审核关系可查询 | 待填 |
-| Ollama | `bge-m3` 可 embed，维度 1024 | 待填 |
-| TEI Reranker | `BAAI/bge-reranker-v2-m3` healthy，真实 `/rerank` 请求通过 | 待填 |
-| LiteLLM | Web 显示正常，真实 live probe 通过 | 待填 |
-| Tools | required 正常，计划使用的 adapter callable | 待填 |
-| MCP | 三服务器 probe，服务器级批准/启用后完整工具目录可调用 | 待填 |
-| Knowledge | 上传、版本、chunk、reindex、citation 正常 | 待填 |
-| Hybrid RAG | BM25 + vector + graph trace 正常 | 待填 |
-| Skills | 普通/索引插件懒加载，经验 Skill 可发布复用 | 待填 |
-| Stage 1 | 规划、Scope、资产、Web surface 跑通 | 待填 |
-| Handoff | 资产选择和 Host Start Gate 清晰 | 待填 |
-| Host | L1-L5/Evidence Judge/Reflection 正常 | 待填 |
-| Human Gate | approve/reject/单次消费/刷新恢复正常 | 待填 |
-| Reports | 摘要、草稿、审核、最终报告正常 | 待填 |
-| Recovery | pause/continue/fork/checkpoint/restart 正常 | 待填 |
-| Evidence | Knowledge 与 observation 严格区分 | 待填 |
-
-## 35. 三条路径检查清单
-
-### 35.1 全新 Kali
-
-```text
-[ ] 项目文件按第 5 节迁移，没有 Windows runtime/venv/node_modules 污染
-[ ] Kali 规格、系统包、Docker、Python、Node、Ollama 和安全工具满足要求
-[ ] Registry、端口和 vm.max_map_count 预检通过
-[ ] bootstrap-kali-product.sh 完成
-[ ] PostgreSQL/pgvector、OpenSearch、Neo4j、TEI、Ollama 健康
-[ ] 控制面和 /app/ Web 启动
-[ ] 模型/API Key 与角色路由 live probe 通过
-[ ] 三个 MCP 服务器完成 probe、服务器级批准和启用
-[ ] CyberStrike Knowledge 通过正式 API 导入
-[ ] pgvector、BM25 和 Neo4j generation 全部 synced
-[ ] Skills 发现、懒加载和强制任务加载通过
-[ ] 第 26～29 节完整 Agent 路径和跨重启恢复通过
-[ ] 第 34 节验收矩阵已填写
-```
-
-首次部署核心命令：
-
-```bash
-cd ~/netsec
-sudo sysctl -w vm.max_map_count=262144
-ollama pull bge-m3
-bash deploy/scripts/kali/bootstrap-kali-product.sh "$PWD"
-
-source .venv/bin/activate
-python -m netsec_control_plane --host 127.0.0.1 --port 8000
-```
-
-控制面启动后，在另一个终端执行 MCP probe；完成 Web 模型配置并重启控制面后，再导入 Knowledge：
-
-```bash
-cd ~/netsec
-bash deploy/scripts/kali/bootstrap-mcp-connectors.sh probe "$PWD"
-bash deploy/scripts/kali/import-cyberstrike-knowledge.sh "$PWD"
-curl -fsS -X POST http://127.0.0.1:8000/knowledge/maintenance:run | jq
-curl -fsS -X POST http://127.0.0.1:8000/knowledge:reindex \
-  -H 'Content-Type: application/json' \
-  -d '{"actor_id":"operator","reason":"initial Kali hybrid index build"}' | jq
-```
-
-### 35.2 已有 Kali 增量升级
-
-```text
-[ ] 已记录升级前 Git 提交、服务状态和最新 index generation
-[ ] 已停止控制面并备份 runtime；必要时完成 PostgreSQL/对象备份
-[ ] 只替换受版本控制文件，保留 Kali runtime、对象和数据卷
-[ ] 已根据变更矩阵执行必要的 pip/npm/Compose/migrate/MCP 操作
-[ ] 未无条件重跑完整 bootstrap
-[ ] 控制面使用原有 runtime 配置重新启动
-[ ] 基础健康检查和受影响组件回归通过
-[ ] 新任务事件顺序为发现代 → Web 评估代 → Stage 1 摘要 → Host 目标选择，未直接跳级
-[ ] 如投影降级，已原地 reindex；未重复上传正确文档
-[ ] 发布/迁移节点已跑完整用户路径与跨重启验证
-[ ] 第 34 节矩阵和失败记录已更新
-```
-
-### 35.3 已验收环境日常开机
-
-```text
-[ ] Docker 和 Ollama 为 active
-[ ] PostgreSQL、OpenSearch、Neo4j、TEI 已自动恢复
-[ ] TEI 完成模型预热
-[ ] 控制面已手动启动
-[ ] /health 和 /system/status 正常
-[ ] Windows SSH tunnel 已重连
-```
-
-日常开机不执行 bootstrap、migration、Knowledge 导入或 reindex。自动服务异常时按第 16.3 节恢复；功能或数据异常时才进入对应组件的诊断章节。
-
-完成第 34 节全部适用项后，才能把当前环境视为“Kali 完整环境验证完成”。
-
-## 36. 相关文档
+## 37. 相关文档
 
 - [系统说明](./NetSec%20Agent%20V2系统说明.md)
 - [系统设计白皮书](./NetSec%20Agent%20V2系统设计白皮书.md)

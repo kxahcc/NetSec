@@ -19,11 +19,13 @@ sys.path.insert(0, str(ROOT / "services" / "knowledge-service"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_agent_framework.agent_execution import _rank_native_tools_for_worker  # noqa: E402
+from agent.core.tool_registry import ToolRegistry  # noqa: E402
 from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig  # noqa: E402
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     AGENT_GRAPH_TOOL_IDS,
     ATTACK_CHAIN_TOOL_IDS,
     INTERACTION_TOOL_IDS,
+    _direct_model_tools,
     _initial_messages,
 )
 from netsec_control_plane.server import ServerSettings  # noqa: E402
@@ -140,3 +142,44 @@ def test_supervisor_tool_ranking_prioritizes_coordination_tools() -> None:
         "agent_stop",
     }
     assert ranked.index("agent_spawn") < ranked.index("tool_search")
+
+
+def test_agent_tool_catalog_carries_full_input_schemas() -> None:
+    catalog = build_agent_tool_catalog(
+        agent_role="web_asset_intelligence",
+        current_phase="web_surface_assessment",
+        tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+    )
+    by_id = {
+        tool.tool_id: tool
+        for tool in (*catalog.callable_tools, *catalog.external_mcp_tools, *catalog.gated_tools)
+    }
+    for tool_id in ("agent_spawn", "agent_wait", "agent_finish", "skill_search", "skill_load"):
+        row = by_id.get(tool_id)
+        assert row is not None, f"{tool_id} must be present in the Agent catalog"
+        assert row.input_schema, f"{tool_id} must carry a full input schema"
+        assert row.input_schema.get("properties") or row.input_schema.get("type")
+
+
+def test_direct_model_tools_expose_agent_skill_and_native_tools_with_schemas() -> None:
+    catalog = build_agent_tool_catalog(
+        agent_role="supervisor",
+        current_phase="web_surface_assessment",
+        tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+    )
+    envelope = {
+        "node_phase": "web_surface_assessment",
+        "tool_catalog": catalog.model_dump(mode="json"),
+    }
+    registry = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml"))
+    tools = _direct_model_tools(envelope=envelope, registry=registry, cap=20)
+    names = [str((item.get("function") or {}).get("name") or "") for item in tools]
+    assert len(names) <= 20
+    assert len(set(names)) == len(names)
+    for required in ("agent_spawn", "agent_wait", "agent_finish", "agent_view_graph", "skill_search", "skill_load"):
+        assert required in names, f"{required} must be exposed directly to the model"
+    for item in tools:
+        function = item.get("function") or {}
+        assert function.get("parameters"), f"{function.get('name')} must carry a JSON schema"

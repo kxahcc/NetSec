@@ -33,6 +33,13 @@ function modeLabel(value: string | null | undefined, L: Localizer) {
   return label ? L(label) : cleanText(normalized);
 }
 
+function routeLabel(plan: OperatorIntakePlan | null): string {
+  if (!plan) return "auto";
+  const start = plan.start_phase || plan.intake_route?.recommended_start_phase || "auto";
+  const targetType = plan.intake_route?.target_hints?.[0]?.target_type;
+  return targetType ? `${start} · ${targetType}` : start;
+}
+
 export function AgentComposer({
   L,
   promptValue,
@@ -122,6 +129,9 @@ export function AgentComposer({
               </Button>
               <Button className="composer-chip ant-composer-chip" type="text" onClick={() => onOpenWorkspace("skills")}>
                 Skills · {modeLabel(plan?.runtime_config?.skill_loading_default, L)}
+              </Button>
+              <Button className="composer-chip ant-composer-chip" type="text" onClick={() => onOpenWorkspace("cockpit")}>
+                {L("generated.route")} · {routeLabel(plan)}
               </Button>
               <span>{compact(cleanText(notice) || L("generated.planFirstThenConfirmTaskCreation"), 72)}</span>
               {agentRunning ? <Typography.Text type="secondary">{L("cockpit.composer.safePauseHint")}</Typography.Text> : null}
