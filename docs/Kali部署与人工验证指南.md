@@ -105,11 +105,13 @@ OpenSearch 需要 `vm.max_map_count>=262144`，否则容器启动失败。确认
 | fscan | release 二进制到 `/usr/local/bin` | `fscan -h` | 仅授权内网/靶场 |
 | sqlmap / ffuf | apt 或官方 | `sqlmap --version`、`ffuf -V` | Web 通道验证 |
 | Playwright Chromium | `python -m playwright install chromium --with-deps` | 运行 `browser_verify` 冒烟 | 控制面 bootstrap 会尝试自动安装 |
-| ZAP（M5） | `apt install zaproxy` 或官方包 | `zaproxy -version`，API 初始化 | 守护 + API 适配器 |
-| mitmproxy（M5） | `apt install mitmproxy` | `mitmproxy --version` | 可选代理面 |
-| seclists（M5） | `apt install seclists` | 检查 `/usr/share/seclists` | 词库接入 Intruder/目录发现 |
-| wfuzz / arjun（M5） | apt / pipx | `wfuzz -h`、`arjun --help` | 参数发现 |
-| `jwt_tool` / ysoserial / phpggc / responder（M5） | apt / git / release | 各工具 `-h` | 构造助手与内网场景 |
+| ZAP | 官方 tar 用户级安装到 `~/apps/`（校验 243895361 字节） | `curl "http://127.0.0.1:8080/JSON/core/view/version/?apikey=netsec-zap-local-key"` | 本地 API key 默认写入配置，`NETSEC_ZAP_API_KEY` 可覆盖 |
+| mitmproxy | 已随 Kali 提供 | `mitmproxy --version` | 可选代理面 |
+| seclists | `git clone --depth 1` 到 `~/tools/SecLists` | 检查 `~/tools/SecLists` | 词库接入 Intruder/目录发现 |
+| wfuzz / arjun | apt / `pipx install arjun` | `wfuzz -h`、`arjun --help` | 参数发现 |
+| jwt_tool / phpggc | `git clone --depth 1` 到 `~/tools/` | `python3 ~/tools/jwt_tool/jwt_tool.py --help`、`php -d phar.readonly=0 ~/tools/phpggc/phpggc -l` | 构造助手 |
+| ysoserial | 下载 jar 到 `~/tools/ysoserial.jar` | `java -jar ~/tools/ysoserial.jar -h` | 反序列化构造 |
+| responder | 已随 Kali 提供 | `responder --help` | 内网场景 |
 
 安装完成后执行控制面工具预检；二进制存在但没有经过审核的 adapter 时，不会自动成为结构化 Tool。
 
@@ -135,7 +137,37 @@ Playwright 已写入 `requirements.txt`，控制面 bootstrap 会执行浏览器
 
 ### 13.6 Web 测试工具面（M5）
 
-按需安装并确认以下工具进入 Tool Runtime 预检：`zaproxy`（守护进程 + API），`mitmproxy`（可选代理面），`seclists`（词库），`wfuzz`/`arjun`（参数发现），`jwt_tool`、`ysoserial`、`phpggc`（构造助手），`responder`（内网场景）。ZAP 首次启动后执行 API 初始化并在“设置 > 工具”确认 `zap_*` 适配器可用。
+以下工具按“免 sudo 用户级安装”部署（Kali 访问 GitHub 不稳定时，下载命令需多次重试并校验大小）：
+
+```bash
+# ZAP 官方 tar：下载后必须校验大小等于 243895361 字节，否则重新下载
+curl -fL --retry 5 --retry-all-errors -C - -o /tmp/zap.tar.gz \
+  "https://github.com/zaproxy/zaproxy/releases/download/v2.17.0/ZAP_2.17.0_Linux.tar.gz"
+stat -c %s /tmp/zap.tar.gz
+mkdir -p ~/apps && tar -xzf /tmp/zap.tar.gz -C ~/apps
+
+# 启动 ZAP daemon（本地默认 API key：netsec-zap-local-key）
+cd ~/apps/ZAP_2.17.0
+nohup ./zap.sh -daemon -host 127.0.0.1 -port 8080 \
+  -config api.key=netsec-zap-local-key \
+  -config api.addrs.addr.name=localhost -config api.addrs.addr.regex=true \
+  > ~/apps/zap-daemon.log 2>&1 &
+# 验证（URL 必须加引号，避免 shell 通配）
+curl -fsS "http://127.0.0.1:8080/JSON/core/view/version/?apikey=netsec-zap-local-key"
+
+# 词库与构造助手（用户级）
+git clone --depth 1 https://github.com/danielmiessler/SecLists.git ~/tools/SecLists
+git clone --depth 1 https://github.com/ticarpi/jwt_tool ~/tools/jwt_tool
+git clone --depth 1 https://github.com/ambionics/phpggc.git ~/tools/phpggc
+curl -fL --retry 5 --retry-all-errors -o ~/tools/ysoserial.jar \
+  https://github.com/frohoff/ysoserial/releases/latest/download/ysoserial-all.jar
+
+# 参数发现与浏览器（用户级）
+pipx install arjun
+pipx install playwright && playwright install chromium
+```
+
+配置默认值已写入 `configs/runtime.defaults.yaml` 的 `integrations.zap`：`enabled: true`、`base_url: http://127.0.0.1:8080`、`api_key: netsec-zap-local-key`；部署环境使用不同 key 时通过环境变量 `NETSEC_ZAP_API_KEY` 覆盖，无需改配置。启动控制面后，在“设置 > 工具”确认 `zap_*` 适配器可用，并在“设置 > 边界与风险”为真实目标配置 RoE 后使用。
 
 ### 13.7 工具预检
 

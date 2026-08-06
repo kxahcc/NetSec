@@ -400,7 +400,7 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 | 凭据与离线分析 | `credential_candidate_query`、`john_offline_audit`、`hashcat_offline_audit` | ✅ |
 | Metasploit | `metasploit_module_search`、`metasploit_module_info`、`metasploit_module_options`、`metasploit_check`、`metasploit_module_run`、`metasploit_exploit`、`metasploit_console_rpc`、`metasploit_workspace_state`、`metasploit_session_list`、`metasploit_session_action`、`msfrpcd_status_check` | ✅ |
 | Burp 分析调试（可选） | `burp_status`、`burp_active_scan`、`burp_scan_status`、`burp_findings` | ✅（需 Burp Pro） |
-| ZAP | `zap_status`、`zap_spider`、`zap_active_scan`、`zap_scan_status`、`zap_findings` | 🟡 后端适配已就绪，Kali 安装待 M5 |
+| ZAP | `zap_status`、`zap_spider`、`zap_active_scan`、`zap_scan_status`、`zap_findings` | ✅ 已部署（Kali 2.17.0 daemon + 本地 API key） |
 | API 契约测试 | `api_contract_import`（OpenAPI/Swagger/Postman）、`api_contract_list` | 🟡 后端已就绪，逐端点安全测试编排待接 |
 | Kali 本地执行与文件 | `local_shell_command`、`kali_bash_exec`、`kali_bash_status`、`kali_bash_kill`、`local_file_read`、`local_file_list`、`local_file_write_artifact`、`target_shell_command`、`python_probe_runner` | ✅ |
 | 工具发现与注册 | `tool_inventory_query`、`tool_registration_propose`、`tool_registration_enable` | ✅ |
@@ -410,7 +410,7 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 | 跨主机攻击链 | `attack_chain_view`、`attack_chain_advance`、`attack_chain_rollback` | ✅ |
 | 测试身份 | `test_identity_read`、`test_identity_register` | ✅ |
 | 动作治理（自建） | `action_classify`、`action_register`、`action_mark_executed`、`action_rollback`、`roe_check` | ✅ |
-| 词库与构造助手（M5） | SecLists 目录/参数/子域/弱口令/payload 词库；`wfuzz`/`arjun` 参数发现；`jwt_tool`、`ysoserial`、`phpggc` 构造助手 | 🔲 规划 |
+| 词库与构造助手 | SecLists 词库；`wfuzz`/`arjun` 参数发现；`jwt_tool`、`ysoserial`、`phpggc` 构造助手 | ✅ 已部署（用户级，`~/tools/`） |
 | 代理面（M5） | mitmproxy / Caido 作为可选抓包代理源 | 🔲 规划 |
 
 工具契约数量随 M5 扩充持续增长；每个新工具进入 Tool Runtime 前必须经过注册表契约、风险分级、RoE 兼容性与通道归因联动验收。

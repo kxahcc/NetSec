@@ -190,7 +190,7 @@ Rules of Engagement（RoE）为真实目标绑定持久授权：范围根与拒�
 | 情报 | `cve_lookup` | ✅ |
 | 攻击链与治理 | `attack_chain_*`、`action_*`、`roe_check` | ✅ |
 | Metasploit / Burp / 内网 | `metasploit_*`、`burp_*`、smbclient、netexec、hydra | ✅（Burp 需 Pro） |
-| M5 扩充 | ZAP（后端适配已就绪）、API 契约测试、mitmproxy/Caido、SecLists、`jwt_tool`、ysoserial、phpggc | 🟡 ZAP 就绪，其余规划 |
+| M5 扩充 | ZAP（已部署）、API 契约测试、mitmproxy/Caido、SecLists、`jwt_tool`、ysoserial、phpggc、arjun | ✅ ZAP 与用户级工具已部署；API 契约后端就绪 |
 
 ## 10. Knowledge 与知识图谱
 
