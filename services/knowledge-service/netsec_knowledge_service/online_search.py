@@ -161,21 +161,38 @@ class KnowledgeOnlineSearchGateway:
         }
 
     def _html_search_page_results(self, request_model: KnowledgeOnlineSearchRequest) -> tuple[dict[str, str], ...]:
-        base_url = os.getenv("NETSEC_HTML_SEARCH_URL", "https://duckduckgo.com/html/")
-        url = f"{base_url}?{parse.urlencode({'q': request_model.query})}"
-        status, body, _content_type = self._fetch(
-            url,
-            {
-                "Accept": "text/html,application/xhtml+xml",
-                "User-Agent": "NetSec-Agent-V2-Knowledge-Gateway/0.1",
-            },
-            None,
-            request_model.timeout_seconds,
-        )
-        if status >= 400:
-            raise RuntimeError(f"HTML search page fetch failed with HTTP {status}.")
-        rows = _parse_html_search_results(body)
-        return tuple({**row, "fetch_mode": "html_search"} for row in rows)
+        candidates = [
+            os.getenv("NETSEC_HTML_SEARCH_URL", "").strip(),
+            "https://www.bing.com/search",
+            "https://duckduckgo.com/html/",
+        ]
+        candidates = [base for base in candidates if base]
+        headers = {
+            "Accept": "text/html,application/xhtml+xml",
+            "User-Agent": "NetSec-Agent-V2-Knowledge-Gateway/0.1",
+            "Accept-Language": "en-US,en;q=0.9",
+        }
+        errors: list[str] = []
+        for base_url in candidates:
+            url = f"{base_url}?{parse.urlencode({'q': request_model.query})}"
+            try:
+                status, body, _content_type = self._fetch(
+                    url,
+                    headers,
+                    None,
+                    request_model.timeout_seconds,
+                )
+            except RuntimeError as exc:
+                errors.append(f"{base_url}: {exc}")
+                continue
+            if status >= 400:
+                errors.append(f"{base_url}: HTTP {status}")
+                continue
+            rows = _parse_bing_results(body) if "bing.com" in base_url else _parse_html_search_results(body)
+            if rows:
+                return tuple({**row, "fetch_mode": "html_search"} for row in rows)
+            errors.append(f"{base_url}: no parseable results")
+        raise RuntimeError("HTML search failed on all providers: " + "; ".join(errors))
 
 
 def _result_from_raw(
@@ -288,6 +305,44 @@ def _parse_html_search_results(body: str) -> tuple[dict[str, str], ...]:
             }
         )
     return tuple(rows)
+
+
+def _parse_bing_results(body: str) -> tuple[dict[str, str], ...]:
+    rows: list[dict[str, str]] = []
+    blocks = re.findall(
+        r'<li[^>]+class="[^"]*b_algo[^"]*"[^>]*>(.*?)</li>',
+        body,
+        re.IGNORECASE | re.DOTALL,
+    )
+    for block in blocks:
+        link = re.search(
+            r'<a[^>]+href="(?P<href>https?://[^"]+)"',
+            block,
+            re.IGNORECASE | re.DOTALL,
+        )
+        if not link:
+            continue
+        h2 = re.search(r'<h2[^>]*>(?P<title>.*?)</h2>', block, re.IGNORECASE | re.DOTALL)
+        snippet_match = re.search(
+            r'<p[^>]*>(?P<snippet>.*?)</p>',
+            block,
+            re.IGNORECASE | re.DOTALL,
+        )
+        rows.append(
+            {
+                "title": _strip_html(h2.group("title")) if h2 else _strip_html(block)[:200],
+                "url": _decode_html_search_url(html.unescape(link.group("href"))),
+                "snippet": _strip_html(snippet_match.group("snippet")) if snippet_match else "",
+            }
+        )
+    deduped: list[dict[str, str]] = []
+    seen_urls: set[str] = set()
+    for row in rows:
+        if row["url"] in seen_urls:
+            continue
+        seen_urls.add(row["url"])
+        deduped.append(row)
+    return tuple(deduped)
 
 
 def _urllib_fetch(url: str, headers: dict[str, str], data: bytes | None, timeout_seconds: int) -> tuple[int, str, str]:

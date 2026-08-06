@@ -13927,6 +13927,7 @@ def create_app(
         payload = client.spider(request.url, max_depth=request.max_depth)
         _record_zap_scan_exchange(
             active_channel_journal_store,
+            http_exchange_store,
             engagement_id=engagement_id,
             url=request.url,
             tool_id="zap_spider",
@@ -13966,6 +13967,7 @@ def create_app(
         payload = client.active_scan(request.url)
         _record_zap_scan_exchange(
             active_channel_journal_store,
+            http_exchange_store,
             engagement_id=engagement_id,
             url=request.url,
             tool_id="zap_active_scan",
@@ -32498,6 +32500,7 @@ def _project_web_traffic_channel_attempt(
 
 def _record_zap_scan_exchange(
     channel_journal_store: ChannelJournalStore,
+    http_exchange_store: HttpExchangeStore,
     *,
     engagement_id: str,
     url: str,

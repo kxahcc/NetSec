@@ -29,6 +29,12 @@ from netsec_web_intel_agent import (  # noqa: E402
 from netsec_web_intel_agent.web_surface import _commands_for_asset  # noqa: E402
 
 
+def test_web_surface_probe_profile_defaults_enable_tech_detect() -> None:
+    profile = WebSurfaceProbeProfile()
+    assert profile.httpx_tech_detect is True
+    assert profile.dry_run is True
+
+
 class FakeWebSurfaceRunner:
     def __init__(self, outputs: dict[str, str]) -> None:
         self.outputs = outputs

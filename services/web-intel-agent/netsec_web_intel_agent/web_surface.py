@@ -94,7 +94,7 @@ class WebSurfaceProbeProfile(BaseModel):
     max_parallel_assets: int = Field(default=8, ge=1, le=32)
     httpx_timeout_seconds: int = Field(default=20, ge=3, le=120)
     include_httpx: bool = True
-    httpx_tech_detect: bool = False
+    httpx_tech_detect: bool = True
     include_tlsx: bool = True
     include_wafw00f: bool = True
     include_cdncheck: bool = True
