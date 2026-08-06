@@ -12136,7 +12136,23 @@ def create_app(
         try:
             return active_knowledge_sql_store.get_document_metadata(source_id, version)
         except FileNotFoundError as exc:
-            raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
+            # The SQL/pgvector projection may lag behind the portable file
+            # registry (index runs with backend=file_registry). Fall back to
+            # the authoritative registry so metadata/citation lookups never
+            # 404 for sources that demonstrably exist in the catalog.
+            try:
+                source, chunks = active_knowledge_registry.find_source(source_id)
+            except FileNotFoundError:
+                raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
+            return KnowledgeDocumentMetadataResponse(
+                source=source,
+                chunk_count=len(chunks),
+                document={
+                    "status": source.status.value,
+                    "active_version": source.version,
+                    "latest_version": source.version,
+                },
+            )
 
     @app.get("/knowledge/documents", response_model=KnowledgeDocumentListResponse)
     def list_knowledge_documents() -> KnowledgeDocumentListResponse:
