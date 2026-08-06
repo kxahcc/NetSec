@@ -47,7 +47,7 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 | C15 | 阶段质量门（Stage Gate） | PentestEval 阶段化 | ✅ 已完成 | C0, C6 |
 | C16 | 跨主机攻击链编排（Pivot/横向） | XBOW 长链 / 既有 `attack_chains` | ✅ 已完成（显式对象+图投影+回滚） | C6, C13 |
 | C17 | 授权边界与 RoE 管理 | XBOW gating | ✅ 已完成 | C7 |
-| C18 | 工具矩阵扩充与自建工具面 | pentestMCP / Strix / Postman MCP / Mulot | 🟡 后端就绪；Kali 已部署 arjun/jwt_tool/phpggc/ysoserial/playwright/SecLists；ZAP 安装中（GitHub 慢，后台重试） | M4 Kali 安装联动 |
+| C18 | 工具矩阵扩充与自建工具面 | pentestMCP / Strix / Postman MCP / Mulot | 🟡 后端就绪；Kali 已部署并验证 ZAP 2.17.0 daemon + arjun/jwt_tool/phpggc/ysoserial/playwright/SecLists | M4 Kali 安装联动 |
 | F1 | Web 性能与渲染（虚拟化/懒加载/分块） | Strix dashboard | 🔲 待实现 | - |
 | F2 | 状态同步一致性（事件驱动实时更新） | Strix dashboard | 🔲 待实现 | C0 |
 | F3 | 操作异步化（后台任务 + 进度，不占前端） | - | 🔲 待实现 | - |
