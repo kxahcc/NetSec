@@ -261,15 +261,24 @@ class AgentWorkerDaemon:
         """
 
         try:
+            pool_status = client.get_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/worker-pool"
+            )
+        except Exception:  # noqa: BLE001 - worker-pool preflight is best-effort.
+            pool_status = {}
+        policy = pool_status.get("policy") if isinstance(pool_status, dict) else {}
+        if not bool(policy.get("enabled", True)) or bool(policy.get("paused", False)):
+            # Operator paused/disabled the runtime worker pool (e.g. from the
+            # cockpit pause control). The embedded daemon must honor it too:
+            # paused sessions/tasks stay queued until explicitly resumed.
+            return []
+        try:
             snapshot = client.get_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
             )
         except Exception:  # noqa: BLE001 - snapshot preflight is best-effort.
             snapshot = {}
         tasks = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
-        actionable_statuses = {"planned", "ready", "running", "waiting_user", "waiting_agent"}
-        if not any(str(task.get("status") or "") in actionable_statuses for task in tasks if isinstance(task, dict)):
-            return []
         try:
             client.post_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-runtime:reap-expired-leases",
@@ -281,6 +290,8 @@ class AgentWorkerDaemon:
             )
         except Exception:  # noqa: BLE001 - reap is best-effort per poll.
             pass
+        if not any(str(task.get("status") or "") == "ready" for task in tasks if isinstance(task, dict)):
+            return []
         (
             max_tasks,
             max_parallel,
