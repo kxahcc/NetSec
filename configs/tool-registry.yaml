@@ -525,6 +525,81 @@ tools:
     output_parser: json_output_parser
     notes: Look up known CVE candidates for a fingerprinted component/version; known-vulnerable versions become high-priority validation channels.
 
+  - id: action_classify
+    binary: netsec-control-plane
+    category: governance
+    phases: [validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      tool_id: string
+      arguments: optional_json
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Classify a proposed tool action on the 0-4 destructive scale and return gate/compensation guidance before executing it.
+
+  - id: action_register
+    binary: netsec-control-plane
+    category: governance
+    phases: [validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      tool_id: string
+      summary: optional_string
+      arguments: optional_json
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Register a proposed action with its compensation plan so side effects are auditable and rollback is possible.
+
+  - id: action_mark_executed
+    binary: netsec-control-plane
+    category: governance
+    phases: [validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      action_id: string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Mark a registered action as executed after it completed.
+
+  - id: action_rollback
+    binary: netsec-control-plane
+    category: governance
+    phases: [validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      action_id: string
+      note: optional_string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Mark a registered action as rolled back with the compensation note for audit.
+
+  - id: roe_check
+    binary: netsec-control-plane
+    category: governance
+    phases: [validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      tool_id: string
+      arguments: optional_json
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Check a proposed action against the engagement's Rules of Engagement (scope, methods, destructive max, auth/canary/OOB permissions) before executing.
+
   - id: subfinder_passive
     binary: subfinder
     category: passive_osint

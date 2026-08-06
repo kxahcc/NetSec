@@ -36,7 +36,7 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 | C3 | 挑战感知浏览器 harness | Mulot / Strix | 🟡 会话链路已接线（SPA 快照/页面内 JS 待做） | C2 |
 | C4 | PoC 契约沙箱 | Strix | ✅ 已完成（后端 + Agent 工具） | C5 |
 | C6 | Evidence Judge 独立复核 | Strix PoC 验证 / XBOW canary | ✅ 已完成（差分/复核/判定流程接入） | C5 |
-| C7 | Action rollback + 破坏性指数 gating | XBOW | 🟡 后端已完成（Agent/UI 门禁接线待做） | C0 |
+| C7 | Action rollback + 破坏性指数 gating | XBOW | ✅ 已完成（后端 + Agent 门禁工具） | C0 |
 | C8 | ChannelGraph 深测看板 + 结构化转向 + 价值调度 | Strix dashboard / XBOW | 🔲 待实现 | C0, C1, C2 |
 | C9 | 学习闭环（失败归因 → skill 蒸馏） | Strix 持续学习（理念） | 🔲 待实现 | C0, C6 |
 | C10 | Telemetry 阶段漏斗与难度分布 | XBOW telemetry | 🔲 待实现 | C8 |
@@ -47,6 +47,7 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 | C15 | 阶段质量门（Stage Gate） | PentestEval 阶段化 | ✅ 已完成 | C0, C6 |
 | C16 | 跨主机攻击链编排（Pivot/横向） | XBOW 长链 / 既有 attack_chains | 🔲 待实现 | C6, C13 |
 | C17 | 授权边界与 RoE 管理 | XBOW gating | ✅ 已完成 | C7 |
+| C18 | 工具矩阵扩充与自建工具面 | pentestMCP / Strix / Postman MCP / Mulot | 🔲 待实现 | M4 Kali 安装联动 |
 | F1 | Web 性能与渲染（虚拟化/懒加载/分块） | Strix dashboard | 🔲 待实现 | - |
 | F2 | 状态同步一致性（事件驱动实时更新） | Strix dashboard | 🔲 待实现 | C0 |
 | F3 | 操作异步化（后台任务 + 进度，不占前端） | - | 🔲 待实现 | - |
@@ -73,7 +74,7 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 ### M2：验证面（对标 XBOW）
 
 - C6 Evidence Judge 独立复核：响应状态/长度/字段的结构化 diff + artifact 独立复核；拒绝“模型自述式”证据；canary 双通道确认结果直接作为判据输入。已完成并接入 tool-loop 判定流程：accepted 判定必须通过 artifact 独立复核（sha256 + 可读性）与 canary confirmed 校验，可选 baseline/candidate artifact 差分；失败自动降级为 needs_evidence 并记录原因。
-- C7 Action rollback + 破坏性指数：动作按影响打分（0 读/1 扫/2 探/3 写/4 持久化，参数内嵌 rm/DROP/关机等自动升级）；写操作登记补偿动作；高风险动作 requires_gate + 回滚审计。后端（分类/注册/执行/回滚端点）已完成；Agent 门禁与 UI 接线待做。
+- C7 Action rollback + 破坏性指数：动作按影响打分（0 读/1 扫/2 探/3 写/4 持久化，参数内嵌 rm/DROP/关机等自动升级）；写操作登记补偿动作；高风险动作 requires_gate + 回滚审计。后端 + Agent 门禁工具（action_classify/register/mark_executed/rollback、roe_check）已完成；策略要求高风险动作先 RoE 检查再注册执行，补偿走回滚审计。UI 展示归 F5/F6。
 - C14 指纹 → CVE 漏洞情报闭环：技术栈/版本指纹自动查 CVE 情报（内置精选表 + 缓存，cve MCP/知识库适配器可挂接），已知漏洞候选进入通道验证队列。Agent 工具 `cve_lookup` 已接线，策略要求指纹识别后先查 CVE 再泛化模糊测试。
 - C15 阶段质量门：每个 Stage（资产 → 通道 → 验证 → PoC → 报告）在进入下一阶段前必须满足证据标准（PentestEval 式模块化评测），不满足则停留在本阶段修复。已完成 12 个阶段的证据/覆盖率判据（覆盖比例、work order 覆盖、存在/访问/L3/PoC/L4/L5 证据、报告就绪）、历史存储与求值端点。
 - C17 授权边界与 RoE 管理：每个真实目标绑定授权范围、测试账号、canary 使用许可与破坏性等级上限；越界动作在平台层拒绝。已完成 RoE 注册/更新/过期/动作校验端点：scope roots + denied patterns、允许方法、破坏性上限、认证/canary/OOB 许可；无 RoE 时保守默认（仅读/扫）。
@@ -99,6 +100,17 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 ### M4：回归与实机验证
 
 - C11 靶场回归：`deploy/lab` 四靶（Juice Shop / DVWA / WebGoat+WebWolf / Samba CVE）主线回归；Kali 同步重启后按清单验证；再进入真实授权目标。
+
+### M5：工具矩阵扩充（Kali 安装联动）
+
+- C18 工具矩阵扩充与自建工具面，对标近一年成熟 agent（pentestMCP 20+ 工具、Strix 工具链、Postman MCP、Mulot）：
+  - **ZAP 集成**：`zaproxy` 守护进程 + API 适配器（被动/主动扫描、spider、AJAX spider、上下文与认证管理、会话复用）；
+  - **API 契约测试**：OpenAPI/Swagger/Postman 导入 → 端点矩阵 → 每端点安全测试（认证、IDOR、注入、mass assignment、参数污染）；
+  - **自建测试工具面**：动态 payload 生成引擎、时序盲注提取器、布尔差分 harness（已含于 Intruder）、JWT/反序列化构造助手、浏览器页面内 JS 工具箱、OOB 交互（已有）；
+  - **代理面**：可选 mitmproxy/Caido 与 ZAP 并列，作为语义化流量 journal 的抓包源；
+  - **词库面**：SecLists 接入（目录/参数/子域/弱口令/特殊 payload），供 Intruder 与目录发现工具按需读取；
+  - **Kali 安装清单**（进入本里程碑后先列清单确认再安装）：zaproxy、mitmproxy、seclists、wfuzz/arjun、jwt_tool、ysoserial、phpggc、responder 等；
+  - 验收：以上工具全部进 Tool Runtime 目录并可由 Agent 按需调用；ZAP/契约测试与 ChannelTestJournal 归因联动。
 
 ## 4. 每项验收标准
 

@@ -82,6 +82,15 @@ POC_TOOL_IDS = frozenset(
     }
 )
 CVE_TOOL_IDS = frozenset({"cve_lookup"})
+GOVERNANCE_TOOL_IDS = frozenset(
+    {
+        "action_classify",
+        "action_register",
+        "action_mark_executed",
+        "action_rollback",
+        "roe_check",
+    }
+)
 DIRECT_TOOL_PREFERRED = (
     # Agent/product orchestration tools are always exposed so multi-agent and
     # Skill flows are first-class function calls instead of hidden wrappers.
@@ -105,6 +114,11 @@ DIRECT_TOOL_PREFERRED = (
     "poc_contract_verify",
     "poc_contract_list",
     "cve_lookup",
+    "action_classify",
+    "action_register",
+    "action_mark_executed",
+    "action_rollback",
+    "roe_check",
     "skill_search",
     "skill_load",
     "skill_unload",
@@ -2407,6 +2421,8 @@ class _TaskToolRuntime:
             return self._call_poc_tool(tool_id, arguments)
         if tool_id in CVE_TOOL_IDS:
             return self._call_cve_lookup(arguments)
+        if tool_id in GOVERNANCE_TOOL_IDS:
+            return self._call_governance_tool(tool_id, arguments)
         if tool_id == "test_identity_read":
             return self._call_test_identity_read(arguments)
         if tool_id == "test_identity_register":
@@ -2479,6 +2495,8 @@ class _TaskToolRuntime:
                 return self._call_poc_tool(tool_id, arguments)
             if tool_id in CVE_TOOL_IDS:
                 return self._call_cve_lookup(arguments)
+            if tool_id in GOVERNANCE_TOOL_IDS:
+                return self._call_governance_tool(tool_id, arguments)
         else:
             confirmed = self._consume_tool_gate(tool_id, arguments)
         tool_id = _canonical_knowledge_tool_id(tool_id)
@@ -4086,6 +4104,102 @@ class _TaskToolRuntime:
             request_arguments=arguments,
         )
 
+    def _call_governance_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        engagement = quote(self.config.engagement_id, safe="")
+        actor = quote(self.config.actor_id, safe="")
+        try:
+            if tool_id == "action_classify":
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/actions:classify",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "tool_id": str(arguments.get("tool_id") or ""),
+                        "arguments": dict(arguments.get("arguments") or {}),
+                    },
+                )
+                summary = (
+                    f"Action {response.get('tool_id')} score={response.get('destructive_score')} "
+                    f"category={response.get('category')} gate={response.get('requires_gate')}"
+                )
+            elif tool_id == "action_register":
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/actions:register",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "tool_id": str(arguments.get("tool_id") or ""),
+                        "summary": str(arguments.get("summary") or ""),
+                        "arguments": dict(arguments.get("arguments") or {}),
+                    },
+                )
+                action = response.get("action") if isinstance(response.get("action"), dict) else {}
+                summary = (
+                    f"Action registered: {action.get('action_id')} "
+                    f"score={action.get('destructive_score')} compensation={action.get('compensation_hint')}"
+                )
+            elif tool_id == "action_mark_executed":
+                action_id = str(arguments.get("action_id") or "").strip()
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/actions/{quote(action_id, safe='')}:execute?actor_id={actor}",
+                    {"actor_id": self.config.actor_id},
+                )
+                action = response.get("action") if isinstance(response.get("action"), dict) else {}
+                summary = f"Action {action_id} marked {action.get('status')}."
+            elif tool_id == "action_rollback":
+                action_id = str(arguments.get("action_id") or "").strip()
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/actions/{quote(action_id, safe='')}:rollback",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "note": str(arguments.get("note") or ""),
+                    },
+                )
+                action = response.get("action") if isinstance(response.get("action"), dict) else {}
+                summary = f"Action {action_id} marked {action.get('status')} (rollback note recorded)."
+            elif tool_id == "roe_check":
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/roe:check",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "tool_id": str(arguments.get("tool_id") or ""),
+                        "arguments": dict(arguments.get("arguments") or {}),
+                    },
+                )
+                reasons = response.get("reasons") or ()
+                summary = (
+                    f"RoE check {'ALLOWED' if response.get('allowed') else 'DENIED'} for "
+                    f"{response.get('tool_id')} (score={response.get('destructive_score')})."
+                    + (f" reasons: {'; '.join(str(item) for item in reasons[:5])}" if reasons else "")
+                )
+            else:
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="invalid_arguments",
+                    summary=f"Unknown governance tool: {tool_id}",
+                    stdout={"tool_id": tool_id, "error": "unknown_governance_tool"},
+                    stderr="unknown_governance_tool",
+                    command=("control-plane", "governance", "unknown"),
+                    request_arguments=arguments,
+                )
+        except Exception as exc:  # noqa: BLE001 - governance failures become repairable observations
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="failed",
+                summary=f"{tool_id} failed: {type(exc).__name__}: {exc}",
+                stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("control-plane", "governance", tool_id),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="success",
+            summary=summary,
+            stdout=response,
+            stderr="",
+            command=("control-plane", "governance", tool_id),
+            request_arguments=arguments,
+        )
+
     def _call_external_mcp_tool(
         self,
         tool_id: str,
@@ -5466,6 +5580,13 @@ def _initial_messages(
                 "and treat known CVE candidates as high-priority channel hypotheses. Add them to the "
                 "channel next_action or verification queue before generic fuzzing when the version is "
                 "affected by a known vulnerability."
+            ),
+            "governance_policy": (
+                "Before executing any high-risk or target-mutating action (write/exploit/persist, or when "
+                "unsure), call roe_check(tool_id=..., arguments=...) first; if denied, stop and choose "
+                "another path. For approved state-changing actions, action_register(...) before execution, "
+                "action_mark_executed after it completes, and action_rollback with a note when compensation "
+                "is performed."
             ),
             "agent_coordination": (
                 "You can organize work with other Agents through the agent_* tools. "
