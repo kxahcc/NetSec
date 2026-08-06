@@ -221,6 +221,64 @@ tools:
         method: GET
     retry_strategies: [try_http_https, follow_redirects, reduce_timeout]
 
+  - id: http_replay
+    binary: netsec-web-traffic
+    category: web_validation
+    phases: [web_validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 60
+    input_schema:
+      template_id: optional_string
+      method: optional_enum_get_post_put_patch_delete_options_head
+      url: optional_url
+      headers: optional_string_map
+      query_params: optional_string_array_map
+      body: optional_string
+      body_type: optional_enum_none_raw_form_json
+      timeout_seconds: optional_integer
+      reason: optional_string
+    output_parser: http_response_summary
+    policy:
+      defaults:
+        method: GET
+    retry_strategies: [reduce_timeout]
+
+  - id: http_intruder
+    binary: netsec-web-traffic
+    category: web_validation
+    phases: [web_validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 60
+    max_timeout_seconds: 300
+    input_schema:
+      template_id: optional_string
+      method: optional_enum_get_post_put_patch_delete_options_head
+      url: optional_url
+      headers: optional_string_map
+      query_params: optional_string_array_map
+      body: optional_string
+      body_type: optional_enum_none_raw_form_json
+      insertion_point: string
+      payloads: string_array
+      status_codes: optional_integer_array
+      length_min: optional_integer
+      length_max: optional_integer
+      regex: optional_string
+      time_ratio_gt: optional_number
+      boolean_diff: optional_boolean
+      length_delta_threshold: optional_integer
+      timeout_seconds: optional_integer
+      reason: optional_string
+    output_parser: intruder_differential_parser
+    policy:
+      defaults:
+        boolean_diff: true
+        length_delta_threshold: 50
+    retry_strategies: [reduce_timeout]
+
   - id: whatweb_fingerprint
     binary: whatweb
     category: web_enumeration

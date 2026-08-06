@@ -65,6 +65,7 @@ AGENT_GRAPH_TOOL_IDS = frozenset(
 )
 INTERACTION_TOOL_IDS = frozenset({"interaction_start", "interaction_poll"})
 ATTACK_CHAIN_TOOL_IDS = frozenset({"attack_chain_view", "attack_chain_advance"})
+WEB_TRAFFIC_TOOL_IDS = frozenset({"http_replay", "http_intruder"})
 DIRECT_TOOL_PREFERRED = (
     # Agent/product orchestration tools are always exposed so multi-agent and
     # Skill flows are first-class function calls instead of hidden wrappers.
@@ -78,6 +79,8 @@ DIRECT_TOOL_PREFERRED = (
     "interaction_poll",
     "attack_chain_view",
     "attack_chain_advance",
+    "http_replay",
+    "http_intruder",
     "skill_search",
     "skill_load",
     "skill_unload",
@@ -2372,6 +2375,8 @@ class _TaskToolRuntime:
             return self._call_interaction_tool(tool_id, arguments)
         if tool_id in ATTACK_CHAIN_TOOL_IDS:
             return self._call_attack_chain_tool(tool_id, arguments)
+        if tool_id in WEB_TRAFFIC_TOOL_IDS:
+            return self._call_web_traffic_tool(tool_id, arguments)
         if tool_id == "test_identity_read":
             return self._call_test_identity_read(arguments)
         if tool_id == "test_identity_register":
@@ -2436,6 +2441,8 @@ class _TaskToolRuntime:
                 return self._call_interaction_tool(tool_id, arguments)
             if tool_id in ATTACK_CHAIN_TOOL_IDS:
                 return self._call_attack_chain_tool(tool_id, arguments)
+            if tool_id in WEB_TRAFFIC_TOOL_IDS:
+                return self._call_web_traffic_tool(tool_id, arguments)
         else:
             confirmed = self._consume_tool_gate(tool_id, arguments)
         tool_id = _canonical_knowledge_tool_id(tool_id)
@@ -3455,6 +3462,252 @@ class _TaskToolRuntime:
                 stdout={"query": query, "error_type": type(exc).__name__, "error": str(exc)},
                 stderr=str(exc),
                 command=("control-plane", "knowledge", "network-context:fetch"),
+                request_arguments=arguments,
+            )
+
+    def _call_web_traffic_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        if tool_id == "http_replay":
+            return self._call_http_replay(arguments)
+        if tool_id == "http_intruder":
+            return self._call_http_intruder(arguments)
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="invalid_arguments",
+            summary=_localized(
+                self.envelope,
+                f"未知 Web 流量工具：{tool_id}",
+                f"Unknown web traffic tool: {tool_id}",
+            ),
+            stdout={"tool_id": tool_id, "error": "unknown_web_traffic_tool"},
+            stderr="unknown_web_traffic_tool",
+            command=("web-traffic", "unknown"),
+            request_arguments=arguments,
+        )
+
+    def _ensure_web_traffic_template(self, arguments: dict[str, Any]) -> str:
+        template_id = str(arguments.get("template_id") or "").strip()
+        if template_id:
+            return template_id
+        url = str(arguments.get("url") or "").strip()
+        if not url:
+            return ""
+        try:
+            payload = self.client.post_json(
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/web-traffic/templates",
+                {
+                    "actor_id": self.config.actor_id,
+                    "label": str(arguments.get("label") or "agent-created"),
+                    "method": str(arguments.get("method") or "GET"),
+                    "url": url,
+                    "headers": dict(arguments.get("headers") or {}),
+                    "query_params": {
+                        str(key): [str(item) for item in (values or [])]
+                        for key, values in (arguments.get("query_params") or {}).items()
+                    },
+                    "body": str(arguments.get("body") or ""),
+                    "body_type": str(arguments.get("body_type") or "none"),
+                    "cookies": dict(arguments.get("cookies") or {}),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - template creation failures are observable
+            return ""
+        return str((payload or {}).get("template_id") or "")
+
+    def _call_http_replay(self, arguments: dict[str, Any]) -> Any:
+        template_id = self._ensure_web_traffic_template(arguments)
+        if not template_id:
+            return self._synthetic_result(
+                tool_id="http_replay",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    "http_replay 需要 template_id 或内联 url（模板自动创建）。",
+                    "http_replay requires template_id or an inline url (template is created automatically).",
+                ),
+                stdout={"error": "template_or_url_required"},
+                stderr="template_or_url_required",
+                command=("web-traffic", "replay", ""),
+                request_arguments=arguments,
+            )
+        payload: dict[str, Any] = {
+            "actor_id": self.config.actor_id,
+            "template_id": template_id,
+            "timeout_seconds": max(1, min(60, _safe_int(arguments.get("timeout_seconds"), default=15))),
+        }
+        if arguments.get("method"):
+            payload["method"] = str(arguments["method"])
+        if arguments.get("headers"):
+            payload["headers_override"] = dict(arguments["headers"])
+        if arguments.get("query_params"):
+            payload["query_params_override"] = {
+                str(key): [str(item) for item in (values or [])]
+                for key, values in arguments["query_params"].items()
+            }
+        if arguments.get("body") is not None:
+            payload["body_override"] = str(arguments["body"])
+        try:
+            response = self.client.post_json(
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/web-traffic/replay",
+                payload,
+            )
+            error = str(response.get("error") or "")
+            response_status = response.get("response_status")
+            ok = bool(response_status is not None and not error)
+            summary = _localized(
+                self.envelope,
+                (
+                    f"Replay {response.get('method')} {response.get('url')} → HTTP "
+                    f"{response_status}（{response.get('response_length')}B / {response.get('duration_ms')}ms）。"
+                    if ok
+                    else f"Replay 失败：{error}"
+                ),
+                (
+                    f"Replay {response.get('method')} {response.get('url')} -> HTTP "
+                    f"{response_status} ({response.get('response_length')}B / {response.get('duration_ms')}ms)."
+                    if ok
+                    else f"Replay failed: {error}"
+                ),
+            )
+            return self._synthetic_result(
+                tool_id="http_replay",
+                status="success" if ok else "failed",
+                summary=summary,
+                stdout=response,
+                stderr=error,
+                command=("web-traffic", "replay", str(response.get("url") or "")),
+                request_arguments=arguments,
+            )
+        except Exception as exc:  # noqa: BLE001 - replay failures become repairable observations
+            return self._synthetic_result(
+                tool_id="http_replay",
+                status="failed",
+                summary=_localized(
+                    self.envelope,
+                    f"http_replay 失败：{type(exc).__name__}: {exc}",
+                    f"http_replay failed: {type(exc).__name__}: {exc}",
+                ),
+                stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("web-traffic", "replay", ""),
+                request_arguments=arguments,
+            )
+
+    def _call_http_intruder(self, arguments: dict[str, Any]) -> Any:
+        payloads = arguments.get("payloads")
+        if not isinstance(payloads, (list, tuple)) or not payloads:
+            return self._synthetic_result(
+                tool_id="http_intruder",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    "http_intruder 需要非空 payloads 列表。",
+                    "http_intruder requires a non-empty payloads list.",
+                ),
+                stdout={"error": "payloads_required"},
+                stderr="payloads_required",
+                command=("web-traffic", "intruder", ""),
+                request_arguments=arguments,
+            )
+        insertion_point = str(arguments.get("insertion_point") or "").strip()
+        if not insertion_point:
+            return self._synthetic_result(
+                tool_id="http_intruder",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    "http_intruder 需要 insertion_point（如 query:id / json:name / header:X）。",
+                    "http_intruder requires insertion_point (e.g. query:id / json:name / header:X).",
+                ),
+                stdout={"error": "insertion_point_required"},
+                stderr="insertion_point_required",
+                command=("web-traffic", "intruder", ""),
+                request_arguments=arguments,
+            )
+        template_id = self._ensure_web_traffic_template(arguments)
+        if not template_id:
+            return self._synthetic_result(
+                tool_id="http_intruder",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    "http_intruder 需要 template_id 或内联 url（模板自动创建）。",
+                    "http_intruder requires template_id or an inline url (template is created automatically).",
+                ),
+                stdout={"error": "template_or_url_required"},
+                stderr="template_or_url_required",
+                command=("web-traffic", "intruder", ""),
+                request_arguments=arguments,
+            )
+        conditions: dict[str, Any] = {}
+        for key in (
+            "status_codes",
+            "length_min",
+            "length_max",
+            "regex",
+            "time_ratio_gt",
+            "boolean_diff",
+            "length_delta_threshold",
+        ):
+            if arguments.get(key) is not None:
+                conditions[key] = arguments[key]
+        try:
+            response = self.client.post_json(
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/web-traffic/intruder:run",
+                {
+                    "actor_id": self.config.actor_id,
+                    "template_id": template_id,
+                    "insertion_point": insertion_point,
+                    "payloads": [str(item) for item in payloads[:200]],
+                    "match_conditions": conditions,
+                    "timeout_seconds": max(1, min(60, _safe_int(arguments.get("timeout_seconds"), default=15))),
+                },
+            )
+            results = response.get("results") if isinstance(response.get("results"), list) else []
+            matched = [item for item in results if isinstance(item, dict) and item.get("matched")]
+            summary = _localized(
+                self.envelope,
+                f"Intruder 完成：{len(results)} payloads，{len(matched)} 命中（插入点 {insertion_point}）。",
+                f"Intruder completed: {len(results)} payload(s), {len(matched)} matched (insertion point {insertion_point}).",
+            )
+            stdout = {
+                "run_id": response.get("run_id") or "",
+                "insertion_point": insertion_point,
+                "baseline": response.get("baseline") or {},
+                "matched_count": len(matched),
+                "matched_preview": [
+                    {
+                        "index": item.get("index"),
+                        "payload": item.get("payload"),
+                        "response_status": item.get("response_status"),
+                        "response_length": item.get("response_length"),
+                        "duration_ms": item.get("duration_ms"),
+                        "match_flags": item.get("match_flags"),
+                        "response_preview": (item.get("response_preview") or "")[:300],
+                    }
+                    for item in matched[:10]
+                ],
+            }
+            return self._synthetic_result(
+                tool_id="http_intruder",
+                status="success" if str(response.get("status") or "") == "completed" else "failed",
+                summary=summary,
+                stdout=stdout,
+                stderr="",
+                command=("web-traffic", "intruder", insertion_point),
+                request_arguments=arguments,
+            )
+        except Exception as exc:  # noqa: BLE001 - intruder failures become repairable observations
+            return self._synthetic_result(
+                tool_id="http_intruder",
+                status="failed",
+                summary=_localized(
+                    self.envelope,
+                    f"http_intruder 失败：{type(exc).__name__}: {exc}",
+                    f"http_intruder failed: {type(exc).__name__}: {exc}",
+                ),
+                stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("web-traffic", "intruder", insertion_point),
                 request_arguments=arguments,
             )
 

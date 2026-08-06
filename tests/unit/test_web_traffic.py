@@ -1,16 +1,14 @@
 from __future__ import annotations
 
 import sys
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-import httpx
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from agent.core.tool_registry import ToolRegistry  # noqa: E402
 from netsec_control_plane.web_traffic import (  # noqa: E402
     HttpRequestTemplate,
     IntruderMatchCondition,
@@ -24,33 +22,44 @@ from netsec_control_plane.web_traffic import (  # noqa: E402
 )
 
 
-class _ProbeHandler(BaseHTTPRequestHandler):
-    def do_GET(self) -> None:  # noqa: N802
-        query = parse_qs(urlparse(self.path).query)
+class _FakeResponse:
+    def __init__(self, status_code: int, text: str) -> None:
+        self.status_code = status_code
+        self.text = text
+        self.content = text.encode("utf-8")
+        self.headers = {}
+
+
+class _FakeClient:
+    """Deterministic stand-in for httpx.Client used by the intruder engine."""
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        params: dict[str, object] | None = None,
+        content: str | None = None,
+        timeout: int | float | None = None,
+        follow_redirects: bool = True,
+    ) -> _FakeResponse:
+        query = parse_qs(urlparse(url).query)
+        for key, value in (params or {}).items():
+            if isinstance(value, (list, tuple)):
+                query.setdefault(str(key), [str(item) for item in value])
+            else:
+                query.setdefault(str(key), [str(value)])
         value = (query.get("id") or [""])[0]
         if value == "boom":
-            self.send_response(500)
-            self.end_headers()
-            self.wfile.write(b"error boom")
-        elif value == "slow":
+            return _FakeResponse(500, "error boom")
+        if value == "slow":
             time.sleep(0.25)
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"ok slow")
-        else:
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"ok")
+            return _FakeResponse(200, "ok slow")
+        return _FakeResponse(200, "ok")
 
-    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+    def close(self) -> None:
         return
-
-
-def _start_server() -> tuple[ThreadingHTTPServer, str]:
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _ProbeHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    return server, f"http://127.0.0.1:{server.server_address[1]}"
 
 
 def test_intelligence_extracts_params_markers_and_insertion_points() -> None:
@@ -132,43 +141,35 @@ def test_build_request_substitutes_all_insertion_point_kinds() -> None:
 
 
 def test_run_intruder_evaluates_differential_match_conditions() -> None:
-    server, base_url = _start_server()
-    try:
-        template = HttpRequestTemplate(
-            template_id="t-intruder",
-            engagement_id="eng-1",
-            url=f"{base_url}/search",
-            query_params={"id": ["1"]},
-        )
-        client = httpx.Client(timeout=5, follow_redirects=True)
-        try:
-            baseline, results, summary = run_intruder(
-                template,
-                insertion_point="query:id",
-                payloads=("normal", "boom", "slow"),
-                match_conditions=IntruderMatchCondition(
-                    status_codes=(500,),
-                    time_ratio_gt=1.5,
-                    boolean_diff=True,
-                    length_delta_threshold=10,
-                ),
-                client=client,
-                timeout_seconds=5,
-            )
-        finally:
-            client.close()
-        by_payload = {result.payload: result for result in results}
-        assert by_payload["boom"].matched is True
-        assert "status" in by_payload["boom"].match_flags
-        assert "boolean_diff" in by_payload["boom"].match_flags
-        assert by_payload["slow"].matched is True
-        assert "time" in by_payload["slow"].match_flags
-        assert by_payload["normal"].matched is False
-        assert baseline["response_status"] == 200
-        assert "3 payloads" in summary
-    finally:
-        server.shutdown()
-        server.server_close()
+    template = HttpRequestTemplate(
+        template_id="t-intruder",
+        engagement_id="eng-1",
+        url="https://app.example.test/search",
+        query_params={"id": ["1"]},
+    )
+    client = _FakeClient()
+    baseline, results, summary = run_intruder(
+        template,
+        insertion_point="query:id",
+        payloads=("normal", "boom", "slow"),
+        match_conditions=IntruderMatchCondition(
+            status_codes=(500,),
+            time_ratio_gt=1.5,
+            boolean_diff=True,
+            length_delta_threshold=10,
+        ),
+        client=client,
+        timeout_seconds=5,
+    )
+    by_payload = {result.payload: result for result in results}
+    assert by_payload["boom"].matched is True
+    assert "status" in by_payload["boom"].match_flags
+    assert "boolean_diff" in by_payload["boom"].match_flags
+    assert by_payload["slow"].matched is True
+    assert "time" in by_payload["slow"].match_flags
+    assert by_payload["normal"].matched is False
+    assert baseline["response_status"] == 200
+    assert "3 payloads" in summary
 
 
 def test_intruder_run_store_persistence(tmp_path: Path) -> None:
@@ -220,3 +221,17 @@ def test_url_allowed_by_scope_guards_targets() -> None:
         allowed_roots=roots,
         denied_patterns=(r"/admin",),
     )
+
+
+def test_web_traffic_tools_registered_in_registry() -> None:
+    registry = ToolRegistry.from_file(
+        Path(__file__).resolve().parents[2] / "configs" / "tool-registry.yaml"
+    )
+    replay = registry.get("http_replay")
+    assert replay is not None
+    assert replay.category == "web_validation"
+    intruder = registry.get("http_intruder")
+    assert intruder is not None
+    schema = intruder.input_schema or {}
+    assert "payloads" in schema
+    assert "insertion_point" in schema

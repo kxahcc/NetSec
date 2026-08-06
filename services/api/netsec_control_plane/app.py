@@ -493,6 +493,7 @@ from .test_identities import (
     TestIdentityStore,
 )
 from .channel_journal import (
+    ChannelAttempt,
     ChannelJournalEntryResponse,
     ChannelJournalListResponse,
     ChannelJournalRecordRequest,
@@ -12969,6 +12970,23 @@ def create_app(
             intelligence=intelligence.model_dump(mode="json"),
         )
         http_exchange_store.record(exchange)
+        _project_web_traffic_channel_attempt(
+            active_channel_journal_store,
+            engagement_id=engagement_id,
+            channel_id=url.strip().lower(),
+            label=url,
+            target=url,
+            attempt_id=f"attempt_{exchange.exchange_id}",
+            tool_id="http_replay",
+            status="failed" if error else "completed",
+            summary="replay" if not error else f"replay failed: {error}",
+            failure_category=(
+                "waf_blocked"
+                if response_status in {403, 429} or "challenge" in response_text[:400].lower()
+                else ""
+            ),
+            duration_ms=duration_ms,
+        )
         return ReplayResponse(
             exchange_id=exchange.exchange_id,
             template_id=request.template_id,
@@ -13053,6 +13071,22 @@ def create_app(
             intelligence=intelligence.model_dump(mode="json"),
         )
         http_exchange_store.record(exchange)
+        _project_web_traffic_channel_attempt(
+            active_channel_journal_store,
+            engagement_id=engagement_id,
+            channel_id=template.url.strip().lower(),
+            label=template.url,
+            target=template.url,
+            attempt_id=f"attempt_{exchange.exchange_id}",
+            tool_id="http_intruder",
+            status="completed" if completed.status == "completed" else "failed",
+            summary=(
+                f"intruder {len(completed.results)} payloads, {matched_count} matched "
+                f"({request.insertion_point})"
+            ),
+            failure_category="",
+            duration_ms=0,
+        )
         active_store.append_event(
             engagement_id,
             event_type="web_traffic.intruder_completed",
@@ -30732,3 +30766,46 @@ def _require_knowledge_document_service(
             detail="SQL-backed Knowledge storage is required for document ingestion and version management.",
         )
     return service
+
+
+def _project_web_traffic_channel_attempt(
+    channel_journal_store: ChannelJournalStore,
+    *,
+    engagement_id: str,
+    channel_id: str,
+    label: str,
+    target: str,
+    attempt_id: str,
+    tool_id: str,
+    status: str,
+    summary: str,
+    failure_category: str,
+    duration_ms: int,
+) -> None:
+    """Project one replay/intruder execution into the channel journal."""
+
+    try:
+        entry = channel_journal_store.ensure(
+            engagement_id,
+            channel_id=channel_id,
+            kind="web",
+            label=label,
+            target=target,
+        )
+        channel_journal_store.append_attempt(
+            engagement_id,
+            entry.channel_id,
+            ChannelAttempt(
+                attempt_id=attempt_id,
+                turn_index=0,
+                tool_id=tool_id,
+                status=status,  # type: ignore[arg-type]
+                summary=summary[:2000],
+                failure_category=failure_category[:160],
+                duration_ms=duration_ms,
+            ),
+        )
+    except Exception:
+        # Channel journaling is a planning/observability aid; it must never
+        # block or fail the web-traffic operation itself.
+        pass
