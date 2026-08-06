@@ -672,6 +672,36 @@ tools:
     output_parser: json_output_parser
     notes: Pull ZAP alerts as candidate findings; alerts need Evidence calibration before becoming report evidence.
 
+  - id: api_contract_import
+    binary: netsec-control-plane
+    category: api_testing
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 90
+    input_schema:
+      source: optional_enum_openapi_swagger_postman
+      name: optional_string
+      base_url: optional_url
+      spec: json
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Import an OpenAPI/Swagger/Postman spec into the endpoint matrix for per-endpoint security testing.
+
+  - id: api_contract_list
+    binary: netsec-control-plane
+    category: api_testing
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: List imported API contracts for the engagement.
+
   - id: spa_snapshot_record
     binary: netsec-control-plane
     category: browser_validation

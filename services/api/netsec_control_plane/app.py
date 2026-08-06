@@ -575,6 +575,12 @@ from .zap_bridge import (
     zap_scan_id,
     zap_status_percent,
 )
+from .api_contracts import (
+    ApiContract,
+    ApiContractImportRequest,
+    ApiContractListResponse,
+    ApiContractStore,
+)
 from .stage_gates import (
     StageGateEvaluateRequest,
     StageGateListResponse,
@@ -3195,6 +3201,7 @@ def create_app(
         active_settings.subagent_consistency_path
     )
     active_spa_snapshot_store = SpaSnapshotStore(active_settings.spa_snapshots_path)
+    active_api_contract_store = ApiContractStore(active_settings.api_contracts_path)
     active_model_config_store = model_config_store or LocalModelConfigStore(
         active_settings.model_defaults,
         config_path=Path(active_settings.model_config_path),
@@ -3642,6 +3649,7 @@ def create_app(
     app.state.learning_loop_store = active_learning_loop_store
     app.state.subagent_consistency_store = active_subagent_consistency_store
     app.state.spa_snapshot_store = active_spa_snapshot_store
+    app.state.api_contract_store = active_api_contract_store
     app.state.host_run_scheduler = active_host_scheduler
     app.state.agent_worker_daemon = agent_worker_daemon
     _mount_operator_console(app)
@@ -14233,6 +14241,60 @@ def create_app(
         if snapshot is None:
             raise ContractViolation("spa snapshot not found")
         return snapshot
+
+    @app.post(
+        "/engagements/{engagement_id}/api-contracts:import",
+        response_model=ApiContract,
+    )
+    def import_api_contract(
+        engagement_id: str,
+        request: ApiContractImportRequest,
+    ) -> ApiContract:
+        active_store.get_engagement(engagement_id)
+        if not request.spec:
+            raise ContractViolation("api contract spec is empty")
+        contract = active_api_contract_store.create(engagement_id, request)
+        active_store.append_event(
+            engagement_id,
+            event_type="api_contract.imported",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.api_contract_event/1",
+                "contract_id": contract.contract_id,
+                "source": contract.source,
+                "name": contract.name,
+                "base_url": contract.base_url,
+                "endpoint_count": len(contract.endpoints),
+            },
+        )
+        return contract
+
+    @app.get(
+        "/engagements/{engagement_id}/api-contracts",
+        response_model=ApiContractListResponse,
+    )
+    def list_api_contracts(engagement_id: str) -> ApiContractListResponse:
+        active_store.get_engagement(engagement_id)
+        contracts = tuple(
+            contract.model_dump(mode="json")
+            for contract in active_api_contract_store.list(engagement_id)
+        )
+        return ApiContractListResponse(
+            engagement_id=engagement_id,
+            contracts=contracts,
+            count=len(contracts),
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/api-contracts/{contract_id}",
+        response_model=ApiContract,
+    )
+    def get_api_contract(engagement_id: str, contract_id: str) -> ApiContract:
+        active_store.get_engagement(engagement_id)
+        contract = active_api_contract_store.get(engagement_id, contract_id)
+        if contract is None:
+            raise ContractViolation("api contract not found")
+        return contract
 
     @app.get("/engagements/{engagement_id}/channel-graph")
     def channel_graph_snapshot(engagement_id: str) -> dict[str, Any]:

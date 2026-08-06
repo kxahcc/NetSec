@@ -103,6 +103,7 @@ ZAP_TOOL_IDS = frozenset(
         "zap_findings",
     }
 )
+API_CONTRACT_TOOL_IDS = frozenset({"api_contract_import", "api_contract_list"})
 DIRECT_TOOL_PREFERRED = (
     # Agent/product orchestration tools are always exposed so multi-agent and
     # Skill flows are first-class function calls instead of hidden wrappers.
@@ -139,6 +140,8 @@ DIRECT_TOOL_PREFERRED = (
     "zap_active_scan",
     "zap_scan_status",
     "zap_findings",
+    "api_contract_import",
+    "api_contract_list",
     "skill_search",
     "skill_load",
     "skill_unload",
@@ -2447,6 +2450,8 @@ class _TaskToolRuntime:
             return self._call_spa_snapshot_tool(tool_id, arguments)
         if tool_id in ZAP_TOOL_IDS:
             return self._call_zap_tool(tool_id, arguments)
+        if tool_id in API_CONTRACT_TOOL_IDS:
+            return self._call_api_contract_tool(tool_id, arguments)
         if tool_id == "test_identity_read":
             return self._call_test_identity_read(arguments)
         if tool_id == "test_identity_register":
@@ -2525,6 +2530,8 @@ class _TaskToolRuntime:
                 return self._call_spa_snapshot_tool(tool_id, arguments)
             if tool_id in ZAP_TOOL_IDS:
                 return self._call_zap_tool(tool_id, arguments)
+            if tool_id in API_CONTRACT_TOOL_IDS:
+                return self._call_api_contract_tool(tool_id, arguments)
         else:
             confirmed = self._consume_tool_gate(tool_id, arguments)
         tool_id = _canonical_knowledge_tool_id(tool_id)
@@ -4409,6 +4416,74 @@ class _TaskToolRuntime:
             request_arguments=arguments,
         )
 
+    def _call_api_contract_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        base = f"/engagements/{quote(self.config.engagement_id, safe='')}/api-contracts"
+        try:
+            if tool_id == "api_contract_import":
+                spec = arguments.get("spec")
+                if not isinstance(spec, dict) or not spec:
+                    return self._synthetic_result(
+                        tool_id=tool_id,
+                        status="invalid_arguments",
+                        summary="api_contract_import requires a spec object (OpenAPI/Postman JSON).",
+                        stdout={"error": "spec_required"},
+                        stderr="spec_required",
+                        command=("control-plane", "api-contracts", "import"),
+                        request_arguments=arguments,
+                    )
+                response = self.client.post_json(
+                    f"{base}:import",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "source": str(arguments.get("source") or "openapi"),
+                        "name": str(arguments.get("name") or ""),
+                        "base_url": str(arguments.get("base_url") or ""),
+                        "spec": spec,
+                    },
+                )
+                endpoints = response.get("endpoints") or ()
+                summary = (
+                    f"API contract imported: {response.get('contract_id')} "
+                    f"({len(endpoints)} endpoints, source={response.get('source')})."
+                )
+            elif tool_id == "api_contract_list":
+                response = self.client.get_json(base)
+                contracts = (
+                    response.get("contracts")
+                    if isinstance(response.get("contracts"), list)
+                    else []
+                )
+                summary = f"{len(contracts)} API contract(s) available."
+            else:
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="invalid_arguments",
+                    summary=f"Unknown API contract tool: {tool_id}",
+                    stdout={"tool_id": tool_id, "error": "unknown_api_contract_tool"},
+                    stderr="unknown_api_contract_tool",
+                    command=("control-plane", "api-contracts", "unknown"),
+                    request_arguments=arguments,
+                )
+        except Exception as exc:  # noqa: BLE001 - contract failures become repairable observations
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="failed",
+                summary=f"{tool_id} failed: {type(exc).__name__}: {exc}",
+                stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("control-plane", "api-contracts", tool_id),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="success",
+            summary=summary,
+            stdout=response,
+            stderr="",
+            command=("control-plane", "api-contracts", tool_id),
+            request_arguments=arguments,
+        )
+
     def _call_external_mcp_tool(
         self,
         tool_id: str,
@@ -5791,6 +5866,12 @@ def _initial_messages(
                 "and treat known CVE candidates as high-priority channel hypotheses. Add them to the "
                 "channel next_action or verification queue before generic fuzzing when the version is "
                 "affected by a known vulnerability."
+            ),
+            "api_contract_policy": (
+                "When the target exposes an API spec (swagger, openapi.json, Postman export), import it "
+                "with api_contract_import(source=..., base_url=..., spec=...) and use the endpoint matrix "
+                "to plan per-endpoint security tests (auth, IDOR, injection, mass assignment) instead of "
+                "guessing endpoints."
             ),
             "governance_policy": (
                 "Before executing any high-risk or target-mutating action (write/exploit/persist, or when "
