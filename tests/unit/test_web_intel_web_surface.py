@@ -35,6 +35,15 @@ def test_web_surface_probe_profile_defaults_enable_tech_detect() -> None:
     assert profile.dry_run is True
 
 
+def test_httpx_tech_detect_skipped_without_dit_model(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    asset = approved_asset()
+    profile = WebSurfaceProbeProfile(dry_run=True, httpx_tech_detect=True)
+    commands = list(_commands_for_asset(asset, "https://www.example.test", profile=profile))
+    httpx_command = next(command for command in commands if command.tool_name == "httpx")
+    assert "-td=false" in httpx_command.argv
+
+
 class FakeWebSurfaceRunner:
     def __init__(self, outputs: dict[str, str]) -> None:
         self.outputs = outputs

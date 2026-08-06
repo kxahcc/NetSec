@@ -1581,6 +1581,8 @@ def _commands_for_asset(
     urls = _candidate_urls(target)
     host = _host_for_tools(target)
     if profile.include_httpx and _tool_enabled("httpx", selected):
+        dit_model = Path.home() / ".dit" / "model.json"
+        tech_detect = bool(profile.httpx_tech_detect and dit_model.is_file())
         for url in urls:
             yield WebSurfaceProbeCommand(
                 tool_name="httpx",
@@ -1592,7 +1594,7 @@ def _commands_for_asset(
                     "-json",
                     "-silent",
                     "-title",
-                    "-td=true" if profile.httpx_tech_detect else "-td=false",
+                    "-td=true" if tech_detect else "-td=false",
                     "-status-code",
                     "-location",
                     "-timeout",
