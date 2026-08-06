@@ -1,23 +1,52 @@
 # NetSec Agent V2
 
-面向授权安全测试的 Web Agent 平台：用一句话描述目标和测试意图，系统自主完成资产发现、Web 攻击面分析、主机漏洞验证、证据判定、报告与经验沉淀，全程可规划、可执行、可恢复、可追溯。
+面向授权安全测试的 Web Agent 平台：用一句话描述目标和测试意图，系统自主完成资产发现、Web 攻击面分析、主机漏洞验证、证据判定、报告与经验沉淀。大模型负责规划与路径决策，LangGraph 负责持久状态与人工中断，Scope、Rules of Engagement、Evidence Judge 与动作治理负责确定性安全边界。仅用于自有资产、明确授权目标、靶场和安全研发环境。
 
-大模型负责规划与路径决策，LangGraph 负责持久状态与人工中断，Scope、Rules of Engagement、Evidence Judge 与动作治理负责确定性安全边界。仅用于自有资产、明确授权目标、靶场和安全研发环境。
+## 功能亮点
+
+**智能编排**
+
+- 自然语言入口 + Plan-then-Execute：先产出执行步骤链，中途可追加/纠正指令，新目标需确认卡。
+- 两阶段测试模型：Stage 1 资产攻击面识别 → Stage 2 深测（Web 通道主线 + 直接 IP/服务主线，最终汇合到服务器侧）。
+- 通道级状态（ChannelTestJournal + FADE）：每个攻击通道持久记录尝试、失败归因、证据、难度与下一步，恢复不靠模型记忆。
+- 多 Agent 协作：子 Agent 继承授权范围、消息可中断模型调用、并行执行、生命周期一致性自动检查。
+
+**验证可信**
+
+- 双通道 Canary：≥2 个独立通道或 OOB 回调命中才确认，模型自述不作为证据。
+- Evidence Judge 独立复核：artifact 哈希复核、canary confirmed 校验、结构化差分。
+- PoC 契约：每个证据升级绑定显式输入与成功判据，判据命中才升级。
+
+**工具与情报**
+
+- Web 测试工具面：Repeater/Intruder（差分模糊测试）、挑战感知浏览器、SPA 快照、OOB 回调、ZAP（后端已就绪）。
+- 指纹 → CVE 情报闭环；Knowledge 混合检索（BM25 + 向量 + 图谱 + 重排）；Skills 按需加载与强制注入。
+- MCP 服务器级审批接入外部能力。
+
+**治理与安全**
+
+- Rules of Engagement：范围、方法、破坏性上限、认证/Canary/OOB 许可，越界动作平台层拒绝。
+- 破坏性指数 0–4、补偿动作、执行/回滚审计；阶段质量门阻止带病推进。
+
+**可观测与沉淀**
+
+- 全程时间线 + 运行统计（阶段漏斗、工具使用、难度分布）+ 深测看板（ChannelGraph）。
+- 学习闭环：失败归因 → skill 推荐/蒸馏 → 审核入库；Pause/Continue/Checkpoint/Fork/跨重启恢复。
 
 ## 核心能力
 
 | 能力 | 说明 |
 | --- | --- |
-| 自然语言入口 | Plan-then-Execute，中途可追加指令、新目标需确认卡 |
-| 两阶段测试模型 | Stage 1 资产攻击面识别 → Stage 2 深测（Web 通道 + Host proof-loop） |
-| 通道级状态 | ChannelTestJournal + FADE：尝试/归因/证据/难度，恢复不靠模型记忆 |
-| 验证独立于模型 | 双通道 Canary、Evidence Judge 结构化复核、PoC 契约 |
-| Web 测试工具面 | Repeater/Intruder、挑战感知浏览器、SPA 快照、OOB 回调 |
-| 情报与治理 | 指纹→CVE 闭环、RoE、破坏性指数、阶段质量门 |
-| 多 Agent 协作 | 子 Agent 继承授权范围、消息中断、并行执行、一致性检查 |
-| 知识沉淀 | Knowledge 混合检索、Skills 按需加载、学习闭环蒸馏 |
-| 可观测 | 全程时间线、运行统计、深测看板（ChannelGraph） |
-| 长任务可靠 | Pause/Continue/Checkpoint/Fork/跨重启恢复 |
+| 资产攻击面识别 | 子域/资产发现、归属边界、Web/API 评估、覆盖状态、关联簇、攻击路径 |
+| 主机深测 | 通道验证（L1'–L3'）与 L1–L5 proof-loop、跨主机攻击链（顺序门禁/证据继承/回滚） |
+| 通道级状态 | ChannelTestJournal + FADE：尝试/归因/证据/难度/推荐 |
+| 验证体系 | 双通道 Canary、Evidence Judge 独立复核、PoC 契约、OOB 回调 |
+| Web 工具面 | Repeater/Intruder、浏览器会话、SPA 快照、ZAP |
+| 情报与知识 | 指纹→CVE、Knowledge 混合检索、Skills 按需加载、MCP |
+| 治理 | RoE、破坏性指数、补偿/回滚、阶段质量门 |
+| 多 Agent | 子 Agent、消息中断、并行执行、一致性检查 |
+| 可观测 | 时间线、运行统计、深测看板 |
+| 长任务 | Pause/Continue/Checkpoint/Fork/跨重启恢复 |
 
 ## 工作方式
 
@@ -36,13 +65,13 @@
 
 ```mermaid
 flowchart LR
-    Web["Web 控制台<br/>会话/资产/Host/报告/设置/深测看板"]
+    Web[Web 控制台<br/>会话 - 资产 - Host - 报告 - 设置 - 深测看板]
     API[FastAPI 控制面]
-    Graph["LangGraph 状态机<br/>Stage1 + Stage2 子图"]
-    Worker["Agent Worker<br/>LiteLLM 模型路由 + Tool Runtime + MCP"]
-    State["通道状态/Canary/流量/Browser/PoC/治理/遥测"]
-    DB[("PostgreSQL / SQLite")]
-    KB["知识栈<br/>pgvector + OpenSearch + Neo4j + TEI"]
+    Graph[LangGraph 状态机<br/>Stage1 与 Stage2 子图]
+    Worker[Agent Worker<br/>LiteLLM 模型路由 与 Tool Runtime 与 MCP]
+    State[通道状态 与 Canary 与 流量 与 治理 与 遥测]
+    DB[(PostgreSQL 或 SQLite)]
+    KB[知识栈<br/>pgvector 与 OpenSearch 与 Neo4j 与 TEI]
     Web --> API
     API --> Graph
     Graph --> Worker
@@ -63,7 +92,7 @@ npm --prefix apps/web ci && npm --prefix apps/web run build
 python -m netsec_control_plane --host 127.0.0.1 --port 8000
 ```
 
-打开 `http://127.0.0.1:8000/app/`，按首次配置顺序设置模型、风险模式、RoE、Knowledge 与 MCP。
+打开 `http://127.0.0.1:8000/app/`，按首次配置顺序完成：设置模型与角色路由 → 选择风险模式 → 配置 Rules of Engagement → 检查数据库/Embedding/重排/搜索/图谱 → 探测并审核 MCP → 导入 Knowledge → 检查 Skills → 新建会话并创建首个任务。
 
 ## 文档
 
