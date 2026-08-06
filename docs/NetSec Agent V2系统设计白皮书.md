@@ -2,7 +2,16 @@
 
 ## 1. 设计目标与设计原则
 
-NetSec Agent V2 是面向授权安全测试的长任务 Agent 平台。系统的核心目标不是把一组扫描命令包装成聊天界面，而是建立一条可规划、可执行、可审核、可恢复、可追溯的测试链路：用户通过 Web 描述目标和测试意图，大模型负责理解目标、提出计划、选择工具、分析观察结果和修正路径；LangGraph 负责持久状态、条件路由、人工中断、Checkpoint、Resume 和 Fork；工具运行时与 MCP Connector 把实际能力以结构化 Tool 暴露给模型；Scope、Policy、Human Gate、Rules of Engagement 与 Evidence Judge 保留确定性约束，不交给模型自由解释；Knowledge、Skills、通道状态和报告共享统一引用体系，避免上下文中出现无法追溯的结论。
+NetSec Agent V2 是面向授权安全测试的长任务 Agent 平台。核心目标不是把一组扫描命令包装成聊天界面，而是建立一条可规划、可执行、可审核、可恢复、可追溯的测试链路。链路各环节的职责分工如下：
+
+| 环节 | 承担者 | 职责 |
+| --- | --- | --- |
+| 用户描述目标 | Web 控制台 | 自然语言输入、配置、审核与审计 |
+| 理解与规划 | 大模型 | 目标理解、计划、工具选择、观察分析、路径修正 |
+| 状态推进 | LangGraph | 持久状态、条件路由、人工中断、Checkpoint/Resume/Fork |
+| 实际执行 | Tool Runtime + MCP Connector | 以结构化 Tool 暴露能力并执行 |
+| 确定性约束 | Scope / Policy / Human Gate / RoE / Evidence Judge | 不交给模型自由解释的安全边界 |
+| 引用体系 | Knowledge / Skills / 通道状态 / 报告 | 统一可追溯，避免无来源结论 |
 
 系统遵循一组相互支撑的设计原则：
 
@@ -120,7 +129,16 @@ flowchart LR
 
 ## 4. 两阶段测试模型
 
-两阶段划分来自安全测试中两个性质不同的问题。资产阶段首先回答“哪些对象属于授权范围、它们之间是什么关系、哪些入口值得继续”；Host 阶段再回答“某个明确目标上的假设能否被现场证据证明”。如果把两者放在一个连续扫描循环中，候选域名、共享基础设施和第三方服务容易被误当成可主动验证目标，多个 Host 的证据也容易混在一起。Stage 1 与 Stage 2 通过版本化 PentestHandoff 交换已批准目标、服务观察、候选假设、Knowledge citation、Skill refs 和 Evidence refs。
+两阶段划分来自安全测试中两个性质不同的问题，二者不是简单的前后页面，而是两个证据与风险边界：
+
+| 维度 | Stage 1 资产攻击面识别 | Stage 2 主机深测 |
+| --- | --- | --- |
+| 核心问题 | 哪些对象属于授权范围、关系如何、哪些入口值得继续 | 明确目标上的假设能否被现场证据证明 |
+| 证据级别 | 观测级（candidate、覆盖、关联簇、攻击路径） | proof-loop（L1'–L5、Command Primitive） |
+| 风险边界 | 不投递载荷、不主动验证 | 高风险动作经人工门 + RoE + 破坏性指数 |
+| 交接 | 通过版本化 PentestHandoff 交换已批准目标、服务观察、候选假设、Knowledge citation、Skill refs 与 Evidence refs | 独立 Host Run 证据命名空间 |
+
+如果把两阶段放进一个连续扫描循环，候选域名、共享基础设施和第三方服务容易被误当成可主动验证目标，多个 Host 的证据也容易混在一起。
 
 ### 4.1 Stage 1：资产攻击面识别
 
@@ -316,15 +334,37 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 
 ### 7.1 语义化流量 journal 与 Burp 形态工具
 
-每次 HTTP 相关工具执行（curl/httpx/nuclei/ffuf/browser/replay/intruder）自动投影为 ExchangeIntelligence：参数表、Cookie、认证标记、WAF/挑战标记、技术栈提示与可注入插入点清单。模型读取语义而不是原始报文。
+每次 HTTP 相关工具执行（curl/httpx/nuclei/ffuf/browser/replay/intruder）自动投影为 ExchangeIntelligence，模型读取语义而不是原始报文：
 
-在此基础上提供 Burp 形态原语：HttpRequestTemplate（Repeater）支持 query/form/json/header/body/path 六类插入点的请求编辑与重放；Intruder 对单个插入点跑 payload 集，按状态码、长度区间、正则、时间窗与布尔差分（相对基线）五种判据独立打标。所有重放与模糊测试执行前经过 RoE 与 Scope 校验，结果自动进通道状态、交换历史与证据轨迹。
+| 投影字段 | 内容 |
+| --- | --- |
+| 参数表 | query/form/json 参数及其取值 |
+| Cookie | 请求携带的会话与追踪 Cookie |
+| 认证标记 | login/session/jwt/token/oauth 等信号 |
+| WAF/挑战标记 | challenge/captcha/waf/瑞数/Cloudflare/Akamai 等信号 |
+| 技术栈提示 | nginx/apache/php/java/spring/node 等指纹 |
+| 插入点 | 每个参数 → `query:<key>` / `json:<key>` 等可测插入点 |
+
+在此基础上提供 Burp 形态原语：
+
+| 原语 | 能力 | 判定/约束 |
+| --- | --- | --- |
+| HttpRequestTemplate（Repeater） | query/form/json/header/body/path 六类插入点的请求编辑与重放 | 执行前 RoE + Scope 校验 |
+| Intruder | 单个插入点跑 payload 集 | 状态码 / 长度区间 / 正则 / 时间窗 / 布尔差分五种判据独立打标 |
+
+所有重放与模糊测试结果自动进入通道状态、交换历史与证据轨迹。
 
 ### 7.2 挑战感知浏览器 harness
 
-现代 Web 目标常被 JS 挑战（瑞数/Cloudflare/Akamai/AWS WAF）或验证码门禁。系统维护持久浏览器会话：Cookie 存储与复用、挑战分类（从响应头/正文/状态识别并给出推荐动作）、已解决状态在 correlation group 内共享。`browser_verify` 支持加载/保存 cookie jar 与页面内 JS 执行（evaluate）；`browser_challenge_solve` 观察级执行挑战页面并收集可重放 Cookie。
+现代 Web 目标常被 JS 挑战（瑞数/Cloudflare/Akamai/AWS WAF）或验证码门禁。系统通过持久浏览器会话解决“挑战只过一次、会话处处复用”：
 
-SPA 快照记录 JS 重型页面的路由、API 调用、DOM 特征与页面内 JS 求值结果，配合 `spa-js-surface-mapping` Skill 让 JS-only 端点不被漏掉。
+| 能力 | 工具/机制 | 作用 |
+| --- | --- | --- |
+| 会话持久化 | `browser_session_*` | Cookie 存储与复用，已解决状态在 correlation group 内共享 |
+| 挑战分类 | `browser_session_observe` + 挑战检测 | 从响应头/正文/状态识别挑战类型并给出推荐动作（browser_solve / captcha_human） |
+| 挑战执行 | `browser_challenge_solve` | 观察级执行挑战页面，等待 network idle，收集可重放 Cookie |
+| 页面验证 | `browser_verify` | 加载/保存 cookie jar、页面内 JS 执行（evaluate） |
+| SPA 快照 | `spa_snapshot_record` | 记录路由、API 调用、DOM 特征与 JS 求值结果，配合 `spa-js-surface-mapping` 不漏 JS-only 端点 |
 
 ## 8. 情报与工具面
 
@@ -373,11 +413,29 @@ SPA 快照记录 JS 重型页面的路由、API 调用、DOM 特征与页面内 
 
 ### 8.3 工具面扩充（M5）
 
-面向真实 Web 测试场景，工具面持续扩充：ZAP 集成（守护进程 + API 适配器：被动/主动扫描、spider、上下文与认证、会话复用）；API 契约测试（OpenAPI/Swagger/Postman 导入 → 端点矩阵 → 每端点安全测试）；自建测试工具（动态 payload 生成引擎、时序盲注提取器、JWT/反序列化构造助手、页面内 JS 工具箱）；可选 mitmproxy/Caido 代理；SecLists 词库接入。所有工具进入 Tool Runtime 目录并可与通道状态归因联动。
+面向真实 Web 测试场景，工具面按以下方向持续扩充（接入后补全工具表细节）：
+
+| 方向 | 内容 | 验收 |
+| --- | --- | --- |
+| ZAP 集成 | 守护进程 + API 适配器：被动/主动扫描、spider、上下文与认证、会话复用 | `zap_*` 进入 Tool Runtime 并与通道归因联动 |
+| API 契约测试 | OpenAPI/Swagger/Postman 导入 → 端点矩阵 → 每端点安全测试 | 契约导入后自动生成可验证端点清单 |
+| 自建测试工具 | 动态 payload 生成引擎、时序盲注提取器、JWT/反序列化构造助手、页面内 JS 工具箱 | 全部进 Tool Runtime 目录 |
+| 代理面 | mitmproxy / Caido 作为可选抓包代理源 | 与语义化流量 journal 同源 |
+| 词库 | SecLists 目录/参数/子域/弱口令/payload 词库 | Intruder 与目录发现按需读取 |
 
 ### 8.4 MCP
 
-MCP 是外部能力边界：服务器配置 → 只读 probe → `tools/list` 目录原子刷新 → 用户审核服务器来源/启动方式/完整目录 → 服务器级批准与启用 → 当前及以后发现的工具整体可用。每个 MCP 子进程只接收该连接器允许的密钥；MCP 公共情报按 Knowledge 处理，不能自动升级为目标观察证据。
+MCP 是外部能力边界，接入与治理路线：
+
+| 步骤 | 动作 | 说明 |
+| --- | --- | --- |
+| 1 | 服务器配置 | stdio 命令或 HTTP 地址，保存密钥白名单 |
+| 2 | 只读 probe | 仅 `initialize` 与 `tools/list`，不执行工具 |
+| 3 | 目录原子刷新 | 保存完整工具目录与 Schema |
+| 4 | 用户审核 | 服务器来源、启动方式、完整能力目录 |
+| 5 | 服务器级批准与启用 | 当前及以后发现的工具整体可用 |
+
+每个 MCP 子进程只接收该连接器允许的密钥；MCP 公共情报按 Knowledge 处理，不能自动升级为目标观察证据。
 
 ## 9. 动作治理与授权边界
 
@@ -387,7 +445,17 @@ MCP 是外部能力边界：服务器配置 → 只读 probe → `tools/list` �
 
 ### 9.2 破坏性指数、补偿与回滚
 
-每个工具调用按破坏性指数分类：读 0 / 扫描 1 / 探测 2 / 写入 3 / 持久化 4；参数内嵌 `rm -rf`、`DROP TABLE`、`DELETE FROM`、`shutdown` 等标记自动升级。写操作自动生成补偿动作（删除创建文件、恢复记录、撤销账号/token、移除 webshell），高风险动作要求人工门 + 回滚预案。注册 → 执行 → 回滚全程持久审计，动作台账在 Web 可见。
+每个工具调用按破坏性指数分类，参数内嵌 `rm -rf`、`DROP TABLE`、`DELETE FROM`、`shutdown` 等标记自动升级：
+
+| 指数 | 类别 | 示例 | 补偿/门禁 |
+| --- | --- | --- | --- |
+| 0 | 读 | 资源读取、检索 | 无 |
+| 1 | 扫描 | nmap、nuclei、http_replay GET | 无 |
+| 2 | 探测 | sqlmap_safe_probe、http_replay POST | 无（RoE 校验） |
+| 3 | 写入 | 文件写入、上传 | 登记补偿动作 + 人工门 |
+| 4 | 持久化 | RCE、webshell、命令破坏 | 强制人工门 + 回滚预案 |
+
+写操作自动生成补偿动作（删除创建文件、恢复记录、撤销账号/token、移除 webshell）。动作生命周期为注册 → 执行 → 回滚，全程持久审计，动作台账在 Web 可见。
 
 ### 9.3 阶段质量门（Stage Gate）
 
@@ -397,7 +465,23 @@ MCP 是外部能力边界：服务器配置 → 只读 probe → `tools/list` �
 
 ### 10.1 LangGraph 执行主干
 
-全局图包含十一个产品节点：`operator_intake`、`scope_confirmation`、`web_asset_discovery`、`asset_review`、`web_surface_assessment`、`stage1_summary`、`target_selection`、`host_pentest`、`evidence_judge`、`skill_distiller`、`report_recovery`。`NetSecGraphExecutionRuntime` 统一管理 compiled graph、Graph Run、thread/branch、Checkpoint、Resume、Fork 与 Mission/Conversation 映射。图在同一线程上以 Worker 代际为单位推进；服务处理器异常会保留 `handler_mode` 审计信息，路由据此停留在失败节点而不是跳转。
+全局图包含十一个产品节点，`NetSecGraphExecutionRuntime` 统一管理 compiled graph、Graph Run、thread/branch、Checkpoint、Resume、Fork 与 Mission/Conversation 映射：
+
+| 节点 | 角色 | 主要输出 |
+| --- | --- | --- |
+| `operator_intake` | Supervisor | 规范化意图、初始计划、下一步 |
+| `scope_confirmation` | Human Gate | Scope、风险模式、配额和批准资产 |
+| `web_asset_discovery` | Web Asset Intelligence | 候选资产、来源、Knowledge/Evidence 引用 |
+| `asset_review` | Human Gate / 自动批准 | 已批准资产集合 |
+| `web_surface_assessment` | Web Asset Intelligence | Web/API 攻击面、候选发现和阻塞项 |
+| `stage1_summary` | Web Asset Intelligence | 覆盖摘要、缺口、攻击路径与 Handoff 输入 |
+| `target_selection` | Human Gate | Stage 2 目标和 Handoff |
+| `host_pentest` | Host Pentest | Host 子图、观察和证据 |
+| `evidence_judge` | Evidence Judge | 等级校准、降级、修复或接受 |
+| `skill_distiller` | Skill Distiller | 测试经验草稿 |
+| `report_recovery` | Supervisor/Report | 报告生命周期、恢复信息和终态 |
+
+图在同一线程上以 Worker 代际为单位推进；服务处理器异常会保留 `handler_mode` 审计信息，路由据此停留在失败节点而不是跳转。
 
 ### 10.2 规划器与 Plan-then-Execute
 
@@ -429,7 +513,17 @@ flowchart LR
 
 ### 10.5 ChannelGraph 深测看板
 
-深测看板把通道状态、攻击链与 Agent 位置投影为统一图：通道节点（状态、难度、归因、相关性、证据数）、攻击链节点（步骤、当前步、状态）、Agent 节点（谁在测什么），边含 `evidence_link` 与 `working_on`。用户可对单个通道下发结构化转向指令（换工具、暂停、升级为 PoC、调整并行），指令按语义执行并写入审计；看板同时展示共享 blocker 汇总、优先级通道与运行统计。
+深测看板把通道状态、攻击链与 Agent 位置投影为统一图：
+
+| 节点/边 | 内容 | 用途 |
+| --- | --- | --- |
+| 通道节点 | 状态、难度、归因、相关性、证据数 | 一眼看到谁值得继续测 |
+| 攻击链节点 | 步骤、当前步、状态 | 跨主机推进与回滚入口 |
+| Agent 节点 | 谁在测什么 | 并行工作可见 |
+| `evidence_link` 边 | 通道证据与链证据交集 | 证据继承可视化 |
+| `working_on` 边 | Agent 与通道关联 | 归属清晰 |
+
+用户可对单个通道下发结构化转向指令（换工具、暂停、升级为 PoC、调整并行），指令按语义执行并写入审计；看板同时展示共享 blocker 汇总、优先级通道与运行统计。
 
 ## 11. 学习闭环与遥测
 
@@ -455,7 +549,17 @@ flowchart LR
 
 ## 12. LLM 与上下文装配
 
-LiteLLM 是统一模型后端依赖。模型配置分为 Provider、Model、Routing（默认模型与角色覆盖）、Advanced（温度、最大输出、上下文、超时、重试）与 Secret。每个 Agent 节点在调用模型前经过同一条上下文装配链：当前 Engagement/Mission/Conversation/Scope/RoE 状态；当前阶段目标、证据要求、剩余配额和待处理 Gate；最近消息和压缩后的会话摘要；当前角色和阶段可见的工具目录（核心工具强制保留）；用户强制加载的 Skills 与按需加载的 Skill；带 citation 的 Knowledge 检索结果；最近 ToolResultEnvelope 和可延迟读取的 artifact URI；通道状态紧凑摘要；token budget、检索轮次和工具超时约束。
+LiteLLM 是统一模型后端依赖。模型配置维度：
+
+| 维度 | 内容 |
+| --- | --- |
+| Provider | 官方 API、OpenAI-compatible 服务或本地 Ollama 连接信息 |
+| Model | Provider 实际支持的模型 ID，不依赖硬编码列表 |
+| Routing | 默认模型与角色覆盖（Supervisor/Web/Host/Knowledge/Judge/Distiller/Reviewer） |
+| Advanced | 温度、最大输出、上下文、超时、重试与 Provider 特有参数 |
+| Secret | API Key 只写入本地 secret store，不回显完整值 |
+
+每个 Agent 节点在调用模型前经过同一条上下文装配链（见下表），长输出不会完整塞入模型上下文：系统保留摘要、关键事实、结构化字段、Evidence 引用和 `artifact_uri`，模型需要细节时通过资源读取工具执行 head、tail、range、grep 或 JSONPath。Context Assembly 刻意保留四种来源（Knowledge、Skills、Tool/MCP Catalog、Observation/Evidence），不合并成一段“增强 Prompt”。
 
 长输出不会完整塞入模型上下文。系统保留摘要、关键事实、结构化字段、Evidence 引用和 `artifact_uri`；模型需要细节时再通过资源读取工具执行 head、tail、range、grep 或 JSONPath。Context Assembly 刻意保留四种来源（Knowledge、Skills、Tool/MCP Catalog、Observation/Evidence），不合并成一段“增强 Prompt”。
 
@@ -578,7 +682,15 @@ flowchart LR
 
 ## 16. MCP
 
-MCP 用于接入系统外部的工具服务，不替代原生 Tool Runtime。默认 Kali 配置准备 GitHub Security、CVE 和 OSINT 三个 stdio 连接器。服务器配置保存后不立即暴露给模型：先执行只读 probe 保存 `tools/list` 目录，用户审核服务器来源、启动方式和完整能力目录后批准并启用整个服务器；其当前及以后发现的全部工具继承这一决定。每个 MCP 子进程只接收该连接器允许的密钥；MCP 公共情报按 Knowledge 处理。
+MCP 用于接入系统外部的工具服务，不替代原生 Tool Runtime。接入与治理路线见第 8.4 节；默认 Kali 配置准备以下连接器：
+
+| 连接器 | 用途 | 数据性质 |
+| --- | --- | --- |
+| GitHub Security | 代码/仓库安全情报 | Knowledge |
+| CVE | 漏洞情报（VulnCheck/AttackerKB） | Knowledge，配合指纹形成候选 |
+| OSINT | 公开信息检索 | Knowledge |
+
+每个 MCP 子进程只接收该连接器允许的密钥；MCP 公共情报按 Knowledge 处理，不能自动升级为目标观察证据。
 
 ## 17. 持久化、恢复与分支
 
@@ -638,7 +750,14 @@ Web 不改写仓库内默认配置。数据库、Embedding、搜索、图谱和�
 
 ## 21. 工程验证策略
 
-工程验证与产品中的证据原则保持一致：测试不能只证明接口返回成功，还要证明状态推进、工具执行、人工中断、引用和恢复语义一致。验证分为四层：静态验证（Python compileall、TypeScript typecheck、i18n key 检查和 production build）；单元/契约验证（Scope、Policy、工具 parser、Graph、Knowledge、Skills、MCP、报告、通道状态、Canary、流量、治理与恢复）；录制回放（recorded provider 配合 fake tools 验证真实 tool-loop，不用规则 planner 冒充模型）；Kali 实机（真实 LiteLLM、数据栈、Ollama、MCP、原生工具、ZAP/浏览器与授权目标端到端验证）。
+工程验证与产品中的证据原则保持一致：测试不能只证明接口返回成功，还要证明状态推进、工具执行、人工中断、引用和恢复语义一致。验证分四层：
+
+| 层 | 内容 | 承担的证据职责 |
+| --- | --- | --- |
+| 静态验证 | Python compileall、TypeScript typecheck、i18n key 检查、production build | 语法与构建 |
+| 单元/契约验证 | Scope、Policy、工具 parser、Graph、Knowledge、Skills、MCP、报告、通道状态、Canary、流量、治理与恢复 | 结构语义 |
+| 录制回放 | recorded provider + fake tools 验证真实 tool-loop | 不冒充模型的执行语义 |
+| Kali 实机 | 真实 LiteLLM、数据栈、Ollama、MCP、原生工具、ZAP/浏览器与授权目标端到端验证 | 外部依赖与真实行为 |
 
 除测试层外，产品内提供独立的演示/回放通道：以 `demo_mode=true` 创建的 Engagement 是演示项目（默认 `example.test`），嵌入式 Worker 对该项目强制使用录制模型回复并禁用真实工具执行，因此不产生任何真实流量、不依赖模型密钥与外部工具；时间线、任务与证据展示和真实项目一致，演示证据不进入正式报告。
 

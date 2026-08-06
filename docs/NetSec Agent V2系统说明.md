@@ -214,9 +214,17 @@ Skill 使用路线：目录/索引发现 → 轻量元数据（name/description/
 
 ## 12. MCP
 
-MCP 用于接入系统外部的工具服务。默认 Kali 配置准备 GitHub Security、CVE 和 OSINT 三个 stdio 连接器。
+MCP 用于接入系统外部的工具服务。默认 Kali 配置准备 GitHub Security、CVE 和 OSINT 三个 stdio 连接器，接入与治理路线：
 
-服务器配置保存后不会立即暴露给模型：系统先执行只读 probe，保存 `tools/list` 目录；用户审核服务器来源、启动方式和完整能力目录后，批准并启用整个服务器。其当前及以后发现的全部工具继承这一决定。每个 MCP 子进程只接收该连接器允许的密钥，模型 API Key 不会被透传。MCP 返回的公开情报按 Knowledge 处理，不能自动升级为目标观察证据。
+| 步骤 | 动作 | 说明 |
+| --- | --- | --- |
+| 1 | 服务器配置 | stdio 命令或 HTTP 地址，保存密钥白名单 |
+| 2 | 只读 probe | 仅 `initialize` 与 `tools/list`，不执行工具 |
+| 3 | 目录原子刷新 | 保存完整工具目录与 Schema |
+| 4 | 用户审核 | 服务器来源、启动方式、完整能力目录 |
+| 5 | 批准与启用 | 当前及以后发现的工具整体可用 |
+
+每个 MCP 子进程只接收该连接器允许的密钥，模型 API Key 不会被透传。MCP 返回的公开情报按 Knowledge 处理，不能自动升级为目标观察证据。
 
 ## 13. 证据、验证与报告
 
@@ -224,9 +232,11 @@ MCP 用于接入系统外部的工具服务。默认 Kali 配置准备 GitHub Se
 
 验证采用三层独立机制：
 
-1. **双通道 Canary**：Agent 在授权目标中嵌入唯一不可预测值，只有该值在 ≥2 个独立通道（响应/存储/错误页/日志）或 OOB 交互回调中出现，才标记为 confirmed；单通道命中只作为强候选；过期/撤销的 canary 不再参与判定。
-2. **Evidence Judge 独立复核**：accepted 判定必须通过 artifact 独立复核（sha256 + 可读性）与 canary confirmed 校验，可选 baseline/candidate artifact 结构化差分（状态/长度/头/正文相似度/标记变化）；失败自动降级为 needs_evidence 并记录原因。
-3. **PoC 契约**：每个证据升级绑定可重跑 PoC，声明输入与成功判据（canary 回显/状态码/正则/长度/OOB），只有判据命中的结果才升级。
+| 机制 | 规则 | 失败处理 |
+| --- | --- | --- |
+| 双通道 Canary | ≥2 个独立通道（响应/存储/错误页/日志）或 OOB 回调命中才 confirmed | 单通道命中只作强候选；过期/撤销不再参与 |
+| Evidence Judge 独立复核 | accepted 判定通过 artifact 复核（sha256+可读性）与 canary confirmed 校验，可选结构化差分 | 自动降级 needs_evidence 并记录原因 |
+| PoC 契约 | 声明输入与成功判据（canary/状态码/正则/长度/OOB），判据命中才升级 | 未命中保持候选，不进入报告 |
 
 报告生命周期为：`live_summary -> draft -> in_review -> final -> superseded`。最终报告包含 Scope、资产路径、Web Surface、Host 攻击链、Evidence、工具产物、修复建议和审计记录。报告是对持久 Evidence、资产关系、Handoff 和判定状态的阅读投影，避免模型在报告阶段重新解释事实。
 
