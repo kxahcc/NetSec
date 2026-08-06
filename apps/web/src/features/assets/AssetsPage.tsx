@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
-import { Alert, Button, Checkbox, Form, Input, Select, Space } from "antd";
+import { Alert, Button, Checkbox, Form, Input, Pagination, Select, Space } from "antd";
 import { CheckOutlined } from "@ant-design/icons";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
 import { Stage1ResultDetails } from "../../components/agent-execution-details";
@@ -290,6 +290,8 @@ export function AssetsPage({
   const assetReviewActive = Boolean(stageSteps.find((step) => step.id === "asset_review")?.active);
   const [attentionFilter, setAttentionFilter] = useState<"all" | AttentionLevel>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [assetPage, setAssetPage] = useState(1);
+  const [assetsEventCursor, setAssetsEventCursor] = useState("");
   const filteredAssets = assets.filter((asset) => {
     if (attentionFilter !== "all" && attentionLevel(assetAttentionScore(asset)) !== attentionFilter) {
       return false;
@@ -299,6 +301,9 @@ export function AssetsPage({
     }
     return true;
   });
+  const ASSET_PAGE_SIZE = 100;
+  const safeAssetPage = Math.min(assetPage, Math.max(1, Math.ceil(filteredAssets.length / ASSET_PAGE_SIZE)));
+  const visibleAssets = filteredAssets.slice((safeAssetPage - 1) * ASSET_PAGE_SIZE, safeAssetPage * ASSET_PAGE_SIZE);
   const filteredAssetIds = filteredAssets.map((asset) => asset.asset_id);
   const allFilteredSelected = Boolean(
     filteredAssetIds.length && filteredAssetIds.every((assetId) => selectedAssetIds.includes(assetId)),
@@ -324,6 +329,28 @@ export function AssetsPage({
       cancelled = true;
     };
   }, [engagementId, assets.length, webAssessment?.web_surface?.service_observations?.length]);
+
+  useEffect(() => {
+    if (!engagementId) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const payload = (await api.engagementEvents(engagementId, assetsEventCursor)) as {
+          events?: { event_id?: string }[];
+        };
+        const events = payload.events || [];
+        if (events.length > 0) {
+          const last = events[events.length - 1];
+          if (last?.event_id && last.event_id !== assetsEventCursor) {
+            setAssetsEventCursor(last.event_id);
+            onRefresh();
+          }
+        }
+      } catch {
+        // event polling is best-effort and must never break the page
+      }
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [engagementId, assetsEventCursor, onRefresh]);
   const [graphHops, setGraphHops] = useState(2);
   const [graphExpanding, setGraphExpanding] = useState(false);
   const [graphExpand, setGraphExpand] = useState<{ nodes: GraphExpandNode[]; edges: GraphExpandEdge[] } | null>(null);
@@ -995,7 +1022,7 @@ export function AssetsPage({
               </tr>
             </thead>
             <tbody>
-              {filteredAssets.map((asset) => {
+              {visibleAssets.map((asset) => {
                 const expanded = expandedAssetIds.includes(asset.asset_id);
                 const attentionScore = assetAttentionScore(asset);
                 const attention = attentionLevel(attentionScore);
@@ -1086,6 +1113,15 @@ export function AssetsPage({
               ) : null}
             </tbody>
           </table>
+          {filteredAssets.length > ASSET_PAGE_SIZE ? (
+            <Pagination
+              current={safeAssetPage}
+              pageSize={ASSET_PAGE_SIZE}
+              total={filteredAssets.length}
+              onChange={setAssetPage}
+              showSizeChanger={false}
+            />
+          ) : null}
         </div>
       </Panel>
 
