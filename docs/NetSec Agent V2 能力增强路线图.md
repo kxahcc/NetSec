@@ -32,7 +32,7 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 | C0 | ChannelTestJournal + FADE | PentestGPT v2 TDA/记忆 | ✅ 已完成 | - |
 | C5 | 双通道 Canary 验证 | XBOW canary | ✅ 后端已完成 | C0 |
 | C1 | 只读工具并行执行 | XBOW/Strix 并行化 | ✅ 已完成 | - |
-| C2 | 语义化流量 journal + Repeater/Intruder | Mulot / Strix | 🔲 待实现 | C1 |
+| C2 | 语义化流量 journal + Repeater/Intruder | Mulot / Strix | 🟡 后端核心已完成 | C1 |
 | C3 | 挑战感知浏览器 harness | Mulot / Strix | 🔲 待实现 | C2 |
 | C4 | PoC 契约沙箱 | Strix | 🔲 待实现 | C5 |
 | C6 | Evidence Judge 独立复核 | Strix PoC 验证 / XBOW canary | 🔲 待实现 | C5 |
@@ -66,7 +66,7 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 ### M1：工具面（对标 Mulot / Strix）
 
 - C1 只读工具并行执行：同轮独立只读工具调用以 2–3 线程并行，保持结果顺序与事件顺序；EvidenceStore/SessionStore 写入加锁。
-- C2 语义化流量 journal + Repeater/Intruder：自持轻量拦截/抓包 → 流量落库；请求编辑/重放；注入点模糊测试内置差分判据（状态码/长度/正则/时间窗/布尔差分）；与 C0 联动自动归因。
+- C2 语义化流量 journal + Repeater/Intruder：自持轻量拦截/抓包 → 流量落库；请求编辑/重放；注入点模糊测试内置差分判据（状态码/长度/正则/时间窗/布尔差分）；与 C0 联动自动归因。后端核心（ExchangeIntelligence、模板/重放、Intruder 差分引擎、scope 守卫、端点）已完成；待接线 Agent 工具（http_replay/http_intruder）与通道归因联动。
 - C3 挑战感知浏览器 harness：CDP 抓包免 MITM；持续会话与 cookie 持久化；瑞数/Cloudflare/Akamai 挑战识别与重放；SPA 路由/DOM/API 调用图；页面内 JS 工具箱。
 - C4 PoC 契约沙箱：PoC 必须声明输入 + 成功判据（canary 回显/OOB/响应 diff）；脚本版本化可重跑；失败原因自动归因；后台任务资源回收。
 

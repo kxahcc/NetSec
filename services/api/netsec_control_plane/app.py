@@ -332,7 +332,7 @@ from .interactions import (
     InteractionStore,
 )
 from .dns_interactions import DnsInteractionServer
-from .http_exchanges import HttpExchangeStore, exchange_from_envelope
+from .http_exchanges import HttpExchange, HttpExchangeStore, exchange_from_envelope
 from .attack_chains import (
     AttackChainAdvanceRequest,
     advance_attack_chain as advance_attack_chain_execution,
@@ -506,6 +506,21 @@ from .canary_validation import (
     CanaryMutationResponse,
     CanaryObserveRequest,
     CanaryStore,
+)
+from .web_traffic import (
+    HttpRequestTemplate,
+    IntruderRun,
+    IntruderListResponse,
+    IntruderRequest,
+    ReplayRequest,
+    ReplayResponse,
+    TemplateCreateRequest,
+    TemplateListResponse,
+    WebTrafficStore,
+    build_request,
+    intelligence_from_request,
+    run_intruder,
+    url_allowed_by_scope,
 )
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .sql_store import create_control_plane_store
@@ -3079,6 +3094,7 @@ def create_app(
     active_test_identity_store = TestIdentityStore(active_settings.test_identities_path)
     active_channel_journal_store = ChannelJournalStore(active_settings.channel_journal_path)
     active_canary_store = CanaryStore(active_settings.canaries_path)
+    active_web_traffic_store = WebTrafficStore(active_settings.web_traffic_path)
     active_model_config_store = model_config_store or LocalModelConfigStore(
         active_settings.model_defaults,
         config_path=Path(active_settings.model_config_path),
@@ -3515,6 +3531,7 @@ def create_app(
     app.state.test_identity_store = active_test_identity_store
     app.state.channel_journal_store = active_channel_journal_store
     app.state.canary_store = active_canary_store
+    app.state.web_traffic_store = active_web_traffic_store
     app.state.host_run_scheduler = active_host_scheduler
     app.state.agent_worker_daemon = agent_worker_daemon
     _mount_operator_console(app)
@@ -12807,6 +12824,280 @@ def create_app(
             status=record.status,
             canary=record.model_dump(mode="json"),
         )
+
+    @app.get("/engagements/{engagement_id}/web-traffic/exchanges")
+    def list_web_traffic_exchanges(
+        engagement_id: str,
+        limit: int = Query(default=50, ge=1, le=300),
+    ) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        exchanges = tuple(
+            exchange.to_dict()
+            for exchange in http_exchange_store.list(engagement_id, limit=limit)
+        )
+        return {
+            "engagement_id": engagement_id,
+            "exchanges": exchanges,
+            "count": len(exchanges),
+        }
+
+    @app.post(
+        "/engagements/{engagement_id}/web-traffic/templates",
+        response_model=HttpRequestTemplate,
+    )
+    def create_web_traffic_template(
+        engagement_id: str,
+        request: TemplateCreateRequest,
+    ) -> HttpRequestTemplate:
+        active_store.get_engagement(engagement_id)
+        template = active_web_traffic_store.create_template(engagement_id, request)
+        active_store.append_event(
+            engagement_id,
+            event_type="web_traffic.template_created",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.web_traffic_event/1",
+                "template_id": template.template_id,
+                "method": template.method,
+                "url": template.url,
+                "source_exchange_id": template.source_exchange_id,
+            },
+        )
+        return HttpRequestTemplate.model_validate(template.model_dump(mode="json"))
+
+    @app.get(
+        "/engagements/{engagement_id}/web-traffic/templates",
+        response_model=TemplateListResponse,
+    )
+    def list_web_traffic_templates(engagement_id: str) -> TemplateListResponse:
+        active_store.get_engagement(engagement_id)
+        templates = tuple(
+            template.model_dump(mode="json")
+            for template in active_web_traffic_store.list_templates(engagement_id)
+        )
+        return TemplateListResponse(
+            engagement_id=engagement_id,
+            templates=templates,
+            count=len(templates),
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/web-traffic/templates/{template_id}",
+        response_model=HttpRequestTemplate,
+    )
+    def get_web_traffic_template(
+        engagement_id: str,
+        template_id: str,
+    ) -> HttpRequestTemplate:
+        active_store.get_engagement(engagement_id)
+        template = active_web_traffic_store.get_template(engagement_id, template_id)
+        if template is None:
+            raise ContractViolation("web traffic template not found")
+        return HttpRequestTemplate.model_validate(template.model_dump(mode="json"))
+
+    @app.post(
+        "/engagements/{engagement_id}/web-traffic/replay",
+        response_model=ReplayResponse,
+    )
+    def replay_web_traffic_template(
+        engagement_id: str,
+        request: ReplayRequest,
+    ) -> ReplayResponse:
+        engagement = active_store.get_engagement(engagement_id)
+        if engagement.demo_mode:
+            raise ContractViolation("web traffic execution is disabled in demo mode")
+        template = active_web_traffic_store.get_template(engagement_id, request.template_id)
+        if template is None:
+            raise ContractViolation("web traffic template not found")
+        url, headers, query_params, body = build_request(template)
+        if not url_allowed_by_scope(
+            url,
+            allowed_roots=engagement.scope_snapshot.allowed_roots,
+            denied_patterns=engagement.scope_snapshot.denied_patterns,
+        ):
+            raise ContractViolation("web traffic target is outside the approved scope")
+        method = str(request.method or template.method)
+        started = time.perf_counter()
+        error = ""
+        response_status: int | None = None
+        response_headers: dict[str, str] = {}
+        response_text = ""
+        try:
+            with httpx.Client(timeout=request.timeout_seconds, follow_redirects=True) as client:
+                response = client.request(
+                    method,
+                    url,
+                    headers=headers or None,
+                    params={
+                        key: values[0] if len(values) == 1 else values
+                        for key, values in query_params.items()
+                    }
+                    or None,
+                    content=body if body else None,
+                )
+                response_status = response.status_code
+                response_headers = {
+                    key: value for key, value in response.headers.items()
+                } if response.headers else {}
+                response_text = response.text[:800]
+        except Exception as exc:  # noqa: BLE001 - replay errors become observable results
+            error = f"{type(exc).__name__}: {str(exc)[:400]}"
+        duration_ms = max(0, round((time.perf_counter() - started) * 1000))
+        intelligence = intelligence_from_request(
+            url=url,
+            method=method,
+            headers=headers,
+            body=body,
+            response_status=response_status,
+            response_length=len(response_text) if response_text else None,
+            summary="replay" if not error else f"replay failed: {error}",
+            failure_category="",
+        )
+        exchange = HttpExchange(
+            exchange_id=f"http_ex_{uuid.uuid4().hex[:16]}",
+            engagement_id=engagement_id,
+            task_id="",
+            worker_kind="web_traffic_replay",
+            tool_id="http_replay",
+            target=url[:500],
+            method=method[:40],
+            url=url[:800],
+            status=f"HTTP {response_status}" if response_status is not None else "error",
+            returncode=response_status,
+            summary="replay" if not error else f"replay failed: {error}",
+            result_preview=response_text[:1200],
+            intelligence=intelligence.model_dump(mode="json"),
+        )
+        http_exchange_store.record(exchange)
+        return ReplayResponse(
+            exchange_id=exchange.exchange_id,
+            template_id=request.template_id,
+            method=method,
+            url=url,
+            response_status=response_status,
+            response_length=len(response_text) if response_text else None,
+            duration_ms=duration_ms,
+            response_headers=response_headers,
+            response_preview=response_text[:800],
+            error=error[:400],
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/web-traffic/intruder:run",
+        response_model=IntruderRun,
+    )
+    def run_web_traffic_intruder(
+        engagement_id: str,
+        request: IntruderRequest,
+    ) -> IntruderRun:
+        engagement = active_store.get_engagement(engagement_id)
+        if engagement.demo_mode:
+            raise ContractViolation("web traffic execution is disabled in demo mode")
+        template = active_web_traffic_store.get_template(engagement_id, request.template_id)
+        if template is None:
+            raise ContractViolation("web traffic template not found")
+        if not url_allowed_by_scope(
+            template.url,
+            allowed_roots=engagement.scope_snapshot.allowed_roots,
+            denied_patterns=engagement.scope_snapshot.denied_patterns,
+        ):
+            raise ContractViolation("web traffic target is outside the approved scope")
+        run = active_web_traffic_store.create_run(engagement_id, request)
+        try:
+            with httpx.Client(timeout=request.timeout_seconds, follow_redirects=True) as client:
+                baseline, results, summary = run_intruder(
+                    template,
+                    insertion_point=request.insertion_point,
+                    payloads=request.payloads,
+                    match_conditions=request.match_conditions,
+                    client=client,
+                    timeout_seconds=request.timeout_seconds,
+                )
+            completed = active_web_traffic_store.finish_run(
+                run,
+                baseline=baseline,
+                results=results,
+                status="completed",
+                summary=summary,
+            )
+        except Exception as exc:  # noqa: BLE001 - intruder failures are observable
+            completed = active_web_traffic_store.finish_run(
+                run,
+                baseline={},
+                results=(),
+                status="failed",
+                summary=f"intruder failed: {type(exc).__name__}: {str(exc)[:400]}",
+            )
+        intelligence = intelligence_from_request(
+            url=template.url,
+            method=template.method,
+            headers=template.headers,
+            body=template.body,
+            summary=f"intruder {completed.run_id} insertion_point={request.insertion_point}",
+            failure_category="",
+        )
+        matched_count = sum(1 for result in completed.results if result.matched)
+        exchange = HttpExchange(
+            exchange_id=f"http_ex_{uuid.uuid4().hex[:16]}",
+            engagement_id=engagement_id,
+            task_id="",
+            worker_kind="web_traffic_intruder",
+            tool_id="http_intruder",
+            target=template.url[:500],
+            method=template.method,
+            url=template.url[:800],
+            status="completed" if completed.status == "completed" else "error",
+            returncode=None,
+            summary=f"intruder {len(completed.results)} payloads, {matched_count} matched",
+            result_preview=f"run_id={completed.run_id} insertion_point={request.insertion_point}",
+            intelligence=intelligence.model_dump(mode="json"),
+        )
+        http_exchange_store.record(exchange)
+        active_store.append_event(
+            engagement_id,
+            event_type="web_traffic.intruder_completed",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.web_traffic_event/1",
+                "run_id": completed.run_id,
+                "template_id": completed.template_id,
+                "insertion_point": completed.insertion_point,
+                "status": completed.status,
+                "payload_count": len(completed.results),
+                "matched_count": matched_count,
+            },
+        )
+        return completed
+
+    @app.get(
+        "/engagements/{engagement_id}/web-traffic/intruder",
+        response_model=IntruderListResponse,
+    )
+    def list_web_traffic_intruder_runs(engagement_id: str) -> IntruderListResponse:
+        active_store.get_engagement(engagement_id)
+        runs = tuple(
+            run.model_dump(mode="json")
+            for run in active_web_traffic_store.list_runs(engagement_id)
+        )
+        return IntruderListResponse(
+            engagement_id=engagement_id,
+            runs=runs,
+            count=len(runs),
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/web-traffic/intruder/{run_id}",
+        response_model=IntruderRun,
+    )
+    def get_web_traffic_intruder_run(
+        engagement_id: str,
+        run_id: str,
+    ) -> IntruderRun:
+        active_store.get_engagement(engagement_id)
+        run = active_web_traffic_store.get_run(engagement_id, run_id)
+        if run is None:
+            raise ContractViolation("intruder run not found")
+        return run
 
     @app.get("/engagements/{engagement_id}/analytics")
     def engagement_run_analytics(engagement_id: str) -> dict[str, Any]:

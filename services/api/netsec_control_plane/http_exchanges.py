@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from .web_traffic import intelligence_from_request
+
 
 HTTP_EXCHANGE_TOOL_IDS = frozenset(
     {
@@ -52,6 +54,7 @@ class HttpExchange:
     summary: str = ""
     result_preview: str = ""
     artifact_uris: tuple[str, ...] = ()
+    intelligence: dict[str, Any] = field(default_factory=dict)
     observed_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def to_dict(self) -> dict[str, Any]:
@@ -69,6 +72,7 @@ class HttpExchange:
             "summary": self.summary,
             "result_preview": self.result_preview,
             "artifact_uris": list(self.artifact_uris),
+            "intelligence": self.intelligence,
             "observed_at": self.observed_at.isoformat(),
         }
 
@@ -126,6 +130,23 @@ def exchange_from_envelope(
             )
         if uri:
             artifact_uris.append(uri)
+    raw_headers = arguments.get("headers") or {}
+    request_headers = (
+        {str(key): str(value) for key, value in raw_headers.items()}
+        if isinstance(raw_headers, dict)
+        else {}
+    )
+    request_body = str(arguments.get("data") or arguments.get("body") or "")
+    intelligence = intelligence_from_request(
+        url=url,
+        method=method,
+        headers=request_headers,
+        body=request_body,
+        response_status=_int_or_none(getattr(envelope, "response_status", None)),
+        response_length=_int_or_none(getattr(envelope, "response_length", None)),
+        summary=str(getattr(envelope, "summary", "") or ""),
+        failure_category=str(getattr(envelope, "failure_category", "") or ""),
+    )
     return HttpExchange(
         exchange_id=f"http_ex_{uuid.uuid4().hex[:16]}",
         engagement_id=engagement_id,
@@ -140,5 +161,13 @@ def exchange_from_envelope(
         summary=str(getattr(envelope, "summary", "") or "")[:800],
         result_preview=str(getattr(envelope, "result_preview", "") or "")[:1200],
         artifact_uris=tuple(artifact_uris),
+        intelligence=intelligence.model_dump(mode="json"),
         observed_at=getattr(envelope, "observed_at", None) or datetime.now(timezone.utc),
     )
+
+
+def _int_or_none(value: Any) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
