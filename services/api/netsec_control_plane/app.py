@@ -4101,12 +4101,22 @@ def create_app(
         *,
         lightweight: bool = False,
     ) -> AgentRuntimeSnapshot:
+        cache_key = f"{engagement_id}:{1 if lightweight else 0}"
+        events = active_store.list_recent_events(engagement_id, limit=600)
+        signature = _stateful_event_signature(events)
+        with _agent_runtime_cache_lock:
+            cached = _agent_runtime_cache.get(cache_key)
+            if (
+                cached is not None
+                and cached[1] == signature
+                and time.monotonic() - cached[0] <= _AGENT_RUNTIME_CACHE_MAX_AGE_SECONDS
+            ):
+                return cached[2]
         engagement = active_store.get_engagement(engagement_id)
         assets = active_store.list_assets(engagement_id)
         assessment = active_store.get_web_assessment(engagement_id)
         host_runs = active_store.list_host_runs(engagement_id)
-        events = active_store.list_recent_events(engagement_id, limit=600)
-        return build_current_engagement_agent_runtime(
+        result = build_current_engagement_agent_runtime(
             engagement_id=engagement_id,
             engagement=engagement,
             assets=assets,
@@ -4115,6 +4125,12 @@ def create_app(
             events=events,
             lightweight=lightweight,
         )
+        with _agent_runtime_cache_lock:
+            _agent_runtime_cache[cache_key] = (time.monotonic(), signature, result)
+            if len(_agent_runtime_cache) > 64:
+                for key in list(_agent_runtime_cache)[:32]:
+                    _agent_runtime_cache.pop(key, None)
+        return result
 
     def build_current_engagement_agent_runtime(
         *,
@@ -10602,7 +10618,7 @@ def create_app(
         after_event_id: str | None = None,
         max_events: int = Query(default=1000, ge=1, le=5000),
         idle_timeout_seconds: float = Query(default=120.0, ge=0.0, le=300.0),
-        poll_interval_seconds: float = Query(default=2.0, ge=1.0, le=15.0),
+        poll_interval_seconds: float = Query(default=3.0, ge=2.0, le=15.0),
     ) -> StreamingResponse:
         active_store.get_engagement(engagement_id)
 
@@ -10695,7 +10711,7 @@ def create_app(
         after_event_id: str | None = None,
         max_events: int = Query(default=1000, ge=1, le=5000),
         idle_timeout_seconds: float = Query(default=120.0, ge=0.0, le=300.0),
-        poll_interval_seconds: float = Query(default=2.0, ge=1.0, le=15.0),
+        poll_interval_seconds: float = Query(default=3.0, ge=2.0, le=15.0),
     ) -> None:
         await websocket.accept()
         try:
@@ -31734,6 +31750,9 @@ _FLOW_STATE_CACHE_MAX_AGE_SECONDS = 60.0
 _readiness_cache: dict[str, tuple[float, str, ReadinessResponse]] = {}
 _readiness_cache_lock = threading.Lock()
 _READINESS_CACHE_MAX_AGE_SECONDS = 5.0
+_agent_runtime_cache: dict[str, tuple[float, str, AgentRuntimeSnapshot]] = {}
+_agent_runtime_cache_lock = threading.Lock()
+_AGENT_RUNTIME_CACHE_MAX_AGE_SECONDS = 3.0
 _engagements_list_cache: tuple[float, EngagementListResponse] | None = None
 _engagements_list_cache_lock = threading.Lock()
 _ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS = 2.0

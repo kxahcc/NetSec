@@ -317,7 +317,7 @@ export function useEngagementEventFeed({
         afterEventId: eventCursorRef.current || null,
         maxEvents: 1000,
         idleTimeoutSeconds: 120,
-        pollIntervalSeconds: 1,
+        pollIntervalSeconds: 3,
       }),
     );
     socket.onopen = () => {
@@ -438,7 +438,7 @@ export function useEngagementEventFeed({
         afterEventId: eventCursorRef.current || null,
         maxEvents: 1000,
         idleTimeoutSeconds: 120,
-        pollIntervalSeconds: 1,
+        pollIntervalSeconds: 3,
       }),
     );
     source.onopen = () => {

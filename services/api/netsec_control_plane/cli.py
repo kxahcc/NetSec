@@ -386,7 +386,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--agent-worker-poll-interval",
         type=float,
-        default=float(os.getenv("NETSEC_V2_AGENT_WORKER_POLL_INTERVAL", "5")),
+        default=float(os.getenv("NETSEC_V2_AGENT_WORKER_POLL_INTERVAL", "10")),
         help="Seconds between embedded Agent worker scheduling passes.",
     )
     return parser

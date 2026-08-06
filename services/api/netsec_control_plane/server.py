@@ -48,7 +48,7 @@ class ServerSettings(BaseModel):
     knowledge_inbox_path: str = "knowledge/inbox"
     knowledge_inbox_manifest_path: str = "runtime/state/knowledge-inbox-manifest.json"
     agent_worker_mode: Literal["embedded", "external", "disabled"] = "embedded"
-    agent_worker_poll_interval_seconds: float = Field(default=5.0, ge=0.5, le=60.0)
+    agent_worker_poll_interval_seconds: float = Field(default=10.0, ge=1.0, le=60.0)
     agent_worker_max_tasks_per_engagement: int = Field(default=4, ge=1, le=64)
     # Strix-class multi-agent systems do not hard-code a worker count; they
     # bound concurrency by budget/resources instead.  V2 uses a bounded thread
