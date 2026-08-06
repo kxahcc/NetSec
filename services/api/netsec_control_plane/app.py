@@ -10229,6 +10229,7 @@ def create_app(
 
     @app.get("/engagements", response_model=EngagementListResponse)
     def list_engagements() -> EngagementListResponse:
+        global _engagements_list_cache
         with _engagements_list_cache_lock:
             cached = _engagements_list_cache
             if cached is not None and time.monotonic() - cached[0] <= _ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS:
@@ -10255,6 +10256,7 @@ def create_app(
 
     @app.post("/engagements", response_model=EngagementResponse)
     def create_engagement(request: EngagementCreateRequest) -> EngagementResponse:
+        global _engagements_list_cache
         with _engagements_list_cache_lock:
             _engagements_list_cache = None
         record = active_store.create_engagement(request)
@@ -10271,6 +10273,7 @@ def create_app(
         actor_id: str = Query(default="operator", min_length=1, max_length=120),
         reason: str = Query(default="delete engagement from Web UI", max_length=800),
     ) -> EngagementDeleteResponse:
+        global _engagements_list_cache
         with _engagements_list_cache_lock:
             _engagements_list_cache = None
         active_store.get_engagement(engagement_id)
