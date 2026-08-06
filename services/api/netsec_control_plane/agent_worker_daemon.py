@@ -261,6 +261,16 @@ class AgentWorkerDaemon:
         """
 
         try:
+            snapshot = client.get_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
+            )
+        except Exception:  # noqa: BLE001 - snapshot preflight is best-effort.
+            snapshot = {}
+        tasks = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
+        actionable_statuses = {"planned", "ready", "running", "waiting_user", "waiting_agent"}
+        if not any(str(task.get("status") or "") in actionable_statuses for task in tasks if isinstance(task, dict)):
+            return []
+        try:
             client.post_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-runtime:reap-expired-leases",
                 {
