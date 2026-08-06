@@ -64,6 +64,7 @@ class ServerSettings(BaseModel):
     channel_journal_path: str = "runtime/state/channel-journal.json"
     canaries_path: str = "runtime/state/canaries.json"
     web_traffic_path: str = "runtime/state/web-traffic.json"
+    poc_contracts_path: str = "runtime/state/poc-contracts.json"
     interaction_callback_enabled: bool = True
     interaction_callback_host: str = "127.0.0.1"
     interaction_callback_port: int = Field(default=19090, ge=1, le=65535)
@@ -105,6 +106,7 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
             "channel_journal_path": resolve_project_path(settings.channel_journal_path),
             "canaries_path": resolve_project_path(settings.canaries_path),
             "web_traffic_path": resolve_project_path(settings.web_traffic_path),
+            "poc_contracts_path": resolve_project_path(settings.poc_contracts_path),
             "knowledge_inbox_path": resolve_project_path(settings.knowledge_inbox_path),
             "knowledge_inbox_manifest_path": resolve_project_path(settings.knowledge_inbox_manifest_path),
         }
