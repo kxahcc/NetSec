@@ -83,6 +83,7 @@ DIRECT_TOOL_PREFERRED = (
     "skill_suggest",
     "skill_chain",
     "test_identity_read",
+    "test_identity_register",
     # Passive/Web surface and validation workhorses.
     "subfinder",
     "amass_passive",
@@ -2244,6 +2245,8 @@ class _TaskToolRuntime:
             return self._call_attack_chain_tool(tool_id, arguments)
         if tool_id == "test_identity_read":
             return self._call_test_identity_read(arguments)
+        if tool_id == "test_identity_register":
+            return self._call_test_identity_register(arguments)
         if tool_id in {"tool_search", "tool_detail"}:
             catalog_result = self._inspect_control_plane_tools(tool_id, arguments)
             if catalog_result is not None:
@@ -2452,6 +2455,73 @@ class _TaskToolRuntime:
             },
             stderr="",
             command=("control-plane", "test-identities:read", label or identity_id),
+            request_arguments=arguments,
+        )
+
+    def _call_test_identity_register(self, arguments: dict[str, Any]) -> Any:
+        label = str(arguments.get("label") or "").strip()
+        secret = str(arguments.get("secret") or "").strip()
+        if not label or not secret:
+            return self._synthetic_result(
+                tool_id="test_identity_register",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    "test_identity_register 需要 label 与 secret。",
+                    "test_identity_register requires label and secret.",
+                ),
+                stdout={"error": "label_and_secret_required"},
+                stderr="label_and_secret_required",
+                command=("control-plane", "test-identities:create"),
+                request_arguments=arguments,
+            )
+        try:
+            payload = self.client.post_json(
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/test-identities",
+                {
+                    "actor_id": self.config.actor_id,
+                    "label": label,
+                    "kind": str(arguments.get("kind") or "login"),
+                    "target": str(arguments.get("target") or "").strip(),
+                    "username": str(arguments.get("username") or "").strip(),
+                    "secret": secret,
+                    "notes": str(arguments.get("notes") or "").strip(),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - surface as an observation.
+            return self._synthetic_result(
+                tool_id="test_identity_register",
+                status="failed",
+                summary=_localized(
+                    self.envelope,
+                    f"注册测试身份失败：{type(exc).__name__}: {_safe_worker_error_message(exc)}",
+                    f"test identity register failed: {type(exc).__name__}: {_safe_worker_error_message(exc)}",
+                ),
+                stdout={"error": _safe_worker_error_message(exc)},
+                stderr=str(exc),
+                command=("control-plane", "test-identities:create", label),
+                request_arguments=arguments,
+            )
+        identity_id = str(payload.get("identity_id") or "")
+        return self._synthetic_result(
+            tool_id="test_identity_register",
+            status="success",
+            summary=_localized(
+                self.envelope,
+                f"已注册测试身份 {label}（{arguments.get('kind') or 'login'}）。",
+                f"Registered test identity {label} ({arguments.get('kind') or 'login'}).",
+            ),
+            stdout={
+                "identity_id": identity_id,
+                "label": label,
+                "status": str(payload.get("status") or "active"),
+                "usage": (
+                    "The identity is now available to this engagement. Use test_identity_read(label=...) to load "
+                    "it before constructing an authenticated request."
+                ),
+            },
+            stderr="",
+            command=("control-plane", "test-identities:create", label),
             request_arguments=arguments,
         )
 
@@ -4603,10 +4673,11 @@ def _initial_messages(
             "artifact_read_budget_per_task": MAX_RESOURCE_READS_PER_TASK,
             "test_identity_policy": (
                 "Operator-provided test identities (labels, kinds, targets) are listed in test_identities. "
-                "Use test_identity_read(label=...) to load one; the credential/session material is written to a "
-                "run-local artifact and must be read with resource_read before constructing the authenticated "
-                "request. Use them only against approved targets and never repeat secret values in evidence, "
-                "reports or chat."
+                "If the operator shares credentials in the conversation, register them first with "
+                "test_identity_register(label=..., secret=...) so every worker can use them. Then load one with "
+                "test_identity_read(label=...); the credential/session material is written to a run-local artifact "
+                "and must be read with resource_read before constructing the authenticated request. Use identities "
+                "only against approved targets and never repeat secret values in evidence, reports or chat."
             ),
             "agent_coordination": (
                 "You can organize work with other Agents through the agent_* tools. "

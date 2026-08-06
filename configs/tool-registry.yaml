@@ -712,6 +712,24 @@ tools:
     output_parser: generic_command_summary
     notes: "Read an operator-provided test identity (login/session/API key) for this engagement by label or identity_id. The secret is written to a run-local artifact; read it with resource_read before using it against the approved target. Never repeat the secret in evidence, reports or chat."
 
+  - id: test_identity_register
+    binary: internal
+    category: test_identity
+    phases: [target_confirmation, web_enumeration, vulnerability_hypothesis, validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      label: required_text
+      kind: optional_enum_login_session_api_key
+      target: optional_text
+      username: optional_text
+      secret: required_text
+      notes: optional_text
+      reason: required_text
+    output_parser: generic_command_summary
+    notes: "Register an operator-provided test identity (login/session/API key) that was shared in the conversation so authenticated testing can use it later. The secret is stored locally for this engagement, redacted from audit/evidence, and readable through test_identity_read."
+
   - id: local_shell_command
     binary: internal
     category: local_kali
