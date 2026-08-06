@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { Button, Input, Pagination, Select, Tag } from "antd";
+import { Alert, Button, Input, Pagination, Select, Space, Tag } from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
 import { Empty, Panel } from "../../components/ui";
+import { WorkspaceOverview } from "../../components/product-workspace";
 import { api } from "../../api";
+import "./deeptest.css";
 
 type Localizer = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
 type RunAction = (action: () => Promise<unknown> | unknown, label?: string) => void;
@@ -44,6 +46,43 @@ type IntruderRunRow = {
   results?: { matched?: boolean }[];
 };
 
+type GraphNode = { id: string; kind: string; label?: string; status?: string };
+type GraphEdge = { source: string; target: string; kind?: string };
+
+const CHANNEL_PAGE_SIZE = 30;
+const EXCHANGE_PAGE_SIZE = 20;
+const TEMPLATE_PAGE_SIZE = 10;
+const INTRUDER_PAGE_SIZE = 10;
+
+const CHANNEL_STATUS_KEYS: Record<string, string> = {
+  open: "generated.deepTestStatusOpen",
+  in_progress: "generated.deepTestStatusInProgress",
+  validated: "generated.deepTestStatusValidated",
+  rejected: "generated.deepTestStatusRejected",
+  deferred: "generated.deepTestStatusDeferred",
+  done: "generated.deepTestStatusDone",
+};
+
+function statusLabel(status: string | undefined, L: Localizer): string {
+  return L(CHANNEL_STATUS_KEYS[status || ""] || "generated.deepTestStatusUnknown");
+}
+
+function statusColor(status: string | undefined): string {
+  switch (status) {
+    case "validated":
+    case "done":
+      return "green";
+    case "rejected":
+      return "red";
+    case "in_progress":
+      return "blue";
+    case "deferred":
+      return "gold";
+    default:
+      return "default";
+  }
+}
+
 export function DeepTestPage({
   L,
   engagementId,
@@ -60,47 +99,69 @@ export function DeepTestPage({
   const [intruderRuns, setIntruderRuns] = useState<IntruderRunRow[]>([]);
   const [graph, setGraph] = useState<{ nodes?: unknown[]; edges?: unknown[] }>({});
   const [usage, setUsage] = useState<{ by_source?: Record<string, number> }>({});
-  const [learning, setLearning] = useState<{ recommendations?: { recommendation_id: string; failure_mode: string; channel_count: number; suggested_skill_ids: string[] }[] }>({});
+  const [learning, setLearning] = useState<{
+    recommendations?: { recommendation_id: string; failure_mode: string; channel_count: number; suggested_skill_ids: string[] }[];
+  }>({});
   const [steerChannel, setSteerChannel] = useState("");
   const [steerVerdict, setSteerVerdict] = useState("unresolved");
   const [steerNext, setSteerNext] = useState("");
-  const [tick, setTick] = useState(0);
+  const [toolResult, setToolResult] = useState<Record<string, unknown> | null>(null);
+  const [eventsCursor, setEventsCursor] = useState("");
+  const [refreshToken, setRefreshToken] = useState(0);
   const [channelPage, setChannelPage] = useState(1);
   const [exchangePage, setExchangePage] = useState(1);
   const [templatePage, setTemplatePage] = useState(1);
   const [intruderPage, setIntruderPage] = useState(1);
   const [templateForm, setTemplateForm] = useState({ method: "GET", url: "", body: "" });
   const [replayForm, setReplayForm] = useState({ template_id: "", method: "", body_override: "" });
-  const [intruderForm, setIntruderForm] = useState({
-    template_id: "",
-    insertion_point: "",
-    payloads: "",
-    regex: "",
-  });
-  const [toolResult, setToolResult] = useState<Record<string, unknown> | null>(null);
-  const [eventsCursor, setEventsCursor] = useState("");
+  const [intruderForm, setIntruderForm] = useState({ template_id: "", insertion_point: "", payloads: "", regex: "" });
+  const [loading, setLoading] = useState(false);
   const [creatingTemplate, setCreatingTemplate] = useState(false);
   const [replaying, setReplaying] = useState(false);
   const [intruding, setIntruding] = useState(false);
+  const [loadError, setLoadError] = useState("");
 
-  const refresh = useCallback(() => {
-    if (!engagementId) return;
-    void api.channelJournal(engagementId).then((payload: any) => setChannels(payload?.entries || []));
-    void api.canaries(engagementId).then((payload: any) => setCanaries(payload?.canaries || []));
-    void api.webTrafficExchanges(engagementId).then((payload: any) => setExchanges(payload?.exchanges || []));
-    void api.webTrafficTemplates(engagementId).then((payload: any) => setTemplates(payload?.templates || []));
-    void api.webTrafficIntruderRuns(engagementId).then((payload: any) => setIntruderRuns(payload?.runs || []));
-    void api.channelGraph(engagementId).then((payload: any) => setGraph(payload || {}));
-    void api.capabilityUsage(engagementId).then((payload: any) => setUsage(payload || {}));
-    void api.learningRecommendations(engagementId).then((payload: any) => setLearning(payload || {}));
-  }, [engagementId]);
+  const refresh = useCallback(
+    async (initial = false) => {
+      if (!engagementId) return;
+      if (initial) setLoading(true);
+      try {
+        const [channelPayload, canaryPayload, exchangePayload, templatePayload, intruderPayload, graphPayload, usagePayload, learningPayload] =
+          await Promise.all([
+            api.channelJournal(engagementId),
+            api.canaries(engagementId),
+            api.webTrafficExchanges(engagementId),
+            api.webTrafficTemplates(engagementId),
+            api.webTrafficIntruderRuns(engagementId),
+            api.channelGraph(engagementId),
+            api.capabilityUsage(engagementId),
+            api.learningRecommendations(engagementId),
+          ]);
+        setChannels((channelPayload as { entries?: ChannelRow[] })?.entries || []);
+        setCanaries((canaryPayload as { canaries?: CanaryRow[] })?.canaries || []);
+        setExchanges((exchangePayload as { exchanges?: ExchangeRow[] })?.exchanges || []);
+        setTemplates((templatePayload as { templates?: { template_id: string; method: string; url: string }[] })?.templates || []);
+        setIntruderRuns((intruderPayload as { runs?: IntruderRunRow[] })?.runs || []);
+        setGraph((graphPayload as { nodes?: unknown[]; edges?: unknown[] }) || {});
+        setUsage((usagePayload as { by_source?: Record<string, number> }) || {});
+        setLearning((learningPayload as typeof learning) || {});
+        setLoadError("");
+      } catch (error) {
+        setLoadError(error instanceof Error ? error.message : String(error));
+      } finally {
+        if (initial) setLoading(false);
+      }
+    },
+    [engagementId],
+  );
 
   useEffect(() => {
-    refresh();
-    const timer = window.setInterval(refresh, 15000);
-    const onFocus = () => {
-      setTick((value) => value + 1);
-    };
+    void refresh(true);
+  }, [refresh, refreshToken]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => void refresh(false), 15000);
+    const onFocus = () => setRefreshToken((value) => value + 1);
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
     return () => {
@@ -108,21 +169,19 @@ export function DeepTestPage({
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [refresh, tick]);
+  }, [refresh]);
 
   useEffect(() => {
     if (!engagementId) return;
     const timer = window.setInterval(async () => {
       try {
-        const payload = (await api.engagementEvents(engagementId, eventsCursor)) as {
-          events?: { event_id?: string }[];
-        };
+        const payload = (await api.engagementEvents(engagementId, eventsCursor)) as { events?: { event_id?: string }[] };
         const events = payload.events || [];
         if (events.length > 0) {
           const last = events[events.length - 1];
           if (last?.event_id && last.event_id !== eventsCursor) {
             setEventsCursor(last.event_id);
-            setTick((value) => value + 1);
+            setRefreshToken((value) => value + 1);
           }
         }
       } catch {
@@ -135,28 +194,38 @@ export function DeepTestPage({
   const createTemplate = () => {
     if (!engagementId || !templateForm.url.trim()) return;
     runAction(async () => {
-      await api.webTrafficCreateTemplate(engagementId, {
-        actor_id: "operator",
-        method: templateForm.method,
-        url: templateForm.url.trim(),
-        body: templateForm.body,
-        body_type: templateForm.body ? "raw" : "none",
-      });
-      setTemplateForm((value) => ({ ...value, url: "", body: "" }));
-      setTick((value) => value + 1);
+      setCreatingTemplate(true);
+      try {
+        await api.webTrafficCreateTemplate(engagementId, {
+          actor_id: "operator",
+          method: templateForm.method,
+          url: templateForm.url.trim(),
+          body: templateForm.body,
+          body_type: templateForm.body ? "raw" : "none",
+        });
+        setTemplateForm((value) => ({ ...value, url: "", body: "" }));
+        setRefreshToken((value) => value + 1);
+      } finally {
+        setCreatingTemplate(false);
+      }
     }, L("generated.deepTestTemplateFailed"));
   };
 
   const runReplay = () => {
     if (!engagementId || !replayForm.template_id) return;
     runAction(async () => {
-      const result = await api.webTrafficReplay(engagementId, {
-        actor_id: "operator",
-        template_id: replayForm.template_id,
-        ...(replayForm.method ? { method: replayForm.method } : {}),
-        ...(replayForm.body_override ? { body_override: replayForm.body_override } : {}),
-      });
-      setToolResult(result as Record<string, unknown>);
+      setReplaying(true);
+      try {
+        const result = await api.webTrafficReplay(engagementId, {
+          actor_id: "operator",
+          template_id: replayForm.template_id,
+          ...(replayForm.method ? { method: replayForm.method } : {}),
+          ...(replayForm.body_override ? { body_override: replayForm.body_override } : {}),
+        });
+        setToolResult(result as Record<string, unknown>);
+      } finally {
+        setReplaying(false);
+      }
     }, L("generated.deepTestReplayFailed"));
   };
 
@@ -168,15 +237,20 @@ export function DeepTestPage({
       .filter(Boolean);
     if (payloads.length === 0) return;
     runAction(async () => {
-      const result = await api.webTrafficIntruderRun(engagementId, {
-        actor_id: "operator",
-        template_id: intruderForm.template_id,
-        insertion_point: intruderForm.insertion_point.trim(),
-        payloads,
-        ...(intruderForm.regex ? { match_conditions: { regex: intruderForm.regex } } : {}),
-      });
-      setToolResult(result as Record<string, unknown>);
-      setTick((value) => value + 1);
+      setIntruding(true);
+      try {
+        const result = await api.webTrafficIntruderRun(engagementId, {
+          actor_id: "operator",
+          template_id: intruderForm.template_id,
+          insertion_point: intruderForm.insertion_point.trim(),
+          payloads,
+          ...(intruderForm.regex ? { match_conditions: { regex: intruderForm.regex } } : {}),
+        });
+        setToolResult(result as Record<string, unknown>);
+        setRefreshToken((value) => value + 1);
+      } finally {
+        setIntruding(false);
+      }
     }, L("generated.deepTestIntruderFailed"));
   };
 
@@ -191,7 +265,7 @@ export function DeepTestPage({
         next_action: steerNext,
       });
       setSteerNext("");
-      setTick((value) => value + 1);
+      setRefreshToken((value) => value + 1);
     }, L("generated.deepTestSteeringFailed"));
   };
 
@@ -199,134 +273,154 @@ export function DeepTestPage({
     if (!engagementId) return;
     runAction(async () => {
       await api.ignoreLearningRecommendation(engagementId, recommendationId);
-      setTick((value) => value + 1);
+      setRefreshToken((value) => value + 1);
     }, L("generated.deepTestIgnoreLearningFailed"));
   };
 
   const bySource = usage.by_source || {};
-  const nodes = (graph.nodes || []) as { id: string; kind: string; label?: string; status?: string }[];
+  const usageEntries = Object.entries(bySource);
+  const nodes = (graph.nodes || []) as GraphNode[];
+  const edges = (graph.edges || []) as GraphEdge[];
+
+  const templateOptions = templates.map((template) => ({
+    value: template.template_id,
+    label: `${template.method} ${template.url}`,
+  }));
 
   return (
-    <div className="workspace-page">
-      <Panel title="深测看板">
-        <p>{L("generated.deepTestDescription")}</p>
-        <Button icon={<ReloadOutlined />} onClick={() => setTick((value) => value + 1)}>
-          {L("generated.refresh")}
-        </Button>
-      </Panel>
+    <>
+      <WorkspaceOverview
+        eyebrow={L("generated.deepTestEyebrow")}
+        title={L("nav.deeptest")}
+        description={L("generated.deepTestDescription")}
+        metrics={[
+          { value: String(channels.length), label: L("generated.deepTestMetricsChannels") },
+          { value: String(canaries.length), label: L("generated.deepTestMetricsCanaries") },
+          { value: String(exchanges.length), label: L("generated.deepTestMetricsExchanges") },
+          { value: String(intruderRuns.length), label: L("generated.deepTestMetricsIntruderRuns") },
+          { value: String(nodes.length), label: L("generated.deepTestMetricsGraphNodes") },
+        ]}
+        actions={
+          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => setRefreshToken((value) => value + 1)}>
+            {L("generated.refresh")}
+          </Button>
+        }
+      />
 
-      <Panel title={L("generated.deepTestTrafficTools")}>
-        <h4>{L("generated.deepTestCreateTemplate")}</h4>
-        <div className="panel-actions">
-          <Select
-            value={templateForm.method}
-            onChange={(method) => setTemplateForm((value) => ({ ...value, method }))}
-            options={["GET", "POST", "PUT", "PATCH", "DELETE"].map((item) => ({ value: item, label: item }))}
-          />
-          <Input
-            placeholder="https://target/path"
-            value={templateForm.url}
-            onChange={(event) => setTemplateForm((value) => ({ ...value, url: event.target.value }))}
-          />
-          <Input
-            placeholder="body (raw)"
-            value={templateForm.body}
-            onChange={(event) => setTemplateForm((value) => ({ ...value, body: event.target.value }))}
-          />
-          <Button
-            type="primary"
-            loading={creatingTemplate}
-            onClick={() => {
-              setCreatingTemplate(true);
-              createTemplate();
-              window.setTimeout(() => setCreatingTemplate(false), 1200);
-            }}
-          >
-            {L("generated.deepTestCreateTemplate")}
-          </Button>
-        </div>
-        <h4>{L("generated.deepTestReplay")}</h4>
-        <div className="panel-actions">
-          <Select
-            placeholder="template"
-            value={replayForm.template_id || undefined}
-            onChange={(template_id) => setReplayForm((value) => ({ ...value, template_id }))}
-            options={templates.map((template) => ({
-              value: template.template_id,
-              label: `${template.method} ${template.url}`,
-            }))}
-            style={{ minWidth: 320 }}
-          />
-          <Input
-            placeholder="method override"
-            value={replayForm.method}
-            onChange={(event) => setReplayForm((value) => ({ ...value, method: event.target.value }))}
-          />
-          <Input
-            placeholder="body override"
-            value={replayForm.body_override}
-            onChange={(event) => setReplayForm((value) => ({ ...value, body_override: event.target.value }))}
-          />
-          <Button
-            loading={replaying}
-            onClick={() => {
-              setReplaying(true);
-              runReplay();
-              window.setTimeout(() => setReplaying(false), 1200);
-            }}
-          >
-            {L("generated.deepTestReplay")}
-          </Button>
-        </div>
-        <h4>{L("generated.deepTestIntruder")}</h4>
-        <div className="panel-actions">
-          <Select
-            placeholder="template"
-            value={intruderForm.template_id || undefined}
-            onChange={(template_id) => setIntruderForm((value) => ({ ...value, template_id }))}
-            options={templates.map((template) => ({
-              value: template.template_id,
-              label: `${template.method} ${template.url}`,
-            }))}
-            style={{ minWidth: 320 }}
-          />
-          <Input
-            placeholder="insertion_point (query:id / json:name ...)"
-            value={intruderForm.insertion_point}
-            onChange={(event) => setIntruderForm((value) => ({ ...value, insertion_point: event.target.value }))}
-          />
-          <Input
-            placeholder="regex condition (optional)"
-            value={intruderForm.regex}
-            onChange={(event) => setIntruderForm((value) => ({ ...value, regex: event.target.value }))}
-          />
-          <Input.TextArea
-            rows={2}
-            placeholder="payloads, one per line"
-            value={intruderForm.payloads}
-            onChange={(event) => setIntruderForm((value) => ({ ...value, payloads: event.target.value }))}
-          />
-          <Button
-            type="primary"
-            loading={intruding}
-            onClick={() => {
-              setIntruding(true);
-              runIntruder();
-              window.setTimeout(() => setIntruding(false), 1200);
-            }}
-          >
-            {L("generated.deepTestRunIntruder")}
-          </Button>
+      {loadError ? (
+        <Alert
+          type="error"
+          showIcon
+          className="panel span-12"
+          title={L("generated.deepTestLoadFailed")}
+          description={loadError}
+          action={
+            <Button size="small" onClick={() => setRefreshToken((value) => value + 1)}>
+              {L("generated.retry")}
+            </Button>
+          }
+        />
+      ) : null}
+
+      <Panel title={L("generated.deepTestTrafficTools")} eyebrow={L("generated.deepTestTrafficToolsEyebrow")} span="span-8">
+        <div className="deeptest-tool-grid">
+          <section className="deeptest-tool">
+            <h4>{L("generated.deepTestCreateTemplate")}</h4>
+            <p className="muted">{L("generated.deepTestCreateTemplateHint")}</p>
+            <Space direction="vertical" style={{ width: "100%" }}>
+              <Select
+                value={templateForm.method}
+                onChange={(method) => setTemplateForm((value) => ({ ...value, method }))}
+                options={["GET", "POST", "PUT", "PATCH", "DELETE"].map((item) => ({ value: item, label: item }))}
+              />
+              <Input
+                placeholder={L("generated.deepTestUrlPlaceholder")}
+                value={templateForm.url}
+                onChange={(event) => setTemplateForm((value) => ({ ...value, url: event.target.value }))}
+              />
+              <Input
+                placeholder={L("generated.deepTestBodyPlaceholder")}
+                value={templateForm.body}
+                onChange={(event) => setTemplateForm((value) => ({ ...value, body: event.target.value }))}
+              />
+              <Button type="primary" loading={creatingTemplate} onClick={createTemplate}>
+                {L("generated.deepTestCreateTemplate")}
+              </Button>
+            </Space>
+          </section>
+
+          <section className="deeptest-tool">
+            <h4>{L("generated.deepTestReplay")}</h4>
+            <p className="muted">{L("generated.deepTestReplayHint")}</p>
+            <Space direction="vertical" style={{ width: "100%" }}>
+              <Select
+                placeholder={L("generated.deepTestTemplatePlaceholder")}
+                value={replayForm.template_id || undefined}
+                onChange={(template_id) => setReplayForm((value) => ({ ...value, template_id }))}
+                options={templateOptions}
+                allowClear
+              />
+              <Input
+                placeholder={L("generated.deepTestMethodOverridePlaceholder")}
+                value={replayForm.method}
+                onChange={(event) => setReplayForm((value) => ({ ...value, method: event.target.value }))}
+              />
+              <Input
+                placeholder={L("generated.deepTestBodyOverridePlaceholder")}
+                value={replayForm.body_override}
+                onChange={(event) => setReplayForm((value) => ({ ...value, body_override: event.target.value }))}
+              />
+              <Button loading={replaying} onClick={runReplay}>
+                {L("generated.deepTestReplay")}
+              </Button>
+            </Space>
+          </section>
+
+          <section className="deeptest-tool">
+            <h4>{L("generated.deepTestIntruder")}</h4>
+            <p className="muted">{L("generated.deepTestIntruderHint")}</p>
+            <Space direction="vertical" style={{ width: "100%" }}>
+              <Select
+                placeholder={L("generated.deepTestTemplatePlaceholder")}
+                value={intruderForm.template_id || undefined}
+                onChange={(template_id) => setIntruderForm((value) => ({ ...value, template_id }))}
+                options={templateOptions}
+                allowClear
+              />
+              <Input
+                placeholder={L("generated.deepTestInsertionPointPlaceholder")}
+                value={intruderForm.insertion_point}
+                onChange={(event) => setIntruderForm((value) => ({ ...value, insertion_point: event.target.value }))}
+              />
+              <Input
+                placeholder={L("generated.deepTestRegexPlaceholder")}
+                value={intruderForm.regex}
+                onChange={(event) => setIntruderForm((value) => ({ ...value, regex: event.target.value }))}
+              />
+              <Input.TextArea
+                rows={2}
+                placeholder={L("generated.deepTestPayloadsPlaceholder")}
+                value={intruderForm.payloads}
+                onChange={(event) => setIntruderForm((value) => ({ ...value, payloads: event.target.value }))}
+              />
+              <Button type="primary" loading={intruding} onClick={runIntruder}>
+                {L("generated.deepTestRunIntruder")}
+              </Button>
+            </Space>
+          </section>
         </div>
         {toolResult ? (
-          <pre className="tool-result">{JSON.stringify(toolResult, null, 2).slice(0, 2000)}</pre>
+          <details className="deeptest-result" open>
+            <summary>{L("generated.deepTestToolResult")}</summary>
+            <pre className="tool-result-preview">{JSON.stringify(toolResult, null, 2).slice(0, 4000)}</pre>
+          </details>
         ) : null}
       </Panel>
 
-      <Panel title={L("generated.deepTestChannelState")}>
-        <div className="panel-actions">
+      <Panel title={L("generated.deepTestChannelState")} eyebrow={L("generated.deepTestSteerHint")} span="span-4">
+        <div className="panel-actions-stack">
           <Input
-            placeholder="channel_id (URL)"
+            placeholder={L("generated.deepTestSteerChannelPlaceholder")}
             value={steerChannel}
             onChange={(event) => setSteerChannel(event.target.value)}
           />
@@ -334,14 +428,14 @@ export function DeepTestPage({
             value={steerVerdict}
             onChange={setSteerVerdict}
             options={[
-              { value: "unresolved", label: "unresolved" },
-              { value: "confirmed", label: "confirmed" },
-              { value: "refuted", label: "refuted" },
-              { value: "deferred", label: "deferred" },
+              { value: "unresolved", label: L("generated.deepTestVerdictUnresolved") },
+              { value: "confirmed", label: L("generated.deepTestVerdictConfirmed") },
+              { value: "refuted", label: L("generated.deepTestVerdictRefuted") },
+              { value: "deferred", label: L("generated.deepTestVerdictDeferred") },
             ]}
           />
           <Input
-            placeholder="next_action"
+            placeholder={L("generated.deepTestNextActionPlaceholder")}
             value={steerNext}
             onChange={(event) => setSteerNext(event.target.value)}
           />
@@ -352,56 +446,58 @@ export function DeepTestPage({
         {channels.length === 0 ? (
           <Empty>{L("generated.deepTestNoChannels")}</Empty>
         ) : (
-          <div className="data-grid">
-            {channels.slice((channelPage - 1) * 50, channelPage * 50).map((channel) => (
-              <div className="data-card" key={channel.channel_id}>
-                <div className="data-card-title">
-                  <Tag>{channel.kind}</Tag>
-                  <Tag color={channel.status === "validated" ? "green" : channel.status === "rejected" ? "red" : "blue"}>
-                    {channel.status}
-                  </Tag>
-                  <Tag>{channel.verdict}</Tag>
-                  <Tag>{channel.difficulty?.tractability || "unknown"}</Tag>
-                </div>
-                <div className="data-card-body">
+          <div className="product-scroll-list compact">
+            {channels.slice((channelPage - 1) * CHANNEL_PAGE_SIZE, channelPage * CHANNEL_PAGE_SIZE).map((channel) => (
+              <div className="task-row-card" key={channel.channel_id}>
+                <div>
                   <div className="data-card-label">{channel.label || channel.channel_id}</div>
-                  <div>
-                    attempts={channel.attempt_count ?? 0} · failure={channel.dominant_failure_mode || "-"} · group=
-                    {channel.correlation_group || "-"}
+                  <div className="muted">
+                    {L("generated.deepTestChannelSummary", {
+                      attempts: channel.attempt_count ?? 0,
+                      failure: channel.dominant_failure_mode || "-",
+                      group: channel.correlation_group || "-",
+                    })}
                   </div>
                   {channel.next_action ? <div className="muted">{channel.next_action}</div> : null}
                 </div>
+                <div className="deeptest-tags">
+                  <Tag>{channel.kind}</Tag>
+                  <Tag color={statusColor(channel.status)}>{statusLabel(channel.status, L)}</Tag>
+                  <Tag>{channel.verdict ? L(`generated.deepTestVerdict${capitalize(channel.verdict)}`) : "-"}</Tag>
+                  <Tag>{channel.difficulty?.tractability || "-"}</Tag>
+                </div>
               </div>
             ))}
           </div>
         )}
-        {channels.length > 50 ? (
+        {channels.length > CHANNEL_PAGE_SIZE ? (
           <Pagination
             current={channelPage}
-            pageSize={50}
+            pageSize={CHANNEL_PAGE_SIZE}
             total={channels.length}
             onChange={setChannelPage}
             showSizeChanger={false}
+            size="small"
           />
         ) : null}
       </Panel>
 
-      <Panel title={L("generated.deepTestCanaries")}>
+      <Panel title={L("generated.deepTestCanaries")} span="span-4">
         {canaries.length === 0 ? (
           <Empty>{L("generated.deepTestNoCanaries")}</Empty>
         ) : (
-          <div className="data-grid">
+          <div className="product-scroll-list compact">
             {canaries.map((canary) => (
-              <div className="data-card" key={canary.canary_id}>
-                <div className="data-card-title">
-                  <Tag color={canary.status === "confirmed" ? "green" : canary.status === "active" ? "blue" : "default"}>
-                    {canary.status}
-                  </Tag>
-                  <Tag>{canary.kind}</Tag>
-                </div>
-                <div className="data-card-body">
+              <div className="task-row-card" key={canary.canary_id}>
+                <div>
                   <div className="data-card-label">{canary.target}</div>
-                  <div>channels: {canary.seen_channels?.join(", ") || "-"}</div>
+                  <div className="muted">
+                    {L("generated.deepTestSeenChannels", { channels: canary.seen_channels?.join(", ") || "-" })}
+                  </div>
+                </div>
+                <div className="deeptest-tags">
+                  <Tag color={statusColor(canary.status)}>{statusLabel(canary.status, L)}</Tag>
+                  <Tag>{canary.kind}</Tag>
                 </div>
               </div>
             ))}
@@ -409,158 +505,177 @@ export function DeepTestPage({
         )}
       </Panel>
 
-      <Panel title={L("generated.deepTestTraffic")}>
-        <h4>{L("generated.deepTestExchanges")}</h4>
-        {exchanges.length === 0 ? (
-          <Empty>{L("generated.deepTestNoExchanges")}</Empty>
-        ) : (
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>tool</th>
-                <th>url</th>
-                <th>status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {exchanges.slice((exchangePage - 1) * 30, exchangePage * 30).map((exchange) => (
-                <tr key={exchange.exchange_id}>
-                  <td>{exchange.tool_id}</td>
-                  <td>{exchange.url}</td>
-                  <td>{exchange.status}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {exchanges.length > 30 ? (
-          <Pagination
-            current={exchangePage}
-            pageSize={30}
-            total={exchanges.length}
-            onChange={setExchangePage}
-            showSizeChanger={false}
-          />
-        ) : null}
-        <h4>{L("generated.deepTestTemplates")}</h4>
-        {templates.length === 0 ? (
-          <Empty>{L("generated.deepTestNoTemplates")}</Empty>
-        ) : (
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>method</th>
-                <th>url</th>
-              </tr>
-            </thead>
-            <tbody>
-              {templates.slice((templatePage - 1) * 20, templatePage * 20).map((template) => (
-                <tr key={template.template_id}>
-                  <td>{template.method}</td>
-                  <td>{template.url}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {templates.length > 20 ? (
-          <Pagination
-            current={templatePage}
-            pageSize={20}
-            total={templates.length}
-            onChange={setTemplatePage}
-            showSizeChanger={false}
-          />
-        ) : null}
-        <h4>{L("generated.deepTestIntruderRuns")}</h4>
-        {intruderRuns.length === 0 ? (
-          <Empty>{L("generated.deepTestNoIntruderRuns")}</Empty>
-        ) : (
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>run</th>
-                <th>insertion</th>
-                <th>matched</th>
-              </tr>
-            </thead>
-            <tbody>
-              {intruderRuns.slice((intruderPage - 1) * 20, intruderPage * 20).map((run) => (
-                <tr key={run.run_id}>
-                  <td>{run.run_id}</td>
-                  <td>{run.insertion_point}</td>
-                  <td>{run.results?.filter((item) => item.matched).length || 0}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {intruderRuns.length > 20 ? (
-          <Pagination
-            current={intruderPage}
-            pageSize={20}
-            total={intruderRuns.length}
-            onChange={setIntruderPage}
-            showSizeChanger={false}
-          />
-        ) : null}
-      </Panel>
-
-      <Panel title={L("generated.deepTestGraph")}>
-        <div>
-          nodes={nodes.length} · edges={(graph.edges || []).length}
+      <Panel title={L("generated.deepTestGraph")} eyebrow={L("generated.deepTestGraphHint")} span="span-4">
+        <div className="muted">
+          {L("generated.deepTestGraphSummary", { nodes: nodes.length, edges: edges.length })}
         </div>
         {nodes.length === 0 ? (
           <Empty>{L("generated.deepTestNoGraph")}</Empty>
         ) : (
-          <ChannelGraphSvg
-            nodes={nodes}
-            edges={(graph.edges || []) as { source: string; target: string; kind?: string }[]}
-          />
+          <div className="graph-shell">
+            <ChannelGraphSvg nodes={nodes} edges={edges} />
+          </div>
         )}
       </Panel>
 
-      <Panel title={L("generated.deepTestUsage")}>
-        <div className="data-grid">
-          {Object.entries(bySource).map(([source, count]) => (
-            <div className="data-card" key={source}>
-              <div className="data-card-label">{source}</div>
-              <div>{count}</div>
-            </div>
-          ))}
-        </div>
+      <Panel title={L("generated.deepTestUsage")} span="span-4">
+        {usageEntries.length === 0 ? (
+          <Empty>{L("generated.deepTestNoUsage")}</Empty>
+        ) : (
+          <div className="metric-grid">
+            {usageEntries.map(([source, count]) => (
+              <Tag key={source} color="blue">
+                {source}: {count}
+              </Tag>
+            ))}
+          </div>
+        )}
       </Panel>
 
-      <Panel title={L("generated.deepTestLearning")}>
+      <Panel title={L("generated.deepTestTraffic")} span="span-7">
+        <h4>{L("generated.deepTestExchanges")}</h4>
+        {exchanges.length === 0 ? (
+          <Empty>{L("generated.deepTestNoExchanges")}</Empty>
+        ) : (
+          <div className="table-shell compact-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>{L("generated.deepTestColumnTool")}</th>
+                  <th>{L("generated.deepTestColumnUrl")}</th>
+                  <th>{L("generated.deepTestColumnStatus")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {exchanges.slice((exchangePage - 1) * EXCHANGE_PAGE_SIZE, exchangePage * EXCHANGE_PAGE_SIZE).map((exchange) => (
+                  <tr key={exchange.exchange_id}>
+                    <td>{exchange.tool_id}</td>
+                    <td>{exchange.url}</td>
+                    <td>{exchange.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {exchanges.length > EXCHANGE_PAGE_SIZE ? (
+          <Pagination
+            current={exchangePage}
+            pageSize={EXCHANGE_PAGE_SIZE}
+            total={exchanges.length}
+            onChange={setExchangePage}
+            showSizeChanger={false}
+            size="small"
+          />
+        ) : null}
+
+        <h4>{L("generated.deepTestTemplates")}</h4>
+        {templates.length === 0 ? (
+          <Empty>{L("generated.deepTestNoTemplates")}</Empty>
+        ) : (
+          <div className="table-shell compact-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>{L("generated.deepTestColumnMethod")}</th>
+                  <th>{L("generated.deepTestColumnUrl")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {templates.slice((templatePage - 1) * TEMPLATE_PAGE_SIZE, templatePage * TEMPLATE_PAGE_SIZE).map((template) => (
+                  <tr key={template.template_id}>
+                    <td>{template.method}</td>
+                    <td>{template.url}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {templates.length > TEMPLATE_PAGE_SIZE ? (
+          <Pagination
+            current={templatePage}
+            pageSize={TEMPLATE_PAGE_SIZE}
+            total={templates.length}
+            onChange={setTemplatePage}
+            showSizeChanger={false}
+            size="small"
+          />
+        ) : null}
+
+        <h4>{L("generated.deepTestIntruderRuns")}</h4>
+        {intruderRuns.length === 0 ? (
+          <Empty>{L("generated.deepTestNoIntruderRuns")}</Empty>
+        ) : (
+          <div className="table-shell compact-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>{L("generated.deepTestColumnMethod")}</th>
+                  <th>{L("generated.deepTestColumnInsertion")}</th>
+                  <th>{L("generated.deepTestColumnMatched")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {intruderRuns.slice((intruderPage - 1) * INTRUDER_PAGE_SIZE, intruderPage * INTRUDER_PAGE_SIZE).map((run) => (
+                  <tr key={run.run_id}>
+                    <td>{run.run_id}</td>
+                    <td>{run.insertion_point}</td>
+                    <td>{run.results?.filter((item) => item.matched).length || 0}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {intruderRuns.length > INTRUDER_PAGE_SIZE ? (
+          <Pagination
+            current={intruderPage}
+            pageSize={INTRUDER_PAGE_SIZE}
+            total={intruderRuns.length}
+            onChange={setIntruderPage}
+            showSizeChanger={false}
+            size="small"
+          />
+        ) : null}
+      </Panel>
+
+      <Panel title={L("generated.deepTestLearning")} span="span-5">
         {(learning.recommendations || []).length === 0 ? (
           <Empty>{L("generated.deepTestNoLearning")}</Empty>
         ) : (
-          (learning.recommendations || []).map((recommendation) => (
-            <div className="data-card" key={recommendation.recommendation_id}>
-              <div className="data-card-title">
-                <Tag color="orange">{recommendation.failure_mode}</Tag>
-                <Tag>{recommendation.channel_count} channels</Tag>
+          <div className="product-scroll-list compact">
+            {(learning.recommendations || []).map((recommendation) => (
+              <div className="task-row-card" key={recommendation.recommendation_id}>
+                <div>
+                  <div className="data-card-label">
+                    <Tag color="orange">{recommendation.failure_mode}</Tag>
+                    <Tag>{L("generated.deepTestChannelsCount", { count: recommendation.channel_count })}</Tag>
+                  </div>
+                  <div className="muted">
+                    {L("generated.deepTestSuggestedSkills", {
+                      skills: recommendation.suggested_skill_ids?.join(", ") || "-",
+                    })}
+                  </div>
+                </div>
+                <Button size="small" onClick={() => ignoreLearning(recommendation.recommendation_id)}>
+                  {L("generated.deepTestIgnoreLearning")}
+                </Button>
               </div>
-              <div>skills: {recommendation.suggested_skill_ids?.join(", ") || "-"}</div>
-              <Button size="small" onClick={() => ignoreLearning(recommendation.recommendation_id)}>
-                {L("generated.deepTestIgnoreLearning")}
-              </Button>
-            </div>
-          ))
+            ))}
+          </div>
         )}
       </Panel>
-    </div>
+    </>
   );
 }
 
-function ChannelGraphSvg({
-  nodes,
-  edges,
-}: {
-  nodes: { id: string; kind: string; label?: string; status?: string }[];
-  edges: { source: string; target: string; kind?: string }[];
-}) {
-  const byKind: Record<string, { id: string; kind: string; label?: string }[]> = {};
+function capitalize(value: string): string {
+  return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
+}
+
+function ChannelGraphSvg({ nodes, edges }: { nodes: GraphNode[]; edges: GraphEdge[] }) {
+  const byKind: Record<string, GraphNode[]> = {};
   for (const node of nodes) {
     (byKind[node.kind] ||= []).push(node);
   }
@@ -581,7 +696,7 @@ function ChannelGraphSvg({
     agent: "#13c2c2",
   };
   return (
-    <svg width="780" height={height} className="graph-svg">
+    <svg width="780" height={height} className="graph-svg" role="img" aria-label="Channel graph">
       {edges.map((edge, index) => {
         const from = pos[edge.source];
         const to = pos[edge.target];
