@@ -70,6 +70,8 @@ class ServerSettings(BaseModel):
     cve_intel_path: str = "runtime/state/cve-intel.json"
     stage_gates_path: str = "runtime/state/stage-gates.json"
     roe_path: str = "runtime/state/roe.json"
+    capability_telemetry_path: str = "runtime/state/capability-telemetry.json"
+    learning_loop_path: str = "runtime/state/learning-loop.json"
     interaction_callback_enabled: bool = True
     interaction_callback_host: str = "127.0.0.1"
     interaction_callback_port: int = Field(default=19090, ge=1, le=65535)
@@ -117,6 +119,8 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
             "cve_intel_path": resolve_project_path(settings.cve_intel_path),
             "stage_gates_path": resolve_project_path(settings.stage_gates_path),
             "roe_path": resolve_project_path(settings.roe_path),
+            "capability_telemetry_path": resolve_project_path(settings.capability_telemetry_path),
+            "learning_loop_path": resolve_project_path(settings.learning_loop_path),
             "knowledge_inbox_path": resolve_project_path(settings.knowledge_inbox_path),
             "knowledge_inbox_manifest_path": resolve_project_path(settings.knowledge_inbox_manifest_path),
         }

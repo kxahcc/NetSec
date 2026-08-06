@@ -577,6 +577,13 @@ from .roe import (
     RoEResponse,
     RoEStore,
 )
+from .capability_telemetry import CapabilityTelemetryStore
+from .channel_graph import build_channel_graph
+from .learning_loop import (
+    LearningLoopStore,
+    LearningRecommendation,
+    build_learning_recommendations,
+)
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .sql_store import create_control_plane_store
 from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
@@ -3156,6 +3163,10 @@ def create_app(
     active_cve_intel_store = CveIntelStore(active_settings.cve_intel_path)
     active_stage_gate_store = StageGateStore(active_settings.stage_gates_path)
     active_roe_store = RoEStore(active_settings.roe_path)
+    active_capability_telemetry_store = CapabilityTelemetryStore(
+        active_settings.capability_telemetry_path
+    )
+    active_learning_loop_store = LearningLoopStore(active_settings.learning_loop_path)
     active_model_config_store = model_config_store or LocalModelConfigStore(
         active_settings.model_defaults,
         config_path=Path(active_settings.model_config_path),
@@ -3599,6 +3610,8 @@ def create_app(
     app.state.cve_intel_store = active_cve_intel_store
     app.state.stage_gate_store = active_stage_gate_store
     app.state.roe_store = active_roe_store
+    app.state.capability_telemetry_store = active_capability_telemetry_store
+    app.state.learning_loop_store = active_learning_loop_store
     app.state.host_run_scheduler = active_host_scheduler
     app.state.agent_worker_daemon = agent_worker_daemon
     _mount_operator_console(app)
@@ -13615,6 +13628,15 @@ def create_app(
         result = evaluate_stage_gate(request.stage, state)
         result = result.model_copy(update={"engagement_id": engagement_id})
         active_stage_gate_store.record(engagement_id, request, result)
+        try:
+            active_capability_telemetry_store.record_stage_gate(
+                engagement_id,
+                stage=result.stage,
+                passed=result.passed,
+                blocker=result.blocker,
+            )
+        except Exception:
+            pass
         active_store.append_event(
             engagement_id,
             event_type="stage_gate.evaluated",
@@ -13736,6 +13758,102 @@ def create_app(
         return RoEResponse(
             engagement_id=engagement_id,
             roe=roe.model_dump(mode="json"),
+        )
+
+    @app.get("/engagements/{engagement_id}/capability-usage")
+    def capability_usage_snapshot(engagement_id: str) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        return active_capability_telemetry_store.snapshot(
+            engagement_id,
+            channel_entries=active_channel_journal_store.list(engagement_id),
+        )
+
+    @app.post("/engagements/{engagement_id}/learning:generate")
+    def generate_learning_recommendations(
+        engagement_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        entries = active_channel_journal_store.list(engagement_id)
+        recommendations = build_learning_recommendations(
+            entries,
+            engagement_id=engagement_id,
+        )
+        stored = active_learning_loop_store.replace_recommendations(
+            engagement_id,
+            recommendations,
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="learning_loop.generated",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.learning_loop_event/1",
+                "recommendation_count": len(stored),
+            },
+        )
+        return {
+            "engagement_id": engagement_id,
+            "recommendations": [
+                recommendation.model_dump(mode="json")
+                for recommendation in stored
+            ],
+            "count": len(stored),
+        }
+
+    @app.get("/engagements/{engagement_id}/learning")
+    def list_learning_recommendations(engagement_id: str) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        recommendations = active_learning_loop_store.list(engagement_id)
+        return {
+            "engagement_id": engagement_id,
+            "recommendations": [
+                recommendation.model_dump(mode="json")
+                for recommendation in recommendations
+            ],
+            "count": len(recommendations),
+        }
+
+    @app.post(
+        "/engagements/{engagement_id}/learning/{recommendation_id}:ignore",
+    )
+    def ignore_learning_recommendation(
+        engagement_id: str,
+        recommendation_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        recommendation = active_learning_loop_store.ignore(
+            engagement_id,
+            recommendation_id,
+        )
+        if recommendation is None:
+            raise ContractViolation("learning recommendation not found")
+        active_store.append_event(
+            engagement_id,
+            event_type="learning_loop.ignored",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.learning_loop_event/1",
+                "recommendation_id": recommendation_id,
+                "failure_mode": recommendation.failure_mode,
+            },
+        )
+        return {
+            "engagement_id": engagement_id,
+            "recommendation": recommendation.model_dump(mode="json"),
+        }
+
+    @app.get("/engagements/{engagement_id}/channel-graph")
+    def channel_graph_snapshot(engagement_id: str) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        chains = build_attack_chains_from_events(
+            engagement_id=engagement_id,
+            events=active_store.list_events(engagement_id),
+        )
+        return build_channel_graph(
+            channel_entries=active_channel_journal_store.list(engagement_id),
+            attack_chains=chains,
         )
 
     @app.post("/engagements/{engagement_id}/evidence-diff:compare")
@@ -17145,6 +17263,18 @@ def create_app(
         except Exception:
             # Journaling is an observability/planning aid, not a consistency
             # requirement for the tool-loop transaction itself.
+            pass
+        try:
+            active_capability_telemetry_store.record_tool_usage(
+                engagement_id,
+                tuple(
+                    str(getattr(call, "tool_id", "") or "")
+                    for call in request.tool_calls
+                ),
+                phase=str(task.worker_kind or ""),
+            )
+        except Exception:
+            # Usage telemetry must never fail the tool-loop commit.
             pass
         reflection_outcome = request.metadata.get("reflection_outcome") if isinstance(request.metadata, dict) else None
         if isinstance(reflection_outcome, dict) and reflection_outcome:

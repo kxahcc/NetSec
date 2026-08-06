@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import secrets
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -277,7 +278,14 @@ class CanaryStore:
             json.dumps(document.model_dump(mode="json"), ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
-        temporary.replace(self.path)
+        for attempt in (1, 2, 3):
+            try:
+                temporary.replace(self.path)
+                return
+            except PermissionError:
+                if attempt == 3:
+                    raise
+                time.sleep(0.05)
 
     def _write_expired_state(self, rows: list[CanaryRecord]) -> None:
         document = self._read()

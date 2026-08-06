@@ -37,15 +37,15 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 | C4 | PoC 契约沙箱 | Strix | ✅ 已完成（后端 + Agent 工具） | C5 |
 | C6 | Evidence Judge 独立复核 | Strix PoC 验证 / XBOW canary | ✅ 已完成（差分/复核/判定流程接入） | C5 |
 | C7 | Action rollback + 破坏性指数 gating | XBOW | ✅ 已完成（后端 + Agent 门禁工具） | C0 |
-| C8 | ChannelGraph 深测看板 + 结构化转向 + 价值调度 | Strix dashboard / XBOW | 🔲 待实现 | C0, C1, C2 |
-| C9 | 学习闭环（失败归因 → skill 蒸馏） | Strix 持续学习（理念） | 🔲 待实现 | C0, C6 |
-| C10 | Telemetry 阶段漏斗与难度分布 | XBOW telemetry | 🔲 待实现 | C8 |
+| C8 | ChannelGraph 深测看板 + 结构化转向 + 价值调度 | Strix dashboard / XBOW | 🟡 后端图投影已完成（看板/转向待前端） | C0, C1, C2 |
+| C9 | 学习闭环（失败归因 → skill 蒸馏） | Strix 持续学习（理念） | 🟡 后端推荐已完成（skill 蒸馏接线待做） | C0, C6 |
+| C10 | Telemetry 阶段漏斗与难度分布 | XBOW telemetry | ✅ 已完成 | C8 |
 | C11 | 靶场回归与 Kali 实机验证 | PentestEval / Strix | 🔲 待实现 | C1–C10 |
-| C12 | Skills/MCP/Knowledge 使用度遥测与强制触发 | 自研（补机制空转） | 🔲 待实现 | C0, C9 |
+| C12 | Skills/MCP/Knowledge 使用度遥测与强制触发 | 自研（补机制空转） | 🟡 使用度遥测已完成（自动触发诊断待做） | C0, C9 |
 | C13 | 子 Agent 并行状态一致性 | Codex/Claude 子代理模式 | 🔲 待实现 | C1 |
 | C14 | 指纹 → CVE 漏洞情报闭环 | CyberSecEval / CVE MCP | ✅ 已完成（本地精选表 + 缓存 + Agent 工具；MCP 适配器可后续挂接） | C2, C5 |
 | C15 | 阶段质量门（Stage Gate） | PentestEval 阶段化 | ✅ 已完成 | C0, C6 |
-| C16 | 跨主机攻击链编排（Pivot/横向） | XBOW 长链 / 既有 attack_chains | 🔲 待实现 | C6, C13 |
+| C16 | 跨主机攻击链编排（Pivot/横向） | XBOW 长链 / 既有 attack_chains | 🟡 显式对象+图投影已完成（横向回滚接线待做） | C6, C13 |
 | C17 | 授权边界与 RoE 管理 | XBOW gating | ✅ 已完成 | C7 |
 | C18 | 工具矩阵扩充与自建工具面 | pentestMCP / Strix / Postman MCP / Mulot | 🔲 待实现 | M4 Kali 安装联动 |
 | F1 | Web 性能与渲染（虚拟化/懒加载/分块） | Strix dashboard | 🔲 待实现 | - |
