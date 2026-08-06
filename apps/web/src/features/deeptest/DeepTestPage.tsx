@@ -69,7 +69,6 @@ export function DeepTestPage({
   const [exchangePage, setExchangePage] = useState(1);
   const [templatePage, setTemplatePage] = useState(1);
   const [intruderPage, setIntruderPage] = useState(1);
-  const [graphPage, setGraphPage] = useState(1);
   const [templateForm, setTemplateForm] = useState({ method: "GET", url: "", body: "" });
   const [replayForm, setReplayForm] = useState({ template_id: "", method: "", body_override: "" });
   const [intruderForm, setIntruderForm] = useState({
@@ -79,6 +78,10 @@ export function DeepTestPage({
     regex: "",
   });
   const [toolResult, setToolResult] = useState<Record<string, unknown> | null>(null);
+  const [eventsCursor, setEventsCursor] = useState("");
+  const [creatingTemplate, setCreatingTemplate] = useState(false);
+  const [replaying, setReplaying] = useState(false);
+  const [intruding, setIntruding] = useState(false);
 
   const refresh = useCallback(() => {
     if (!engagementId) return;
@@ -106,6 +109,28 @@ export function DeepTestPage({
       document.removeEventListener("visibilitychange", onFocus);
     };
   }, [refresh, tick]);
+
+  useEffect(() => {
+    if (!engagementId) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const payload = (await api.engagementEvents(engagementId, eventsCursor)) as {
+          events?: { event_id?: string }[];
+        };
+        const events = payload.events || [];
+        if (events.length > 0) {
+          const last = events[events.length - 1];
+          if (last?.event_id && last.event_id !== eventsCursor) {
+            setEventsCursor(last.event_id);
+            setTick((value) => value + 1);
+          }
+        }
+      } catch {
+        // event polling must never break the dashboard
+      }
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [engagementId, eventsCursor]);
 
   const createTemplate = () => {
     if (!engagementId || !templateForm.url.trim()) return;
@@ -208,7 +233,15 @@ export function DeepTestPage({
             value={templateForm.body}
             onChange={(event) => setTemplateForm((value) => ({ ...value, body: event.target.value }))}
           />
-          <Button type="primary" onClick={createTemplate}>
+          <Button
+            type="primary"
+            loading={creatingTemplate}
+            onClick={() => {
+              setCreatingTemplate(true);
+              createTemplate();
+              window.setTimeout(() => setCreatingTemplate(false), 1200);
+            }}
+          >
             {L("generated.deepTestCreateTemplate")}
           </Button>
         </div>
@@ -234,7 +267,16 @@ export function DeepTestPage({
             value={replayForm.body_override}
             onChange={(event) => setReplayForm((value) => ({ ...value, body_override: event.target.value }))}
           />
-          <Button onClick={runReplay}>{L("generated.deepTestReplay")}</Button>
+          <Button
+            loading={replaying}
+            onClick={() => {
+              setReplaying(true);
+              runReplay();
+              window.setTimeout(() => setReplaying(false), 1200);
+            }}
+          >
+            {L("generated.deepTestReplay")}
+          </Button>
         </div>
         <h4>{L("generated.deepTestIntruder")}</h4>
         <div className="panel-actions">
@@ -264,7 +306,15 @@ export function DeepTestPage({
             value={intruderForm.payloads}
             onChange={(event) => setIntruderForm((value) => ({ ...value, payloads: event.target.value }))}
           />
-          <Button type="primary" onClick={runIntruder}>
+          <Button
+            type="primary"
+            loading={intruding}
+            onClick={() => {
+              setIntruding(true);
+              runIntruder();
+              window.setTimeout(() => setIntruding(false), 1200);
+            }}
+          >
             {L("generated.deepTestRunIntruder")}
           </Button>
         </div>
@@ -463,27 +513,11 @@ export function DeepTestPage({
         {nodes.length === 0 ? (
           <Empty>{L("generated.deepTestNoGraph")}</Empty>
         ) : (
-          <div className="data-grid">
-            {nodes.slice((graphPage - 1) * 40, graphPage * 40).map((node) => (
-              <div className="data-card" key={node.id}>
-                <div className="data-card-title">
-                  <Tag>{node.kind}</Tag>
-                  <Tag>{node.status || "-"}</Tag>
-                </div>
-                <div className="data-card-label">{node.label || node.id}</div>
-              </div>
-            ))}
-          </div>
-        )}
-        {nodes.length > 40 ? (
-          <Pagination
-            current={graphPage}
-            pageSize={40}
-            total={nodes.length}
-            onChange={setGraphPage}
-            showSizeChanger={false}
+          <ChannelGraphSvg
+            nodes={nodes}
+            edges={(graph.edges || []) as { source: string; target: string; kind?: string }[]}
           />
-        ) : null}
+        )}
       </Panel>
 
       <Panel title={L("generated.deepTestUsage")}>
@@ -516,5 +550,67 @@ export function DeepTestPage({
         )}
       </Panel>
     </div>
+  );
+}
+
+function ChannelGraphSvg({
+  nodes,
+  edges,
+}: {
+  nodes: { id: string; kind: string; label?: string; status?: string }[];
+  edges: { source: string; target: string; kind?: string }[];
+}) {
+  const byKind: Record<string, { id: string; kind: string; label?: string }[]> = {};
+  for (const node of nodes) {
+    (byKind[node.kind] ||= []).push(node);
+  }
+  const xOf: Record<string, number> = { channel: 130, chain: 380, agent: 630 };
+  const pos: Record<string, { x: number; y: number }> = {};
+  let rows = 0;
+  for (const [kind, items] of Object.entries(byKind)) {
+    const x = xOf[kind] ?? 380;
+    items.forEach((node, index) => {
+      pos[node.id] = { x, y: 44 + index * 64 };
+      rows = Math.max(rows, index + 1);
+    });
+  }
+  const height = Math.max(140, rows * 64 + 40);
+  const kindColor: Record<string, string> = {
+    channel: "#1677ff",
+    chain: "#722ed1",
+    agent: "#13c2c2",
+  };
+  return (
+    <svg width="780" height={height} className="graph-svg">
+      {edges.map((edge, index) => {
+        const from = pos[edge.source];
+        const to = pos[edge.target];
+        if (!from || !to) return null;
+        return (
+          <line
+            key={index}
+            x1={from.x}
+            y1={from.y}
+            x2={to.x}
+            y2={to.y}
+            stroke="#bbb"
+            strokeWidth="1"
+            strokeDasharray={edge.kind === "evidence_link" ? "4 3" : undefined}
+          />
+        );
+      })}
+      {Object.entries(pos).map(([id, point]) => {
+        const node = nodes.find((item) => item.id === id);
+        const color = kindColor[node?.kind || ""] || "#666";
+        return (
+          <g key={id}>
+            <circle cx={point.x} cy={point.y} r="12" fill={color} />
+            <text x={point.x + 18} y={point.y + 4} fontSize="11">
+              {(node?.label || node?.id || id).slice(0, 26)}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
   );
 }

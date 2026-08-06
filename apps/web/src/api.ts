@@ -261,6 +261,12 @@ export const api = {
   agentFrameworkHostGraph: () => requestJson("/agent-framework/host-graph"),
   channelJournal: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/channel-journal`),
+  engagementEvents: (engagementId: string, afterEvent = "") =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/events?limit=50${
+        afterEvent ? `&after_event=${encodeURIComponent(afterEvent)}` : ""
+      }`,
+    ),
   recordChannelJournal: (
     engagementId: string,
     payload: Record<string, unknown>,
