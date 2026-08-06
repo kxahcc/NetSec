@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
@@ -592,37 +593,55 @@ def _send_request(
     body: str,
     timeout_seconds: int,
 ) -> dict[str, Any]:
-    started = _monotonic_ms()
-    try:
-        response = client.request(
-            method,
-            url,
-            headers=headers or None,
-            params={key: values[0] if len(values) == 1 else values for key, values in params.items()} or None,
-            content=body if body else None,
-            timeout=timeout_seconds,
-            follow_redirects=True,
-        )
-        duration = _monotonic_ms() - started
-        preview = response.text[:MAX_RESPONSE_PREVIEW_CHARS]
-        return {
-            "status": "completed",
-            "response_status": response.status_code,
-            "response_length": len(response.content),
-            "duration_ms": duration,
-            "response_preview": preview,
-            "error": "",
-        }
-    except Exception as exc:  # noqa: BLE001 - network/timeout errors are per-payload results
-        duration = _monotonic_ms() - started
-        return {
-            "status": "timeout" if "timeout" in type(exc).__name__.lower() else "error",
-            "response_status": None,
-            "response_length": None,
-            "duration_ms": duration,
-            "response_preview": "",
-            "error": f"{type(exc).__name__}: {str(exc)[:400]}",
-        }
+    last_error: BaseException | None = None
+    for attempt in (1, 2):
+        started = _monotonic_ms()
+        try:
+            response = client.request(
+                method,
+                url,
+                headers=headers or None,
+                params={key: values[0] if len(values) == 1 else values for key, values in params.items()} or None,
+                content=body if body else None,
+                timeout=timeout_seconds,
+                follow_redirects=True,
+            )
+            duration = _monotonic_ms() - started
+            preview = response.text[:MAX_RESPONSE_PREVIEW_CHARS]
+            return {
+                "status": "completed",
+                "response_status": response.status_code,
+                "response_length": len(response.content),
+                "duration_ms": duration,
+                "response_preview": preview,
+                "error": "",
+            }
+        except Exception as exc:  # noqa: BLE001 - network/timeout errors are per-payload results
+            last_error = exc
+            # A single retry for transient connection-level failures is safe
+            # for both local harnesses and real targets; response/timeout
+            # errors are returned immediately as payload results.
+            if attempt == 1 and "onnect" in type(exc).__name__:
+                time.sleep(0.2)
+                continue
+            duration = _monotonic_ms() - started
+            return {
+                "status": "timeout" if "timeout" in type(exc).__name__.lower() else "error",
+                "response_status": None,
+                "response_length": None,
+                "duration_ms": duration,
+                "response_preview": "",
+                "error": f"{type(exc).__name__}: {str(exc)[:400]}",
+            }
+    duration = _monotonic_ms() - 0
+    return {
+        "status": "error",
+        "response_status": None,
+        "response_length": None,
+        "duration_ms": duration,
+        "response_preview": "",
+        "error": f"{type(last_error).__name__}: {str(last_error)[:400]}" if last_error else "request failed",
+    }
 
 
 def _cookies_from_header(value: str) -> dict[str, str]:
@@ -635,8 +654,6 @@ def _cookies_from_header(value: str) -> dict[str, str]:
 
 
 def _monotonic_ms() -> int:
-    import time
-
     return round(time.monotonic() * 1000)
 
 

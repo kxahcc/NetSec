@@ -1619,7 +1619,7 @@ def _run_claimed_task_impl(
             requested_tool_id = str(item.get("requested_tool_id") or "invalid_tool_call")
             effective_arguments = item.get("effective_arguments") or {}
             tool_fingerprint = str(item.get("tool_fingerprint") or "")
-            prior_failures = _safe_int(item.get("prior_failures"))
+            prior_failures = _safe_int(item.get("prior_failures"), default=0)
             suppress_repeated_failure = bool(item.get("suppress_repeated_failure"))
             tool_started = float(item.get("started_at") or time.perf_counter())
             tool_status = str(call_record.get("status") or "completed")

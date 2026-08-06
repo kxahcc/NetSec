@@ -17413,7 +17413,13 @@ def create_app(
                     "evidence_acceptance_policy": "judge_accepted_or_previously_accepted_only",
                     "independent_evidence_verification": {
                         "verified": len(verified_judgements),
-                        "downgraded_count": len(normalized_judgements) - len(verified_judgements),
+                        "downgraded_count": sum(
+                            1
+                            for before, after in zip(normalized_judgements, verified_judgements)
+                            if str(before.get("status") or "").lower()
+                            in {"accepted", "confirmed", "validated"}
+                            and str(after.get("status") or "").lower() == "needs_evidence"
+                        ),
                         "notes": list(evidence_verification_notes),
                     },
                 },

@@ -215,6 +215,8 @@ class CanaryStore:
                 if index is None:
                     continue
                 current = rows[index]
+                if current.status in {"expired", "revoked"}:
+                    continue
                 updated = current.observe(
                     location=request.location,
                     evidence_ref_id=request.evidence_ref_id,

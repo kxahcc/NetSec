@@ -147,6 +147,26 @@ def test_channel_journal_difficulty_marks_intractable_after_budget_exhausted(tmp
     assert updated.difficulty.tractability == "intractable"
 
 
+def test_channel_journal_context_load_uses_attempts_for_projected_channels(tmp_path: Path) -> None:
+    store = ChannelJournalStore(tmp_path / "channel-journal.json")
+    entry = store.ensure("eng-1", channel_id="https://app.example.test/", kind="web")
+    for index in range(1, 11):
+        store.append_attempt(
+            "eng-1",
+            entry.channel_id,
+            ChannelAttempt(
+                attempt_id=f"projected-{index}",
+                turn_index=0,
+                tool_id="http_intruder",
+                status="completed",
+                summary="payload evaluated",
+            ),
+        )
+    updated = store.get("eng-1", entry.channel_id)
+    assert updated is not None
+    assert updated.difficulty.context_load > 0.0
+
+
 def test_journal_summary_payload_has_shared_blockers_and_priority(tmp_path: Path) -> None:
     store = ChannelJournalStore(tmp_path / "channel-journal.json")
     store.ensure(

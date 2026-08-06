@@ -138,6 +138,17 @@ def test_canary_text_scan_and_expiry(tmp_path: Path) -> None:
     assert store.list("eng-1") == ()
     assert len(store.list("eng-1", include_expired=True)) == 1
 
+    # An expired canary can no longer be observed.
+    primary, matches = store.observe(
+        "eng-1",
+        CanaryObserveRequest(
+            canary_id=record.canary_id,
+            location="response",
+        ),
+    )
+    assert primary is None
+    assert matches == ()
+
 
 def test_canary_summary_payload_is_compact(tmp_path: Path) -> None:
     store = CanaryStore(tmp_path / "canaries.json")

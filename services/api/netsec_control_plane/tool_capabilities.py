@@ -36,6 +36,31 @@ _PLATFORM_INVENTORY_CACHE_TTL_SECONDS = 5.0
 _platform_inventory_cache_lock = threading.RLock()
 _platform_inventory_cache: dict[tuple[object, ...], tuple[float, "PlatformToolInventoryResponse"]] = {}
 
+# Core orchestration/skill/intelligence tools must always survive the catalog
+# cap so the model can coordinate agents, load skills, use interactions and
+# manage attack chains even when the registry grows beyond max_tools.
+_DEFAULT_REQUIRED_CATALOG_IDS = frozenset(
+    {
+        "agent_view_graph",
+        "agent_spawn",
+        "agent_send_message",
+        "agent_wait",
+        "agent_finish",
+        "agent_stop",
+        "skill_search",
+        "skill_load",
+        "skill_unload",
+        "skill_suggest",
+        "interaction_start",
+        "interaction_poll",
+        "attack_chain_view",
+        "attack_chain_advance",
+        "attack_chain_rollback",
+        "test_identity_read",
+        "test_identity_register",
+    }
+)
+
 
 def _display_path(value: str | os.PathLike[str]) -> str:
     return str(value).replace("\\", "/")
@@ -270,7 +295,7 @@ def build_agent_tool_catalog(
     # Required ids must survive the per-list cap so the model always sees the
     # tools the role actually needs (and preflight never reports them as
     # "missing" merely because the cap truncated the catalog).
-    required = set(required_tool_ids or ())
+    required = set(required_tool_ids or ()) | _DEFAULT_REQUIRED_CATALOG_IDS
 
     def _prioritized(rows: Iterable[AgentToolCapability]) -> tuple[AgentToolCapability, ...]:
         return tuple(sorted(rows, key=lambda tool: tool.tool_id not in required))
@@ -289,6 +314,29 @@ def build_agent_tool_catalog(
     available_unregistered = _prioritized(
         tool for tool in unregistered if tool.callable or tool.availability == "available"
     )[:max_tools]
+    # Required ids must survive their list cap (the prioritizer sorts them
+    # first, but a large registry can still overflow the slice).  Re-append
+    # any required row that was truncated so the model never loses core tools.
+    callable_ids = {tool.tool_id for tool in callable_tools}
+    missing_required_callable = tuple(
+        tool
+        for tool in deduped_target_tools
+        if tool.tool_id in required and tool.callable and tool.tool_id not in callable_ids
+    )
+    if missing_required_callable:
+        callable_tools = (*missing_required_callable, *callable_tools)
+    gated_ids = {tool.tool_id for tool in gated_tools}
+    missing_required_gated = tuple(
+        tool
+        for tool in deduped_target_tools
+        if tool.tool_id in required
+        and tool.availability != "missing"
+        and tool.visible_to_llm
+        and (tool.requires_human_gate or tool.requires_policy_decision or tool.requires_review)
+        and tool.tool_id not in gated_ids
+    )
+    if missing_required_gated:
+        gated_tools = (*missing_required_gated, *gated_tools)
     group_summaries = _group_summaries(
         _dedupe_capabilities((*callable_tools, *gated_tools, *unavailable_tools, *available_unregistered, *external_mcp_tools))
     )

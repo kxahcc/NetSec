@@ -111,7 +111,10 @@ class ChannelEntry(BaseModel):
 
         attempt_count = len(self.attempts)
         evidence_count = len(self.evidence_ref_ids)
-        turns_used = self.turns_used()
+        # Projected web-traffic attempts carry turn_index=0 (they are not LLM
+        # turns); use the attempt count as the effort proxy so context load
+        # still rises for channels exercised through replay/intruder/browser.
+        turns_used = max(self.turns_used(), attempt_count)
         horizon_remaining = max(0.0, 1.0 - (attempt_count / max(max_attempts, 1)))
         context_load = min(1.0, turns_used / DEFAULT_CONTEXT_WINDOW_TURNS)
         evidence_confidence = min(1.0, 0.2 + 0.27 * evidence_count)
