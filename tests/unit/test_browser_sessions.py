@@ -7,15 +7,90 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from netsec_control_plane.browser_sessions import (  # noqa: E402
+    BrowserSession,
     BrowserSessionCreateRequest,
     BrowserSessionStore,
     detect_challenge,
+)
+from netsec_control_plane.app import (  # noqa: E402
+    _merge_browser_session_headers,
 )
 from netsec_control_plane.spa_snapshot import (  # noqa: E402
     SpaSnapshotCreateRequest,
     SpaSnapshotStore,
 )
 from agent.core.tool_registry import ToolRegistry  # noqa: E402
+
+
+class _FakeSessionStore:
+    def __init__(self, sessions: list[BrowserSession]) -> None:
+        self.sessions = sessions
+
+    def list(self, engagement_id: str, *, solved_only: bool = False) -> tuple[BrowserSession, ...]:
+        return tuple(
+            session
+            for session in self.sessions
+            if session.engagement_id == engagement_id and (not solved_only or session.challenge_solved)
+        )
+
+
+def _session(
+    *,
+    target: str,
+    cookies: dict[str, str],
+    headers: dict[str, str] | None = None,
+    solved: bool = True,
+) -> BrowserSession:
+    return BrowserSession(
+        session_id=f"session-{target}",
+        engagement_id="eng-test",
+        target=target,
+        correlation_group=target,
+        cookies=cookies,
+        headers=headers or {},
+        user_agent="test",
+        challenge_kind="cloudflare",
+        challenge_solved=solved,
+        source="browser_verify",
+    )
+
+
+def test_merge_browser_session_headers_reuses_solved_cookies_for_same_host() -> None:
+    store = _FakeSessionStore(
+        [
+            _session(
+                target="http://challenge.test/",
+                cookies={"cf_clearance": "abc123", "session": "xyz"},
+                headers={"User-Agent": "test-browser"},
+            )
+        ]
+    )
+    merged = _merge_browser_session_headers(store, "eng-test", "http://challenge.test/login", {})
+    assert merged["Cookie"] == "cf_clearance=abc123; session=xyz"
+    assert merged["User-Agent"] == "test-browser"
+
+
+def test_merge_browser_session_headers_does_not_override_explicit_cookie() -> None:
+    store = _FakeSessionStore(
+        [_session(target="http://challenge.test/", cookies={"cf_clearance": "abc123"})]
+    )
+    merged = _merge_browser_session_headers(
+        store,
+        "eng-test",
+        "http://challenge.test/login",
+        {"Cookie": "session=explicit"},
+    )
+    assert merged["Cookie"] == "session=explicit"
+
+
+def test_merge_browser_session_headers_ignores_other_hosts_and_unsolved() -> None:
+    store = _FakeSessionStore(
+        [
+            _session(target="http://other.test/", cookies={"a": "1"}),
+            _session(target="http://challenge.test/", cookies={"b": "2"}, solved=False),
+        ]
+    )
+    assert _merge_browser_session_headers(store, "eng-test", "http://challenge.test/x", {}) == {}
 
 
 def test_detect_challenge_classifies_providers() -> None:
