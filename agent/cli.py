@@ -35,7 +35,7 @@ from agent.core.run_state import PRESENTATION_PROFILE_DEMO_DUAL_VULN, RunState
 from agent.core.tool_call import tool_call_from_deepseek, tool_call_from_json
 from agent.core.tool_call import tool_call_arguments, tool_call_function_name
 from agent.core.tool_arguments import normalize_tool_arguments
-from agent.core.tool_registry import ToolRegistry
+from agent.core.tool_registry import ToolRegistry, is_internal_binary
 from agent.core.targets import candidate_rows, format_candidate_table
 from agent.core.skills import load_skill_by_name, load_skill_memory, search_skills
 from agent.core.tool_discovery import discover_known_tools
@@ -888,7 +888,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     tools = registry.list(phase=args.phase, include_hidden=True)
     tool_rows = []
     for tool in tools:
-        is_internal = tool.binary == "internal"
+        is_internal = is_internal_binary(tool.binary)
         path = "<agent-internal>" if is_internal else shutil.which(tool.binary)
         tool_rows.append(
             {

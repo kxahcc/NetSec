@@ -16,7 +16,7 @@ from agent.core.tool_discovery import (
     discover_known_tools,
     resolve_binary_path,
 )
-from agent.core.tool_registry import ToolRegistry
+from agent.core.tool_registry import RESERVED_INTERNAL_BINARIES, ToolRegistry
 from agent.integrations.mcp import mcp_bootstrap_tools, native_knowledge_tools
 
 
@@ -35,10 +35,6 @@ ToolExecutionOwner = Literal["control_plane", "host_runtime", "external_mcp_serv
 _PLATFORM_INVENTORY_CACHE_TTL_SECONDS = 5.0
 _platform_inventory_cache_lock = threading.RLock()
 _platform_inventory_cache: dict[tuple[object, ...], tuple[float, "PlatformToolInventoryResponse"]] = {}
-
-# Tool binaries that are implemented inside the control plane and never need a
-# Kali binary on PATH (bootstrap functions, governance/intelligence tools).
-_RESERVED_INTERNAL_BINARIES = frozenset({"internal", "netsec-control-plane"})
 
 # Core orchestration/skill/intelligence tools must always survive the catalog
 # cap so the model can coordinate agents, load skills, use interactions and
@@ -459,12 +455,12 @@ def _build_platform_tool_inventory(
         known = known_by_binary.get(tool.binary, {})
         resolved_path = (
             None
-            if tool.binary in _RESERVED_INTERNAL_BINARIES
+            if tool.binary in RESERVED_INTERNAL_BINARIES
             else str(known.get("path") or resolve_binary_path(tool.binary) or "") or None
         )
         availability = (
             "internal"
-            if tool.binary in _RESERVED_INTERNAL_BINARIES
+            if tool.binary in RESERVED_INTERNAL_BINARIES
             else ("available" if resolved_path else "missing")
         )
         platform_service = (
@@ -1051,7 +1047,7 @@ def _phase_matches(tool_phases: tuple[str, ...], phase_filters: tuple[str, ...])
 
 
 def _availability(binary: str, availability: dict[str, dict[str, Any]]) -> tuple[Literal["available", "missing", "internal", "unknown"], str | None]:
-    if binary in _RESERVED_INTERNAL_BINARIES:
+    if binary in RESERVED_INTERNAL_BINARIES:
         return "internal", None
     row = availability.get(binary)
     if row is not None:
@@ -1131,7 +1127,7 @@ def _install_hint(binary: str) -> str | None:
         "msfconsole": "Install metasploit-framework and configure integrations.metasploit in configs/runtime.local.yaml.",
         "msfrpcd": "Install metasploit-framework and configure local msfrpcd RPC credentials.",
     }
-    if binary in _RESERVED_INTERNAL_BINARIES:
+    if binary in RESERVED_INTERNAL_BINARIES:
         return None
     return hints.get(binary, f"Install or configure {binary!r} on PATH, then rerun tool readiness.")
 
