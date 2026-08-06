@@ -75,6 +75,7 @@ class ServerSettings(BaseModel):
     subagent_consistency_path: str = "runtime/state/subagent-consistency.json"
     spa_snapshots_path: str = "runtime/state/spa-snapshots.json"
     api_contracts_path: str = "runtime/state/api-contracts.json"
+    proxy_sessions_path: str = "runtime/state/proxy-sessions.json"
     interaction_callback_enabled: bool = True
     interaction_callback_host: str = "127.0.0.1"
     interaction_callback_port: int = Field(default=19090, ge=1, le=65535)
@@ -127,6 +128,7 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
             "subagent_consistency_path": resolve_project_path(settings.subagent_consistency_path),
             "spa_snapshots_path": resolve_project_path(settings.spa_snapshots_path),
             "api_contracts_path": resolve_project_path(settings.api_contracts_path),
+            "proxy_sessions_path": resolve_project_path(settings.proxy_sessions_path),
             "knowledge_inbox_path": resolve_project_path(settings.knowledge_inbox_path),
             "knowledge_inbox_manifest_path": resolve_project_path(settings.knowledge_inbox_manifest_path),
         }

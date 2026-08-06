@@ -104,6 +104,16 @@ ZAP_TOOL_IDS = frozenset(
     }
 )
 API_CONTRACT_TOOL_IDS = frozenset({"api_contract_import", "api_contract_list"})
+SELF_BUILT_TOOL_IDS = frozenset(
+    {
+        "payload_generate",
+        "secret_scan_run",
+        "proxy_session_start",
+        "proxy_session_status",
+        "proxy_session_stop",
+        "api_contract_plan",
+    }
+)
 DIRECT_TOOL_PREFERRED = (
     # Agent/product orchestration tools are always exposed so multi-agent and
     # Skill flows are first-class function calls instead of hidden wrappers.
@@ -142,6 +152,12 @@ DIRECT_TOOL_PREFERRED = (
     "zap_findings",
     "api_contract_import",
     "api_contract_list",
+    "payload_generate",
+    "secret_scan_run",
+    "proxy_session_start",
+    "proxy_session_status",
+    "proxy_session_stop",
+    "api_contract_plan",
     "skill_search",
     "skill_load",
     "skill_unload",
@@ -2452,6 +2468,8 @@ class _TaskToolRuntime:
             return self._call_zap_tool(tool_id, arguments)
         if tool_id in API_CONTRACT_TOOL_IDS:
             return self._call_api_contract_tool(tool_id, arguments)
+        if tool_id in SELF_BUILT_TOOL_IDS:
+            return self._call_self_built_tool(tool_id, arguments)
         if tool_id == "test_identity_read":
             return self._call_test_identity_read(arguments)
         if tool_id == "test_identity_register":
@@ -2532,6 +2550,8 @@ class _TaskToolRuntime:
                 return self._call_zap_tool(tool_id, arguments)
             if tool_id in API_CONTRACT_TOOL_IDS:
                 return self._call_api_contract_tool(tool_id, arguments)
+            if tool_id in SELF_BUILT_TOOL_IDS:
+                return self._call_self_built_tool(tool_id, arguments)
         else:
             confirmed = self._consume_tool_gate(tool_id, arguments)
         tool_id = _canonical_knowledge_tool_id(tool_id)
@@ -4484,6 +4504,107 @@ class _TaskToolRuntime:
             request_arguments=arguments,
         )
 
+    def _call_self_built_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        engagement = quote(self.config.engagement_id, safe="")
+        actor = quote(self.config.actor_id, safe="")
+        try:
+            if tool_id == "payload_generate":
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/payloads:generate",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "payload_class": str(arguments.get("payload_class") or ""),
+                        "limit": max(1, min(100, _safe_int(arguments.get("limit"), default=20))),
+                        "encoding": str(arguments.get("encoding") or "none"),
+                        "reason": str(arguments.get("reason") or "Agent payload generation"),
+                    },
+                )
+                payloads = response.get("payloads") or ()
+                summary = f"{len(payloads)} payload(s) generated for {response.get('payload_class')} ({response.get('encoding')})."
+            elif tool_id == "secret_scan_run":
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/secret-scan:run",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "artifact_uri": str(arguments.get("artifact_uri") or ""),
+                        "path": str(arguments.get("path") or ""),
+                        "reason": str(arguments.get("reason") or "Agent secret scan"),
+                    },
+                )
+                matches = response.get("matches") or ()
+                summary = f"Secret scan found {len(matches)} credential-like match(es) (redacted)."
+            elif tool_id == "proxy_session_start":
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/proxy:start",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "kind": str(arguments.get("kind") or "mitm"),
+                        "listen_port": max(1024, min(65535, _safe_int(arguments.get("listen_port"), default=8081))),
+                        "target": str(arguments.get("target") or ""),
+                        "reason": str(arguments.get("reason") or "Agent proxy session"),
+                    },
+                )
+                summary = (
+                    f"Proxy session {response.get('session_id')} started "
+                    f"({response.get('kind')} on 127.0.0.1:{response.get('listen_port')})."
+                )
+            elif tool_id == "proxy_session_status":
+                session_id = str(arguments.get("session_id") or "").strip()
+                response = self.client.get_json(
+                    f"/engagements/{engagement}/proxy:status?session_id={quote(session_id, safe='')}"
+                )
+                summary = f"Proxy session {session_id} status={response.get('status')}."
+            elif tool_id == "proxy_session_stop":
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/proxy:stop",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "session_id": str(arguments.get("session_id") or ""),
+                        "reason": str(arguments.get("reason") or "Agent proxy stop"),
+                    },
+                )
+                summary = f"Proxy session {response.get('session_id')} stopped."
+            elif tool_id == "api_contract_plan":
+                contract_id = str(arguments.get("contract_id") or "").strip()
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/api-contracts/{quote(contract_id, safe='')}:plan?actor_id={actor}",
+                    {"actor_id": self.config.actor_id},
+                )
+                workorders = response.get("workorders") or ()
+                summary = (
+                    f"API contract {contract_id} planned into "
+                    f"{len(workorders)} channel work order(s) (projected to ChannelTestJournal)."
+                )
+            else:
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="invalid_arguments",
+                    summary=f"Unknown self-built tool: {tool_id}",
+                    stdout={"tool_id": tool_id, "error": "unknown_self_built_tool"},
+                    stderr="unknown_self_built_tool",
+                    command=("control-plane", "self-built", "unknown"),
+                    request_arguments=arguments,
+                )
+        except Exception as exc:  # noqa: BLE001 - failures become repairable observations
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="failed",
+                summary=f"{tool_id} failed: {type(exc).__name__}: {exc}",
+                stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("control-plane", "self-built", tool_id),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="success",
+            summary=summary,
+            stdout=response,
+            stderr="",
+            command=("control-plane", "self-built", tool_id),
+            request_arguments=arguments,
+        )
+
     def _call_external_mcp_tool(
         self,
         tool_id: str,
@@ -5872,6 +5993,14 @@ def _initial_messages(
                 "with api_contract_import(source=..., base_url=..., spec=...) and use the endpoint matrix "
                 "to plan per-endpoint security tests (auth, IDOR, injection, mass assignment) instead of "
                 "guessing endpoints."
+            ),
+            "self_built_tool_policy": (
+                "Use payload_generate to obtain a bounded, context-aware payload set before fuzzing; "
+                "use api_contract_plan after importing a contract to project per-endpoint channel work "
+                "orders into ChannelTestJournal; use secret_scan_run after pulling exposed source "
+                "(.git/backups/configs) to find credential material; use proxy_session_start for local "
+                "capture (mitm) or pivot-style forwards (forward) inside the approved scope, and always "
+                "stop sessions when done."
             ),
             "governance_policy": (
                 "Before executing any high-risk or target-mutating action (write/exploit/persist, or when "

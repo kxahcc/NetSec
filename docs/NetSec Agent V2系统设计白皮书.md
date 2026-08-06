@@ -382,56 +382,48 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 
 ### 工具总表
 
-下表按能力组列出系统可用的工具契约。状态列：✅ 已就绪（已注册并接入 Tool Runtime）；🔲 待接入（工具已选型，接入后补全细节）。同一能力组内工具按风险分级，实际执行受 Scope、风险模式、RoE 与 Gate 约束。
+下表按能力组列出系统可用的工具契约。同一能力组内工具按风险分级，实际执行受 Scope、风险模式、RoE 与 Gate 约束。
 
-| 能力组 | 工具 | 状态 |
-| --- | --- | --- |
-| 目标发现 | `nmap_host_discovery`、`nmap_ping_sweep`、`arp_scan_discovery`、`fping_sweep` | ✅ |
-| 端口与服务 | `nmap_scan`、`nmap_service_scan`、`rustscan_fast_ports`、`masscan_fast_ports`、`fscan_intranet_enum` | ✅ |
-| Web 枚举 | `curl_http_probe`、`whatweb_fingerprint`、`httpx_probe`、`nikto_web_scan`、`ffuf_content_discovery`、`gobuster_content_discovery`、`feroxbuster_content_discovery`、`katana` | ✅ |
-| 漏洞与 CMS 验证 | `nuclei_fingerprint`、`nuclei_safe_templates`、`sqlmap_safe_probe`、`wpscan_fingerprint`、`searchsploit_lookup` | ✅ |
-| TLS 与边界分析 | `tlsx_probe`（证书/TLS 指纹）、`cdncheck_probe`（CDN/WAF/云检测） | ✅ |
-| 通道验证与浏览器 | `webshell_probe`、`proxy_request`、`browser_verify`、`browser_challenge_solve`、`hydra_configured_credential_check`、`hydra_wordlist_brute` | ✅ |
-| 参数与内容发现 | `arjun_parameter_discovery`、`wfuzz_parameter_fuzz`、`cewl_wordlist`（站点词库生成） | ✅ |
-| Web 流量 harness（自建） | `http_replay`（Repeater）、`http_intruder`（Intruder，状态码/长度/正则/时间窗/布尔差分） | ✅ |
-| 浏览器会话与 SPA（自建） | `browser_session_create`、`browser_session_observe`、`browser_session_mark_solved`、`browser_session_list`、`spa_snapshot_record`、`spa_snapshot_list` | ✅ |
-| PoC 契约（自建） | `poc_contract_create`、`poc_contract_verify`、`poc_contract_list` | ✅ |
-| OOB 回调验证 | `interaction_start`、`interaction_poll`（HTTP + DNS） | ✅ |
-| 情报（自建） | `cve_lookup`（内置精选表 + cve MCP/知识库挂接） | ✅ |
-| Windows/内网协议 | `smbclient_enum`、`enum4linux_ng`、`netexec_protocol_enum`、`xfreerdp_connect_check`、`evil_winrm_connect_check`、`smbmap_share_enum`、`impacket_secretsdump`、`impacket_psexec`、`impacket_mssqlclient` | ✅ |
-| DNS 枚举 | `dnsrecon_enum` | ✅ |
-| 凭据与离线分析 | `credential_candidate_query`、`john_offline_audit`、`hashcat_offline_audit` | ✅ |
-| Token 与构造助手 | `jwt_tool_analyze`、`ysoserial_generate`、`phpggc_generate` | ✅（构造类工具人工门禁） |
-| Metasploit | `metasploit_module_search`、`metasploit_module_info`、`metasploit_module_options`、`metasploit_check`、`metasploit_module_run`、`metasploit_exploit`、`metasploit_console_rpc`、`metasploit_workspace_state`、`metasploit_session_list`、`metasploit_session_action`、`msfrpcd_status_check` | ✅ |
-| Burp 分析调试（可选） | `burp_status`、`burp_active_scan`、`burp_scan_status`、`burp_findings` | ✅（需 Burp Pro） |
-| ZAP | `zap_status`、`zap_spider`、`zap_active_scan`、`zap_scan_status`、`zap_findings` | ✅ 已部署（Kali 2.17.0 daemon + 本地 API key） |
-| API 契约测试 | `api_contract_import`（OpenAPI/Swagger/Postman）、`api_contract_list` | 🟡 后端已就绪，逐端点安全测试编排待接 |
-| Kali 本地执行与文件 | `local_shell_command`、`kali_bash_exec`、`kali_bash_status`、`kali_bash_kill`、`local_file_read`、`local_file_list`、`local_file_write_artifact`、`target_shell_command`、`python_probe_runner` | ✅ |
-| 工具发现与注册 | `tool_inventory_query`、`tool_registration_propose`、`tool_registration_enable` | ✅ |
-| Knowledge | `knowledge_search`、`knowledge_get_chunk`、`knowledge_get_section`、`knowledge_graph_expand`、`knowledge_verify_citation`、`knowledge_get_document_metadata` | ✅ |
-| Skills | `skill_search`、`skill_load`、`skill_unload`、`skill_suggest`、`skill_chain` | ✅ |
-| Agent 协作 | `agent_view_graph`、`agent_spawn`、`agent_send_message`、`agent_wait`、`agent_finish`、`agent_stop` | ✅ |
-| 跨主机攻击链 | `attack_chain_view`、`attack_chain_advance`、`attack_chain_rollback` | ✅ |
-| 测试身份 | `test_identity_read`、`test_identity_register` | ✅ |
-| 动作治理（自建） | `action_classify`、`action_register`、`action_mark_executed`、`action_rollback`、`roe_check` | ✅ |
-| 词库 | SecLists（目录/参数/子域/弱口令/payload） | ✅ 已部署（用户级 `~/tools/SecLists`） |
-| 代理面 | mitmproxy / Caido 作为可选抓包代理源 | 🔲 待接入 |
+| 能力组 | 工具 |
+| --- | --- |
+| 目标发现 | `nmap_host_discovery`、`nmap_ping_sweep`、`arp_scan_discovery`、`fping_sweep` |
+| 端口与服务 | `nmap_scan`、`nmap_service_scan`、`rustscan_fast_ports`、`masscan_fast_ports`、`fscan_intranet_enum` |
+| Web 枚举 | `curl_http_probe`、`whatweb_fingerprint`、`httpx_probe`、`nikto_web_scan`、`ffuf_content_discovery`、`gobuster_content_discovery`、`feroxbuster_content_discovery`、`katana` |
+| 漏洞与 CMS 验证 | `nuclei_fingerprint`、`nuclei_safe_templates`、`sqlmap_safe_probe`、`wpscan_fingerprint`、`searchsploit_lookup` |
+| TLS 与边界分析 | `tlsx_probe`（证书/TLS 指纹）、`cdncheck_probe`（CDN/WAF/云检测） |
+| 通道验证与浏览器 | `webshell_probe`、`proxy_request`、`browser_verify`、`browser_challenge_solve`、`hydra_configured_credential_check`、`hydra_wordlist_brute` |
+| 参数与内容发现 | `arjun_parameter_discovery`、`wfuzz_parameter_fuzz`、`cewl_wordlist`（站点词库生成） |
+| Web 流量 harness（自建） | `http_replay`（Repeater）、`http_intruder`（Intruder，状态码/长度/正则/时间窗/布尔差分） |
+| 浏览器会话与 SPA（自建） | `browser_session_create`、`browser_session_observe`、`browser_session_mark_solved`、`browser_session_list`、`spa_snapshot_record`、`spa_snapshot_list` |
+| PoC 契约（自建） | `poc_contract_create`、`poc_contract_verify`、`poc_contract_list` |
+| OOB 回调验证 | `interaction_start`、`interaction_poll`（HTTP + DNS） |
+| 情报（自建） | `cve_lookup`（内置精选表 + cve MCP/知识库挂接） |
+| Windows/内网协议 | `smbclient_enum`、`enum4linux_ng`、`netexec_protocol_enum`、`xfreerdp_connect_check`、`evil_winrm_connect_check`、`smbmap_share_enum`、`impacket_secretsdump`、`impacket_psexec`、`impacket_mssqlclient` |
+| DNS 枚举 | `dnsrecon_enum`、`dnsx_probe` |
+| 凭据与离线分析 | `credential_candidate_query`、`john_offline_audit`、`hashcat_offline_audit` |
+| Token 与构造助手 | `jwt_tool_analyze`、`ysoserial_generate`、`phpggc_generate` |
+| 服务审计 | `ssh_audit_scan` |
+| Metasploit | `metasploit_module_search`、`metasploit_module_info`、`metasploit_module_options`、`metasploit_check`、`metasploit_module_run`、`metasploit_exploit`、`metasploit_console_rpc`、`metasploit_workspace_state`、`metasploit_session_list`、`metasploit_session_action`、`msfrpcd_status_check` |
+| Burp 分析调试（可选） | `burp_status`、`burp_active_scan`、`burp_scan_status`、`burp_findings` |
+| ZAP | `zap_status`、`zap_spider`、`zap_active_scan`、`zap_scan_status`、`zap_findings` |
+| API 契约测试 | `api_contract_import`（OpenAPI/Swagger/Postman）、`api_contract_list` |
+| API 端点验证编排（自建） | `api_contract_plan`（端点矩阵 → 通道验证工作单） |
+| 动态载荷生成（自建） | `payload_generate`（SQLi/XSS/命令/SSTI/遍历/XXE/SSRF/重定向/上传/IDOR/JWT + 编码变体） |
+| 暴露源码密钥扫描（自建） | `secret_scan_run`（artifact 内凭据扫描，输出脱敏） |
+| 代理与隧道会话（自建） | `proxy_session_start/status/stop`（mitmdump 抓包代理 / socat TCP 转发） |
+| Kali 本地执行与文件 | `local_shell_command`、`kali_bash_exec`、`kali_bash_status`、`kali_bash_kill`、`local_file_read`、`local_file_list`、`local_file_write_artifact`、`target_shell_command`、`python_probe_runner` |
+| 工具发现与注册 | `tool_inventory_query`、`tool_registration_propose`、`tool_registration_enable` |
+| Knowledge | `knowledge_search`、`knowledge_get_chunk`、`knowledge_get_section`、`knowledge_graph_expand`、`knowledge_verify_citation`、`knowledge_get_document_metadata` |
+| Skills | `skill_search`、`skill_load`、`skill_unload`、`skill_suggest`、`skill_chain` |
+| Agent 协作 | `agent_view_graph`、`agent_spawn`、`agent_send_message`、`agent_wait`、`agent_finish`、`agent_stop` |
+| 跨主机攻击链 | `attack_chain_view`、`attack_chain_advance`、`attack_chain_rollback` |
+| 测试身份 | `test_identity_read`、`test_identity_register` |
+| 动作治理（自建） | `action_classify`、`action_register`、`action_mark_executed`、`action_rollback`、`roe_check` |
+| 词库 | SecLists（目录/参数/子域/弱口令/payload） |
 
-工具契约数量随工具面持续接入而增长；每个新工具进入 Tool Runtime 前必须经过注册表契约、风险分级、RoE 兼容性与通道归因联动验收。
+工具契约统一由 `configs/tool-registry.yaml` 注册，执行前经过 Scope、风险模式、RoE 与 Gate 校验；新能力按同一契约、风险分级、RoE 兼容性与通道归因验收后接入。
 
-### 8.3 工具面持续接入
-
-面向真实测试场景，工具面按以下方向持续接入（每个工具进入 Tool Runtime 前完成契约、风险分级、RoE 兼容与通道归因验收）：
-
-| 方向 | 内容 | 验收 |
-| --- | --- | --- |
-| ZAP 集成 | 守护进程 + API 适配器：被动/主动扫描、spider、上下文与认证、会话复用 | `zap_*` 进入 Tool Runtime 并与通道归因联动 |
-| API 契约测试 | OpenAPI/Swagger/Postman 导入 → 端点矩阵 → 每端点安全测试 | 契约导入后自动生成可验证端点清单 |
-| 自建测试工具 | 动态 payload 生成引擎、时序盲注提取器、JWT/反序列化构造助手、页面内 JS 工具箱 | 全部进 Tool Runtime 目录 |
-| 代理面 | mitmproxy / Caido 作为可选抓包代理源 | 与语义化流量 journal 同源 |
-| 词库 | SecLists 目录/参数/子域/弱口令/payload 词库 | Intruder 与目录发现按需读取 |
-
-### 8.4 MCP
+### 8.3 MCP
 
 MCP 是外部能力边界，接入与治理路线：
 

@@ -580,6 +580,23 @@ from .api_contracts import (
     ApiContractImportRequest,
     ApiContractListResponse,
     ApiContractStore,
+    plan_api_workorders,
+)
+from .payload_generator import (
+    PayloadRequest,
+    PayloadResponse,
+    generate_payloads,
+)
+from .secret_scan import (
+    SecretScanRequest,
+    SecretScanResponse,
+    scan_artifact_path,
+)
+from .proxy_bridge import (
+    ProxyActionRequest,
+    ProxySession,
+    ProxySessionStore,
+    ProxyStartRequest,
 )
 from .stage_gates import (
     StageGateEvaluateRequest,
@@ -3202,6 +3219,7 @@ def create_app(
     )
     active_spa_snapshot_store = SpaSnapshotStore(active_settings.spa_snapshots_path)
     active_api_contract_store = ApiContractStore(active_settings.api_contracts_path)
+    active_proxy_session_store = ProxySessionStore(active_settings.proxy_sessions_path)
     active_model_config_store = model_config_store or LocalModelConfigStore(
         active_settings.model_defaults,
         config_path=Path(active_settings.model_config_path),
@@ -3650,6 +3668,7 @@ def create_app(
     app.state.subagent_consistency_store = active_subagent_consistency_store
     app.state.spa_snapshot_store = active_spa_snapshot_store
     app.state.api_contract_store = active_api_contract_store
+    app.state.proxy_session_store = active_proxy_session_store
     app.state.host_run_scheduler = active_host_scheduler
     app.state.agent_worker_daemon = agent_worker_daemon
     _mount_operator_console(app)
@@ -14295,6 +14314,176 @@ def create_app(
         if contract is None:
             raise ContractViolation("api contract not found")
         return contract
+
+    @app.post(
+        "/engagements/{engagement_id}/api-contracts/{contract_id}:plan",
+    )
+    def plan_api_contract_workorders(
+        engagement_id: str,
+        contract_id: str,
+        actor_id: str = Query(default="agent_worker", min_length=1, max_length=120),
+    ) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        contract = active_api_contract_store.get(engagement_id, contract_id)
+        if contract is None:
+            raise ContractViolation("api contract not found")
+        workorders = plan_api_workorders(contract)
+        projected: list[str] = []
+        for order in workorders:
+            channel = active_channel_journal_store.ensure(
+                engagement_id,
+                channel_id=order.url.strip().lower(),
+                kind="web",
+                label=f"{order.method} {order.path}",
+                target=order.url,
+                finding_id=order.work_order_id,
+                priority=order.priority,  # type: ignore[arg-type]
+            )
+            active_channel_journal_store.set_verdict(
+                engagement_id,
+                channel.channel_id,
+                verdict="unresolved",
+                summary="; ".join(order.test_plan),
+                source_turn_index=0,
+                next_action=order.next_action,
+            )
+            projected.append(channel.channel_id)
+        active_store.append_event(
+            engagement_id,
+            event_type="api_contract.planned",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.api_contract_event/1",
+                "contract_id": contract_id,
+                "work_order_count": len(workorders),
+                "channel_ids": projected,
+            },
+        )
+        return {
+            "contract_id": contract_id,
+            "workorders": [order.model_dump(mode="json") for order in workorders],
+            "count": len(workorders),
+            "channel_ids": projected,
+        }
+
+    @app.post(
+        "/engagements/{engagement_id}/payloads:generate",
+        response_model=PayloadResponse,
+    )
+    def generate_payloads_endpoint(
+        engagement_id: str,
+        request: PayloadRequest,
+    ) -> PayloadResponse:
+        active_store.get_engagement(engagement_id)
+        payloads = generate_payloads(
+            request.payload_class,
+            limit=request.limit,
+            encoding=request.encoding,
+        )
+        return PayloadResponse(
+            payload_class=request.payload_class,
+            encoding=request.encoding,
+            payloads=payloads,
+            count=len(payloads),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/secret-scan:run",
+        response_model=SecretScanResponse,
+    )
+    def secret_scan_run(
+        engagement_id: str,
+        request: SecretScanRequest,
+    ) -> SecretScanResponse:
+        active_store.get_engagement(engagement_id)
+        target = request.artifact_uri or request.path
+        matches = scan_artifact_path(target)
+        active_store.append_event(
+            engagement_id,
+            event_type="secret_scan.ran",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.secret_scan_event/1",
+                "target": target,
+                "match_count": len(matches),
+                "secret_types": list(dict.fromkeys(item.secret_type for item in matches)),
+            },
+        )
+        return SecretScanResponse(matches=matches, count=len(matches))
+
+    @app.post(
+        "/engagements/{engagement_id}/proxy:start",
+        response_model=ProxySession,
+    )
+    def proxy_session_start(
+        engagement_id: str,
+        request: ProxyStartRequest,
+    ) -> ProxySession:
+        engagement = active_store.get_engagement(engagement_id)
+        if engagement.demo_mode:
+            raise ContractViolation("proxy sessions are disabled in demo mode")
+        if request.kind == "forward" and request.target:
+            host = str(request.target).split(":")[0]
+            if not url_allowed_by_scope(
+                f"http://{host}/",
+                allowed_roots=engagement.scope_snapshot.allowed_roots,
+                denied_patterns=engagement.scope_snapshot.denied_patterns,
+            ):
+                raise ContractViolation("forward target is outside the approved scope")
+        try:
+            session = active_proxy_session_store.start(engagement_id, request)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        active_store.append_event(
+            engagement_id,
+            event_type="proxy_session.started",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.proxy_session_event/1",
+                "session_id": session.session_id,
+                "kind": session.kind,
+                "listen_port": session.listen_port,
+                "target": session.target,
+            },
+        )
+        return session
+
+    @app.get(
+        "/engagements/{engagement_id}/proxy:status",
+        response_model=ProxySession,
+    )
+    def proxy_session_status(
+        engagement_id: str,
+        session_id: str = Query(min_length=1, max_length=200),
+    ) -> ProxySession:
+        active_store.get_engagement(engagement_id)
+        session = active_proxy_session_store.status(engagement_id, session_id)
+        if session is None:
+            raise ContractViolation("proxy session not found")
+        return session
+
+    @app.post(
+        "/engagements/{engagement_id}/proxy:stop",
+        response_model=ProxySession,
+    )
+    def proxy_session_stop(
+        engagement_id: str,
+        request: ProxyActionRequest,
+    ) -> ProxySession:
+        active_store.get_engagement(engagement_id)
+        session = active_proxy_session_store.stop(engagement_id, request.session_id)
+        if session is None:
+            raise ContractViolation("proxy session not found")
+        active_store.append_event(
+            engagement_id,
+            event_type="proxy_session.stopped",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.proxy_session_event/1",
+                "session_id": session.session_id,
+            },
+        )
+        return session
 
     @app.get("/engagements/{engagement_id}/channel-graph")
     def channel_graph_snapshot(engagement_id: str) -> dict[str, Any]:

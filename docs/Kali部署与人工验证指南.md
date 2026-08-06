@@ -111,6 +111,8 @@ OpenSearch 需要 `vm.max_map_count>=262144`，否则容器启动失败。确认
 | wfuzz / arjun | apt / `pipx install arjun` | `wfuzz -h`、`arjun --help` | 参数发现 |
 | jwt_tool / phpggc | `git clone --depth 1` 到 `~/tools/` | `python3 ~/tools/jwt_tool/jwt_tool.py --help`、`php -d phar.readonly=0 ~/tools/phpggc/phpggc -l` | 构造助手 |
 | ysoserial | 下载 jar 到 `~/tools/ysoserial.jar` | `java -jar ~/tools/ysoserial.jar -h` | 反序列化构造 |
+| ssh-audit | `pipx install ssh-audit` | `ssh-audit --help` | SSH 服务审计 |
+| dnsx | `go install github.com/projectdiscovery/dnsx/cmd/dnsx@latest` | `dnsx -version` | 快速 DNS 解析 |
 | responder | 已随 Kali 提供 | `responder --help` | 内网场景 |
 
 安装完成后执行控制面工具预检；二进制存在但没有经过审核的 adapter 时，不会自动成为结构化 Tool。
@@ -165,13 +167,15 @@ curl -fL --retry 5 --retry-all-errors -o ~/tools/ysoserial.jar \
 # 参数发现与浏览器（用户级）
 pipx install arjun
 pipx install playwright && playwright install chromium
+pipx install ssh-audit
+go install github.com/projectdiscovery/dnsx/cmd/dnsx@latest
 
 # 让脚本工具成为标准二进制（Tool Runtime 以二进制名调用）
 ln -sf /home/kali/tools/jwt_tool/jwt_tool.py ~/.local/bin/jwt_tool
 ln -sf /home/kali/tools/phpggc/phpggc ~/.local/bin/phpggc
 printf '#!/usr/bin/env bash\nexec java -jar /home/kali/tools/ysoserial.jar "$@"\n' > ~/.local/bin/ysoserial
 chmod +x ~/.local/bin/ysoserial
-export PATH="$HOME/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$HOME/go/bin:$PATH"
 ```
 
 配置默认值已写入 `configs/runtime.defaults.yaml` 的 `integrations.zap`：`enabled: true`、`base_url: http://127.0.0.1:8080`、`api_key: netsec-zap-local-key`；部署环境使用不同 key 时通过环境变量 `NETSEC_ZAP_API_KEY` 覆盖，无需改配置。启动控制面后，在“设置 > 工具”确认 `zap_*` 适配器可用，并在“设置 > 边界与风险”为真实目标配置 RoE 后使用。

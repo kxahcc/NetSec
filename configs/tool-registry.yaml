@@ -702,6 +702,95 @@ tools:
     output_parser: json_output_parser
     notes: List imported API contracts for the engagement.
 
+  - id: api_contract_plan
+    binary: netsec-control-plane
+    category: api_testing
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 90
+    input_schema:
+      contract_id: string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Turn an API contract endpoint matrix into per-endpoint channel work orders (auth/IDOR/injection/mass-assignment test plans) in ChannelTestJournal.
+
+  - id: payload_generate
+    binary: netsec-control-plane
+    category: payload_generation
+    phases: [validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      payload_class: string
+      limit: optional_integer
+      encoding: optional_enum_none_url_upper_unicode
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Generate a bounded context-aware payload set for a vulnerability class (SQLi/XSS/command/SSTI/traversal/XXE/SSRF/redirect/upload/IDOR/JWT) with encodings.
+
+  - id: secret_scan_run
+    binary: netsec-control-plane
+    category: secret_scanning
+    phases: [validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 120
+    input_schema:
+      artifact_uri: optional_string
+      path: optional_string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Scan downloaded artifacts (artifacts/ or tmp/) for credential-like material; matches are redacted in output.
+
+  - id: proxy_session_start
+    binary: netsec-control-plane
+    category: proxy_tunnel
+    phases: [validation, exploitation_validation]
+    min_mode: manual_review
+    risk_level: medium
+    timeout_seconds: 30
+    max_timeout_seconds: 90
+    input_schema:
+      kind: optional_enum_mitm_forward
+      listen_port: optional_integer
+      target: optional_string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Start a local mitmdump capture proxy or socat TCP forward (127.0.0.1 only; forward target must be in scope).
+
+  - id: proxy_session_status
+    binary: netsec-control-plane
+    category: proxy_tunnel
+    phases: [validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      session_id: string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Check proxy/tunnel session status.
+
+  - id: proxy_session_stop
+    binary: netsec-control-plane
+    category: proxy_tunnel
+    phases: [validation, exploitation_validation]
+    min_mode: manual_review
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      session_id: string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Stop a proxy/tunnel session and keep the capture artifact.
+
   - id: tlsx_probe
     binary: tlsx
     category: tls_analysis
@@ -936,6 +1025,38 @@ tools:
       optional_args:
         type: ["-t", "{type}"]
     notes: DNS enumeration with dnsrecon (records, bruteforce, SRV, zone transfer).
+
+  - id: dnsx_probe
+    binary: dnsx
+    category: dns_enumeration
+    phases: [asset_discovery, service_enumeration]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 60
+    max_timeout_seconds: 300
+    input_schema:
+      domain: allowlisted_host_only
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [dnsx, -silent, -d, "{domain}", -a, -resp]
+    notes: Fast DNS resolution with ProjectDiscovery dnsx (A records and responses).
+
+  - id: ssh_audit_scan
+    binary: ssh-audit
+    category: service_audit
+    phases: [service_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 60
+    max_timeout_seconds: 300
+    input_schema:
+      target: string
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [ssh-audit, "{target}"]
+    notes: SSH server hardening audit with ssh-audit (target host[:port]).
 
   - id: smbmap_share_enum
     binary: smbmap

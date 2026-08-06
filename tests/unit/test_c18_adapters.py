@@ -22,6 +22,8 @@ EXPECTED = {
     "impacket_mssqlclient": ("impacket-mssqlclient", True),
     "cewl_wordlist": ("cewl", False),
     "dnsrecon_enum": ("dnsrecon", False),
+    "dnsx_probe": ("dnsx", False),
+    "ssh_audit_scan": ("ssh-audit", False),
     "smbmap_share_enum": ("smbmap", False),
 }
 

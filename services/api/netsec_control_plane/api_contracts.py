@@ -71,6 +71,22 @@ class ApiContractListResponse(BaseModel):
     count: int = 0
 
 
+class ApiWorkOrder(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    work_order_id: str
+    contract_id: str
+    method: HttpMethod
+    path: str
+    url: str = Field(default="", max_length=2048)
+    requires_auth: bool = False
+    parameters: tuple[str, ...] = Field(default_factory=tuple)
+    has_body: bool = False
+    test_plan: tuple[str, ...] = Field(default_factory=tuple)
+    priority: str = "medium"
+    next_action: str = Field(default="", max_length=1200)
+
+
 class ApiContractStore:
     """Persisted API contracts (JSON, thread-safe)."""
 
@@ -245,6 +261,72 @@ def _postman_url_path(url: Any) -> str:
         except ValueError:
             return raw[:500]
     return "/"
+
+
+def plan_api_workorders(contract: ApiContract) -> tuple[ApiWorkOrder, ...]:
+    """Turn a contract's endpoint matrix into per-endpoint validation plans.
+
+    Each endpoint becomes a channel work order with an explicit test plan
+    (existence -> auth/access -> injection/IDOR/mass-assignment depending on
+    parameters and body).  The work orders are projected into the channel
+    journal so Repeater/Intruder/PoC validation can be planned per endpoint.
+    """
+
+    workorders: list[ApiWorkOrder] = []
+    base = (contract.base_url or "").rstrip("/")
+    for endpoint in contract.endpoints:
+        url = f"{base}{endpoint.path}" if base else endpoint.path
+        plan: list[str] = ["existence:http_replay"]
+        priority = "medium"
+        if endpoint.requires_auth:
+            plan.append("auth:session_reuse")
+            plan.append("auth:bypass_probe")
+            priority = "high"
+        has_injectable_body = endpoint.has_body and endpoint.method in {"POST", "PUT", "PATCH"}
+        if has_injectable_body:
+            plan.extend(
+                [
+                    "injection:sql",
+                    "injection:command",
+                    "injection:ssti",
+                    "mass_assignment",
+                ]
+            )
+            priority = "high"
+        idor_like = any(
+            name.lower() in {"id", "uid", "user_id", "object_id", "file_id", "order_id"}
+            for name in endpoint.parameters
+        )
+        if idor_like:
+            plan.append("access_control:idor")
+        if endpoint.parameters:
+            plan.append("injection:parameter_fuzz")
+            if endpoint.method in {"GET", "POST"}:
+                plan.append("access_control:parameter_pollution")
+        if endpoint.method == "GET":
+            plan.append("info:method_behavior")
+        workorders.append(
+            ApiWorkOrder(
+                work_order_id=(
+                    f"wo_{contract.contract_id}_"
+                    f"{endpoint.method}_{endpoint.path.strip('/').replace('/', '_').replace('{', '').replace('}', '')}"
+                ),
+                contract_id=contract.contract_id,
+                method=endpoint.method,
+                path=endpoint.path,
+                url=url,
+                requires_auth=endpoint.requires_auth,
+                parameters=endpoint.parameters,
+                has_body=endpoint.has_body,
+                test_plan=tuple(dict.fromkeys(plan)),
+                priority=priority,
+                next_action=(
+                    "; ".join(dict.fromkeys(plan))
+                    + " -> validate with http_replay/http_intruder and PoC contract"
+                )[:1200],
+            )
+        )
+    return tuple(workorders)
 
 
 class _Document(BaseModel):
