@@ -54,7 +54,7 @@ export function AgentGraphPanel({
       }
     };
     load();
-    const timer = window.setInterval(load, 5000);
+    const timer = window.setInterval(load, 10000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -78,7 +78,7 @@ export function AgentGraphPanel({
       }
     };
     load();
-    const timer = window.setInterval(load, 5000);
+    const timer = window.setInterval(load, 10000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);

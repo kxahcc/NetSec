@@ -3757,6 +3757,11 @@ def create_app(
         assessment = active_store.get_web_assessment(engagement_id)
         host_runs = active_store.list_host_runs(engagement_id)
         events = active_store.list_events(engagement_id)
+        signature = _stateful_event_signature(events)
+        with _readiness_cache_lock:
+            cached = _readiness_cache.get(engagement_id)
+            if cached is not None and cached[1] == signature and time.monotonic() - cached[0] <= _READINESS_CACHE_MAX_AGE_SECONDS:
+                return cached[2]
         model_provider_error = None
         try:
             model_provider = active_model_config_store.get_role_status("host_pentest")
@@ -3818,7 +3823,7 @@ def create_app(
                 required_tool_ids=_required_tool_ids("host_pentest", flow_state.current_phase),
             ),
         )
-        return build_readiness_summary(
+        result = build_readiness_summary(
             settings=active_settings,
             engagement=engagement,
             assets=assets,
@@ -3837,6 +3842,12 @@ def create_app(
             knowledge_schema_status=knowledge_schema,
             agent_tool_catalogs=agent_tool_catalogs,
         )
+        with _readiness_cache_lock:
+            _readiness_cache[engagement_id] = (time.monotonic(), signature, result)
+            if len(_readiness_cache) > 64:
+                for key in list(_readiness_cache)[:32]:
+                    _readiness_cache.pop(key, None)
+        return result
 
     def current_engagement_report(engagement_id: str, *, response_language: ResponseLanguage = "en-US") -> EngagementReportResponse:
         engagement = active_store.get_engagement(engagement_id)
@@ -10218,6 +10229,10 @@ def create_app(
 
     @app.get("/engagements", response_model=EngagementListResponse)
     def list_engagements() -> EngagementListResponse:
+        with _engagements_list_cache_lock:
+            cached = _engagements_list_cache
+            if cached is not None and time.monotonic() - cached[0] <= _ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS:
+                return cached[1]
         try:
             model_provider = active_model_config_store.get_role_status("host_pentest")
         except ValueError:
@@ -10233,10 +10248,15 @@ def create_app(
             )
             for record in active_store.list_engagements()
         )
-        return EngagementListResponse(engagements=summaries)
+        result = EngagementListResponse(engagements=summaries)
+        with _engagements_list_cache_lock:
+            _engagements_list_cache = (time.monotonic(), result)
+        return result
 
     @app.post("/engagements", response_model=EngagementResponse)
     def create_engagement(request: EngagementCreateRequest) -> EngagementResponse:
+        with _engagements_list_cache_lock:
+            _engagements_list_cache = None
         record = active_store.create_engagement(request)
         return EngagementResponse(
             engagement_id=record.engagement_id,
@@ -10251,6 +10271,8 @@ def create_app(
         actor_id: str = Query(default="operator", min_length=1, max_length=120),
         reason: str = Query(default="delete engagement from Web UI", max_length=800),
     ) -> EngagementDeleteResponse:
+        with _engagements_list_cache_lock:
+            _engagements_list_cache = None
         active_store.get_engagement(engagement_id)
         cancelled_task_ids: list[str] = []
         try:
@@ -10577,7 +10599,7 @@ def create_app(
         after_event_id: str | None = None,
         max_events: int = Query(default=1000, ge=1, le=5000),
         idle_timeout_seconds: float = Query(default=120.0, ge=0.0, le=300.0),
-        poll_interval_seconds: float = Query(default=1.0, ge=0.1, le=15.0),
+        poll_interval_seconds: float = Query(default=2.0, ge=1.0, le=15.0),
     ) -> StreamingResponse:
         active_store.get_engagement(engagement_id)
 
@@ -10670,7 +10692,7 @@ def create_app(
         after_event_id: str | None = None,
         max_events: int = Query(default=1000, ge=1, le=5000),
         idle_timeout_seconds: float = Query(default=120.0, ge=0.0, le=300.0),
-        poll_interval_seconds: float = Query(default=1.0, ge=0.1, le=15.0),
+        poll_interval_seconds: float = Query(default=2.0, ge=1.0, le=15.0),
     ) -> None:
         await websocket.accept()
         try:
@@ -31706,6 +31728,12 @@ def _external_mcp_tool_call_event_payload(
 _flow_state_cache: dict[str, tuple[float, str, FlowStateResponse]] = {}
 _flow_state_cache_lock = threading.Lock()
 _FLOW_STATE_CACHE_MAX_AGE_SECONDS = 60.0
+_readiness_cache: dict[str, tuple[float, str, ReadinessResponse]] = {}
+_readiness_cache_lock = threading.Lock()
+_READINESS_CACHE_MAX_AGE_SECONDS = 5.0
+_engagements_list_cache: tuple[float, EngagementListResponse] | None = None
+_engagements_list_cache_lock = threading.Lock()
+_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS = 2.0
 _mission_projection_cache: dict[str, tuple[float, str, Any, tuple[AgentEvent, ...]]] = {}
 _mission_projection_cache_lock = threading.Lock()
 _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS = 60.0

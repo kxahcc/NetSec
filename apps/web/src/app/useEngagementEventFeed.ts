@@ -272,7 +272,7 @@ export function useEngagementEventFeed({
     };
     const handle = window.setInterval(() => {
       void poll();
-    }, 4000);
+    }, 10000);
     return () => {
       cancelled = true;
       window.clearInterval(handle);
