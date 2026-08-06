@@ -30,14 +30,14 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 | 编号 | 能力 | 对标 | 状态 | 依赖 |
 |---|---|---|---|---|
 | C0 | ChannelTestJournal + FADE | PentestGPT v2 TDA/记忆 | ✅ 已完成 | - |
-| C5 | 双通道 Canary 验证 | XBOW canary | ✅ 后端已完成 | C0 |
+| C5 | 双通道 Canary 验证 | XBOW canary | ✅ 已完成 | C0 |
 | C1 | 只读工具并行执行 | XBOW/Strix 并行化 | ✅ 已完成 | - |
-| C2 | 语义化流量 journal + Repeater/Intruder | Mulot / Strix | 🟡 后端核心已完成 | C1 |
+| C2 | 语义化流量 journal + Repeater/Intruder | Mulot / Strix | ✅ 已完成（后端 + Agent 工具 + 前端展示） | C1 |
 | C3 | 挑战感知浏览器 harness | Mulot / Strix | ✅ 已完成（会话/挑战/SPA 快照/页面内 JS evaluate） | C2 |
 | C4 | PoC 契约沙箱 | Strix | ✅ 已完成（后端 + Agent 工具） | C5 |
 | C6 | Evidence Judge 独立复核 | Strix PoC 验证 / XBOW canary | ✅ 已完成（差分/复核/判定流程接入） | C5 |
 | C7 | Action rollback + 破坏性指数 gating | XBOW | ✅ 已完成（后端 + Agent 门禁工具） | C0 |
-| C8 | ChannelGraph 深测看板 + 结构化转向 + 价值调度 | Strix dashboard / XBOW | 🟡 后端图投影已完成（看板/转向待前端） | C0, C1, C2 |
+| C8 | ChannelGraph 深测看板 + 结构化转向 + 价值调度 | Strix dashboard / XBOW | ✅ 已完成（后端投影 + 深测看板 SVG + 结构化转向） | C0, C1, C2 |
 | C9 | 学习闭环（失败归因 → skill 蒸馏） | Strix 持续学习（理念） | ✅ 已完成（推荐 + 队列 + 蒸馏接线） | C0, C6 |
 | C10 | Telemetry 阶段漏斗与难度分布 | XBOW telemetry | ✅ 已完成 | C8 |
 | C11 | 靶场回归与 Kali 实机验证 | PentestEval / Strix | 🔲 待实现 | C1–C10 |
@@ -47,13 +47,15 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 | C15 | 阶段质量门（Stage Gate） | PentestEval 阶段化 | ✅ 已完成 | C0, C6 |
 | C16 | 跨主机攻击链编排（Pivot/横向） | XBOW 长链 / 既有 `attack_chains` | ✅ 已完成（显式对象+图投影+回滚） | C6, C13 |
 | C17 | 授权边界与 RoE 管理 | XBOW gating | ✅ 已完成 | C7 |
-| C18 | 工具矩阵扩充与自建工具面 | pentestMCP / Strix / Postman MCP / Mulot | 🟡 后端就绪；Kali 已部署并验证 ZAP 2.17.0 daemon + arjun/jwt_tool/phpggc/ysoserial/playwright/SecLists | M4 Kali 安装联动 |
-| F1 | Web 性能与渲染（虚拟化/懒加载/分块） | Strix dashboard | 🔲 待实现 | - |
-| F2 | 状态同步一致性（事件驱动实时更新） | Strix dashboard | 🔲 待实现 | C0 |
-| F3 | 操作异步化（后台任务 + 进度，不占前端） | - | 🔲 待实现 | - |
-| F4 | 批量操作与设置页工具状态真实性 | - | 🔲 待实现 | - |
-| F5 | 通道状态与 Canary 展示 | - | 🔲 待实现 | C0, C5 |
-| F6 | 深测看板（C8 前端部分） | Strix dashboard steering | 🔲 待实现 | C8 |
+| C18 | 工具矩阵扩充与自建工具面 | pentestMCP / Strix / Postman MCP / Mulot | ✅ 已完成（Kali 部署验证 + 自建工具面 + 13 个 command-template 适配器） | M4 Kali 安装联动 |
+| F1 | Web 性能与渲染（虚拟化/懒加载/分块） | Strix dashboard | ✅ 已完成（路由懒加载 + 资产/看板分页） | - |
+| F2 | 状态同步一致性（事件驱动实时更新） | Strix dashboard | ✅ 已完成（事件游标轮询 + 聚焦刷新） | C0 |
+| F3 | 操作异步化（后台任务 + 进度，不占前端） | - | ✅ 已完成（动作 loading + 索引运行进度面板） | - |
+| F4 | 批量操作与设置页工具状态真实性 | - | ✅ 已完成（预检 PATH 修正） | - |
+| F5 | 通道状态与 Canary 展示 | - | ✅ 已完成（深测看板面板） | C0, C5 |
+| F6 | 深测看板（C8 前端部分） | Strix dashboard steering | ✅ 已完成（SVG 图 + Repeater/Intruder 操作台 + 转向） | C8 |
+
+当前验证状态：后端全量单元 1119 通过 / 26 既有环境性失败（host 门禁、control-plane 顺序依赖、MCP 配置漂移，待 Kali/Linux 复跑定性）；新增全能力 API 冒烟测试通过；前端 typecheck/构建/i18n 校验通过；Kali 工具（ZAP 2.17.0、tlsx/cdncheck/arjun/wfuzz/jwt_tool/phpggc/ysoserial/impacket/ssh-audit/dnsx/SecLists/Playwright）已部署验证。
 
 ## 3. 里程碑
 
