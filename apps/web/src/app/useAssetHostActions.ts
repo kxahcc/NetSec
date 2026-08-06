@@ -185,6 +185,7 @@ export function useAssetHostActions({
       profile: {
         dry_run: false,
         max_assets: 1,
+        httpx_tech_detect: true,
         include_tlsx: true,
         include_wafw00f: true,
         include_cdncheck: true,
@@ -223,6 +224,7 @@ export function useAssetHostActions({
       profile: {
         dry_run: probeForm.dryRun,
         max_assets: probeForm.maxAssets ? Number(probeForm.maxAssets) : null,
+        httpx_tech_detect: true,
         include_tlsx: probeForm.includeTlsx,
         include_wafw00f: probeForm.includeWafw00f,
         include_cdncheck: probeForm.includeCdncheck,
