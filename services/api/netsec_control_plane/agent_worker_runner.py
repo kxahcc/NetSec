@@ -66,6 +66,21 @@ AGENT_GRAPH_TOOL_IDS = frozenset(
 INTERACTION_TOOL_IDS = frozenset({"interaction_start", "interaction_poll"})
 ATTACK_CHAIN_TOOL_IDS = frozenset({"attack_chain_view", "attack_chain_advance"})
 WEB_TRAFFIC_TOOL_IDS = frozenset({"http_replay", "http_intruder"})
+BROWSER_SESSION_TOOL_IDS = frozenset(
+    {
+        "browser_session_create",
+        "browser_session_observe",
+        "browser_session_mark_solved",
+        "browser_session_list",
+    }
+)
+POC_TOOL_IDS = frozenset(
+    {
+        "poc_contract_create",
+        "poc_contract_verify",
+        "poc_contract_list",
+    }
+)
 DIRECT_TOOL_PREFERRED = (
     # Agent/product orchestration tools are always exposed so multi-agent and
     # Skill flows are first-class function calls instead of hidden wrappers.
@@ -81,6 +96,13 @@ DIRECT_TOOL_PREFERRED = (
     "attack_chain_advance",
     "http_replay",
     "http_intruder",
+    "browser_session_create",
+    "browser_session_observe",
+    "browser_session_mark_solved",
+    "browser_session_list",
+    "poc_contract_create",
+    "poc_contract_verify",
+    "poc_contract_list",
     "skill_search",
     "skill_load",
     "skill_unload",
@@ -2377,6 +2399,10 @@ class _TaskToolRuntime:
             return self._call_attack_chain_tool(tool_id, arguments)
         if tool_id in WEB_TRAFFIC_TOOL_IDS:
             return self._call_web_traffic_tool(tool_id, arguments)
+        if tool_id in BROWSER_SESSION_TOOL_IDS:
+            return self._call_browser_session_tool(tool_id, arguments)
+        if tool_id in POC_TOOL_IDS:
+            return self._call_poc_tool(tool_id, arguments)
         if tool_id == "test_identity_read":
             return self._call_test_identity_read(arguments)
         if tool_id == "test_identity_register":
@@ -2443,6 +2469,10 @@ class _TaskToolRuntime:
                 return self._call_attack_chain_tool(tool_id, arguments)
             if tool_id in WEB_TRAFFIC_TOOL_IDS:
                 return self._call_web_traffic_tool(tool_id, arguments)
+            if tool_id in BROWSER_SESSION_TOOL_IDS:
+                return self._call_browser_session_tool(tool_id, arguments)
+            if tool_id in POC_TOOL_IDS:
+                return self._call_poc_tool(tool_id, arguments)
         else:
             confirmed = self._consume_tool_gate(tool_id, arguments)
         tool_id = _canonical_knowledge_tool_id(tool_id)
@@ -3710,6 +3740,277 @@ class _TaskToolRuntime:
                 command=("web-traffic", "intruder", insertion_point),
                 request_arguments=arguments,
             )
+
+    def _call_browser_session_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        base = f"/engagements/{quote(self.config.engagement_id, safe='')}/browser-sessions"
+        payload: dict[str, Any] = {
+            "actor_id": self.config.actor_id,
+            "reason": str(arguments.get("reason") or "Agent browser session operation"),
+        }
+        if tool_id == "browser_session_create":
+            payload.update(
+                {
+                    "target": str(arguments.get("target") or ""),
+                    "correlation_group": str(arguments.get("correlation_group") or ""),
+                    "cookies": dict(arguments.get("cookies") or {}),
+                    "headers": dict(arguments.get("headers") or {}),
+                    "user_agent": str(arguments.get("user_agent") or ""),
+                    "source": str(arguments.get("source") or "browser_verify"),
+                }
+            )
+            try:
+                response = self.client.post_json(base, payload)
+            except Exception as exc:  # noqa: BLE001
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="failed",
+                    summary=f"browser_session_create failed: {type(exc).__name__}: {exc}",
+                    stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                    stderr=str(exc),
+                    command=("control-plane", "browser-sessions", "create"),
+                    request_arguments=arguments,
+                )
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success",
+                summary=f"Browser session created: {response.get('session_id')}",
+                stdout=response,
+                stderr="",
+                command=("control-plane", "browser-sessions", "create"),
+                request_arguments=arguments,
+            )
+        if tool_id == "browser_session_observe":
+            session_id = str(arguments.get("session_id") or "").strip()
+            if not session_id:
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="invalid_arguments",
+                    summary="browser_session_observe requires session_id.",
+                    stdout={"error": "session_id_required"},
+                    stderr="session_id_required",
+                    command=("control-plane", "browser-sessions", "observe"),
+                    request_arguments=arguments,
+                )
+            try:
+                response = self.client.post_json(
+                    f"{base}/{quote(session_id, safe='')}:observe",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "response_status": arguments.get("response_status"),
+                        "response_headers": dict(arguments.get("response_headers") or {}),
+                        "response_body_preview": str(arguments.get("response_body_preview") or "")[:100_000],
+                        "cookies": dict(arguments.get("cookies") or {}),
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="failed",
+                    summary=f"browser_session_observe failed: {type(exc).__name__}: {exc}",
+                    stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                    stderr=str(exc),
+                    command=("control-plane", "browser-sessions", "observe"),
+                    request_arguments=arguments,
+                )
+            challenge = response.get("challenge") if isinstance(response.get("challenge"), dict) else {}
+            summary = (
+                f"Session {session_id} challenge={challenge.get('challenge_kind')} "
+                f"solved={challenge.get('detected') is not True}"
+            )
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success",
+                summary=summary,
+                stdout=response,
+                stderr="",
+                command=("control-plane", "browser-sessions", "observe"),
+                request_arguments=arguments,
+            )
+        if tool_id == "browser_session_mark_solved":
+            session_id = str(arguments.get("session_id") or "").strip()
+            if not session_id:
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="invalid_arguments",
+                    summary="browser_session_mark_solved requires session_id.",
+                    stdout={"error": "session_id_required"},
+                    stderr="session_id_required",
+                    command=("control-plane", "browser-sessions", "mark-solved"),
+                    request_arguments=arguments,
+                )
+            try:
+                response = self.client.post_json(
+                    f"{base}/{quote(session_id, safe='')}:mark-solved?actor_id={quote(self.config.actor_id, safe='')}",
+                    {"actor_id": self.config.actor_id},
+                )
+            except Exception as exc:  # noqa: BLE001
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="failed",
+                    summary=f"browser_session_mark_solved failed: {type(exc).__name__}: {exc}",
+                    stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                    stderr=str(exc),
+                    command=("control-plane", "browser-sessions", "mark-solved"),
+                    request_arguments=arguments,
+                )
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success",
+                summary=f"Browser session {session_id} marked challenge-solved.",
+                stdout=response,
+                stderr="",
+                command=("control-plane", "browser-sessions", "mark-solved"),
+                request_arguments=arguments,
+            )
+        if tool_id == "browser_session_list":
+            try:
+                response = self.client.get_json(
+                    f"{base}?solved_only={str(bool(arguments.get('solved_only'))).lower()}"
+                )
+            except Exception as exc:  # noqa: BLE001
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="failed",
+                    summary=f"browser_session_list failed: {type(exc).__name__}: {exc}",
+                    stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                    stderr=str(exc),
+                    command=("control-plane", "browser-sessions", "list"),
+                    request_arguments=arguments,
+                )
+            sessions = response.get("sessions") if isinstance(response.get("sessions"), list) else []
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success",
+                summary=f"{len(sessions)} browser session(s) available.",
+                stdout=response,
+                stderr="",
+                command=("control-plane", "browser-sessions", "list"),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="invalid_arguments",
+            summary=f"Unknown browser session tool: {tool_id}",
+            stdout={"tool_id": tool_id, "error": "unknown_browser_session_tool"},
+            stderr="unknown_browser_session_tool",
+            command=("control-plane", "browser-sessions", "unknown"),
+            request_arguments=arguments,
+        )
+
+    def _call_poc_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        base = f"/engagements/{quote(self.config.engagement_id, safe='')}/pocs"
+        if tool_id == "poc_contract_create":
+            criteria: dict[str, Any] = {}
+            for key in ("canary_id", "status_codes", "regex", "min_length", "max_length", "require_oob"):
+                if arguments.get(key) is not None:
+                    criteria[key] = arguments[key]
+            payload: dict[str, Any] = {
+                "actor_id": self.config.actor_id,
+                "channel_id": str(arguments.get("channel_id") or ""),
+                "title": str(arguments.get("title") or ""),
+                "tool": str(arguments.get("tool") or "other"),
+                "script_ref": str(arguments.get("script_ref") or ""),
+                "inputs": dict(arguments.get("inputs") or {}),
+                "success_criteria": criteria,
+                "next_action": str(arguments.get("next_action") or ""),
+            }
+            try:
+                response = self.client.post_json(base, payload)
+            except Exception as exc:  # noqa: BLE001
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="failed",
+                    summary=f"poc_contract_create failed: {type(exc).__name__}: {exc}",
+                    stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                    stderr=str(exc),
+                    command=("control-plane", "pocs", "create"),
+                    request_arguments=arguments,
+                )
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success",
+                summary=f"PoC contract created: {response.get('poc_id')}",
+                stdout=response,
+                stderr="",
+                command=("control-plane", "pocs", "create"),
+                request_arguments=arguments,
+            )
+        if tool_id == "poc_contract_verify":
+            poc_id = str(arguments.get("poc_id") or "").strip()
+            if not poc_id:
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="invalid_arguments",
+                    summary="poc_contract_verify requires poc_id.",
+                    stdout={"error": "poc_id_required"},
+                    stderr="poc_id_required",
+                    command=("control-plane", "pocs", "verify"),
+                    request_arguments=arguments,
+                )
+            try:
+                response = self.client.post_json(
+                    f"{base}/{quote(poc_id, safe='')}:verify",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "response_status": arguments.get("response_status"),
+                        "response_length": arguments.get("response_length"),
+                        "response_text": str(arguments.get("response_text") or "")[:100_000],
+                        "canary_hits": [str(item) for item in (arguments.get("canary_hits") or ())],
+                        "oob_hit": bool(arguments.get("oob_hit", False)),
+                        "reason": str(arguments.get("reason") or "Agent PoC verification"),
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="failed",
+                    summary=f"poc_contract_verify failed: {type(exc).__name__}: {exc}",
+                    stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                    stderr=str(exc),
+                    command=("control-plane", "pocs", "verify"),
+                    request_arguments=arguments,
+                )
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success" if response.get("verdict") == "validated" else "failed",
+                summary=f"PoC verdict: {response.get('verdict')} ({response.get('reason') or ''})",
+                stdout=response,
+                stderr="",
+                command=("control-plane", "pocs", "verify"),
+                request_arguments=arguments,
+            )
+        if tool_id == "poc_contract_list":
+            try:
+                response = self.client.get_json(base)
+            except Exception as exc:  # noqa: BLE001
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="failed",
+                    summary=f"poc_contract_list failed: {type(exc).__name__}: {exc}",
+                    stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                    stderr=str(exc),
+                    command=("control-plane", "pocs", "list"),
+                    request_arguments=arguments,
+                )
+            pocs = response.get("pocs") if isinstance(response.get("pocs"), list) else []
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success",
+                summary=f"{len(pocs)} PoC contract(s) available.",
+                stdout=response,
+                stderr="",
+                command=("control-plane", "pocs", "list"),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="invalid_arguments",
+            summary=f"Unknown PoC tool: {tool_id}",
+            stdout={"tool_id": tool_id, "error": "unknown_poc_tool"},
+            stderr="unknown_poc_tool",
+            command=("control-plane", "pocs", "unknown"),
+            request_arguments=arguments,
+        )
 
     def _call_external_mcp_tool(
         self,
@@ -5070,6 +5371,21 @@ def _initial_messages(
                 "probes, to prioritize high-confidence channels, and to abandon low/intractable branches "
                 "in favor of alternatives. Do not re-run a channel attempt that already produced the same "
                 "failed result unless the tool, payload or evidence standard changed."
+            ),
+            "browser_session_policy": (
+                "Persistent browser sessions survive across channels: browser_session_list finds an "
+                "already-solved session for the same host/correlation group. Pass its cookies via "
+                "load_cookie_jar_path to browser_verify/browser_challenge_solve, and save fresh cookies "
+                "with cookie_jar_save_path (artifacts/ or tmp/ only). After a browser or challenge "
+                "interaction, call browser_session_observe or browser_session_mark_solved so the solved "
+                "state is shared with all channels on that host."
+            ),
+            "poc_contract_policy": (
+                "Before validating an exploit, register a PoC contract with poc_contract_create and "
+                "explicit success criteria (canary_id/status_codes/regex/length/OOB). After receiving "
+                "the real response, call poc_contract_verify with the response status/length/text and "
+                "canary hits. Only a validated PoC upgrades evidence; never claim success from model "
+                "self-report."
             ),
             "agent_coordination": (
                 "You can organize work with other Agents through the agent_* tools. "

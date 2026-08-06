@@ -4,12 +4,14 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from netsec_control_plane.browser_sessions import (  # noqa: E402
     BrowserSessionCreateRequest,
     BrowserSessionStore,
     detect_challenge,
 )
+from agent.core.tool_registry import ToolRegistry  # noqa: E402
 
 
 def test_detect_challenge_classifies_providers() -> None:
@@ -104,3 +106,26 @@ def test_browser_session_mark_solved_and_missing(tmp_path: Path) -> None:
     updated = store.mark_solved("eng-1", session.session_id, actor_id="agent_worker")
     assert updated is not None and updated.challenge_solved is True
     assert store.mark_solved("eng-1", "missing", actor_id="agent_worker") is None
+
+
+def test_c3_c4_tools_registered_in_registry() -> None:
+    registry = ToolRegistry.from_file(
+        Path(__file__).resolve().parents[2] / "configs" / "tool-registry.yaml"
+    )
+    for tool_id in (
+        "browser_session_create",
+        "browser_session_observe",
+        "browser_session_mark_solved",
+        "browser_session_list",
+        "poc_contract_create",
+        "poc_contract_verify",
+        "poc_contract_list",
+    ):
+        tool = registry.get(tool_id)
+        assert tool is not None, tool_id
+        assert tool.input_schema is not None, tool_id
+    verify = registry.get("browser_verify")
+    assert verify is not None
+    schema = verify.input_schema or {}
+    assert "load_cookie_jar_path" in schema
+    assert "cookie_jar_save_path" in schema

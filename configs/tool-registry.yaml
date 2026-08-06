@@ -360,7 +360,11 @@ tools:
     input_schema:
       url: url
       script: optional_json
+      load_cookie_jar_path: optional_string
+      cookie_jar_save_path: optional_string
     output_parser: json_output_parser
+    policy:
+      path_allowlist_fields: [load_cookie_jar_path, cookie_jar_save_path]
     notes: Headless Chromium verification (playwright) for XSS/redirect/webshell/client-side markers. Requires pip install playwright && python -m playwright install chromium.
 
   - id: browser_challenge_solve
@@ -375,11 +379,135 @@ tools:
       url: url
       max_wait_seconds: optional_integer
       cookie_jar_path: optional_string
+      load_cookie_jar_path: optional_string
       screenshot: optional_string
     output_parser: json_output_parser
     policy:
-      path_allowlist_fields: [cookie_jar_path, screenshot]
+      path_allowlist_fields: [cookie_jar_path, load_cookie_jar_path, screenshot]
     notes: Headless Chromium challenge observation (River Security / Cloudflare / Akamai / AWS WAF / Incapsula) that executes the page, waits for network idle, detects challenge markers, collects cookies and optionally writes a replayable cookie jar. Observation-only; requires pip install playwright && python -m playwright install chromium.
+
+  - id: browser_session_create
+    binary: netsec-control-plane
+    category: browser_validation
+    phases: [validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      target: url
+      correlation_group: optional_string
+      cookies: optional_string_map
+      headers: optional_string_map
+      user_agent: optional_string
+      source: optional_enum_browser_verify_challenge_solve_manual_replay
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Register a persistent browser session for a target so solved WAF/JS challenges and cookies can be reused across channels in the same correlation group.
+
+  - id: browser_session_observe
+    binary: netsec-control-plane
+    category: browser_validation
+    phases: [validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 120
+    input_schema:
+      session_id: string
+      response_status: optional_integer
+      response_headers: optional_string_map
+      response_body_preview: optional_string
+      cookies: optional_string_map
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Feed a browser/HTTP observation into a session; classifies the challenge (Ruiyin/Cloudflare/Akamai/AWS WAF/generic/captcha) and updates solved state.
+
+  - id: browser_session_mark_solved
+    binary: netsec-control-plane
+    category: browser_validation
+    phases: [validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      session_id: string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Mark a browser session as challenge-solved after a successful browser interaction.
+
+  - id: browser_session_list
+    binary: netsec-control-plane
+    category: browser_validation
+    phases: [validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      solved_only: optional_boolean
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: List persistent browser sessions for the engagement, optionally solved-only, so the Agent can reuse a session instead of re-solving a challenge.
+
+  - id: poc_contract_create
+    binary: netsec-control-plane
+    category: poc_validation
+    phases: [exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      channel_id: optional_string
+      title: string
+      tool: optional_enum_curl_python_bash_nuclei_metasploit_manual_other
+      script_ref: optional_string
+      inputs: optional_json
+      canary_id: optional_string
+      status_codes: optional_integer_array
+      regex: optional_string
+      min_length: optional_integer
+      max_length: optional_integer
+      require_oob: optional_boolean
+      next_action: optional_string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Register a PoC contract with explicit success criteria (canary/status/regex/length/OOB) before exploit validation.
+
+  - id: poc_contract_verify
+    binary: netsec-control-plane
+    category: poc_validation
+    phases: [exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 120
+    input_schema:
+      poc_id: string
+      response_status: optional_integer
+      response_length: optional_integer
+      response_text: optional_string
+      canary_hits: optional_string_array
+      oob_hit: optional_boolean
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Evaluate a PoC contract against real response data; only criteria-satisfying results promote the PoC to validated.
+
+  - id: poc_contract_list
+    binary: netsec-control-plane
+    category: poc_validation
+    phases: [exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      channel_id: optional_string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: List PoC contracts so the Agent can resume or reference existing verification work.
 
   - id: subfinder_passive
     binary: subfinder

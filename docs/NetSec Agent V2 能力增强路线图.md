@@ -33,8 +33,8 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 | C5 | 双通道 Canary 验证 | XBOW canary | ✅ 后端已完成 | C0 |
 | C1 | 只读工具并行执行 | XBOW/Strix 并行化 | ✅ 已完成 | - |
 | C2 | 语义化流量 journal + Repeater/Intruder | Mulot / Strix | 🟡 后端核心已完成 | C1 |
-| C3 | 挑战感知浏览器 harness | Mulot / Strix | 🟡 后端核心已完成 | C2 |
-| C4 | PoC 契约沙箱 | Strix | 🟡 后端核心已完成 | C5 |
+| C3 | 挑战感知浏览器 harness | Mulot / Strix | 🟡 会话链路已接线（SPA 快照/页面内 JS 待做） | C2 |
+| C4 | PoC 契约沙箱 | Strix | ✅ 已完成（后端 + Agent 工具） | C5 |
 | C6 | Evidence Judge 独立复核 | Strix PoC 验证 / XBOW canary | 🔲 待实现 | C5 |
 | C7 | Action rollback + 破坏性指数 gating | XBOW | 🔲 待实现 | C0 |
 | C8 | ChannelGraph 深测看板 + 结构化转向 + 价值调度 | Strix dashboard / XBOW | 🔲 待实现 | C0, C1, C2 |
@@ -67,8 +67,8 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 
 - C1 只读工具并行执行：同轮独立只读工具调用以 2–3 线程并行，保持结果顺序与事件顺序；EvidenceStore/SessionStore 写入加锁。
 - C2 语义化流量 journal + Repeater/Intruder：自持轻量拦截/抓包 → 流量落库；请求编辑/重放；注入点模糊测试内置差分判据（状态码/长度/正则/时间窗/布尔差分）；与 C0 联动自动归因。后端核心（ExchangeIntelligence、模板/重放、Intruder 差分引擎、scope 守卫、端点）已完成；待接线 Agent 工具（http_replay/http_intruder）与通道归因联动。
-- C3 挑战感知浏览器 harness：CDP 抓包免 MITM；持续会话与 cookie 持久化；瑞数/Cloudflare/Akamai 挑战识别与重放；SPA 路由/DOM/API 调用图；页面内 JS 工具箱。后端核心（浏览器会话注册/观察/解决标记、挑战分类与推荐动作、correlation group 复用）已完成；待接线浏览器工具链（browser_verify 会话持久化、challenge_solve 复用、SPA 快照）。
-- C4 PoC 契约沙箱：PoC 必须声明输入 + 成功判据（canary 回显/OOB/状态码/正则/长度）；脚本版本化可重跑；失败原因自动归因；后台任务资源回收。后端核心（契约注册、verify 判定、canary 有效性校验、端点）已完成；待接线 Agent 工具（poc_contract_create/poc_contract_verify）与 Evidence Judge 自动复核。
+- C3 挑战感知浏览器 harness：CDP 抓包免 MITM；持续会话与 cookie 持久化；瑞数/Cloudflare/Akamai 挑战识别与重放；SPA 路由/DOM/API 调用图；页面内 JS 工具箱。会话链路已完成：browser_verify/challenge_solve 支持加载/保存 cookie jar，Agent 可创建/观察/标记/复用浏览器会话（correlation group 共享），挑战分类与推荐动作自动判定。待做：SPA 路由/DOM/API 快照与页面内 JS 工具箱。
+- C4 PoC 契约沙箱：PoC 必须声明输入 + 成功判据（canary 回显/OOB/状态码/正则/长度）；脚本版本化可重跑；失败原因自动归因；后台任务资源回收。已完成：契约注册/列表/验证端点、canary 有效性校验、Agent 工具（poc_contract_create/verify/list）与执行策略；与 Evidence Judge 的自动复核在 M2 接线。
 
 ### M2：验证面（对标 XBOW）
 
