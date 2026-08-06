@@ -26067,11 +26067,29 @@ def _cve_candidates_from_mcp_payload(payload: dict[str, Any]) -> list[dict[str, 
             cve_id = str(record.get("id") or "")
             if not re.fullmatch(r"CVE-\d{4}-\d{4,}", cve_id, flags=re.IGNORECASE):
                 continue
-            severity = str(record.get("cvssV3Severity") or record.get("severity") or "unknown")
+            severity = str(record.get("cvssV3Severity") or record.get("severity") or "").upper()
+            if not severity:
+                score = record.get("cvssV3Score")
+                if score is None:
+                    score = record.get("cvssV2Score")
+                try:
+                    numeric = float(score)
+                except (TypeError, ValueError):
+                    numeric = 0.0
+                if numeric >= 9.0:
+                    severity = "CRITICAL"
+                elif numeric >= 7.0:
+                    severity = "HIGH"
+                elif numeric >= 4.0:
+                    severity = "MEDIUM"
+                elif numeric > 0.0:
+                    severity = "LOW"
+                else:
+                    severity = "UNKNOWN"
             candidates.append(
                 {
                     "cve_id": cve_id.upper(),
-                    "severity": severity.upper(),
+                    "severity": severity,
                     "summary": str(record.get("description") or "")[:900] or raw[:900],
                     "source": "cve_mcp",
                     "confidence": "low",
