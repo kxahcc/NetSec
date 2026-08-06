@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from agent.core.tool_registry import ToolRegistry  # noqa: E402
 from agent.core.tool_discovery import _augmented_path_env  # noqa: E402
+from netsec_control_plane.tool_capabilities import _availability  # noqa: E402
 
 
 EXPECTED = {
@@ -62,3 +63,11 @@ def test_augmented_path_env_includes_user_bin_dirs() -> None:
     assert f"{home}/.local/bin" in normalized
     assert f"{home}/go/bin" in normalized
     assert os.environ.get("PATH", "") in value
+
+
+def test_reserved_control_plane_binary_reports_internal() -> None:
+    status, path = _availability("netsec-control-plane", {})
+    assert status == "internal"
+    assert path is None
+    status, _ = _availability("internal", {})
+    assert status == "internal"

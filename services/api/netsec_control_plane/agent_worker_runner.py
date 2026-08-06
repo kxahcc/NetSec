@@ -5822,11 +5822,22 @@ def _direct_model_tools(
 
     result: list[dict[str, Any]] = []
     seen: set[str] = set()
-    mcp_budget = min(6, max(2, cap // 5))
-    preferred_budget = max(0, cap - mcp_budget)
-    for row in preferred[:preferred_budget]:
+    product_rows: list[dict[str, Any]] = []
+    for tool_id in sorted(
+        product_tool_ids,
+        key=lambda tid: (
+            DIRECT_TOOL_PREFERRED.index(tid) if tid in DIRECT_TOOL_PREFERRED else 999,
+            tid,
+        ),
+    ):
+        row = rows.get(tool_id)
+        if row is not None:
+            product_rows.append(row)
+    # Harness tools (agent/skill/interaction/attack-chain) are always exposed
+    # first so they survive the cap even as the tool registry grows.
+    for row in product_rows:
         _append(row)
-    for row in mcp_rows[:mcp_budget]:
+    for row in mcp_rows:
         _append(row)
     for row in others:
         _append(row)
