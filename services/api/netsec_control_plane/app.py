@@ -541,6 +541,12 @@ from .browser_sessions import (
     BrowserSessionStore,
     detect_challenge,
 )
+from .evidence_diff import (
+    EvidenceDiffCompareRequest,
+    EvidenceDiffRecheckRequest,
+    compare_response_snapshots,
+    recheck_artifact,
+)
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .sql_store import create_control_plane_store
 from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
@@ -13391,6 +13397,58 @@ def create_app(
             session_id=session_id,
             session=updated.model_dump(mode="json"),
         )
+
+    @app.post("/engagements/{engagement_id}/evidence-diff:compare")
+    def compare_evidence_diff(
+        engagement_id: str,
+        request: EvidenceDiffCompareRequest,
+    ) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        result = compare_response_snapshots(
+            request.baseline,
+            request.candidate,
+            markers=request.markers,
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="evidence_diff.compared",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.evidence_diff/1",
+                "differential": result["differential"],
+                "status_changed": result["status"]["changed"],
+                "length_changed": result["length"]["changed"],
+                "body_similarity": result["body_similarity"],
+                "marker_changed": result["marker_changed"],
+            },
+        )
+        return result
+
+    @app.post("/engagements/{engagement_id}/evidence-diff:recheck")
+    def recheck_evidence_artifact(
+        engagement_id: str,
+        request: EvidenceDiffRecheckRequest,
+    ) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        result = recheck_artifact(
+            request.artifact_uri,
+            expected_sha256=request.expected_sha256,
+            expected_markers=request.expected_markers,
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="evidence_diff.rechecked",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.evidence_diff/1",
+                "artifact_uri": request.artifact_uri,
+                "ok": result["ok"],
+                "reason": result.get("reason") or "",
+                "hash_ok": result.get("hash_ok"),
+                "markers_ok": result.get("markers_ok"),
+            },
+        )
+        return result
 
     @app.get("/engagements/{engagement_id}/analytics")
     def engagement_run_analytics(engagement_id: str) -> dict[str, Any]:

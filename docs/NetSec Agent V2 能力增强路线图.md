@@ -35,7 +35,7 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 | C2 | 语义化流量 journal + Repeater/Intruder | Mulot / Strix | 🟡 后端核心已完成 | C1 |
 | C3 | 挑战感知浏览器 harness | Mulot / Strix | 🟡 会话链路已接线（SPA 快照/页面内 JS 待做） | C2 |
 | C4 | PoC 契约沙箱 | Strix | ✅ 已完成（后端 + Agent 工具） | C5 |
-| C6 | Evidence Judge 独立复核 | Strix PoC 验证 / XBOW canary | 🔲 待实现 | C5 |
+| C6 | Evidence Judge 独立复核 | Strix PoC 验证 / XBOW canary | 🟡 结构化差分/artifact 复核已完成 | C5 |
 | C7 | Action rollback + 破坏性指数 gating | XBOW | 🔲 待实现 | C0 |
 | C8 | ChannelGraph 深测看板 + 结构化转向 + 价值调度 | Strix dashboard / XBOW | 🔲 待实现 | C0, C1, C2 |
 | C9 | 学习闭环（失败归因 → skill 蒸馏） | Strix 持续学习（理念） | 🔲 待实现 | C0, C6 |
@@ -72,7 +72,7 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 
 ### M2：验证面（对标 XBOW）
 
-- C6 Evidence Judge 独立复核：响应状态/长度/字段的结构化 diff + artifact 独立复核；拒绝“模型自述式”证据；canary 双通道确认结果直接作为判据输入。
+- C6 Evidence Judge 独立复核：响应状态/长度/字段的结构化 diff + artifact 独立复核；拒绝“模型自述式”证据；canary 双通道确认结果直接作为判据输入。已完成结构化差分（状态/长度/头/正文相似度/标记变化）与 artifact 独立复核（sha256 + 标记扫描，仅限 artifacts//tmp/）；待接入 evidence_judge worker 的判定流程与 canary 双通道判据。
 - C7 Action rollback + 破坏性指数：动作按影响打分；写操作登记补偿动作；高风险动作人工门 + 回滚预案；时间旅行审计快照。
 - C14 指纹 → CVE 漏洞情报闭环：技术栈/版本指纹自动查 CVE 情报（cve MCP、知识库 CVE 文档），已知漏洞候选进入通道验证队列。
 - C15 阶段质量门：每个 Stage（资产 → 通道 → 验证 → PoC → 报告）在进入下一阶段前必须满足证据标准（PentestEval 式模块化评测），不满足则停留在本阶段修复。
