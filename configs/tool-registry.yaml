@@ -600,6 +600,78 @@ tools:
     output_parser: json_output_parser
     notes: Check a proposed action against the engagement's Rules of Engagement (scope, methods, destructive max, auth/canary/OOB permissions) before executing.
 
+  - id: zap_status
+    binary: netsec-control-plane
+    category: zap_analysis
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 90
+    input_schema:
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Check the OWASP ZAP daemon availability and version.
+
+  - id: zap_spider
+    binary: netsec-control-plane
+    category: zap_analysis
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 60
+    max_timeout_seconds: 180
+    input_schema:
+      url: url
+      max_depth: optional_integer
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Start a ZAP spider scan on an approved URL; poll with zap_scan_status.
+
+  - id: zap_active_scan
+    binary: netsec-control-plane
+    category: zap_analysis
+    phases: [validation]
+    min_mode: manual_review
+    risk_level: medium
+    timeout_seconds: 60
+    max_timeout_seconds: 300
+    input_schema:
+      url: url
+      max_depth: optional_integer
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Start a ZAP active scan on an approved URL (real traffic, manual_review gate); poll with zap_scan_status.
+
+  - id: zap_scan_status
+    binary: netsec-control-plane
+    category: zap_analysis
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 90
+    input_schema:
+      scan_id: string
+      kind: optional_enum_spider_ascan
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Poll ZAP spider/active-scan progress.
+
+  - id: zap_findings
+    binary: netsec-control-plane
+    category: zap_analysis
+    phases: [validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 90
+    input_schema:
+      base_url: optional_url
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Pull ZAP alerts as candidate findings; alerts need Evidence calibration before becoming report evidence.
+
   - id: spa_snapshot_record
     binary: netsec-control-plane
     category: browser_validation

@@ -16,6 +16,7 @@ from agent.core.models import (
     NetworkContextRuntimeConfig,
     RunConfig,
     Scope,
+    ZapRuntimeConfig,
 )
 
 
@@ -63,6 +64,7 @@ def load_app_config(path: str | Path) -> AppConfig:
     integrations_raw = raw.get("integrations", {})
     metasploit_raw = integrations_raw.get("metasploit", {}) if isinstance(integrations_raw, dict) else {}
     burp_raw = integrations_raw.get("burp", {}) if isinstance(integrations_raw, dict) else {}
+    zap_raw = integrations_raw.get("zap", {}) if isinstance(integrations_raw, dict) else {}
     network_context_raw = raw.get("network_context", {})
 
     return AppConfig(
@@ -141,6 +143,13 @@ def load_app_config(path: str | Path) -> AppConfig:
                 api_key_env=str(burp_raw.get("api_key_env", "NETSEC_BURP_API_KEY")),
                 request_timeout_seconds=int(burp_raw.get("request_timeout_seconds", 30)),
             ),
+            zap=ZapRuntimeConfig(
+                enabled=_bool(zap_raw.get("enabled"), False),
+                base_url=str(zap_raw.get("base_url", "http://127.0.0.1:8080")),
+                api_key=str(zap_raw.get("api_key", "")),
+                api_key_env=str(zap_raw.get("api_key_env", "NETSEC_ZAP_API_KEY")),
+                request_timeout_seconds=int(zap_raw.get("request_timeout_seconds", 60)),
+            ),
         ),
         network_context=NetworkContextRuntimeConfig(
             mode=str(network_context_raw.get("mode", "builtin_direct_http")) if isinstance(network_context_raw, dict) else "builtin_direct_http",
@@ -196,6 +205,12 @@ def apply_runtime_environment(app_config: AppConfig, *, overwrite: bool = True) 
     set_env("NETSEC_BURP_BASE_URL", burp.base_url)
     set_env("NETSEC_BURP_API_KEY", burp.api_key or os.environ.get(burp.api_key_env, ""), secret=True)
     set_env("NETSEC_BURP_REQUEST_TIMEOUT", burp.request_timeout_seconds)
+
+    zap = app_config.integrations.zap
+    set_env("NETSEC_ZAP_ENABLED", "1" if zap.enabled else "0")
+    set_env("NETSEC_ZAP_BASE_URL", zap.base_url)
+    set_env("NETSEC_ZAP_API_KEY", zap.api_key or os.environ.get(zap.api_key_env, ""), secret=True)
+    set_env("NETSEC_ZAP_REQUEST_TIMEOUT", zap.request_timeout_seconds)
 
     applied.update(apply_network_context_environment(app_config, overwrite=overwrite))
 

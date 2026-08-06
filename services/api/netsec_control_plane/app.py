@@ -565,6 +565,16 @@ from .cve_intel import (
     CveLookupRequest,
     CveLookupResponse,
 )
+from .zap_bridge import (
+    ZapApiClient,
+    ZapFindingsRequest,
+    ZapScanRequest,
+    ZapStatusRequest,
+    normalize_zap_alerts,
+    wait_hint,
+    zap_scan_id,
+    zap_status_percent,
+)
 from .stage_gates import (
     StageGateEvaluateRequest,
     StageGateListResponse,
@@ -13706,6 +13716,147 @@ def create_app(
             },
         )
         return result
+
+    def _zap_client() -> tuple[ZapApiClient | None, str]:
+        app_config = load_app_config(active_settings.runtime_config_path)
+        zap = app_config.integrations.zap
+        if not zap.enabled:
+            return None, "ZAP integration is disabled (integrations.zap.enabled=false)"
+        client = ZapApiClient(
+            base_url=zap.base_url,
+            api_key=zap.api_key or os.environ.get(zap.api_key_env, ""),
+            timeout_seconds=zap.request_timeout_seconds,
+        )
+        return client, ""
+
+    @app.get("/engagements/{engagement_id}/zap:status")
+    def zap_status(engagement_id: str) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        client, error = _zap_client()
+        if client is None:
+            raise ContractViolation(error)
+        return client.status()
+
+    @app.post("/engagements/{engagement_id}/zap:spider")
+    def zap_spider(
+        engagement_id: str,
+        request: ZapScanRequest,
+    ) -> dict[str, Any]:
+        engagement = active_store.get_engagement(engagement_id)
+        if engagement.demo_mode:
+            raise ContractViolation("ZAP execution is disabled in demo mode")
+        if not url_allowed_by_scope(
+            request.url,
+            allowed_roots=engagement.scope_snapshot.allowed_roots,
+            denied_patterns=engagement.scope_snapshot.denied_patterns,
+        ):
+            raise ContractViolation("ZAP spider target is outside the approved scope")
+        client, error = _zap_client()
+        if client is None:
+            raise ContractViolation(error)
+        payload = client.spider(request.url, max_depth=request.max_depth)
+        _record_zap_scan_exchange(
+            active_channel_journal_store,
+            engagement_id=engagement_id,
+            url=request.url,
+            tool_id="zap_spider",
+            payload=payload,
+            label=f"zap spider {request.url}",
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="zap.spider_started",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.zap_event/1",
+                "url": request.url,
+                "scan_id": zap_scan_id(payload, kind="spider"),
+                "ok": payload.get("ok", False),
+            },
+        )
+        return payload
+
+    @app.post("/engagements/{engagement_id}/zap:active-scan")
+    def zap_active_scan(
+        engagement_id: str,
+        request: ZapScanRequest,
+    ) -> dict[str, Any]:
+        engagement = active_store.get_engagement(engagement_id)
+        if engagement.demo_mode:
+            raise ContractViolation("ZAP execution is disabled in demo mode")
+        if not url_allowed_by_scope(
+            request.url,
+            allowed_roots=engagement.scope_snapshot.allowed_roots,
+            denied_patterns=engagement.scope_snapshot.denied_patterns,
+        ):
+            raise ContractViolation("ZAP active-scan target is outside the approved scope")
+        client, error = _zap_client()
+        if client is None:
+            raise ContractViolation(error)
+        payload = client.active_scan(request.url)
+        _record_zap_scan_exchange(
+            active_channel_journal_store,
+            engagement_id=engagement_id,
+            url=request.url,
+            tool_id="zap_active_scan",
+            payload=payload,
+            label=f"zap active scan {request.url}",
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="zap.active_scan_started",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.zap_event/1",
+                "url": request.url,
+                "scan_id": zap_scan_id(payload, kind="ascan"),
+                "ok": payload.get("ok", False),
+            },
+        )
+        return payload
+
+    @app.get("/engagements/{engagement_id}/zap:scan-status")
+    def zap_scan_status(
+        engagement_id: str,
+        scan_id: str = Query(min_length=1, max_length=120),
+        kind: str = Query(default="spider", pattern="^(spider|ascan)$"),
+    ) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        client, error = _zap_client()
+        if client is None:
+            raise ContractViolation(error)
+        payload = client.scan_status(scan_id, kind=kind)
+        return {
+            **payload,
+            "scan_id": scan_id,
+            "kind": kind,
+            "percent": zap_status_percent(payload, kind=kind),
+            "poll_interval_seconds": wait_hint(payload, kind=kind),
+        }
+
+    @app.post("/engagements/{engagement_id}/zap:findings")
+    def zap_findings(
+        engagement_id: str,
+        request: ZapFindingsRequest,
+    ) -> dict[str, Any]:
+        engagement = active_store.get_engagement(engagement_id)
+        if request.base_url and not url_allowed_by_scope(
+            request.base_url,
+            allowed_roots=engagement.scope_snapshot.allowed_roots,
+            denied_patterns=engagement.scope_snapshot.denied_patterns,
+        ):
+            raise ContractViolation("ZAP findings base URL is outside the approved scope")
+        client, error = _zap_client()
+        if client is None:
+            raise ContractViolation(error)
+        payload = client.findings(base_url=request.base_url)
+        alerts = normalize_zap_alerts(payload)
+        return {
+            "ok": payload.get("ok", False),
+            "alert_count": len(alerts),
+            "alerts": alerts,
+            "source": "zap",
+        }
 
     @app.get(
         "/engagements/{engagement_id}/stage-gates",
@@ -31865,6 +32016,51 @@ def _project_web_traffic_channel_attempt(
         # Channel journaling is a planning/observability aid; it must never
         # block or fail the web-traffic operation itself.
         pass
+
+
+def _record_zap_scan_exchange(
+    channel_journal_store: ChannelJournalStore,
+    *,
+    engagement_id: str,
+    url: str,
+    tool_id: str,
+    payload: dict[str, Any],
+    label: str,
+) -> None:
+    """Record a ZAP scan start into the exchange history and channel journal."""
+
+    ok = bool(payload.get("ok"))
+    scan_id = zap_scan_id(payload)
+    exchange = HttpExchange(
+        exchange_id=f"http_ex_{uuid4().hex[:16]}",
+        engagement_id=engagement_id,
+        task_id="",
+        worker_kind="zap",
+        tool_id=tool_id,
+        target=url[:500],
+        method="ZAP",
+        url=url[:800],
+        status="completed" if ok else "error",
+        returncode=None,
+        summary=f"zap {tool_id} scan_id={scan_id}",
+        result_preview=json.dumps(
+            {key: payload.get(key) for key in ("ok", "error", "scanId", "scan_id") if key in payload}
+        )[:1200],
+    )
+    http_exchange_store.record(exchange)
+    _project_web_traffic_channel_attempt(
+        channel_journal_store,
+        engagement_id=engagement_id,
+        channel_id=url.strip().lower(),
+        label=label,
+        target=url,
+        attempt_id=f"attempt_{exchange.exchange_id}",
+        tool_id=tool_id,
+        status="completed" if ok else "failed",
+        summary=f"zap {tool_id} scan_id={scan_id}",
+        failure_category="",
+        duration_ms=0,
+    )
 
 
 def _skill_name_from_failure_mode(failure_mode: str) -> str:

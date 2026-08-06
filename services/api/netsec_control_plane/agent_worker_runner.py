@@ -94,6 +94,15 @@ GOVERNANCE_TOOL_IDS = frozenset(
     }
 )
 SPA_SNAPSHOT_TOOL_IDS = frozenset({"spa_snapshot_record", "spa_snapshot_list"})
+ZAP_TOOL_IDS = frozenset(
+    {
+        "zap_status",
+        "zap_spider",
+        "zap_active_scan",
+        "zap_scan_status",
+        "zap_findings",
+    }
+)
 DIRECT_TOOL_PREFERRED = (
     # Agent/product orchestration tools are always exposed so multi-agent and
     # Skill flows are first-class function calls instead of hidden wrappers.
@@ -125,6 +134,11 @@ DIRECT_TOOL_PREFERRED = (
     "roe_check",
     "spa_snapshot_record",
     "spa_snapshot_list",
+    "zap_status",
+    "zap_spider",
+    "zap_active_scan",
+    "zap_scan_status",
+    "zap_findings",
     "skill_search",
     "skill_load",
     "skill_unload",
@@ -2431,6 +2445,8 @@ class _TaskToolRuntime:
             return self._call_governance_tool(tool_id, arguments)
         if tool_id in SPA_SNAPSHOT_TOOL_IDS:
             return self._call_spa_snapshot_tool(tool_id, arguments)
+        if tool_id in ZAP_TOOL_IDS:
+            return self._call_zap_tool(tool_id, arguments)
         if tool_id == "test_identity_read":
             return self._call_test_identity_read(arguments)
         if tool_id == "test_identity_register":
@@ -2507,6 +2523,8 @@ class _TaskToolRuntime:
                 return self._call_governance_tool(tool_id, arguments)
             if tool_id in SPA_SNAPSHOT_TOOL_IDS:
                 return self._call_spa_snapshot_tool(tool_id, arguments)
+            if tool_id in ZAP_TOOL_IDS:
+                return self._call_zap_tool(tool_id, arguments)
         else:
             confirmed = self._consume_tool_gate(tool_id, arguments)
         tool_id = _canonical_knowledge_tool_id(tool_id)
@@ -4304,6 +4322,90 @@ class _TaskToolRuntime:
             stdout=response,
             stderr="",
             command=("control-plane", "spa-snapshots", tool_id),
+            request_arguments=arguments,
+        )
+
+    def _call_zap_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        engagement = quote(self.config.engagement_id, safe="")
+        base = f"/engagements/{engagement}/zap"
+        try:
+            if tool_id == "zap_status":
+                response = self.client.get_json(f"{base}:status")
+                summary = (
+                    f"ZAP version={response.get('version')}"
+                    if response.get("ok")
+                    else f"ZAP unavailable: {response.get('error')}"
+                )
+            elif tool_id == "zap_spider":
+                response = self.client.post_json(
+                    f"{base}:spider",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "url": str(arguments.get("url") or ""),
+                        "max_depth": max(0, min(10, _safe_int(arguments.get("max_depth"), default=2))),
+                        "reason": str(arguments.get("reason") or "Agent ZAP spider"),
+                    },
+                )
+                summary = f"ZAP spider started scan_id={response.get('scanId') or response.get('scan_id') or '?'}"
+            elif tool_id == "zap_active_scan":
+                response = self.client.post_json(
+                    f"{base}:active-scan",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "url": str(arguments.get("url") or ""),
+                        "max_depth": max(0, min(10, _safe_int(arguments.get("max_depth"), default=2))),
+                        "reason": str(arguments.get("reason") or "Agent ZAP active scan"),
+                    },
+                )
+                summary = f"ZAP active scan started scan_id={response.get('scanId') or response.get('scan_id') or '?'}"
+            elif tool_id == "zap_scan_status":
+                scan_id = str(arguments.get("scan_id") or "").strip()
+                kind = str(arguments.get("kind") or "spider")
+                response = self.client.get_json(
+                    f"{base}:scan-status?scan_id={quote(scan_id, safe='')}&kind={quote(kind, safe='')}"
+                )
+                summary = (
+                    f"ZAP {kind} scan {scan_id} at {response.get('percent')}% "
+                    f"(poll in {response.get('poll_interval_seconds')}s)"
+                )
+            elif tool_id == "zap_findings":
+                response = self.client.post_json(
+                    f"{base}:findings",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "base_url": str(arguments.get("base_url") or ""),
+                        "reason": str(arguments.get("reason") or "Agent ZAP findings"),
+                    },
+                )
+                alerts = response.get("alerts") or ()
+                summary = f"ZAP returned {response.get('alert_count') or len(alerts)} alert(s) (candidate findings)."
+            else:
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="invalid_arguments",
+                    summary=f"Unknown ZAP tool: {tool_id}",
+                    stdout={"tool_id": tool_id, "error": "unknown_zap_tool"},
+                    stderr="unknown_zap_tool",
+                    command=("control-plane", "zap", "unknown"),
+                    request_arguments=arguments,
+                )
+        except Exception as exc:  # noqa: BLE001 - ZAP failures become repairable observations
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="failed",
+                summary=f"{tool_id} failed: {type(exc).__name__}: {exc}",
+                stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("control-plane", "zap", tool_id),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="success",
+            summary=summary,
+            stdout=response,
+            stderr="",
+            command=("control-plane", "zap", tool_id),
             request_arguments=arguments,
         )
 

@@ -100,9 +100,19 @@ class BurpRuntimeConfig:
 
 
 @dataclass(frozen=True)
+class ZapRuntimeConfig:
+    enabled: bool = False
+    base_url: str = "http://127.0.0.1:8080"
+    api_key: str = ""
+    api_key_env: str = "NETSEC_ZAP_API_KEY"
+    request_timeout_seconds: int = 60
+
+
+@dataclass(frozen=True)
 class IntegrationsConfig:
     metasploit: MetasploitRuntimeConfig = field(default_factory=MetasploitRuntimeConfig)
     burp: BurpRuntimeConfig = field(default_factory=BurpRuntimeConfig)
+    zap: ZapRuntimeConfig = field(default_factory=ZapRuntimeConfig)
 
 
 @dataclass(frozen=True)
