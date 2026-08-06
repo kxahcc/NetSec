@@ -13234,7 +13234,7 @@ def create_app(
             failure_category="",
         )
         exchange = HttpExchange(
-            exchange_id=f"http_ex_{uuid.uuid4().hex[:16]}",
+            exchange_id=f"http_ex_{uuid4().hex[:16]}",
             engagement_id=engagement_id,
             task_id="",
             worker_kind="web_traffic_replay",
@@ -13341,7 +13341,7 @@ def create_app(
         )
         matched_count = sum(1 for result in completed.results if result.matched)
         exchange = HttpExchange(
-            exchange_id=f"http_ex_{uuid.uuid4().hex[:16]}",
+            exchange_id=f"http_ex_{uuid4().hex[:16]}",
             engagement_id=engagement_id,
             task_id="",
             worker_kind="web_traffic_intruder",
