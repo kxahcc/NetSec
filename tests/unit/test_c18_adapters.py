@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import sys
+import os
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from agent.core.tool_registry import ToolRegistry  # noqa: E402
+from agent.core.tool_discovery import _augmented_path_env  # noqa: E402
 
 
 EXPECTED = {
@@ -51,3 +53,12 @@ def test_c18_adapter_schemas_carry_key_fields() -> None:
     assert "payload" in (registry.get("ysoserial_generate").input_schema or {})
     assert "host" in (registry.get("smbmap_share_enum").input_schema or {})
     assert "domain" in (registry.get("dnsrecon_enum").input_schema or {})
+
+
+def test_augmented_path_env_includes_user_bin_dirs() -> None:
+    value = _augmented_path_env()
+    normalized = value.replace("\\", "/")
+    home = str(Path.home()).replace("\\", "/")
+    assert f"{home}/.local/bin" in normalized
+    assert f"{home}/go/bin" in normalized
+    assert os.environ.get("PATH", "") in value

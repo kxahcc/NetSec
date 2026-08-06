@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Button, Input, Select, Tag } from "antd";
+import { Button, Input, Pagination, Select, Tag } from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
 import { Empty, Panel } from "../../components/ui";
 import { api } from "../../api";
@@ -65,6 +65,20 @@ export function DeepTestPage({
   const [steerVerdict, setSteerVerdict] = useState("unresolved");
   const [steerNext, setSteerNext] = useState("");
   const [tick, setTick] = useState(0);
+  const [channelPage, setChannelPage] = useState(1);
+  const [exchangePage, setExchangePage] = useState(1);
+  const [templatePage, setTemplatePage] = useState(1);
+  const [intruderPage, setIntruderPage] = useState(1);
+  const [graphPage, setGraphPage] = useState(1);
+  const [templateForm, setTemplateForm] = useState({ method: "GET", url: "", body: "" });
+  const [replayForm, setReplayForm] = useState({ template_id: "", method: "", body_override: "" });
+  const [intruderForm, setIntruderForm] = useState({
+    template_id: "",
+    insertion_point: "",
+    payloads: "",
+    regex: "",
+  });
+  const [toolResult, setToolResult] = useState<Record<string, unknown> | null>(null);
 
   const refresh = useCallback(() => {
     if (!engagementId) return;
@@ -81,8 +95,65 @@ export function DeepTestPage({
   useEffect(() => {
     refresh();
     const timer = window.setInterval(refresh, 15000);
-    return () => window.clearInterval(timer);
+    const onFocus = () => {
+      setTick((value) => value + 1);
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
   }, [refresh, tick]);
+
+  const createTemplate = () => {
+    if (!engagementId || !templateForm.url.trim()) return;
+    runAction(async () => {
+      await api.webTrafficCreateTemplate(engagementId, {
+        actor_id: "operator",
+        method: templateForm.method,
+        url: templateForm.url.trim(),
+        body: templateForm.body,
+        body_type: templateForm.body ? "raw" : "none",
+      });
+      setTemplateForm((value) => ({ ...value, url: "", body: "" }));
+      setTick((value) => value + 1);
+    }, L("generated.deepTestTemplateFailed"));
+  };
+
+  const runReplay = () => {
+    if (!engagementId || !replayForm.template_id) return;
+    runAction(async () => {
+      const result = await api.webTrafficReplay(engagementId, {
+        actor_id: "operator",
+        template_id: replayForm.template_id,
+        ...(replayForm.method ? { method: replayForm.method } : {}),
+        ...(replayForm.body_override ? { body_override: replayForm.body_override } : {}),
+      });
+      setToolResult(result as Record<string, unknown>);
+    }, L("generated.deepTestReplayFailed"));
+  };
+
+  const runIntruder = () => {
+    if (!engagementId || !intruderForm.template_id || !intruderForm.insertion_point.trim()) return;
+    const payloads = intruderForm.payloads
+      .split("\n")
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (payloads.length === 0) return;
+    runAction(async () => {
+      const result = await api.webTrafficIntruderRun(engagementId, {
+        actor_id: "operator",
+        template_id: intruderForm.template_id,
+        insertion_point: intruderForm.insertion_point.trim(),
+        payloads,
+        ...(intruderForm.regex ? { match_conditions: { regex: intruderForm.regex } } : {}),
+      });
+      setToolResult(result as Record<string, unknown>);
+      setTick((value) => value + 1);
+    }, L("generated.deepTestIntruderFailed"));
+  };
 
   const recordSteering = () => {
     if (!engagementId || !steerChannel.trim()) return;
@@ -119,6 +190,89 @@ export function DeepTestPage({
         </Button>
       </Panel>
 
+      <Panel title={L("generated.deepTestTrafficTools")}>
+        <h4>{L("generated.deepTestCreateTemplate")}</h4>
+        <div className="panel-actions">
+          <Select
+            value={templateForm.method}
+            onChange={(method) => setTemplateForm((value) => ({ ...value, method }))}
+            options={["GET", "POST", "PUT", "PATCH", "DELETE"].map((item) => ({ value: item, label: item }))}
+          />
+          <Input
+            placeholder="https://target/path"
+            value={templateForm.url}
+            onChange={(event) => setTemplateForm((value) => ({ ...value, url: event.target.value }))}
+          />
+          <Input
+            placeholder="body (raw)"
+            value={templateForm.body}
+            onChange={(event) => setTemplateForm((value) => ({ ...value, body: event.target.value }))}
+          />
+          <Button type="primary" onClick={createTemplate}>
+            {L("generated.deepTestCreateTemplate")}
+          </Button>
+        </div>
+        <h4>{L("generated.deepTestReplay")}</h4>
+        <div className="panel-actions">
+          <Select
+            placeholder="template"
+            value={replayForm.template_id || undefined}
+            onChange={(template_id) => setReplayForm((value) => ({ ...value, template_id }))}
+            options={templates.map((template) => ({
+              value: template.template_id,
+              label: `${template.method} ${template.url}`,
+            }))}
+            style={{ minWidth: 320 }}
+          />
+          <Input
+            placeholder="method override"
+            value={replayForm.method}
+            onChange={(event) => setReplayForm((value) => ({ ...value, method: event.target.value }))}
+          />
+          <Input
+            placeholder="body override"
+            value={replayForm.body_override}
+            onChange={(event) => setReplayForm((value) => ({ ...value, body_override: event.target.value }))}
+          />
+          <Button onClick={runReplay}>{L("generated.deepTestReplay")}</Button>
+        </div>
+        <h4>{L("generated.deepTestIntruder")}</h4>
+        <div className="panel-actions">
+          <Select
+            placeholder="template"
+            value={intruderForm.template_id || undefined}
+            onChange={(template_id) => setIntruderForm((value) => ({ ...value, template_id }))}
+            options={templates.map((template) => ({
+              value: template.template_id,
+              label: `${template.method} ${template.url}`,
+            }))}
+            style={{ minWidth: 320 }}
+          />
+          <Input
+            placeholder="insertion_point (query:id / json:name ...)"
+            value={intruderForm.insertion_point}
+            onChange={(event) => setIntruderForm((value) => ({ ...value, insertion_point: event.target.value }))}
+          />
+          <Input
+            placeholder="regex condition (optional)"
+            value={intruderForm.regex}
+            onChange={(event) => setIntruderForm((value) => ({ ...value, regex: event.target.value }))}
+          />
+          <Input.TextArea
+            rows={2}
+            placeholder="payloads, one per line"
+            value={intruderForm.payloads}
+            onChange={(event) => setIntruderForm((value) => ({ ...value, payloads: event.target.value }))}
+          />
+          <Button type="primary" onClick={runIntruder}>
+            {L("generated.deepTestRunIntruder")}
+          </Button>
+        </div>
+        {toolResult ? (
+          <pre className="tool-result">{JSON.stringify(toolResult, null, 2).slice(0, 2000)}</pre>
+        ) : null}
+      </Panel>
+
       <Panel title={L("generated.deepTestChannelState")}>
         <div className="panel-actions">
           <Input
@@ -149,7 +303,7 @@ export function DeepTestPage({
           <Empty>{L("generated.deepTestNoChannels")}</Empty>
         ) : (
           <div className="data-grid">
-            {channels.slice(0, 50).map((channel) => (
+            {channels.slice((channelPage - 1) * 50, channelPage * 50).map((channel) => (
               <div className="data-card" key={channel.channel_id}>
                 <div className="data-card-title">
                   <Tag>{channel.kind}</Tag>
@@ -171,6 +325,15 @@ export function DeepTestPage({
             ))}
           </div>
         )}
+        {channels.length > 50 ? (
+          <Pagination
+            current={channelPage}
+            pageSize={50}
+            total={channels.length}
+            onChange={setChannelPage}
+            showSizeChanger={false}
+          />
+        ) : null}
       </Panel>
 
       <Panel title={L("generated.deepTestCanaries")}>
@@ -210,7 +373,7 @@ export function DeepTestPage({
               </tr>
             </thead>
             <tbody>
-              {exchanges.slice(0, 30).map((exchange) => (
+              {exchanges.slice((exchangePage - 1) * 30, exchangePage * 30).map((exchange) => (
                 <tr key={exchange.exchange_id}>
                   <td>{exchange.tool_id}</td>
                   <td>{exchange.url}</td>
@@ -220,6 +383,15 @@ export function DeepTestPage({
             </tbody>
           </table>
         )}
+        {exchanges.length > 30 ? (
+          <Pagination
+            current={exchangePage}
+            pageSize={30}
+            total={exchanges.length}
+            onChange={setExchangePage}
+            showSizeChanger={false}
+          />
+        ) : null}
         <h4>{L("generated.deepTestTemplates")}</h4>
         {templates.length === 0 ? (
           <Empty>{L("generated.deepTestNoTemplates")}</Empty>
@@ -232,7 +404,7 @@ export function DeepTestPage({
               </tr>
             </thead>
             <tbody>
-              {templates.map((template) => (
+              {templates.slice((templatePage - 1) * 20, templatePage * 20).map((template) => (
                 <tr key={template.template_id}>
                   <td>{template.method}</td>
                   <td>{template.url}</td>
@@ -241,6 +413,15 @@ export function DeepTestPage({
             </tbody>
           </table>
         )}
+        {templates.length > 20 ? (
+          <Pagination
+            current={templatePage}
+            pageSize={20}
+            total={templates.length}
+            onChange={setTemplatePage}
+            showSizeChanger={false}
+          />
+        ) : null}
         <h4>{L("generated.deepTestIntruderRuns")}</h4>
         {intruderRuns.length === 0 ? (
           <Empty>{L("generated.deepTestNoIntruderRuns")}</Empty>
@@ -254,7 +435,7 @@ export function DeepTestPage({
               </tr>
             </thead>
             <tbody>
-              {intruderRuns.slice(0, 20).map((run) => (
+              {intruderRuns.slice((intruderPage - 1) * 20, intruderPage * 20).map((run) => (
                 <tr key={run.run_id}>
                   <td>{run.run_id}</td>
                   <td>{run.insertion_point}</td>
@@ -264,6 +445,15 @@ export function DeepTestPage({
             </tbody>
           </table>
         )}
+        {intruderRuns.length > 20 ? (
+          <Pagination
+            current={intruderPage}
+            pageSize={20}
+            total={intruderRuns.length}
+            onChange={setIntruderPage}
+            showSizeChanger={false}
+          />
+        ) : null}
       </Panel>
 
       <Panel title={L("generated.deepTestGraph")}>
@@ -274,7 +464,7 @@ export function DeepTestPage({
           <Empty>{L("generated.deepTestNoGraph")}</Empty>
         ) : (
           <div className="data-grid">
-            {nodes.slice(0, 40).map((node) => (
+            {nodes.slice((graphPage - 1) * 40, graphPage * 40).map((node) => (
               <div className="data-card" key={node.id}>
                 <div className="data-card-title">
                   <Tag>{node.kind}</Tag>
@@ -285,6 +475,15 @@ export function DeepTestPage({
             ))}
           </div>
         )}
+        {nodes.length > 40 ? (
+          <Pagination
+            current={graphPage}
+            pageSize={40}
+            total={nodes.length}
+            onChange={setGraphPage}
+            showSizeChanger={false}
+          />
+        ) : null}
       </Panel>
 
       <Panel title={L("generated.deepTestUsage")}>
