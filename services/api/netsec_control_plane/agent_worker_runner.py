@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import threading
 import time
 import hashlib
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
@@ -194,6 +195,28 @@ class AgentWorkerRunnerConfig:
 MAX_CONTRACT_AUTO_RETRIES = 3
 MAX_ARTIFACT_READS = 3
 MAX_RESOURCE_READS_PER_TASK = 15
+
+# Tool calls that are safe to run concurrently inside one model turn: they are
+# read-only, never consume human gates, never mutate target state and never
+# write findings.  Parallel execution preserves order and event semantics.
+_PARALLEL_SAFE_TOOL_IDS = frozenset(
+    {
+        "resource_read",
+        "tool_search",
+        "tool_detail",
+        "prompt_get",
+        "kali_bash_status",
+        "interaction_poll",
+        "online_search",
+        "test_identity_read",
+        "agent_view_graph",
+        "knowledge_search",
+        "knowledge_get_chunk",
+        "knowledge_get_section",
+        "knowledge_verify_citation",
+    }
+)
+_PARALLEL_TOOL_MAX_WORKERS = 3
 _STAGE1_OBSERVATION_WORKERS = frozenset(
     {
         "passive_recon",
@@ -530,6 +553,18 @@ def _fetch_channel_journal_summary(
         return {}
     summary = payload.get("summary")
     return summary if isinstance(summary, dict) else {}
+
+
+def _parallel_tool_batch_eligible(raw_calls: tuple[dict[str, Any], ...]) -> bool:
+    """A batch is parallelizable when every call is a read-only safe tool."""
+
+    if len(raw_calls) < 2:
+        return False
+    return all(
+        str(tool_call_function_name(call) or "").strip() in _PARALLEL_SAFE_TOOL_IDS
+        for call in raw_calls
+        if isinstance(call, dict)
+    )
 
 
 def _run_claimed_task_impl(
@@ -1475,6 +1510,7 @@ def _run_claimed_task_impl(
         tool_messages: list[dict[str, Any]] = []
         failed_batch_calls: list[dict[str, Any]] = []
         trace.stage = "tool_execution"
+        prepared_calls: list[dict[str, Any]] = []
         for raw_call in tool_calls:
             call_id = str(raw_call.get("id") or raw_call.get("call_id") or "")
             try:
@@ -1488,6 +1524,24 @@ def _run_claimed_task_impl(
             prior_failures = failed_call_attempts.get(tool_fingerprint, 0)
             suppress_repeated_failure = prior_failures >= 2
             tool_started = time.perf_counter()
+            prepared_calls.append(
+                {
+                    "raw_call": raw_call,
+                    "call_id": call_id,
+                    "requested_tool_id": requested_tool_id,
+                    "effective_arguments": effective_arguments,
+                    "tool_fingerprint": tool_fingerprint,
+                    "prior_failures": prior_failures,
+                    "suppress_repeated_failure": suppress_repeated_failure,
+                    "started_at": tool_started,
+                    "suppress_reason": (
+                        "The identical tool call already failed twice in this task. The runtime suppressed another "
+                        "execution so the Agent must change tool, parameters, or hypothesis."
+                        if suppress_repeated_failure
+                        else ""
+                    ),
+                }
+            )
             _post_tool_call_event(
                 client,
                 config,
@@ -1504,32 +1558,23 @@ def _run_claimed_task_impl(
                     "repeat_failure_count": prior_failures,
                 },
             )
-            try:
-                call_record, envelope_payload, tool_message = runtime.execute_model_tool_call(
-                    raw_call,
-                    suppress_reason=(
-                        "The identical tool call already failed twice in this task. The runtime suppressed another "
-                        "execution so the Agent must change tool, parameters, or hypothesis."
-                        if suppress_repeated_failure
-                        else ""
-                    ),
-                )
-            except Exception as exc:
-                _post_tool_call_event(
-                    client,
-                    config,
-                    task_path=task_path,
-                    execution_id=execution_id,
-                    turn_index=turn_index,
-                    status="failed",
-                    tool_id=requested_tool_id,
-                    tool_call_id=call_id,
-                    duration_ms=max(0, round((time.perf_counter() - tool_started) * 1000)),
-                    summary=f"Tool {requested_tool_id} failed before producing an observation.",
-                    error_type=type(exc).__name__,
-                    error_message=_safe_worker_error_message(exc),
-                )
-                raise
+        batch_outcomes = runtime.execute_model_tool_calls_batch(
+            tuple((item["raw_call"], item["suppress_reason"]) for item in prepared_calls)
+        )
+        first_failure: tuple[dict[str, Any], BaseException] | None = None
+        for item, outcome in zip(prepared_calls, batch_outcomes):
+            if isinstance(outcome, BaseException):
+                if first_failure is None:
+                    first_failure = (item, outcome)
+                continue
+            call_record, envelope_payload, tool_message = outcome
+            call_id = str(item.get("call_id") or "")
+            requested_tool_id = str(item.get("requested_tool_id") or "invalid_tool_call")
+            effective_arguments = item.get("effective_arguments") or {}
+            tool_fingerprint = str(item.get("tool_fingerprint") or "")
+            prior_failures = _safe_int(item.get("prior_failures"))
+            suppress_repeated_failure = bool(item.get("suppress_repeated_failure"))
+            tool_started = float(item.get("started_at") or time.perf_counter())
             tool_status = str(call_record.get("status") or "completed")
             _post_tool_call_event(
                 client,
@@ -1579,6 +1624,26 @@ def _run_claimed_task_impl(
             if envelope_payload:
                 envelopes.append(envelope_payload)
             tool_messages.append(tool_message)
+        if first_failure is not None:
+            item, exc = first_failure
+            _post_tool_call_event(
+                client,
+                config,
+                task_path=task_path,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                status="failed",
+                tool_id=str(item.get("requested_tool_id") or "invalid_tool_call"),
+                tool_call_id=str(item.get("call_id") or ""),
+                duration_ms=max(
+                    0,
+                    round((time.perf_counter() - float(item.get("started_at") or time.perf_counter())) * 1000),
+                ),
+                summary=f"Tool {item.get('requested_tool_id')} failed before producing an observation.",
+                error_type=type(exc).__name__,
+                error_message=_safe_worker_error_message(exc),
+            )
+            raise exc
         total_tool_calls += len(tool_records)
         total_envelopes += len(envelopes)
         pending_gate_ids = tuple(
@@ -2044,6 +2109,7 @@ class _TaskToolRuntime:
         self._consumed_tool_gate_fingerprints: set[str] = set()
         self._artifact_read_counts: dict[str, int] = {}
         self._resource_reads_used = 0
+        self._shared_lock = threading.RLock()
         self.knowledge_retrieval_guard = self._initial_knowledge_retrieval_guard()
         self._persist_knowledge_retrieval_guard()
 
@@ -2147,8 +2213,9 @@ class _TaskToolRuntime:
                 else:
                     result = self._call_tool_runtime(tool_id, arguments)
                     if read_uri:
-                        self._artifact_read_counts[read_uri] = self._artifact_read_counts.get(read_uri, 0) + 1
-                        self._resource_reads_used += 1
+                        with self._shared_lock:
+                            self._artifact_read_counts[read_uri] = self._artifact_read_counts.get(read_uri, 0) + 1
+                            self._resource_reads_used += 1
         output = result.output
         observation = ToolObservation(
             tool_id=output.tool_id,
@@ -2259,6 +2326,44 @@ class _TaskToolRuntime:
             ),
         }
         return call_record, envelope_payload, tool_message
+
+    def execute_model_tool_calls_batch(
+        self,
+        calls: tuple[tuple[dict[str, Any], str], ...],
+    ) -> tuple[tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | BaseException, ...]:
+        """Execute one model turn's tool calls, parallelizing read-only batches.
+
+        Each outcome is either the normal ``(call_record, envelope, message)``
+        triple or the exception that call raised.  Outcomes preserve call
+        order so the caller can emit events and raise the first failure exactly
+        like the serial path.  Mutating/gated calls always fall back to serial
+        execution.
+        """
+
+        raw_calls = tuple(raw for raw, _ in calls)
+        if not _parallel_tool_batch_eligible(raw_calls):
+            outcomes: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | BaseException] = []
+            for raw, suppress in calls:
+                try:
+                    outcomes.append(self.execute_model_tool_call(raw, suppress_reason=suppress))
+                except Exception as exc:  # noqa: BLE001 - preserved per call
+                    outcomes.append(exc)
+            return tuple(outcomes)
+        outcomes = [None] * len(calls)
+        with ThreadPoolExecutor(
+            max_workers=_PARALLEL_TOOL_MAX_WORKERS,
+            thread_name_prefix="netsec-tool-parallel",
+        ) as pool:
+            futures = [
+                pool.submit(self.execute_model_tool_call, raw, suppress_reason=suppress)
+                for raw, suppress in calls
+            ]
+            for index, future in enumerate(futures):
+                try:
+                    outcomes[index] = future.result()
+                except Exception as exc:  # noqa: BLE001 - preserved per call
+                    outcomes[index] = exc
+        return tuple(outcomes)  # type: ignore[return-value]
 
     def _call_tool_runtime(self, tool_id: str, arguments: dict[str, Any]) -> Any:
         if tool_id in AGENT_GRAPH_TOOL_IDS:
@@ -3453,44 +3558,45 @@ class _TaskToolRuntime:
 
     def _consume_tool_gate(self, tool_id: str, arguments: dict[str, Any]) -> bool:
         fingerprint = _tool_call_fingerprint(tool_id, arguments)
-        if fingerprint in self._consumed_tool_gate_fingerprints:
-            return False
-        approved = self.task.get("metadata", {}).get("approved_tool_gates", []) if isinstance(self.task.get("metadata"), dict) else []
-        matched = any(
-            isinstance(item, dict)
-            and str(item.get("tool_id") or "") == tool_id
-            and str(item.get("tool_call_fingerprint") or "") == fingerprint
-            for item in approved
-        )
-        if not matched:
-            return False
-        try:
-            response = self.client.post_json(
-                (
-                    f"/engagements/{quote(self.config.engagement_id, safe='')}/agent-runtime/tasks/"
-                    f"{quote(str(self.task.get('task_id') or ''), safe='')}/tool-gates:consume"
-                ),
-                {
-                    "actor_id": self.config.actor_id,
-                    "tool_id": tool_id,
-                    "tool_call_fingerprint": fingerprint,
-                },
+        with self._shared_lock:
+            if fingerprint in self._consumed_tool_gate_fingerprints:
+                return False
+            approved = self.task.get("metadata", {}).get("approved_tool_gates", []) if isinstance(self.task.get("metadata"), dict) else []
+            matched = any(
+                isinstance(item, dict)
+                and str(item.get("tool_id") or "") == tool_id
+                and str(item.get("tool_call_fingerprint") or "") == fingerprint
+                for item in approved
             )
-        except Exception as exc:  # A gate must fail closed if durable consumption cannot be recorded.
-            self.session.record_event(
-                "agent_worker_tool_gate_consumption_failed",
-                {
-                    "tool_id": tool_id,
-                    "tool_call_fingerprint": fingerprint,
-                    "error_type": type(exc).__name__,
-                    "error": str(exc)[:500],
-                },
-            )
-            return False
-        consumed = bool(response.get("consumed"))
-        if consumed:
-            self._consumed_tool_gate_fingerprints.add(fingerprint)
-        return consumed
+            if not matched:
+                return False
+            try:
+                response = self.client.post_json(
+                    (
+                        f"/engagements/{quote(self.config.engagement_id, safe='')}/agent-runtime/tasks/"
+                        f"{quote(str(self.task.get('task_id') or ''), safe='')}/tool-gates:consume"
+                    ),
+                    {
+                        "actor_id": self.config.actor_id,
+                        "tool_id": tool_id,
+                        "tool_call_fingerprint": fingerprint,
+                    },
+                )
+            except Exception as exc:  # A gate must fail closed if durable consumption cannot be recorded.
+                self.session.record_event(
+                    "agent_worker_tool_gate_consumption_failed",
+                    {
+                        "tool_id": tool_id,
+                        "tool_call_fingerprint": fingerprint,
+                        "error_type": type(exc).__name__,
+                        "error": str(exc)[:500],
+                    },
+                )
+                return False
+            consumed = bool(response.get("consumed"))
+            if consumed:
+                self._consumed_tool_gate_fingerprints.add(fingerprint)
+            return consumed
 
     def _read_control_plane_resource(self, arguments: dict[str, Any]) -> dict[str, Any] | None:
         uri = str(arguments.get("uri") or "").strip()
