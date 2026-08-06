@@ -178,18 +178,22 @@ class AgentWorkerDaemon:
     def _poll_once(self, client: UrlLibJsonHttpClient) -> None:
         status_payload = client.get_json("/system/status")
         model = status_payload.get("model") if isinstance(status_payload.get("model"), dict) else {}
+        model_configured = bool(model.get("configured"))
+        self._set_state(
+            status="running" if model_configured else "waiting_for_model",
+            poll_count=self._state_value("poll_count") + 1,
+        )
+        if not model_configured:
+            return
         engagements_payload = client.get_json("/engagements")
         engagements = engagements_payload.get("engagements") if isinstance(engagements_payload, dict) else []
         rows = [item for item in engagements if isinstance(item, dict)] if isinstance(engagements, list) else []
         self._set_state(
-            status="running" if model.get("configured") else "waiting_for_model",
+            status="running",
             last_poll_at=_utc_now(),
-            poll_count=self._state_value("poll_count") + 1,
             engagement_count=len(rows),
             active_engagement_id="",
         )
-        if not model.get("configured"):
-            return
 
         successful_engagement_count = 0
         engagement_errors: list[str] = []

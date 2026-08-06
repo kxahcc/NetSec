@@ -213,7 +213,7 @@ export function DeepTestPage({
       } catch {
         // event polling must never break the dashboard
       }
-    }, 5000);
+    }, 10000);
     return () => window.clearInterval(timer);
   }, [engagementId, eventsCursor]);
 

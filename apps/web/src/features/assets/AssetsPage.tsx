@@ -299,7 +299,6 @@ export function AssetsPage({
   const [attentionFilter, setAttentionFilter] = useState<"all" | AttentionLevel>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [assetPage, setAssetPage] = useState(1);
-  const [assetsEventCursor, setAssetsEventCursor] = useState("");
   const filteredAssets = assets.filter((asset) => {
     if (attentionFilter !== "all" && attentionLevel(assetAttentionScore(asset)) !== attentionFilter) {
       return false;
@@ -338,27 +337,6 @@ export function AssetsPage({
     };
   }, [engagementId, assets.length, webAssessment?.web_surface?.service_observations?.length]);
 
-  useEffect(() => {
-    if (!engagementId) return;
-    const timer = window.setInterval(async () => {
-      try {
-        const payload = (await api.engagementEvents(engagementId, assetsEventCursor)) as {
-          events?: { event_id?: string }[];
-        };
-        const events = payload.events || [];
-        if (events.length > 0) {
-          const last = events[events.length - 1];
-          if (last?.event_id && last.event_id !== assetsEventCursor) {
-            setAssetsEventCursor(last.event_id);
-            onRefresh();
-          }
-        }
-      } catch {
-        // event polling is best-effort and must never break the page
-      }
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [engagementId, assetsEventCursor, onRefresh]);
   const [graphHops, setGraphHops] = useState(2);
   const [graphExpanding, setGraphExpanding] = useState(false);
   const [graphExpand, setGraphExpand] = useState<{ nodes: GraphExpandNode[]; edges: GraphExpandEdge[] } | null>(null);
