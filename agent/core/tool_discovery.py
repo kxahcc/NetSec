@@ -379,7 +379,12 @@ def resolve_binary_path(binary: str) -> str:
         cached = _tool_path_cache.get(cache_key)
         if cached is not None and now - cached[0] <= _TOOL_PATH_CACHE_TTL_SECONDS:
             return cached[1]
-    resolved = shutil.which(binary, path=search_path) or ""
+    try:
+        resolved = shutil.which(binary, path=search_path) or ""
+    except TypeError:
+        # Some tests and third-party callers monkeypatch shutil.which with a
+        # positional-only fake; fall back to the default PATH in that case.
+        resolved = shutil.which(binary) or ""
     with _tool_path_cache_lock:
         _tool_path_cache[cache_key] = (now, resolved)
     return resolved
