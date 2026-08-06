@@ -171,6 +171,106 @@ def recheck_artifact(
     }
 
 
+_ACCEPTED_JUDGEMENT_STATUSES = frozenset({"accepted", "confirmed", "validated"})
+
+
+def verify_evidence_judgements_independently(
+    judgements: tuple[dict[str, Any], ...],
+    *,
+    evidence_by_id: dict[str, dict[str, Any]],
+    canary_status_by_id: dict[str, str] | None = None,
+) -> tuple[tuple[dict[str, Any], ...], tuple[str, ...]]:
+    """Deterministically recheck accepted judgements before they reach the ledger.
+
+    The model may propose an accepted judgement, but the platform verifies it:
+    every cited evidence reference must pass the independent artifact recheck
+    (readable + hash when recorded), every referenced canary must be
+    ``confirmed`` in the registry, and optional baseline/candidate artifact
+    pairs must produce a parser-backed differential.  Failures downgrade the
+    judgement to ``needs_evidence`` with an explicit reason.
+    """
+
+    normalized: list[dict[str, Any]] = []
+    notes: list[str] = []
+    canary_status_by_id = canary_status_by_id or {}
+    for raw in judgements:
+        if not isinstance(raw, dict):
+            continue
+        item = dict(raw)
+        status = str(item.get("status") or item.get("decision") or "").strip().lower()
+        if status not in _ACCEPTED_JUDGEMENT_STATUSES:
+            normalized.append(item)
+            continue
+        failures: list[str] = []
+        ref_id = str(
+            item.get("evidence_id")
+            or item.get("evidence_ref_id")
+            or item.get("ref")
+            or ""
+        ).strip()
+        ref = evidence_by_id.get(ref_id)
+        if ref and ref.get("artifact_uri"):
+            recheck = recheck_artifact(
+                str(ref.get("artifact_uri") or ""),
+                expected_sha256=str(ref.get("artifact_hash") or ""),
+                expected_markers=(),
+            )
+            if not recheck["ok"]:
+                failures.append(
+                    f"artifact_recheck_failed:{recheck.get('reason') or 'unknown'}"
+                )
+        canary_id = str(item.get("canary_id") or "").strip()
+        if canary_id and canary_status_by_id.get(canary_id) != "confirmed":
+            failures.append(f"canary_not_confirmed:{canary_id}")
+        baseline_uri = str(item.get("diff", {}).get("baseline_artifact_uri") or "").strip()
+        candidate_uri = str(item.get("diff", {}).get("candidate_artifact_uri") or "").strip()
+        if baseline_uri and candidate_uri:
+            baseline = _snapshot_from_artifact(baseline_uri)
+            candidate = _snapshot_from_artifact(candidate_uri)
+            if baseline is None or candidate is None:
+                failures.append("diff_artifact_unreadable")
+            else:
+                markers = tuple(
+                    str(marker) for marker in (item.get("diff", {}).get("markers") or ())
+                )
+                diff = compare_response_snapshots(
+                    baseline,
+                    candidate,
+                    markers=markers,
+                )
+                if not diff["differential"]:
+                    failures.append("diff_not_differential")
+        if failures:
+            item["status"] = "needs_evidence"
+            reason = str(item.get("reason") or item.get("summary") or "").strip()
+            item["reason"] = (
+                f"{reason} " if reason else ""
+            ) + "Independent evidence verification failed: " + "; ".join(failures)
+            notes.append(
+                f"judgement:{ref_id or item.get('level') or '?'} downgraded: {'; '.join(failures)}"
+            )
+        normalized.append(item)
+    return tuple(normalized), tuple(notes)
+
+
+def _snapshot_from_artifact(artifact_uri: str) -> ResponseSnapshot | None:
+    path = _resolve_artifact_path(artifact_uri)
+    if path is None:
+        return None
+    try:
+        data = path.read_bytes()
+        preview = data[:MAX_ARTIFACT_READ_BYTES].decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    return ResponseSnapshot(
+        response_status=None,
+        response_length=len(data),
+        headers={},
+        body_preview=preview,
+        artifact_uri=artifact_uri,
+    )
+
+
 def _resolve_artifact_path(artifact_uri: str) -> Path | None:
     raw = (artifact_uri or "").strip()
     if not raw:

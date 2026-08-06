@@ -546,6 +546,17 @@ from .evidence_diff import (
     EvidenceDiffRecheckRequest,
     compare_response_snapshots,
     recheck_artifact,
+    verify_evidence_judgements_independently,
+)
+from .action_governance import (
+    ActionClassification,
+    ActionClassifyRequest,
+    ActionGovernanceStore,
+    ActionListResponse,
+    ActionMutationResponse,
+    ActionRegisterRequest,
+    ActionRollbackRequest,
+    classify_action,
 )
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .sql_store import create_control_plane_store
@@ -3122,6 +3133,7 @@ def create_app(
     active_web_traffic_store = WebTrafficStore(active_settings.web_traffic_path)
     active_poc_store = PoCStore(active_settings.poc_contracts_path)
     active_browser_session_store = BrowserSessionStore(active_settings.browser_sessions_path)
+    active_action_governance_store = ActionGovernanceStore(active_settings.action_governance_path)
     active_model_config_store = model_config_store or LocalModelConfigStore(
         active_settings.model_defaults,
         config_path=Path(active_settings.model_config_path),
@@ -3561,6 +3573,7 @@ def create_app(
     app.state.web_traffic_store = active_web_traffic_store
     app.state.poc_store = active_poc_store
     app.state.browser_session_store = active_browser_session_store
+    app.state.action_governance_store = active_action_governance_store
     app.state.host_run_scheduler = active_host_scheduler
     app.state.agent_worker_daemon = agent_worker_daemon
     _mount_operator_console(app)
@@ -13398,6 +13411,134 @@ def create_app(
             session=updated.model_dump(mode="json"),
         )
 
+    @app.post(
+        "/engagements/{engagement_id}/actions:classify",
+        response_model=ActionClassification,
+    )
+    def classify_action_request(
+        engagement_id: str,
+        request: ActionClassifyRequest,
+    ) -> ActionClassification:
+        active_store.get_engagement(engagement_id)
+        return classify_action(request.tool_id, request.arguments)
+
+    @app.post(
+        "/engagements/{engagement_id}/actions:register",
+        response_model=ActionMutationResponse,
+    )
+    def register_action(
+        engagement_id: str,
+        request: ActionRegisterRequest,
+    ) -> ActionMutationResponse:
+        active_store.get_engagement(engagement_id)
+        action = active_action_governance_store.register(engagement_id, request)
+        active_store.append_event(
+            engagement_id,
+            event_type="action_governance.registered",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.action_governance_event/1",
+                "action_id": action.action_id,
+                "tool_id": action.tool_id,
+                "category": action.category,
+                "destructive_score": action.destructive_score,
+                "requires_gate": action.requires_gate,
+                "compensation_hint": action.compensation_hint,
+            },
+        )
+        return ActionMutationResponse(
+            engagement_id=engagement_id,
+            action=action.model_dump(mode="json"),
+        )
+
+    @app.get("/engagements/{engagement_id}/actions", response_model=ActionListResponse)
+    def list_actions(engagement_id: str) -> ActionListResponse:
+        active_store.get_engagement(engagement_id)
+        actions = tuple(
+            action.model_dump(mode="json")
+            for action in active_action_governance_store.list(engagement_id)
+        )
+        return ActionListResponse(
+            engagement_id=engagement_id,
+            actions=actions,
+            count=len(actions),
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/actions/{action_id}",
+        response_model=ActionMutationResponse,
+    )
+    def get_action(engagement_id: str, action_id: str) -> ActionMutationResponse:
+        active_store.get_engagement(engagement_id)
+        action = active_action_governance_store.get(engagement_id, action_id)
+        if action is None:
+            raise ContractViolation("action not found")
+        return ActionMutationResponse(
+            engagement_id=engagement_id,
+            action=action.model_dump(mode="json"),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/actions/{action_id}:execute",
+        response_model=ActionMutationResponse,
+    )
+    def execute_action(
+        engagement_id: str,
+        action_id: str,
+        actor_id: str = Query(default="agent_worker", min_length=1, max_length=120),
+    ) -> ActionMutationResponse:
+        active_store.get_engagement(engagement_id)
+        action = active_action_governance_store.mark_executed(engagement_id, action_id)
+        if action is None:
+            raise ContractViolation("action not found")
+        active_store.append_event(
+            engagement_id,
+            event_type="action_governance.executed",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.action_governance_event/1",
+                "action_id": action_id,
+                "tool_id": action.tool_id,
+            },
+        )
+        return ActionMutationResponse(
+            engagement_id=engagement_id,
+            action=action.model_dump(mode="json"),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/actions/{action_id}:rollback",
+        response_model=ActionMutationResponse,
+    )
+    def rollback_action(
+        engagement_id: str,
+        action_id: str,
+        request: ActionRollbackRequest,
+    ) -> ActionMutationResponse:
+        active_store.get_engagement(engagement_id)
+        action = active_action_governance_store.mark_rolled_back(
+            engagement_id,
+            action_id,
+            note=request.note,
+        )
+        if action is None:
+            raise ContractViolation("action not found")
+        active_store.append_event(
+            engagement_id,
+            event_type="action_governance.rolled_back",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.action_governance_event/1",
+                "action_id": action_id,
+                "tool_id": action.tool_id,
+                "note": action.rollback_note,
+            },
+        )
+        return ActionMutationResponse(
+            engagement_id=engagement_id,
+            action=action.model_dump(mode="json"),
+        )
+
     @app.post("/engagements/{engagement_id}/evidence-diff:compare")
     def compare_evidence_diff(
         engagement_id: str,
@@ -16685,16 +16826,40 @@ def create_app(
             request.evidence_judgements,
             candidate_ids=frozenset((*evidence_ref_ids, *observation_evidence_ref_ids)),
         )
+        evidence_ref_dicts = {
+            ref.evidence_id: {
+                "artifact_uri": ref.artifact_uri,
+                "artifact_hash": ref.artifact_hash or "",
+            }
+            for ref in combined_evidence_refs
+        }
+        try:
+            canary_status_map = {
+                record.canary_id: record.status
+                for record in active_canary_store.list(engagement_id)
+            }
+        except Exception:
+            canary_status_map = {}
+        verified_judgements, evidence_verification_notes = verify_evidence_judgements_independently(
+            normalized_judgements,
+            evidence_by_id=evidence_ref_dicts,
+            canary_status_by_id=canary_status_map,
+        )
         request = request.model_copy(
             update={
                 "evidence_refs": combined_evidence_refs,
-                "evidence_judgements": normalized_judgements,
+                "evidence_judgements": verified_judgements,
                 "metadata": {
                     **request_metadata,
                     "evidence_ref_ids": list(evidence_ref_ids),
                     "observation_evidence_ref_ids": list(observation_evidence_ref_ids),
                     "unresolved_evidence_ref_ids": list(unresolved_evidence_refs),
                     "evidence_acceptance_policy": "judge_accepted_or_previously_accepted_only",
+                    "independent_evidence_verification": {
+                        "verified": len(verified_judgements),
+                        "downgraded_count": len(normalized_judgements) - len(verified_judgements),
+                        "notes": list(evidence_verification_notes),
+                    },
                 },
             }
         )

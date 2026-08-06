@@ -10,6 +10,7 @@ from netsec_control_plane.evidence_diff import (  # noqa: E402
     ResponseSnapshot,
     compare_response_snapshots,
     recheck_artifact,
+    verify_evidence_judgements_independently,
 )
 
 
@@ -85,3 +86,79 @@ def test_recheck_artifact_rejects_arbitrary_paths(tmp_path: Path) -> None:
     result = recheck_artifact(str(outside))
     assert result["ok"] is False
     assert "not_found_or_outside" in result["reason"]
+
+
+def test_independent_judgement_verification_downgrades_bad_refs(tmp_path: Path) -> None:
+    artifact_dir = tmp_path / "artifacts" / "evidence"
+    artifact_dir.mkdir(parents=True)
+    path = artifact_dir / "obs.json"
+    content = '{"marker": "nc-1"}'
+    path.write_bytes(content.encode("utf-8"))
+    sha256 = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    good = str(path)
+    missing = str(artifact_dir / "missing.json")
+
+    judgements, notes = verify_evidence_judgements_independently(
+        (
+            {"level": "l3_candidate", "status": "accepted", "evidence_ref_id": "ev:good", "canary_id": ""},
+            {"level": "l3_candidate", "status": "accepted", "evidence_ref_id": "ev:missing"},
+            {"level": "l3_candidate", "status": "accepted", "evidence_ref_id": "ev:good", "canary_id": "canary-1"},
+            {"level": "l3_candidate", "status": "accepted", "evidence_ref_id": "ev:good", "canary_id": "canary-2"},
+            {"level": "l3_candidate", "status": "needs_evidence", "evidence_ref_id": "ev:good"},
+        ),
+        evidence_by_id={
+            "ev:good": {"artifact_uri": good, "artifact_hash": sha256},
+            "ev:missing": {"artifact_uri": missing, "artifact_hash": ""},
+        },
+        canary_status_by_id={"canary-1": "seen", "canary-2": "confirmed"},
+    )
+    by_id = {
+        (index, item.get("evidence_ref_id") or "", item.get("canary_id") or ""): item
+        for index, item in enumerate(judgements)
+    }
+    assert by_id[(0, "ev:good", "")]["status"] == "accepted"
+    assert by_id[(3, "ev:good", "canary-2")]["status"] == "accepted"
+    assert by_id[(1, "ev:missing", "")]["status"] == "needs_evidence"
+    assert "artifact_recheck_failed" in by_id[(1, "ev:missing", "")]["reason"]
+    assert by_id[(2, "ev:good", "canary-1")]["status"] == "needs_evidence"
+    assert "canary_not_confirmed" in by_id[(2, "ev:good", "canary-1")]["reason"]
+    passthrough = [item for item in judgements if item["status"] == "needs_evidence" and "Independent" not in item.get("reason", "")]
+    assert len(passthrough) == 1
+    assert len(notes) == 2
+
+
+def test_independent_judgement_verification_diff_pair(tmp_path: Path) -> None:
+    artifact_dir = tmp_path / "artifacts" / "evidence"
+    artifact_dir.mkdir(parents=True)
+    baseline = artifact_dir / "baseline.txt"
+    candidate = artifact_dir / "candidate.txt"
+    baseline.write_bytes(b"normal response")
+    candidate.write_bytes(b"error response with canary nc-xyz")
+
+    judgements, notes = verify_evidence_judgements_independently(
+        (
+            {
+                "level": "l3_candidate",
+                "status": "accepted",
+                "evidence_ref_id": "ev:1",
+                "diff": {
+                    "baseline_artifact_uri": str(baseline),
+                    "candidate_artifact_uri": str(candidate),
+                    "markers": ["nc-xyz"],
+                },
+            },
+            {
+                "level": "l3_candidate",
+                "status": "accepted",
+                "evidence_ref_id": "ev:2",
+                "diff": {
+                    "baseline_artifact_uri": str(baseline),
+                    "candidate_artifact_uri": str(baseline),
+                },
+            },
+        ),
+        evidence_by_id={},
+    )
+    assert judgements[0]["status"] == "accepted"
+    assert judgements[1]["status"] == "needs_evidence"
+    assert "diff_not_differential" in judgements[1]["reason"]
