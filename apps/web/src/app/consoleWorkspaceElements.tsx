@@ -21,6 +21,7 @@ import type { useSkillActions } from "./useSkillActions";
 import {
   AgentCockpitPage,
   AssetsPage,
+  DeepTestPage,
   HostPage,
   KnowledgePage,
   ReportsPage,
@@ -413,6 +414,13 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         runWebSurfaceProbe={ctx.runWebSurfaceProbe}
         prepareHostRuns={ctx.prepareHostRuns}
         ingestCandidateAsset={ctx.ingestCandidateAsset}
+      />
+    ),
+    deeptest: (
+      <DeepTestPage
+        L={L}
+        engagementId={ctx.currentEngagementId}
+        runAction={runAction}
       />
     ),
     knowledge: (
