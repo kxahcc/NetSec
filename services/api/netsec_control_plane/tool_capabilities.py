@@ -429,6 +429,11 @@ def _build_platform_tool_inventory(
         for item in known_inventory.get("tools", ())
         if isinstance(item, dict)
     }
+    registry_tools = tuple(registry.list(include_hidden=True))
+    adapter_binaries: dict[str, list[Any]] = {}
+    for tool in registry_tools:
+        if tool.binary not in RESERVED_INTERNAL_BINARIES:
+            adapter_binaries.setdefault(tool.binary, []).append(tool)
     items: list[PlatformToolInventoryItem] = []
     bootstrap_names = {"tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call"}
 
@@ -451,7 +456,7 @@ def _build_platform_tool_inventory(
             )
         )
 
-    for tool in registry.list(include_hidden=True):
+    for tool in registry_tools:
         known = known_by_binary.get(tool.binary, {})
         resolved_path = (
             None
@@ -487,12 +492,18 @@ def _build_platform_tool_inventory(
             )
         )
 
+    emitted_kali_binaries: set[str] = set()
     for known in known_inventory.get("tools", ()):
         if not isinstance(known, dict):
             continue
         binary = str(known.get("binary") or "")
         registered_ids = tuple(str(item) for item in known.get("registered_tool_ids", ()) if str(item))
         available = bool(known.get("available"))
+        if not registered_ids and not available:
+            # Never surface optional helpers that are neither installed nor
+            # referenced by a registered adapter: they are pure noise.
+            continue
+        emitted_kali_binaries.add(binary)
         items.append(
             PlatformToolInventoryItem(
                 item_id=f"binary:{binary}",
@@ -514,6 +525,36 @@ def _build_platform_tool_inventory(
                 repair_hint=None if available and registered_ids else (
                     "Add a reviewed registry adapter before direct Agent use." if available else _install_hint(binary)
                 ),
+            )
+        )
+
+    for binary in sorted(adapter_binaries):
+        if binary in emitted_kali_binaries:
+            continue
+        tools = adapter_binaries[binary]
+        resolved = resolve_binary_path(binary)
+        risk_rank = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+        risk = max(tools, key=lambda tool: risk_rank.get(tool.risk_level, 0)).risk_level
+        phases = tuple(dict.fromkeys(phase for tool in tools for phase in tool.phases))
+        items.append(
+            PlatformToolInventoryItem(
+                item_id=f"binary:{binary}",
+                title=binary,
+                layer="kali_binary",
+                source="adapter_dependency",
+                category=str(tools[0].category or "unknown"),
+                binary=binary,
+                availability="available" if resolved else "missing",
+                enabled=True,
+                registered=True,
+                callable=bool(resolved),
+                visible_to_llm=True,
+                resolved_path=resolved or None,
+                tool_ids=tuple(tool.id for tool in tools),
+                phases=phases,
+                risk_level=risk,
+                notes="Binary required by registered native adapters.",
+                repair_hint=None if resolved else _install_hint(binary),
             )
         )
 

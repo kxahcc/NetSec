@@ -1059,7 +1059,7 @@ def test_tool_inventory_exposes_jndi_helper_capabilities(monkeypatch: pytest.Mon
     assert rows["marshalsec"]["path"].endswith("marshalsec-test-all.jar")
     helpers = compact["available_specialized_helpers"]
     assert any(item["binary"] == "marshalsec" and item["category"] == "jndi_rce_helper" for item in helpers)
-    assert any(item["binary"] == "java" and item["category"] == "runtime_or_build" for item in helpers)
+    assert all(item["binary"] != "java" for item in helpers)
 
 
 def test_nmap_scan_builds_capability_profiles(tmp_path: Path) -> None:
