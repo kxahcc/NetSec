@@ -142,6 +142,7 @@ export function DeepTestPage({
   const [creatingTemplate, setCreatingTemplate] = useState(false);
   const [replaying, setReplaying] = useState(false);
   const [intruding, setIntruding] = useState(false);
+  const [generatingLearning, setGeneratingLearning] = useState(false);
   const [loadError, setLoadError] = useState("");
 
   const refresh = useCallback(
@@ -300,6 +301,19 @@ export function DeepTestPage({
       await api.ignoreLearningRecommendation(engagementId, recommendationId);
       setRefreshToken((value) => value + 1);
     }, L("generated.deepTestIgnoreLearningFailed"));
+  };
+
+  const generateLearning = () => {
+    if (!engagementId) return;
+    runAction(async () => {
+      setGeneratingLearning(true);
+      try {
+        await api.learningGenerate(engagementId, "operator");
+        setRefreshToken((value) => value + 1);
+      } finally {
+        setGeneratingLearning(false);
+      }
+    }, L("generated.deepTestGenerateLearningFailed"));
   };
 
   const bySource = usage.by_source || {};
@@ -728,6 +742,11 @@ export function DeepTestPage({
       </Panel>
 
       <Panel title={L("generated.deepTestLearning")} span="span-5">
+        <div className="panel-actions-stack">
+          <Button loading={generatingLearning} onClick={generateLearning}>
+            {L("generated.deepTestGenerateLearning")}
+          </Button>
+        </div>
         {(learning.recommendations || []).length === 0 ? (
           <Empty>{L("generated.deepTestNoLearning")}</Empty>
         ) : (

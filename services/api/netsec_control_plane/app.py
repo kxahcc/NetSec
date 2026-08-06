@@ -12973,6 +12973,12 @@ def create_app(
                 "next_action": final.next_action,
             },
         )
+        threading.Thread(
+            target=_regenerate_learning_recommendations,
+            args=(engagement_id, "channel_journal_auto"),
+            name=f"learning-refresh-{str(engagement_id)[-10:]}",
+            daemon=True,
+        ).start()
         return ChannelJournalRecordResponse(
             engagement_id=engagement_id,
             channel_id=final.channel_id,
@@ -13758,7 +13764,56 @@ def create_app(
         request: CveLookupRequest,
     ) -> CveLookupResponse:
         active_store.get_engagement(engagement_id)
-        response = active_cve_intel_store.lookup(engagement_id, request)
+        def _mcp_knowledge_lookup(component: str, version: str) -> list[dict[str, Any]]:
+            """Ask the approved cve MCP connector for product-level candidates."""
+
+            try:
+                connector = active_mcp_connector_store.get_connector_document("cve")
+                if not connector.enabled or connector.approval_status != "approved":
+                    return []
+                schemas = active_mcp_connector_store.list_tool_schema_documents("cve")
+            except Exception:  # noqa: BLE001 - MCP is an optional enrichment source
+                return []
+            tool = next(
+                (item for item in schemas if item.tool_name == "cve_by_product"),
+                next((item for item in schemas if item.tool_name == "nvd_search"), None),
+            )
+            if tool is None:
+                return []
+            host = active_settings.host if active_settings.host in {"127.0.0.1", "localhost"} else "127.0.0.1"
+            base_url = f"http://{host}:{active_settings.port}"
+            try:
+                response = _post_json_urllib(
+                    (
+                        f"{base_url}/engagements/{quote(engagement_id, safe='')}/"
+                        f"mcp-connectors/cve/tools/{quote(tool.tool_name, safe='')}:call"
+                    ),
+                    {
+                        "agent_role": "web_asset_intelligence",
+                        "current_phase": "vulnerability_hypothesis",
+                        "arguments": {"keyword": f"{component} {version}".strip(), "limit": 5},
+                        "dry_run": False,
+                        "confirmed": True,
+                        "risk_mode": "safe_mode",
+                        "actor_id": "cve_intel_lookup",
+                        "reason": f"fingerprint-to-CVE lookup for {component} {version}".strip(),
+                        "timeout_seconds": 60.0,
+                        "redact_response": True,
+                        "max_response_chars": 12000,
+                    },
+                    timeout=90.0,
+                )
+            except Exception:  # noqa: BLE001 - enrichment must never break lookup
+                return []
+            if str(response.get("status") or "") != "called" or str(response.get("decision") or "") != "allow":
+                return []
+            return _cve_candidates_from_mcp_payload(response)
+
+        response = active_cve_intel_store.lookup(
+            engagement_id,
+            request,
+            knowledge_lookup=_mcp_knowledge_lookup,
+        )
         active_store.append_event(
             engagement_id,
             event_type="cve_intel.looked_up",
@@ -14092,12 +14147,9 @@ def create_app(
             registered_tool_ids=registered_tool_ids,
         )
 
-    @app.post("/engagements/{engagement_id}/learning:generate")
-    def generate_learning_recommendations(
-        engagement_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-    ) -> dict[str, Any]:
-        active_store.get_engagement(engagement_id)
+    def _regenerate_learning_recommendations(engagement_id: str, actor_id: str) -> tuple[Any, ...]:
+        """Rebuild learning recommendations from the current channel journal."""
+
         entries = active_channel_journal_store.list(engagement_id)
         recommendations = build_learning_recommendations(
             entries,
@@ -14116,6 +14168,15 @@ def create_app(
                 "recommendation_count": len(stored),
             },
         )
+        return stored
+
+    @app.post("/engagements/{engagement_id}/learning:generate")
+    def generate_learning_recommendations(
+        engagement_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        stored = _regenerate_learning_recommendations(engagement_id, actor_id)
         return {
             "engagement_id": engagement_id,
             "recommendations": [
@@ -25958,6 +26019,38 @@ def _post_json_urllib(url: str, payload: dict[str, Any], *, timeout: float = 90.
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))
+
+
+def _cve_candidates_from_mcp_payload(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Extract CVE candidates from an external MCP tool-call response.
+
+    The connector returns an MCP result envelope whose text content carries the
+    NVD/OSV/GHSA payload; we only promote CVE identifiers (never free text) so
+    candidates stay auditable and version-neutral until evidence binds them.
+    """
+
+    import re
+
+    text_parts: list[str] = []
+    result = payload.get("result") if isinstance(payload.get("result"), dict) else {}
+    content = result.get("content") if isinstance(result.get("content"), list) else []
+    for item in content:
+        if isinstance(item, dict) and str(item.get("type") or "") == "text":
+            text_parts.append(str(item.get("text") or ""))
+    raw = "\n".join(text_parts) or str(payload.get("response_preview") or "")
+    if not raw:
+        return []
+    cve_ids = list(dict.fromkeys(re.findall(r"CVE-\d{4}-\d{4,}", raw, flags=re.IGNORECASE)))
+    return [
+        {
+            "cve_id": cve_id.upper(),
+            "severity": "unknown",
+            "summary": raw[:900],
+            "source": "cve_mcp",
+            "confidence": "low",
+        }
+        for cve_id in cve_ids
+    ]
 
 
 def _write_cve_enrichment_artifact(engagement_id: str, results: list[dict[str, Any]]) -> str:
