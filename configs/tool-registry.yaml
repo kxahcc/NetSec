@@ -509,6 +509,22 @@ tools:
     output_parser: json_output_parser
     notes: List PoC contracts so the Agent can resume or reference existing verification work.
 
+  - id: cve_lookup
+    binary: netsec-control-plane
+    category: vulnerability_intelligence
+    phases: [service_enumeration, web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      component: string
+      version: optional_string
+      fingerprint_snapshot: optional_json
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Look up known CVE candidates for a fingerprinted component/version; known-vulnerable versions become high-priority validation channels.
+
   - id: subfinder_passive
     binary: subfinder
     category: passive_osint

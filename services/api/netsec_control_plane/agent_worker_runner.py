@@ -81,6 +81,7 @@ POC_TOOL_IDS = frozenset(
         "poc_contract_list",
     }
 )
+CVE_TOOL_IDS = frozenset({"cve_lookup"})
 DIRECT_TOOL_PREFERRED = (
     # Agent/product orchestration tools are always exposed so multi-agent and
     # Skill flows are first-class function calls instead of hidden wrappers.
@@ -103,6 +104,7 @@ DIRECT_TOOL_PREFERRED = (
     "poc_contract_create",
     "poc_contract_verify",
     "poc_contract_list",
+    "cve_lookup",
     "skill_search",
     "skill_load",
     "skill_unload",
@@ -2403,6 +2405,8 @@ class _TaskToolRuntime:
             return self._call_browser_session_tool(tool_id, arguments)
         if tool_id in POC_TOOL_IDS:
             return self._call_poc_tool(tool_id, arguments)
+        if tool_id in CVE_TOOL_IDS:
+            return self._call_cve_lookup(arguments)
         if tool_id == "test_identity_read":
             return self._call_test_identity_read(arguments)
         if tool_id == "test_identity_register":
@@ -2473,6 +2477,8 @@ class _TaskToolRuntime:
                 return self._call_browser_session_tool(tool_id, arguments)
             if tool_id in POC_TOOL_IDS:
                 return self._call_poc_tool(tool_id, arguments)
+            if tool_id in CVE_TOOL_IDS:
+                return self._call_cve_lookup(arguments)
         else:
             confirmed = self._consume_tool_gate(tool_id, arguments)
         tool_id = _canonical_knowledge_tool_id(tool_id)
@@ -4012,6 +4018,74 @@ class _TaskToolRuntime:
             request_arguments=arguments,
         )
 
+    def _call_cve_lookup(self, arguments: dict[str, Any]) -> Any:
+        component = str(arguments.get("component") or "").strip()
+        version = str(arguments.get("version") or "").strip()
+        if not component:
+            return self._synthetic_result(
+                tool_id="cve_lookup",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    "cve_lookup 需要 component（如 jquery / apache-httpd / openssh）。",
+                    "cve_lookup requires component (e.g. jquery / apache-httpd / openssh).",
+                ),
+                stdout={"error": "component_required"},
+                stderr="component_required",
+                command=("control-plane", "cve-intel", "lookup"),
+                request_arguments=arguments,
+            )
+        try:
+            response = self.client.post_json(
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/cve-intel:lookup",
+                {
+                    "actor_id": self.config.actor_id,
+                    "component": component,
+                    "version": version,
+                    "fingerprint_snapshot": dict(arguments.get("fingerprint_snapshot") or {}),
+                    "reason": str(arguments.get("reason") or "Agent fingerprint-to-CVE lookup"),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - lookup failures become repairable observations
+            return self._synthetic_result(
+                tool_id="cve_lookup",
+                status="failed",
+                summary=f"cve_lookup failed: {type(exc).__name__}: {exc}",
+                stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("control-plane", "cve-intel", "lookup"),
+                request_arguments=arguments,
+            )
+        candidates = response.get("candidates") if isinstance(response.get("candidates"), list) else []
+        summary = (
+            f"{len(candidates)} known CVE candidate(s) for {component} {version or '(any)'}."
+            if candidates
+            else f"No known CVE candidates for {component} {version or '(any)'}."
+        )
+        return self._synthetic_result(
+            tool_id="cve_lookup",
+            status="success",
+            summary=summary,
+            stdout={
+                "component": component,
+                "version": version,
+                "count": len(candidates),
+                "cached": response.get("cached", False),
+                "candidates": [
+                    {
+                        "cve_id": item.get("cve_id"),
+                        "severity": item.get("severity"),
+                        "summary": item.get("summary"),
+                        "source": item.get("source"),
+                    }
+                    for item in candidates[:10]
+                ],
+            },
+            stderr="",
+            command=("control-plane", "cve-intel", "lookup"),
+            request_arguments=arguments,
+        )
+
     def _call_external_mcp_tool(
         self,
         tool_id: str,
@@ -5386,6 +5460,12 @@ def _initial_messages(
                 "the real response, call poc_contract_verify with the response status/length/text and "
                 "canary hits. Only a validated PoC upgrades evidence; never claim success from model "
                 "self-report."
+            ),
+            "cve_intel_policy": (
+                "After fingerprinting a versioned component, call cve_lookup(component=..., version=...) "
+                "and treat known CVE candidates as high-priority channel hypotheses. Add them to the "
+                "channel next_action or verification queue before generic fuzzing when the version is "
+                "affected by a known vulnerability."
             ),
             "agent_coordination": (
                 "You can organize work with other Agents through the agent_* tools. "

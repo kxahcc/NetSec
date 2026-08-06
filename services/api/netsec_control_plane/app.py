@@ -558,6 +558,11 @@ from .action_governance import (
     ActionRollbackRequest,
     classify_action,
 )
+from .cve_intel import (
+    CveIntelStore,
+    CveLookupRequest,
+    CveLookupResponse,
+)
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .sql_store import create_control_plane_store
 from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
@@ -3134,6 +3139,7 @@ def create_app(
     active_poc_store = PoCStore(active_settings.poc_contracts_path)
     active_browser_session_store = BrowserSessionStore(active_settings.browser_sessions_path)
     active_action_governance_store = ActionGovernanceStore(active_settings.action_governance_path)
+    active_cve_intel_store = CveIntelStore(active_settings.cve_intel_path)
     active_model_config_store = model_config_store or LocalModelConfigStore(
         active_settings.model_defaults,
         config_path=Path(active_settings.model_config_path),
@@ -3574,6 +3580,7 @@ def create_app(
     app.state.poc_store = active_poc_store
     app.state.browser_session_store = active_browser_session_store
     app.state.action_governance_store = active_action_governance_store
+    app.state.cve_intel_store = active_cve_intel_store
     app.state.host_run_scheduler = active_host_scheduler
     app.state.agent_worker_daemon = agent_worker_daemon
     _mount_operator_console(app)
@@ -13538,6 +13545,44 @@ def create_app(
             engagement_id=engagement_id,
             action=action.model_dump(mode="json"),
         )
+
+    @app.post(
+        "/engagements/{engagement_id}/cve-intel:lookup",
+        response_model=CveLookupResponse,
+    )
+    def lookup_cve_intel(
+        engagement_id: str,
+        request: CveLookupRequest,
+    ) -> CveLookupResponse:
+        active_store.get_engagement(engagement_id)
+        response = active_cve_intel_store.lookup(engagement_id, request)
+        active_store.append_event(
+            engagement_id,
+            event_type="cve_intel.looked_up",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.cve_intel_event/1",
+                "component": response.component,
+                "version": response.version,
+                "candidate_count": response.count,
+                "cached": response.cached,
+                "cve_ids": [item.get("cve_id") for item in response.candidates],
+            },
+        )
+        return response
+
+    @app.get("/engagements/{engagement_id}/cve-intel")
+    def list_cve_intel(engagement_id: str) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        candidates = tuple(
+            candidate.model_dump(mode="json")
+            for candidate in active_cve_intel_store.list_candidates(engagement_id)
+        )
+        return {
+            "engagement_id": engagement_id,
+            "candidates": candidates,
+            "count": len(candidates),
+        }
 
     @app.post("/engagements/{engagement_id}/evidence-diff:compare")
     def compare_evidence_diff(
