@@ -48,6 +48,31 @@ def test_cve_parser_reads_structured_cve_records() -> None:
     assert all(item["source"] == "cve_mcp" for item in candidates)
 
 
+def test_cve_parser_maps_scores_to_severity() -> None:
+    payload = {
+        "result": {
+            "content": [
+                {
+                    "type": "text",
+                    "text": (
+                        '{"cves": ['
+                        '{"id": "CVE-2020-11022", "description": "xss", "cvssV3Score": 6.1}, '
+                        '{"id": "CVE-2013-2022", "description": "xss", "cvssV2Score": 4.3}, '
+                        '{"id": "CVE-2013-1942", "description": "xss"}'
+                        "]}"
+                    ),
+                }
+            ]
+        },
+    }
+    candidates = _cve_candidates_from_mcp_payload(payload)
+    assert [(item["cve_id"], item["severity"]) for item in candidates] == [
+        ("CVE-2020-11022", "MEDIUM"),
+        ("CVE-2013-2022", "MEDIUM"),
+        ("CVE-2013-1942", "UNKNOWN"),
+    ]
+
+
 def test_cve_parser_returns_empty_without_ids() -> None:
     assert _cve_candidates_from_mcp_payload({"status": "failed", "result": {}}) == []
     assert (
