@@ -64,7 +64,19 @@ KNOWN_KALI_TOOLS: tuple[KnownTool, ...] = (
     KnownTool("dnsrecon", "discovery", ("target_confirmation", "service_enumeration"), "low", "DNS enumeration and record discovery."),
     KnownTool("dnsx", "discovery", ("target_confirmation", "service_enumeration"), "low", "Fast DNS probing and record lookup."),
     KnownTool("ssh-audit", "service_enumeration", ("service_enumeration", "vulnerability_hypothesis"), "low", "SSH server configuration and algorithm audit."),
-    KnownTool("zaproxy", "web_analysis", ("web_enumeration", "validation"), "medium", "OWASP ZAP scanner daemon; the control plane talks to it through the ZAP REST API."),
+    KnownTool(
+        "zaproxy",
+        "web_analysis",
+        ("web_enumeration", "validation"),
+        "medium",
+        "OWASP ZAP scanner daemon; the control plane talks to it through the ZAP REST API.",
+        (
+            "/home/kali/apps/zap*/usr/share/zaproxy/zap-*.jar",
+            "/opt/zap*/usr/share/zaproxy/zap-*.jar",
+            "/usr/share/zaproxy/zap-*.jar",
+            "~/apps/zap*/usr/share/zaproxy/zap-*.jar",
+        ),
+    ),
     KnownTool(
         "marshalsec",
         "jndi_rce_helper",
