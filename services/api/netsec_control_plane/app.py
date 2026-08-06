@@ -798,12 +798,90 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
     for bucket in by_kind.values():
         for key in ("completed", "failed", "blocked", "tool_call_count", "total_tokens", "latency_ms", "envelope_count", "blocker_count"):
             totals[key] += int(bucket.get(key) or 0)
+
+    model_totals: dict[str, Any] = {
+        "model_call_count": 0,
+        "completed_calls": 0,
+        "failed_calls": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "duration_ms": 0,
+    }
+    by_provider: dict[str, dict[str, Any]] = {}
+    by_llm_worker_kind: dict[str, dict[str, Any]] = {}
+    for event in events:
+        if event.event_type not in {
+            "agent_runtime.model_call_completed",
+            "agent_runtime.model_call_failed",
+        }:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        status = "completed" if event.event_type == "agent_runtime.model_call_completed" else "failed"
+        provider = str(payload.get("provider") or "unknown")
+        model = str(payload.get("model") or "unknown")
+        worker_kind = str(payload.get("worker_kind") or "unknown")
+        usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+        total = max(0, int(usage.get("total_tokens") or 0)) or (
+            max(0, int(usage.get("prompt_tokens") or 0)) + max(0, int(usage.get("completion_tokens") or 0))
+        )
+        prompt = max(0, int(usage.get("prompt_tokens") or 0))
+        completion = max(0, int(usage.get("completion_tokens") or 0))
+        duration = max(0, int(payload.get("duration_ms") or 0))
+        for bucket in (model_totals,):
+            bucket["model_call_count"] += 1
+            bucket[f"{status}_calls"] += 1
+            bucket["prompt_tokens"] += prompt
+            bucket["completion_tokens"] += completion
+            bucket["total_tokens"] += total
+            bucket["duration_ms"] += duration
+        route = f"{provider}/{model}"
+        provider_bucket = by_provider.setdefault(
+            route,
+            {
+                "route": route,
+                "provider": provider,
+                "model": model,
+                "model_call_count": 0,
+                "completed_calls": 0,
+                "failed_calls": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "duration_ms": 0,
+            },
+        )
+        kind_bucket = by_llm_worker_kind.setdefault(
+            worker_kind,
+            {
+                "worker_kind": worker_kind,
+                "model_call_count": 0,
+                "completed_calls": 0,
+                "failed_calls": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "duration_ms": 0,
+            },
+        )
+        for bucket in (provider_bucket, kind_bucket):
+            bucket["model_call_count"] += 1
+            bucket[f"{status}_calls"] += 1
+            bucket["prompt_tokens"] += prompt
+            bucket["completion_tokens"] += completion
+            bucket["total_tokens"] += total
+            bucket["duration_ms"] += duration
     return {
         "schema_version": "netsec.run_analytics/1",
         "task_count": len(tasks),
         "by_worker_kind": sorted(by_kind.values(), key=lambda row: -int(row.get("task_count") or 0)),
         "by_stage": by_stage,
         "totals": totals,
+        "llm_usage": {
+            **model_totals,
+            "by_provider": sorted(by_provider.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
+            "by_worker_kind": sorted(by_llm_worker_kind.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
+        },
     }
 _EXPLICIT_RUNTIME_DISPATCH_WORKERS = {
     "host_pentest",

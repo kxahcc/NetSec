@@ -48,6 +48,28 @@ type IntruderRunRow = {
 
 type GraphNode = { id: string; kind: string; label?: string; status?: string };
 type GraphEdge = { source: string; target: string; kind?: string };
+type LlmUsageRow = {
+  route?: string;
+  worker_kind?: string;
+  model_call_count: number;
+  completed_calls: number;
+  failed_calls: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  duration_ms: number;
+};
+type LlmUsage = {
+  model_call_count: number;
+  completed_calls: number;
+  failed_calls: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  duration_ms: number;
+  by_provider?: LlmUsageRow[];
+  by_worker_kind?: LlmUsageRow[];
+};
 
 const CHANNEL_PAGE_SIZE = 30;
 const EXCHANGE_PAGE_SIZE = 20;
@@ -102,6 +124,7 @@ export function DeepTestPage({
   const [learning, setLearning] = useState<{
     recommendations?: { recommendation_id: string; failure_mode: string; channel_count: number; suggested_skill_ids: string[] }[];
   }>({});
+  const [analytics, setAnalytics] = useState<{ llm_usage?: LlmUsage } | null>(null);
   const [steerChannel, setSteerChannel] = useState("");
   const [steerVerdict, setSteerVerdict] = useState("unresolved");
   const [steerNext, setSteerNext] = useState("");
@@ -126,7 +149,7 @@ export function DeepTestPage({
       if (!engagementId) return;
       if (initial) setLoading(true);
       try {
-        const [channelPayload, canaryPayload, exchangePayload, templatePayload, intruderPayload, graphPayload, usagePayload, learningPayload] =
+        const [channelPayload, canaryPayload, exchangePayload, templatePayload, intruderPayload, graphPayload, usagePayload, learningPayload, analyticsPayload] =
           await Promise.all([
             api.channelJournal(engagementId),
             api.canaries(engagementId),
@@ -136,6 +159,7 @@ export function DeepTestPage({
             api.channelGraph(engagementId),
             api.capabilityUsage(engagementId),
             api.learningRecommendations(engagementId),
+            api.engagementAnalytics(engagementId),
           ]);
         setChannels((channelPayload as { entries?: ChannelRow[] })?.entries || []);
         setCanaries((canaryPayload as { canaries?: CanaryRow[] })?.canaries || []);
@@ -145,6 +169,7 @@ export function DeepTestPage({
         setGraph((graphPayload as { nodes?: unknown[]; edges?: unknown[] }) || {});
         setUsage((usagePayload as { by_source?: Record<string, number> }) || {});
         setLearning((learningPayload as typeof learning) || {});
+        setAnalytics((analyticsPayload as { llm_usage?: LlmUsage }) || null);
         setLoadError("");
       } catch (error) {
         setLoadError(error instanceof Error ? error.message : String(error));
@@ -281,6 +306,7 @@ export function DeepTestPage({
   const usageEntries = Object.entries(bySource);
   const nodes = (graph.nodes || []) as GraphNode[];
   const edges = (graph.edges || []) as GraphEdge[];
+  const llm = analytics?.llm_usage;
 
   const templateOptions = templates.map((template) => ({
     value: template.template_id,
@@ -299,6 +325,7 @@ export function DeepTestPage({
           { value: String(exchanges.length), label: L("generated.deepTestMetricsExchanges") },
           { value: String(intruderRuns.length), label: L("generated.deepTestMetricsIntruderRuns") },
           { value: String(nodes.length), label: L("generated.deepTestMetricsGraphNodes") },
+          { value: String(llm?.total_tokens || 0), label: L("generated.deepTestTotalTokens") },
         ]}
         actions={
           <Button icon={<ReloadOutlined />} loading={loading} onClick={() => setRefreshToken((value) => value + 1)}>
@@ -319,6 +346,20 @@ export function DeepTestPage({
               {L("generated.retry")}
             </Button>
           }
+        />
+      ) : null}
+
+      {channels.length === 0 &&
+      canaries.length === 0 &&
+      exchanges.length === 0 &&
+      nodes.length === 0 &&
+      (learning.recommendations || []).length === 0 ? (
+        <Alert
+          type="info"
+          showIcon
+          className="panel span-12"
+          title={L("generated.deepTestEmptyTitle")}
+          description={L("generated.deepTestEmptyHint")}
         />
       ) : null}
 
@@ -518,17 +559,63 @@ export function DeepTestPage({
         )}
       </Panel>
 
-      <Panel title={L("generated.deepTestUsage")} span="span-4">
-        {usageEntries.length === 0 ? (
-          <Empty>{L("generated.deepTestNoUsage")}</Empty>
+      <Panel title={L("generated.deepTestLlmUsage")} eyebrow={L("generated.deepTestLlmUsageHint")} span="span-4">
+        {!llm || llm.model_call_count === 0 ? (
+          <Empty>{L("generated.deepTestNoLlmUsage")}</Empty>
         ) : (
-          <div className="metric-grid">
-            {usageEntries.map(([source, count]) => (
-              <Tag key={source} color="blue">
-                {source}: {count}
+          <>
+            <div className="metric-grid">
+              <Tag color="blue">
+                {L("generated.deepTestModelCalls")}: {llm.model_call_count}
               </Tag>
-            ))}
-          </div>
+              <Tag color="purple">
+                {L("generated.deepTestTotalTokens")}: {llm.total_tokens}
+              </Tag>
+              <Tag>
+                {L("generated.deepTestPromptTokens")}: {llm.prompt_tokens}
+              </Tag>
+              <Tag>
+                {L("generated.deepTestCompletionTokens")}: {llm.completion_tokens}
+              </Tag>
+              <Tag color={llm.failed_calls ? "red" : "default"}>
+                {L("generated.deepTestFailedCalls")}: {llm.failed_calls}
+              </Tag>
+            </div>
+            {llm.by_provider?.length ? (
+              <div className="table-shell compact-table">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{L("generated.deepTestRoute")}</th>
+                      <th>{L("generated.deepTestCalls")}</th>
+                      <th>{L("generated.deepTestTotalTokens")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {llm.by_provider.slice(0, 8).map((row) => (
+                      <tr key={row.route || row.worker_kind || "unknown"}>
+                        <td>{row.route || row.worker_kind}</td>
+                        <td>{row.model_call_count}</td>
+                        <td>{row.total_tokens}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+            <h4>{L("generated.deepTestUsage")}</h4>
+            {usageEntries.length === 0 ? (
+              <Empty>{L("generated.deepTestNoUsage")}</Empty>
+            ) : (
+              <div className="metric-grid">
+                {usageEntries.map(([source, count]) => (
+                  <Tag key={source} color="blue">
+                    {source}: {count}
+                  </Tag>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </Panel>
 

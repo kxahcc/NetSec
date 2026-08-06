@@ -76,6 +76,14 @@ type RunAnalyticsPayload = {
   task_count: number;
   totals: RunAnalyticsRow & { envelope_count: number; blocker_count: number };
   by_worker_kind: RunAnalyticsRow[];
+  llm_usage?: {
+    model_call_count?: number;
+    completed_calls?: number;
+    failed_calls?: number;
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+  };
 };
 
 type Stage1AttackPathView = {
@@ -1226,7 +1234,8 @@ export function AssetsPage({
           <Space direction="vertical" size={8} style={{ width: "100%" }}>
             <span>
               {L("generated.analyticsTotals")}: {(runAnalytics.totals?.task_count || runAnalytics.task_count || 0)} tasks ·{" "}
-              {runAnalytics.totals?.tool_call_count || 0} tool calls · {runAnalytics.totals?.total_tokens || 0} tokens ·{" "}
+              {runAnalytics.totals?.tool_call_count || 0} tool calls · {runAnalytics.llm_usage?.model_call_count || 0} LLM calls ·{" "}
+              {(runAnalytics.llm_usage?.total_tokens ?? runAnalytics.totals?.total_tokens) || 0} tokens ·{" "}
               {Math.round((runAnalytics.totals?.latency_ms || 0) / 1000)}s · failed {runAnalytics.totals?.failed || 0} · blocked{" "}
               {runAnalytics.totals?.blocked || 0}
             </span>
