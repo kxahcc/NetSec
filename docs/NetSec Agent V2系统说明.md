@@ -169,6 +169,18 @@ Rules of Engagement（RoE）为真实目标绑定持久授权：范围根与拒�
 
 除扫描器外，系统还提供自建测试工具面：语义化流量 harness（Repeater 请求编辑重放、Intruder 差分模糊测试）、挑战感知浏览器会话与 SPA 快照、PoC 契约注册与验证、Canary 生命周期、时序盲注/布尔差分判据、OOB 回调验证、JWT/反序列化构造助手（随 M5 工具面扩充逐步接入）。
 
+| 能力组 | 代表工具 | 状态 |
+| --- | --- | --- |
+| 发现/端口/Web 枚举 | nmap、rustscan、fscan、httpx、whatweb、ffuf、gobuster、katana | ✅ |
+| 漏洞验证 | nuclei、sqlmap_safe_probe、wpscan、searchsploit | ✅ |
+| Web 流量 harness | `http_replay`、`http_intruder` | ✅ |
+| 浏览器与 SPA | `browser_verify`、`browser_challenge_solve`、`browser_session_*`、`spa_snapshot_*` | ✅ |
+| PoC 与 Canary | `poc_contract_*`、`interaction_start/poll` | ✅ |
+| 情报 | `cve_lookup` | ✅ |
+| 攻击链与治理 | `attack_chain_*`、`action_*`、`roe_check` | ✅ |
+| Metasploit / Burp / 内网 | metasploit_*、burp_*、smbclient、netexec、hydra | ✅（Burp 需 Pro） |
+| M5 扩充 | ZAP、API 契约测试、mitmproxy/Caido、SecLists、jwt_tool、ysoserial、phpggc | 🔲 规划 |
+
 ## 10. Knowledge 与知识图谱
 
 推荐的 Kali 数据栈为：PostgreSQL（权威数据）、pgvector（`bge-m3` 1024 维向量）、OpenSearch（BM25 文本检索）、Neo4j（审核通过的实体关系图投影）、对象存储（原始文件）、Hugging Face TEI（`BAAI/bge-reranker-v2-m3` 重排）。
@@ -177,6 +189,8 @@ Knowledge 支持文件上传、URL 抓取、自动刷新、停用、回滚、重
 
 Knowledge 被标记为 `source=knowledge`、`evidence_eligible=false`，只能辅助推理；工具现场结果标记为 `source=observation`，才能作为目标证据。CVE 情报由内置精选表与 `cve` MCP（VulnCheck/AttackerKB）按需补充，配合指纹形成候选假设，不自动升级为现场观察证据。
 
+检索技术路线：受约束查询 → Query Rewrite → 多通道并行（OpenSearch BM25 / pgvector HNSW / PostgreSQL 元数据 / Neo4j 有界扩展）→ RRF 融合 → TEI 重排有限候选 → 带 citation 输出；嵌入后端熔断时直接降级 BM25，重排不可用时回退确定性 RRF 顺序。摄取技术路线：原始对象版本化 → 解析清洗 → 文档感知切分 → PostgreSQL 权威事务 → pgvector/OpenSearch 投影 → 图谱候选提取 → 人工确认 → Neo4j。详细路线与降级表见白皮书第 14 章。
+
 ## 11. Skills 与学习闭环
 
 系统维护两类 Skill：技能插件（用户创建、外部下载、精选包）与测试经验（成功任务自动沉淀，审核后发布）。普通插件放在 `skills/<name>/SKILL.md`，无需维护总索引；大型集合可携带 `.netsec-skill-index.json`。
@@ -184,6 +198,8 @@ Knowledge 被标记为 `source=knowledge`、`evidence_eligible=false`，只能�
 精选实战 Skill 包括：`waf-challenge-bypass`（瑞数/Cloudflare/Akamai 等反爬挑战）、`captcha-challenge-handling`（验证码/2FA/OTP 验证墙）、`credential-leak-search`（GitHub/OSINT 公开凭据泄露检索与单次受控登录）、`spa-js-surface-mapping`（JS 重型/SPA 页面网络面与 API 端点挖掘）、`exposed-source-and-config-discovery`（.git/.env/备份/Swagger/Actuator 泄露）、`file-upload-validation`（上传通道校验探测）、`web-request-crafting`（请求构造与重放）等。
 
 系统会在 Stage 1 覆盖与候选发现后自动把对应攻击 Skill 作为强制内容注入执行上下文（例如 WAF 拦截注入 `waf-challenge-bypass`、上传信号注入 `file-upload-validation`、SPA 信号注入 `spa-js-surface-mapping`），而不是等待模型自行搜索。通道失败归因（dominant failure mode）跨通道聚合后生成学习推荐，推荐带证据引用并可排队进入蒸馏管线生成 Skill 草稿，审核后入库。
+
+Skill 使用路线：目录/索引发现 → 轻量元数据（name/description/tags）→ `skill_search` 搜索候选 → `skill_load` 按需读取单个正文 → 注入上下文使用 → `skill_unload` 释放；另一条路径是系统强制注入（命中规则时直接带正文）。测试经验路线：成功任务沉淀 → 审核（脱敏/证据/适用条件）→ 发布 → 新任务开始前显式加载。
 
 ## 12. MCP
 

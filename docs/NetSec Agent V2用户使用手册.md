@@ -111,6 +111,17 @@ Burp 系列工具通过 Burp Suite Professional 的 REST API 工作。社区版�
 
 即使没有 Burp Pro，系统也内置完整的 Web 测试工具面：`http_replay`（请求编辑与重放）、`http_intruder`（插入点差分模糊测试，判据含状态码/长度/正则/时间窗/布尔差分）、`browser_verify`/`browser_challenge_solve`（Playwright 浏览器与 WAF 挑战处理）、`proxy_request`（代理转发验证）、`webshell_probe`（命令通道回显验证）、`spa_snapshot_record`（SPA 路由/API/DOM 快照）、`poc_contract_create/verify`（PoC 契约）、`cve_lookup`（指纹→CVE 情报）、`interaction_start/poll`（OOB 回调验证）。
 
+| 你遇到的情况 | 使用的工具 | 说明 |
+| --- | --- | --- |
+| 需要重放/修改一个已捕获请求 | `http_replay` | 从流量 journal 或内联请求建模板，编辑后重放 |
+| 需要模糊测试某个参数/插入点 | `http_intruder` | 按状态码/长度/正则/时间窗/布尔差分给出命中 |
+| 页面被 WAF/JS 挑战挡住 | `browser_challenge_solve` + `browser_session_*` | 观察级执行挑战、保存 Cookie 并复用会话 |
+| 目标是 JS 重型/SPA 页面 | `browser_verify` + `spa_snapshot_record` | 记录路由/API/DOM 与页面内 JS 结果 |
+| 需要证明漏洞（防误报） | `poc_contract_create/verify` + Canary | 显式成功判据，命中才升级 |
+| 识别出组件版本想查已知漏洞 | `cve_lookup` | 内置精选表 + cve MCP 补充 |
+| 盲注/SSRF/XXE 需要回调证据 | `interaction_start/poll` | HTTP/DNS 双通道 OOB |
+| 执行写/利用动作前 | `roe_check` + `action_register` | RoE 校验、破坏性指数与补偿登记 |
+
 ## 7. 配置 MCP
 
 进入“设置 > MCP”。Kali 默认准备 GitHub Security、CVE 和 OSINT 三个 Connector。

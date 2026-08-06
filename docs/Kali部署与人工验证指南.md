@@ -97,6 +97,22 @@ OpenSearch 需要 `vm.max_map_count>=262144`，否则容器启动失败。确认
 
 ## 13. Kali 原生安全工具
 
+| 工具 | 安装方式 | 验证命令 | 备注 |
+| --- | --- | --- | --- |
+| nmap / nikto / hydra / john / hashcat / smbclient / enum4linux-ng / netexec / wpscan / gobuster / feroxbuster | `apt install` | 各工具 `--version` / `-h` | 常规 Kali 工具 |
+| subfinder / pd-httpx / tlsx / cdncheck / naabu / katana / nuclei | go install 或固定 release | `subfinder -version`、`pd-httpx -version`、`nuclei -version` | 加入 `$HOME/.local/bin` 与 `$HOME/go/bin` 到 PATH |
+| rustscan | cargo install | `rustscan -V` | 需 2.4.1+ |
+| fscan | release 二进制到 `/usr/local/bin` | `fscan -h` | 仅授权内网/靶场 |
+| sqlmap / ffuf | apt 或官方 | `sqlmap --version`、`ffuf -V` | Web 通道验证 |
+| Playwright Chromium | `python -m playwright install chromium --with-deps` | 运行 `browser_verify` 冒烟 | 控制面 bootstrap 会尝试自动安装 |
+| ZAP（M5） | `apt install zaproxy` 或官方包 | `zaproxy -version`，API 初始化 | 守护 + API 适配器 |
+| mitmproxy（M5） | `apt install mitmproxy` | `mitmproxy --version` | 可选代理面 |
+| seclists（M5） | `apt install seclists` | 检查 `/usr/share/seclists` | 词库接入 Intruder/目录发现 |
+| wfuzz / arjun（M5） | apt / pipx | `wfuzz -h`、`arjun --help` | 参数发现 |
+| jwt_tool / ysoserial / phpggc / responder（M5） | apt / git / release | 各工具 `-h` | 构造助手与内网场景 |
+
+安装完成后执行控制面工具预检；二进制存在但没有经过审核的 adapter 时，不会自动成为结构化 Tool。
+
 ### 13.1 apt 工具
 
 安装 nmap、nikto、hydra、john、hashcat、smbclient、enum4linux-ng、netexec、wpscan、gobuster、feroxbuster、exiftool、curl、wget 等 Kali 常规工具。

@@ -19,6 +19,21 @@ NetSec Agent V2 是面向授权安全测试的长任务 Agent 平台。系统的
 
 设计重点不是让模型执行更多动作，而是让每个动作都能说明依据、目标、预期证据和失败后的处理方式。系统的能力增量不依赖某一个扫描器或某一种模型，而在于把原本分散的测试环节组织成可持续推进、可独立验证、可长期学习的决策系统。
 
+### 阅读导航
+
+| 你想了解什么 | 阅读章节 |
+| --- | --- |
+| 系统由哪些部分组成、它们如何连接 | 第 2 章 总体架构 |
+| 一次测试从输入到报告的完整路线 | 第 4 章 两阶段测试模型、第 10 章 编排与协作 |
+| 通道状态与难度信号如何驱动规划 | 第 5 章 通道级测试状态与难度感知 |
+| 漏洞结论凭什么成立、如何防假阳性 | 第 6 章 验证与证据体系 |
+| 系统到底有哪些工具、如何执行与治理 | 第 8 章 情报与工具面（含工具总表） |
+| RAG 怎么摄取、怎么检索、怎么降级 | 第 14 章 Knowledge、RAG 与知识图谱 |
+| Skill 如何被发现、加载、强制注入与沉淀 | 第 15 章 Skills |
+| 多角色、子 Agent、并行与看板如何协作 | 第 10 章 编排与协作 |
+| 风险、RoE 与人工门禁如何约束动作 | 第 9 章、第 13 章 |
+| 长任务如何恢复、分支与备份 | 第 17 章 持久化、恢复与分支 |
+
 ## 2. 总体架构
 
 ```mermaid
@@ -68,6 +83,17 @@ flowchart LR
 
 工程实现采用成熟框架承载通用能力：Web 层使用 React 与 Ant Design；API 层使用 FastAPI 与 Pydantic；Agent 层使用 LangGraph、LangChain 与 LiteLLM；持久化使用 SQLAlchemy 与 PostgreSQL/SQLite；Knowledge 层使用 pgvector、OpenSearch、Neo4j、Hugging Face TEI 与文档解析工具；运行环境为 Kali、Docker Compose 与 Ollama。框架不拥有 NetSec 的安全语义：Scope、工具风险、证据等级、报告状态、RoE 和 Skill 发布规则属于第一方产品契约，升级框架时不能改变这些边界。
 
+### 架构分层职责
+
+| 层 | 组成 | 职责 | 关键契约 |
+| --- | --- | --- | --- |
+| 操作层 | Web 控制台 | 会话、资产、Host、报告、设置、深测看板 | 页面与 API 契约 |
+| 接口层 | FastAPI 控制面 | 端点、契约校验、配置、事件、静态资源 | OpenAPI/Pydantic |
+| 编排层 | LangGraph 全局图 + Stage2 子图 | 状态机、人工中断、Checkpoint、代际推进 | Graph 状态契约 |
+| 执行层 | Agent Worker（LiteLLM + Tool Runtime + MCP） | 模型路由、上下文装配、工具执行 | ToolResultEnvelope |
+| 状态层 | 通道状态 / Canary / 流量 / 浏览器 / PoC / 治理 / 遥测 | 外部化持久状态与验证锚点 | JSON/事件投影 |
+| 数据层 | PostgreSQL/SQLite + 知识栈 | 权威数据、向量、BM25、图谱、重排 | SQL/投影契约 |
+
 ## 3. 产品对象模型
 
 系统把用户操作对象和内部执行对象分开，避免把 worker task、graph node 和用户任务混在同一个列表中。
@@ -106,6 +132,20 @@ Stage 1 接受域名、URL、CIDR、ASN、IP 或 Web/API 入口，负责：解�
 Stage 1 由一组明确职责的 Agent Worker 串联，每个 Worker 输出结构化契约并由 Evidence Judge 校准：`passive_recon`（子域与资产被动发现）、`dns_ownership`（DNS/证书/ASN 归属与边界分析）、`asset_review`（按 Scope 确认候选资产，默认自动批准）、`web_surface`（Web/API 攻击面评估与候选通道）、`technology_waf`（WAF/CDN/技术栈识别）、`safe_validation`（低影响验证）、`evidence_judge`（证据校准）、`stage1_summary`（覆盖、缺口与交接总结）。
 
 Stage 1 按代推进，而不是一次图运行跑完所有节点：LangGraph 在一个节点把该代 Runtime Task 物化后即停在 `wait_for_workers`，直到这一代全部 worker 进入终态；服务节点失败时状态机停留在原节点等待重试。默认顺序为 `web_asset_discovery → 代际等待 → web_surface_assessment → 代际等待 → stage1_summary（attack_correlator 异步增强）→ target_selection`。
+
+```mermaid
+flowchart LR
+    Input[授权目标] --> Intake[operator_intake 规划]
+    Intake --> Scope[scope_confirmation 人工确认]
+    Scope --> Gen1[发现代<br/>passive_recon + dns_ownership]
+    Gen1 --> Wait1[代际等待]
+    Wait1 --> Gen2[评估代<br/>web_surface + technology_waf<br/>+ knowledge_retriever + skill_loader<br/>+ safe_validation]
+    Gen2 --> Wait2[代际等待]
+    Wait2 --> Summary[stage1_summary<br/>覆盖摘要 + 攻击路径]
+    Summary --> Correlator[attack_correlator 异步增强]
+    Summary --> Select[target_selection Host 目标选择]
+    Select --> Handoff[PentestHandoff 交接]
+```
 
 `web_surface` 的输出契约要求模型系统性地覆盖：服务识别（端口到 HTTP/TLS 服务、证书、重定向、虚拟主机）；技术指纹（服务器、框架、语言、前端框架，以及 WAF/CDN 边界）；内容发现（robots.txt、sitemap、常见路径、备份/源码文件、管理入口、登录入口、API 端点与 API 规范）；认证与上传面；安全配置（HSTS/CSP/X-Frame-Options/CORS/TLS）；错误行为；注入通道假设（SQLi、XSS、命令注入、SSTI、路径遍历、XXE、SSRF、开放重定向、文件上传，每个候选记录 `channel_type / url / param / method`）；已知 CVE 候选与子域接管候选。每个清单项在 `coverage` 中标记 observed / not_found / not_applicable / blocked，避免“探测了但没有覆盖结论”。
 
@@ -197,6 +237,21 @@ stateDiagram-v2
 
 FADE（Failure-Attribution Difficulty Engine）在任务难度评估的四维信号（水平线估计、证据置信、上下文负载、历史成功率）之上增加两类信息：失败归因（不只说“难”，还说“卡在 waf_blocked / auth_required / timeout / 404”等具体 blocker，planner 据此换工具、换方法或升级通道）与相关性感知（同一 correlation group 的通道共享 blocker 状态，系统级 `shared_blockers` 汇总告诉 planner“这个 WAF 挑战覆盖了 30 个通道，先解决一次挑战”）。通道优先级由 `value_score`（证据置信 × 成功史 + 探索红利 − 已耗成本）显式排序，形成探索/利用平衡的调度队列。
 
+### FADE 信号定义
+
+| 信号 | 计算口径 | 用途 |
+| --- | --- | --- |
+| 水平线估计 `horizon_remaining` | 1 − 尝试次数/通道预算 | 还有多少余地，避免在死路上耗尽预算 |
+| 证据置信 `evidence_confidence` | 由证据引用数量映射到 0–1 | 是否足够从侦察切换到验证/利用 |
+| 上下文负载 `context_load` | 已用轮次（含投影 attempt）/上下文窗口 | 是否接近上下文耗尽，需压缩或换路 |
+| 历史成功率 `historical_success` | 已完成尝试/失败尝试，结合 verdict | 该通道或同类通道过往表现 |
+| 可解性 `tractability` | 四维综合 | high/medium/low/intractable，驱动剪枝 |
+| 主导失败模式 `dominant_failure_mode` | 尝试失败分类聚类 | 告诉 planner 卡在哪个 blocker、换什么方法 |
+| 相关性分组 `correlation_group` | 目标 host/WAF/登录边界 | 共享 blocker 一次解决、处处复用 |
+| 价值分数 `value_score` | 证据置信 × 成功史 + 探索红利 − 已耗成本 | 跨通道排序，探索/利用平衡 |
+
+通道状态的产生与消费路线：每次工具执行（LLM 轮次或 replay/intruder/browser）幂等投影为 attempt → 终态 `channel_verdicts` 更新 verdict/next_action → FADE 重算难度 → Worker 每轮提示词携带紧凑摘要（shared blockers、优先级通道、难度、推荐 Skill）→ Planner 据此决定继续/换工具/升级/放弃。
+
 ## 6. 验证与证据体系
 
 验证体系的设计目标是让结论独立于模型自述。系统把“验证锚点”从模型描述迁移到可独立确认的信号上，形成三层机制。
@@ -222,6 +277,21 @@ flowchart LR
 Evidence Judge 是测试编排的反馈部件，在执行过程中判断当前观察是否支持假设、是否需要降级、刷新或补充验证。证据判定顺序为 `planned → attempted → observed → candidate → validated → command primitive → L4 → L5`。
 
 accepted 判定在写入事件账本前必须通过确定性独立复核：每条 accepted 判定引用的 EvidenceReference 必须通过 artifact 独立复核（sha256 + 可读性，路径限 `artifacts/` 与 `tmp/`）；判定引用 canary 时，注册表状态必须是 confirmed；可选 baseline/candidate artifact 对必须产生结构化差分（状态码、长度、响应头增删改、正文相似度、标记出现变化），无差异即降级。任何失败自动降级为 `needs_evidence` 并记录明确原因。banner、版本匹配、公开 CVE、Knowledge citation、工具退出码为零和模型自述都不能独立证明漏洞成立。
+
+### 证据等级路线
+
+| 等级 | 含义 | 典型观测 | 谁有权升级 |
+| --- | --- | --- | --- |
+| planned | 计划调用，尚未执行 | 工具选择与 Gate | 系统 |
+| attempted | 工具已执行但无有效观测 | 退出码、超时、错误 | 系统 |
+| observed | 有目标绑定观测但无判定 | 响应、回调、artifact | 系统 |
+| candidate | 可能成立的假设 | banner、CVE 匹配、单通道 canary seen | 工具 + Judge |
+| validated | 判据命中 | canary confirmed / 差分命中 / PoC 判据满足 | 独立复核 + Judge |
+| command primitive | 目标侧命令/会话/回读/回调能力 | 会话回读、回调 | Judge |
+| L4 | 稳定控制与 before/after 反馈 | 控制通道证据 | Judge |
+| L5 | 授权范围内的有界影响 | 前后状态对比 | Judge + 人工门 |
+
+升级只允许沿路线单向推进，降级可跨级；任何等级都要求绑定批准目标与可读 artifact。
 
 ### 6.2 双通道 Canary
 
@@ -258,6 +328,41 @@ SPA 快照记录 JS 重型页面的路由、API 调用、DOM 特征与页面内 
 ### 8.2 工具注册表与执行治理
 
 `configs/tool-registry.yaml` 声明经过审核的 adapter contract：语义参数、目标类型、阶段、风险、超时、parser、重试与动态策略。工具执行分两条治理路径：确定性 bootstrap 通道（无 LLM 判断的自动通道，声明式命令策略，失败输出 `failure_class` 与 `repair_hint`）；LLM 驱动通道（模型通过原生适配器与通用 shell 执行，由 PolicyEngine、RoE 与一次性 Gate 决定放行）。只读工具同轮以有界线程池并行执行并保持顺序与事件语义；写/门禁工具保持串行。核心编排/skill/交互/攻击链/身份工具在模型可见目录中强制保留，不受工具上限截断。
+
+### 工具总表
+
+下表按能力组列出系统可用的工具契约。状态列：✅ 已就绪（已注册并接入 Tool Runtime）；🔲 规划（M5 工具面扩充，接入后补全细节）。同一能力组内工具按风险分级，实际执行受 Scope、风险模式、RoE 与 Gate 约束。
+
+| 能力组 | 工具 | 状态 |
+| --- | --- | --- |
+| 目标发现 | `nmap_host_discovery`、`nmap_ping_sweep`、`arp_scan_discovery`、`fping_sweep` | ✅ |
+| 端口与服务 | `nmap_scan`、`nmap_service_scan`、`rustscan_fast_ports`、`masscan_fast_ports`、`fscan_intranet_enum` | ✅ |
+| Web 枚举 | `curl_http_probe`、`whatweb_fingerprint`、`httpx_probe`、`nikto_web_scan`、`ffuf_content_discovery`、`gobuster_content_discovery`、`feroxbuster_content_discovery`、`katana` | ✅ |
+| 漏洞与 CMS 验证 | `nuclei_fingerprint`、`nuclei_safe_templates`、`sqlmap_safe_probe`、`wpscan_fingerprint`、`searchsploit_lookup` | ✅ |
+| 通道验证与浏览器 | `webshell_probe`、`proxy_request`、`browser_verify`、`browser_challenge_solve`、`hydra_configured_credential_check`、`hydra_wordlist_brute` | ✅ |
+| Web 流量 harness（自建） | `http_replay`（Repeater）、`http_intruder`（Intruder，状态码/长度/正则/时间窗/布尔差分） | ✅ |
+| 浏览器会话与 SPA（自建） | `browser_session_create`、`browser_session_observe`、`browser_session_mark_solved`、`browser_session_list`、`spa_snapshot_record`、`spa_snapshot_list` | ✅ |
+| PoC 契约（自建） | `poc_contract_create`、`poc_contract_verify`、`poc_contract_list` | ✅ |
+| OOB 回调验证 | `interaction_start`、`interaction_poll`（HTTP + DNS） | ✅ |
+| 情报（自建） | `cve_lookup`（内置精选表 + cve MCP/知识库挂接） | ✅ |
+| Windows/内网协议 | `smbclient_enum`、`enum4linux_ng`、`netexec_protocol_enum`、`xfreerdp_connect_check`、`evil_winrm_connect_check` | ✅ |
+| 凭据与离线分析 | `credential_candidate_query`、`john_offline_audit`、`hashcat_offline_audit` | ✅ |
+| Metasploit | `metasploit_module_search`、`metasploit_module_info`、`metasploit_module_options`、`metasploit_check`、`metasploit_module_run`、`metasploit_exploit`、`metasploit_console_rpc`、`metasploit_workspace_state`、`metasploit_session_list`、`metasploit_session_action`、`msfrpcd_status_check` | ✅ |
+| Burp 分析调试（可选） | `burp_status`、`burp_active_scan`、`burp_scan_status`、`burp_findings` | ✅（需 Burp Pro） |
+| ZAP（M5） | `zap_status`、`zap_spider`、`zap_active_scan`、`zap_scan_status`、`zap_findings` | 🔲 规划 |
+| API 契约测试（M5） | `api_contract_import`（OpenAPI/Swagger/Postman）、`api_endpoint_test` | 🔲 规划 |
+| Kali 本地执行与文件 | `local_shell_command`、`kali_bash_exec`、`kali_bash_status`、`kali_bash_kill`、`local_file_read`、`local_file_list`、`local_file_write_artifact`、`target_shell_command`、`python_probe_runner` | ✅ |
+| 工具发现与注册 | `tool_inventory_query`、`tool_registration_propose`、`tool_registration_enable` | ✅ |
+| Knowledge | `knowledge_search`、`knowledge_get_chunk`、`knowledge_get_section`、`knowledge_graph_expand`、`knowledge_verify_citation`、`knowledge_get_document_metadata` | ✅ |
+| Skills | `skill_search`、`skill_load`、`skill_unload`、`skill_suggest`、`skill_chain` | ✅ |
+| Agent 协作 | `agent_view_graph`、`agent_spawn`、`agent_send_message`、`agent_wait`、`agent_finish`、`agent_stop` | ✅ |
+| 跨主机攻击链 | `attack_chain_view`、`attack_chain_advance`、`attack_chain_rollback` | ✅ |
+| 测试身份 | `test_identity_read`、`test_identity_register` | ✅ |
+| 动作治理（自建） | `action_classify`、`action_register`、`action_mark_executed`、`action_rollback`、`roe_check` | ✅ |
+| 词库与构造助手（M5） | SecLists 目录/参数/子域/弱口令/payload 词库；`wfuzz`/`arjun` 参数发现；`jwt_tool`、`ysoserial`、`phpggc` 构造助手 | 🔲 规划 |
+| 代理面（M5） | mitmproxy / Caido 作为可选抓包代理源 | 🔲 规划 |
+
+工具契约数量随 M5 扩充持续增长；每个新工具进入 Tool Runtime 前必须经过注册表契约、风险分级、RoE 兼容性与通道归因联动验收。
 
 ### 8.3 工具面扩充（M5）
 
@@ -297,6 +402,21 @@ MCP 是外部能力边界：服务器配置 → 只读 probe → `tools/list` �
 
 子 Agent 并行状态一致性由确定性检查保证：已派生但从未终止的悬空 Agent、消息投递到未注册对象、长期无消息的“饿死”Agent 都会在一致性报告中暴露；报告持久化并可在结果被信任前检查。
 
+### 子 Agent 协作路线
+
+```mermaid
+flowchart LR
+    Parent[父 Agent] --> View[agent_view_graph 查看现有专家]
+    View --> Spawn[agent_spawn 创建子 Agent<br/>继承 Scope/风险/预算]
+    Spawn --> Run[子 Agent 独立执行]
+    Run --> Wait[agent_wait 挂起等待<br/>释放租约不耗轮次]
+    Wait --> Msg[agent_send_message 投递结构化消息<br/>可中断模型调用]
+    Msg --> Run
+    Run --> Finish[agent_finish 结构化完成报告投递父级]
+    Finish --> Check[子 Agent 一致性检查<br/>悬空/未知收件人/饿死]
+    Parent --> Stop[agent_stop 级联停止]
+```
+
 ### 10.4 并行工具执行
 
 同一模型轮次内相互独立的只读工具调用以有界线程池（默认 3）并行执行，保持调用顺序、事件顺序与失败语义与串行一致；EvidenceStore/SessionStore 写入加锁保证并发安全；写/门禁工具保持串行。
@@ -311,6 +431,19 @@ MCP 是外部能力边界：服务器配置 → 只读 probe → `tools/list` �
 
 通道失败归因（dominant failure mode）跨通道聚合（默认 ≥2 通道）生成学习推荐：推荐带证据引用（修复历史“零证据草稿被拦”问题）并建议对应 Skill；推荐可忽略、排队或直接“蒸馏”——复用成熟蒸馏管线生成 Skill 草稿，进入既有审核流程后入库。
 
+```mermaid
+flowchart LR
+    J[ChannelTestJournal 失败归因] --> A[跨通道聚合 dominant failure mode]
+    A --> R[学习推荐<br/>证据引用 + 建议 Skill]
+    R --> Q[队列 queue]
+    R --> I[忽略 ignore]
+    Q --> D[蒸馏 distill<br/>复用 skills:draft 管线]
+    D --> Draft[Skill 草稿]
+    Draft --> Review[审核：证据/脱敏/适用条件]
+    Review --> Publish[发布入库]
+    Publish --> New[新任务复用]
+```
+
 ### 11.2 能力使用遥测
 
 每次工具调用按来源（native/mcp/skill/knowledge/interaction）与阶段自动记账；阶段门评估进入漏斗；`/capability-usage` 快照输出按来源总量、Top 工具、阶段漏斗、通道难度分布与未用注册工具清单。Channel Journal 摘要内自动附带 dominant failure mode 对应的 recommended_skills，让模型直接看到可用 skill（上下文内触发），机制不再空转。
@@ -320,6 +453,20 @@ MCP 是外部能力边界：服务器配置 → 只读 probe → `tools/list` �
 LiteLLM 是统一模型后端依赖。模型配置分为 Provider、Model、Routing（默认模型与角色覆盖）、Advanced（温度、最大输出、上下文、超时、重试）与 Secret。每个 Agent 节点在调用模型前经过同一条上下文装配链：当前 Engagement/Mission/Conversation/Scope/RoE 状态；当前阶段目标、证据要求、剩余配额和待处理 Gate；最近消息和压缩后的会话摘要；当前角色和阶段可见的工具目录（核心工具强制保留）；用户强制加载的 Skills 与按需加载的 Skill；带 citation 的 Knowledge 检索结果；最近 ToolResultEnvelope 和可延迟读取的 artifact URI；通道状态紧凑摘要；token budget、检索轮次和工具超时约束。
 
 长输出不会完整塞入模型上下文。系统保留摘要、关键事实、结构化字段、Evidence 引用和 `artifact_uri`；模型需要细节时再通过资源读取工具执行 head、tail、range、grep 或 JSONPath。Context Assembly 刻意保留四种来源（Knowledge、Skills、Tool/MCP Catalog、Observation/Evidence），不合并成一段“增强 Prompt”。
+
+### 上下文装配流水线
+
+| 步骤 | 来源 | 用途 | 约束 |
+| --- | --- | --- | --- |
+| 1 | Engagement/Mission/Conversation/Scope/RoE | 任务身份与授权边界 | 只读，权威状态 |
+| 2 | 阶段目标/证据要求/配额/Gate | 当前节点任务书 | 输出契约驱动 |
+| 3 | 最近消息 + 压缩摘要 | 对话连续性 | 摘要有界 |
+| 4 | 角色/阶段可见工具目录 | 可调用能力 | 核心工具强制保留 |
+| 5 | forced Skills + 按需 Skill | 方法注入 | 不携带旧证据 |
+| 6 | Knowledge citation | 背景事实 | `evidence_eligible=false` |
+| 7 | ToolResultEnvelope + artifact URI | 现场观察 | 按需读取，超限抑制 |
+| 8 | 通道状态紧凑摘要 | 外部化记忆 | shared blockers/难度/推荐 |
+| 9 | token/检索/超时预算 | 资源约束 | 硬上限 |
 
 ## 13. 风险、Scope 与人工审核
 
@@ -331,6 +478,54 @@ LiteLLM 是统一模型后端依赖。模型配置分为 Provider、Model、Rout
 
 Knowledge 是提供可维护、可引用、可失效的长期事实层。推荐的 Kali 数据栈为：对象存储保存原始文件；PostgreSQL 保存文档、版本、chunk、引用、生命周期与投影状态的权威记录；pgvector 保存 `bge-m3` 1024 维向量；OpenSearch 保存 BM25 文本投影；Neo4j 保存审核通过的实体关系与资产攻击面投影；TEI 提供 cross-encoder 重排。SQLite 用于 Windows 初验和轻量 fallback。
 
+### 摄取技术路线
+
+```mermaid
+flowchart LR
+    S[upload / URL / prepared source] --> V[对象版本 + content hash]
+    V --> P[解析与文本清洗<br/>MarkItDown / pypdf / pdfplumber / HTML]
+    P --> C[文档感知切分<br/>标题段落语义边界 / Tree-sitter 代码切分]
+    C --> PG[(PostgreSQL 权威版本 + chunk 事务)]
+    PG --> EMB[pgvector bge-m3 投影]
+    PG --> BM[OpenSearch BM25 投影]
+    PG --> GC[图谱候选提取<br/>按 chunk 隔离失败]
+    GC --> R[人工确认]
+    R --> NEO[Neo4j 投影]
+```
+
+投影采用幂等任务：先提交 PostgreSQL 权威版本，再由独立投影任务更新 pgvector、OpenSearch 与 Neo4j；旧版本在所有检索通道统一失效，失败投影进入可重试状态。图谱候选按文档版本重算：单 chunk 失败只标记部分覆盖，缺少原文引用的候选被拒绝；新版本发布替换该 source 的全部旧候选。
+
+### 检索技术路线
+
+```mermaid
+flowchart LR
+    Q[Agent 当前节点受约束查询] --> QR[Query Rewrite / 术语扩展 / 元数据过滤]
+    QR --> M{多通道并行}
+    M --> A[OpenSearch BM25]
+    M --> B[pgvector HNSW]
+    M --> C[PostgreSQL 元数据/精确引用]
+    M --> D[Neo4j 1-2 hop 有界扩展]
+    A --> F[RRF 融合]
+    B --> F
+    C --> F
+    D --> F
+    F --> R[TEI bge-reranker 有限候选重排]
+    R --> O[输出 citation + ranking trace]
+    R -. 重排不可用/超时 .-> O
+    Q --> G{嵌入熔断?}
+    G -. 是 .-> A
+```
+
+| 检索通道 | 后端 | 作用 | 降级行为 |
+| --- | --- | --- | --- |
+| 词法 | OpenSearch BM25 | 精确术语与关键词命中 | 查询嵌入熔断时直接走此通道 |
+| 语义 | pgvector HNSW | 语义相似召回 | 后端超时进入有界降级窗口 |
+| 元数据/引用 | PostgreSQL | 精确文档/版本/chunk/引用查找 | 始终可用 |
+| 图谱 | Neo4j | 1–2 跳有界关系扩展 | 图谱不可用时跳过，不阻塞 |
+| 重排 | TEI cross-encoder | 有限候选集排序 | 不可用时回退确定性 RRF 顺序 |
+
+检索全程受控：单次会话设置总检索轮次、token 预算、超时与熔断；每个结果必须带 source version、chunk hash、citation 与 ranking trace。知识库检索可按任务整体关闭（任务级 `enable_knowledge` → intake 意图 → 运行时默认值），关闭后跳过查询改写、嵌入与重排，Skills、MCP 与原生工具不受影响。
+
 摄取与更新遵循“对象版本 + 内容 hash → 解析与清洗 → 文档感知切分 → PostgreSQL 权威事务 → pgvector/OpenSearch 投影 → 图谱候选提取 → 人工确认 → Neo4j 投影”。图谱候选按 chunk 隔离失败并保留部分覆盖，缺少原文引用的候选被拒绝；候选经人工确认后触发后台重建。检索组合 BM25、pgvector、元数据与图谱通道，RRF 融合后由 TEI 对有限候选重排；查询嵌入带缓存并按 provider 熔断降级；单次会话设置总检索轮次、token 预算、超时和熔断。知识库检索可按任务整体关闭以提速。
 
 Knowledge、联网资料和 MCP 公共情报统一标记为 `source=knowledge`、`evidence_eligible=false`；只有绑定批准目标且来自实际工具执行的现场结果才可标记为 `source=observation`。控制面把资产、服务、候选发现和攻击路径同步到 Neo4j，使知识图谱与攻击面图连通成跨域图。
@@ -338,6 +533,29 @@ Knowledge、联网资料和 MCP 公共情报统一标记为 `source=knowledge`�
 ## 15. Skills
 
 Skill 保存“如何做”，Knowledge 保存“已知什么”。系统维护两类 Skill：技能插件（用户创建、外部下载或精选包，Agent 先读元数据再懒加载正文）与测试经验（成功任务自动沉淀，审核发布后显式加载）。精选实战 Skill 包括 `waf-challenge-bypass`、`captcha-challenge-handling`、`credential-leak-search`、`spa-js-surface-mapping`、`exposed-source-and-config-discovery`、`file-upload-validation`、`web-request-crafting` 等。
+
+### 按需加载技术路线
+
+```mermaid
+flowchart LR
+    Discover[目录/索引发现<br/>skills/ 目录 + .netsec-skill-index.json] --> Meta[轻量元数据<br/>name / description / tags / CWE]
+    Meta --> Search[skill_search 搜索候选]
+    Search --> Load[skill_load 按需读取单个正文]
+    Load --> Use[注入当前运行上下文使用]
+    Use --> Unload[skill_unload 释放非强制内容]
+    Use --> Chain[skill_chain 为验证链检索多个候选<br/>仍逐个加载]
+    Forced[强制注入<br/>waf_blocked→waf-challenge-bypass 等] --> Use
+```
+
+| Skill 工具 | 时机 | 行为 |
+| --- | --- | --- |
+| `skill_search` | 遇到未知问题、需要候选方法时 | 按名称/description/tag/CWE/分类搜索元数据 |
+| `skill_load` | 确定要使用某个方法时 | 读取单个正文并注入当前上下文 |
+| `skill_unload` | 方法用完或上下文紧张时 | 释放非强制 Skill 内容 |
+| `skill_suggest` | 当前发现提示下一步时 | 根据发现推荐 Skill |
+| `skill_chain` | 需要串成验证链时 | 检索多个候选，但仍逐个加载 |
+
+两种加载路径：Agent 按需加载（先元数据后正文，避免整个技能库塞入上下文）与系统强制注入（Stage 1 覆盖/候选发现命中规则时，把对应攻击 Skill 正文直接放进下一阶段上下文，例如 `waf_blocked` → `waf-challenge-bypass`、上传信号 → `file-upload-validation`、SPA 信号 → `spa-js-surface-mapping`）。用户在任务开始前显式选择的 Skill 属于 forced context，不会被自动卸载。
 
 系统会根据已批准资产的 `waf_blocked` 覆盖、WAF 指纹和候选发现族，自动把对应攻击 Skill 作为强制内容注入执行上下文，而不是等待模型自行调用 `skill_load`。Experience Skill 不默认进入 Agent 自动搜索目录；旧任务 Evidence 不会随 Skill 迁移到新任务。
 
