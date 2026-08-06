@@ -178,19 +178,24 @@ Rules of Engagement（RoE）为真实目标绑定持久授权：范围根与拒�
 
 工具结果统一进入 ToolResultEnvelope：摘要、关键事实、结构化字段、Evidence 引用与 artifact URI 进入上下文，长输出保存为 artifact 按需读取。工具执行前由 PolicyEngine 与 RoE 双重校验；只读工具同轮可并行执行，写/门禁工具保持串行。
 
-除扫描器外，系统还提供自建测试工具面：语义化流量 harness（Repeater 请求编辑重放、Intruder 差分模糊测试）、挑战感知浏览器会话与 SPA 快照、PoC 契约注册与验证、Canary 生命周期、时序盲注/布尔差分判据、OOB 回调验证、JWT/反序列化构造助手（随 M5 工具面扩充逐步接入）。
+除扫描器外，系统还提供自建测试工具面：语义化流量 harness（Repeater 请求编辑重放、Intruder 差分模糊测试）、挑战感知浏览器会话与 SPA 快照、PoC 契约注册与验证、Canary 生命周期、时序盲注/布尔差分判据、OOB 回调验证、JWT/反序列化构造助手。
 
 | 能力组 | 代表工具 | 状态 |
 | --- | --- | --- |
 | 发现/端口/Web 枚举 | nmap、rustscan、fscan、httpx、whatweb、ffuf、gobuster、katana | ✅ |
 | 漏洞验证 | nuclei、`sqlmap_safe_probe`、wpscan、searchsploit | ✅ |
+| TLS 与边界 | `tlsx_probe`、`cdncheck_probe` | ✅ |
 | Web 流量 harness | `http_replay`、`http_intruder` | ✅ |
+| 参数与内容发现 | `arjun_parameter_discovery`、`wfuzz_parameter_fuzz`、`cewl_wordlist` | ✅ |
 | 浏览器与 SPA | `browser_verify`、`browser_challenge_solve`、`browser_session_*`、`spa_snapshot_*` | ✅ |
 | PoC 与 Canary | `poc_contract_*`、`interaction_start/poll` | ✅ |
 | 情报 | `cve_lookup` | ✅ |
 | 攻击链与治理 | `attack_chain_*`、`action_*`、`roe_check` | ✅ |
-| Metasploit / Burp / 内网 | `metasploit_*`、`burp_*`、smbclient、netexec、hydra | ✅（Burp 需 Pro） |
-| M5 扩充 | ZAP（已部署）、API 契约测试、mitmproxy/Caido、SecLists、`jwt_tool`、ysoserial、phpggc、arjun | ✅ ZAP 与用户级工具已部署；API 契约后端就绪 |
+| 构造助手与 Token | `jwt_tool_analyze`、`ysoserial_generate`、`phpggc_generate` | ✅（人工门禁） |
+| Metasploit / Burp / 内网 | `metasploit_*`、`burp_*`、smbclient、netexec、hydra、`impacket_*`、`smbmap_share_enum`、`dnsrecon_enum` | ✅（Burp 需 Pro） |
+| 词库 | SecLists、`cewl_wordlist` | ✅ |
+| ZAP / API 契约 | `zap_*`、`api_contract_*` | ✅ 后端与 daemon 就绪；逐端点编排待接 |
+| 代理面 | mitmproxy / Caido | 🔲 待接入 |
 
 ## 10. Knowledge 与知识图谱
 

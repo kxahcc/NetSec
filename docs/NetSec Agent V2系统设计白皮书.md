@@ -382,7 +382,7 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 
 ### 工具总表
 
-下表按能力组列出系统可用的工具契约。状态列：✅ 已就绪（已注册并接入 Tool Runtime）；🔲 规划（M5 工具面扩充，接入后补全细节）。同一能力组内工具按风险分级，实际执行受 Scope、风险模式、RoE 与 Gate 约束。
+下表按能力组列出系统可用的工具契约。状态列：✅ 已就绪（已注册并接入 Tool Runtime）；🔲 待接入（工具已选型，接入后补全细节）。同一能力组内工具按风险分级，实际执行受 Scope、风险模式、RoE 与 Gate 约束。
 
 | 能力组 | 工具 | 状态 |
 | --- | --- | --- |
@@ -390,14 +390,18 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 | 端口与服务 | `nmap_scan`、`nmap_service_scan`、`rustscan_fast_ports`、`masscan_fast_ports`、`fscan_intranet_enum` | ✅ |
 | Web 枚举 | `curl_http_probe`、`whatweb_fingerprint`、`httpx_probe`、`nikto_web_scan`、`ffuf_content_discovery`、`gobuster_content_discovery`、`feroxbuster_content_discovery`、`katana` | ✅ |
 | 漏洞与 CMS 验证 | `nuclei_fingerprint`、`nuclei_safe_templates`、`sqlmap_safe_probe`、`wpscan_fingerprint`、`searchsploit_lookup` | ✅ |
+| TLS 与边界分析 | `tlsx_probe`（证书/TLS 指纹）、`cdncheck_probe`（CDN/WAF/云检测） | ✅ |
 | 通道验证与浏览器 | `webshell_probe`、`proxy_request`、`browser_verify`、`browser_challenge_solve`、`hydra_configured_credential_check`、`hydra_wordlist_brute` | ✅ |
+| 参数与内容发现 | `arjun_parameter_discovery`、`wfuzz_parameter_fuzz`、`cewl_wordlist`（站点词库生成） | ✅ |
 | Web 流量 harness（自建） | `http_replay`（Repeater）、`http_intruder`（Intruder，状态码/长度/正则/时间窗/布尔差分） | ✅ |
 | 浏览器会话与 SPA（自建） | `browser_session_create`、`browser_session_observe`、`browser_session_mark_solved`、`browser_session_list`、`spa_snapshot_record`、`spa_snapshot_list` | ✅ |
 | PoC 契约（自建） | `poc_contract_create`、`poc_contract_verify`、`poc_contract_list` | ✅ |
 | OOB 回调验证 | `interaction_start`、`interaction_poll`（HTTP + DNS） | ✅ |
 | 情报（自建） | `cve_lookup`（内置精选表 + cve MCP/知识库挂接） | ✅ |
-| Windows/内网协议 | `smbclient_enum`、`enum4linux_ng`、`netexec_protocol_enum`、`xfreerdp_connect_check`、`evil_winrm_connect_check` | ✅ |
+| Windows/内网协议 | `smbclient_enum`、`enum4linux_ng`、`netexec_protocol_enum`、`xfreerdp_connect_check`、`evil_winrm_connect_check`、`smbmap_share_enum`、`impacket_secretsdump`、`impacket_psexec`、`impacket_mssqlclient` | ✅ |
+| DNS 枚举 | `dnsrecon_enum` | ✅ |
 | 凭据与离线分析 | `credential_candidate_query`、`john_offline_audit`、`hashcat_offline_audit` | ✅ |
+| Token 与构造助手 | `jwt_tool_analyze`、`ysoserial_generate`、`phpggc_generate` | ✅（构造类工具人工门禁） |
 | Metasploit | `metasploit_module_search`、`metasploit_module_info`、`metasploit_module_options`、`metasploit_check`、`metasploit_module_run`、`metasploit_exploit`、`metasploit_console_rpc`、`metasploit_workspace_state`、`metasploit_session_list`、`metasploit_session_action`、`msfrpcd_status_check` | ✅ |
 | Burp 分析调试（可选） | `burp_status`、`burp_active_scan`、`burp_scan_status`、`burp_findings` | ✅（需 Burp Pro） |
 | ZAP | `zap_status`、`zap_spider`、`zap_active_scan`、`zap_scan_status`、`zap_findings` | ✅ 已部署（Kali 2.17.0 daemon + 本地 API key） |
@@ -410,14 +414,14 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 | 跨主机攻击链 | `attack_chain_view`、`attack_chain_advance`、`attack_chain_rollback` | ✅ |
 | 测试身份 | `test_identity_read`、`test_identity_register` | ✅ |
 | 动作治理（自建） | `action_classify`、`action_register`、`action_mark_executed`、`action_rollback`、`roe_check` | ✅ |
-| 词库与构造助手 | SecLists 词库；`wfuzz`/`arjun` 参数发现；`jwt_tool`、`ysoserial`、`phpggc` 构造助手 | ✅ 已部署（用户级，`~/tools/`） |
-| 代理面（M5） | mitmproxy / Caido 作为可选抓包代理源 | 🔲 规划 |
+| 词库 | SecLists（目录/参数/子域/弱口令/payload） | ✅ 已部署（用户级 `~/tools/SecLists`） |
+| 代理面 | mitmproxy / Caido 作为可选抓包代理源 | 🔲 待接入 |
 
-工具契约数量随 M5 扩充持续增长；每个新工具进入 Tool Runtime 前必须经过注册表契约、风险分级、RoE 兼容性与通道归因联动验收。
+工具契约数量随工具面持续接入而增长；每个新工具进入 Tool Runtime 前必须经过注册表契约、风险分级、RoE 兼容性与通道归因联动验收。
 
-### 8.3 工具面扩充（M5）
+### 8.3 工具面持续接入
 
-面向真实 Web 测试场景，工具面按以下方向持续扩充（接入后补全工具表细节）：
+面向真实测试场景，工具面按以下方向持续接入（每个工具进入 Tool Runtime 前完成契约、风险分级、RoE 兼容与通道归因验收）：
 
 | 方向 | 内容 | 验收 |
 | --- | --- | --- |

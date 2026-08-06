@@ -135,7 +135,7 @@ OpenSearch 需要 `vm.max_map_count>=262144`，否则容器启动失败。确认
 
 Playwright 已写入 `requirements.txt`，控制面 bootstrap 会执行浏览器二进制安装；若失败可手动执行 `python -m playwright install chromium` 与 `--with-deps chromium`。验证 `browser_verify` 能启动无头 Chromium。sqlmap、ffuf 通过 apt 或官方安装。
 
-### 13.6 Web 测试工具面（M5）
+### 13.6 Web 测试工具面
 
 以下工具按“免 sudo 用户级安装”部署（Kali 访问 GitHub 不稳定时，下载命令需多次重试并校验大小）：
 
@@ -165,6 +165,13 @@ curl -fL --retry 5 --retry-all-errors -o ~/tools/ysoserial.jar \
 # 参数发现与浏览器（用户级）
 pipx install arjun
 pipx install playwright && playwright install chromium
+
+# 让脚本工具成为标准二进制（Tool Runtime 以二进制名调用）
+ln -sf /home/kali/tools/jwt_tool/jwt_tool.py ~/.local/bin/jwt_tool
+ln -sf /home/kali/tools/phpggc/phpggc ~/.local/bin/phpggc
+printf '#!/usr/bin/env bash\nexec java -jar /home/kali/tools/ysoserial.jar "$@"\n' > ~/.local/bin/ysoserial
+chmod +x ~/.local/bin/ysoserial
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
 配置默认值已写入 `configs/runtime.defaults.yaml` 的 `integrations.zap`：`enabled: true`、`base_url: http://127.0.0.1:8080`、`api_key: netsec-zap-local-key`；部署环境使用不同 key 时通过环境变量 `NETSEC_ZAP_API_KEY` 覆盖，无需改配置。启动控制面后，在“设置 > 工具”确认 `zap_*` 适配器可用，并在“设置 > 边界与风险”为真实目标配置 RoE 后使用。

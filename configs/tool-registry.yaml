@@ -702,6 +702,257 @@ tools:
     output_parser: json_output_parser
     notes: List imported API contracts for the engagement.
 
+  - id: tlsx_probe
+    binary: tlsx
+    category: tls_analysis
+    phases: [service_enumeration, web_enumeration]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 120
+    input_schema:
+      target: string
+      reason: optional_string
+    output_parser: json_output_parser
+    policy:
+      command_template: [tlsx, -u, "{target}", -json]
+    notes: TLS/certificate fingerprint with ProjectDiscovery tlsx (SNI, cert SAN, expiry, protocols).
+
+  - id: cdncheck_probe
+    binary: cdncheck
+    category: boundary_detection
+    phases: [asset_discovery, web_enumeration]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 120
+    input_schema:
+      target: string
+      reason: optional_string
+    output_parser: json_output_parser
+    policy:
+      command_template: [cdncheck, -i, "{target}", -json]
+    notes: CDN/WAF/cloud detection with ProjectDiscovery cdncheck.
+
+  - id: arjun_parameter_discovery
+    binary: arjun
+    category: web_enumeration
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    input_schema:
+      url: url
+      wordlist: optional_string
+      method: optional_enum_get_post
+      threads: optional_integer
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [arjun, -u, "{url}"]
+      path_allowlist_fields: [wordlist]
+      optional_args:
+        wordlist: ["-w", "{wordlist}"]
+        method: ["-m", "{method}"]
+        threads: ["-t", "{threads}"]
+    notes: HTTP parameter discovery with arjun (query/body parameters).
+
+  - id: wfuzz_parameter_fuzz
+    binary: wfuzz
+    category: web_enumeration
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    input_schema:
+      url_template: string
+      wordlist: string
+      threads: optional_integer
+      hide_codes: optional_integer
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      defaults:
+        threads: 10
+      command_template: [wfuzz, -u, "{url_template}", -w, "{wordlist}", -t, "{threads}"]
+      path_allowlist_fields: [wordlist]
+      optional_args:
+        hide_codes: ["--hc", "{hide_codes}"]
+    notes: Parameter/content fuzzing with wfuzz (URL contains FUZZ marker).
+
+  - id: jwt_tool_analyze
+    binary: jwt_tool
+    category: token_analysis
+    phases: [validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 120
+    input_schema:
+      token: string
+      mode: optional_enum_at_er_none_cc_jwks
+      request: optional_string
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [jwt_tool, -t, "{token}"]
+      path_allowlist_fields: [request]
+      optional_args:
+        mode: ["-M", "{mode}"]
+        request: ["-r", "{request}"]
+    notes: JWT decode/attack analysis with jwt_tool (token or request file).
+
+  - id: ysoserial_generate
+    binary: ysoserial
+    category: exploit_generation
+    phases: [exploitation_validation]
+    min_mode: manual_review
+    risk_level: critical
+    timeout_seconds: 30
+    max_timeout_seconds: 120
+    requires_human_gate: true
+    input_schema:
+      payload: string
+      command: string
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [ysoserial, "{payload}", "{command}"]
+    notes: Generate a Java deserialization payload (authorized targets only, human gate).
+
+  - id: phpggc_generate
+    binary: phpggc
+    category: exploit_generation
+    phases: [exploitation_validation]
+    min_mode: manual_review
+    risk_level: high
+    timeout_seconds: 30
+    max_timeout_seconds: 120
+    requires_human_gate: true
+    input_schema:
+      gadget: string
+      command: optional_string
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [phpggc, "{gadget}"]
+      optional_args:
+        command: ["-p", "{command}"]
+    notes: Generate a PHP gadget chain with phpggc (authorized targets only, human gate).
+
+  - id: impacket_secretsdump
+    binary: impacket-secretsdump
+    category: windows_credential
+    phases: [exploitation_validation, post_exploitation]
+    min_mode: manual_review
+    risk_level: high
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    requires_human_gate: true
+    input_schema:
+      target: string
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [impacket-secretsdump, "{target}"]
+    notes: Dump Windows secrets via impacket-secretsdump (authorized targets only, human gate).
+
+  - id: impacket_psexec
+    binary: impacket-psexec
+    category: windows_remote_exec
+    phases: [exploitation_validation, post_exploitation]
+    min_mode: manual_review
+    risk_level: critical
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    requires_human_gate: true
+    input_schema:
+      target: string
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [impacket-psexec, "{target}"]
+    notes: Remote command execution via impacket-psexec (authorized targets only, human gate).
+
+  - id: impacket_mssqlclient
+    binary: impacket-mssqlclient
+    category: database_client
+    phases: [exploitation_validation, post_exploitation]
+    min_mode: manual_review
+    risk_level: high
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    requires_human_gate: true
+    input_schema:
+      target: string
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [impacket-mssqlclient, "{target}"]
+    notes: MSSQL client via impacket (authorized targets only, human gate).
+
+  - id: cewl_wordlist
+    binary: cewl
+    category: wordlist_generation
+    phases: [web_enumeration]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    input_schema:
+      url: url
+      depth: optional_integer
+      min_word_length: optional_integer
+      output_path: optional_string
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      defaults:
+        depth: 2
+        min_word_length: 4
+      command_template: [cewl, -d, "{depth}", -m, "{min_word_length}", "{url}"]
+      path_allowlist_fields: [output_path]
+      optional_args:
+        output_path: ["-w", "{output_path}"]
+    notes: Generate a site-specific wordlist with cewl.
+
+  - id: dnsrecon_enum
+    binary: dnsrecon
+    category: dns_enumeration
+    phases: [asset_discovery, service_enumeration]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    input_schema:
+      domain: allowlisted_host_only
+      type: optional_enum_std_brt_srv_axfr
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [dnsrecon, -d, "{domain}"]
+      optional_args:
+        type: ["-t", "{type}"]
+    notes: DNS enumeration with dnsrecon (records, bruteforce, SRV, zone transfer).
+
+  - id: smbmap_share_enum
+    binary: smbmap
+    category: windows_enumeration
+    phases: [service_enumeration, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 60
+    max_timeout_seconds: 300
+    input_schema:
+      host: string
+      reason: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [smbmap, -H, "{host}"]
+    notes: Enumerate SMB shares with smbmap.
+
   - id: spa_snapshot_record
     binary: netsec-control-plane
     category: browser_validation
