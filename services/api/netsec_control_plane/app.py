@@ -31721,6 +31721,11 @@ _STATEFUL_EVENT_PREFIXES = (
     "operator_intake",
     "stage1",
     "flow_state",
+    "agent_runtime.task_created",
+    "agent_runtime.task_updated",
+    "agent_runtime.task_released",
+    "action_request.",
+    "agent_framework.graph_run",
 )
 
 
