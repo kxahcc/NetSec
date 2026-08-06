@@ -1,0 +1,30 @@
+from __future__ import annotations
+
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from netsec_control_plane.app import _stateful_event_signature  # noqa: E402
+from netsec_v2_contracts import AgentEvent  # noqa: E402
+
+
+def _event(event_type: str, event_id: str) -> AgentEvent:
+    return AgentEvent(
+        event_id=event_id,
+        engagement_id="eng",
+        event_type=event_type,
+        actor="test",
+        payload={},
+        created_at=datetime.now(timezone.utc),
+    )
+
+
+def test_flow_state_signature_invalidates_on_gate_and_task_events() -> None:
+    base = (_event("assets.ingested", "e1"), _event("agent_framework.graph_run", "e2"))
+    signature = _stateful_event_signature(base)
+    assert _stateful_event_signature(base + (_event("agent_runtime.task_released", "e3"),)) != signature
+    assert _stateful_event_signature(base + (_event("action_request.created", "e3"),)) != signature
+    assert _stateful_event_signature(base + (_event("agent_runtime.tool_loop_turn_recorded", "e3"),)) == signature
