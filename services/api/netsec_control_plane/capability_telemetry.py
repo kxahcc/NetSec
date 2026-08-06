@@ -152,6 +152,7 @@ class CapabilityTelemetryStore:
         engagement_id: str,
         *,
         channel_entries: tuple[Any, ...] = (),
+        registered_tool_ids: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         document = self._read()
         usage = [
@@ -176,6 +177,10 @@ class CapabilityTelemetryStore:
         for entry in channel_entries:
             tractability = str(getattr(entry, "difficulty", None).tractability if hasattr(entry, "difficulty") and entry.difficulty else "unknown")
             difficulty[tractability] = difficulty.get(tractability, 0) + 1
+        used_ids = {row.tool_id for row in usage}
+        unused_registered = tuple(
+            sorted(tool_id for tool_id in registered_tool_ids if tool_id not in used_ids)
+        )
         return {
             "schema_version": CAPABILITY_TELEMETRY_SCHEMA_VERSION,
             "engagement_id": engagement_id,
@@ -202,6 +207,8 @@ class CapabilityTelemetryStore:
                 for row in sorted(funnel, key=lambda item: item.entered_at)
             ],
             "channel_difficulty_distribution": difficulty,
+            "unused_registered_count": len(unused_registered),
+            "unused_registered": list(unused_registered[:200]),
         }
 
     def _read(self) -> Any:

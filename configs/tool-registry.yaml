@@ -1776,3 +1776,16 @@ tools:
       note: optional_text
     output_parser: generic_command_summary
     notes: "Advance the current step of a cross-host attack chain after validating it. Only the current step can be advanced; the next step becomes current automatically and prior evidence is inherited. Failed/blocked steps pause the chain."
+
+  - id: attack_chain_rollback
+    binary: internal
+    category: attack_chain_orchestration
+    phases: [validation, rce_confirmation, impact_validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      chain_id: required_text
+      note: optional_text
+    output_parser: generic_command_summary
+    notes: "Roll a cross-host attack chain back to the previous step for retry/repair; the failed step is marked blocked and the previous step becomes current again."

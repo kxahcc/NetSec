@@ -64,7 +64,9 @@ AGENT_GRAPH_TOOL_IDS = frozenset(
     }
 )
 INTERACTION_TOOL_IDS = frozenset({"interaction_start", "interaction_poll"})
-ATTACK_CHAIN_TOOL_IDS = frozenset({"attack_chain_view", "attack_chain_advance"})
+ATTACK_CHAIN_TOOL_IDS = frozenset(
+    {"attack_chain_view", "attack_chain_advance", "attack_chain_rollback"}
+)
 WEB_TRAFFIC_TOOL_IDS = frozenset({"http_replay", "http_intruder"})
 BROWSER_SESSION_TOOL_IDS = frozenset(
     {
@@ -104,6 +106,7 @@ DIRECT_TOOL_PREFERRED = (
     "interaction_poll",
     "attack_chain_view",
     "attack_chain_advance",
+    "attack_chain_rollback",
     "http_replay",
     "http_intruder",
     "browser_session_create",
@@ -3053,6 +3056,34 @@ class _TaskToolRuntime:
                     tool_id=tool_id,
                     status="success",
                     summary=f"Attack chain {chain_id} advanced at step {step_id}.",
+                    stdout=response,
+                    stderr="",
+                    command=("attack-chains", tool_id, engagement_id),
+                    request_arguments=arguments,
+                )
+            if tool_id == "attack_chain_rollback":
+                chain_id = str(arguments.get("chain_id") or "").strip()
+                if not chain_id:
+                    return self._synthetic_result(
+                        tool_id=tool_id,
+                        status="invalid_arguments",
+                        summary="attack_chain_rollback requires chain_id.",
+                        stdout={},
+                        stderr="missing chain_id",
+                        command=("attack-chains", tool_id, engagement_id),
+                        request_arguments=arguments,
+                    )
+                response = self.client.post_json(
+                    f"{base}/{quote(chain_id, safe='')}:rollback",
+                    {
+                        "note": str(arguments.get("note") or ""),
+                        "actor_id": self.config.actor_id,
+                    },
+                )
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="success",
+                    summary=f"Attack chain {chain_id} rolled back to previous step.",
                     stdout=response,
                     stderr="",
                     command=("attack-chains", tool_id, engagement_id),

@@ -72,6 +72,7 @@ class ServerSettings(BaseModel):
     roe_path: str = "runtime/state/roe.json"
     capability_telemetry_path: str = "runtime/state/capability-telemetry.json"
     learning_loop_path: str = "runtime/state/learning-loop.json"
+    subagent_consistency_path: str = "runtime/state/subagent-consistency.json"
     interaction_callback_enabled: bool = True
     interaction_callback_host: str = "127.0.0.1"
     interaction_callback_port: int = Field(default=19090, ge=1, le=65535)
@@ -121,6 +122,7 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
             "roe_path": resolve_project_path(settings.roe_path),
             "capability_telemetry_path": resolve_project_path(settings.capability_telemetry_path),
             "learning_loop_path": resolve_project_path(settings.learning_loop_path),
+            "subagent_consistency_path": resolve_project_path(settings.subagent_consistency_path),
             "knowledge_inbox_path": resolve_project_path(settings.knowledge_inbox_path),
             "knowledge_inbox_manifest_path": resolve_project_path(settings.knowledge_inbox_manifest_path),
         }

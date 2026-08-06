@@ -70,6 +70,17 @@ class LearningLoopStore:
         )
 
     def ignore(self, engagement_id: str, recommendation_id: str) -> LearningRecommendation | None:
+        return self._set_status(engagement_id, recommendation_id, "ignored")
+
+    def queue(self, engagement_id: str, recommendation_id: str) -> LearningRecommendation | None:
+        return self._set_status(engagement_id, recommendation_id, "queued")
+
+    def _set_status(
+        self,
+        engagement_id: str,
+        recommendation_id: str,
+        status: Literal["queued", "ignored"],
+    ) -> LearningRecommendation | None:
         with self._lock:
             document = self._read()
             rows = list(document.recommendations)
@@ -86,7 +97,7 @@ class LearningLoopStore:
                 return None
             updated = rows[index].model_copy(
                 update={
-                    "status": "ignored",
+                    "status": status,
                     "updated_at": datetime.now(timezone.utc),
                 }
             )

@@ -41,11 +41,11 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 | C9 | 学习闭环（失败归因 → skill 蒸馏） | Strix 持续学习（理念） | 🟡 后端推荐已完成（skill 蒸馏接线待做） | C0, C6 |
 | C10 | Telemetry 阶段漏斗与难度分布 | XBOW telemetry | ✅ 已完成 | C8 |
 | C11 | 靶场回归与 Kali 实机验证 | PentestEval / Strix | 🔲 待实现 | C1–C10 |
-| C12 | Skills/MCP/Knowledge 使用度遥测与强制触发 | 自研（补机制空转） | 🟡 使用度遥测已完成（自动触发诊断待做） | C0, C9 |
-| C13 | 子 Agent 并行状态一致性 | Codex/Claude 子代理模式 | 🔲 待实现 | C1 |
+| C12 | Skills/MCP/Knowledge 使用度遥测与强制触发 | 自研（补机制空转） | 🟡 使用度遥测+未用组件诊断已完成（自动强制触发待做） | C0, C9 |
+| C13 | 子 Agent 并行状态一致性 | Codex/Claude 子代理模式 | ✅ 已完成（一致性检查 + 报告） | C1 |
 | C14 | 指纹 → CVE 漏洞情报闭环 | CyberSecEval / CVE MCP | ✅ 已完成（本地精选表 + 缓存 + Agent 工具；MCP 适配器可后续挂接） | C2, C5 |
 | C15 | 阶段质量门（Stage Gate） | PentestEval 阶段化 | ✅ 已完成 | C0, C6 |
-| C16 | 跨主机攻击链编排（Pivot/横向） | XBOW 长链 / 既有 attack_chains | 🟡 显式对象+图投影已完成（横向回滚接线待做） | C6, C13 |
+| C16 | 跨主机攻击链编排（Pivot/横向） | XBOW 长链 / 既有 attack_chains | ✅ 已完成（显式对象+图投影+回滚） | C6, C13 |
 | C17 | 授权边界与 RoE 管理 | XBOW gating | ✅ 已完成 | C7 |
 | C18 | 工具矩阵扩充与自建工具面 | pentestMCP / Strix / Postman MCP / Mulot | 🔲 待实现 | M4 Kali 安装联动 |
 | F1 | Web 性能与渲染（虚拟化/懒加载/分块） | Strix dashboard | 🔲 待实现 | - |

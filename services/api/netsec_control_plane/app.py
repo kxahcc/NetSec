@@ -335,10 +335,12 @@ from .dns_interactions import DnsInteractionServer
 from .http_exchanges import HttpExchange, HttpExchangeStore, exchange_from_envelope
 from .attack_chains import (
     AttackChainAdvanceRequest,
+    AttackChainRollbackRequest,
     advance_attack_chain as advance_attack_chain_execution,
     build_attack_chains_from_events,
     materialize_attack_chains,
     orchestrate_attack_chains,
+    rollback_attack_chain,
 )
 from .subagent_profiles import SubagentProfile, SubagentProfileRegistry, apply_profile_to_spawn
 from .conformance import ConformanceReportResponse, build_conformance_report
@@ -583,6 +585,11 @@ from .learning_loop import (
     LearningLoopStore,
     LearningRecommendation,
     build_learning_recommendations,
+)
+from .subagent_consistency import (
+    AgentConsistencyReport,
+    AgentConsistencyStore,
+    check_agent_consistency,
 )
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .sql_store import create_control_plane_store
@@ -3167,6 +3174,9 @@ def create_app(
         active_settings.capability_telemetry_path
     )
     active_learning_loop_store = LearningLoopStore(active_settings.learning_loop_path)
+    active_subagent_consistency_store = AgentConsistencyStore(
+        active_settings.subagent_consistency_path
+    )
     active_model_config_store = model_config_store or LocalModelConfigStore(
         active_settings.model_defaults,
         config_path=Path(active_settings.model_config_path),
@@ -3612,6 +3622,7 @@ def create_app(
     app.state.roe_store = active_roe_store
     app.state.capability_telemetry_store = active_capability_telemetry_store
     app.state.learning_loop_store = active_learning_loop_store
+    app.state.subagent_consistency_store = active_subagent_consistency_store
     app.state.host_run_scheduler = active_host_scheduler
     app.state.agent_worker_daemon = agent_worker_daemon
     _mount_operator_console(app)
@@ -7466,6 +7477,40 @@ def create_app(
             "engagement_id": engagement_id,
             "chain": chain.model_dump(mode="json"),
             "event_ids": [event.event_id for event in events],
+        }
+
+    @app.post("/engagements/{engagement_id}/attack-chains/{chain_id}:rollback")
+    def rollback_engagement_attack_chain(
+        engagement_id: str,
+        chain_id: str,
+        request: AttackChainRollbackRequest,
+    ) -> dict[str, object]:
+        active_store.get_engagement(engagement_id)
+        chains = build_attack_chains_from_events(
+            engagement_id=engagement_id,
+            events=active_store.list_events(engagement_id),
+        )
+        chain = next(
+            (item for item in chains if item.chain_id == chain_id),
+            None,
+        )
+        if chain is None:
+            raise ContractViolation("attack chain not found")
+        rolled = rollback_attack_chain(chain, note=request.note)
+        event = active_store.append_event(
+            engagement_id,
+            event_type="attack_chain.rolled_back",
+            actor=request.actor_id,
+            payload={
+                "chain_id": chain_id,
+                "chain": rolled.model_dump(mode="json"),
+                "note": request.note,
+            },
+        )
+        return {
+            "engagement_id": engagement_id,
+            "chain": rolled.model_dump(mode="json"),
+            "event_id": event.event_id,
         }
 
     def _deliver_agent_inbox(
@@ -13763,9 +13808,20 @@ def create_app(
     @app.get("/engagements/{engagement_id}/capability-usage")
     def capability_usage_snapshot(engagement_id: str) -> dict[str, Any]:
         active_store.get_engagement(engagement_id)
+        from agent.core.tool_registry import ToolRegistry
+
+        registered_tool_ids: tuple[str, ...] = ()
+        try:
+            registered_tool_ids = tuple(
+                tool.tool_id
+                for tool in ToolRegistry.from_file(active_settings.tools_path).list()
+            )
+        except Exception:
+            registered_tool_ids = ()
         return active_capability_telemetry_store.snapshot(
             engagement_id,
             channel_entries=active_channel_journal_store.list(engagement_id),
+            registered_tool_ids=registered_tool_ids,
         )
 
     @app.post("/engagements/{engagement_id}/learning:generate")
@@ -13843,6 +13899,77 @@ def create_app(
             "engagement_id": engagement_id,
             "recommendation": recommendation.model_dump(mode="json"),
         }
+
+    @app.post(
+        "/engagements/{engagement_id}/learning/{recommendation_id}:queue",
+    )
+    def queue_learning_recommendation(
+        engagement_id: str,
+        recommendation_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        recommendation = active_learning_loop_store.queue(
+            engagement_id,
+            recommendation_id,
+        )
+        if recommendation is None:
+            raise ContractViolation("learning recommendation not found")
+        active_store.append_event(
+            engagement_id,
+            event_type="learning_loop.queued",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.learning_loop_event/1",
+                "recommendation_id": recommendation_id,
+                "failure_mode": recommendation.failure_mode,
+                "suggested_skill_ids": list(recommendation.suggested_skill_ids),
+            },
+        )
+        return {
+            "engagement_id": engagement_id,
+            "recommendation": recommendation.model_dump(mode="json"),
+        }
+
+    @app.post(
+        "/engagements/{engagement_id}/subagent-consistency:check",
+        response_model=AgentConsistencyReport,
+    )
+    def check_subagent_consistency(
+        engagement_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> AgentConsistencyReport:
+        active_store.get_engagement(engagement_id)
+        report = check_agent_consistency(
+            active_store.list_events(engagement_id),
+            engagement_id=engagement_id,
+        )
+        active_subagent_consistency_store.record(report)
+        active_store.append_event(
+            engagement_id,
+            event_type="subagent_consistency.checked",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.subagent_consistency_event/1",
+                "report_id": report.report_id,
+                "passed": report.passed,
+                "checks": [
+                    check.model_dump(mode="json") for check in report.checks
+                ],
+            },
+        )
+        return report
+
+    @app.get(
+        "/engagements/{engagement_id}/subagent-consistency",
+        response_model=AgentConsistencyReport,
+    )
+    def latest_subagent_consistency(engagement_id: str) -> AgentConsistencyReport:
+        active_store.get_engagement(engagement_id)
+        report = active_subagent_consistency_store.latest(engagement_id)
+        if report is None:
+            raise ContractViolation("no sub-agent consistency report yet")
+        return report
 
     @app.get("/engagements/{engagement_id}/channel-graph")
     def channel_graph_snapshot(engagement_id: str) -> dict[str, Any]:
