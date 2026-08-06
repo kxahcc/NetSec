@@ -364,6 +364,11 @@ export const api = {
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/capability-usage`),
   learningRecommendations: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/learning`),
+  learningGenerate: (engagementId: string, actorId = "operator") =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/learning:generate?actor_id=${encodeURIComponent(actorId)}`,
+      { method: "POST" },
+    ),
   ignoreLearningRecommendation: (engagementId: string, recommendationId: string) =>
     requestJson(
       `/engagements/${encodeURIComponent(engagementId)}/learning/${encodeURIComponent(recommendationId)}:ignore`,
