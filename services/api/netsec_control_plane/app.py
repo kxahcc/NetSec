@@ -563,6 +563,20 @@ from .cve_intel import (
     CveLookupRequest,
     CveLookupResponse,
 )
+from .stage_gates import (
+    StageGateEvaluateRequest,
+    StageGateListResponse,
+    StageGateResult,
+    StageGateStore,
+    evaluate_stage_gate,
+)
+from .roe import (
+    RoECheckRequest,
+    RoECheckResult,
+    RoECreateRequest,
+    RoEResponse,
+    RoEStore,
+)
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .sql_store import create_control_plane_store
 from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
@@ -3140,6 +3154,8 @@ def create_app(
     active_browser_session_store = BrowserSessionStore(active_settings.browser_sessions_path)
     active_action_governance_store = ActionGovernanceStore(active_settings.action_governance_path)
     active_cve_intel_store = CveIntelStore(active_settings.cve_intel_path)
+    active_stage_gate_store = StageGateStore(active_settings.stage_gates_path)
+    active_roe_store = RoEStore(active_settings.roe_path)
     active_model_config_store = model_config_store or LocalModelConfigStore(
         active_settings.model_defaults,
         config_path=Path(active_settings.model_config_path),
@@ -3581,6 +3597,8 @@ def create_app(
     app.state.browser_session_store = active_browser_session_store
     app.state.action_governance_store = active_action_governance_store
     app.state.cve_intel_store = active_cve_intel_store
+    app.state.stage_gate_store = active_stage_gate_store
+    app.state.roe_store = active_roe_store
     app.state.host_run_scheduler = active_host_scheduler
     app.state.agent_worker_daemon = agent_worker_daemon
     _mount_operator_console(app)
@@ -13583,6 +13601,142 @@ def create_app(
             "candidates": candidates,
             "count": len(candidates),
         }
+
+    @app.post(
+        "/engagements/{engagement_id}/stage-gates:evaluate",
+        response_model=StageGateResult,
+    )
+    def evaluate_stage_gate_endpoint(
+        engagement_id: str,
+        request: StageGateEvaluateRequest,
+    ) -> StageGateResult:
+        active_store.get_engagement(engagement_id)
+        state = {**request.state, "engagement_id": engagement_id}
+        result = evaluate_stage_gate(request.stage, state)
+        result = result.model_copy(update={"engagement_id": engagement_id})
+        active_stage_gate_store.record(engagement_id, request, result)
+        active_store.append_event(
+            engagement_id,
+            event_type="stage_gate.evaluated",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.stage_gate_event/1",
+                "stage": result.stage,
+                "passed": result.passed,
+                "blocker": result.blocker,
+            },
+        )
+        return result
+
+    @app.get(
+        "/engagements/{engagement_id}/stage-gates",
+        response_model=StageGateListResponse,
+    )
+    def list_stage_gates(engagement_id: str) -> StageGateListResponse:
+        active_store.get_engagement(engagement_id)
+        results = tuple(
+            result.model_dump(mode="json")
+            for result in active_stage_gate_store.list(engagement_id)
+        )
+        return StageGateListResponse(
+            engagement_id=engagement_id,
+            results=results,
+            count=len(results),
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/stage-gates/{stage}",
+        response_model=StageGateResult,
+    )
+    def get_stage_gate_latest(
+        engagement_id: str,
+        stage: str,
+    ) -> StageGateResult:
+        active_store.get_engagement(engagement_id)
+        result = active_stage_gate_store.latest_for_stage(
+            engagement_id,
+            stage=stage,  # type: ignore[arg-type]
+        )
+        if result is None:
+            raise ContractViolation("stage gate result not found")
+        return result
+
+    @app.get("/engagements/{engagement_id}/roe", response_model=RoEResponse)
+    def get_roe(engagement_id: str) -> RoEResponse:
+        active_store.get_engagement(engagement_id)
+        roe = active_roe_store.get_active(engagement_id)
+        return RoEResponse(
+            engagement_id=engagement_id,
+            roe=roe.model_dump(mode="json") if roe else None,
+        )
+
+    @app.post("/engagements/{engagement_id}/roe", response_model=RoEResponse)
+    def upsert_roe(
+        engagement_id: str,
+        request: RoECreateRequest,
+    ) -> RoEResponse:
+        active_store.get_engagement(engagement_id)
+        roe = active_roe_store.upsert(engagement_id, request)
+        active_store.append_event(
+            engagement_id,
+            event_type="roe.updated",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.roe_event/1",
+                "roe_id": roe.roe_id,
+                "scope_roots": list(roe.scope_roots),
+                "destructive_max_score": roe.destructive_max_score,
+                "allow_authenticated": roe.allow_authenticated,
+                "allow_canary": roe.allow_canary,
+                "allow_oob": roe.allow_oob,
+            },
+        )
+        return RoEResponse(
+            engagement_id=engagement_id,
+            roe=roe.model_dump(mode="json"),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/roe:check",
+        response_model=RoECheckResult,
+    )
+    def check_roe_action(
+        engagement_id: str,
+        request: RoECheckRequest,
+    ) -> RoECheckResult:
+        active_store.get_engagement(engagement_id)
+        return active_roe_store.check(
+            engagement_id,
+            request.tool_id,
+            request.arguments,
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/roe/{roe_id}:expire",
+        response_model=RoEResponse,
+    )
+    def expire_roe(
+        engagement_id: str,
+        roe_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> RoEResponse:
+        active_store.get_engagement(engagement_id)
+        roe = active_roe_store.expire(engagement_id, roe_id, actor_id)
+        if roe is None:
+            raise ContractViolation("roe not found")
+        active_store.append_event(
+            engagement_id,
+            event_type="roe.expired",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.roe_event/1",
+                "roe_id": roe_id,
+            },
+        )
+        return RoEResponse(
+            engagement_id=engagement_id,
+            roe=roe.model_dump(mode="json"),
+        )
 
     @app.post("/engagements/{engagement_id}/evidence-diff:compare")
     def compare_evidence_diff(

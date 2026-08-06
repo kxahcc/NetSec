@@ -68,6 +68,8 @@ class ServerSettings(BaseModel):
     browser_sessions_path: str = "runtime/state/browser-sessions.json"
     action_governance_path: str = "runtime/state/action-governance.json"
     cve_intel_path: str = "runtime/state/cve-intel.json"
+    stage_gates_path: str = "runtime/state/stage-gates.json"
+    roe_path: str = "runtime/state/roe.json"
     interaction_callback_enabled: bool = True
     interaction_callback_host: str = "127.0.0.1"
     interaction_callback_port: int = Field(default=19090, ge=1, le=65535)
@@ -113,6 +115,8 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
             "browser_sessions_path": resolve_project_path(settings.browser_sessions_path),
             "action_governance_path": resolve_project_path(settings.action_governance_path),
             "cve_intel_path": resolve_project_path(settings.cve_intel_path),
+            "stage_gates_path": resolve_project_path(settings.stage_gates_path),
+            "roe_path": resolve_project_path(settings.roe_path),
             "knowledge_inbox_path": resolve_project_path(settings.knowledge_inbox_path),
             "knowledge_inbox_manifest_path": resolve_project_path(settings.knowledge_inbox_manifest_path),
         }

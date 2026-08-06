@@ -44,9 +44,9 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 | C12 | Skills/MCP/Knowledge 使用度遥测与强制触发 | 自研（补机制空转） | 🔲 待实现 | C0, C9 |
 | C13 | 子 Agent 并行状态一致性 | Codex/Claude 子代理模式 | 🔲 待实现 | C1 |
 | C14 | 指纹 → CVE 漏洞情报闭环 | CyberSecEval / CVE MCP | ✅ 已完成（本地精选表 + 缓存 + Agent 工具；MCP 适配器可后续挂接） | C2, C5 |
-| C15 | 阶段质量门（Stage Gate） | PentestEval 阶段化 | 🔲 待实现 | C0, C6 |
+| C15 | 阶段质量门（Stage Gate） | PentestEval 阶段化 | ✅ 已完成 | C0, C6 |
 | C16 | 跨主机攻击链编排（Pivot/横向） | XBOW 长链 / 既有 attack_chains | 🔲 待实现 | C6, C13 |
-| C17 | 授权边界与 RoE 管理 | XBOW gating | 🔲 待实现 | C7 |
+| C17 | 授权边界与 RoE 管理 | XBOW gating | ✅ 已完成 | C7 |
 | F1 | Web 性能与渲染（虚拟化/懒加载/分块） | Strix dashboard | 🔲 待实现 | - |
 | F2 | 状态同步一致性（事件驱动实时更新） | Strix dashboard | 🔲 待实现 | C0 |
 | F3 | 操作异步化（后台任务 + 进度，不占前端） | - | 🔲 待实现 | - |
@@ -75,8 +75,8 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 - C6 Evidence Judge 独立复核：响应状态/长度/字段的结构化 diff + artifact 独立复核；拒绝“模型自述式”证据；canary 双通道确认结果直接作为判据输入。已完成并接入 tool-loop 判定流程：accepted 判定必须通过 artifact 独立复核（sha256 + 可读性）与 canary confirmed 校验，可选 baseline/candidate artifact 差分；失败自动降级为 needs_evidence 并记录原因。
 - C7 Action rollback + 破坏性指数：动作按影响打分（0 读/1 扫/2 探/3 写/4 持久化，参数内嵌 rm/DROP/关机等自动升级）；写操作登记补偿动作；高风险动作 requires_gate + 回滚审计。后端（分类/注册/执行/回滚端点）已完成；Agent 门禁与 UI 接线待做。
 - C14 指纹 → CVE 漏洞情报闭环：技术栈/版本指纹自动查 CVE 情报（内置精选表 + 缓存，cve MCP/知识库适配器可挂接），已知漏洞候选进入通道验证队列。Agent 工具 `cve_lookup` 已接线，策略要求指纹识别后先查 CVE 再泛化模糊测试。
-- C15 阶段质量门：每个 Stage（资产 → 通道 → 验证 → PoC → 报告）在进入下一阶段前必须满足证据标准（PentestEval 式模块化评测），不满足则停留在本阶段修复。
-- C17 授权边界与 RoE 管理：每个真实目标绑定授权范围、测试账号、canary 使用许可与破坏性等级上限；越界动作在平台层拒绝。
+- C15 阶段质量门：每个 Stage（资产 → 通道 → 验证 → PoC → 报告）在进入下一阶段前必须满足证据标准（PentestEval 式模块化评测），不满足则停留在本阶段修复。已完成 12 个阶段的证据/覆盖率判据（覆盖比例、work order 覆盖、存在/访问/L3/PoC/L4/L5 证据、报告就绪）、历史存储与求值端点。
+- C17 授权边界与 RoE 管理：每个真实目标绑定授权范围、测试账号、canary 使用许可与破坏性等级上限；越界动作在平台层拒绝。已完成 RoE 注册/更新/过期/动作校验端点：scope roots + denied patterns、允许方法、破坏性上限、认证/canary/OOB 许可；无 RoE 时保守默认（仅读/扫）。
 
 ### M3：编排面（差异化拉开处）
 
