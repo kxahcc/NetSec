@@ -300,8 +300,28 @@ Windows 用于开发和静态验证，Kali 用于真实模型、数据库、MCP 
 
 Scope 页面提供“演示模式（回放，无真实流量）”入口，创建 `demo_mode=true` 的演示项目（默认 `example.test`）。演示项目的模型使用录制回复（`configs/replay/demo-full-flow.json`），工具执行被禁用，流程展示与真实项目一致但不产生真实流量、不消耗模型密钥；演示项目与真实项目隔离，演示证据不进入正式报告。
 
-## 17. 相关文档
+## 17. 通道级测试状态与验证锚点
+
+Stage 2 长测试的可靠性建立在“状态外部化”之上：每个攻击通道（URL/finding
+或 Host 服务）在 `channel_journal` 中拥有持久状态——尝试历史、证据引用、
+verdict、失败归因（dominant failure mode）、相关性分组（同 host/WAF 共享
+blocker）、难度信号与 next_action。每次工具执行自动投影为通道 attempt，
+终态轮次的 `channel_verdicts` 自动更新结论；投影幂等，重放不产生重复。
+Worker 每轮通过提示词获得紧凑摘要，恢复任务不依赖模型记忆或事件回放。
+
+验证锚点使用双通道 Canary：Agent 在授权目标中嵌入唯一不可预测值，只有
+在 ≥2 个独立通道（响应/存储/错误页/日志）或 OOB 交互回调中观察到该值，
+才把 finding 升级为 confirmed；单通道命中只作为强候选。Evidence Judge
+不接受模型自述作为证据。Canary 生命周期（生成/嵌入/追踪/过期/撤销）由
+`canaries` 存储与对应端点管理，并写入审计事件。
+
+该设计是 Stage 2 编排（ChannelGraph 看板、结构化转向、价值驱动的并行
+调度）与学习闭环（失败归因 → skill 推荐/蒸馏）的数据基础。详细设计见
+《系统设计白皮书》第 18 章与《能力增强路线图》。
+
+## 18. 相关文档
 
 - [系统设计白皮书](./NetSec%20Agent%20V2系统设计白皮书.md)
 - [用户使用手册](./NetSec%20Agent%20V2用户使用手册.md)
 - [Kali 部署与人工验证指南](./Kali部署与人工验证指南.md)
+- [能力增强路线图](./NetSec%20Agent%20V2能力增强路线图.md)

@@ -62,6 +62,7 @@ class ServerSettings(BaseModel):
     subagent_profile_config_path: str = "runtime/config/subagent-profiles.json"
     test_identities_path: str = "runtime/state/test-identities.json"
     channel_journal_path: str = "runtime/state/channel-journal.json"
+    canaries_path: str = "runtime/state/canaries.json"
     interaction_callback_enabled: bool = True
     interaction_callback_host: str = "127.0.0.1"
     interaction_callback_port: int = Field(default=19090, ge=1, le=65535)
@@ -101,6 +102,7 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
             "subagent_profile_config_path": resolve_project_path(settings.subagent_profile_config_path),
             "test_identities_path": resolve_project_path(settings.test_identities_path),
             "channel_journal_path": resolve_project_path(settings.channel_journal_path),
+            "canaries_path": resolve_project_path(settings.canaries_path),
             "knowledge_inbox_path": resolve_project_path(settings.knowledge_inbox_path),
             "knowledge_inbox_manifest_path": resolve_project_path(settings.knowledge_inbox_manifest_path),
         }

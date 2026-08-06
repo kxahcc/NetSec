@@ -622,7 +622,72 @@ OpenSearch 和 Neo4j 是可重建投影，但生产使用仍应配置快照和�
 - Skill 不携带客户目标、凭据、原始 Evidence 或会话转录。
 - Web/API 默认只监听回环地址，首次 Kali 部署通过 SSH tunnel 访问。
 
-## 18. 工程验证策略
+## 18. 通道级测试状态与验证锚点（ChannelTestJournal / FADE / Canary）
+
+长周期测试的可靠性不取决于模型上下文能装多少，而取决于状态能否在模型
+上下文之外稳定持久化：事件回放昂贵，模型记忆不可靠，Agent 必须能随时回答
+“这个通道试过什么、卡在哪、证据是什么、下一步做什么”。为此，系统把
+“通道级测试状态”设计为一等持久对象，并把“验证锚点”从模型自述迁移到
+可独立确认的 canary 信号上。
+
+### 18.1 ChannelTestJournal
+
+每个攻击通道（Stage 1 交接的 URL/finding，或 Host 服务）在
+`channel_journal` 中拥有一份持久条目：
+
+- 通道身份：`channel_id`、类型（web/host）、目标、finding_id、归属
+  engagement；
+- 尝试历史：每次工具执行投影为一条 attempt（工具、状态、失败分类、
+  envelope、证据引用、耗时）；
+- 结论状态：verdict（confirmed/refuted/deferred/unresolved）与
+  next_action（下一步建议）；
+- 失败归因：`failure_modes` 聚类与 `dominant_failure_mode`；
+- 相关性分组：`correlation_group`（同 host/WAF/登录边界共享状态）；
+- 难度信号：FADE 四维评估结果。
+
+投影是幂等的：同一 tool-loop turn 重放不会产生重复 attempt；终态轮次的
+`channel_verdicts` 自动更新 verdict、证据引用与 next_action。Worker 每一轮
+通过提示词获得紧凑摘要（shared blockers、优先级通道、难度），不把完整
+历史塞进上下文。
+
+### 18.2 FADE：失败归因难度引擎
+
+FADE 在任务难度评估（TDA）四维信号（水平线估计、证据置信、上下文负载、
+历史成功率）之上增加了两类 TDA 没有的信息：
+
+1. **失败归因**：不只说“难”，还说“卡在 waf_blocked / auth_required /
+   timeout / 404”等具体 blocker；planner 据此换工具、换方法或升级通道，
+   而不是盲目放弃。
+2. **相关性感知**：同一 correlation group 的通道共享 blocker 状态，
+   系统级 `shared_blockers` 汇总告诉 planner“这个 WAF 挑战覆盖了 30 个
+   通道，先解决一次挑战”，避免每个通道各自烧预算。
+
+通道优先级由 `value_score`（证据置信 × 成功史 + 探索红利 − 已耗成本）
+显式排序，形成探索/利用平衡的调度队列。
+
+### 18.3 双通道 Canary 验证锚点
+
+Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头、Cookie、
+文件、存储或 OOB 回调）。判定规则：
+
+- `active`：已生成、未观察到；
+- `seen`：在单一通道观察到（响应/错误页/存储/日志），仅作为强候选；
+- `confirmed`：在 ≥2 个独立通道观察到，或通过 OOB 交互回调观察到
+  （OOB 天然独立）；
+- `expired/revoked`：不再参与判定。
+
+Evidence Judge 只接受 canary 命中（或其它 parser 结构化证据）作为
+“confirmed”输入；模型自述“看起来成功”不构成证据。该设计把 XBOW 的
+canary 思想扩展为显式多通道追踪，是系统抗假阳性的核心机制。
+
+### 18.4 与编排的关系
+
+ChannelTestJournal 是 Stage 2 编排（ChannelGraph 看板、结构化转向指令、
+价值驱动的并行调度、学习闭环）的数据基础；Canary 是 Evidence Judge 与
+PoC 契约的判定锚点。二者与既有 EvidenceStore、interaction 回调通道、
+Skill 蒸馏机制共同构成“状态外部化、验证独立化、经验沉淀化”的执行闭环。
+
+## 19. 工程验证策略
 
 工程验证与产品中的证据原则保持一致：测试不能只证明接口返回成功，还要证明状态推进、工具执行、人工中断、引用和恢复语义一致。Recorded provider 与 fake tools 用于复现模型 tool-loop，Kali 实机则验证外部依赖和真实工具行为，两者承担不同层次的证据。
 
