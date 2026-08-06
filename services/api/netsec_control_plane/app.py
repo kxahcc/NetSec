@@ -13782,32 +13782,42 @@ def create_app(
                 return []
             host = active_settings.host if active_settings.host in {"127.0.0.1", "localhost"} else "127.0.0.1"
             base_url = f"http://{host}:{active_settings.port}"
-            try:
-                response = _post_json_urllib(
-                    (
-                        f"{base_url}/engagements/{quote(engagement_id, safe='')}/"
-                        f"mcp-connectors/cve/tools/{quote(tool.tool_name, safe='')}:call"
-                    ),
-                    {
-                        "agent_role": "web_asset_intelligence",
-                        "current_phase": "vulnerability_hypothesis",
-                        "arguments": {"keyword": f"{component} {version}".strip(), "limit": 5},
-                        "dry_run": False,
-                        "confirmed": True,
-                        "risk_mode": "safe_mode",
-                        "actor_id": "cve_intel_lookup",
-                        "reason": f"fingerprint-to-CVE lookup for {component} {version}".strip(),
-                        "timeout_seconds": 60.0,
-                        "redact_response": True,
-                        "max_response_chars": 12000,
-                    },
-                    timeout=90.0,
-                )
-            except Exception:  # noqa: BLE001 - enrichment must never break lookup
-                return []
-            if str(response.get("status") or "") != "called" or str(response.get("decision") or "") != "allow":
-                return []
-            return _cve_candidates_from_mcp_payload(response)
+            keyword_candidates = [
+                component,
+                component.replace("-", " "),
+                f"{component} {version}".strip(),
+            ]
+            keyword_candidates = list(dict.fromkeys(item for item in keyword_candidates if item))
+            for keyword in keyword_candidates:
+                try:
+                    response = _post_json_urllib(
+                        (
+                            f"{base_url}/engagements/{quote(engagement_id, safe='')}/"
+                            f"mcp-connectors/cve/tools/{quote(tool.tool_name, safe='')}:call"
+                        ),
+                        {
+                            "agent_role": "web_asset_intelligence",
+                            "current_phase": "vulnerability_hypothesis",
+                            "arguments": {"keyword": keyword, "limit": 5},
+                            "dry_run": False,
+                            "confirmed": True,
+                            "risk_mode": "safe_mode",
+                            "actor_id": "cve_intel_lookup",
+                            "reason": f"fingerprint-to-CVE lookup for {keyword}",
+                            "timeout_seconds": 60.0,
+                            "redact_response": True,
+                            "max_response_chars": 12000,
+                        },
+                        timeout=90.0,
+                    )
+                except Exception:  # noqa: BLE001 - enrichment must never break lookup
+                    continue
+                if str(response.get("status") or "") != "called" or str(response.get("decision") or "") != "allow":
+                    continue
+                candidates = _cve_candidates_from_mcp_payload(response)
+                if candidates:
+                    return candidates
+            return []
 
         response = active_cve_intel_store.lookup(
             engagement_id,
@@ -26029,8 +26039,6 @@ def _cve_candidates_from_mcp_payload(payload: dict[str, Any]) -> list[dict[str, 
     candidates stay auditable and version-neutral until evidence binds them.
     """
 
-    import re
-
     text_parts: list[str] = []
     result = payload.get("result") if isinstance(payload.get("result"), dict) else {}
     content = result.get("content") if isinstance(result.get("content"), list) else []
@@ -26040,6 +26048,36 @@ def _cve_candidates_from_mcp_payload(payload: dict[str, Any]) -> list[dict[str, 
     raw = "\n".join(text_parts) or str(payload.get("response_preview") or "")
     if not raw:
         return []
+    import json as _json
+    import re
+
+    parsed_records: list[dict[str, Any]] = []
+    for part in text_parts:
+        try:
+            decoded = _json.loads(part)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(decoded, dict):
+            cves = decoded.get("cves")
+            if isinstance(cves, list):
+                parsed_records.extend(item for item in cves if isinstance(item, dict))
+    if parsed_records:
+        candidates: list[dict[str, Any]] = []
+        for record in parsed_records:
+            cve_id = str(record.get("id") or "")
+            if not re.fullmatch(r"CVE-\d{4}-\d{4,}", cve_id, flags=re.IGNORECASE):
+                continue
+            severity = str(record.get("cvssV3Severity") or record.get("severity") or "unknown")
+            candidates.append(
+                {
+                    "cve_id": cve_id.upper(),
+                    "severity": severity.upper(),
+                    "summary": str(record.get("description") or "")[:900] or raw[:900],
+                    "source": "cve_mcp",
+                    "confidence": "low",
+                }
+            )
+        return candidates
     cve_ids = list(dict.fromkeys(re.findall(r"CVE-\d{4}-\d{4,}", raw, flags=re.IGNORECASE)))
     return [
         {
