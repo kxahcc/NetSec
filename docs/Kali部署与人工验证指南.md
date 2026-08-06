@@ -169,6 +169,8 @@ pipx install playwright && playwright install chromium
 
 配置默认值已写入 `configs/runtime.defaults.yaml` 的 `integrations.zap`：`enabled: true`、`base_url: http://127.0.0.1:8080`、`api_key: netsec-zap-local-key`；部署环境使用不同 key 时通过环境变量 `NETSEC_ZAP_API_KEY` 覆盖，无需改配置。启动控制面后，在“设置 > 工具”确认 `zap_*` 适配器可用，并在“设置 > 边界与风险”为真实目标配置 RoE 后使用。
 
+GitHub 直连缓慢时，有 sudo 的环境也可用 `sudo apt install zaproxy`（仓库版本可能略旧）；安装后启动 daemon 的方式与上述命令一致。
+
 ### 13.7 工具预检
 
 控制面提供工具预检命令与 Web“设置 > 工具”页面。预检区分“二进制已安装”与“adapter 已注册”；二进制存在但没有 adapter 时不会自动成为结构化 Tool。对 nmap 这类需要 raw socket 的工具，按提示一次性授予 `setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip`，避免每次 sudo。
