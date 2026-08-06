@@ -8,6 +8,16 @@ from agent.core.config import load_yaml
 from agent.core.models import ToolSpec
 
 
+# Tool binaries that are implemented inside the agent/control-plane process and
+# never require a host binary on PATH (bootstrap functions, governance,
+# intelligence, web-traffic harness and browser-session adapters).
+RESERVED_INTERNAL_BINARIES = frozenset({"internal", "netsec-control-plane", "netsec-web-traffic"})
+
+
+def is_internal_binary(binary: str | None) -> bool:
+    return str(binary or "") in RESERVED_INTERNAL_BINARIES
+
+
 TOOL_REGISTRY_SCHEMA_VERSION = "netsec.tool_registry/2"
 VALID_RISK_LEVELS = {"low", "medium", "high", "critical"}
 LEGACY_TOOL_ID_ALIASES: dict[str, str] = {

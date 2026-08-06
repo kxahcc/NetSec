@@ -8,7 +8,7 @@ from typing import Any
 
 from agent.core.models import ToolSpec
 from agent.core.tool_discovery import compact_tool_inventory
-from agent.core.tool_registry import ToolRegistry
+from agent.core.tool_registry import ToolRegistry, is_internal_binary
 from agent.core.v2_context import summarize_v2_agent_context
 from agent.integrations.mcp import (
     mcp_bootstrap_tools,
@@ -186,7 +186,7 @@ def _registered_tool_summary(tool: ToolSpec, *, phase: str) -> dict[str, Any]:
         "category": tool.category,
         "tool_interface": "native_adapter",
         "execution_owner": "host_runtime",
-        "transport": "in_process" if tool.binary == "internal" else "local_subprocess",
+        "transport": "in_process" if is_internal_binary(tool.binary) else "local_subprocess",
         "phases": tuple(tool.phases),
         "phase_match": bool(not phase or phase in tool.phases),
         "risk_level": tool.risk_level,
@@ -205,7 +205,7 @@ def _registered_tool_summary(tool: ToolSpec, *, phase: str) -> dict[str, Any]:
 
 
 def _tool_availability(tool: ToolSpec) -> tuple[str, str]:
-    if tool.binary == "internal":
+    if is_internal_binary(tool.binary):
         return "internal", ""
     resolved = shutil.which(tool.binary)
     return ("available", resolved) if resolved else ("missing", "")
@@ -326,7 +326,7 @@ def _usage_hint(tool: ToolSpec) -> str:
         return "Human Gate required before execution; use only after explicit operator approval and evidence objective."
     if tool.requires_policy_decision:
         return "PolicyEngine preflight required; expect allow/modify/block based on scope, risk mode, and arguments."
-    if tool.binary == "internal":
+    if is_internal_binary(tool.binary):
         return "First-party internal Tool Runtime adapter."
     return "Registered native adapter; install binary and keep output as target-bound evidence."
 

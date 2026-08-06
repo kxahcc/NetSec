@@ -66,8 +66,7 @@ def test_augmented_path_env_includes_user_bin_dirs() -> None:
 
 
 def test_reserved_control_plane_binary_reports_internal() -> None:
-    status, path = _availability("netsec-control-plane", {})
-    assert status == "internal"
-    assert path is None
-    status, _ = _availability("internal", {})
-    assert status == "internal"
+    for binary in ("internal", "netsec-control-plane", "netsec-web-traffic"):
+        status, path = _availability(binary, {})
+        assert status == "internal"
+        assert path is None

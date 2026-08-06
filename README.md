@@ -100,7 +100,6 @@ python -m netsec_control_plane --host 127.0.0.1 --port 8000
 - [系统说明](docs/NetSec%20Agent%20V2系统说明.md)：产品定位、核心概念与系统组成
 - [用户使用手册](docs/NetSec%20Agent%20V2用户使用手册.md)：Web 界面操作与任务流程
 - [Kali 部署与人工验证指南](docs/Kali部署与人工验证指南.md)：环境部署、升级、运行维护与验收
-- [能力增强路线图](docs/NetSec%20Agent%20V2能力增强路线图.md)：内部开发计划，随增强完成归档
 
 ## 界面预览
 
