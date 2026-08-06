@@ -11,6 +11,10 @@ from netsec_control_plane.browser_sessions import (  # noqa: E402
     BrowserSessionStore,
     detect_challenge,
 )
+from netsec_control_plane.spa_snapshot import (  # noqa: E402
+    SpaSnapshotCreateRequest,
+    SpaSnapshotStore,
+)
 from agent.core.tool_registry import ToolRegistry  # noqa: E402
 
 
@@ -120,6 +124,8 @@ def test_c3_c4_tools_registered_in_registry() -> None:
         "poc_contract_create",
         "poc_contract_verify",
         "poc_contract_list",
+        "spa_snapshot_record",
+        "spa_snapshot_list",
     ):
         tool = registry.get(tool_id)
         assert tool is not None, tool_id
@@ -129,3 +135,27 @@ def test_c3_c4_tools_registered_in_registry() -> None:
     schema = verify.input_schema or {}
     assert "load_cookie_jar_path" in schema
     assert "cookie_jar_save_path" in schema
+
+
+def test_spa_snapshot_store_roundtrip(tmp_path: Path) -> None:
+    store = SpaSnapshotStore(tmp_path / "spa-snapshots.json")
+    snapshot = store.create(
+        "eng-1",
+        SpaSnapshotCreateRequest(
+            target="https://app.example.test/",
+            title="dashboard",
+            final_url="https://app.example.test/#/reports",
+            routes=("/login", "/reports"),
+            api_calls=(
+                {"method": "GET", "url": "/api/reports"},
+                {"method": "POST", "url": "/api/reports/export"},
+            ),
+            dom_features=("canvas", "data-table"),
+            js_evaluations=({"kind": "evaluate", "script": "window.__APP__", "result": "ok"},),
+        ),
+    )
+    assert store.get("eng-1", snapshot.snapshot_id) is not None
+    listed = store.list("eng-1")
+    assert len(listed) == 1
+    assert len(listed[0].api_calls) == 2
+    assert store.list("eng-2") == ()

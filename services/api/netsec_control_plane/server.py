@@ -73,6 +73,7 @@ class ServerSettings(BaseModel):
     capability_telemetry_path: str = "runtime/state/capability-telemetry.json"
     learning_loop_path: str = "runtime/state/learning-loop.json"
     subagent_consistency_path: str = "runtime/state/subagent-consistency.json"
+    spa_snapshots_path: str = "runtime/state/spa-snapshots.json"
     interaction_callback_enabled: bool = True
     interaction_callback_host: str = "127.0.0.1"
     interaction_callback_port: int = Field(default=19090, ge=1, le=65535)
@@ -123,6 +124,7 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
             "capability_telemetry_path": resolve_project_path(settings.capability_telemetry_path),
             "learning_loop_path": resolve_project_path(settings.learning_loop_path),
             "subagent_consistency_path": resolve_project_path(settings.subagent_consistency_path),
+            "spa_snapshots_path": resolve_project_path(settings.spa_snapshots_path),
             "knowledge_inbox_path": resolve_project_path(settings.knowledge_inbox_path),
             "knowledge_inbox_manifest_path": resolve_project_path(settings.knowledge_inbox_manifest_path),
         }

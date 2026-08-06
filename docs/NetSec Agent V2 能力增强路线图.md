@@ -33,15 +33,15 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 | C5 | 双通道 Canary 验证 | XBOW canary | ✅ 后端已完成 | C0 |
 | C1 | 只读工具并行执行 | XBOW/Strix 并行化 | ✅ 已完成 | - |
 | C2 | 语义化流量 journal + Repeater/Intruder | Mulot / Strix | 🟡 后端核心已完成 | C1 |
-| C3 | 挑战感知浏览器 harness | Mulot / Strix | 🟡 会话链路已接线（SPA 快照/页面内 JS 待做） | C2 |
+| C3 | 挑战感知浏览器 harness | Mulot / Strix | ✅ 已完成（会话/挑战/SPA 快照/页面内 JS evaluate） | C2 |
 | C4 | PoC 契约沙箱 | Strix | ✅ 已完成（后端 + Agent 工具） | C5 |
 | C6 | Evidence Judge 独立复核 | Strix PoC 验证 / XBOW canary | ✅ 已完成（差分/复核/判定流程接入） | C5 |
 | C7 | Action rollback + 破坏性指数 gating | XBOW | ✅ 已完成（后端 + Agent 门禁工具） | C0 |
 | C8 | ChannelGraph 深测看板 + 结构化转向 + 价值调度 | Strix dashboard / XBOW | 🟡 后端图投影已完成（看板/转向待前端） | C0, C1, C2 |
-| C9 | 学习闭环（失败归因 → skill 蒸馏） | Strix 持续学习（理念） | 🟡 后端推荐已完成（skill 蒸馏接线待做） | C0, C6 |
+| C9 | 学习闭环（失败归因 → skill 蒸馏） | Strix 持续学习（理念） | ✅ 已完成（推荐 + 队列 + 蒸馏接线） | C0, C6 |
 | C10 | Telemetry 阶段漏斗与难度分布 | XBOW telemetry | ✅ 已完成 | C8 |
 | C11 | 靶场回归与 Kali 实机验证 | PentestEval / Strix | 🔲 待实现 | C1–C10 |
-| C12 | Skills/MCP/Knowledge 使用度遥测与强制触发 | 自研（补机制空转） | 🟡 使用度遥测+未用组件诊断已完成（自动强制触发待做） | C0, C9 |
+| C12 | Skills/MCP/Knowledge 使用度遥测与强制触发 | 自研（补机制空转） | ✅ 已完成（遥测 + 未用诊断 + 上下文内 skill 推荐） | C0, C9 |
 | C13 | 子 Agent 并行状态一致性 | Codex/Claude 子代理模式 | ✅ 已完成（一致性检查 + 报告） | C1 |
 | C14 | 指纹 → CVE 漏洞情报闭环 | CyberSecEval / CVE MCP | ✅ 已完成（本地精选表 + 缓存 + Agent 工具；MCP 适配器可后续挂接） | C2, C5 |
 | C15 | 阶段质量门（Stage Gate） | PentestEval 阶段化 | ✅ 已完成 | C0, C6 |
@@ -68,7 +68,7 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 
 - C1 只读工具并行执行：同轮独立只读工具调用以 2–3 线程并行，保持结果顺序与事件顺序；EvidenceStore/SessionStore 写入加锁。
 - C2 语义化流量 journal + Repeater/Intruder：自持轻量拦截/抓包 → 流量落库；请求编辑/重放；注入点模糊测试内置差分判据（状态码/长度/正则/时间窗/布尔差分）；与 C0 联动自动归因。后端核心（ExchangeIntelligence、模板/重放、Intruder 差分引擎、scope 守卫、端点）已完成；待接线 Agent 工具（http_replay/http_intruder）与通道归因联动。
-- C3 挑战感知浏览器 harness：CDP 抓包免 MITM；持续会话与 cookie 持久化；瑞数/Cloudflare/Akamai 挑战识别与重放；SPA 路由/DOM/API 调用图；页面内 JS 工具箱。会话链路已完成：browser_verify/challenge_solve 支持加载/保存 cookie jar，Agent 可创建/观察/标记/复用浏览器会话（correlation group 共享），挑战分类与推荐动作自动判定。待做：SPA 路由/DOM/API 快照与页面内 JS 工具箱。
+- C3 挑战感知浏览器 harness：CDP 抓包免 MITM；持续会话与 cookie 持久化；瑞数/Cloudflare/Akamai 挑战识别与重放；SPA 路由/DOM/API 调用图；页面内 JS 工具箱。已完成：browser_verify/challenge_solve 支持加载/保存 cookie jar 与 evaluate 页面内 JS；Agent 可创建/观察/标记/复用浏览器会话；SPA 快照（routes/api_calls/dom_features/js_evaluations）可记录并进 spa-js-surface-mapping 流程。
 - C4 PoC 契约沙箱：PoC 必须声明输入 + 成功判据（canary 回显/OOB/状态码/正则/长度）；脚本版本化可重跑；失败原因自动归因；后台任务资源回收。已完成：契约注册/列表/验证端点、canary 有效性校验、Agent 工具（poc_contract_create/verify/list）与执行策略；与 Evidence Judge 的自动复核在 M2 接线。
 
 ### M2：验证面（对标 XBOW）
@@ -82,9 +82,9 @@ NetSec Agent V2 的目标不是复刻任何一个现有的 LLM 渗透测试 Agen
 ### M3：编排面（差异化拉开处）
 
 - C8 ChannelGraph 深测看板：通道状态 + 多 Agent 图合一；结构化转向指令（换工具/暂停/升级 PoC/调整并行）；按 value_score 动态分配并行 worker。
-- C9 学习闭环：dominant failure mode → skill 推荐/蒸馏 → 审核入库；失败经验跨任务沉淀。
+- C9 学习闭环：dominant failure mode → skill 推荐/队列 → 蒸馏草稿 → 审核入库。已完成：跨通道失败归因聚合、带证据引用的 skill 推荐、queue/ignore、`learning/{rec_id}:distill` 复用成熟蒸馏管线生成草稿并进入审核。
 - C10 Telemetry 阶段漏斗：资产 → 通道 → 验证 → PoC → 报告的转化率/耗时/成本；FADE 难度分布曲线。
-- C12 Skills/MCP/Knowledge 使用度遥测与强制触发：统计每次会话实际用到的 skill/MCP/knowledge 工具；机制存在但未触发时给出原因（未命中检索/未强制注入/模型跳过），并自动把相关 skill 放进强制上下文。
+- C12 Skills/MCP/Knowledge 使用度遥测与强制触发：统计每次会话实际用到的 skill/MCP/knowledge 工具（按来源聚合）；对照注册表输出未用组件；Channel Journal 摘要内自动附带 dominant failure mode 对应的 recommended_skills，让模型直接看到可用 skill（在上下文内触发）。
 - C13 子 Agent 并行状态一致性：子 Agent 证据命名空间隔离、并发写安全、结果汇总契约、消息收件箱与毒丸自愈；并行运行前可验证。
 - C16 跨主机攻击链编排：横向/pivot 路径从“证据继承”升级为显式攻击链对象（源主机 → 凭据/会话 → 目标主机 → 利用 → 纵深），支持分支与回滚。
 

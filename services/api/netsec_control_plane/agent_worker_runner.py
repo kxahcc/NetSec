@@ -93,6 +93,7 @@ GOVERNANCE_TOOL_IDS = frozenset(
         "roe_check",
     }
 )
+SPA_SNAPSHOT_TOOL_IDS = frozenset({"spa_snapshot_record", "spa_snapshot_list"})
 DIRECT_TOOL_PREFERRED = (
     # Agent/product orchestration tools are always exposed so multi-agent and
     # Skill flows are first-class function calls instead of hidden wrappers.
@@ -122,6 +123,8 @@ DIRECT_TOOL_PREFERRED = (
     "action_mark_executed",
     "action_rollback",
     "roe_check",
+    "spa_snapshot_record",
+    "spa_snapshot_list",
     "skill_search",
     "skill_load",
     "skill_unload",
@@ -2426,6 +2429,8 @@ class _TaskToolRuntime:
             return self._call_cve_lookup(arguments)
         if tool_id in GOVERNANCE_TOOL_IDS:
             return self._call_governance_tool(tool_id, arguments)
+        if tool_id in SPA_SNAPSHOT_TOOL_IDS:
+            return self._call_spa_snapshot_tool(tool_id, arguments)
         if tool_id == "test_identity_read":
             return self._call_test_identity_read(arguments)
         if tool_id == "test_identity_register":
@@ -2500,6 +2505,8 @@ class _TaskToolRuntime:
                 return self._call_cve_lookup(arguments)
             if tool_id in GOVERNANCE_TOOL_IDS:
                 return self._call_governance_tool(tool_id, arguments)
+            if tool_id in SPA_SNAPSHOT_TOOL_IDS:
+                return self._call_spa_snapshot_tool(tool_id, arguments)
         else:
             confirmed = self._consume_tool_gate(tool_id, arguments)
         tool_id = _canonical_knowledge_tool_id(tool_id)
@@ -4231,6 +4238,75 @@ class _TaskToolRuntime:
             request_arguments=arguments,
         )
 
+    def _call_spa_snapshot_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        base = f"/engagements/{quote(self.config.engagement_id, safe='')}/spa-snapshots"
+        try:
+            if tool_id == "spa_snapshot_record":
+                response = self.client.post_json(
+                    base,
+                    {
+                        "actor_id": self.config.actor_id,
+                        "target": str(arguments.get("target") or ""),
+                        "title": str(arguments.get("title") or ""),
+                        "final_url": str(arguments.get("final_url") or ""),
+                        "routes": [str(item) for item in (arguments.get("routes") or ())],
+                        "api_calls": [
+                            dict(item) for item in (arguments.get("api_calls") or ())
+                            if isinstance(item, dict)
+                        ],
+                        "dom_features": [
+                            str(item) for item in (arguments.get("dom_features") or ())
+                        ],
+                        "js_evaluations": [
+                            dict(item) for item in (arguments.get("js_evaluations") or ())
+                            if isinstance(item, dict)
+                        ],
+                        "source": str(arguments.get("source") or "browser_verify"),
+                    },
+                )
+                summary = (
+                    f"SPA snapshot recorded: {response.get('snapshot_id')} "
+                    f"({len(response.get('routes') or ())} routes, "
+                    f"{len(response.get('api_calls') or ())} API calls)."
+                )
+            elif tool_id == "spa_snapshot_list":
+                response = self.client.get_json(base)
+                snapshots = (
+                    response.get("snapshots")
+                    if isinstance(response.get("snapshots"), list)
+                    else []
+                )
+                summary = f"{len(snapshots)} SPA snapshot(s) available."
+            else:
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="invalid_arguments",
+                    summary=f"Unknown SPA snapshot tool: {tool_id}",
+                    stdout={"tool_id": tool_id, "error": "unknown_spa_snapshot_tool"},
+                    stderr="unknown_spa_snapshot_tool",
+                    command=("control-plane", "spa-snapshots", "unknown"),
+                    request_arguments=arguments,
+                )
+        except Exception as exc:  # noqa: BLE001 - snapshot failures become observations
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="failed",
+                summary=f"{tool_id} failed: {type(exc).__name__}: {exc}",
+                stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("control-plane", "spa-snapshots", tool_id),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="success",
+            summary=summary,
+            stdout=response,
+            stderr="",
+            command=("control-plane", "spa-snapshots", tool_id),
+            request_arguments=arguments,
+        )
+
     def _call_external_mcp_tool(
         self,
         tool_id: str,
@@ -5597,7 +5673,9 @@ def _initial_messages(
                 "load_cookie_jar_path to browser_verify/browser_challenge_solve, and save fresh cookies "
                 "with cookie_jar_save_path (artifacts/ or tmp/ only). After a browser or challenge "
                 "interaction, call browser_session_observe or browser_session_mark_solved so the solved "
-                "state is shared with all channels on that host."
+                "state is shared with all channels on that host. For JavaScript-heavy pages, record "
+                "spa_snapshot_record with routes, API calls, DOM features and browser evaluate results "
+                "so JS-only endpoints are not missed."
             ),
             "poc_contract_policy": (
                 "Before validating an exploit, register a PoC contract with poc_contract_create and "

@@ -187,7 +187,10 @@ def test_journal_summary_payload_has_shared_blockers_and_priority(tmp_path: Path
             evidence_ref_ids=("ev:10",),
         ),
     )
-    summary = journal_summary_payload(store.list("eng-1"))
+    summary = journal_summary_payload(
+        store.list("eng-1"),
+        skill_catalog={"waf": ("waf-challenge-handling",)},
+    )
     assert summary["count"] == 2
     assert summary["shared_blockers"] == (
         {
@@ -201,4 +204,5 @@ def test_journal_summary_payload_has_shared_blockers_and_priority(tmp_path: Path
     assert priority[0]["channel_id"] == "https://app.example.test/api"
     assert priority[0]["value_score"] > 0.0
     assert summary["entries"][0]["dominant_failure_mode"] == "waf_blocked"
+    assert summary["entries"][0]["recommended_skills"] == ["waf-challenge-handling"]
     assert "attempts" not in summary["entries"][0]

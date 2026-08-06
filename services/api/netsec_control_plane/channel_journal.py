@@ -543,6 +543,7 @@ def journal_summary_payload(
     entries: tuple[ChannelEntry, ...],
     *,
     limit: int = 8,
+    skill_catalog: dict[str, tuple[str, ...]] | None = None,
 ) -> dict[str, Any]:
     """Compact model/UI-facing summary of channel state and difficulty."""
 
@@ -579,6 +580,17 @@ def journal_summary_payload(
         reverse=False,
     )
     visible = tuple(ordered[:limit])
+    catalog = skill_catalog or {}
+    def _recommended_skills(entry: ChannelEntry) -> tuple[str, ...]:
+        mode = entry.dominant_failure_mode.lower()
+        return tuple(
+            dict.fromkeys(
+                skill
+                for keyword, skills in catalog.items()
+                if keyword in mode
+                for skill in skills
+            )
+        )
     return {
         "count": len(entries),
         "shared_blockers": shared_blockers,
@@ -610,6 +622,7 @@ def journal_summary_payload(
                 "evidence_ref_count": len(entry.evidence_ref_ids),
                 "dominant_failure_mode": entry.dominant_failure_mode,
                 "correlation_group": entry.correlation_group,
+                "recommended_skills": list(_recommended_skills(entry)),
                 "next_action": entry.next_action,
                 "difficulty": entry.difficulty.as_compact(),
             }

@@ -582,6 +582,7 @@ from .roe import (
 from .capability_telemetry import CapabilityTelemetryStore
 from .channel_graph import build_channel_graph
 from .learning_loop import (
+    DEFAULT_SKILL_CATALOG,
     LearningLoopStore,
     LearningRecommendation,
     build_learning_recommendations,
@@ -590,6 +591,12 @@ from .subagent_consistency import (
     AgentConsistencyReport,
     AgentConsistencyStore,
     check_agent_consistency,
+)
+from .spa_snapshot import (
+    SpaSnapshot,
+    SpaSnapshotCreateRequest,
+    SpaSnapshotListResponse,
+    SpaSnapshotStore,
 )
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .sql_store import create_control_plane_store
@@ -3177,6 +3184,7 @@ def create_app(
     active_subagent_consistency_store = AgentConsistencyStore(
         active_settings.subagent_consistency_path
     )
+    active_spa_snapshot_store = SpaSnapshotStore(active_settings.spa_snapshots_path)
     active_model_config_store = model_config_store or LocalModelConfigStore(
         active_settings.model_defaults,
         config_path=Path(active_settings.model_config_path),
@@ -3623,6 +3631,7 @@ def create_app(
     app.state.capability_telemetry_store = active_capability_telemetry_store
     app.state.learning_loop_store = active_learning_loop_store
     app.state.subagent_consistency_store = active_subagent_consistency_store
+    app.state.spa_snapshot_store = active_spa_snapshot_store
     app.state.host_run_scheduler = active_host_scheduler
     app.state.agent_worker_daemon = agent_worker_daemon
     _mount_operator_console(app)
@@ -12786,7 +12795,10 @@ def create_app(
             engagement_id=engagement_id,
             entries=tuple(entry.model_dump(mode="json") for entry in entries),
             count=len(entries),
-            summary=journal_summary_payload(entries),
+            summary=journal_summary_payload(
+                entries,
+                skill_catalog=DEFAULT_SKILL_CATALOG,
+            ),
         )
 
     @app.get(
@@ -13932,6 +13944,54 @@ def create_app(
         }
 
     @app.post(
+        "/engagements/{engagement_id}/learning/{recommendation_id}:distill",
+        response_model=SkillDraftDistillationResponse,
+    )
+    def distill_learning_recommendation(
+        engagement_id: str,
+        recommendation_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> SkillDraftDistillationResponse:
+        active_store.get_engagement(engagement_id)
+        recommendation = active_learning_loop_store.list(engagement_id)
+        recommendation = next(
+            (
+                item
+                for item in recommendation
+                if item.recommendation_id == recommendation_id
+                and item.status in {"recommended", "queued"}
+            ),
+            None,
+        )
+        if recommendation is None:
+            raise ContractViolation("learning recommendation not found or not distillable")
+        safe_name = _skill_name_from_failure_mode(recommendation.failure_mode)
+        response = _distill_skill_draft_from_web_assessment(
+            engagement_id,
+            actor_id=actor_id,
+            name=safe_name,
+            title=f"Learning loop skill: {recommendation.failure_mode}",
+            source_run_id="",
+            success_level="l3_candidate",
+            include_host_runs=False,
+            event_type_prefix="skill.learning_loop_draft",
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="learning_loop.distilled",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.learning_loop_event/1",
+                "recommendation_id": recommendation_id,
+                "failure_mode": recommendation.failure_mode,
+                "skill_name": safe_name,
+                "draft_path": response.draft_path,
+                "ready_for_review": response.ready_for_review,
+            },
+        )
+        return response
+
+    @app.post(
         "/engagements/{engagement_id}/subagent-consistency:check",
         response_model=AgentConsistencyReport,
     )
@@ -13970,6 +14030,58 @@ def create_app(
         if report is None:
             raise ContractViolation("no sub-agent consistency report yet")
         return report
+
+    @app.post(
+        "/engagements/{engagement_id}/spa-snapshots",
+        response_model=SpaSnapshot,
+    )
+    def create_spa_snapshot(
+        engagement_id: str,
+        request: SpaSnapshotCreateRequest,
+    ) -> SpaSnapshot:
+        active_store.get_engagement(engagement_id)
+        snapshot = active_spa_snapshot_store.create(engagement_id, request)
+        active_store.append_event(
+            engagement_id,
+            event_type="spa_snapshot.created",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.spa_snapshot_event/1",
+                "snapshot_id": snapshot.snapshot_id,
+                "target": snapshot.target,
+                "final_url": snapshot.final_url,
+                "route_count": len(snapshot.routes),
+                "api_call_count": len(snapshot.api_calls),
+            },
+        )
+        return snapshot
+
+    @app.get(
+        "/engagements/{engagement_id}/spa-snapshots",
+        response_model=SpaSnapshotListResponse,
+    )
+    def list_spa_snapshots(engagement_id: str) -> SpaSnapshotListResponse:
+        active_store.get_engagement(engagement_id)
+        snapshots = tuple(
+            snapshot.model_dump(mode="json")
+            for snapshot in active_spa_snapshot_store.list(engagement_id)
+        )
+        return SpaSnapshotListResponse(
+            engagement_id=engagement_id,
+            snapshots=snapshots,
+            count=len(snapshots),
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/spa-snapshots/{snapshot_id}",
+        response_model=SpaSnapshot,
+    )
+    def get_spa_snapshot(engagement_id: str, snapshot_id: str) -> SpaSnapshot:
+        active_store.get_engagement(engagement_id)
+        snapshot = active_spa_snapshot_store.get(engagement_id, snapshot_id)
+        if snapshot is None:
+            raise ContractViolation("spa snapshot not found")
+        return snapshot
 
     @app.get("/engagements/{engagement_id}/channel-graph")
     def channel_graph_snapshot(engagement_id: str) -> dict[str, Any]:
@@ -31747,3 +31859,13 @@ def _project_web_traffic_channel_attempt(
         # Channel journaling is a planning/observability aid; it must never
         # block or fail the web-traffic operation itself.
         pass
+
+
+def _skill_name_from_failure_mode(failure_mode: str) -> str:
+    """Turn a failure mode into a stable skill name slug."""
+
+    safe = "".join(
+        char if char.isalnum() or char in "-_" else "-"
+        for char in (failure_mode or "unknown").strip().lower()
+    ).strip("-")
+    return f"skill-{safe or 'unknown'}"[:120]

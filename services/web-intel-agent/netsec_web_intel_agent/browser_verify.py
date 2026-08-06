@@ -113,6 +113,7 @@ def _run(
         "cookie_count": 0,
         "cookies": [],
         "cookie_jar": "",
+        "evaluations": [],
         "error": "",
     }
     try:
@@ -124,6 +125,7 @@ def _run(
                 context.add_cookies(loaded_cookies)
             page = context.new_page()
             page.goto(url, timeout=30000, wait_until="domcontentloaded")
+            evaluations: list[dict] = []
             for action in (script or {}).get("actions", []):
                 kind = action.get("kind")
                 if kind == "fill":
@@ -132,6 +134,24 @@ def _run(
                     page.click(action.get("selector", ""))
                 elif kind == "wait":
                     page.wait_for_timeout(int(action.get("ms", 500)))
+                elif kind == "evaluate":
+                    try:
+                        evaluated = page.evaluate(action.get("script", ""))
+                        evaluations.append(
+                            {
+                                "kind": "evaluate",
+                                "script": str(action.get("script", ""))[:500],
+                                "result": str(evaluated)[:2000],
+                            }
+                        )
+                    except Exception as exc:  # noqa: BLE001 - report JS failures to the agent
+                        evaluations.append(
+                            {
+                                "kind": "evaluate",
+                                "script": str(action.get("script", ""))[:500],
+                                "error": f"{type(exc).__name__}: {str(exc)[:400]}",
+                            }
+                        )
             result.update(
                 {
                     "ok": True,
@@ -157,6 +177,7 @@ def _run(
                         for item in cookies
                     ],
                     "cookie_jar": jar,
+                    "evaluations": evaluations[:20],
                 }
             )
             if screenshot:

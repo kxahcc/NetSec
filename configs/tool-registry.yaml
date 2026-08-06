@@ -600,6 +600,40 @@ tools:
     output_parser: json_output_parser
     notes: Check a proposed action against the engagement's Rules of Engagement (scope, methods, destructive max, auth/canary/OOB permissions) before executing.
 
+  - id: spa_snapshot_record
+    binary: netsec-control-plane
+    category: browser_validation
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    max_timeout_seconds: 120
+    input_schema:
+      target: url
+      title: optional_string
+      final_url: optional_string
+      routes: optional_string_array
+      api_calls: optional_json_array
+      dom_features: optional_string_array
+      js_evaluations: optional_json_array
+      source: optional_string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Record a SPA surface snapshot (routes, API calls, DOM features, JS evaluation results) after browser interaction so JS-only endpoints are testable.
+
+  - id: spa_snapshot_list
+    binary: netsec-control-plane
+    category: browser_validation
+    phases: [web_enumeration, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: List recorded SPA surface snapshots for the engagement.
+
   - id: subfinder_passive
     binary: subfinder
     category: passive_osint
