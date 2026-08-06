@@ -1,0 +1,739 @@
+"""Channel-level testing journal with difficulty-aware planning signals.
+
+Every web attack channel (URL/finding) or host service gets a first-class
+journal entry: what was tried, why it failed, what evidence exists and what
+the next action should be.  The model sees a compact difficulty summary
+instead of raw history, so long web/host runs can recover without context
+loss and the planner can prune unproductive branches before they exhaust the
+budget.
+
+This is the NetSec V2 adaptation of the Memory Subsystem + Task Difficulty
+Assessment (TDA) idea from PentestGPT v2, built on the platform's existing
+event-sourced control plane: tool-loop turns are projected here as attempt
+rows, and evidence verdicts are recorded as channel state transitions.
+"""
+
+from __future__ import annotations
+
+import json
+import hashlib
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+
+CHANNEL_JOURNAL_SCHEMA_VERSION = "netsec.channel_journal/1"
+DIFFICULTY_SCHEMA_VERSION = "netsec.difficulty_signals/1"
+
+DEFAULT_MAX_ATTEMPTS = 16
+DEFAULT_MAX_TURNS = 28
+DEFAULT_CONTEXT_WINDOW_TURNS = 24
+MAX_ATTEMPTS_KEPT = 30
+
+
+class ChannelAttempt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    attempt_id: str
+    turn_index: int = 0
+    tool_id: str = ""
+    status: Literal["completed", "failed", "suppressed", "skipped", "waiting_user", "waiting_agent"] = "completed"
+    summary: str = Field(default="", max_length=2000)
+    failure_category: str = Field(default="", max_length=160)
+    envelope_id: str = Field(default="", max_length=200)
+    evidence_ref_ids: tuple[str, ...] = Field(default_factory=tuple)
+    duration_ms: int = 0
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class DifficultySignals(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.difficulty_signals/1"] = DIFFICULTY_SCHEMA_VERSION
+    attempt_count: int = 0
+    max_attempts: int = DEFAULT_MAX_ATTEMPTS
+    horizon_remaining: float = 1.0
+    evidence_confidence: float = 0.0
+    context_load: float = 0.0
+    historical_success: float = 0.0
+    tractability: Literal["high", "medium", "low", "intractable", "unknown"] = "unknown"
+
+    def as_compact(self) -> dict[str, Any]:
+        return {
+            "attempt_count": self.attempt_count,
+            "max_attempts": self.max_attempts,
+            "horizon_remaining": round(self.horizon_remaining, 2),
+            "evidence_confidence": round(self.evidence_confidence, 2),
+            "context_load": round(self.context_load, 2),
+            "historical_success": round(self.historical_success, 2),
+            "tractability": self.tractability,
+        }
+
+
+class ChannelEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    channel_id: str
+    engagement_id: str
+    kind: Literal["web", "host"] = "host"
+    label: str = Field(default="", max_length=2048)
+    target: str = Field(default="", max_length=2048)
+    finding_id: str = Field(default="", max_length=320)
+    status: Literal["open", "in_progress", "validated", "rejected", "deferred", "done"] = "open"
+    verdict: Literal["unresolved", "confirmed", "refuted", "deferred"] = "unresolved"
+    priority: Literal["low", "medium", "high"] = "medium"
+    attempts: tuple[ChannelAttempt, ...] = Field(default_factory=tuple)
+    evidence_ref_ids: tuple[str, ...] = Field(default_factory=tuple)
+    failure_modes: dict[str, int] = Field(default_factory=dict)
+    dominant_failure_mode: str = Field(default="", max_length=160)
+    correlation_group: str = Field(default="", max_length=320)
+    next_action: str = Field(default="", max_length=2000)
+    difficulty: DifficultySignals = Field(default_factory=DifficultySignals)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+    def turns_used(self) -> int:
+        return max((attempt.turn_index for attempt in self.attempts), default=0)
+
+    def recompute_difficulty(self, *, max_attempts: int = DEFAULT_MAX_ATTEMPTS) -> None:
+        """Recompute the four TDA signals from current channel state.
+
+        Horizon estimation: how much of the per-channel attempt budget is
+        left.  Evidence confidence: how much independent evidence exists.
+        Context load: how much of the model context window this channel has
+        consumed through turns.  Historical success: resolved verdicts and
+        completed attempts vs failures.
+        """
+
+        attempt_count = len(self.attempts)
+        evidence_count = len(self.evidence_ref_ids)
+        turns_used = self.turns_used()
+        horizon_remaining = max(0.0, 1.0 - (attempt_count / max(max_attempts, 1)))
+        context_load = min(1.0, turns_used / DEFAULT_CONTEXT_WINDOW_TURNS)
+        evidence_confidence = min(1.0, 0.2 + 0.27 * evidence_count)
+        failure_modes: dict[str, int] = {}
+        for attempt in self.attempts:
+            mode = (attempt.failure_category or "").strip()
+            if mode:
+                failure_modes[mode] = failure_modes.get(mode, 0) + 1
+        dominant_failure_mode = max(failure_modes, key=lambda key: failure_modes[key]) if failure_modes else ""
+        completed = sum(
+            1
+            for attempt in self.attempts
+            if attempt.status == "completed" and not attempt.failure_category
+        )
+        failed = sum(1 for attempt in self.attempts if attempt.status == "failed")
+        if self.verdict == "confirmed":
+            historical_success = 1.0
+        elif self.verdict == "refuted":
+            historical_success = 0.0
+        elif completed + failed > 0:
+            historical_success = completed / (completed + failed)
+        else:
+            historical_success = 0.0
+        if attempt_count == 0 and evidence_count == 0:
+            tractability = "unknown"
+        elif attempt_count >= max_attempts or (context_load >= 1.0 and evidence_confidence < 0.35):
+            tractability = "intractable"
+        elif attempt_count >= max(4, int(max_attempts * 0.6)) and evidence_confidence < 0.5 and historical_success < 0.4:
+            tractability = "low"
+        elif evidence_confidence >= 0.65 and historical_success >= 0.5:
+            tractability = "high"
+        else:
+            tractability = "medium"
+        if not self.correlation_group.strip():
+            self.correlation_group = _correlation_group_for_target(self.target)
+        self.difficulty = DifficultySignals(
+            attempt_count=attempt_count,
+            max_attempts=max_attempts,
+            horizon_remaining=horizon_remaining,
+            evidence_confidence=evidence_confidence,
+            context_load=context_load,
+            historical_success=historical_success,
+            tractability=tractability,
+        )
+        self.failure_modes = failure_modes
+        self.dominant_failure_mode = dominant_failure_mode
+        self.updated_at = datetime.now(timezone.utc)
+
+
+class ChannelJournalStore:
+    """Persisted per-engagement channel journal (JSON file, thread-safe)."""
+
+    def __init__(self, path: str | Path = "runtime/state/channel-journal.json") -> None:
+        self.path = Path(path)
+        self._lock = threading.RLock()
+
+    def list(self, engagement_id: str) -> tuple[ChannelEntry, ...]:
+        rows = self._read().entries
+        return tuple(row for row in rows if row.engagement_id == engagement_id)
+
+    def get(self, engagement_id: str, channel_id: str) -> ChannelEntry | None:
+        return next(
+            (
+                row
+                for row in self._read().entries
+                if row.engagement_id == engagement_id and row.channel_id == channel_id
+            ),
+            None,
+        )
+
+    def ensure(
+        self,
+        engagement_id: str,
+        *,
+        channel_id: str,
+        kind: Literal["web", "host"] = "host",
+        label: str = "",
+        target: str = "",
+        finding_id: str = "",
+        priority: Literal["low", "medium", "high"] = "medium",
+    ) -> ChannelEntry:
+        channel_id = (channel_id or "").strip()
+        if not channel_id:
+            channel_id = f"channel_{uuid4().hex}"
+        with self._lock:
+            document = self._read()
+            rows = list(document.entries)
+            index = next(
+                (
+                    i
+                    for i, row in enumerate(rows)
+                    if row.engagement_id == engagement_id and row.channel_id == channel_id
+                ),
+                None,
+            )
+            if index is None:
+                correlation_group = _correlation_group_for_target(target)
+                entry = ChannelEntry(
+                    channel_id=channel_id,
+                    engagement_id=engagement_id,
+                    kind=kind,
+                    label=(label or target or channel_id).strip()[:2048],
+                    target=(target or "").strip()[:2048],
+                    finding_id=(finding_id or "").strip()[:320],
+                    priority=priority,
+                    correlation_group=correlation_group,
+                )
+                entry.recompute_difficulty()
+                rows.append(entry)
+                self._write(document.model_copy(update={"entries": tuple(rows)}))
+                return entry
+            current = rows[index]
+            changes: dict[str, Any] = {
+                "kind": kind,
+                "updated_at": datetime.now(timezone.utc),
+            }
+            if label.strip():
+                changes["label"] = label.strip()[:2048]
+            if target.strip():
+                changes["target"] = target.strip()[:2048]
+            if finding_id.strip():
+                changes["finding_id"] = finding_id.strip()[:320]
+            updated = current.model_copy(update=changes)
+            rows[index] = updated
+            self._write(document.model_copy(update={"entries": tuple(rows)}))
+            return updated
+
+    def append_attempt(
+        self,
+        engagement_id: str,
+        channel_id: str,
+        attempt: ChannelAttempt,
+    ) -> ChannelEntry | None:
+        with self._lock:
+            entry = self.get(engagement_id, channel_id)
+            if entry is None:
+                return None
+            document = self._read()
+            rows = list(document.entries)
+            index = next(
+                i
+                for i, row in enumerate(rows)
+                if row.engagement_id == engagement_id and row.channel_id == channel_id
+            )
+            if any(item.attempt_id == attempt.attempt_id for item in entry.attempts):
+                return entry
+            attempts = (*entry.attempts, attempt)[-MAX_ATTEMPTS_KEPT:]
+            evidence = tuple(dict.fromkeys((*entry.evidence_ref_ids, *attempt.evidence_ref_ids)))[:32]
+            updated = entry.model_copy(
+                update={
+                    "attempts": attempts,
+                    "evidence_ref_ids": evidence,
+                    "status": "in_progress" if entry.status in {"open", "in_progress"} else entry.status,
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            )
+            updated.recompute_difficulty()
+            rows[index] = updated
+            self._write(document.model_copy(update={"entries": tuple(rows)}))
+            return updated
+
+    def set_verdict(
+        self,
+        engagement_id: str,
+        channel_id: str,
+        *,
+        verdict: Literal["unresolved", "confirmed", "refuted", "deferred"],
+        summary: str = "",
+        evidence_ref_ids: tuple[str, ...] = (),
+        source_turn_index: int = 0,
+        next_action: str = "",
+    ) -> ChannelEntry | None:
+        with self._lock:
+            entry = self.get(engagement_id, channel_id)
+            if entry is None:
+                return None
+            document = self._read()
+            rows = list(document.entries)
+            index = next(
+                i
+                for i, row in enumerate(rows)
+                if row.engagement_id == engagement_id and row.channel_id == channel_id
+            )
+            status_map: dict[str, str] = {
+                "confirmed": "validated",
+                "refuted": "rejected",
+                "deferred": "deferred",
+                "unresolved": "open",
+            }
+            evidence = tuple(dict.fromkeys((*entry.evidence_ref_ids, *evidence_ref_ids)))[:32]
+            attempts = entry.attempts
+            verdict_attempt = ChannelAttempt(
+                attempt_id=(
+                    f"verdict_{source_turn_index}_"
+                    f"{hashlib.sha256(channel_id.encode('utf-8', errors='replace')).hexdigest()[:12]}"
+                ),
+                turn_index=source_turn_index,
+                tool_id="channel_assessment",
+                status="completed",
+                summary=(summary.strip() or f"verdict={verdict}")[:2000],
+                evidence_ref_ids=evidence_ref_ids,
+            )
+            if not any(item.attempt_id == verdict_attempt.attempt_id for item in attempts):
+                attempts = (*attempts, verdict_attempt)[-MAX_ATTEMPTS_KEPT:]
+            updated = entry.model_copy(
+                update={
+                    "verdict": verdict,
+                    "status": status_map[verdict],
+                    "evidence_ref_ids": evidence,
+                    "attempts": attempts,
+                    "next_action": (next_action.strip() or entry.next_action)[:2000],
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            )
+            updated.recompute_difficulty()
+            rows[index] = updated
+            self._write(document.model_copy(update={"entries": tuple(rows)}))
+            return updated
+
+    def set_next_action(self, engagement_id: str, channel_id: str, next_action: str) -> ChannelEntry | None:
+        with self._lock:
+            entry = self.get(engagement_id, channel_id)
+            if entry is None:
+                return None
+            document = self._read()
+            rows = list(document.entries)
+            index = next(
+                i
+                for i, row in enumerate(rows)
+                if row.engagement_id == engagement_id and row.channel_id == channel_id
+            )
+            updated = entry.model_copy(
+                update={
+                    "next_action": next_action.strip()[:2000],
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            )
+            rows[index] = updated
+            self._write(document.model_copy(update={"entries": tuple(rows)}))
+            return updated
+
+    def project_tool_loop_turn(
+        self,
+        engagement_id: str,
+        *,
+        task: dict[str, Any],
+        metadata: dict[str, Any],
+        tool_result_envelopes: tuple[dict[str, Any], ...],
+        evidence_ref_ids: tuple[str, ...] = (),
+        turn_index: int = 0,
+        status: str = "running",
+        summary: str = "",
+        next_action: str = "",
+    ) -> tuple[ChannelEntry, ...]:
+        """Project one tool-loop turn into the channel journal.
+
+        Every real tool envelope becomes an attempt row on its channel
+        (URL/finding when derivable, otherwise the host run).  A final
+        ``web_assessment_candidate.channel_verdicts`` block updates verdicts,
+        evidence refs and next actions.  Projection is best-effort and
+        idempotent: attempts are keyed by envelope id.
+        """
+
+        touched: dict[str, ChannelEntry] = {}
+        host_run_id = str(metadata.get("host_run_id") or task.get("host_run_id") or "").strip()
+        task_id = str(task.get("task_id") or "").strip()
+        worker_kind = str(task.get("worker_kind") or task.get("agent_role") or "").strip()
+        for envelope in tool_result_envelopes:
+            if not isinstance(envelope, dict):
+                continue
+            channel_id, kind, label, target, finding_id = _channel_identity_from_envelope(
+                envelope,
+                host_run_id=host_run_id,
+                task_id=task_id,
+            )
+            entry = self.ensure(
+                engagement_id,
+                channel_id=channel_id,
+                kind=kind,
+                label=label,
+                target=target,
+                finding_id=finding_id,
+            )
+            attempt_id = f"attempt_{envelope.get('envelope_id') or uuid4().hex}"
+            attempt = ChannelAttempt(
+                attempt_id=attempt_id,
+                turn_index=turn_index,
+                tool_id=str(envelope.get("tool_id") or ""),
+                status=_attempt_status_for_envelope(envelope),
+                summary=str(envelope.get("summary") or "")[:2000],
+                failure_category=str(envelope.get("failure_category") or "")[:160],
+                envelope_id=str(envelope.get("envelope_id") or ""),
+                evidence_ref_ids=tuple(
+                    str(item)
+                    for item in (envelope.get("evidence_refs") or ())
+                    if isinstance(item, dict) and str(item.get("evidence_id") or "").strip()
+                )[:8],
+                duration_ms=_safe_int(envelope.get("duration_ms")),
+            )
+            updated = self.append_attempt(engagement_id, channel_id, attempt)
+            if updated is not None:
+                touched[channel_id] = updated
+        candidate = metadata.get("web_assessment_candidate")
+        verdicts = (
+            (candidate.get("channel_verdicts") or ())
+            if isinstance(candidate, dict) and isinstance(candidate.get("channel_verdicts"), (list, tuple))
+            else ()
+        )
+        for verdict in verdicts:
+            if not isinstance(verdict, dict):
+                continue
+            channel_id, kind, label, target, finding_id = _channel_identity_from_verdict(
+                verdict,
+                host_run_id=host_run_id,
+                task_id=task_id,
+            )
+            entry = self.ensure(
+                engagement_id,
+                channel_id=channel_id,
+                kind=kind,
+                label=label,
+                target=target,
+                finding_id=finding_id,
+            )
+            verdict_value = str(verdict.get("verdict") or "unresolved").strip().lower()
+            if verdict_value not in {"confirmed", "refuted", "deferred", "unresolved"}:
+                verdict_value = "unresolved"
+            updated = self.set_verdict(
+                engagement_id,
+                channel_id,
+                verdict=verdict_value,  # type: ignore[arg-type]
+                summary=str(verdict.get("summary") or ""),
+                evidence_ref_ids=tuple(
+                    str(item)
+                    for item in (
+                        verdict.get("evidence_refs")
+                        or verdict.get("evidence_ref_ids")
+                        or ()
+                    )
+                    if str(item or "").strip()
+                ),
+                source_turn_index=turn_index,
+                next_action=str(verdict.get("next_action") or ""),
+            )
+            if updated is not None:
+                touched[channel_id] = updated
+        if touched and next_action.strip():
+            for channel_id in tuple(touched):
+                current = self.get(engagement_id, channel_id)
+                if current is None or current.next_action.strip():
+                    continue
+                updated = self.set_next_action(engagement_id, channel_id, next_action)
+                if updated is not None:
+                    touched[channel_id] = updated
+        return tuple(touched.values())
+
+    def _read(self) -> Any:
+        if not self.path.is_file():
+            return _Document(entries=())
+        try:
+            payload = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return _Document(entries=())
+        try:
+            return _Document.model_validate(payload)
+        except ValidationError:
+            return _Document(entries=())
+
+    def _write(self, document: Any) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(f"{self.path.suffix}.tmp")
+        temporary.write_text(
+            json.dumps(document.model_dump(mode="json"), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        temporary.replace(self.path)
+
+
+class ChannelJournalListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = CHANNEL_JOURNAL_SCHEMA_VERSION
+    engagement_id: str
+    entries: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    count: int = 0
+    summary: dict[str, Any] = Field(default_factory=dict)
+
+
+class ChannelJournalEntryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = CHANNEL_JOURNAL_SCHEMA_VERSION
+    engagement_id: str
+    entry: dict[str, Any]
+
+
+class ChannelJournalRecordRequest(BaseModel):
+    """Operator/worker mutation for one channel entry.
+
+    ``verdict`` and ``next_action`` are optional; when present the store
+    updates the durable channel state instead of only appending an attempt.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    channel_id: str = Field(min_length=1, max_length=320)
+    kind: Literal["web", "host"] = "host"
+    label: str = Field(default="", max_length=2048)
+    target: str = Field(default="", max_length=2048)
+    finding_id: str = Field(default="", max_length=320)
+    priority: Literal["low", "medium", "high"] = "medium"
+    verdict: Literal["unresolved", "confirmed", "refuted", "deferred"] = "unresolved"
+    next_action: str = Field(default="", max_length=2000)
+    summary: str = Field(default="", max_length=2000)
+    evidence_ref_ids: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class ChannelJournalRecordResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = CHANNEL_JOURNAL_SCHEMA_VERSION
+    engagement_id: str
+    channel_id: str
+    entry: dict[str, Any]
+
+
+def journal_summary_payload(
+    entries: tuple[ChannelEntry, ...],
+    *,
+    limit: int = 8,
+) -> dict[str, Any]:
+    """Compact model/UI-facing summary of channel state and difficulty."""
+
+    blocker_counts: dict[str, dict[str, int]] = {}
+    for entry in entries:
+        for mode, count in entry.failure_modes.items():
+            bucket = blocker_counts.setdefault(mode, {"channel_count": 0, "attempt_count": 0})
+            bucket["channel_count"] += 1
+            bucket["attempt_count"] += count
+    shared_blockers = tuple(
+        {
+            "failure_mode": mode,
+            "channel_count": bucket["channel_count"],
+            "attempt_count": bucket["attempt_count"],
+        }
+        for mode, bucket in sorted(
+            blocker_counts.items(),
+            key=lambda item: (-item[1]["attempt_count"], item[0]),
+        )[:6]
+    )
+    ranked = sorted(
+        entries,
+        key=lambda item: _channel_value_score(item),
+        reverse=True,
+    )
+    ordered = sorted(
+        entries,
+        key=lambda item: (
+            {"confirmed": 0, "in_progress": 1, "open": 2, "deferred": 3, "rejected": 4, "validated": 0}.get(
+                item.status, 5
+            ),
+            item.updated_at,
+        ),
+        reverse=False,
+    )
+    visible = tuple(ordered[:limit])
+    return {
+        "count": len(entries),
+        "shared_blockers": shared_blockers,
+        "priority_channels": [
+            {
+                "channel_id": entry.channel_id,
+                "label": entry.label,
+                "target": entry.target,
+                "status": entry.status,
+                "verdict": entry.verdict,
+                "evidence_confidence": entry.difficulty.evidence_confidence,
+                "historical_success": entry.difficulty.historical_success,
+                "attempt_count": len(entry.attempts),
+                "value_score": _channel_value_score(entry),
+            }
+            for entry in ranked[:5]
+        ],
+        "entries": [
+            {
+                "channel_id": entry.channel_id,
+                "kind": entry.kind,
+                "label": entry.label,
+                "target": entry.target,
+                "finding_id": entry.finding_id,
+                "status": entry.status,
+                "verdict": entry.verdict,
+                "priority": entry.priority,
+                "attempt_count": len(entry.attempts),
+                "evidence_ref_count": len(entry.evidence_ref_ids),
+                "dominant_failure_mode": entry.dominant_failure_mode,
+                "correlation_group": entry.correlation_group,
+                "next_action": entry.next_action,
+                "difficulty": entry.difficulty.as_compact(),
+            }
+            for entry in visible
+        ],
+    }
+
+
+def _channel_identity_from_envelope(
+    envelope: dict[str, Any],
+    *,
+    host_run_id: str,
+    task_id: str,
+) -> tuple[str, Literal["web", "host"], str, str, str]:
+    arguments = envelope.get("request_arguments") if isinstance(envelope.get("request_arguments"), dict) else {}
+    target = ""
+    for key in ("url", "base_url", "target", "host", "domain"):
+        candidate = str(arguments.get(key) or "").strip()
+        if candidate:
+            target = candidate
+            break
+    finding_id = str(arguments.get("finding_id") or "").strip()
+    if not target and isinstance(envelope.get("command"), (list, tuple)):
+        for token in envelope["command"]:
+            text = str(token or "")
+            if text.startswith(("http://", "https://")):
+                target = text
+                break
+    if not target:
+        for ref in envelope.get("evidence_refs") or ():
+            if not isinstance(ref, dict):
+                continue
+            value = str(ref.get("source_uri") or ref.get("uri") or "").strip()
+            if value.startswith(("http://", "https://")):
+                target = value
+                break
+    if target:
+        channel_id = target.strip().lower()
+        return channel_id, "web", target, target, finding_id
+    if finding_id:
+        return finding_id, "web", finding_id, "", finding_id
+    fallback = host_run_id or task_id or f"channel_{uuid4().hex}"
+    return fallback, "host", fallback, "", finding_id
+
+
+def _channel_identity_from_verdict(
+    verdict: dict[str, Any],
+    *,
+    host_run_id: str,
+    task_id: str,
+) -> tuple[str, Literal["web", "host"], str, str, str]:
+    finding_id = str(verdict.get("channel_finding_id") or verdict.get("finding_id") or "").strip()
+    target = str(verdict.get("channel_url") or verdict.get("url") or "").strip()
+    if target:
+        channel_id = target.strip().lower()
+        return channel_id, "web", target, target, finding_id
+    if finding_id:
+        return finding_id, "web", finding_id, "", finding_id
+    fallback = host_run_id or task_id or f"channel_{uuid4().hex}"
+    return fallback, "host", fallback, "", finding_id
+
+
+def _attempt_status_for_envelope(envelope: dict[str, Any]) -> Literal["completed", "failed", "suppressed", "skipped", "waiting_user", "waiting_agent"]:
+    status = str(envelope.get("status") or "completed").strip().lower()
+    if status in {"failed", "suppressed", "skipped", "waiting_user", "waiting_agent"}:
+        return status  # type: ignore[return-value]
+    return "completed"
+
+
+def _correlation_group_for_target(target: str) -> str:
+    """Group channels that likely share a host, WAF or auth boundary.
+
+    Correlation groups let the planner solve a shared blocker once (e.g. a
+    WAF challenge covering 30 URLs) instead of burning per-channel budgets
+    independently.
+    """
+
+    text = str(target or "").strip()
+    if not text:
+        return ""
+    if text.startswith(("http://", "https://")):
+        try:
+            from urllib.parse import urlparse
+
+            hostname = urlparse(text).hostname or ""
+            return hostname.lower()
+        except ValueError:
+            return ""
+    if "/" in text:
+        text = text.split("/", 1)[0]
+    if ":" in text and text.count(":") == 1:
+        text = text.split(":", 1)[0]
+    return text.lower()
+
+
+def _channel_value_score(entry: ChannelEntry) -> float:
+    """Expected value of investing another attempt in this channel.
+
+    Combines evidence confidence, resolved-success history and a mild
+    exploration bonus for young channels, discounted by how many attempts the
+    channel already consumed.  This is the exploration/exploitation score used
+    for cross-channel prioritization.
+    """
+
+    attempt_count = len(entry.attempts)
+    if entry.verdict in {"confirmed", "refuted"}:
+        return 0.0
+    evidence = entry.difficulty.evidence_confidence
+    success = entry.difficulty.historical_success
+    exploration_bonus = 0.2 if attempt_count == 0 else 0.0
+    discount = max(1.0, attempt_count / 4.0)
+    return round((evidence * (0.4 + 0.6 * success) + exploration_bonus) / discount, 3)
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value or default)
+    except (TypeError, ValueError):
+        return default
+
+
+class _Document(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = CHANNEL_JOURNAL_SCHEMA_VERSION
+    entries: tuple[ChannelEntry, ...] = Field(default_factory=tuple)
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

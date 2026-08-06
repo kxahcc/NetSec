@@ -492,6 +492,14 @@ from .test_identities import (
     TestIdentityReadResponse,
     TestIdentityStore,
 )
+from .channel_journal import (
+    ChannelJournalEntryResponse,
+    ChannelJournalListResponse,
+    ChannelJournalRecordRequest,
+    ChannelJournalRecordResponse,
+    ChannelJournalStore,
+    journal_summary_payload,
+)
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .sql_store import create_control_plane_store
 from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
@@ -3062,6 +3070,7 @@ def create_app(
         active_settings.subagent_profile_config_path
     )
     active_test_identity_store = TestIdentityStore(active_settings.test_identities_path)
+    active_channel_journal_store = ChannelJournalStore(active_settings.channel_journal_path)
     active_model_config_store = model_config_store or LocalModelConfigStore(
         active_settings.model_defaults,
         config_path=Path(active_settings.model_config_path),
@@ -3496,6 +3505,7 @@ def create_app(
     app.state.agent_runtime_config_store = active_agent_runtime_config_store
     app.state.subagent_profile_config_store = active_subagent_profile_config_store
     app.state.test_identity_store = active_test_identity_store
+    app.state.channel_journal_store = active_channel_journal_store
     app.state.host_run_scheduler = active_host_scheduler
     app.state.agent_worker_daemon = agent_worker_daemon
     _mount_operator_console(app)
@@ -12605,6 +12615,92 @@ def create_app(
             event=event.model_dump(mode="json"),
         )
 
+    @app.get(
+        "/engagements/{engagement_id}/channel-journal",
+        response_model=ChannelJournalListResponse,
+    )
+    def list_channel_journal(
+        engagement_id: str,
+        kind: str | None = Query(default=None, pattern="^(web|host)$"),
+        status: str | None = Query(default=None, pattern="^(open|in_progress|validated|rejected|deferred|done)$"),
+    ) -> ChannelJournalListResponse:
+        active_store.get_engagement(engagement_id)
+        entries = tuple(
+            entry
+            for entry in active_channel_journal_store.list(engagement_id)
+            if (kind is None or entry.kind == kind)
+            and (status is None or entry.status == status)
+        )
+        return ChannelJournalListResponse(
+            engagement_id=engagement_id,
+            entries=tuple(entry.model_dump(mode="json") for entry in entries),
+            count=len(entries),
+            summary=journal_summary_payload(entries),
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/channel-journal/{channel_id}",
+        response_model=ChannelJournalEntryResponse,
+    )
+    def get_channel_journal_entry(engagement_id: str, channel_id: str) -> ChannelJournalEntryResponse:
+        active_store.get_engagement(engagement_id)
+        entry = active_channel_journal_store.get(engagement_id, channel_id)
+        if entry is None:
+            raise ContractViolation("channel journal entry not found")
+        return ChannelJournalEntryResponse(
+            engagement_id=engagement_id,
+            entry=entry.model_dump(mode="json"),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/channel-journal:record",
+        response_model=ChannelJournalRecordResponse,
+    )
+    def record_channel_journal_entry(
+        engagement_id: str,
+        request: ChannelJournalRecordRequest,
+    ) -> ChannelJournalRecordResponse:
+        active_store.get_engagement(engagement_id)
+        entry = active_channel_journal_store.ensure(
+            engagement_id,
+            channel_id=request.channel_id,
+            kind=request.kind,
+            label=request.label,
+            target=request.target,
+            finding_id=request.finding_id,
+            priority=request.priority,
+        )
+        updated = active_channel_journal_store.set_verdict(
+            engagement_id,
+            entry.channel_id,
+            verdict=request.verdict,
+            summary=request.summary,
+            evidence_ref_ids=request.evidence_ref_ids,
+            next_action=request.next_action,
+        )
+        final = updated or entry
+        active_store.append_event(
+            engagement_id,
+            event_type="channel_journal.recorded",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.channel_journal_event/1",
+                "channel_id": final.channel_id,
+                "kind": final.kind,
+                "target": final.target,
+                "finding_id": final.finding_id,
+                "verdict": final.verdict,
+                "status": final.status,
+                "attempt_count": len(final.attempts),
+                "next_action": final.next_action,
+            },
+        )
+        return ChannelJournalRecordResponse(
+            engagement_id=engagement_id,
+            channel_id=final.channel_id,
+            entry=final.model_dump(mode="json"),
+        )
+
     @app.get("/engagements/{engagement_id}/analytics")
     def engagement_run_analytics(engagement_id: str) -> dict[str, Any]:
         active_store.get_engagement(engagement_id)
@@ -15915,6 +16011,28 @@ def create_app(
             payload=payload,
             evidence_refs=combined_evidence_refs,
         )
+        # ChannelTestJournal: project every tool-loop turn into the durable
+        # per-channel journal so the planner can recover state and estimate
+        # difficulty without replaying the full event history.  Projection is
+        # best-effort and must never block or fail the tool-loop commit.
+        try:
+            active_channel_journal_store.project_tool_loop_turn(
+                engagement_id,
+                task=task.model_dump(mode="json") if hasattr(task, "model_dump") else dict(task),
+                metadata=request_metadata,
+                tool_result_envelopes=tuple(
+                    envelope.model_dump(mode="json") for envelope in request.tool_result_envelopes
+                ),
+                evidence_ref_ids=evidence_ref_ids,
+                turn_index=request.turn_index,
+                status=request.status,
+                summary=request.summary or request.thought_summary or request.chosen_action,
+                next_action=request.next_action,
+            )
+        except Exception:
+            # Journaling is an observability/planning aid, not a consistency
+            # requirement for the tool-loop transaction itself.
+            pass
         reflection_outcome = request.metadata.get("reflection_outcome") if isinstance(request.metadata, dict) else None
         if isinstance(reflection_outcome, dict) and reflection_outcome:
             active_store.append_event(

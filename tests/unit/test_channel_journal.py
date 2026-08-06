@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from netsec_control_plane.channel_journal import (  # noqa: E402
+    ChannelAttempt,
+    ChannelJournalStore,
+    journal_summary_payload,
+)
+
+
+def test_channel_journal_store_roundtrip_and_difficulty(tmp_path: Path) -> None:
+    store = ChannelJournalStore(tmp_path / "channel-journal.json")
+    entry = store.ensure(
+        "eng-1",
+        channel_id="https://app.example.test/login",
+        kind="web",
+        label="login form",
+        target="https://app.example.test/login",
+        finding_id="candidate:login",
+    )
+    assert entry.verdict == "unresolved"
+    assert entry.difficulty.tractability == "unknown"
+
+    store.append_attempt(
+        "eng-1",
+        entry.channel_id,
+        ChannelAttempt(
+            attempt_id="attempt_1",
+            turn_index=1,
+            tool_id="curl_http_probe",
+            status="failed",
+            failure_category="waf_blocked",
+            summary="blocked by WAF challenge",
+        ),
+    )
+    store.set_verdict(
+        "eng-1",
+        entry.channel_id,
+        verdict="confirmed",
+        evidence_ref_ids=("ev:1", "ev:2", "ev:3"),
+        source_turn_index=2,
+        next_action="run authenticated IDOR check",
+    )
+
+    listed = store.list("eng-1")
+    assert len(listed) == 1
+    updated = listed[0]
+    assert updated.status == "validated"
+    assert updated.verdict == "confirmed"
+    assert updated.next_action == "run authenticated IDOR check"
+    assert len(updated.attempts) == 2  # one tool attempt + one verdict record
+    assert updated.evidence_ref_ids == ("ev:1", "ev:2", "ev:3")
+    assert updated.dominant_failure_mode == "waf_blocked"
+    assert updated.failure_modes == {"waf_blocked": 1}
+    assert updated.correlation_group == "app.example.test"
+    assert updated.difficulty.evidence_confidence == 1.0
+    assert updated.difficulty.historical_success == 1.0
+    assert updated.difficulty.tractability == "high"
+
+
+def test_channel_journal_projects_tool_loop_turn_idempotently(tmp_path: Path) -> None:
+    store = ChannelJournalStore(tmp_path / "channel-journal.json")
+    envelope = {
+        "envelope_id": "env-abc",
+        "tool_id": "curl_http_probe",
+        "status": "completed",
+        "summary": "200 OK, tech fingerprint detected",
+        "failure_category": "",
+        "request_arguments": {"url": "https://app.example.test/api/login"},
+        "evidence_refs": [{"evidence_id": "ev:10"}],
+    }
+    metadata = {
+        "host_run_id": "hr-1",
+        "web_assessment_candidate": {
+            "channel_verdicts": [
+                {
+                    "channel_finding_id": "candidate:api",
+                    "channel_url": "https://app.example.test/api/login",
+                    "verdict": "confirmed",
+                    "summary": "parameter id is injectable",
+                    "evidence_refs": ["ev:10"],
+                    "next_action": "escalate to PoC",
+                }
+            ]
+        },
+    }
+    touched = store.project_tool_loop_turn(
+        "eng-1",
+        task={"task_id": "task-1", "host_run_id": "hr-1"},
+        metadata=metadata,
+        tool_result_envelopes=(envelope,),
+        evidence_ref_ids=("ev:10",),
+        turn_index=3,
+        status="running",
+        summary="probe executed",
+        next_action="continue validation",
+    )
+    assert len(touched) == 1
+    entry = store.get("eng-1", "https://app.example.test/api/login")
+    assert entry is not None
+    assert entry.kind == "web"
+    assert entry.verdict == "confirmed"
+    assert entry.status == "validated"
+    assert len(entry.attempts) == 2
+    assert entry.next_action == "escalate to PoC"
+
+    # Replaying the same turn must not duplicate attempts or evidence.
+    store.project_tool_loop_turn(
+        "eng-1",
+        task={"task_id": "task-1", "host_run_id": "hr-1"},
+        metadata=metadata,
+        tool_result_envelopes=(envelope,),
+        evidence_ref_ids=("ev:10",),
+        turn_index=3,
+        status="running",
+        summary="probe executed",
+        next_action="continue validation",
+    )
+    entry = store.get("eng-1", "https://app.example.test/api/login")
+    assert entry is not None and len(entry.attempts) == 2
+
+
+def test_channel_journal_difficulty_marks_intractable_after_budget_exhausted(tmp_path: Path) -> None:
+    store = ChannelJournalStore(tmp_path / "channel-journal.json")
+    entry = store.ensure("eng-1", channel_id="10.0.0.5:445", kind="host")
+    for index in range(1, 17):
+        store.append_attempt(
+            "eng-1",
+            entry.channel_id,
+            ChannelAttempt(
+                attempt_id=f"attempt-{index}",
+                turn_index=index,
+                tool_id="smb_probe",
+                status="failed",
+                failure_category="timeout",
+                summary="no response",
+            ),
+        )
+    updated = store.get("eng-1", entry.channel_id)
+    assert updated is not None
+    assert updated.difficulty.attempt_count == 16
+    assert updated.difficulty.horizon_remaining == 0.0
+    assert updated.difficulty.tractability == "intractable"
+
+
+def test_journal_summary_payload_has_shared_blockers_and_priority(tmp_path: Path) -> None:
+    store = ChannelJournalStore(tmp_path / "channel-journal.json")
+    store.ensure(
+        "eng-1",
+        channel_id="https://app.example.test/",
+        kind="web",
+        label="root",
+        target="https://app.example.test/",
+    )
+    store.ensure(
+        "eng-1",
+        channel_id="https://app.example.test/api",
+        kind="web",
+        label="api",
+        target="https://app.example.test/api",
+    )
+    store.append_attempt(
+        "eng-1",
+        "https://app.example.test/",
+        ChannelAttempt(
+            attempt_id="attempt-root",
+            turn_index=1,
+            tool_id="curl_http_probe",
+            status="failed",
+            failure_category="waf_blocked",
+            summary="challenge",
+        ),
+    )
+    store.append_attempt(
+        "eng-1",
+        "https://app.example.test/api",
+        ChannelAttempt(
+            attempt_id="attempt-api",
+            turn_index=2,
+            tool_id="curl_http_probe",
+            status="completed",
+            summary="200 OK with API metadata",
+            evidence_ref_ids=("ev:10",),
+        ),
+    )
+    summary = journal_summary_payload(store.list("eng-1"))
+    assert summary["count"] == 2
+    assert summary["shared_blockers"] == (
+        {
+            "failure_mode": "waf_blocked",
+            "channel_count": 1,
+            "attempt_count": 1,
+        },
+    )
+    priority = summary["priority_channels"]
+    assert len(priority) == 2
+    assert priority[0]["channel_id"] == "https://app.example.test/api"
+    assert priority[0]["value_score"] > 0.0
+    assert summary["entries"][0]["dominant_failure_mode"] == "waf_blocked"
+    assert "attempts" not in summary["entries"][0]

@@ -510,6 +510,28 @@ def _run_claimed_task_with_context_retry(
             retries += 1
 
 
+def _fetch_channel_journal_summary(
+    client: JsonHttpClient,
+    engagement_id: str,
+) -> dict[str, Any]:
+    """Best-effort compact channel-state summary for the worker prompt.
+
+    Journaling is a planning aid: any failure here simply yields an empty
+    summary and the worker proceeds with its ordinary context.
+    """
+
+    try:
+        payload = client.get_json(
+            f"/engagements/{quote(engagement_id, safe='')}/channel-journal"
+        )
+    except Exception:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    summary = payload.get("summary")
+    return summary if isinstance(summary, dict) else {}
+
+
 def _run_claimed_task_impl(
     client: JsonHttpClient,
     config: AgentWorkerRunnerConfig,
@@ -549,11 +571,13 @@ def _run_claimed_task_impl(
     trace.stage = "prompt_assembly"
     direct_tool_names = _direct_tool_names(envelope=envelope, registry=runtime.registry, cap=20)
     test_identity_summaries = runtime.fetch_test_identity_summaries()
+    channel_journal_summary = _fetch_channel_journal_summary(client, config.engagement_id)
     messages = _initial_messages(
         envelope=envelope,
         task=task,
         direct_tool_names=direct_tool_names,
         test_identities=test_identity_summaries,
+        channel_journal_summary=channel_journal_summary,
     )
     if _agent_inbox_messages_from_task(task):
         _clear_agent_inbox(client, config, task_path=task_path, task=task)
@@ -4575,6 +4599,7 @@ def _initial_messages(
     task: dict[str, Any],
     direct_tool_names: tuple[str, ...] = (),
     test_identities: tuple[dict[str, Any], ...] = (),
+    channel_journal_summary: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     system = str(envelope.get("system_prompt") or "").strip()
     if not system:
@@ -4629,6 +4654,7 @@ def _initial_messages(
         "node_output_contract": _node_output_contract(envelope=envelope, task=task),
         "direct_tool_names": list(direct_tool_names),
         "test_identities": list(test_identities),
+        "channel_journal": channel_journal_summary or {},
         "budget": envelope.get("budget"),
         "response_format": {
             "type": "json_object",
@@ -4678,6 +4704,13 @@ def _initial_messages(
                 "test_identity_read(label=...); the credential/session material is written to a run-local artifact "
                 "and must be read with resource_read before constructing the authenticated request. Use identities "
                 "only against approved targets and never repeat secret values in evidence, reports or chat."
+            ),
+            "channel_journal_policy": (
+                "channel_journal summarizes what has already been tried on each attack channel "
+                "(attempt counts, evidence refs, verdict, difficulty). Use it to avoid repeating failed "
+                "probes, to prioritize high-confidence channels, and to abandon low/intractable branches "
+                "in favor of alternatives. Do not re-run a channel attempt that already produced the same "
+                "failed result unless the tool, payload or evidence standard changed."
             ),
             "agent_coordination": (
                 "You can organize work with other Agents through the agent_* tools. "
