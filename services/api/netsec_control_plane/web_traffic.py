@@ -459,10 +459,13 @@ def run_intruder(
     match_conditions: IntruderMatchCondition,
     client: Any,
     timeout_seconds: int = DEFAULT_INTRUDER_TIMEOUT_SECONDS,
+    headers_override: dict[str, str] | None = None,
 ) -> tuple[dict[str, Any], tuple[IntruderPayloadResult, ...], str]:
     """Execute an intruder run and evaluate differential match conditions."""
 
     baseline_url, baseline_headers, baseline_params, baseline_body = build_request(template)
+    if headers_override is not None:
+        baseline_headers = dict(headers_override)
     baseline = _send_request(
         client,
         method=template.method,
@@ -484,6 +487,8 @@ def run_intruder(
             payload=payload,
             insertion_point=insertion_point,
         )
+        if headers_override is not None:
+            headers = {**dict(headers_override), **headers}
         response = _send_request(
             client,
             method=template.method,

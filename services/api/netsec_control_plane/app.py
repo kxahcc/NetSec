@@ -13184,6 +13184,12 @@ def create_app(
         if template is None:
             raise ContractViolation("web traffic template not found")
         url, headers, query_params, body = build_request(template)
+        headers = _merge_browser_session_headers(
+            active_browser_session_store,
+            engagement_id,
+            url,
+            headers,
+        )
         if not url_allowed_by_scope(
             url,
             allowed_roots=engagement.scope_snapshot.allowed_roots,
@@ -13303,6 +13309,12 @@ def create_app(
                     match_conditions=request.match_conditions,
                     client=client,
                     timeout_seconds=request.timeout_seconds,
+                    headers_override=_merge_browser_session_headers(
+                        active_browser_session_store,
+                        engagement_id,
+                        template.url,
+                        template.headers,
+                    ),
                 )
             completed = active_web_traffic_store.finish_run(
                 run,
@@ -26047,6 +26059,52 @@ def _post_json_urllib(url: str, payload: dict[str, Any], *, timeout: float = 90.
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))
+
+
+def _browser_session_matches_url(session: Any, url: str) -> bool:
+    """Match a solved browser session to a request URL (same host)."""
+
+    from urllib.parse import urlparse
+
+    try:
+        session_host = (urlparse(str(session.target or "")).hostname or str(session.target or "")).lower()
+        request_host = (urlparse(url).hostname or "").lower()
+    except ValueError:
+        session_host = str(session.target or "").lower()
+        request_host = str(url or "").lower()
+    if request_host and session_host and request_host == session_host:
+        return True
+    normalized = str(session.target or "").rstrip("/")
+    return bool(normalized) and (url == normalized or url.startswith(normalized + "/"))
+
+
+def _merge_browser_session_headers(
+    store: Any,
+    engagement_id: str,
+    url: str,
+    base_headers: dict[str, str],
+) -> dict[str, str]:
+    """Merge cookies/headers from a solved browser session for the same host.
+
+    Channel reuse: once ``browser_challenge_solve`` has passed a WAF/JS
+    challenge and stored cookies for a target, replay/intruder requests to the
+    same host reuse that solved state instead of being blocked again.
+    """
+
+    headers = dict(base_headers or {})
+    if headers.get("cookie") or headers.get("Cookie"):
+        return headers
+    for session in store.list(engagement_id, solved_only=True):
+        if not session.cookies:
+            continue
+        if not _browser_session_matches_url(session, url):
+            continue
+        merged = {**dict(session.headers or {}), **headers}
+        cookie_value = "; ".join(f"{name}={value}" for name, value in dict(session.cookies or {}).items())
+        if cookie_value:
+            merged["Cookie"] = cookie_value
+        return merged
+    return headers
 
 
 def _cve_candidates_from_mcp_payload(payload: dict[str, Any]) -> list[dict[str, Any]]:

@@ -33,6 +33,9 @@ class _FakeResponse:
 class _FakeClient:
     """Deterministic stand-in for httpx.Client used by the intruder engine."""
 
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, str, dict, dict, str]] = []
+
     def request(
         self,
         method: str,
@@ -44,6 +47,7 @@ class _FakeClient:
         timeout: int | float | None = None,
         follow_redirects: bool = True,
     ) -> _FakeResponse:
+        self.requests.append((method, url, headers or {}, params or {}, content or ""))
         query = parse_qs(urlparse(url).query)
         for key, value in (params or {}).items():
             if isinstance(value, (list, tuple)):
@@ -170,6 +174,27 @@ def test_run_intruder_evaluates_differential_match_conditions() -> None:
     assert by_payload["normal"].matched is False
     assert baseline["response_status"] == 200
     assert "3 payloads" in summary
+
+
+def test_run_intruder_uses_headers_override_for_all_requests() -> None:
+    template = HttpRequestTemplate(
+        template_id="t-cookies",
+        engagement_id="eng-1",
+        url="https://app.example.test/search",
+        query_params={"id": ["1"]},
+    )
+    client = _FakeClient()
+    run_intruder(
+        template,
+        insertion_point="query:id",
+        payloads=("one", "two"),
+        match_conditions=IntruderMatchCondition(),
+        client=client,
+        timeout_seconds=5,
+        headers_override={"Cookie": "cf_clearance=solved123"},
+    )
+    assert client.requests
+    assert all("cf_clearance=solved123" in (headers.get("Cookie") or "") for _, _, headers, _, _ in client.requests)
 
 
 def test_intruder_run_store_persistence(tmp_path: Path) -> None:
