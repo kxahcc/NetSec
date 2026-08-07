@@ -1067,7 +1067,7 @@ def mcp_resource_content(
                             "allowed_tools": list(skill.allowed_tools)[:12],
                             "resource_uri": f"netsec://skills/{skill.name}/SKILL.md",
                         }
-                        for skill in skills[:60]
+                        for skill in skills
                     ],
                 },
                 ensure_ascii=False,

@@ -334,19 +334,21 @@ def _context_sections(model: AgentContextAssemblyInput, *, documents: tuple[dict
         "skill_context": {
             "available_catalog": [
                 _compact_mapping(item, limit=8)
-                for item in model.available_skill_catalog[:40]
+                for item in model.available_skill_catalog[:200]
                 if isinstance(item, dict)
             ],
             "recommended_refs": list(model.selected_skill_refs[:20]),
             "forced_skill_contents": [
                 dict(item)
-                for item in model.forced_skill_contents[:12]
+                for item in model.forced_skill_contents[:24]
                 if isinstance(item, dict)
             ],
             "loading_policy": (
-                "Catalog entries expose metadata only. Use skill_search/skill_suggest/skill_chain for discovery and skill_load for optional details; "
-                "forced_skill_contents are already loaded and must be read for this Mission. Bundled resources remain "
-                "deferred until SKILL.md or the current task makes one relevant."
+                "All approved skills are listed as metadata (name + description). The model decides which SKILL.md "
+                "bodies to load: use skill_load <name> for one skill, skill_search/skill_suggest for keyword "
+                "discovery, skill_chain for related validation paths. forced_skill_contents are operator-selected "
+                "and their full bodies are attached: read them before planning. Bundled skill resources stay "
+                "deferred until a loaded SKILL.md references one and the current decision needs it."
             ),
         },
         "deferred_refs": {
