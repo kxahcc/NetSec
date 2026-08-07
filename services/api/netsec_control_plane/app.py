@@ -17513,6 +17513,8 @@ def create_app(
         )
         return _runtime_worker_pool_status(engagement_id)
 
+    _runtime_task_light_cache: dict[str, tuple[float, AgentRuntimeTask]] = {}
+
     def _runtime_task_by_id(engagement_id: str, task_id: str) -> AgentRuntimeTask:
         snapshot = current_engagement_agent_runtime(engagement_id)
         task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
@@ -17530,10 +17532,16 @@ def create_app(
         ``task_created`` event, which is enough for these write endpoints.
         """
 
+        cache_key = f"{engagement_id}:{task_id}"
+        cached = _runtime_task_light_cache.get(cache_key)
+        if cached is not None and time.monotonic() - cached[0] <= 30.0:
+            return cached[1]
         try:
-            events = active_store.list_recent_events(engagement_id, limit=600)
+            events = active_store.list_recent_events(engagement_id, limit=1500)
         except Exception:  # noqa: BLE001 - fall back to the full projection.
-            return self._runtime_task_by_id(engagement_id, task_id)
+            resolved = _runtime_task_by_id(engagement_id, task_id)
+            _runtime_task_light_cache[cache_key] = (time.monotonic(), resolved)
+            return resolved
         for event in reversed(events):
             if event.event_type != "agent_runtime.task_created":
                 continue
@@ -17544,10 +17552,14 @@ def create_app(
             if str(task_payload.get("task_id") or "") != task_id:
                 continue
             try:
-                return AgentRuntimeTask.model_validate(task_payload)
+                resolved = AgentRuntimeTask.model_validate(task_payload)
+                _runtime_task_light_cache[cache_key] = (time.monotonic(), resolved)
+                return resolved
             except ValueError:
                 continue
-        return self._runtime_task_by_id(engagement_id, task_id)
+        resolved = _runtime_task_by_id(engagement_id, task_id)
+        _runtime_task_light_cache[cache_key] = (time.monotonic(), resolved)
+        return resolved
 
     def _runtime_task_input_evidence_context(
         engagement_id: str,
