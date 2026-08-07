@@ -15095,6 +15095,20 @@ def create_app(
         )
 
     def _continue_graph_after_passive_discovery(engagement_id: str, actor: str) -> None:
+        self._continue_engagement_graph(
+            engagement_id,
+            actor,
+            "continue authoritative graph after passive discovery pass",
+        )
+
+    def _continue_engagement_graph(self, engagement_id: str, actor: str, reason: str) -> None:
+        """Run the authoritative product graph once for an engagement.
+
+        Single-flight per engagement so the direct probe endpoint, the passive
+        discovery bootstrap and the web-surface bootstrap all converge on one
+        LangGraph pass without stacking duplicate graph runs.
+        """
+
         with _graph_continuation_lock:
             if engagement_id in _graph_continuation_running:
                 return
@@ -15107,7 +15121,7 @@ def create_app(
                     max_nodes=24,
                     require_langgraph=True,
                     handler_mode="production_plan",
-                    reason="continue authoritative graph after passive discovery pass",
+                    reason=reason,
                 ),
             )
         except Exception:  # noqa: BLE001 - best-effort continuation.
@@ -15258,26 +15272,7 @@ def create_app(
             loops while giving the next pass a chance to retry cleanly.
             """
 
-            with _graph_continuation_lock:
-                if engagement_id in _graph_continuation_running:
-                    return
-                _graph_continuation_running.add(engagement_id)
-            try:
-                _execute_engagement_agent_graph(
-                    engagement_id,
-                    EngagementAgentGraphRunRequest(
-                        actor_id=actor,
-                        max_nodes=24,
-                        require_langgraph=True,
-                        handler_mode="production_plan",
-                        reason=reason,
-                    ),
-                )
-            except Exception:  # noqa: BLE001 - best-effort continuation.
-                pass
-            finally:
-                with _graph_continuation_lock:
-                    _graph_continuation_running.discard(engagement_id)
+            self._continue_engagement_graph(engagement_id, actor, reason)
 
         def _has_unmeasured_web_assets() -> bool:
             latest_assessment = active_store.get_web_assessment(engagement_id)
@@ -15838,6 +15833,17 @@ def create_app(
                 daemon=True,
             ).start()
         _try_sync_asset_graph_neo4j(engagement_id)
+        if not request.profile.dry_run and getattr(probe_run, "assessed_asset_ids", ()):
+            threading.Thread(
+                target=self._continue_engagement_graph,
+                args=(
+                    engagement_id,
+                    request.actor_id,
+                    "continue authoritative graph after operator Web surface probe",
+                ),
+                name=f"graph-continue-{str(engagement_id)[-10:]}",
+                daemon=True,
+            ).start()
         return WebSurfaceProbeResponse(
             engagement_id=engagement_id,
             run=probe_run,
@@ -25518,7 +25524,7 @@ def _successful_web_surface_evidence_refs(
         return tuple(
             ref
             for envelope in probe_run.tool_result_envelopes
-            if envelope.status == "succeeded"
+            if str(envelope.status or "").lower() in {"succeeded", "success", "ok"}
             for ref in envelope.evidence_refs
         )
     if not probe_run.command_failures:

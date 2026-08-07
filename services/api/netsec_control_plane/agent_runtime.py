@@ -1977,7 +1977,7 @@ def _expire_stale_task_leases(
     tasks: tuple[AgentRuntimeTask, ...],
     *,
     now: datetime,
-    heartbeat_stale_seconds: float = 120.0,
+    heartbeat_stale_seconds: float = 300.0,
 ) -> tuple[AgentRuntimeTask, ...]:
     expired: list[AgentRuntimeTask] = []
     for task in tasks:
