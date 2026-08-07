@@ -632,7 +632,6 @@ from .spa_snapshot import (
     SpaSnapshotStore,
 )
 from .stage2_readiness import (
-    covered_hosts_for_assets,
     is_direct_host_stage2_asset,
     stage2_ready_assets,
     stage2_web_coverage_missing_assets,
@@ -32169,16 +32168,7 @@ def _build_flow_state(
         "host_run_review",
     }
     direct_ready_assets = tuple(
-        asset
-        for asset in approved_assets
-        if is_direct_host_stage2_asset(asset)
-        and (
-            asset.asset_type is not AssetType.IP
-            or str(asset.value).strip().rstrip(".").lower()
-            not in covered_hosts_for_assets(
-                tuple(item for item in approved_assets if item.asset_type is not AssetType.IP)
-            )
-        )
+        asset for asset in approved_assets if is_direct_host_stage2_asset(asset)
     )
     handoff_ready_asset_ids = tuple(
         dict.fromkeys(
@@ -32423,16 +32413,7 @@ def _flow_steps(
         asset for asset in approved_assets if not is_direct_host_stage2_asset(asset)
     )
     direct_ready_assets = tuple(
-        asset
-        for asset in approved_assets
-        if is_direct_host_stage2_asset(asset)
-        and (
-            asset.asset_type is not AssetType.IP
-            or str(asset.value).strip().rstrip(".").lower()
-            not in covered_hosts_for_assets(
-                tuple(item for item in approved_assets if item.asset_type is not AssetType.IP)
-            )
-        )
+        asset for asset in approved_assets if is_direct_host_stage2_asset(asset)
     )
     return [
         FlowStateStep(

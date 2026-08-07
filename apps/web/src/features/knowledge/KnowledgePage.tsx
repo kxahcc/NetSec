@@ -85,7 +85,7 @@ export function KnowledgePage({
       <AdvancedSection
         title={L("generated.knowledgeRecentIndexRuns")}
         meta={`${(indexRunsQuery.data?.index_runs || []).length} ${L("generated.indexRuns.274e3ded")}`}
-        className="knowledge-index-runs-section"
+        className="span-12 knowledge-index-runs-section"
         defaultOpen={Boolean(indexRunsQuery.data?.index_runs?.length)}
       >
         {(indexRunsQuery.data?.index_runs || []).length ? (

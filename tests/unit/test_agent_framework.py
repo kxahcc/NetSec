@@ -931,7 +931,7 @@ def test_stage2_ready_assets_collapse_url_and_service_for_same_endpoint() -> Non
     assert tuple(asset.asset_id for asset in ready) == (service.asset_id,)
 
 
-def test_stage2_ready_assets_drops_bare_ip_covered_by_url_asset() -> None:
+def test_stage2_ready_assets_keeps_ip_and_url_running_in_parallel() -> None:
     approved_at = datetime.now(timezone.utc)
     ip = Asset(
         asset_id="asset-ip",
@@ -950,14 +950,14 @@ def test_stage2_ready_assets_drops_bare_ip_covered_by_url_asset() -> None:
         approved_at=approved_at,
     )
 
-    # The URL is not yet assessed, so nothing is handoff-ready: the bare IP
-    # must not spawn a parallel Host run while the Web branch covers it.
+    # The URL is not yet assessed, but the bare IP is already a direct Host
+    # target: Host branch and Web branch run as two parallel missions.
     mixed_not_assessed = stage2_ready_assets((ip, url), None)
-    assert mixed_not_assessed == ()
+    assert tuple(asset.asset_id for asset in mixed_not_assessed) == (ip.asset_id,)
 
     assessed = SimpleNamespace(asset_ids=(url.asset_id,))
     mixed_assessed = stage2_ready_assets((ip, url), assessed)
-    assert tuple(asset.asset_id for asset in mixed_assessed) == (url.asset_id,)
+    assert tuple(asset.asset_id for asset in mixed_assessed) == (ip.asset_id, url.asset_id)
 
     # Without any URL/service asset, the IP is the direct Host target.
     assert tuple(asset.asset_id for asset in stage2_ready_assets((ip,), None)) == (ip.asset_id,)
