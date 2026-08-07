@@ -21,6 +21,7 @@ import type {
   MCPConnectorProbeResponse,
   ModelProviderCheckResponse,
   OperatorIntakePlan,
+  SkillRecommendationEntry,
   ToolResourceReadResponse,
   WebSurfaceProbeResponse,
   WorkerPoolServicePreflightSummary,
@@ -58,6 +59,7 @@ export function useConsoleEphemeralState() {
   const [agentActionRetryPreview, setAgentActionRetryPreview] = useState<AgentActionRetryPreviewResponse | null>(null);
   const [knowledgeHits, setKnowledgeHits] = useState<KnowledgeSearchHit[]>([]);
   const [lastOnlineSearch, setLastOnlineSearch] = useState<EngagementKnowledgeOnlineSearchResponse | null>(null);
+  const [skillRecommendations, setSkillRecommendations] = useState<SkillRecommendationEntry[]>([]);
 
   function resetEphemeralWorkspace() {
     setSelectedAssetIds([]);
@@ -82,6 +84,7 @@ export function useConsoleEphemeralState() {
     setAgentActionRetryPreview(null);
     setKnowledgeHits([]);
     setLastOnlineSearch(null);
+    setSkillRecommendations([]);
   }
 
   return {
@@ -133,6 +136,8 @@ export function useConsoleEphemeralState() {
     setKnowledgeHits,
     lastOnlineSearch,
     setLastOnlineSearch,
+    skillRecommendations,
+    setSkillRecommendations,
     resetEphemeralWorkspace,
   };
 }

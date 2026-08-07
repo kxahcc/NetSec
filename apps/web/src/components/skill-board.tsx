@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   ArrowLeftOutlined,
+  BulbOutlined,
   CheckCircleOutlined,
   CloseCircleOutlined,
   EyeOutlined,
@@ -37,6 +38,7 @@ import { useI18n } from "../i18n";
 import type {
   SkillDetailResponse,
   SkillDraftSummary,
+  SkillRecommendationEntry,
   SkillResourceContentResponse,
   SkillResourceSummary,
   SkillSummary,
@@ -69,6 +71,8 @@ export type SkillBoardPanelProps = {
   loadSkillResource: (skillName: string, resourcePath: string) => Promise<unknown>;
   reviewSkillDraft: (skillName: string, decision: "approve" | "reject") => Promise<unknown>;
   refresh: () => Promise<unknown> | unknown;
+  recommendSkills: (query: string) => Promise<unknown> | unknown;
+  skillRecommendations: SkillRecommendationEntry[];
   onOpenCockpit: () => void;
 };
 
@@ -86,6 +90,8 @@ export function SkillBoardPanel({
   loadSkillResource,
   reviewSkillDraft,
   refresh,
+  recommendSkills,
+  skillRecommendations,
   onOpenCockpit,
 }: SkillBoardPanelProps) {
   const { L } = useI18n();
@@ -250,6 +256,33 @@ export function SkillBoardPanel({
           </Button>
         }
       />
+      {skillRecommendations.length ? (
+        <Flex vertical gap={8} className="skill-recommendation-panel">
+          <Typography.Text strong>{L("generated.recommendations")}</Typography.Text>
+          {skillRecommendations.map((item) => (
+            <Flex key={item.name} justify="space-between" align="center" gap={12} wrap>
+              <Flex vertical gap={2} style={{ minWidth: 0, flex: 1 }}>
+                <Typography.Text strong>{item.name}</Typography.Text>
+                <Typography.Text type="secondary" ellipsis={{ tooltip: item.description }}>
+                  {item.description}
+                </Typography.Text>
+                {item.reason ? (
+                  <Typography.Text type="secondary" ellipsis={{ tooltip: item.reason }}>
+                    {item.reason}
+                  </Typography.Text>
+                ) : null}
+              </Flex>
+              <Button
+                size="small"
+                type="primary"
+                onClick={() => runAction(() => toggleSkill(item.name), L("skills.error.missionSelection"))}
+              >
+                {L("skills.action.loadForMission")}
+              </Button>
+            </Flex>
+          ))}
+        </Flex>
+      ) : null}
       <Flex justify="space-between" align="center" gap={12} wrap>
         <Space wrap>
           <Input.Search
@@ -270,6 +303,9 @@ export function SkillBoardPanel({
           />
         </Space>
         <Space>
+          <Button icon={<BulbOutlined />} onClick={() => runAction(() => recommendSkills(query), L("skills.error.refresh"))}>
+            {L("generated.recommendSkills")}
+          </Button>
           <Button icon={<ReloadOutlined />} onClick={() => runAction(refresh, L("skills.error.refresh"))}>
             {L("common.refresh")}
           </Button>

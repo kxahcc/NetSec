@@ -2214,6 +2214,36 @@ class AgentForcedSkillContent(AgentSkillCatalogEntry):
     resources: tuple[SkillResourceSummary, ...] = Field(default_factory=tuple)
 
 
+class SkillRecommendationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(default="", max_length=600)
+    technologies: tuple[str, ...] = Field(default_factory=tuple)
+    services: tuple[str, ...] = Field(default_factory=tuple)
+    vulnerability_families: tuple[str, ...] = Field(default_factory=tuple)
+    asset_type: str = Field(default="", max_length=80)
+    risk_mode: str = Field(default="", max_length=80)
+    phase: str = Field(default="", max_length=80)
+    max_results: int = Field(default=6, ge=1, le=12)
+
+
+class SkillRecommendationEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    description: str = ""
+    reason: str = ""
+
+
+class SkillRecommendationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    recommendations: tuple[SkillRecommendationEntry, ...] = Field(default_factory=tuple)
+    total_skills: int = Field(default=0, ge=0)
+    model: str = ""
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
+
+
 class EngagementSkillSelectionRequest(BaseModel):
     """Persist the complete set of approved Skills attached to an engagement.
 
@@ -11425,6 +11455,15 @@ def create_app(
                     )
         return SkillAvailabilityResponse(
             skill=_skill_summary(skill, enabled=request.enabled),
+        )
+
+    @app.post("/skills:recommend", response_model=SkillRecommendationResponse)
+    def recommend_skills(request: SkillRecommendationRequest) -> SkillRecommendationResponse:
+        return _recommend_skills_with_llm(
+            request,
+            skill_registry=active_skill_registry,
+            model_config_store=active_model_config_store,
+            environ=os.environ,
         )
 
     @app.get(
@@ -27165,13 +27204,20 @@ def _build_agent_context_response(
         target_assets=target_assets,
         events=events,
     )
-    # Codex-style skill discovery: the model receives the full approved
-    # metadata index (name + description) and decides which SKILL.md bodies to
-    # load on demand. No rule-based scoring or recommendation gate is applied.
+    # Codex-style skill discovery: the model receives the curated metadata
+    # index (name + description) and decides which SKILL.md bodies to load on
+    # demand. The cyberstrike package keeps its upstream index.json as the
+    # curated catalog; the remaining SKILL.md files stay searchable through
+    # skill_search so a large library never inflates the context window.
     approved_skills = tuple(
         skill
         for skill in skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))
         if skill.kind.value != "experience"
+    )
+    curated_skills = tuple(
+        skill
+        for skill in approved_skills
+        if skill.metadata.get("upstream") == "cyberstrike" or not _skill_path_under(skill, "cyberstrike")
     )
     available_skill_catalog_entries = [
         AgentSkillCatalogEntry(
@@ -27181,7 +27227,7 @@ def _build_agent_context_response(
             version=skill.version,
             allowed_tools=skill.allowed_tools,
         )
-        for skill in approved_skills
+        for skill in curated_skills
     ]
     available_skill_keys = {(item.name, item.version) for item in available_skill_catalog_entries}
     selected_skill_refs, _skill_selection_event = _engagement_skill_selection(
@@ -27846,6 +27892,166 @@ def _host_run_context_sort_key(record: HostRunRecord) -> tuple[int, datetime, st
         "cancelled": 5,
     }
     return (priority.get(record.status.value, 99), record.created_at, record.run_id)
+
+
+def _skill_path_under(skill: Any, marker: str) -> bool:
+    path = getattr(skill, "path", None)
+    return bool(path and marker in Path(path).parts)
+
+
+def _skill_recommendation_row(skill: Any, *, reason: str = "") -> dict[str, Any]:
+    metadata = skill.metadata or {}
+    tech_stack = metadata.get("tech_stack") or ()
+    cwe_ids = metadata.get("cwe_ids") or ()
+    return {
+        "name": skill.name,
+        "description": skill.summary or skill.title or skill.name,
+        "tags": list(skill.tags or ())[:8],
+        "tech_stack": list(tech_stack)[:6] if isinstance(tech_stack, (list, tuple)) else [],
+        "cwe_ids": list(cwe_ids)[:6] if isinstance(cwe_ids, (list, tuple)) else [],
+        "reason": reason,
+    }
+
+
+def _parse_llm_json_text(text: Any) -> Any:
+    cleaned = str(text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned[3:]
+        if cleaned.startswith("json"):
+            cleaned = cleaned[4:]
+        cleaned = cleaned.strip().strip("`").strip()
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start >= 0 and end > start:
+        cleaned = cleaned[start : end + 1]
+    return json.loads(cleaned)
+
+
+def _recommend_skills_with_llm(
+    request: SkillRecommendationRequest,
+    *,
+    skill_registry: SkillRegistry,
+    model_config_store: LocalModelConfigStore,
+    environ: Mapping[str, str],
+) -> SkillRecommendationResponse:
+    approved = tuple(
+        skill
+        for skill in skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))
+        if skill.kind.value != "experience"
+    )
+    total = len(approved)
+    query = " ".join(
+        item
+        for item in (
+            request.query,
+            *request.technologies,
+            *request.services,
+            *request.vulnerability_families,
+            request.phase,
+        )
+        if str(item or "").strip()
+    ).strip()
+    rows: dict[str, dict[str, Any]] = {}
+    for skill in approved:
+        if skill.metadata.get("upstream") == "cyberstrike" or not _skill_path_under(skill, "cyberstrike"):
+            rows[skill.name] = _skill_recommendation_row(skill)
+    if query:
+        for skill, _score, reasons in skill_registry.search(query, max_results=40):
+            if skill.name not in rows:
+                rows[skill.name] = _skill_recommendation_row(skill, reason="; ".join(reasons[:3]))
+    candidates = list(rows.values())[:180]
+    if not candidates:
+        return SkillRecommendationResponse(
+            recommendations=(),
+            total_skills=total,
+            warnings=("No approved Skills are available for recommendation.",),
+        )
+    try:
+        status = model_config_store.get_role_status("supervisor")
+    except ValueError:
+        status = None
+    if status is None or not (status.base_url or status.provider):
+        return SkillRecommendationResponse(
+            recommendations=(),
+            total_skills=total,
+            warnings=("No model is configured for skill recommendation; use skill_search manually.",),
+        )
+
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    model = _build_knowledge_langchain_chat_model(
+        status,
+        environ=environ,
+        max_output_tokens=1400,
+        request_timeout=40.0,
+    )
+    context_lines = []
+    for row in candidates:
+        details = f"- {row['name']}: {row['description'][:180]}"
+        if row["tags"]:
+            details += f" [tags: {', '.join(row['tags'][:6])}]"
+        if row["tech_stack"]:
+            details += f" [tech: {', '.join(row['tech_stack'][:4])}]"
+        if row["cwe_ids"]:
+            details += f" [cwe: {', '.join(row['cwe_ids'][:4])}]"
+        context_lines.append(details)
+    system_prompt = (
+        "You are a security-testing skill selector for an authorized pentest agent. "
+        "Choose the most relevant Skills from the candidate list for the given task context. "
+        "Prefer Skills whose procedures match the target, technology, service, phase and vulnerability families. "
+        "Return ONLY a JSON object: "
+        '{"recommendations":[{"name":"<exact skill name>","reason":"<short reason>"}]}. '
+        "Do not invent names that are not in the candidate list."
+    )
+    user_prompt = (
+        f"Task context: query={request.query or '-'}; phase={request.phase or '-'}; "
+        f"technologies={', '.join(request.technologies) or '-'}; "
+        f"services={', '.join(request.services) or '-'}; "
+        f"vulnerability_families={', '.join(request.vulnerability_families) or '-'}; "
+        f"asset_type={request.asset_type or '-'}; risk_mode={request.risk_mode or '-'}.\n"
+        f"Select up to {request.max_results} Skills from these candidates:\n"
+        + "\n".join(context_lines)
+    )
+    try:
+        answer = model.invoke([SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)])
+        parsed = _parse_llm_json_text(answer.content)
+    except Exception as exc:  # noqa: BLE001 - recommendation is best-effort
+        return SkillRecommendationResponse(
+            recommendations=(),
+            total_skills=total,
+            model=f"{status.provider}/{status.model}",
+            warnings=(f"LLM recommendation failed ({type(exc).__name__}); use skill_search manually.",),
+        )
+    items = parsed.get("recommendations") if isinstance(parsed, dict) else parsed
+    entries: list[SkillRecommendationEntry] = []
+    by_name = {skill.name: skill for skill in approved}
+    if isinstance(items, list):
+        for item in items[: request.max_results]:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip().lower()
+            skill = by_name.get(name)
+            if skill is None:
+                continue
+            entries.append(
+                SkillRecommendationEntry(
+                    name=skill.name,
+                    description=skill.summary or skill.title or skill.name,
+                    reason=str(item.get("reason") or "").strip()[:240],
+                )
+            )
+    if not entries:
+        return SkillRecommendationResponse(
+            recommendations=(),
+            total_skills=total,
+            model=f"{status.provider}/{status.model}",
+            warnings=("The model returned no valid Skill names from the candidate list.",),
+        )
+    return SkillRecommendationResponse(
+        recommendations=tuple(entries),
+        total_skills=total,
+        model=f"{status.provider}/{status.model}",
+    )
 
 
 _SKILL_FAMILY_RULES: tuple[tuple[str, str], ...] = (
@@ -28895,7 +29101,8 @@ def _build_agent_prompt_brief(
         request.explicit_goal or "",
         f"Current phase: {flow_state.current_phase}.",
         f"Target assets: {target_summary}.",
-        f"Skill library: {skill_catalog_total} approved Skills available via the metadata index; use skill_search/skill_suggest for discovery beyond the catalog below.",
+        f"Skill library: {skill_catalog_total} approved Skills; the curated metadata index below lists {len(available_skill_catalog)} entries. "
+        "Use skill_search/skill_suggest for full-library discovery; skill_load loads any Skill by exact name.",
         f"Enabled Skill catalog: {catalog_preview}.",
         f"Forced Mission Skills: {forced_skill_names}; their complete bodies are attached in forced_skill_contents.",
         access_strategy_guidance,

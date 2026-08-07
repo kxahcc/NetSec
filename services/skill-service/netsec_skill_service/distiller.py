@@ -456,10 +456,76 @@ def default_runtime_approved_skills_root() -> Path:
     return Path("runtime/approved-skills")
 
 
+_STANDARD_SKILL_FRONTMATTER_KEYS = (
+    "author",
+    "category",
+    "tech_stack",
+    "cwe_ids",
+    "chains_with",
+    "prerequisites",
+    "severity_boost",
+    "owasp_id",
+    "cis_id",
+    "original_name",
+    "upstream_path",
+)
+
+
+def _standard_skill_frontmatter(skill: NetSecSkill) -> dict[str, Any]:
+    """Render a Skill file with the upstream-standard frontmatter schema.
+
+    ``description`` is the required human/AI readable summary; optional
+    upstream keys (category, tech_stack, cwe_ids, chains_with, prerequisites,
+    severity_boost, owasp_id, cis_id) are promoted to top level. System-owned
+    lifecycle fields stay explicit (kind/status/source_run_id/applies_to/
+    evidence_requirements/review) so the file round-trips through the same
+    loader without losing governance metadata.
+    """
+
+    metadata = dict(skill.metadata or {})
+    frontmatter: dict[str, Any] = {
+        "name": skill.name,
+        "description": (skill.summary or skill.title or skill.name).strip(),
+        "version": skill.version,
+        "kind": skill.kind.value,
+        "status": skill.status.value,
+    }
+    if skill.title and skill.title != skill.name:
+        frontmatter["title"] = skill.title
+    if skill.source_run_id:
+        frontmatter["source_run_id"] = skill.source_run_id
+    for key in _STANDARD_SKILL_FRONTMATTER_KEYS:
+        if key in metadata:
+            frontmatter[key] = metadata.pop(key)
+    if skill.tags:
+        frontmatter["tags"] = list(skill.tags)
+    if skill.allowed_tools:
+        frontmatter["allowed_tools"] = list(skill.allowed_tools)
+    if skill.upstream_refs:
+        frontmatter["upstream_refs"] = list(skill.upstream_refs)
+    applies_to = skill.applies_to.model_dump(mode="json") if skill.applies_to is not None else {}
+    if any(applies_to.values()):
+        frontmatter["applies_to"] = applies_to
+    if skill.risk.value != "safe_mode":
+        frontmatter["risk"] = skill.risk.value
+    if skill.evidence_requirements:
+        frontmatter["evidence_requirements"] = list(skill.evidence_requirements)
+    if skill.review.reviewed_by or skill.review.sanitized or skill.review.notes:
+        review: dict[str, Any] = {"sanitized": skill.review.sanitized}
+        if skill.review.reviewed_by:
+            review["reviewed_by"] = skill.review.reviewed_by
+        if skill.review.notes:
+            review["notes"] = skill.review.notes
+        frontmatter["review"] = review
+    if metadata:
+        frontmatter["metadata"] = metadata
+    return frontmatter
+
+
 def skill_to_markdown(skill: NetSecSkill) -> str:
-    payload = skill.model_dump(mode="json", exclude={"body", "path"})
-    frontmatter = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True).strip()
-    return f"---\n{frontmatter}\n---\n{skill.body.strip()}\n"
+    frontmatter = _standard_skill_frontmatter(skill)
+    rendered = yaml.safe_dump(frontmatter, sort_keys=False, allow_unicode=True).strip()
+    return f"---\n{rendered}\n---\n{skill.body.strip()}\n"
 
 
 def _load_skills_from_root(root: Path, *, statuses: tuple[SkillStatus, ...]) -> tuple[NetSecSkill, ...]:

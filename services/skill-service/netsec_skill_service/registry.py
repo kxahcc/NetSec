@@ -502,11 +502,34 @@ def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     return parsed, body.lstrip("\r\n")
 
 
+def _slugify_skill_name(value: str) -> str:
+    """Derive a stable lowercase slug from human-readable upstream names."""
+
+    slug = re.sub(r"[^a-z0-9_.-]+", "-", str(value or "").strip().lower())
+    slug = re.sub(r"[-_.]{2,}", "-", slug).strip("-._")
+    if not slug:
+        return ""
+    if not slug[0].isalnum():
+        slug = f"skill-{slug}"
+    return slug[:128]
+
+
 def _normalize_frontmatter(frontmatter: dict[str, Any]) -> dict[str, Any]:
     normalized = dict(frontmatter)
     common_skill = "schema_version" not in normalized
+    raw_name = str(normalized.get("name") or "").strip()
+    slug_name = _slugify_skill_name(raw_name)
+    original_name = ""
+    if slug_name:
+        if slug_name != raw_name.strip().lower():
+            original_name = raw_name
+        normalized["name"] = slug_name
+    elif raw_name:
+        raise ValueError(f"Skill name cannot be slugified: {raw_name[:80]}")
     if "description" in normalized and "summary" not in normalized:
-        normalized["summary"] = normalized.pop("description")
+        description_value = normalized.pop("description")
+        if isinstance(description_value, str) and description_value.strip():
+            normalized["summary"] = description_value.strip()
     else:
         normalized.pop("description", None)
     if "allowed-tools" in normalized and "allowed_tools" not in normalized:
@@ -543,6 +566,8 @@ def _normalize_frontmatter(frontmatter: dict[str, Any]) -> dict[str, Any]:
     for key in tuple(normalized):
         if key not in known:
             extension_metadata[key] = normalized.pop(key)
+    if original_name:
+        extension_metadata.setdefault("original_name", original_name)
     normalized["metadata"] = extension_metadata
     return normalized
 
