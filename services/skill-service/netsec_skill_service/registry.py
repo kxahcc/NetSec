@@ -61,6 +61,7 @@ SKILL_RESOURCE_MAX_BYTES = 2 * 1024 * 1024
 SKILL_RESOURCE_MAX_FILES = 256
 SKILL_RESOURCE_IGNORED_PARTS = frozenset({".git", "__pycache__", "node_modules"})
 SKILL_INDEX_FILENAME = ".netsec-skill-index.json"
+UPSTREAM_INDEX_FILENAME = "UPSTREAM_INDEX.json"
 SKILL_INDEX_SCHEMA_VERSION = "netsec.skill_index/1"
 
 
@@ -289,6 +290,7 @@ class SkillRegistry:
         return tuple(ranked[: max(1, min(max_results, 50))])
 
     def _catalog_skills(self, root: Path) -> tuple[NetSecSkill, ...]:
+        upstream_meta: dict[str, dict[str, Any]] = {}
         loaded: list[NetSecSkill] = []
         for current_dir, dir_names, file_names in os.walk(root):
             current = Path(current_dir)
@@ -301,13 +303,33 @@ class SkillRegistry:
                 loaded.extend(self._load_skill_index(current / SKILL_INDEX_FILENAME))
                 dir_names[:] = []
                 continue
+            if UPSTREAM_INDEX_FILENAME in file_names:
+                upstream_meta.update(_load_upstream_skill_index_meta(current / UPSTREAM_INDEX_FILENAME))
             if "SKILL.md" not in file_names:
                 continue
             skill_path = current / "SKILL.md"
             try:
-                loaded.append(self._load_skill_metadata(skill_path))
+                skill = self._load_skill_metadata(skill_path)
             except (OSError, ValueError, TypeError, yaml.YAMLError):
                 continue
+            upstream = upstream_meta.get(skill.name)
+            if upstream:
+                metadata = dict(skill.metadata)
+                metadata["upstream"] = "cyberstrike"
+                metadata["verified"] = upstream.get("verified") or ""
+                skill = skill.model_copy(
+                    update={
+                        "metadata": metadata,
+                        "review": skill.review.model_copy(
+                            update={
+                                "sanitized": True,
+                                "reviewed_by": "cyberstrike-upstream",
+                                "notes": "Imported from the cyberstrike UPSTREAM_INDEX.json index.",
+                            }
+                        ),
+                    }
+                )
+            loaded.append(skill)
         return tuple(loaded)
 
     def _load_skill_metadata(self, skill_path: Path) -> NetSecSkill:
@@ -668,6 +690,37 @@ def _search_terms(value: str) -> tuple[str, ...]:
         for term in re.findall(r"[a-z0-9][a-z0-9_.:+/-]*", value.lower())
         if len(term) >= 2
     )
+
+
+def _load_upstream_skill_index_meta(index_path: Path) -> dict[str, dict[str, Any]]:
+    """Load the lightweight upstream index (cyberstrike UPSTREAM_INDEX.json).
+
+    Each SKILL.md already carries the authoritative frontmatter; this index is
+    used only to enrich scanned skills with upstream provenance (e.g. the
+    ``verified`` marker). The directory scan itself remains the source of
+    truth and supports skills nested at any depth.
+    """
+
+    try:
+        payload = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(payload, dict) or not isinstance(payload.get("skills"), list):
+        return {}
+    result: dict[str, dict[str, Any]] = {}
+    for item in payload["skills"]:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip().lower()
+        if not name:
+            continue
+        result[name] = {
+            "verified": str(item.get("verified") or ""),
+            "description": str(item.get("description") or ""),
+            "tech_stack": list(item.get("tech_stack") or ()) if isinstance(item.get("tech_stack"), list) else [],
+            "cwe_ids": list(item.get("cwe_ids") or ()) if isinstance(item.get("cwe_ids"), list) else [],
+        }
+    return result
 
 
 def _metadata_values(skill: NetSecSkill, key: str) -> set[str]:
