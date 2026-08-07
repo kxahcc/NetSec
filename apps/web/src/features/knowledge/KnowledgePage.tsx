@@ -91,13 +91,18 @@ export function KnowledgePage({
         {(indexRunsQuery.data?.index_runs || []).length ? (
           <div className="knowledge-index-runs">
             {(indexRunsQuery.data?.index_runs || []).slice(0, 8).map((run: any) => (
-              <div className="knowledge-index-run-row" key={run.index_id}>
-                <span className="knowledge-index-run-backend">{run.backend}</span>
-                <span>{L("generated.sources")}: {run.source_count}</span>
-                <span>{L("generated.chunks")}: {run.chunk_count}</span>
-                <span className="knowledge-index-run-time">
-                  {run.created_at ? new Date(run.created_at).toLocaleString() : "-"}
-                </span>
+              <div className="knowledge-index-run-card" key={run.index_id}>
+                <div className="knowledge-index-run-card-head">
+                  <span className="knowledge-index-run-backend">{run.backend}</span>
+                  <span className="knowledge-index-run-time">
+                    {run.created_at ? new Date(run.created_at).toLocaleString() : "-"}
+                  </span>
+                </div>
+                <div className="knowledge-index-run-stats">
+                  <span>{L("generated.sources")}: {run.source_count}</span>
+                  <span>{L("generated.chunks")}: {run.chunk_count}</span>
+                  <span>{L("generated.embeddings")}: {run.embedding_count ?? 0}</span>
+                </div>
               </div>
             ))}
           </div>

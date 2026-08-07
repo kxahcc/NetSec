@@ -28,7 +28,10 @@ def stage2_ready_assets(
         for asset in approved_assets
         if asset.asset_id in assessed_ids or is_direct_host_stage2_asset(asset)
     )
-    return _canonical_host_execution_assets(ready)
+    return _canonical_host_execution_assets(
+        ready,
+        covered_hosts=covered_hosts_for_assets(approved_assets),
+    )
 
 
 def stage2_web_coverage_missing_assets(
@@ -49,7 +52,11 @@ def _assessed_asset_ids(assessment: Any | None) -> set[str]:
     return set(str(asset_id) for asset_id in getattr(assessment, "asset_ids", ()) or ())
 
 
-def _canonical_host_execution_assets(assets: tuple[Asset, ...]) -> tuple[Asset, ...]:
+def _canonical_host_execution_assets(
+    assets: tuple[Asset, ...],
+    *,
+    covered_hosts: set[str] | None = None,
+) -> tuple[Asset, ...]:
     """Collapse multiple asset views of one concrete Host endpoint.
 
     Asset discovery deliberately keeps URL and service records separate: a
@@ -60,8 +67,19 @@ def _canonical_host_execution_assets(assets: tuple[Asset, ...]) -> tuple[Asset, 
     graph and is still injected into the handoff context.
     """
 
+    if covered_hosts is None:
+        covered_hosts = covered_hosts_for_assets(assets)
     winners: dict[tuple[str, int], Asset] = {}
+    dropped_covered_ips: set[str] = set()
     for asset in assets:
+        if asset.asset_type is AssetType.IP:
+            host = str(asset.value).strip().rstrip(".").lower()
+            if host in covered_hosts:
+                # A URL/service asset on the same IP already carries the Web
+                # branch; the bare IP must not spawn a second parallel Host run.
+                # If the Web branch proves empty, its Host fallback re-enters L1.
+                dropped_covered_ips.add(asset.asset_id)
+                continue
         endpoint = _host_endpoint(asset)
         if endpoint is None:
             continue
@@ -72,8 +90,20 @@ def _canonical_host_execution_assets(assets: tuple[Asset, ...]) -> tuple[Asset, 
     return tuple(
         asset
         for asset in assets
-        if _host_endpoint(asset) is None or asset.asset_id in winner_ids
+        if asset.asset_id not in dropped_covered_ips
+        and (_host_endpoint(asset) is None or asset.asset_id in winner_ids)
     )
+
+
+def covered_hosts_for_assets(assets: tuple[Asset, ...]) -> set[str]:
+    """Hosts already represented by URL/service assets (Web-branch capable)."""
+
+    hosts: set[str] = set()
+    for asset in assets:
+        endpoint = _host_endpoint(asset)
+        if endpoint is not None:
+            hosts.add(endpoint[0])
+    return hosts
 
 
 def _host_endpoint(asset: Asset) -> tuple[str, int] | None:

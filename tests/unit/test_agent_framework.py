@@ -929,6 +929,38 @@ def test_stage2_ready_assets_collapse_url_and_service_for_same_endpoint() -> Non
     ready = stage2_ready_assets((service, url, second_path), assessment)
 
     assert tuple(asset.asset_id for asset in ready) == (service.asset_id,)
+
+
+def test_stage2_ready_assets_drops_bare_ip_covered_by_url_asset() -> None:
+    approved_at = datetime.now(timezone.utc)
+    ip = Asset(
+        asset_id="asset-ip",
+        asset_type=AssetType.IP,
+        value="127.0.0.1",
+        status=AssetStatus.APPROVED,
+        scope_snapshot_id="scope-stage2",
+        approved_at=approved_at,
+    )
+    url = Asset(
+        asset_id="asset-url-ip",
+        asset_type=AssetType.URL,
+        value="http://127.0.0.1:4280/login.php",
+        status=AssetStatus.APPROVED,
+        scope_snapshot_id="scope-stage2",
+        approved_at=approved_at,
+    )
+
+    # The URL is not yet assessed, so nothing is handoff-ready: the bare IP
+    # must not spawn a parallel Host run while the Web branch covers it.
+    mixed_not_assessed = stage2_ready_assets((ip, url), None)
+    assert mixed_not_assessed == ()
+
+    assessed = SimpleNamespace(asset_ids=(url.asset_id,))
+    mixed_assessed = stage2_ready_assets((ip, url), assessed)
+    assert tuple(asset.asset_id for asset in mixed_assessed) == (url.asset_id,)
+
+    # Without any URL/service asset, the IP is the direct Host target.
+    assert tuple(asset.asset_id for asset in stage2_ready_assets((ip,), None)) == (ip.asset_id,)
 from netsec_web_intel_agent import DiscoveredAsset  # noqa: E402
 
 

@@ -1179,6 +1179,13 @@
   align-content: start;
 }
 
+.host-proof-branch-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0.7rem;
+  align-items: start;
+}
+
 .host-proof-branch-title {
   margin: 0;
   font-size: 0.88rem;
@@ -1186,16 +1193,54 @@
   color: var(--muted);
 }
 
-.host-proof-merge-row {
+.host-proof-planned-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 0.78rem;
-  align-items: start;
-  margin-top: 0.9rem;
+  grid-template-columns: auto 1fr;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 0.8rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px dashed rgba(180, 190, 200, 0.7);
+  border-radius: 14px;
+  background: rgba(248, 250, 252, 0.85);
 }
 
-.host-proof-merge-row .host-proof-branch-title {
-  grid-column: 1 / -1;
+.host-proof-planned-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.host-proof-planned-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.22rem 0.5rem;
+  border: 1px solid rgba(214, 224, 230, 0.9);
+  border-radius: 999px;
+  background: #fff;
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+
+.host-proof-planned-chip strong {
+  font-weight: 600;
+}
+
+.host-proof-merge-mainline {
+  display: grid;
+  gap: 0.7rem;
+  margin-top: 1rem;
+  padding-top: 0.9rem;
+  border-top: 2px solid rgba(99, 102, 241, 0.25);
+}
+
+.host-proof-merge-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0.7rem;
+  align-items: start;
 }
 
 @media (max-width: 920px) {
@@ -1206,9 +1251,9 @@
 
 .host-proof-step-card {
   display: grid;
-  grid-template-rows: auto minmax(4rem, 1fr) auto auto;
+  grid-template-rows: auto auto auto auto;
   gap: 0.55rem;
-  padding: 0.9rem;
+  padding: 0.75rem 0.8rem;
   border: 1px solid rgba(214, 224, 230, 0.86);
   border-radius: 16px;
   background:
