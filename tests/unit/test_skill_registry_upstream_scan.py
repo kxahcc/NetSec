@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill
 from netsec_skill_service import SkillRegistry, SkillStatus  # noqa: E402
 
 
-def test_cyberstrike_skills_load_from_recursive_scan_and_upstream_index() -> None:
+def test_cyberstrike_skills_load_from_index_json_catalog() -> None:
     registry = SkillRegistry()
     skills = {skill.name: skill for skill in registry.list_skills(statuses=(SkillStatus.APPROVED,))}
 
@@ -26,6 +26,8 @@ def test_cyberstrike_skills_load_from_recursive_scan_and_upstream_index() -> Non
     assert nested.metadata.get("category") == "api-testing"
 
 
-def test_generated_skill_index_is_no_longer_required() -> None:
-    generated = Path(__file__).resolve().parents[2] / "skills" / "cyberstrike" / ".netsec-skill-index.json"
-    assert not generated.exists()
+def test_cyberstrike_uses_index_json_without_legacy_generated_index() -> None:
+    index = Path(__file__).resolve().parents[2] / "skills" / "cyberstrike" / "index.json"
+    legacy = Path(__file__).resolve().parents[2] / "skills" / "cyberstrike" / ".netsec-skill-index.json"
+    assert index.exists()
+    assert not legacy.exists()

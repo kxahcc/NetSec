@@ -1872,6 +1872,11 @@ def test_control_plane_api_lists_approved_skills(tmp_path: Path) -> None:
 def test_control_plane_api_recommends_skills_via_llm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import netsec_control_plane.app as app_module
 
+    monkeypatch.setattr(
+        app_module.LocalModelConfigStore,
+        "effective_environment",
+        lambda self: {"DEEPSEEK_API_KEY": "test-key"},
+    )
     skill_root = tmp_path / "skills"
     write_recommendable_test_skill(skill_root)
     client = TestClient(
@@ -1884,8 +1889,8 @@ def test_control_plane_api_recommends_skills_via_llm(tmp_path: Path, monkeypatch
         )
     )
 
-    class FakeModel:
-        def invoke(self, messages):
+    class FakeProvider:
+        def chat(self, messages, temperature=0.0):
             content = json.dumps(
                 [
                     {"type": "thinking", "thinking": "select the best web skill"},
@@ -1895,12 +1900,12 @@ def test_control_plane_api_recommends_skills_via_llm(tmp_path: Path, monkeypatch
                     },
                 ]
             )
-            return type("Answer", (), {"content": content})()
+            return type("Result", (), {"message": {"content": content}})()
 
     monkeypatch.setattr(
         app_module,
-        "_build_knowledge_langchain_chat_model",
-        lambda status, environ, max_output_tokens, request_timeout: FakeModel(),
+        "build_provider",
+        lambda config: FakeProvider(),
     )
     response = client.post(
         "/skills:recommend",
@@ -1914,14 +1919,14 @@ def test_control_plane_api_recommends_skills_via_llm(tmp_path: Path, monkeypatch
     assert payload["total_skills"] >= 1
     assert payload["model"]
 
-    class FailingModel:
-        def invoke(self, messages):
+    class FailingProvider:
+        def chat(self, messages, temperature=0.0):
             raise RuntimeError("model unavailable")
 
     monkeypatch.setattr(
         app_module,
-        "_build_knowledge_langchain_chat_model",
-        lambda status, environ, max_output_tokens, request_timeout: FailingModel(),
+        "build_provider",
+        lambda config: FailingProvider(),
     )
     failed = client.post(
         "/skills:recommend",

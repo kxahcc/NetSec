@@ -222,6 +222,9 @@ export function hostPhaseLabel(value: string | null | undefined, L: (keyOrZh: st
     l4_l5: "generated.l4L5Proof",
     report: "generated.report.f5cb81dc",
     node: "generated.stageNode",
+    web_attack_channel_review: "generated.webAttackChannelReview",
+    web_existence_validation: "generated.webExistenceValidation",
+    web_access_validation: "generated.webAccessValidation",
   };
   const label = labels[normalized];
   return label ? L(label) : normalized.replace(/_/g, " ") || "-";
@@ -245,6 +248,9 @@ export function hostNextActionSummary(value: string | null | undefined, nodeId: 
     host_repair_reflection: "host.nextAction.host_repair_reflection",
     host_checkpoint_resume: "host.nextAction.host_checkpoint_resume",
     host_report_recovery: "host.nextAction.host_report_recovery",
+    web_attack_channel_review: "host.nextAction.web_attack_channel_review",
+    web_existence_validation: "host.nextAction.web_existence_validation",
+    web_access_validation: "host.nextAction.web_access_validation",
   };
   if (nodeMessageKeys[normalizedNodeId]) {
     return L(nodeMessageKeys[normalizedNodeId]);

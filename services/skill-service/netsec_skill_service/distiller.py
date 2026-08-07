@@ -185,7 +185,15 @@ class SkillDistiller:
             body=body,
         )
         duplicates = _duplicate_candidates(skill, source.existing_skills)
-        checks = _distillation_checks(skill=skill, body=body, source=source, target_values=target_values, duplicates=duplicates)
+        require_evidence = bool(source.candidate_findings) or request.success_level != "stage1_candidate"
+        checks = _distillation_checks(
+            skill=skill,
+            body=body,
+            source=source,
+            target_values=target_values,
+            duplicates=duplicates,
+            require_evidence=require_evidence,
+        )
         ready_for_review = all(check.passed or check.severity != "blocker" for check in checks)
         return SkillDistillationResult(
             skill=skill,
@@ -263,6 +271,7 @@ class SkillDistiller:
             source=source,
             target_values=targets,
             duplicates=duplicates,
+            require_evidence=True,
         )
         llm_checks = (
             SkillDistillationCheck(
@@ -686,6 +695,7 @@ def _distillation_checks(
     source: SkillDistillationInput,
     target_values: tuple[str, ...],
     duplicates: tuple[str, ...],
+    require_evidence: bool = True,
 ) -> tuple[SkillDistillationCheck, ...]:
     secret_hits = _secret_hits(skill.model_dump_json() + "\n" + body)
     target_hits = [target for target in target_values if target and target in body]
@@ -706,8 +716,23 @@ def _distillation_checks(
         SkillDistillationCheck(
             check_id="evidence_refs",
             passed=evidence_count > 0,
-            severity="blocker" if evidence_count == 0 else "info",
-            detail=f"{evidence_count} evidence reference(s) are attached to the distilled pattern.",
+            severity=(
+                "blocker"
+                if evidence_count == 0 and require_evidence
+                else "warning"
+                if evidence_count == 0
+                else "info"
+            ),
+            detail=(
+                f"{evidence_count} evidence reference(s) are attached to the distilled pattern."
+                if evidence_count
+                else (
+                    "No evidence reference is attached; workflow-pattern drafts may still be "
+                    "reviewed, but any finding-claiming draft must carry target-bound evidence."
+                    if not require_evidence
+                    else "No evidence reference is attached; finding-claiming drafts require target-bound evidence."
+                )
+            ),
         ),
         SkillDistillationCheck(
             check_id="duplicate_detection",

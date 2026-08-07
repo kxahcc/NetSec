@@ -180,6 +180,7 @@ def test_direct_model_tools_expose_agent_skill_and_native_tools_with_schemas() -
     assert len(set(names)) == len(names)
     for required in ("agent_spawn", "agent_wait", "agent_finish", "agent_view_graph", "skill_search", "skill_load"):
         assert required in names, f"{required} must be exposed directly to the model"
+    assert "cve_lookup" in names, "cve_lookup must be exposed directly so fingerprint-to-CVE never depends on discovery"
     for item in tools:
         function = item.get("function") or {}
         assert function.get("parameters"), f"{function.get('name')} must carry a JSON schema"

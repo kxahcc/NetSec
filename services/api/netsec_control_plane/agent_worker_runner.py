@@ -5777,6 +5777,7 @@ def _direct_model_tools(
                 *AGENT_GRAPH_TOOL_IDS,
                 *INTERACTION_TOOL_IDS,
                 *ATTACK_CHAIN_TOOL_IDS,
+                "cve_lookup",
                 "skill_search",
                 "skill_load",
                 "skill_unload",
@@ -8152,14 +8153,13 @@ def _recovery_hints_for_failed_calls(failed_calls: list[dict[str, Any]]) -> list
             "amass_passive/httpx_probe) instead of re-reading metadata."
         )
     if "resource_read" in tool_ids and (
-        "netsec://tool-inventory" in summaries or "unsupported" in summaries
+        "netsec://tool-inventory" in summaries and "unsupported" in summaries
     ):
         hints.append(
-            "resource_read cannot open capability-inventory URIs. Inspect registered tools with "
-            "tool_search (plain keywords such as 'amass passive') or tool_inventory_query, then call "
-            "the concrete tool with tool_call. Supported virtual resources are current-context, "
-            "current-session, event/<id>, evidence/<id>, tool-result-envelope/<id> and "
-            "artifacts/<relative-path>."
+            "netsec://tool-inventory is a supported read-only resource; an unsupported "
+            "status means the mode/query was not handled. Retry with mode=head and "
+            "max_chars (inventory is large), or use tool_search (plain keywords such as "
+            "'amass passive') for a narrower view, then call the concrete tool with tool_call."
         )
     if "read_budget_suppressed" in categories:
         hints.append(
@@ -8302,20 +8302,20 @@ def _resource_read_summary(resource: dict[str, Any]) -> str:
         if validated.status == "unsupported":
             if str(validated.uri or "").startswith("netsec://tool-inventory"):
                 summary += (
-                    " This URI is not a readable resource. Use tool_search or "
-                    "tool_inventory_query to inspect registered capabilities; "
-                    "resource_read only opens netsec://current-context, "
-                    "netsec://current-session, netsec://event/<id>, "
-                    "netsec://evidence/<id>, netsec://tool-result-envelope/<id> "
-                    "and netsec://artifacts/<relative-path>."
+                    " netsec://tool-inventory IS a supported read-only resource. "
+                    "An unsupported status here means the request mode or URI "
+                    "variant was not handled (for example mode=full on a large "
+                    "inventory). Retry with mode=head/jsonpath and max_chars, "
+                    "or use tool_search/tool_inventory_query for a narrower view."
                 )
             elif str(validated.uri or "").startswith("netsec://"):
                 summary += (
                     " Supported netsec:// virtual resources: current-context, "
-                    "current-session, event/<id>, evidence/<id>, "
-                    "tool-result-envelope/<id>, artifacts/<relative-path>. For "
-                    "tool capability metadata use tool_search/tool_detail/"
-                    "tool_inventory_query instead."
+                    "current-session, tool-inventory, tool-registration-templates, "
+                    "skills, knowledge, run-index, event/<id>, evidence/<id>, "
+                    "tool-result-envelope/<id>, assets, artifacts/<relative-path>. "
+                    "Retry with a supported mode (head/jsonpath) before falling "
+                    "back to tool_search/tool_detail/tool_inventory_query."
                 )
         elif validated.status == "not_found":
             summary += (

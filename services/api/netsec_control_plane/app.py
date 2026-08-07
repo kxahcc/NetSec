@@ -11506,7 +11506,7 @@ def create_app(
             request,
             skill_registry=active_skill_registry,
             model_config_store=active_model_config_store,
-            environ=os.environ,
+            environ=active_model_config_store.effective_environment(),
         )
 
     @app.get(
@@ -11816,11 +11816,14 @@ def create_app(
         actor_id: str = Query(default="operator", min_length=1, max_length=120),
     ) -> ActionRequest:
         active_store.get_engagement(engagement_id)
-        return _ensure_skill_publication_action_request(
-            engagement_id,
-            skill_name,
-            actor_id=actor_id,
-        )
+        try:
+            return _ensure_skill_publication_action_request(
+                engagement_id,
+                skill_name,
+                actor_id=actor_id,
+            )
+        except FileNotFoundError as exc:
+            raise ContractViolation(str(exc)) from exc
 
     @app.post("/skills/drafts/{skill_name}:review")
     def review_skill_draft(
@@ -11942,10 +11945,14 @@ def create_app(
                 if getattr(ref, "evidence_id", None)
             }.values()
         )
+        event_evidence = collect_evidence_refs(
+            assessment_refs=assessment.evidence_refs,
+            host_events=active_store.list_events(engagement_id),
+        )
         evidence_refs = tuple(
             {
                 ref.evidence_id: ref
-                for ref in (*assessment.evidence_refs, *candidate_evidence)
+                for ref in (*assessment.evidence_refs, *candidate_evidence, *event_evidence)
                 if getattr(ref, "evidence_id", None)
             }.values()
         )
@@ -28067,20 +28074,29 @@ def _recommend_skills_with_llm(
         status = model_config_store.get_role_status("supervisor")
     except ValueError:
         status = None
-    if status is None or not (status.base_url or status.provider):
+    if status is None or not status.configured or not status.model:
         return SkillRecommendationResponse(
             recommendations=(),
             total_skills=total,
             warnings=("No model is configured for skill recommendation; use skill_search manually.",),
         )
-
-    from langchain_core.messages import HumanMessage, SystemMessage
-
-    model = _build_knowledge_langchain_chat_model(
-        status,
-        environ=environ,
-        max_output_tokens=1400,
-        request_timeout=40.0,
+    api_key = environ.get(status.auth_env or "") if status.auth_env else ""
+    if status.auth_env and not api_key:
+        return SkillRecommendationResponse(
+            recommendations=(),
+            total_skills=total,
+            model=f"{status.provider}/{status.model}",
+            warnings=("No API key is configured for skill recommendation; use skill_search manually.",),
+        )
+    provider = build_provider(
+        LLMConfig(
+            provider=status.provider,
+            backend=status.backend,
+            model=status.model,
+            base_url=status.base_url or "",
+            api_path=status.api_path or "/chat/completions",
+            auth_env=status.auth_env or "",
+        )
     )
     context_lines = []
     for row in candidates:
@@ -28111,19 +28127,22 @@ def _recommend_skills_with_llm(
         + "\n".join(context_lines)
     )
     try:
-        answer = model.invoke([SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)])
-        parsed = _parse_llm_json_text(answer.content)
+        with _temporary_model_provider_environment(environ):
+            result = provider.chat(
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.1,
+            )
+        content = str(result.message.get("content") or "")
+        parsed = _parse_llm_json_text(content)
     except Exception as exc:  # noqa: BLE001 - recommendation is best-effort
-        raw_hint = ""
-        try:
-            raw_hint = f" raw={str(answer.content)[:160]!r}"
-        except Exception:  # noqa: BLE001 - answer may be unset
-            raw_hint = ""
         return SkillRecommendationResponse(
             recommendations=(),
             total_skills=total,
             model=f"{status.provider}/{status.model}",
-            warnings=(f"LLM recommendation failed ({type(exc).__name__}); use skill_search manually.{raw_hint}",),
+            warnings=(f"LLM recommendation failed ({type(exc).__name__}: {str(exc)[:200]}); use skill_search manually.",),
         )
     items = parsed.get("recommendations") if isinstance(parsed, dict) else parsed
     entries: list[SkillRecommendationEntry] = []
@@ -32341,6 +32360,12 @@ def _flow_steps(
     completed_runs: tuple[HostRunRecord, ...],
     current_phase: str = "",
 ) -> list[FlowStateStep]:
+    past_stage1 = current_phase in {
+        "stage2_handoff",
+        "host_run_start",
+        "host_pentest_running",
+        "host_run_review",
+    }
     return [
         FlowStateStep(
             step_id="engagement_scope",
@@ -32361,10 +32386,14 @@ def _flow_steps(
             status=(
                 "active"
                 if current_phase == "asset_review"
-                else ("done" if approved_assets and not candidate_assets else "pending")
+                else (
+                    "done"
+                    if (approved_assets and not candidate_assets) or (approved_assets and past_stage1)
+                    else "pending"
+                )
             ),
             detail=f"{len(approved_assets)} approved, {len(candidate_assets)} candidate, {len(approved_unassessed)} approved Web/domain asset(s) awaiting Web coverage.",
-            action_label="Approve/reject selected assets" if candidate_assets else None,
+            action_label="Approve/reject selected assets" if candidate_assets and not past_stage1 else None,
         ),
         FlowStateStep(
             step_id="web_surface",

@@ -211,8 +211,10 @@ export function AssetsPage({
     { id: "asset_discovery", label: L("generated.assetDiscovery") },
     { id: "asset_review", label: L("generated.assetReview") },
     { id: "web_surface", label: L("generated.webSurface") },
+    { id: "web_candidates", label: L("generated.webSecurityCandidates") },
     { id: "stage1_summary", label: L("generated.evidenceSummary") },
     { id: "stage2_handoff", label: L("generated.hostHandoff") },
+    { id: "host_runs", label: L("generated.hostRuns.78b20f45") },
   ].map(({ id, label }) => {
     const status = flowStepsById.get(id)?.status || "pending";
     return { id, label, done: status === "done", active: ["active", "ready"].includes(status) };
@@ -532,7 +534,7 @@ export function AssetsPage({
         </div>
         <div className="pipeline-status-strip">
           <span>
-            {L("generated.pipelinePhase")}: {flowState?.current_phase || "-"}
+            {L("generated.pipelinePhase")}: {flowPhaseLabel(flowState?.current_phase, L)}
           </span>
           <span>
             {L("generated.coverage")}: {coverageSummary}
@@ -1602,3 +1604,29 @@ function riskFlagLabel(value: string | null | undefined, L: (keyOrZh: string, pa
   return label ? L(label) : value || "-";
 }
 // Asset-specific presentation helpers end here.
+
+// Keep pipeline phase names localized across the Stage 1 flow states.
+function flowPhaseLabel(
+  value: string | null | undefined,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const labels: Record<string, string> = {
+    scope_confirmation: "phase.scope_confirmation",
+    asset_discovery: "generated.assetDiscovery",
+    passive_discovery: "generated.passiveDiscovery",
+    asset_review: "generated.assetReview",
+    web_surface_assessment: "generated.webSurface",
+    web_surface_coverage: "generated.webSurface",
+    safe_validation: "generated.safeValidation",
+    stage1_summary: "generated.evidenceSummary",
+    stage2_handoff: "generated.hostHandoff",
+    host_run_start: "generated.hostRunStart",
+    host_pentest: "generated.hostPentest",
+    host_pentest_running: "generated.hostPentestRunning",
+    host_run_review: "generated.hostRunReview",
+    evidence_judge: "generated.evidenceJudge.861771d3",
+    report: "generated.report.f5cb81dc",
+  };
+  const label = labels[String(value || "").toLowerCase()];
+  return label ? L(label) : String(value || "-");
+}

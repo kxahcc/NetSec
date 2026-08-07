@@ -164,6 +164,25 @@ def test_skill_distiller_blocks_draft_without_evidence_refs() -> None:
     assert evidence_check.severity == "blocker"
 
 
+def test_skill_distiller_allows_stage1_workflow_draft_without_evidence_refs() -> None:
+    result = SkillDistiller().distill(
+        SkillDistillationInput(
+            engagement_id="eng-skill-2b",
+            risk_mode=RiskMode.SAFE_MODE,
+            assets=(approved_asset(),),
+            web_surface=WebSurface(urls=("https://app.example.test",), services=("https",)),
+            candidate_findings=(),
+            evidence_refs=(),
+        ),
+        SkillDistillationRequest(success_level="stage1_candidate"),
+    )
+
+    assert result.ready_for_review is True
+    evidence_check = next(check for check in result.checks if check.check_id == "evidence_refs")
+    assert evidence_check.passed is False
+    assert evidence_check.severity == "warning"
+
+
 def test_skill_draft_store_saves_and_approves_runtime_skill(tmp_path: Path) -> None:
     evidence = evidence_ref()
     result = SkillDistiller().distill(

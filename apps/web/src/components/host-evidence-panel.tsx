@@ -1,5 +1,6 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { useState } from "react";
 import { CloseCircleOutlined, EyeOutlined, FileTextOutlined, ReloadOutlined, SettingOutlined } from "@ant-design/icons";
 import { Button, Input, Select, Space } from "antd";
 
@@ -24,6 +25,7 @@ import {
 
 export function HostEvidencePanel(props: HostEvidencePanelProps) {
   const { locale, L } = useI18n();
+  const [handoffOpen, setHandoffOpen] = useState(false);
   const {
     hostModelReady,
     selectedSkillRefs,
@@ -245,9 +247,16 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                           <div className="tool-call-strip compact-tool-strip">
                             <span>{L("generated.tools.d0cfd990")} {task.tool_intent_count}</span>
                             <span>{L("generated.resources")} {task.resource_read_intent_count}</span>
-                            {task.reasoning_patterns?.slice(0, 2).map((pattern: string) => (
-                              <span key={`${task.task_id}-${pattern}`}>{reasoningPatternLabel(pattern, L)}</span>
-                            ))}
+                            {(task.reasoning_patterns || [])
+                              .map((pattern: string) => ({
+                                pattern,
+                                label: reasoningPatternLabel(pattern, L),
+                              }))
+                              .filter(({ pattern, label }: { pattern: string; label: string }) => Boolean(label) && label !== pattern)
+                              .slice(0, 2)
+                              .map(({ label }: { label: string }, index: number) => (
+                                <span key={`${task.task_id}-pattern-${index}`}>{label}</span>
+                              ))}
                           </div>
                           <Button
                             size="small"
@@ -378,11 +387,16 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
             <Empty>{recoveryNotice}</Empty>
           )}
           {handoffPreview ? (
-            <AdvancedSection title={L("generated.viewHostHandoffSummary")} className="compact-advanced">
+            <div className="compact-advanced">
+              <Button size="small" icon={<FileTextOutlined />} onClick={() => setHandoffOpen((open) => !open)}>
+                {L("generated.viewHostHandoffSummary")}
+              </Button>
+              {handoffOpen ? (
                 <div className="handoff-summary-view markdown-body">
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{handoffPreview}</ReactMarkdown>
                 </div>
-            </AdvancedSection>
+              ) : null}
+            </div>
           ) : null}
           <AdvancedSection
             title={L("generated.currentHostMissionEvidenceAndArtifacts")}

@@ -165,7 +165,7 @@ def test_root_plugins_and_indexed_vendor_plugins_share_one_lazy_catalog() -> Non
             mode="json",
             exclude={"body", "path", "created_at", "updated_at"},
         )
-        (vendor_root / ".netsec-skill-index.json").write_text(
+        (vendor_root / "index.json").write_text(
             json.dumps(
                 {
                     "schema_version": "netsec.skill_index/1",

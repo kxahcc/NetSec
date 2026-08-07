@@ -211,7 +211,7 @@ Knowledge 被标记为 `source=knowledge`、`evidence_eligible=false`，只能�
 
 ## 11. Skills 与学习闭环
 
-系统维护两类 Skill：技能插件（用户创建、外部下载、精选包）与测试经验（成功任务自动沉淀，审核后发布）。普通插件放在 `skills/<name>/SKILL.md`，无需维护总索引；大型集合可携带 `.netsec-skill-index.json`。
+系统维护两类 Skill：技能插件（用户创建、外部下载、精选包）与测试经验（成功任务自动沉淀，审核后发布）。普通插件放在 `skills/<name>/SKILL.md`，无需维护总索引；大型集合可携带 `index.json`。
 
 精选实战 Skill 包括：`waf-challenge-bypass`（瑞数/Cloudflare/Akamai 等反爬挑战）、`captcha-challenge-handling`（验证码/2FA/OTP 验证墙）、`credential-leak-search`（GitHub/OSINT 公开凭据泄露检索与单次受控登录）、`spa-js-surface-mapping`（JS 重型/SPA 页面网络面与 API 端点挖掘）、`exposed-source-and-config-discovery`（.git/.env/备份/Swagger/Actuator 泄露）、`file-upload-validation`（上传通道校验探测）、`web-request-crafting`（请求构造与重放）等。
 

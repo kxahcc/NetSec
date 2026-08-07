@@ -64,7 +64,7 @@ try {
         "skills/TRAILOFBITS_LICENSE",
         "skills/cyberstrike/SOURCE.md",
         "skills/cyberstrike/LICENSE",
-        "skills/cyberstrike/.netsec-skill-index.json"
+        "skills/cyberstrike/index.json"
     )
     $excludedRuntimePaths = @(
         "artifacts/",
