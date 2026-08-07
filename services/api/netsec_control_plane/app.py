@@ -17520,6 +17520,35 @@ def create_app(
             raise ContractViolation(f"unknown agent runtime task {task_id}")
         return task
 
+    def _runtime_task_light_by_id(engagement_id: str, task_id: str) -> AgentRuntimeTask:
+        """Resolve a runtime task from recent events without rebuilding the
+        whole engagement snapshot.
+
+        Model-stream/model-call/tool-loop writes happen multiple times per LLM
+        turn; rebuilding the full runtime projection for each POST serialized
+        the agent loop.  The task's durable identity fields live in its
+        ``task_created`` event, which is enough for these write endpoints.
+        """
+
+        try:
+            events = active_store.list_recent_events(engagement_id, limit=600)
+        except Exception:  # noqa: BLE001 - fall back to the full projection.
+            return self._runtime_task_by_id(engagement_id, task_id)
+        for event in reversed(events):
+            if event.event_type != "agent_runtime.task_created":
+                continue
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            task_payload = payload.get("task")
+            if not isinstance(task_payload, dict):
+                continue
+            if str(task_payload.get("task_id") or "") != task_id:
+                continue
+            try:
+                return AgentRuntimeTask.model_validate(task_payload)
+            except ValueError:
+                continue
+        return self._runtime_task_by_id(engagement_id, task_id)
+
     def _runtime_task_input_evidence_context(
         engagement_id: str,
         task: AgentRuntimeTask,
@@ -17963,7 +17992,7 @@ def create_app(
         task_id: str,
         request: AgentModelCallEventRequest,
     ) -> AgentEvent:
-        task = _runtime_task_by_id(engagement_id, task_id)
+        task = _runtime_task_light_by_id(engagement_id, task_id)
         event_type = f"agent_runtime.model_call_{request.status}"
         return active_store.append_event(
             engagement_id,
@@ -18005,7 +18034,7 @@ def create_app(
         task_id: str,
         request: AgentModelStreamDeltaRequest,
     ) -> AgentModelStreamTailResponse:
-        task = _runtime_task_by_id(engagement_id, task_id)
+        task = _runtime_task_light_by_id(engagement_id, task_id)
         key = f"{engagement_id}:{task_id}:{request.execution_id}"
         with model_stream_lock:
             entries = model_stream_store.setdefault(key, deque())
@@ -18043,7 +18072,7 @@ def create_app(
         execution_id: str = Query(default="", max_length=180),
         after: int = Query(default=0, ge=0),
     ) -> AgentModelStreamTailResponse:
-        _runtime_task_by_id(engagement_id, task_id)
+        _runtime_task_light_by_id(engagement_id, task_id)
         tail = _model_stream_tail(f"{engagement_id}:{task_id}:{execution_id}", after)
         return AgentModelStreamTailResponse(
             engagement_id=engagement_id,
@@ -18101,7 +18130,7 @@ def create_app(
         task_id: str,
         request: AgentToolLoopTurnRequest,
     ) -> AgentToolLoopTurnResponse:
-        task = _runtime_task_by_id(engagement_id, task_id)
+        task = _runtime_task_light_by_id(engagement_id, task_id)
         for envelope in request.tool_result_envelopes:
             exchange = exchange_from_envelope(
                 envelope,
@@ -18542,7 +18571,7 @@ def create_app(
         task_id: str,
         limit: int = Query(default=50, ge=1, le=500),
     ) -> AgentToolLoopHistoryResponse:
-        task = _runtime_task_by_id(engagement_id, task_id)
+        task = _runtime_task_light_by_id(engagement_id, task_id)
         turns = _agent_tool_loop_turn_records(
             active_store.list_recent_events(engagement_id, limit=2000),
             task_id=task_id,
