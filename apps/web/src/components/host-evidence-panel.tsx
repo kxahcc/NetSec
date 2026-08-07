@@ -253,6 +253,7 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                     );
                     const renderProofCard = (task: any) => {
                       const taskNeedsGate = task.status === "waiting_user";
+                      const taskHasExecution = !["ready", "planned"].includes(String(task.status || ""));
                       return (
                         <div className={`host-proof-step-card ${taskNeedsGate ? "needs-gate" : ""}`} key={task.task_id}>
                           <div className="worker-report-head">
@@ -280,6 +281,8 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                           <Button
                             size="small"
                             icon={<EyeOutlined />}
+                            disabled={!taskHasExecution}
+                            title={taskHasExecution ? undefined : L("generated.notExecutedYet")}
                             onClick={() =>
                               runAction(
                                 () => loadRuntimeTaskExecutionEnvelope(task.task_id),
@@ -287,7 +290,7 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                               )
                             }
                           >
-                            {L("generated.viewSummary")}
+                            {taskHasExecution ? L("generated.viewSummary") : L("generated.notExecutedYet")}
                           </Button>
                         </div>
                       );

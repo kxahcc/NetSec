@@ -306,3 +306,34 @@
     flex-direction: column;
   }
 }
+
+.knowledge-index-runs-section {
+  margin-top: 0.75rem;
+}
+
+.knowledge-index-runs {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.knowledge-index-run-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid rgba(214, 224, 230, 0.86);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.9);
+  font-size: 0.84rem;
+}
+
+.knowledge-index-run-backend {
+  font-weight: 600;
+}
+
+.knowledge-index-run-time {
+  margin-left: auto;
+  color: var(--muted);
+  white-space: nowrap;
+}

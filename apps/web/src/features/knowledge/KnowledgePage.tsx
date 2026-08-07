@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api";
 import { KnowledgeCatalogPanel, KnowledgeGatewayPanel } from "../../components/knowledge-board";
-import { WorkspaceOverview } from "../../components/product-workspace";
+import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
 import { KnowledgeDocumentWorkspace } from "./KnowledgeDocumentWorkspace";
 import { KnowledgeGraphWorkspace } from "./KnowledgeGraphWorkspace";
 import { KnowledgeRetrievalWorkspace } from "./KnowledgeRetrievalWorkspace";
@@ -82,17 +82,29 @@ export function KnowledgePage({
           </Space>
         }
       />
-      {(indexRunsQuery.data?.index_runs || []).length ? (
-        <div className="knowledge-index-runs">
-          <h4>{L("generated.knowledgeRecentIndexRuns")}</h4>
-          {(indexRunsQuery.data?.index_runs || []).slice(0, 5).map((run: any) => (
-            <div key={run.index_id}>
-              {run.backend} · sources={run.source_count} · chunks={run.chunk_count} ·{" "}
-              {new Date(run.created_at).toLocaleString()}
-            </div>
-          ))}
-        </div>
-      ) : null}
+      <AdvancedSection
+        title={L("generated.knowledgeRecentIndexRuns")}
+        meta={`${(indexRunsQuery.data?.index_runs || []).length} ${L("generated.indexRuns.274e3ded")}`}
+        className="knowledge-index-runs-section"
+        defaultOpen={Boolean(indexRunsQuery.data?.index_runs?.length)}
+      >
+        {(indexRunsQuery.data?.index_runs || []).length ? (
+          <div className="knowledge-index-runs">
+            {(indexRunsQuery.data?.index_runs || []).slice(0, 8).map((run: any) => (
+              <div className="knowledge-index-run-row" key={run.index_id}>
+                <span className="knowledge-index-run-backend">{run.backend}</span>
+                <span>{L("generated.sources")}: {run.source_count}</span>
+                <span>{L("generated.chunks")}: {run.chunk_count}</span>
+                <span className="knowledge-index-run-time">
+                  {run.created_at ? new Date(run.created_at).toLocaleString() : "-"}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="muted">{L("generated.noIndexRunYetConfigureKnowledgeStorageAndRebuildTheIndex")}</p>
+        )}
+      </AdvancedSection>
       <Tabs
         className="knowledge-main-tabs"
         defaultActiveKey="documents"

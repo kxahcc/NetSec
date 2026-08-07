@@ -59,6 +59,8 @@ class EngagementReportResponse(BaseModel):
     reviewed_at: datetime | None = None
     reviewed_by: str = ""
     finalized_at: datetime | None = None
+    deleted_at: datetime | None = None
+    deleted_by: str = ""
     review_notes: str = ""
     supersedes_report_id: str = ""
     superseded_by: str = ""
@@ -259,10 +261,25 @@ def transition_report(
     }
     if status == "in_review":
         update.update({"submitted_at": now, "submitted_by": actor_id})
+        update.update({"reviewed_at": None, "reviewed_by": "", "finalized_at": None})
     elif status == "final":
         update.update({"reviewed_at": now, "reviewed_by": actor_id, "finalized_at": now})
     elif status == "superseded":
         update.update({"superseded_by": superseded_by})
+    elif status == "deleted":
+        update.update({"deleted_at": now, "deleted_by": actor_id})
+    elif status == "draft":
+        update.update(
+            {
+                "submitted_at": None,
+                "submitted_by": "",
+                "reviewed_at": None,
+                "reviewed_by": "",
+                "finalized_at": None,
+                "deleted_at": None,
+                "deleted_by": "",
+            }
+        )
     transitioned = report.model_copy(update=update)
     return transitioned, report_lifecycle_revision(transitioned)
 
@@ -290,6 +307,8 @@ def report_lifecycle_revision(report: EngagementReportResponse) -> ReportLifecyc
         reviewed_at=report.reviewed_at,
         reviewed_by=report.reviewed_by,
         finalized_at=report.finalized_at,
+        deleted_at=report.deleted_at,
+        deleted_by=report.deleted_by,
         review_notes=report.review_notes,
         supersedes_report_id=report.supersedes_report_id,
         superseded_by=report.superseded_by,

@@ -889,6 +889,16 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  reopenReport: (reportId: string, body: unknown) =>
+    requestJson(`/reports/${encodeURIComponent(reportId)}:reopen`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteReportRevision: (reportId: string, body: unknown) =>
+    requestJson(`/reports/${encodeURIComponent(reportId)}:delete`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   hostRuns: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs`),
   hostStageFrameworkState: (engagementId: string, runId: string) =>
     requestJson(

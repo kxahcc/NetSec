@@ -144,10 +144,10 @@ function ReportTaskList({
   selectedMissionId: string;
   onSelectReport: (mission: Mission) => Promise<unknown> | unknown;
 }) {
-  const reportTasks = missions.filter((mission) => Boolean(mission.report_id && mission.report_status));
+  const reportTasks = missions.filter((mission) => mission.report_id && mission.report_status === "final");
   return (
-    <Panel title={L("generated.reports.a2efd8fd")} eyebrow={L("generated.byTest")} span="span-4" className="report-task-list-panel">
-      {!reportTasks.length ? <Empty>{L("generated.reportsAppearHereAfterATestProducesEvidence")}</Empty> : null}
+    <Panel title={L("generated.reports.a2efd8fd")} eyebrow={L("generated.byTest")} span="span-6" className="report-task-list-panel">
+      {!reportTasks.length ? <Empty>{L("report.lifecycle.noPublished")}</Empty> : null}
       {reportTasks.length ? (
         <div className="report-task-list" role="list">
           {reportTasks.map((mission) => {

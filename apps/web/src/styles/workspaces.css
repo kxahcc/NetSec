@@ -1856,6 +1856,26 @@ tr.row-selected td {
   background: var(--surface-selected, #f4f8ff);
 }
 
+.report-lifecycle-group {
+  margin-top: 0.9rem;
+}
+
+.report-lifecycle-group-title {
+  margin: 0 0 0.35rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.report-lifecycle-group .report-lifecycle-list {
+  margin-top: 0.35rem;
+  max-height: 340px;
+}
+
+.report-lifecycle-archived {
+  opacity: 0.78;
+}
+
 .skill-performance-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

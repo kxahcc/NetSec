@@ -631,7 +631,11 @@ from .spa_snapshot import (
     SpaSnapshotListResponse,
     SpaSnapshotStore,
 )
-from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
+from .stage2_readiness import (
+    is_direct_host_stage2_asset,
+    stage2_ready_assets,
+    stage2_web_coverage_missing_assets,
+)
 from .sql_store import create_control_plane_store
 from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
 from .tool_capabilities import (
@@ -4069,15 +4073,19 @@ def create_app(
     def _transition_persisted_report(
         report_id: str,
         *,
-        status: Literal["in_review", "final"],
+        status: Literal["in_review", "final", "draft", "deleted"],
         actor_id: str,
         note: str = "",
     ) -> EngagementReportResponse:
         current = _report_snapshot_by_id(report_id)
-        if status == "in_review" and current.lifecycle_status != "draft":
-            raise ContractViolation("only a draft report can be submitted for review")
+        if status == "in_review" and current.lifecycle_status not in {"draft", "final"}:
+            raise ContractViolation("only a draft or finalized report can enter review")
         if status == "final" and current.lifecycle_status != "in_review":
             raise ContractViolation("only an in-review report can be finalized")
+        if status == "draft" and current.lifecycle_status not in {"in_review", "final"}:
+            raise ContractViolation("only an in-review or finalized report can be rolled back to draft")
+        if status == "deleted" and current.lifecycle_status not in {"draft", "superseded"}:
+            raise ContractViolation("only a draft or superseded report revision can be deleted")
         if status == "final":
             projection = _report_lifecycle_projection(
                 engagement_id=current.engagement_id,
@@ -11351,6 +11359,28 @@ def create_app(
             status="final",
             actor_id=request.actor_id,
             note=request.note,
+        )
+
+    @app.post("/reports/{report_id}:reopen", response_model=EngagementReportResponse)
+    def reopen_report(report_id: str, request: ReportReviewRequest) -> EngagementReportResponse:
+        current = _report_snapshot_by_id(report_id)
+        target = "draft" if current.lifecycle_status == "in_review" else "in_review" if current.lifecycle_status == "final" else None
+        if target is None:
+            raise ContractViolation("only an in-review or finalized report can be reopened")
+        return _transition_persisted_report(
+            report_id,
+            status=target,
+            actor_id=request.actor_id,
+            note=request.note or f"Reopened by operator from {current.lifecycle_status}.",
+        )
+
+    @app.post("/reports/{report_id}:delete", response_model=EngagementReportResponse)
+    def delete_report_revision(report_id: str, request: ReportReviewRequest) -> EngagementReportResponse:
+        return _transition_persisted_report(
+            report_id,
+            status="deleted",
+            actor_id=request.actor_id,
+            note=request.note or "Deleted by operator.",
         )
 
     @app.get("/web-intel/passive-discovery/tools", response_model=PassiveToolAvailabilityResponse)
@@ -32137,6 +32167,17 @@ def _build_flow_state(
         "host_pentest_running",
         "host_run_review",
     }
+    direct_ready_assets = tuple(
+        asset for asset in approved_assets if is_direct_host_stage2_asset(asset)
+    )
+    handoff_ready_asset_ids = tuple(
+        dict.fromkeys(
+            (
+                *(asset.asset_id for asset in approved_assessed if handoff_released),
+                *(asset.asset_id for asset in direct_ready_assets),
+            )
+        )
+    )
     web_assets = tuple(
         asset
         for asset in approved_assets
@@ -32175,10 +32216,8 @@ def _build_flow_state(
     result = FlowStateResponse(
         engagement_id=engagement_id,
         current_phase=current_phase,
-        ready_for_handoff=bool(approved_assessed) and handoff_released,
-        handoff_ready_asset_ids=(
-            tuple(asset.asset_id for asset in approved_assessed) if handoff_released else ()
-        ),
+        ready_for_handoff=bool(handoff_ready_asset_ids),
+        handoff_ready_asset_ids=handoff_ready_asset_ids,
         web_coverage_missing_asset_ids=tuple(asset.asset_id for asset in approved_unassessed),
         blockers=tuple(blockers),
         recommended_actions=tuple(recommended_actions),
@@ -32188,7 +32227,7 @@ def _build_flow_state(
             "approved_asset_count": len(approved_assets),
             "rejected_asset_count": len(rejected_assets),
             "assessed_asset_count": len(assessed_ids),
-            "handoff_ready_asset_count": len(approved_assessed) if handoff_released else 0,
+            "handoff_ready_asset_count": len(handoff_ready_asset_ids),
             "approved_unassessed_asset_count": len(approved_unassessed),
             "candidate_finding_count": len(candidate_findings),
             "evidence_ref_count": len(evidence_refs),
@@ -32335,6 +32374,10 @@ def _flow_recommendations(
         recommendations.append("Review Web Security Candidates and select Skills that match the observed technologies and finding families.")
     if approved_assessed and not host_runs and current_phase == "stage2_handoff":
         recommendations.append("Preview handoff, verify scope/model/commands, then prepare isolated Host Agent runs.")
+    if any(is_direct_host_stage2_asset(asset) for asset in approved_assets) and not host_runs:
+        recommendations.append(
+            "Direct IP/service assets are Stage2-ready: select one and prepare a Host run without waiting for Web probing."
+        )
     if prepared_runs:
         recommendations.append("Keep prepared Host Missions scheduled while the shared Agent runtime activates them automatically.")
     if running_runs:
@@ -32366,6 +32409,12 @@ def _flow_steps(
         "host_pentest_running",
         "host_run_review",
     }
+    approved_web_assets = tuple(
+        asset for asset in approved_assets if not is_direct_host_stage2_asset(asset)
+    )
+    direct_ready_assets = tuple(
+        asset for asset in approved_assets if is_direct_host_stage2_asset(asset)
+    )
     return [
         FlowStateStep(
             step_id="engagement_scope",
@@ -32398,14 +32447,28 @@ def _flow_steps(
         FlowStateStep(
             step_id="web_surface",
             title="Web surface assessment",
-            status="done" if assessment and not approved_unmeasured else ("active" if approved_assets else "pending"),
-            detail=(
-                f"{len(assessment.asset_ids) if assessment else 0} asset(s) covered by latest Web assessment; "
-                f"{len(approved_unmeasured)} approved Web/domain asset(s) not measured yet; "
-                f"{max(0, len(approved_unassessed) - len(approved_unmeasured))} measured without live response "
-                "(not handoff-ready). Direct IP/service assets may continue via Host review."
+            status=(
+                "done"
+                if not approved_web_assets
+                else "done"
+                if assessment and not approved_unmeasured
+                else ("active" if approved_web_assets else "pending")
             ),
-            action_label="Run web surface probe" if approved_unmeasured or (approved_assets and assessment is None) else None,
+            detail=(
+                "No Web/domain assets; direct IP/service assets enter Host directly."
+                if not approved_web_assets
+                else (
+                    f"{len(assessment.asset_ids) if assessment else 0} asset(s) covered by latest Web assessment; "
+                    f"{len(approved_unmeasured)} approved Web/domain asset(s) not measured yet; "
+                    f"{max(0, len(approved_unassessed) - len(approved_unmeasured))} measured without live response "
+                    "(not handoff-ready). Direct IP/service assets may continue via Host review."
+                )
+            ),
+            action_label=(
+                "Run web surface probe"
+                if approved_web_assets and (approved_unmeasured or (approved_web_assets and assessment is None))
+                else None
+            ),
         ),
         FlowStateStep(
             step_id="web_candidates",
@@ -32436,9 +32499,16 @@ def _flow_steps(
             status=(
                 "done"
                 if host_runs
-                else ("ready" if current_phase == "stage2_handoff" else ("blocked" if approved_assets else "pending"))
+                else (
+                    "ready"
+                    if current_phase == "stage2_handoff" or direct_ready_assets
+                    else ("blocked" if approved_assets else "pending")
+                )
             ),
-            detail=f"{len(approved_assessed)} Stage2-ready approved asset(s) can enter Host Pentest handoff.",
+            detail=(
+                f"{len(approved_assessed)} Stage2-ready approved asset(s) "
+                f"({len(direct_ready_assets)} direct IP/service) can enter Host Pentest handoff."
+            ),
             action_label="Preview handoff / Prepare Host run" if approved_assessed and not host_runs else None,
         ),
         FlowStateStep(
