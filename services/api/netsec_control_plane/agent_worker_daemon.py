@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import socket
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -9,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from .agent_worker_runner import AgentWorkerRunnerConfig, run_agent_worker_runner
+from .agent_worker_runner import AgentWorkerExecutionError, AgentWorkerRunnerConfig, run_agent_worker_runner
 from .agent_runtime_config import load_agent_runtime_limits
 from .worker_pool_runner import UrlLibJsonHttpClient
 
@@ -356,54 +357,60 @@ class AgentWorkerDaemon:
         max_total_turns: int,
         demo_mode: bool = False,
     ) -> Any:
-        return run_agent_worker_runner(
-            AgentWorkerRunnerConfig(
-                control_plane_url=self.config.control_plane_url,
-                engagement_id=engagement_id,
-                actor_id="embedded_agent_worker",
-                runner_id=f"{self.config.runner_id}:w{runner_index}",
-                config_path=self.config.config_path,
-                tools_path=self.config.tools_path,
-                model_secret_path=self.config.model_secret_path,
-                # In parallel mode each thread claims exactly one task per pass
-                # so no single worker drains the ready queue.  Serial mode keeps
-                # the historical batch cap.
-                max_tasks=1 if runner_index > 0 or max_parallel > 1 else max_tasks,
-                max_turns_per_task=max_turns,
-                max_total_turns_per_task=max_total_turns,
-                max_task_wall_clock_seconds=self.config.max_task_wall_clock_seconds,
-                interval_seconds=0.0,
-                execute_tools=False if demo_mode else self.config.execute_tools,
-                dry_run_llm=demo_mode,
-                allow_model_dry_run_fallback=demo_mode,
-                recorded_llm_path=self.config.recorded_llm_path if demo_mode else "",
-                recorded_llm_strict=False if demo_mode else True,
-                # Planned Host nodes are visible on the runtime board,
-                # but only the graph-released `ready` node is eligible
-                # for the production worker.
-                include_planned=False,
-                # The embedded daemon already exposes its live state
-                # through /system/status.  Emitting runner lifecycle
-                # events for every bounded empty poll produced two
-                # durable heartbeats per poll and drowned the product
-                # event stream. External long-lived workers keep their
-                # own heartbeats; the in-process scheduler does not.
-                heartbeat_enabled=False,
-                persistent_runner=True,
-                http_timeout_seconds=self.config.http_timeout_seconds,
-                # A timed-out HTTP request may still be running in the
-                # server thread. The execution-envelope endpoint now
-                # owns bounded degradation and single-flight reuse, so
-                # retrying one transient client timeout is cheap and
-                # prevents a healthy task from falling into a repair
-                # gate merely because the HTTP response raced the
-                # server-side work.
-                max_context_assembly_retries=1,
-                reason="embedded product Agent worker daemon",
-            ),
-            client=client,
-            stop_requested=self._stop.is_set,
-        )
+        try:
+            return run_agent_worker_runner(
+                AgentWorkerRunnerConfig(
+                    control_plane_url=self.config.control_plane_url,
+                    engagement_id=engagement_id,
+                    actor_id="embedded_agent_worker",
+                    runner_id=f"{self.config.runner_id}:w{runner_index}",
+                    config_path=self.config.config_path,
+                    tools_path=self.config.tools_path,
+                    model_secret_path=self.config.model_secret_path,
+                    # In parallel mode each thread claims exactly one task per pass
+                    # so no single worker drains the ready queue.  Serial mode keeps
+                    # the historical batch cap.
+                    max_tasks=1 if runner_index > 0 or max_parallel > 1 else max_tasks,
+                    max_turns_per_task=max_turns,
+                    max_total_turns_per_task=max_total_turns,
+                    max_task_wall_clock_seconds=self.config.max_task_wall_clock_seconds,
+                    interval_seconds=0.0,
+                    execute_tools=False if demo_mode else self.config.execute_tools,
+                    dry_run_llm=demo_mode,
+                    allow_model_dry_run_fallback=demo_mode,
+                    recorded_llm_path=self.config.recorded_llm_path if demo_mode else "",
+                    recorded_llm_strict=False if demo_mode else True,
+                    # Planned Host nodes are visible on the runtime board,
+                    # but only the graph-released `ready` node is eligible
+                    # for the production worker.
+                    include_planned=False,
+                    # The embedded daemon already exposes its live state
+                    # through /system/status.  Emitting runner lifecycle
+                    # events for every bounded empty poll produced two
+                    # durable heartbeats per poll and drowned the product
+                    # event stream. External long-lived workers keep their
+                    # own heartbeats; the in-process scheduler does not.
+                    heartbeat_enabled=False,
+                    persistent_runner=True,
+                    http_timeout_seconds=self.config.http_timeout_seconds,
+                    # A timed-out HTTP request may still be running in the
+                    # server thread. The execution-envelope endpoint now
+                    # owns bounded degradation and single-flight reuse, so
+                    # retrying one transient client timeout is cheap and
+                    # prevents a healthy task from falling into a repair
+                    # gate merely because the HTTP response raced the
+                    # server-side work.
+                    max_context_assembly_retries=1,
+                    reason="embedded product Agent worker daemon",
+                ),
+                client=client,
+                stop_requested=self._stop.is_set,
+            )
+        except Exception as exc:  # noqa: BLE001 - worker failures must be visible.
+            import traceback
+
+            traceback.print_exc(file=sys.stderr)
+            raise AgentWorkerExecutionError(stage="daemon_worker", cause=exc) from exc
 
     def _continue_authoritative_graphs(self, client: UrlLibJsonHttpClient, *, engagement_id: str, tasks: tuple[Any, ...]) -> None:
         if not tasks:
