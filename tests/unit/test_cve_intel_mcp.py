@@ -6,7 +6,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from netsec_control_plane.app import _cve_candidates_from_mcp_payload  # noqa: E402
+from netsec_control_plane.app import (  # noqa: E402
+    _cve_candidates_from_mcp_payload,
+    _validate_external_mcp_tool_arguments,
+)
+
+
+class _FakeToolSchema:
+    def __init__(self, input_schema: dict) -> None:
+        self.input_schema = input_schema
 
 
 def test_cve_parser_extracts_ids_from_text_content() -> None:
@@ -81,3 +89,16 @@ def test_cve_parser_returns_empty_without_ids() -> None:
         )
         == []
     )
+
+
+def test_mcp_argument_validation_reports_missing_required_and_aliases() -> None:
+    schema = _FakeToolSchema(
+        {
+            "type": "object",
+            "properties": {"cveId": {"type": "string"}, "limit": {"type": "number"}},
+            "required": ["cveId"],
+        }
+    )
+    assert "cveId" in _validate_external_mcp_tool_arguments(schema, {"component": "apache"})
+    assert _validate_external_mcp_tool_arguments(schema, {"cve_id": "CVE-2021-44228"}) == ""
+    assert _validate_external_mcp_tool_arguments(schema, {"cveId": "CVE-2021-44228"}) == ""

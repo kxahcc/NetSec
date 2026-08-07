@@ -15,6 +15,44 @@ from .learning import SkillLearningStore
 from .models import NetSecSkill, SkillKind, SkillRecommendation, SkillRecommendationContext, SkillStatus
 
 
+_PHASE_FALLBACK_SKILLS: dict[str, tuple[str, ...]] = {
+    "web": (
+        "web-request-crafting",
+        "waf-challenge-bypass",
+        "attack-ssrf",
+        "attack-ssti",
+        "attack-xxe",
+        "attack-cors",
+        "credential-leak-search",
+        "insecure-defaults",
+        "file-upload-validation",
+    ),
+    "host": (
+        "attack-race-condition",
+        "attack-prototype-pollution",
+        "attack-jwt",
+        "attack-open-redirect",
+        "attack-graphql",
+    ),
+    "general": (
+        "web-request-crafting",
+        "waf-challenge-bypass",
+        "credential-leak-search",
+        "insecure-defaults",
+        "variant-analysis",
+    ),
+}
+
+
+def _phase_fallback_skill_names(phase: str) -> tuple[str, ...]:
+    normalized = str(phase or "").strip().lower()
+    if "web" in normalized or "surface" in normalized or "validation" in normalized:
+        return _PHASE_FALLBACK_SKILLS["web"]
+    if "host" in normalized or "pentest" in normalized or "rce" in normalized:
+        return _PHASE_FALLBACK_SKILLS["host"]
+    return _PHASE_FALLBACK_SKILLS["general"]
+
+
 STANDARD_SKILL_NAME_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
 LOADABLE_SKILL_RESOURCE_SUFFIXES = frozenset(
     {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".csv", ".xml", ".html", ".py", ".sh", ".ps1", ".js", ".ts"}
@@ -452,6 +490,33 @@ class SkillRegistry:
                     )
                 )
         recommendations = _select_best_version_per_skill(recommendations)
+        if not recommendations:
+            # Fresh targets often have no technology/finding overlap yet (e.g.
+            # Stage 1 before candidate findings exist). Never starve the agent:
+            # fall back to a phase-appropriate baseline set of curated skills.
+            fallback_names = _phase_fallback_skill_names(context.phase)
+            existing = {skill.name for skill in self.list_skills(statuses=(SkillStatus.APPROVED,))}
+            for name in fallback_names:
+                if name not in existing:
+                    continue
+                try:
+                    skill = self.get_skill(name)
+                except FileNotFoundError:
+                    continue
+                if skill.kind is SkillKind.EXPERIENCE:
+                    continue
+                recommendations.append(
+                    SkillRecommendation(
+                        skill=skill,
+                        score=1,
+                        ranking_score=1.0,
+                        reasons=(f"phase_fallback:{context.phase or 'general'}",),
+                        learning_sample_count=0,
+                        learning_success_rate=0.0,
+                        learning_evidence_acceptance_rate=0.0,
+                        learning_failure_categories={},
+                    )
+                )
         return tuple(
             sorted(recommendations, key=_recommendation_sort_key)[
                 : context.max_results
@@ -671,6 +736,23 @@ def _score_skill(skill: NetSecSkill, context: SkillRecommendationContext) -> tup
         elif skill.risk == context.risk_mode:
             score += 1
             reasons.append(f"risk:{context.risk_mode.value}")
+    context_terms = [
+        str(term)
+        for term in (*context.technologies, *context.services, *context.vulnerability_families)
+        if str(term or "").strip()
+    ]
+    for tag in skill.tags:
+        tag_lower = tag.lower()
+        if any(term.lower() in tag_lower or tag_lower in term.lower() for term in context_terms):
+            score += 3
+            reasons.append(f"tag:{tag}")
+            break
+    phase = str(context.phase or "").strip()
+    if phase:
+        phase_tokens = {token for part in phase.split("_") for token in (part,)}
+        if any(token in tag.lower() for tag in skill.tags for token in phase_tokens if token):
+            score += 1
+            reasons.append(f"phase:{phase}")
     return score, reasons
 
 
