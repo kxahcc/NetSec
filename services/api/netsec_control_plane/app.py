@@ -27393,7 +27393,10 @@ def _build_agent_context_response(
     forced_skill_contents: list[AgentForcedSkillContent] = []
     for ref in skill_refs:
         try:
-            selected_skill = skill_registry.get_skill(_skill_name_from_ref(ref))
+            selected_skill = skill_registry.get_skill(
+                _skill_name_from_ref(ref),
+                allow_full_library=False,
+            )
         except FileNotFoundError:
             continue
         selected_skill_key = (selected_skill.name, selected_skill.version)

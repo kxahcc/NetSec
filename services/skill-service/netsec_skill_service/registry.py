@@ -118,6 +118,7 @@ class SkillRegistry:
         self._full_library_cache: tuple[NetSecSkill, ...] | None = None
         self._full_library_signature: tuple[tuple[str, int, int], ...] | None = None
         self._full_library_total: int | None = None
+        self._full_library_build_lock = threading.Lock()
 
     def list_skills(
         self,
@@ -143,14 +144,20 @@ class SkillRegistry:
                     seen.add(key)
         return tuple(sorted(loaded, key=lambda item: (item.name, item.version)))
 
-    def get_skill(self, name: str, *, include_disabled: bool = False) -> NetSecSkill:
+    def get_skill(
+        self,
+        name: str,
+        *,
+        include_disabled: bool = False,
+        allow_full_library: bool = True,
+    ) -> NetSecSkill:
         normalized = name.strip().lower()
         matches = [
             skill
             for skill in self.list_skills(statuses=(SkillStatus.APPROVED,), include_disabled=include_disabled)
             if skill.name == normalized
         ]
-        if not matches:
+        if not matches and allow_full_library:
             matches = [
                 skill
                 for skill in self._full_library()
@@ -219,6 +226,18 @@ class SkillRegistry:
                 return self._full_library_cache
 
         paths = [Path(item[0]) for item in signature]
+        with self._full_library_build_lock:
+            with self._catalog_lock:
+                if self._full_library_cache is not None and self._full_library_signature == tuple(signature):
+                    return self._full_library_cache
+            return self._build_full_library(paths, signature)
+
+    def _build_full_library(
+        self,
+        paths: list[Path],
+        signature: list[tuple[str, int, int]],
+    ) -> tuple[NetSecSkill, ...]:
+        """Load and cache the full library under the single-flight build lock."""
 
         def _load(path: Path) -> NetSecSkill | None:
             try:
