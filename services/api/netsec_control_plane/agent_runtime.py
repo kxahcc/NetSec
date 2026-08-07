@@ -889,7 +889,34 @@ def materializable_tasks_from_snapshot(
     resolved_plan_id = plan_id or _task_id("runtime_plan", snapshot.engagement_id, snapshot.current_phase, uuid4().hex[:8])
     for task in snapshot.tasks:
         if _task_is_projection_only(task):
-            skipped.append(task.task_id)
+            # Projection-only tasks are the flow's planned board, not executable
+            # records.  Materializing a plan must convert them into real
+            # Agent-Worker claimable tasks instead of skipping them, otherwise
+            # Stage 1/Stage 2 workers (supervisor, safe_validation,
+            # host_handoff, ...) are never actually runnable.
+            if worker_filter and task.worker_kind not in worker_filter:
+                skipped.append(task.task_id)
+                continue
+            if not request.include_supervisor and task.worker_kind == "supervisor":
+                skipped.append(task.task_id)
+                continue
+            if not request.include_completed and task.status == "completed":
+                skipped.append(task.task_id)
+                continue
+            selected.append(
+                task.model_copy(
+                    update={
+                        "metadata": {
+                            **task.metadata,
+                            "source": "runtime_worker_plan",
+                            "execution_owner": "agent_worker",
+                            "materialized_from_projection": True,
+                            "runtime_plan_id": resolved_plan_id,
+                            "runtime_plan_reason": request.reason,
+                        }
+                    }
+                )
+            )
             continue
         if len(selected) >= request.max_tasks:
             skipped.append(task.task_id)
@@ -954,8 +981,18 @@ def claimable_task_from_snapshot(
             # override an unresolved policy, runtime-start or evidence
             # blocker.  Keeping this invariant at the lease boundary prevents
             # a stale/materialization race from bypassing a Human Gate.
-            skipped.append(task.task_id)
-            continue
+            auto_retry_eligible = (
+                task.status == "ready"
+                and (
+                    str(task.metadata.get("auto_continue_reason") or "").lower()
+                    in {"web_output_contract_retry", "structured_output_contract_retry"}
+                    or bool(task.metadata.get("contract_retry_summary"))
+                    or str(task.metadata.get("web_output_contract_rejected") or "").lower() == "true"
+                )
+            )
+            if not auto_retry_eligible:
+                skipped.append(task.task_id)
+                continue
         if _task_has_unresolved_langgraph_gate(task):
             skipped.append(task.task_id)
             continue
@@ -1019,8 +1056,18 @@ def claimable_task_for_scheduler_tick(
             skipped.append(task.task_id)
             continue
         if task.blockers:
-            skipped.append(task.task_id)
-            continue
+            auto_retry_eligible = (
+                task.status == "ready"
+                and (
+                    str(task.metadata.get("auto_continue_reason") or "").lower()
+                    in {"web_output_contract_retry", "structured_output_contract_retry"}
+                    or bool(task.metadata.get("contract_retry_summary"))
+                    or str(task.metadata.get("web_output_contract_rejected") or "").lower() == "true"
+                )
+            )
+            if not auto_retry_eligible:
+                skipped.append(task.task_id)
+                continue
         if _task_has_unresolved_langgraph_gate(task):
             skipped.append(task.task_id)
             continue

@@ -289,11 +289,13 @@ def build_mission_control_projection(
         item.mission_id
         for item in action_requests
         if item.status in {ActionRequestStatus.PROPOSED, ActionRequestStatus.WAITING_USER, ActionRequestStatus.FAILED}
+        and item.gate_type != "skill_publication"
     }
     waiting_conversation_ids = {
         item.conversation_id
         for item in action_requests
         if item.status in {ActionRequestStatus.PROPOSED, ActionRequestStatus.WAITING_USER, ActionRequestStatus.FAILED}
+        and item.gate_type != "skill_publication"
     }
     conversations = [
         item.model_copy(update={"status": MissionStatus.WAITING_USER})
@@ -305,6 +307,7 @@ def build_mission_control_projection(
         item.graph_run_id: item
         for item in action_requests
         if item.status in {ActionRequestStatus.PROPOSED, ActionRequestStatus.WAITING_USER, ActionRequestStatus.FAILED}
+        and item.gate_type != "skill_publication"
     }
     graph_runs = [
         item.model_copy(
