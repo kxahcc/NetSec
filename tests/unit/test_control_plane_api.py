@@ -1886,7 +1886,16 @@ def test_control_plane_api_recommends_skills_via_llm(tmp_path: Path, monkeypatch
 
     class FakeModel:
         def invoke(self, messages):
-            return type("Answer", (), {"content": '{"recommendations":[{"name":"web-safe-recon","reason":"matches HTTPS web discovery"}]}'})()
+            content = json.dumps(
+                [
+                    {"type": "thinking", "thinking": "select the best web skill"},
+                    {
+                        "type": "text",
+                        "text": '{"recommendations":[{"name":"web-safe-recon","reason":"matches HTTPS web discovery"}]}',
+                    },
+                ]
+            )
+            return type("Answer", (), {"content": content})()
 
     monkeypatch.setattr(
         app_module,

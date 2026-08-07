@@ -27963,11 +27963,65 @@ def _parse_llm_json_text(text: Any) -> Any:
         if cleaned.startswith("json"):
             cleaned = cleaned[4:]
         cleaned = cleaned.strip().strip("`").strip()
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
+    candidates = [cleaned] if cleaned else []
+    start, end = cleaned.find("{"), cleaned.rfind("}")
     if start >= 0 and end > start:
-        cleaned = cleaned[start : end + 1]
-    return json.loads(cleaned)
+        candidates.append(cleaned[start : end + 1])
+    list_start, list_end = cleaned.find("["), cleaned.rfind("]")
+    if list_start >= 0 and list_end > list_start:
+        candidates.append(cleaned[list_start : list_end + 1])
+    for candidate in candidates:
+        try:
+            value = json.loads(candidate)
+        except (ValueError, TypeError):
+            continue
+        unwrapped = _unwrap_llm_message_parts(value)
+        if unwrapped is not None:
+            return unwrapped
+    # Some providers emit Python-style dicts (single quotes / trailing commas).
+    import ast
+
+    for candidate in candidates:
+        try:
+            value = ast.literal_eval(candidate)
+        except (ValueError, TypeError, SyntaxError):
+            continue
+        unwrapped = _unwrap_llm_message_parts(value)
+        if unwrapped is not None:
+            return unwrapped
+    raise ValueError(f"no JSON object in model output: {cleaned[:200]}")
+
+
+def _unwrap_llm_message_parts(value: Any) -> Any:
+    """DeepSeek-style providers return content as message-part arrays.
+
+    The model output arrives as ``[{"type":"thinking","thinking":"..."},
+    {"type":"text","text":"<json>"}]``; the usable JSON lives in the text
+    part(s), so unwrap and re-parse before trusting the outer value.
+    """
+
+    if not isinstance(value, list) or not value or not all(isinstance(item, dict) for item in value):
+        return value
+    parts = [
+        str(item.get("text") or item.get("content") or "").strip()
+        for item in value
+        if str(item.get("type") or "text") == "text" and (item.get("text") or item.get("content"))
+    ]
+    if not parts:
+        return None
+    joined = "\n".join(parts).strip()
+    if not joined:
+        return None
+    try:
+        return json.loads(joined)
+    except (ValueError, TypeError):
+        start, end = joined.find("{"), joined.rfind("}")
+        if start >= 0 and end > start:
+            try:
+                return json.loads(joined[start : end + 1])
+            except (ValueError, TypeError):
+                return None
+        return None
 
 
 def _recommend_skills_with_llm(
@@ -28044,7 +28098,8 @@ def _recommend_skills_with_llm(
         "Prefer Skills whose procedures match the target, technology, service, phase and vulnerability families. "
         "Return ONLY a JSON object: "
         '{"recommendations":[{"name":"<exact skill name>","reason":"<short reason>"}]}. '
-        "Do not invent names that are not in the candidate list."
+        "Use EXACT candidate names verbatim (lowercase slugs, underscores preserved, no spaces, no slashes). "
+        "Do not invent or reword names that are not in the candidate list."
     )
     user_prompt = (
         f"Task context: query={request.query or '-'}; phase={request.phase or '-'}; "
@@ -28059,11 +28114,16 @@ def _recommend_skills_with_llm(
         answer = model.invoke([SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)])
         parsed = _parse_llm_json_text(answer.content)
     except Exception as exc:  # noqa: BLE001 - recommendation is best-effort
+        raw_hint = ""
+        try:
+            raw_hint = f" raw={str(answer.content)[:160]!r}"
+        except Exception:  # noqa: BLE001 - answer may be unset
+            raw_hint = ""
         return SkillRecommendationResponse(
             recommendations=(),
             total_skills=total,
             model=f"{status.provider}/{status.model}",
-            warnings=(f"LLM recommendation failed ({type(exc).__name__}); use skill_search manually.",),
+            warnings=(f"LLM recommendation failed ({type(exc).__name__}); use skill_search manually.{raw_hint}",),
         )
     items = parsed.get("recommendations") if isinstance(parsed, dict) else parsed
     entries: list[SkillRecommendationEntry] = []
@@ -28088,7 +28148,10 @@ def _recommend_skills_with_llm(
             recommendations=(),
             total_skills=total,
             model=f"{status.provider}/{status.model}",
-            warnings=("The model returned no valid Skill names from the candidate list.",),
+            warnings=(
+                "The model returned no valid Skill names from the candidate list. "
+                f"raw={str(items if items is not None else parsed)[:300]!r}",
+            ),
         )
     return SkillRecommendationResponse(
         recommendations=tuple(entries),
