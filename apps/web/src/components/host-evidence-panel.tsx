@@ -229,6 +229,24 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                   ) : null}
 
                   {(() => {
+                    const NODE_ORDER = [
+                      "host_context_bootstrap",
+                      "web_attack_channel_review",
+                      "web_existence_validation",
+                      "web_access_validation",
+                      "l1_service_recheck",
+                      "l2_hypothesis_generation",
+                      "l3_safe_validation",
+                      "poc_strategy_selection",
+                      "host_high_risk_gate",
+                      "command_primitive_verification",
+                      "l4_control_validation",
+                      "l5_impact_validation",
+                      "host_evidence_judge",
+                      "host_repair_reflection",
+                      "host_checkpoint_resume",
+                      "host_report_recovery",
+                    ];
                     const webNodes = new Set([
                       "web_attack_channel_review",
                       "web_existence_validation",
@@ -244,117 +262,86 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                       "l4_control_validation",
                       "l5_impact_validation",
                     ]);
-                    const activeStatuses = new Set([
-                      "running",
-                      "waiting_worker",
-                      "waiting_user",
-                      "blocked",
-                      "deferred",
-                      "completed",
-                      "succeeded",
-                      "failed",
-                      "cancelled",
-                      "interrupted",
-                    ]);
-                    const activeTasks = proofLoopTasks.filter((task: any) =>
-                      activeStatuses.has(String(task.status || "").toLowerCase()),
-                    );
-                    const plannedTasks = proofLoopTasks.filter(
-                      (task: any) => !activeStatuses.has(String(task.status || "").toLowerCase()),
-                    );
-                    const webTasks = activeTasks.filter((task: any) => webNodes.has(String(task.node_id || "").toLowerCase()));
-                    const hostTasks = activeTasks.filter((task: any) => hostNodes.has(String(task.node_id || "").toLowerCase()));
-                    const mergeTasks = activeTasks.filter(
-                      (task: any) =>
-                        !webNodes.has(String(task.node_id || "").toLowerCase()) &&
-                        !hostNodes.has(String(task.node_id || "").toLowerCase()),
-                    );
-                    const renderPlannedChip = (task: any) => (
-                      <span className="host-proof-planned-chip" key={task.task_id}>
-                        <strong>{hostPhaseLabel(task.node_id, L)}</strong>
-                        <Badge tone={runtimeTaskTone(task.status)}>{hostStatusLabel(task.status, L)}</Badge>
-                      </span>
-                    );
-                    const renderProofCard = (task: any) => {
-                      const taskNeedsGate = task.status === "waiting_user";
-                      const taskHasExecution = !["ready", "planned"].includes(String(task.status || ""));
-                      return (
-                        <div className={`host-proof-step-card ${taskNeedsGate ? "needs-gate" : ""}`} key={task.task_id}>
-                          <div className="worker-report-head">
-                            <strong>{hostPhaseLabel(task.node_id, L)}</strong>
-                            <Badge tone={runtimeTaskTone(task.status)}>{hostStatusLabel(task.status, L)}</Badge>
-                          </div>
-                          <p>
-                            {taskNeedsGate ? L("generated.needsOperatorApproval") : ""}
-                            {hostNextActionSummary(task.next_action, task.node_id, L)}
-                          </p>
-                          <div className="tool-call-strip compact-tool-strip">
-                            <span>{L("generated.tools.d0cfd990")} {task.tool_intent_count}</span>
-                            <span>{L("generated.resources")} {task.resource_read_intent_count}</span>
-                            {(task.reasoning_patterns || [])
-                              .map((pattern: string) => ({
-                                pattern,
-                                label: reasoningPatternLabel(pattern, L),
-                              }))
-                              .filter(({ pattern, label }: { pattern: string; label: string }) => Boolean(label) && label !== pattern)
-                              .slice(0, 2)
-                              .map(({ label }: { label: string }, index: number) => (
-                                <span key={`${task.task_id}-pattern-${index}`}>{label}</span>
-                              ))}
-                          </div>
-                          <Button
-                            size="small"
-                            icon={<EyeOutlined />}
-                            disabled={!taskHasExecution}
-                            title={taskHasExecution ? undefined : L("generated.notExecutedYet")}
-                            onClick={() =>
-                              runAction(
-                                () => loadRuntimeTaskExecutionEnvelope(task.task_id),
-                                L("generated.loadHostAgentExecutionSummaryFailed"),
-                              )
-                            }
-                          >
-                            {taskHasExecution ? L("generated.viewSummary") : L("generated.notExecutedYet")}
-                          </Button>
-                        </div>
-                      );
-                    };
                     if (!proofLoopTasks.length) {
                       return <Empty>{L("generated.hostProofLoopTasksAreNotMaterializedYet")}</Empty>;
                     }
+                    const orderIndex = (nodeId: string) => {
+                      const index = NODE_ORDER.indexOf(String(nodeId || "").toLowerCase());
+                      return index < 0 ? NODE_ORDER.length : index;
+                    };
+                    const orderedTasks = [...proofLoopTasks].sort(
+                      (a: any, b: any) => orderIndex(a.node_id) - orderIndex(b.node_id),
+                    );
+                    const branchLabel = (nodeId: string) => {
+                      const normalized = String(nodeId || "").toLowerCase();
+                      if (normalized === "host_context_bootstrap") return L("generated.commonStart");
+                      if (webNodes.has(normalized)) return L("generated.webBranchColumn");
+                      if (hostNodes.has(normalized)) return L("generated.hostBranchColumn");
+                      return L("generated.mergeMainline");
+                    };
+                    const rowTone = (status: string) => {
+                      const normalized = String(status || "").toLowerCase();
+                      if (["completed", "succeeded"].includes(normalized)) return "done";
+                      if (["running", "waiting_worker"].includes(normalized)) return "running";
+                      if (normalized === "waiting_user") return "gate";
+                      if (["blocked", "deferred", "failed"].includes(normalized)) return "warn";
+                      if (["cancelled", "interrupted"].includes(normalized)) return "muted";
+                      return "planned";
+                    };
                     return (
-                      <>
-                        {plannedTasks.length ? (
-                          <div className="host-proof-planned-strip">
-                            <span className="host-proof-planned-label">{L("generated.planned.ce62d42c")}</span>
-                            {plannedTasks.map(renderPlannedChip)}
-                          </div>
-                        ) : null}
-                        <div className="host-proof-branch-grid">
-                          <section className="host-proof-branch-column">
-                            <h4 className="host-proof-branch-title">{L("generated.webBranchColumn")}</h4>
-                            {webTasks.length ? (
-                              <div className="host-proof-branch-cards">{webTasks.map(renderProofCard)}</div>
-                            ) : (
-                              <Empty>{L("generated.noWebBranchTasksYet")}</Empty>
-                            )}
-                          </section>
-                          <section className="host-proof-branch-column">
-                            <h4 className="host-proof-branch-title">{L("generated.hostBranchColumn")}</h4>
-                            {hostTasks.length ? (
-                              <div className="host-proof-branch-cards">{hostTasks.map(renderProofCard)}</div>
-                            ) : (
-                              <Empty>{L("generated.noHostBranchTasksYet")}</Empty>
-                            )}
-                          </section>
-                        </div>
-                        {mergeTasks.length ? (
-                          <div className="host-proof-merge-mainline">
-                            <h4 className="host-proof-branch-title">{L("generated.mergeMainline")}</h4>
-                            <div className="host-proof-merge-cards">{mergeTasks.map(renderProofCard)}</div>
-                          </div>
-                        ) : null}
-                      </>
+                      <div className="host-proof-timeline">
+                        {orderedTasks.map((task: any) => {
+                          const normalizedStatus = String(task.status || "").toLowerCase();
+                          const taskNeedsGate = normalizedStatus === "waiting_user";
+                          const taskHasExecution = !["ready", "planned"].includes(normalizedStatus);
+                          const evidenceCount = Array.isArray(task.evidence_refs)
+                            ? task.evidence_refs.length
+                            : Number(task.evidence_ref_count || 0);
+                          return (
+                            <div className={`host-proof-timeline-row tone-${rowTone(normalizedStatus)}`} key={task.task_id}>
+                              <div className="host-proof-timeline-head">
+                                <span className="host-proof-timeline-dot" />
+                                <strong>{hostPhaseLabel(task.node_id, L)}</strong>
+                                <Badge tone={runtimeTaskTone(normalizedStatus)}>{hostStatusLabel(normalizedStatus, L)}</Badge>
+                                <span className="host-proof-timeline-branch">{branchLabel(task.node_id)}</span>
+                              </div>
+                              <p className="host-proof-timeline-next">
+                                {taskNeedsGate ? L("generated.needsOperatorApproval") : ""}
+                                {hostNextActionSummary(task.next_action, task.node_id, L)}
+                              </p>
+                              <div className="host-proof-timeline-meta">
+                                <span>{L("generated.tools.d0cfd990")} {task.tool_intent_count}</span>
+                                <span>{L("generated.resources")} {task.resource_read_intent_count}</span>
+                                <span>{L("generated.evidence.fe46ceba")} {evidenceCount}</span>
+                                {(task.reasoning_patterns || [])
+                                  .map((pattern: string) => ({
+                                    pattern,
+                                    label: reasoningPatternLabel(pattern, L),
+                                  }))
+                                  .filter(({ pattern, label }: { pattern: string; label: string }) => Boolean(label) && label !== pattern)
+                                  .slice(0, 2)
+                                  .map(({ label }: { label: string }, index: number) => (
+                                    <span key={`${task.task_id}-pattern-${index}`}>{label}</span>
+                                  ))}
+                              </div>
+                              <Button
+                                size="small"
+                                icon={<EyeOutlined />}
+                                disabled={!taskHasExecution}
+                                title={taskHasExecution ? undefined : L("generated.notExecutedYet")}
+                                onClick={() =>
+                                  runAction(
+                                    () => loadRuntimeTaskExecutionEnvelope(task.task_id),
+                                    L("generated.loadHostAgentExecutionSummaryFailed"),
+                                  )
+                                }
+                              >
+                                {taskHasExecution ? L("generated.viewSummary") : L("generated.notExecutedYet")}
+                              </Button>
+                            </div>
+                          );
+                        })}
+                      </div>
                     );
                   })()}
                 </>

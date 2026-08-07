@@ -1162,118 +1162,112 @@
   margin-bottom: 0;
 }
 
-.host-proof-step-grid {
+.host-proof-timeline {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 0.78rem;
+  gap: 0.55rem;
+  margin-top: 0.4rem;
 }
 
-.host-proof-branch-grid {
+.host-proof-timeline-row {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.9rem;
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "head head"
+    "next next"
+    "meta action";
+  gap: 0.42rem 0.7rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid rgba(214, 224, 230, 0.86);
+  border-left: 3px solid rgba(148, 163, 184, 0.6);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.92);
 }
 
-.host-proof-branch-column {
-  display: grid;
-  gap: 0.78rem;
-  align-content: start;
+.host-proof-timeline-row.tone-running {
+  border-left-color: rgba(37, 99, 235, 0.8);
+  background: rgba(244, 248, 255, 0.9);
 }
 
-.host-proof-branch-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 0.7rem;
-  align-items: start;
+.host-proof-timeline-row.tone-gate {
+  border-left-color: rgba(217, 119, 6, 0.85);
+  background: #fffaf4;
 }
 
-.host-proof-branch-title {
-  margin: 0;
-  font-size: 0.88rem;
-  font-weight: 600;
-  color: var(--muted);
+.host-proof-timeline-row.tone-warn {
+  border-left-color: rgba(217, 119, 6, 0.7);
 }
 
-.host-proof-planned-strip {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 0.5rem;
-  align-items: center;
-  margin-bottom: 0.8rem;
-  padding: 0.55rem 0.7rem;
-  border: 1px dashed rgba(180, 190, 200, 0.7);
-  border-radius: 14px;
+.host-proof-timeline-row.tone-done {
+  border-left-color: rgba(22, 163, 74, 0.7);
+}
+
+.host-proof-timeline-row.tone-muted {
+  opacity: 0.72;
+}
+
+.host-proof-timeline-row.tone-planned {
+  border-style: dashed;
   background: rgba(248, 250, 252, 0.85);
 }
 
-.host-proof-planned-label {
-  font-size: 0.76rem;
-  font-weight: 600;
+.host-proof-timeline-head {
+  grid-area: head;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.host-proof-timeline-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.7);
+}
+
+.host-proof-timeline-row.tone-running .host-proof-timeline-dot {
+  background: rgba(37, 99, 235, 0.9);
+}
+
+.host-proof-timeline-row.tone-gate .host-proof-timeline-dot {
+  background: rgba(217, 119, 6, 0.9);
+}
+
+.host-proof-timeline-row.tone-done .host-proof-timeline-dot {
+  background: rgba(22, 163, 74, 0.9);
+}
+
+.host-proof-timeline-branch {
+  margin-left: auto;
+  padding: 0.12rem 0.45rem;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
+  font-size: 0.7rem;
   color: var(--muted);
   white-space: nowrap;
 }
 
-.host-proof-planned-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.22rem 0.5rem;
-  border: 1px solid rgba(214, 224, 230, 0.9);
-  border-radius: 999px;
-  background: #fff;
-  font-size: 0.74rem;
-  white-space: nowrap;
-}
-
-.host-proof-planned-chip strong {
-  font-weight: 600;
-}
-
-.host-proof-merge-mainline {
-  display: grid;
-  gap: 0.7rem;
-  margin-top: 1rem;
-  padding-top: 0.9rem;
-  border-top: 2px solid rgba(99, 102, 241, 0.25);
-}
-
-.host-proof-merge-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 0.7rem;
-  align-items: start;
-}
-
-@media (max-width: 920px) {
-  .host-proof-branch-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.host-proof-step-card {
-  display: grid;
-  grid-template-rows: auto auto auto auto;
-  gap: 0.55rem;
-  padding: 0.75rem 0.8rem;
-  border: 1px solid rgba(214, 224, 230, 0.86);
-  border-radius: 16px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 250, 252, 0.92));
-}
-
-.host-proof-step-card.needs-gate {
-  border-color: rgba(217, 119, 6, 0.28);
-  background:
-    radial-gradient(circle at 100% 0%, rgba(217, 119, 6, 0.11), transparent 32%),
-    #fffaf4;
-}
-
-.host-proof-step-card p {
+.host-proof-timeline-next {
+  grid-area: next;
   margin: 0;
   color: var(--muted);
   font-size: 0.84rem;
-  line-height: 1.46;
+  line-height: 1.45;
+}
+
+.host-proof-timeline-meta {
+  grid-area: meta;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.8rem;
+  align-items: center;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.host-proof-timeline-row > .ant-btn {
+  grid-area: action;
+  align-self: end;
 }
 
 .compact-tool-strip {
