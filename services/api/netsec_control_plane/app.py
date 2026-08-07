@@ -32685,7 +32685,11 @@ def _build_asset_graph(
 
         graph_relations.extend(assessment.relations)
 
-    for relation in _dedupe_asset_relations(graph_relations):
+    for relation in _dedupe_asset_relations(
+        item
+        for item in graph_relations
+        if getattr(item, "from_asset_id", None) and getattr(item, "to_asset_id", None)
+    ):
         if relation.from_asset_id not in nodes_by_id:
             nodes_by_id[relation.from_asset_id] = _external_ref_node(relation.from_asset_id)
         if relation.to_asset_id not in nodes_by_id:
