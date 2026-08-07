@@ -210,6 +210,22 @@ class SqlControlPlaneStore:
     def initialize_schema(engine: Engine) -> None:
         metadata.create_all(engine)
         with engine.begin() as conn:
+            # The agent loop writes a model/tool event per turn and the runtime
+            # projection reads all events for the engagement on every turn.
+            # Without these indexes SQLite/PostgreSQL fall back to a full-table
+            # scan, which serializes 4 parallel workers into multi-minute stalls.
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_control_plane_events_engagement_sequence "
+                    "ON control_plane_events (engagement_id, sequence_id DESC)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_control_plane_events_engagement_created "
+                    "ON control_plane_events (engagement_id, created_at DESC)"
+                )
+            )
             _reconcile_web_assessment_columns(conn)
             _reconcile_engagement_demo_column(conn)
             current_version = conn.execute(
