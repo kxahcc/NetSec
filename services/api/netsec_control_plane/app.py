@@ -9658,7 +9658,7 @@ def create_app(
                 mcp_servers_path=active_mcp_connector_store.catalog_path(),
                 allowed_tool_groups=("external_mcp",),
                 blocked_tool_groups=(),
-                max_tools=80,
+                max_tools=300,
                 include_hidden=False,
                 include_unregistered=False,
             )
@@ -27228,7 +27228,9 @@ def _build_agent_context_response(
         current_phase=flow_state.current_phase,
         max_results=effective_request.max_skill_recommendations,
     )
-    skill_recommendations = skill_registry.recommend(skill_context)
+    # No rule-based recommendation gate: the full metadata index below is the
+    # only catalog the model sees, and it decides what to load on demand.
+    skill_recommendations: tuple[SkillRecommendation, ...] = ()
     # Codex-style skill discovery: the model receives the full approved
     # metadata index (name + description) and decides which SKILL.md bodies to
     # load on demand. Recommendation scoring is only a hint below; it must
@@ -28975,7 +28977,6 @@ def _build_agent_prompt_brief(
     language_instruction = response_language_instruction(request.response_language)
     language_label = response_language_label(request.response_language)
     target_summary = ", ".join(f"{asset.asset_type.value}:{asset.value}" for asset in target_assets[:4]) or "no explicit target"
-    top_skill_names = ", ".join(rec.skill.name for rec in skill_recommendations[:3]) or "none"
     catalog_preview = "; ".join(
         f"{item.name}: {item.description}" for item in available_skill_catalog[:12]
     ) or "none"
@@ -29038,7 +29039,6 @@ def _build_agent_prompt_brief(
         request.explicit_goal or "",
         f"Current phase: {flow_state.current_phase}.",
         f"Target assets: {target_summary}.",
-        f"Recommended skills: {top_skill_names}.",
         f"Skill library: {skill_catalog_total} approved Skills available via the metadata index; use skill_search/skill_suggest for discovery beyond the catalog below.",
         f"Enabled Skill catalog: {catalog_preview}.",
         f"Forced Mission Skills: {forced_skill_names}; their complete bodies are attached in forced_skill_contents.",
