@@ -21482,8 +21482,9 @@ def create_app(
                 continue
             requires_start = bool(task.metadata.get("requires_explicit_host_runtime_start"))
             has_start_blocker = "host_runtime_start_required" in set(task.blockers)
-            if not task.metadata.get("coordination_only") or not (requires_start or has_start_blocker):
+            if not (requires_start or has_start_blocker):
                 continue
+            is_coordination = bool(task.metadata.get("coordination_only"))
             updated.append(
                 active_store.append_event(
                     record.engagement_id,
@@ -21496,10 +21497,12 @@ def create_app(
                     payload={
                         "task_id": task.task_id,
                         "update": {
-                            "status": "completed",
+                            "status": "completed" if is_coordination else "ready",
                             "next_action": (
                                 "Host runtime is active. Follow the materialized LangGraph node tasks and "
                                 "surface only evidence-dependent Human Gates."
+                                if is_coordination
+                                else "Host runtime started; execute this Stage 2 node against the approved target."
                             ),
                             "blockers": [],
                             "metadata": {
@@ -32767,6 +32770,10 @@ def _build_stage2_handoffs(
     )
     assessment = _assessment_for_stage2_handoff(store, engagement_id, selection.selected_assets)
     record = store.get_engagement(engagement_id)
+    enriched_findings = _with_validation_plans(
+        assessment.candidate_findings if assessment else (),
+        surface=assessment.web_surface if assessment else None,
+    )
     package = build_asset_assessment_package(
         package_id=f"pkg_{selection.decision.decision_id}",
         engagement_id=engagement_id,
@@ -32774,7 +32781,7 @@ def _build_stage2_handoffs(
         approved_assets=selection.selected_assets,
         relations=assessment.relations if assessment else (),
         web_surface=assessment.web_surface if assessment else WebSurface(),
-        candidate_findings=assessment.candidate_findings if assessment else (),
+        candidate_findings=enriched_findings,
         evidence_refs=assessment.evidence_refs if assessment else (),
     )
     chain_assignments = _attack_chain_assignments(
