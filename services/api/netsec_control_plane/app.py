@@ -5914,11 +5914,23 @@ def create_app(
         events_before = active_store.list_events(engagement_id)
         snapshot = current_engagement_agent_runtime(engagement_id)
         plan_id = f"runtime_plan_{uuid4().hex}"
+        assessment = active_store.get_web_assessment(engagement_id)
+        evidence_refs = tuple(
+            dict.fromkeys(
+                ref.evidence_id
+                for ref in collect_evidence_refs(
+                    assessment_refs=assessment.evidence_refs if assessment else (),
+                    host_events=events_before,
+                )
+                if ref.evidence_id
+            )
+        )
         tasks, skipped_task_ids = materializable_tasks_from_snapshot(
             snapshot,
             request,
             existing_task_ids=task_created_ids_from_events(events_before),
             plan_id=plan_id,
+            evidence_refs=evidence_refs,
         )
         created_events: list[AgentEvent] = []
         for task in tasks:
@@ -8012,7 +8024,7 @@ def create_app(
             incoming_findings = tuple(
                 CandidateFinding.model_validate(item) for item in (raw_assessment.get("candidate_findings") or ())
             )
-            incoming_findings = _with_validation_plans(incoming_findings)
+            incoming_findings = _with_validation_plans(incoming_findings, surface=incoming_surface)
             incoming_evidence = tuple(
                 EvidenceReference.model_validate(item) for item in (raw_assessment.get("evidence_refs") or ())
             )
@@ -25139,12 +25151,55 @@ def _validation_plan_for_finding(finding: CandidateFinding) -> dict[str, Any] | 
     return None
 
 
-def _with_validation_plans(findings: Iterable[CandidateFinding]) -> tuple[CandidateFinding, ...]:
+def _with_validation_plans(
+    findings: Iterable[CandidateFinding],
+    *,
+    surface: WebSurface | None = None,
+) -> tuple[CandidateFinding, ...]:
     out: list[CandidateFinding] = []
     for finding in findings:
+        enriched = _enrich_finding_channel(finding, surface=surface)
         plan = _validation_plan_for_finding(finding)
-        out.append(finding.model_copy(update={"validation_plan": plan}) if plan else finding)
+        updated = enriched.model_copy(update={"validation_plan": plan}) if plan else enriched
+        out.append(updated)
     return tuple(out)
+
+
+def _enrich_finding_channel(
+    finding: CandidateFinding,
+    *,
+    surface: WebSurface | None,
+) -> CandidateFinding:
+    """Fill concrete channel details for interface-level findings.
+
+    The LLM often reports ``login-interface`` / ``admin-interface`` without
+    channel_type/url/method.  The deterministic Web surface already recorded
+    the exact URLs, so bind them here to produce usable Stage 2 work orders.
+    """
+
+    if surface is None or (finding.url and finding.channel_type):
+        return finding
+    mapping = {
+        "login-interface": ("login_interfaces", "login_form", "GET"),
+        "admin-interface": ("admin_interfaces", "admin_panel", "GET"),
+        "api-endpoint": ("api_endpoints", "api", "GET"),
+        "upload-endpoint": ("upload_endpoints", "upload", "POST"),
+    }
+    row = mapping.get(str(finding.category or "").lower())
+    if row is None:
+        return finding
+    field_name, channel_type, method = row
+    candidates = tuple(str(item) for item in (getattr(surface, field_name, ()) or ()))
+    if not candidates and not finding.url:
+        return finding
+    return finding.model_copy(
+        update={
+            "url": finding.url or (candidates[0] if candidates else ""),
+            "channel_type": finding.channel_type or channel_type,
+            "method": finding.method or method,
+            "param": finding.param or "",
+        }
+    )
 
 
 def _build_stage1_correlations(
@@ -25548,7 +25603,7 @@ def _record_web_surface_probe_assessment(
     merged_findings = tuple(
         _merge_contract_rows(
             existing.candidate_findings if existing else (),
-            _with_validation_plans(probe_run.candidate_findings),
+            _with_validation_plans(probe_run.candidate_findings, surface=probe_run.web_surface),
             key="finding_id",
         )
     )

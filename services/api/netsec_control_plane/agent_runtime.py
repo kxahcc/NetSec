@@ -881,6 +881,7 @@ def materializable_tasks_from_snapshot(
     *,
     existing_task_ids: tuple[str, ...] = (),
     plan_id: str | None = None,
+    evidence_refs: tuple[str, ...] = (),
 ) -> tuple[tuple[AgentRuntimeTask, ...], tuple[str, ...]]:
     existing = set(existing_task_ids)
     worker_filter = set(request.worker_kinds)
@@ -908,6 +909,13 @@ def materializable_tasks_from_snapshot(
                     update={
                         "metadata": {
                             **task.metadata,
+                            **(  # The judge validates every input ref; bind
+                                # available engagement evidence automatically so
+                                # it does not depend on a supervisor-only action.
+                                {"input_evidence_refs": list(evidence_refs)}
+                                if task.worker_kind == "evidence_judge"
+                                else {}
+                            ),
                             "source": "runtime_worker_plan",
                             "execution_owner": "agent_worker",
                             "materialized_from_projection": True,
@@ -938,6 +946,11 @@ def materializable_tasks_from_snapshot(
                 update={
                     "metadata": {
                         **task.metadata,
+                        **(
+                            {"input_evidence_refs": list(evidence_refs)}
+                            if task.worker_kind == "evidence_judge"
+                            else {}
+                        ),
                         "materialized_from_snapshot": True,
                         "runtime_plan_id": resolved_plan_id,
                         "runtime_plan_reason": request.reason,
