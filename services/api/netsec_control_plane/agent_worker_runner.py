@@ -7166,9 +7166,11 @@ def _normalize_final_agent_response(
             summary = _localized(
                 envelope,
                 "Attack Correlator did not return the required attack_paths output contract.",
+                "Attack Correlator did not return the required attack_paths output contract.",
             )
             next_action = _localized(
                 envelope,
+                "Retry and emit structured attack-chain hypotheses with validation sequences.",
                 "Retry and emit structured attack-chain hypotheses with validation sequences.",
             )
             blocker = blocker or "attack_paths_contract_missing"
