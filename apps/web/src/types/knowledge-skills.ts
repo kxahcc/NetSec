@@ -487,6 +487,12 @@ export interface SkillResourceContentResponse {
   truncated: boolean;
 }
 
+export interface SkillRecommendationEntry {
+  name: string;
+  description: string;
+  reason: string;
+}
+
 export interface SkillDraftSummary extends SkillSummary {
   ready_for_review: boolean;
   checks: Array<{

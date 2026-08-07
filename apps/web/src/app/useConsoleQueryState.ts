@@ -368,6 +368,9 @@ export function useConsoleQueryState({
     knowledgeCatalog: pickList(knowledgeCatalog.data, [], (value) => value?.entries || []),
     knowledgeIndexRuns: pickList(knowledgeIndexRuns.data, [], (value) => value?.index_runs || []),
     approvedSkills: pickList(approvedSkills.data, [], (value) => value?.skills || []),
+    skillLibraryTotal:
+      Number((approvedSkills.data as { total_skills?: number } | undefined)?.total_skills || 0) ||
+      (approvedSkills.data?.skills?.length || 0),
     skillDrafts: pickList(skillDrafts.data, [], (value) => value?.drafts || []),
     missionDetail: resolvedMissionDetail,
     conversationTimeline: resolvedConversationTimeline,

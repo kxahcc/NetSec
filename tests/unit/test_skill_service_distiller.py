@@ -7,12 +7,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contr
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill-service"))
 
 from netsec_skill_service import (  # noqa: E402
+    NetSecSkill,
+    SkillApplicability,
     SkillDistillationInput,
     SkillDistillationRequest,
     SkillDistiller,
     SkillDraftStore,
+    SkillKind,
     SkillRegistry,
+    SkillReview,
     SkillStatus,
+    load_skill_markdown,
+    skill_to_markdown,
 )
 from netsec_v2_contracts import (  # noqa: E402
     Asset,
@@ -47,6 +53,62 @@ def evidence_ref() -> EvidenceReference:
         artifact_hash="sha256:abc123",
         evidence_type=EvidenceType.RAW_OUTPUT,
     )
+
+
+def test_skill_to_markdown_uses_standard_frontmatter_schema() -> None:
+    skill = NetSecSkill(
+        name="distilled-web-admin-panel",
+        version="0.1.0",
+        kind=SkillKind.EXPERIENCE,
+        status=SkillStatus.APPROVED,
+        title="Distilled Admin Panel Pattern",
+        summary="Reusable evidence-backed admin panel discovery pattern.",
+        applies_to=SkillApplicability(
+            technologies=("nginx",),
+            services=("https",),
+            vulnerability_families=("exposed-panel",),
+            asset_types=(AssetType.SUBDOMAIN,),
+            risk_modes=(RiskMode.MANUAL_REVIEW,),
+        ),
+        risk=RiskMode.MANUAL_REVIEW,
+        evidence_requirements=("Use target-bound evidence refs before applying this pattern.",),
+        tags=("distilled", "exposed-panel", "web"),
+        metadata={
+            "category": "web-application",
+            "tech_stack": ["nginx"],
+            "cwe_ids": ["CWE-200"],
+            "chains_with": ["attack-xxe"],
+            "prerequisites": ["approved subdomain scope"],
+            "severity_boost": {"attack-xxe": "admin panel + XXE = file read"},
+        },
+        source_run_id="run-abc-123",
+        review=SkillReview(sanitized=True, reviewed_by="operator", notes="pytest"),
+    )
+
+    markdown = skill_to_markdown(skill)
+    assert "description: Reusable evidence-backed admin panel discovery pattern." in markdown
+    assert "\nsummary:" not in markdown
+    assert "name: distilled-web-admin-panel" in markdown
+    assert "kind: experience" in markdown
+    assert "status: approved" in markdown
+    assert "source_run_id: run-abc-123" in markdown
+    assert "tech_stack:" in markdown and "cwe_ids:" in markdown
+    assert "chains_with:" in markdown and "prerequisites:" in markdown
+    assert "severity_boost:" in markdown
+    assert "applies_to:" in markdown
+    assert "evidence_requirements:" in markdown
+    assert "review:" in markdown
+
+    reloaded = load_skill_markdown(markdown)
+    assert reloaded.name == "distilled-web-admin-panel"
+    assert reloaded.summary == "Reusable evidence-backed admin panel discovery pattern."
+    assert reloaded.kind is SkillKind.EXPERIENCE
+    assert reloaded.status is SkillStatus.APPROVED
+    assert reloaded.source_run_id == "run-abc-123"
+    assert reloaded.metadata.get("tech_stack") == ["nginx"]
+    assert reloaded.metadata.get("cwe_ids") == ["CWE-200"]
+    assert reloaded.metadata.get("chains_with") == ["attack-xxe"]
+    assert reloaded.metadata.get("category") == "web-application"
 
 
 def test_skill_distiller_creates_sanitized_ready_draft() -> None:

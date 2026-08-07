@@ -1860,9 +1860,68 @@ def test_control_plane_api_lists_approved_skills(tmp_path: Path) -> None:
     )
 
     listed = client.get("/skills")
+    searched = client.get("/skills:search", params={"q": "web discovery", "limit": 5})
 
     assert listed.status_code == 200
     assert "web-safe-recon" in [skill["name"] for skill in listed.json()["skills"]]
+    assert listed.json()["total_skills"] >= 1
+    assert searched.status_code == 200
+    assert any(skill["name"] == "web-safe-recon" for skill in searched.json()["skills"])
+
+
+def test_control_plane_api_recommends_skills_via_llm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import netsec_control_plane.app as app_module
+
+    skill_root = tmp_path / "skills"
+    write_recommendable_test_skill(skill_root)
+    client = TestClient(
+        create_app(
+            skill_registry=SkillRegistry(
+                skill_root,
+                plugin_root=skill_root,
+                availability_store=SkillAvailabilityStore(tmp_path / "config" / "skill-availability.json"),
+            )
+        )
+    )
+
+    class FakeModel:
+        def invoke(self, messages):
+            return type("Answer", (), {"content": '{"recommendations":[{"name":"web-safe-recon","reason":"matches HTTPS web discovery"}]}'})()
+
+    monkeypatch.setattr(
+        app_module,
+        "_build_knowledge_langchain_chat_model",
+        lambda status, environ, max_output_tokens, request_timeout: FakeModel(),
+    )
+    response = client.post(
+        "/skills:recommend",
+        json={"query": "web discovery", "technologies": ["nginx"], "services": ["https"], "max_results": 5},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["recommendations"][0]["name"] == "web-safe-recon"
+    assert payload["recommendations"][0]["reason"] == "matches HTTPS web discovery"
+    assert payload["total_skills"] >= 1
+    assert payload["model"]
+
+    class FailingModel:
+        def invoke(self, messages):
+            raise RuntimeError("model unavailable")
+
+    monkeypatch.setattr(
+        app_module,
+        "_build_knowledge_langchain_chat_model",
+        lambda status, environ, max_output_tokens, request_timeout: FailingModel(),
+    )
+    failed = client.post(
+        "/skills:recommend",
+        json={"query": "web discovery", "technologies": ["nginx"], "max_results": 5},
+    )
+    assert failed.status_code == 200
+    failed_payload = failed.json()
+    assert failed_payload["recommendations"] == []
+    assert failed_payload["warnings"]
 
 
 def test_control_plane_api_persists_engagement_skill_selection_for_agent_context(tmp_path: Path) -> None:

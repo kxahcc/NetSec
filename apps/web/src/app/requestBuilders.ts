@@ -229,6 +229,25 @@ export interface KnowledgeSearchRequest {
   max_results: number;
 }
 
+export interface SkillContextInput {
+  query: string;
+  selectedAssets: Asset[];
+  assetForm: { assetType: string };
+  engagementForm: { riskMode: string };
+  webAssessment?: WebAssessmentResponse | null;
+}
+
+export interface SkillRecommendationContext {
+  query: string;
+  technologies: string[];
+  services: string[];
+  vulnerability_families: string[];
+  asset_type: string;
+  risk_mode: string;
+  phase: string;
+  max_results: number;
+}
+
 export function buildRuntimeTaskCreateRequest({
   draft,
   currentPhase,
@@ -613,6 +632,31 @@ export function buildKnowledgeSearchRequest({
     source_types: ["builtin", "upstream", "tool_doc", "imported_file", "web", "experiment"],
     include_untrusted: true,
     include_expired: false,
+    max_results: 8,
+  };
+}
+
+export function buildSkillRecommendationContext({
+  query,
+  selectedAssets,
+  assetForm,
+  engagementForm,
+  webAssessment,
+}: SkillContextInput): SkillRecommendationContext {
+  const surface = webAssessment?.web_surface;
+  const observedServices = surface?.service_observations?.map((item) => item.service).filter(Boolean) || [];
+  const findingFamilies = webAssessment?.candidate_findings?.map((finding) => finding.category).filter(Boolean) || [];
+  return {
+    query: query.trim(),
+    technologies: surface?.technologies?.length ? surface.technologies : ["generic-web"],
+    services:
+      surface?.services?.length || observedServices.length
+        ? Array.from(new Set([...(surface?.services || []), ...observedServices]))
+        : ["http", "https"],
+    vulnerability_families: findingFamilies.length ? Array.from(new Set(findingFamilies)) : ["exposure"],
+    asset_type: selectedAssets[0]?.asset_type || assetForm.assetType || "subdomain",
+    risk_mode: engagementForm.riskMode,
+    phase: "",
     max_results: 8,
   };
 }

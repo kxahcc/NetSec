@@ -485,6 +485,10 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           loadSkillResource: ctx.loadSkillResource,
           reviewSkillDraft: ctx.reviewSkillDraft,
           refresh: ctx.refreshSkillCatalog,
+          recommendSkills: ctx.recommendSkills,
+          skillRecommendations: ctx.skillRecommendations,
+          searchSkills: ctx.searchSkills,
+          skillLibraryTotal: ctx.skillLibraryTotal,
           onOpenCockpit: () => openWorkspace("cockpit"),
         }}
       />

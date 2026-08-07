@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeftOutlined,
+  BulbOutlined,
   CheckCircleOutlined,
   CloseCircleOutlined,
   EyeOutlined,
@@ -37,6 +38,7 @@ import { useI18n } from "../i18n";
 import type {
   SkillDetailResponse,
   SkillDraftSummary,
+  SkillRecommendationEntry,
   SkillResourceContentResponse,
   SkillResourceSummary,
   SkillSummary,
@@ -69,6 +71,10 @@ export type SkillBoardPanelProps = {
   loadSkillResource: (skillName: string, resourcePath: string) => Promise<unknown>;
   reviewSkillDraft: (skillName: string, decision: "approve" | "reject") => Promise<unknown>;
   refresh: () => Promise<unknown> | unknown;
+  recommendSkills: (query: string) => Promise<unknown> | unknown;
+  skillRecommendations: SkillRecommendationEntry[];
+  searchSkills: (query: string, limit?: number) => Promise<unknown>;
+  skillLibraryTotal: number;
   onOpenCockpit: () => void;
 };
 
@@ -86,6 +92,10 @@ export function SkillBoardPanel({
   loadSkillResource,
   reviewSkillDraft,
   refresh,
+  recommendSkills,
+  skillRecommendations,
+  searchSkills,
+  skillLibraryTotal,
   onOpenCockpit,
 }: SkillBoardPanelProps) {
   const { L } = useI18n();
@@ -96,6 +106,7 @@ export function SkillBoardPanel({
   const [detail, setDetail] = useState<SkillDetailResponse | null>(null);
   const [detailTab, setDetailTab] = useState("instructions");
   const [resourceContent, setResourceContent] = useState<SkillResourceContentResponse | null>(null);
+  const [searchedSkills, setSearchedSkills] = useState<SkillSummary[] | null>(null);
   const [form] = Form.useForm<SkillCreateValues>();
   const draftBody = Form.useWatch("body", form) || "";
 
@@ -107,14 +118,27 @@ export function SkillBoardPanel({
     }),
     [skills],
   );
-  const filteredSkills = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    return skills.filter((skill) => {
-      if (kind !== "all" && skill.kind !== kind) return false;
-      if (!normalized) return true;
-      return `${skill.name} ${skill.title || ""} ${skill.description}`.toLowerCase().includes(normalized);
-    });
-  }, [kind, query, skills]);
+  useEffect(() => {
+    const normalized = query.trim();
+    if (normalized.length < 2) {
+      setSearchedSkills(null);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      try {
+        const rows = (await searchSkills(normalized, 50)) as SkillSummary[];
+        setSearchedSkills(rows);
+      } catch {
+        setSearchedSkills([]);
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [query, searchSkills]);
+
+  const displaySkills = useMemo(() => {
+    const base = searchedSkills ?? skills;
+    return base.filter((skill) => kind === "all" || skill.kind === kind);
+  }, [kind, searchedSkills, skills]);
 
   const openDetail = (skillName: string) => {
     runAction(async () => {
@@ -250,6 +274,33 @@ export function SkillBoardPanel({
           </Button>
         }
       />
+      {skillRecommendations.length ? (
+        <Flex vertical gap={8} className="skill-recommendation-panel">
+          <Typography.Text strong>{L("generated.recommendations")}</Typography.Text>
+          {skillRecommendations.map((item) => (
+            <Flex key={item.name} justify="space-between" align="center" gap={12} wrap>
+              <Flex vertical gap={2} style={{ minWidth: 0, flex: 1 }}>
+                <Typography.Text strong>{item.name}</Typography.Text>
+                <Typography.Text type="secondary" ellipsis={{ tooltip: item.description }}>
+                  {item.description}
+                </Typography.Text>
+                {item.reason ? (
+                  <Typography.Text type="secondary" ellipsis={{ tooltip: item.reason }}>
+                    {item.reason}
+                  </Typography.Text>
+                ) : null}
+              </Flex>
+              <Button
+                size="small"
+                type="primary"
+                onClick={() => runAction(() => toggleSkill(item.name), L("skills.error.missionSelection"))}
+              >
+                {L("skills.action.loadForMission")}
+              </Button>
+            </Flex>
+          ))}
+        </Flex>
+      ) : null}
       <Flex justify="space-between" align="center" gap={12} wrap>
         <Space wrap>
           <Input.Search
@@ -270,6 +321,9 @@ export function SkillBoardPanel({
           />
         </Space>
         <Space>
+          <Button icon={<BulbOutlined />} onClick={() => runAction(() => recommendSkills(query), L("skills.error.refresh"))}>
+            {L("generated.recommendSkills")}
+          </Button>
           <Button icon={<ReloadOutlined />} onClick={() => runAction(refresh, L("skills.error.refresh"))}>
             {L("common.refresh")}
           </Button>
@@ -278,11 +332,14 @@ export function SkillBoardPanel({
           </Button>
         </Space>
       </Flex>
+      <Typography.Text type="secondary">
+        {L("skills.search.libraryHint", { count: skillLibraryTotal })}
+      </Typography.Text>
       <Table
         className="skill-library-table"
         rowKey={(skill) => `${skill.name}@${skill.version}`}
         columns={columns}
-        dataSource={filteredSkills}
+        dataSource={displaySkills}
         tableLayout="fixed"
         pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
         scroll={{ x: 960 }}

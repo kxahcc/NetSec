@@ -1049,14 +1049,22 @@ def mcp_resource_content(
             for skill in registry.list_skills(statuses=(SkillStatus.APPROVED,))
             if skill.kind.value != "experience"
         )
+        curated = tuple(
+            skill
+            for skill in skills
+            if skill.metadata.get("upstream") == "cyberstrike"
+            or not (skill.path and "cyberstrike" in Path(skill.path).parts)
+        )
         return {
             "uri": uri,
             "mimeType": "application/json",
             "text": json.dumps(
                 {
                     "total": len(skills),
+                    "curated_index_count": len(curated),
                     "loading_policy": (
-                        "Metadata only. Use skill_search <topic> to discover and skill_load <name> "
+                        "Metadata only. The curated index below lists the upstream index.json catalog plus built-in "
+                        "Skills. Use skill_search <topic> to discover the rest of the library and skill_load <name> "
                         "to read a SKILL.md body before applying it."
                     ),
                     "skills": [
@@ -1067,7 +1075,7 @@ def mcp_resource_content(
                             "allowed_tools": list(skill.allowed_tools)[:12],
                             "resource_uri": f"netsec://skills/{skill.name}/SKILL.md",
                         }
-                        for skill in skills
+                        for skill in curated
                     ],
                 },
                 ensure_ascii=False,
