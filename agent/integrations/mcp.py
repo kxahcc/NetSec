@@ -1041,14 +1041,35 @@ def mcp_resource_content(
             ),
         }
     if uri == "netsec://skills":
-        config = load_app_config(config_path)
-        output_root = Path(config.run.output_dir)
-        skills_root = _skills_root(output_root)
+        from netsec_skill_service import SkillRegistry, SkillStatus
+
+        registry = SkillRegistry()
+        skills = tuple(
+            skill
+            for skill in registry.list_skills(statuses=(SkillStatus.APPROVED,))
+            if skill.kind.value != "experience"
+        )
         return {
             "uri": uri,
             "mimeType": "application/json",
             "text": json.dumps(
-                {"skills": load_skill_memory(skills_root=skills_root, max_skills=20, include_registry_skills=True)},
+                {
+                    "total": len(skills),
+                    "loading_policy": (
+                        "Metadata only. Use skill_search <topic> to discover and skill_load <name> "
+                        "to read a SKILL.md body before applying it."
+                    ),
+                    "skills": [
+                        {
+                            "name": skill.name,
+                            "summary": skill.summary,
+                            "tags": list(skill.tags)[:12],
+                            "allowed_tools": list(skill.allowed_tools)[:12],
+                            "resource_uri": f"netsec://skills/{skill.name}/SKILL.md",
+                        }
+                        for skill in skills[:60]
+                    ],
+                },
                 ensure_ascii=False,
                 indent=2,
             ),
@@ -1150,6 +1171,19 @@ def mcp_resource_content(
                 ensure_ascii=False,
                 indent=2,
             ),
+        }
+    if uri.startswith("netsec://skills/"):
+        from netsec_skill_service import SkillRegistry
+
+        name = uri[len("netsec://skills/") :].split("/")[0]
+        try:
+            skill = SkillRegistry().get_skill(name)
+        except Exception:  # noqa: BLE001 - unknown skill is a normal miss.
+            return None
+        return {
+            "uri": uri,
+            "mimeType": "text/markdown",
+            "text": skill.body or skill.summary,
         }
     artifact = _mcp_artifact_resource_content(
         uri,
