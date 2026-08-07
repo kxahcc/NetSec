@@ -21482,9 +21482,11 @@ def create_app(
                 continue
             requires_start = bool(task.metadata.get("requires_explicit_host_runtime_start"))
             has_start_blocker = "host_runtime_start_required" in set(task.blockers)
-            if not (requires_start or has_start_blocker):
+            is_planned_node = task.status == "planned"
+            if not (requires_start or has_start_blocker or is_planned_node):
                 continue
             is_coordination = bool(task.metadata.get("coordination_only"))
+            next_status = "completed" if is_coordination else ("ready" if is_planned_node or requires_start else "ready")
             updated.append(
                 active_store.append_event(
                     record.engagement_id,
@@ -21497,7 +21499,7 @@ def create_app(
                     payload={
                         "task_id": task.task_id,
                         "update": {
-                            "status": "completed" if is_coordination else "ready",
+                            "status": next_status,
                             "next_action": (
                                 "Host runtime is active. Follow the materialized LangGraph node tasks and "
                                 "surface only evidence-dependent Human Gates."
