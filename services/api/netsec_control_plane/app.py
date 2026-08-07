@@ -27229,6 +27229,15 @@ def _build_agent_context_response(
         max_results=effective_request.max_skill_recommendations,
     )
     skill_recommendations = skill_registry.recommend(skill_context)
+    # Codex-style skill discovery: the model receives the full approved
+    # metadata index (name + description) and decides which SKILL.md bodies to
+    # load on demand. Recommendation scoring is only a hint below; it must
+    # never hide skills from the model.
+    approved_skills = tuple(
+        skill
+        for skill in skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))
+        if skill.kind.value != "experience"
+    )
     available_skill_catalog_entries = [
         AgentSkillCatalogEntry(
             name=skill.name,
@@ -27237,7 +27246,7 @@ def _build_agent_context_response(
             version=skill.version,
             allowed_tools=skill.allowed_tools,
         )
-        for skill in (item.skill for item in skill_recommendations[:12])
+        for skill in approved_skills
     ]
     available_skill_keys = {(item.name, item.version) for item in available_skill_catalog_entries}
     selected_skill_refs, _skill_selection_event = _engagement_skill_selection(
@@ -27290,35 +27299,8 @@ def _build_agent_context_response(
                 resources=_skill_resource_summaries(skill_registry, selected_skill.name),
             )
         )
-    phase_tokens = {
-        token
-        for part in str(flow_state.current_phase or "").split("_")
-        for token in (part,)
-        if len(token) >= 3
-    }
-    technology_terms = {str(term).lower() for term in skill_context.technologies if str(term).strip()}
-    for skill in skill_registry.list_skills(statuses=(SkillStatus.APPROVED,)):
-        if len(available_skill_catalog_entries) >= 24:
-            break
-        key = (skill.name, skill.version)
-        if key in available_skill_keys or skill.kind.value == "experience":
-            continue
-        haystack = " ".join((skill.name, skill.summary, " ".join(skill.tags))).lower()
-        if any(token in haystack for token in phase_tokens) or any(
-            term in haystack for term in technology_terms if term
-        ):
-            available_skill_catalog_entries.append(
-                AgentSkillCatalogEntry(
-                    name=skill.name,
-                    description=skill.summary,
-                    kind=skill.kind.value,
-                    version=skill.version,
-                    allowed_tools=skill.allowed_tools,
-                )
-            )
-            available_skill_keys.add(key)
     available_skill_catalog = tuple(available_skill_catalog_entries)
-    skill_catalog_total = len(skill_registry.list_skills(statuses=(SkillStatus.APPROVED,)))
+    skill_catalog_total = len(approved_skills)
     forced_skills = tuple(forced_skill_contents)
     knowledge_query = _build_agent_knowledge_query(
         effective_request,
