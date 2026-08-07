@@ -237,3 +237,6 @@ def test_channel_verdict_minimum_effort_enforcement() -> None:
     assert _channel_verdict_minimum_effort_problems(
         [{"channel_finding_id": "candidate:3", "verdict": "confirmed", "evidence_ref": "ev:3"}]
     ) == ()
+    assert _channel_verdict_minimum_effort_problems(
+        [{"channel_finding_id": "candidate:4", "verdict": "confirmed", "reason": "response looked interesting"}]
+    )

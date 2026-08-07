@@ -5629,7 +5629,7 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             },
             "verdict_rule": (
                 "confirmed requires a target-facing request-pair delta (status/body/content-length differs with a "
-                "controlled probe); refuted requires an explicit negative result AND at least one bounded probe "
+                "controlled probe) AND a target-bound evidence_ref; refuted requires an explicit negative result AND at least one bounded probe "
                 "tool evidence ref plus the attempted_alternatives list; unresolved means the probe failed or "
                 "evidence is ambiguous and MUST carry repair_actions (change tool, params, session or method). "
                 "A verdict without these fields is treated as incomplete and will not finish the node."
@@ -5671,7 +5671,8 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             },
             "verdict_rule": (
                 "confirmed requires target-side response deltas (authorization bypass, sensitive data returned for "
-                "object B or without auth, injection echo) or browser-observed behavior; refuted requires explicit "
+                "object B or without auth, injection echo) or browser-observed behavior, AND a target-bound "
+                "evidence_ref; refuted requires explicit "
                 "negative evidence AND at least one bounded probe tool evidence ref plus the attempted_alternatives "
                 "list; unresolved MUST carry repair_actions (change tool, params, session, or method) instead of a "
                 "finding. Client-side hints alone are hypotheses. A verdict without these fields will not finish the node."
@@ -7578,6 +7579,11 @@ def _channel_verdict_minimum_effort_problems(verdicts: list[dict[str, Any]]) -> 
         if v not in {"confirmed", "refuted", "unresolved"}:
             problems.append((f"channel_{channel}_verdict_invalid", f"verdict={v!r} must be confirmed/refuted/unresolved"))
             continue
+        if v == "confirmed":
+            if not str(verdict.get("evidence_ref") or "").strip():
+                problems.append(
+                    (f"channel_{channel}_confirmed_without_evidence", "confirmed requires a target-bound evidence_ref")
+                )
         if v == "refuted":
             if not str(verdict.get("evidence_ref") or "").strip():
                 problems.append(
