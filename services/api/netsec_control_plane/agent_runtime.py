@@ -1977,14 +1977,24 @@ def _expire_stale_task_leases(
     tasks: tuple[AgentRuntimeTask, ...],
     *,
     now: datetime,
+    heartbeat_stale_seconds: float = 120.0,
 ) -> tuple[AgentRuntimeTask, ...]:
     expired: list[AgentRuntimeTask] = []
     for task in tasks:
         lease = task.lease
-        if lease is None or lease.status != "active" or lease.expires_at > now:
+        if lease is None or lease.status != "active":
             expired.append(task)
             continue
-        expired_lease = lease.model_copy(update={"status": "expired", "release_reason": "lease expired without heartbeat"})
+        heartbeat_age = (now - lease.heartbeat_at).total_seconds()
+        if lease.expires_at > now and heartbeat_age <= heartbeat_stale_seconds:
+            expired.append(task)
+            continue
+        stale_reason = (
+            "lease heartbeat stale; worker not responding"
+            if heartbeat_age > heartbeat_stale_seconds
+            else "lease expired without heartbeat"
+        )
+        expired_lease = lease.model_copy(update={"status": "expired", "release_reason": stale_reason})
         expired.append(
             task.model_copy(
                 update={
@@ -1993,7 +2003,7 @@ def _expire_stale_task_leases(
                     "metadata": {
                         **task.metadata,
                         "lease_status": "expired",
-                        "lease_release_reason": "lease expired without heartbeat",
+                        "lease_release_reason": stale_reason,
                     },
                 }
             )
