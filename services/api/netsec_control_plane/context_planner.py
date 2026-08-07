@@ -101,8 +101,6 @@ def build_agent_context_plan(
     host_run: Any | None,
     knowledge_query: Any,
     knowledge_hits: tuple[Any, ...],
-    skill_context: Any,
-    skill_recommendations: tuple[Any, ...],
     tool_catalog: Any,
     safety_policy: Any,
     guidance_policy: Any,
@@ -127,7 +125,7 @@ def build_agent_context_plan(
     tool_preflight = _tool_preflight(agent_role=agent_role, current_phase=current_phase, tool_catalog=tool_catalog)
     retrieval_lanes = (
         _knowledge_lane(query_focus, knowledge_query=knowledge_query, knowledge_hits=knowledge_hits),
-        _skill_lane(query_focus, skill_context=skill_context, skill_recommendations=skill_recommendations),
+        _skill_lane(query_focus),
         _network_context_lane(agent_role=agent_role, current_phase=current_phase, knowledge_hits=knowledge_hits),
         _conversation_memory_lane(conversation_memory=conversation_memory),
     )
@@ -235,41 +233,23 @@ def _knowledge_lane(
 
 def _skill_lane(
     query_focus: tuple[str, ...],
-    *,
-    skill_context: Any,
-    skill_recommendations: tuple[Any, ...],
 ) -> AgentContextRetrievalLane:
-    refs = []
-    notes = []
-    for rec in skill_recommendations[:8]:
-        skill = _get(rec, "skill", {})
-        name = str(_get(skill, "name", ""))
-        if name:
-            refs.append(name)
-        status = str(_get(skill, "status", ""))
-        risk = str(_get(skill, "risk", ""))
-        score = _get(rec, "score", "")
-        reasons = ", ".join(str(item) for item in (_get(rec, "reasons", ()) or ())[:4])
-        if name:
-            notes.append(_clip(f"{name}: status={status or 'unknown'} risk={risk or 'unknown'} score={score} reasons={reasons}", 220))
-    status: PlanStatus = "ready" if refs else "empty"
     return AgentContextRetrievalLane(
         lane="skill",
-        mode="approved_skill_registry_then_explicit_load",
-        status=status,
-        query_focus=tuple(_dedupe([*query_focus[:12], *list(_get(skill_context, "services", ()) or ())])[:16]),
-        selected_refs=tuple(_dedupe(refs)[:10]),
-        trust_notes=tuple(_dedupe(notes)[:8]),
-        token_budget_hint=2200 if refs else 600,
+        mode="full_catalog_metadata_on_demand_load",
+        status="ready",
+        query_focus=tuple(_dedupe(query_focus[:16])),
+        selected_refs=(),
+        trust_notes=(
+            "The full approved Skill metadata index is always visible to the model; no rule-based filtering is applied.",
+            "SKILL.md bodies are loaded on demand via skill_load; forced Mission Skills arrive as full bodies.",
+        ),
+        token_budget_hint=600,
         load_policy=(
-            "Only approved Skills may guide fresh runs. Recommended Skill summaries are cheap context; load the full Skill body "
-            "only when the next task matches its applicability and evidence requirements."
+            "Only approved Skills may guide fresh runs. Load a SKILL.md body only when the next task matches its "
+            "applicability and evidence requirements, and unload optional bodies after use."
         ),
-        next_action=(
-            "Load the top matching Skill before expensive or failure-prone tool sequences."
-            if refs
-            else "Create or approve Skills from successful evidence-backed runs before expecting reuse."
-        ),
+        next_action="Use skill_search/skill_suggest for discovery and skill_load for one selected body before expensive or failure-prone tool sequences.",
     )
 
 
@@ -579,7 +559,7 @@ def _context_priority_order(agent_role: str) -> tuple[str, ...]:
         "tool_preflight",
         "conversation_memory",
         "knowledge_hits",
-        "skill_recommendations",
+        "skill_catalog",
     )
     if agent_role == "web_asset_intelligence":
         return (*common, "asset_graph", "web_surface", "safe_validation_candidates", "deferred_raw_artifacts")

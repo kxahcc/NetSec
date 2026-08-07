@@ -1251,13 +1251,14 @@ def build_agent_runtime_context_window(
             "retrieved",
             {
                 "knowledge_hits": latest.get("knowledge_hits"),
-                "skill_recommendations": latest.get("skill_recommendations"),
+                "skill_catalog_total": len(latest.get("available_skill_catalog") or ()),
+                "forced_skill_names": [item.get("name") for item in (latest.get("forced_skill_contents") or ())],
             },
             refs=tuple(
                 _strings(
                     [
                         *(_knowledge_source_ids(latest.get("knowledge_hits"))),
-                        *(_skill_names(latest.get("skill_recommendations"))),
+                        *(_skill_names(latest.get("forced_skill_contents"))),
                     ],
                     limit=16,
                 )

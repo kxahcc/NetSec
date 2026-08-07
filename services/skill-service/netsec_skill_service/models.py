@@ -109,41 +109,6 @@ class NetSecSkill(BaseModel):
         return self
 
 
-class SkillRecommendationContext(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    technologies: tuple[str, ...] = Field(default_factory=tuple)
-    services: tuple[str, ...] = Field(default_factory=tuple)
-    vulnerability_families: tuple[str, ...] = Field(default_factory=tuple)
-    asset_type: AssetType | None = None
-    risk_mode: RiskMode | None = None
-    phase: str = Field(default="", max_length=80)
-    max_results: int = Field(default=5, ge=1, le=25)
-
-    @field_validator("technologies", "services", "vulnerability_families", mode="before")
-    @classmethod
-    def normalize_context_tuple(cls, value: object) -> tuple[str, ...]:
-        return SkillApplicability.normalize_text_tuple(value)
-
-    @field_validator("phase", mode="before")
-    @classmethod
-    def normalize_phase(cls, value: object) -> str:
-        return str(value or "").strip().lower()
-
-
-class SkillRecommendation(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    skill: NetSecSkill
-    score: int = Field(ge=0)
-    ranking_score: float = Field(default=0.0, ge=0.0)
-    reasons: tuple[str, ...] = Field(default_factory=tuple)
-    learning_sample_count: int = Field(default=0, ge=0)
-    learning_success_rate: float = Field(default=0.0, ge=0.0, le=1.0)
-    learning_evidence_acceptance_rate: float = Field(default=0.0, ge=0.0, le=1.0)
-    learning_failure_categories: dict[str, int] = Field(default_factory=dict)
-
-
 class SkillStatusUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

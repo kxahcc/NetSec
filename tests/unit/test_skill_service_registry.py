@@ -22,12 +22,9 @@ from netsec_skill_service import (  # noqa: E402
     SkillImportRequest,
     SkillAvailabilityStore,
     SkillKind,
-    SkillLearningStore,
     SkillLifecycleStore,
     SkillRollbackRequest,
-    SkillRecommendationContext,
     SkillRegistry,
-    SkillRunOutcome,
     SkillStatus,
     SkillStatusUpdateRequest,
     load_skill_file,
@@ -302,34 +299,6 @@ review:
         assert skills["distilled-runtime-skill"].kind is SkillKind.EXPERIENCE
 
 
-def test_skill_registry_recommends_approved_skills_by_context() -> None:
-    with disposable_skills_root() as root:
-        write_skill(root, "web-recon", approved_skill_frontmatter("web-recon"))
-        write_skill(root, "draft-web-recon", approved_skill_frontmatter("draft-web-recon", status="draft"))
-        registry = SkillRegistry(root)
-
-        recommendations = registry.recommend(
-            SkillRecommendationContext(
-                technologies=("Generic-Web",),
-                services=("HTTPS",),
-                vulnerability_families=("exposure",),
-                asset_type=AssetType.SUBDOMAIN,
-                risk_mode=RiskMode.SAFE_MODE,
-            )
-        )
-
-        assert len(recommendations) == 1
-        assert recommendations[0].skill.name == "web-recon"
-        assert recommendations[0].score >= 15
-        assert set(recommendations[0].reasons) >= {
-            "technology:generic-web",
-            "service:https",
-            "vulnerability_family:exposure",
-            "asset_type:subdomain",
-            "risk_mode:safe_mode",
-        }
-
-
 def test_experience_skills_require_explicit_task_selection() -> None:
     with disposable_skills_root() as root:
         write_skill(root, "plugin-web-recon", approved_skill_frontmatter("plugin-web-recon"))
@@ -345,59 +314,6 @@ def test_experience_skills_require_explicit_task_selection() -> None:
         assert automatic_names == {"plugin-web-recon"}
         assert explicit_names == visible_names
         assert registry.get_skill("experience-web-recon").source_run_id == "run-1"
-
-
-def test_skill_registry_uses_observed_cross_run_outcomes_without_synthetic_samples() -> None:
-    with disposable_skills_root() as root:
-        write_skill(root, "reliable-web-recon", approved_skill_frontmatter("reliable-web-recon"))
-        write_skill(root, "failing-web-recon", approved_skill_frontmatter("failing-web-recon"))
-        learning = SkillLearningStore(root / "learning")
-        for index in range(6):
-            learning.record(
-                SkillRunOutcome(
-                    signal_id=f"reliable-{index}",
-                    skill_name="reliable-web-recon",
-                    skill_version="1.0.0",
-                    engagement_id=f"eng-reliable-{index}",
-                    status="succeeded",
-                    evidence_accepted=True,
-                    evidence_ref_count=2,
-                    tool_call_count=4,
-                )
-            )
-            learning.record(
-                SkillRunOutcome(
-                    signal_id=f"failing-{index}",
-                    skill_name="failing-web-recon",
-                    skill_version="1.0.0",
-                    engagement_id=f"eng-failing-{index}",
-                    status="failed",
-                    evidence_accepted=False,
-                    tool_call_count=12,
-                    failure_category="evidence_insufficient",
-                )
-            )
-
-        registry = SkillRegistry(root, learning_store=learning)
-        recommendations = registry.recommend(
-            SkillRecommendationContext(
-                technologies=("Generic-Web",),
-                services=("HTTPS",),
-                vulnerability_families=("exposure",),
-                asset_type=AssetType.SUBDOMAIN,
-                risk_mode=RiskMode.SAFE_MODE,
-            )
-        )
-
-        assert [item.skill.name for item in recommendations[:2]] == [
-            "reliable-web-recon",
-            "failing-web-recon",
-        ]
-        assert recommendations[0].ranking_score > recommendations[1].ranking_score
-        assert recommendations[0].learning_sample_count == 6
-        assert recommendations[0].learning_success_rate == 1.0
-        assert recommendations[1].learning_failure_categories == {"evidence_insufficient": 6}
-        assert any(reason.startswith("learning:failure_categories=") for reason in recommendations[1].reasons)
 
 
 def test_runtime_approved_skills_override_builtin_duplicates(monkeypatch: pytest.MonkeyPatch) -> None:
