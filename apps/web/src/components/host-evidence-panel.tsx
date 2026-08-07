@@ -387,16 +387,16 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
             <Empty>{recoveryNotice}</Empty>
           )}
           {handoffPreview ? (
-            <div className="compact-advanced">
-              <Button size="small" icon={<FileTextOutlined />} onClick={() => setHandoffOpen((open) => !open)}>
-                {L("generated.viewHostHandoffSummary")}
-              </Button>
-              {handoffOpen ? (
-                <div className="handoff-summary-view markdown-body">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{handoffPreview}</ReactMarkdown>
-                </div>
-              ) : null}
-            </div>
+            <AdvancedSection
+              title={L("generated.viewHostHandoffSummary")}
+              className="compact-advanced"
+              activeKey={handoffOpen ? ["content"] : []}
+              onActiveKeyChange={(keys) => setHandoffOpen(keys.includes("content"))}
+            >
+              <div className="handoff-summary-view markdown-body">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>{handoffPreview}</ReactMarkdown>
+              </div>
+            </AdvancedSection>
           ) : null}
           <AdvancedSection
             title={L("generated.currentHostMissionEvidenceAndArtifacts")}

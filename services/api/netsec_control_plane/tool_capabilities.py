@@ -51,6 +51,7 @@ _DEFAULT_REQUIRED_CATALOG_IDS = frozenset(
         "skill_load",
         "skill_unload",
         "skill_suggest",
+        "cve_lookup",
         "interaction_start",
         "interaction_poll",
         "attack_chain_view",

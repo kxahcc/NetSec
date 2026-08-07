@@ -1162,15 +1162,15 @@
 
 .host-proof-step-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 0.58rem;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 0.78rem;
 }
 
 .host-proof-step-card {
   display: grid;
-  grid-template-rows: auto minmax(3.2rem, 1fr) auto auto;
-  gap: 0.46rem;
-  padding: 0.72rem;
+  grid-template-rows: auto minmax(4rem, 1fr) auto auto;
+  gap: 0.55rem;
+  padding: 0.9rem;
   border: 1px solid rgba(214, 224, 230, 0.86);
   border-radius: 16px;
   background:

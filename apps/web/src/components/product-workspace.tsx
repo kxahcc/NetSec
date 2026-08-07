@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { InfoCircleOutlined } from "@ant-design/icons";
 import { Collapse, Tooltip } from "antd";
@@ -80,6 +80,8 @@ export function AdvancedSection({
   defaultOpen = false,
   className = "span-12",
   bodyClassName = "",
+  activeKey,
+  onActiveKeyChange,
   children,
 }: {
   title: ReactNode;
@@ -88,6 +90,8 @@ export function AdvancedSection({
   defaultOpen?: boolean;
   className?: string;
   bodyClassName?: string;
+  activeKey?: string[];
+  onActiveKeyChange?: (activeKey: string[]) => void;
   children: ReactNode;
 }) {
   const extra = meta || description ? (
@@ -96,13 +100,26 @@ export function AdvancedSection({
       {description ? <InfoHint text={description} /> : null}
     </span>
   ) : null;
+  const [internalActiveKey, setInternalActiveKey] = useState<string[]>(
+    defaultOpen ? ["content"] : [],
+  );
+  const isControlled = activeKey !== undefined;
+  const currentActiveKey = isControlled ? activeKey : internalActiveKey;
 
   return (
     <section className={`advanced-product-section ${className}`}>
       <Collapse
         className="advanced-product-collapse"
         bordered={false}
-        defaultActiveKey={defaultOpen ? ["content"] : []}
+        activeKey={isControlled ? currentActiveKey : undefined}
+        onChange={(keys) => {
+          const next = Array.isArray(keys) ? keys.map(String) : [String(keys)];
+          if (isControlled) {
+            onActiveKeyChange?.(next);
+          } else {
+            setInternalActiveKey(next);
+          }
+        }}
         items={[
           {
             key: "content",

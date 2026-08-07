@@ -155,7 +155,7 @@ def test_agent_tool_catalog_carries_full_input_schemas() -> None:
         tool.tool_id: tool
         for tool in (*catalog.callable_tools, *catalog.external_mcp_tools, *catalog.gated_tools)
     }
-    for tool_id in ("agent_spawn", "agent_wait", "agent_finish", "skill_search", "skill_load"):
+    for tool_id in ("agent_spawn", "agent_wait", "agent_finish", "skill_search", "skill_load", "cve_lookup"):
         row = by_id.get(tool_id)
         assert row is not None, f"{tool_id} must be present in the Agent catalog"
         assert row.input_schema, f"{tool_id} must carry a full input schema"
