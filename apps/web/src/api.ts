@@ -1141,6 +1141,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  searchSkills: (q: string, limit = 30) =>
+    requestJson(`/skills:search?q=${encodeURIComponent(q)}&limit=${limit}`),
   skillDrafts: () => requestJson("/skills/drafts"),
   reviewSkillDraft: (skillName: string, body: unknown) =>
     requestJson(`/skills/drafts/${encodeURIComponent(skillName)}:review`, {

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeftOutlined,
   BulbOutlined,
@@ -73,6 +73,8 @@ export type SkillBoardPanelProps = {
   refresh: () => Promise<unknown> | unknown;
   recommendSkills: (query: string) => Promise<unknown> | unknown;
   skillRecommendations: SkillRecommendationEntry[];
+  searchSkills: (query: string, limit?: number) => Promise<unknown>;
+  skillLibraryTotal: number;
   onOpenCockpit: () => void;
 };
 
@@ -92,6 +94,8 @@ export function SkillBoardPanel({
   refresh,
   recommendSkills,
   skillRecommendations,
+  searchSkills,
+  skillLibraryTotal,
   onOpenCockpit,
 }: SkillBoardPanelProps) {
   const { L } = useI18n();
@@ -102,6 +106,7 @@ export function SkillBoardPanel({
   const [detail, setDetail] = useState<SkillDetailResponse | null>(null);
   const [detailTab, setDetailTab] = useState("instructions");
   const [resourceContent, setResourceContent] = useState<SkillResourceContentResponse | null>(null);
+  const [searchedSkills, setSearchedSkills] = useState<SkillSummary[] | null>(null);
   const [form] = Form.useForm<SkillCreateValues>();
   const draftBody = Form.useWatch("body", form) || "";
 
@@ -113,14 +118,27 @@ export function SkillBoardPanel({
     }),
     [skills],
   );
-  const filteredSkills = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    return skills.filter((skill) => {
-      if (kind !== "all" && skill.kind !== kind) return false;
-      if (!normalized) return true;
-      return `${skill.name} ${skill.title || ""} ${skill.description}`.toLowerCase().includes(normalized);
-    });
-  }, [kind, query, skills]);
+  useEffect(() => {
+    const normalized = query.trim();
+    if (normalized.length < 2) {
+      setSearchedSkills(null);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      try {
+        const rows = (await searchSkills(normalized, 50)) as SkillSummary[];
+        setSearchedSkills(rows);
+      } catch {
+        setSearchedSkills([]);
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [query, searchSkills]);
+
+  const displaySkills = useMemo(() => {
+    const base = searchedSkills ?? skills;
+    return base.filter((skill) => kind === "all" || skill.kind === kind);
+  }, [kind, searchedSkills, skills]);
 
   const openDetail = (skillName: string) => {
     runAction(async () => {
@@ -314,11 +332,14 @@ export function SkillBoardPanel({
           </Button>
         </Space>
       </Flex>
+      <Typography.Text type="secondary">
+        {L("skills.search.libraryHint", { count: skillLibraryTotal })}
+      </Typography.Text>
       <Table
         className="skill-library-table"
         rowKey={(skill) => `${skill.name}@${skill.version}`}
         columns={columns}
-        dataSource={filteredSkills}
+        dataSource={displaySkills}
         tableLayout="fixed"
         pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
         scroll={{ x: 960 }}

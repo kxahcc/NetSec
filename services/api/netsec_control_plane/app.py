@@ -2137,6 +2137,15 @@ class SkillListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     skills: tuple[SkillSummary, ...]
+    total_skills: int = Field(default=0, ge=0)
+
+
+class SkillSearchResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str
+    total: int = Field(default=0, ge=0)
+    skills: tuple[SkillSummary, ...] = Field(default_factory=tuple)
 
 
 class SkillDetailResponse(BaseModel):
@@ -11356,11 +11365,45 @@ def create_app(
     def list_skills(include_non_production: bool = False) -> SkillListResponse:
         statuses = tuple(SkillStatus) if include_non_production else (SkillStatus.APPROVED,)
         skills = active_skill_registry.list_skills(statuses=statuses, include_disabled=True)
+        if not include_non_production:
+            curated = tuple(
+                skill
+                for skill in skills
+                if skill.kind.value == "experience"
+                or skill.metadata.get("upstream") == "cyberstrike"
+                or not _skill_path_under(skill, "cyberstrike")
+            )
+            return SkillListResponse(
+                skills=tuple(
+                    _skill_summary(skill, enabled=active_skill_registry.is_enabled(skill.name))
+                    for skill in curated
+                ),
+                total_skills=len(skills),
+            )
         return SkillListResponse(
             skills=tuple(
                 _skill_summary(skill, enabled=active_skill_registry.is_enabled(skill.name))
                 for skill in skills
-            )
+            ),
+            total_skills=len(skills),
+        )
+
+    @app.get("/skills:search", response_model=SkillSearchResponse)
+    def search_skills(
+        q: str = Query(default="", min_length=1, max_length=200),
+        limit: int = Query(default=30, ge=1, le=100),
+    ) -> SkillSearchResponse:
+        query = q.strip()
+        if not query:
+            return SkillSearchResponse(query=query, total=0, skills=())
+        ranked = active_skill_registry.search(query, max_results=limit)
+        return SkillSearchResponse(
+            query=query,
+            total=len(ranked),
+            skills=tuple(
+                _skill_summary(skill, enabled=active_skill_registry.is_enabled(skill.name))
+                for skill, _score, _reasons in ranked
+            ),
         )
 
     @app.post("/skills", response_model=SkillPluginCreateResponse)
@@ -29091,6 +29134,10 @@ def _build_agent_prompt_brief(
         f"Stall recovery: {'; '.join(guidance_policy.stall_recovery_actions[:3])}. "
         "Enabled plugin Skills are exposed through a lightweight metadata index. Use skill_search/skill_suggest for discovery, "
         "skill_chain for related validation paths, skill_load for one selected body, and skill_unload when optional guidance is no longer needed. "
+        "The catalog below is a curated subset: many Skills (MITRE techniques, CIS controls, NIST families, WSTG cases, "
+        "attack and post-exploitation playbooks) are NOT listed but are searchable. When the current task involves a "
+        "technology, CWE, framework or technique not clearly covered by the catalog, call skill_search FIRST to find the "
+        "right Skill before improvising or writing custom tool calls. "
         "Skills explicitly attached to the current Mission are mandatory context: read their complete forced_skill_contents before planning or calling tools, "
         "and state why a forced Skill is inapplicable if you intentionally do not follow it. Read bundled Skill resources only when SKILL.md references them "
         "and the current decision needs them. "
@@ -29102,7 +29149,8 @@ def _build_agent_prompt_brief(
         f"Current phase: {flow_state.current_phase}.",
         f"Target assets: {target_summary}.",
         f"Skill library: {skill_catalog_total} approved Skills; the curated metadata index below lists {len(available_skill_catalog)} entries. "
-        "Use skill_search/skill_suggest for full-library discovery; skill_load loads any Skill by exact name.",
+        "Unlisted Skills are found only through skill_search/skill_suggest (fuzzy metadata search across the whole library), "
+        "then skill_load loads any Skill by exact name.",
         f"Enabled Skill catalog: {catalog_preview}.",
         f"Forced Mission Skills: {forced_skill_names}; their complete bodies are attached in forced_skill_contents.",
         access_strategy_guidance,

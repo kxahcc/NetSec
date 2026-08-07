@@ -1860,9 +1860,13 @@ def test_control_plane_api_lists_approved_skills(tmp_path: Path) -> None:
     )
 
     listed = client.get("/skills")
+    searched = client.get("/skills:search", params={"q": "web discovery", "limit": 5})
 
     assert listed.status_code == 200
     assert "web-safe-recon" in [skill["name"] for skill in listed.json()["skills"]]
+    assert listed.json()["total_skills"] >= 1
+    assert searched.status_code == 200
+    assert any(skill["name"] == "web-safe-recon" for skill in searched.json()["skills"])
 
 
 def test_control_plane_api_recommends_skills_via_llm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

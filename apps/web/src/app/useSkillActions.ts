@@ -81,6 +81,11 @@ export function useSkillActions({
     }
   }
 
+  async function searchSkills(query: string, limit = 50) {
+    const payload = (await api.searchSkills(query, limit)) as { skills?: SkillSummary[] };
+    return payload.skills || [];
+  }
+
   async function refreshSkillDrafts() {
     const payload = (await api.skillDrafts()) as { drafts: SkillDraftSummary[] };
     setSkillDrafts(payload.drafts || []);
@@ -169,6 +174,7 @@ export function useSkillActions({
     loadSkillResource,
     reviewSkillDraft,
     recommendSkills,
+    searchSkills,
     refreshSkillDrafts,
     refreshSkillCatalog,
     generateSkillDraft,
