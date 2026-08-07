@@ -406,3 +406,34 @@ Use approved scope, ScopeGuard, target-bound evidence, and Human Gate review bef
         assert "deprecated" in diff.unified_diff
         assert restored.status is SkillStatus.APPROVED
         assert restored_path.exists()
+
+
+def test_skill_search_and_load_cover_full_library_beyond_curated_catalog() -> None:
+    with disposable_skills_root() as root:
+        vendor_root = root / "vendor"
+        vendor_root.mkdir(parents=True)
+        (vendor_root / "index.json").write_text(
+            json.dumps({"version": "1.0", "skills": []}),
+            encoding="utf-8",
+        )
+        nested = vendor_root / "deep" / "nested-skill"
+        nested.mkdir(parents=True)
+        (nested / "SKILL.md").write_text(
+            "---\n"
+            "schema_version: v2.skill/1\n"
+            "name: nested-skill\n"
+            "version: 1.0.0\n"
+            "status: approved\n"
+            "summary: Deep nested cache poisoning playbook.\n"
+            "---\n# Nested Skill\n\nBody.\n",
+            encoding="utf-8",
+        )
+        registry = SkillRegistry(root)
+
+        assert registry.library_total() == 1
+        assert {skill.name for skill in registry.list_skills()} == set()
+        hits = registry.search("cache poisoning", max_results=10)
+        assert any(skill.name == "nested-skill" for skill, _score, _reasons in hits)
+        loaded = registry.get_skill("nested-skill")
+        assert str(loaded.path).replace("\\", "/").endswith("nested-skill/SKILL.md")
+        assert "Body." in loaded.body

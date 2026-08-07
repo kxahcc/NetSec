@@ -1166,6 +1166,44 @@
   gap: 0.78rem;
 }
 
+.host-proof-branch-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+  align-items: start;
+}
+
+.host-proof-branch-column {
+  display: grid;
+  gap: 0.78rem;
+  align-content: start;
+}
+
+.host-proof-branch-title {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.host-proof-merge-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 0.78rem;
+  align-items: start;
+  margin-top: 0.9rem;
+}
+
+.host-proof-merge-row .host-proof-branch-title {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 920px) {
+  .host-proof-branch-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .host-proof-step-card {
   display: grid;
   grid-template-rows: auto minmax(4rem, 1fr) auto auto;

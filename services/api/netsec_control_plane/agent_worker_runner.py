@@ -5267,6 +5267,16 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             "failure_attribution",
             "repair_actions",
         ),
+        "mode_change_request": {
+            "target_mode": "manual_review|open_mode",
+            "reason": "which tool/action was blocked by the current risk mode and why the change is required",
+            "scope_note": "remains inside the authorized engagement scope",
+        },
+        "risk_mode_escalation_rule": (
+            "When a target-facing tool is blocked by the current risk mode and a lower-risk "
+            "alternative is not viable, emit mode_change_request so the operator can approve the "
+            "mode change. Never silently finish a node because a tool was blocked."
+        ),
     }
     if worker_kind == "skill_distiller":
         return {
@@ -5612,13 +5622,17 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                         "verdict": "confirmed|refuted|unresolved",
                         "reason": "cite request-pair delta or exact response marker",
                         "evidence_ref": "ev:<target-bound-id>",
+                        "attempted_alternatives": ["tool/params tried before this verdict (required for refuted)"],
+                        "repair_actions": ["next tool/session/method change (required for unresolved)"],
                     }
                 ],
             },
             "verdict_rule": (
                 "confirmed requires a target-facing request-pair delta (status/body/content-length differs with a "
-                "controlled probe); refuted requires an explicit negative result; unresolved means the probe failed "
-                "or evidence is ambiguous and should trigger a repair action, not a finding."
+                "controlled probe); refuted requires an explicit negative result AND at least one bounded probe "
+                "tool evidence ref plus the attempted_alternatives list; unresolved means the probe failed or "
+                "evidence is ambiguous and MUST carry repair_actions (change tool, params, session or method). "
+                "A verdict without these fields is treated as incomplete and will not finish the node."
             ),
         }
     if node_id == "web_access_validation":
@@ -5650,14 +5664,17 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                         "verdict": "confirmed|refuted|unresolved",
                         "reason": "cite exact request pair and response delta",
                         "evidence_ref": "ev:<target-bound-id>",
+                        "attempted_alternatives": ["tool/params tried before this verdict (required for refuted)"],
+                        "repair_actions": ["next tool/session/method change (required for unresolved)"],
                     }
                 ],
             },
             "verdict_rule": (
                 "confirmed requires target-side response deltas (authorization bypass, sensitive data returned for "
                 "object B or without auth, injection echo) or browser-observed behavior; refuted requires explicit "
-                "negative evidence; unresolved triggers a repair action (change tool, params, session, or method) "
-                "instead of a finding. Client-side hints alone are hypotheses."
+                "negative evidence AND at least one bounded probe tool evidence ref plus the attempted_alternatives "
+                "list; unresolved MUST carry repair_actions (change tool, params, session, or method) instead of a "
+                "finding. Client-side hints alone are hypotheses. A verdict without these fields will not finish the node."
             ),
         }
     if node_id == "l3_safe_validation":
@@ -7267,6 +7284,29 @@ def _normalize_final_agent_response(
             repair_actions = list(
                 _dedupe_strings((*repair_actions, "emit_one_judgement_per_input_evidence_ref"))
             )
+    mode_change_request = parsed.get("mode_change_request")
+    if mode_change_request and status == "completed":
+        metadata["mode_change_request"] = redact_secrets(mode_change_request)
+        status = "waiting_user"
+        summary = _localized(
+            envelope,
+            "Agent 请求切换风险模式以继续目标侧执行，已暂停等待操作员审批。",
+            "The Agent requested a risk-mode change to continue target-side execution; the task paused for operator approval.",
+        )
+        next_action = _localized(
+            envelope,
+            "请审核 mode_change_request 的理由与范围；批准后切换 manual_review/open_mode 并继续，或拒绝后让 Agent 换用低风险替代方案。",
+            "Review the mode_change_request rationale and scope; approve to switch manual_review/open_mode and continue, or reject so the Agent uses a lower-risk alternative.",
+        )
+        blocker = blocker or "mode_change_request_pending"
+        failure_attribution = {
+            **failure_attribution,
+            "category": failure_attribution.get("category") or "risk_mode_escalation",
+            "blockers": _dedupe_strings(
+                (*_strings(failure_attribution.get("blockers")), "mode_change_request_pending")
+            ),
+            "mode_change_request": redact_secrets(mode_change_request),
+        }
     for key, values in structured_refs.items():
         if values:
             metadata[key] = list(values)
@@ -7353,6 +7393,43 @@ def _normalize_final_agent_response(
         }
         repair_actions = list(_dedupe_strings((*repair_actions, "bind_l3_candidate_to_evidence_ref")))
         blocker = blocker or "host_l3_candidate_without_evidence_ref"
+
+    if node_id in {"web_existence_validation", "web_access_validation"} and status == "completed":
+        verdicts = parsed.get("channel_verdicts")
+        if not isinstance(verdicts, list):
+            problems = (("channel_verdicts_missing", "channel_verdicts must be a list for every handed-off channel"),)
+        else:
+            problems = _channel_verdict_minimum_effort_problems(verdicts)
+        if problems:
+            status = "deferred"
+            summary = _localized(
+                envelope,
+                "Web 通道判定缺少最低努力证据：refuted 需要工具证据与替代尝试，unresolved 必须携带修复动作。",
+                "Web channel verdicts lack minimum-effort evidence: refuted needs tool evidence + attempted alternatives, unresolved must carry repair_actions.",
+            )
+            next_action = _localized(
+                envelope,
+                "对每个通道补上有界探测工具证据与替代尝试，或为 unresolved 通道明确下一步工具/参数/会话/方法变化后再重试。",
+                "Attach bounded probe tool evidence and attempted alternatives per refuted channel, or state the next tool/params/session/method change for unresolved channels, then retry.",
+            )
+            blocker = blocker or "channel_verdict_minimum_effort_not_met"
+            failure_attribution = {
+                **failure_attribution,
+                "category": failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings(
+                    (*_strings(failure_attribution.get("blockers")), "channel_verdict_minimum_effort_not_met")
+                ),
+                "channel_verdict_problems": [f"{code}: {detail}" for code, detail in problems[:6]],
+            }
+            repair_actions = list(
+                _dedupe_strings(
+                    (
+                        *repair_actions,
+                        "attach_bounded_probe_evidence_and_alternatives_before_refuting",
+                        "attach_repair_actions_to_unresolved_verdicts",
+                    )
+                )
+            )
 
     if node_id == "poc_strategy_selection" and status == "completed" and not structured_refs.get("poc_strategy_refs"):
         status = "deferred"
@@ -7480,6 +7557,44 @@ def _normalize_final_agent_response(
         "repair_actions": tuple(_dedupe_strings(repair_actions)),
         "metadata": metadata,
     }
+
+
+def _channel_verdict_minimum_effort_problems(verdicts: list[dict[str, Any]]) -> tuple[tuple[str, str], ...]:
+    """Enforce the minimum-effort contract on Web channel verdicts.
+
+    refuted verdicts must cite at least one bounded probe tool evidence ref and
+    list the alternatives that were attempted; unresolved verdicts must carry
+    concrete repair actions.  This prevents the model from silently closing a
+    channel after a single 404/timeout or from stopping without a next move.
+    """
+
+    problems: list[tuple[str, str]] = []
+    for index, verdict in enumerate(verdicts):
+        if not isinstance(verdict, dict):
+            problems.append((f"channel_verdict_{index}_invalid", "verdict entry must be an object"))
+            continue
+        channel = str(verdict.get("channel_finding_id") or f"channel[{index}]")
+        v = str(verdict.get("verdict") or "").strip().lower()
+        if v not in {"confirmed", "refuted", "unresolved"}:
+            problems.append((f"channel_{channel}_verdict_invalid", f"verdict={v!r} must be confirmed/refuted/unresolved"))
+            continue
+        if v == "refuted":
+            if not str(verdict.get("evidence_ref") or "").strip():
+                problems.append(
+                    (f"channel_{channel}_refuted_without_evidence", "refuted requires a bounded probe tool evidence_ref")
+                )
+            alternatives = verdict.get("attempted_alternatives")
+            if not isinstance(alternatives, (list, tuple)) or not alternatives:
+                problems.append(
+                    (f"channel_{channel}_refuted_without_alternatives", "refuted requires attempted_alternatives")
+                )
+        elif v == "unresolved":
+            repairs = verdict.get("repair_actions")
+            if not isinstance(repairs, (list, tuple)) or not repairs:
+                problems.append(
+                    (f"channel_{channel}_unresolved_without_repair", "unresolved requires repair_actions")
+                )
+    return tuple(dict.fromkeys(problems))
 
 
 def _structured_refs_from_response(
@@ -8117,6 +8232,13 @@ def _recovery_hints_for_failed_calls(failed_calls: list[dict[str, Any]]) -> list
             "Scope policy blocked a request. Use only local registered tools on approved targets: subfinder_passive/amass_passive for "
             "subdomain discovery, httpx_probe for HTTP fingerprinting. Third-party OSINT web APIs (crt.sh, dnsdumpster, hackertarget, "
             "securitytrails, public URL lookups) are outside the approved scope and stay blocked."
+        )
+    if categories & {"policy_blocked", "risk_blocked", "mode_gated", "requires_human_gate"} or "risk mode" in summaries:
+        hints.append(
+            "A tool was blocked or gated by the current risk mode. Try a lower-risk alternative first "
+            "(curl/nuclei-safe/ffuf instead of sqlmap/hydra, browser_verify before exploitation). If the "
+            "task genuinely requires a higher mode, include mode_change_request in the final response "
+            "with target_mode, reason and scope_note so the operator can approve it - do not silently finish."
         )
     elif tool_ids & osint_http_tools:
         hints.append(

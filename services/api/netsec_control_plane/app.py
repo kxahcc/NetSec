@@ -11378,14 +11378,14 @@ def create_app(
                     _skill_summary(skill, enabled=active_skill_registry.is_enabled(skill.name))
                     for skill in curated
                 ),
-                total_skills=len(skills),
+                total_skills=active_skill_registry.library_total(),
             )
         return SkillListResponse(
             skills=tuple(
                 _skill_summary(skill, enabled=active_skill_registry.is_enabled(skill.name))
                 for skill in skills
             ),
-            total_skills=len(skills),
+            total_skills=active_skill_registry.library_total(),
         )
 
     @app.get("/skills:search", response_model=SkillSearchResponse)
@@ -27331,7 +27331,7 @@ def _build_agent_context_response(
             )
         )
     available_skill_catalog = tuple(available_skill_catalog_entries)
-    skill_catalog_total = len(approved_skills)
+    skill_catalog_total = skill_registry.library_total()
     forced_skills = tuple(forced_skill_contents)
     knowledge_query = _build_agent_knowledge_query(
         effective_request,
@@ -32410,7 +32410,7 @@ def _flow_steps(
         FlowStateStep(
             step_id="web_candidates",
             title="Web security candidates",
-            status="done" if candidate_findings else ("ready" if assessment else "pending"),
+            status="done" if candidate_findings or past_stage1 else ("ready" if assessment else "pending"),
             detail=f"{len(candidate_findings)} non-destructive candidate finding(s) are available for review.",
             action_label="Review Web Security Candidates" if assessment else None,
         ),

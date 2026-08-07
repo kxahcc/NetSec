@@ -25,9 +25,11 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     AGENT_GRAPH_TOOL_IDS,
     ATTACK_CHAIN_TOOL_IDS,
     INTERACTION_TOOL_IDS,
+    _channel_verdict_minimum_effort_problems,
     _direct_model_tools,
     _initial_messages,
 )
+from netsec_control_plane.context_planner import _required_tool_ids  # noqa: E402
 from netsec_control_plane.server import ServerSettings  # noqa: E402
 from netsec_control_plane.tool_capabilities import build_agent_tool_catalog  # noqa: E402
 
@@ -184,3 +186,54 @@ def test_direct_model_tools_expose_agent_skill_and_native_tools_with_schemas() -
     for item in tools:
         function = item.get("function") or {}
         assert function.get("parameters"), f"{function.get('name')} must carry a JSON schema"
+
+
+def test_host_pentest_catalog_exposes_web_validation_toolset_up_front() -> None:
+    catalog = build_agent_tool_catalog(
+        agent_role="host_pentest",
+        current_phase="host_pentest_running",
+        tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+        required_tool_ids=_required_tool_ids("host_pentest", "host_pentest_running"),
+    )
+    ids = {tool.tool_id for tool in (*catalog.callable_tools, *catalog.gated_tools, *catalog.unavailable_tools)}
+    for tool_id in (
+        "curl_http_probe",
+        "nuclei_safe_templates",
+        "ffuf_content_discovery",
+        "sqlmap_safe_probe",
+        "zap_active_scan",
+        "browser_verify",
+        "secret_scan_run",
+        "api_contract_plan",
+        "cve_lookup",
+        "test_identity_read",
+        "hydra_wordlist_brute",
+    ):
+        assert tool_id in ids, f"{tool_id} must be present in the host_pentest catalog"
+    callable_ids = {tool.tool_id for tool in catalog.callable_tools}
+    for tool_id in ("curl_http_probe", "api_contract_plan", "cve_lookup", "test_identity_read", "secret_scan_run"):
+        assert tool_id in callable_ids, f"{tool_id} must survive the cap when available"
+    assert len(catalog.callable_tools) <= 64
+
+
+def test_channel_verdict_minimum_effort_enforcement() -> None:
+    assert _channel_verdict_minimum_effort_problems(
+        [
+            {
+                "channel_finding_id": "candidate:1",
+                "verdict": "refuted",
+                "evidence_ref": "ev:1",
+                "attempted_alternatives": ["curl_http_probe then ffuf_content_discovery"],
+            }
+        ]
+    ) == ()
+    assert _channel_verdict_minimum_effort_problems(
+        [{"channel_finding_id": "candidate:1", "verdict": "refuted", "reason": "404"}]
+    )
+    assert _channel_verdict_minimum_effort_problems(
+        [{"channel_finding_id": "candidate:2", "verdict": "unresolved", "reason": "ambiguous"}]
+    )
+    assert _channel_verdict_minimum_effort_problems(
+        [{"channel_finding_id": "candidate:3", "verdict": "confirmed", "evidence_ref": "ev:3"}]
+    ) == ()

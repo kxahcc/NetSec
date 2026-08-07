@@ -228,20 +228,39 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                     </p>
                   ) : null}
 
-                  <div className="host-proof-step-grid">
-                    {proofLoopTasks.length ? (
-                      proofLoopTasks.map((task: any) => {
-                        const taskNeedsGate = task.status === "waiting_user";
-                        return (
+                  {(() => {
+                    const webNodes = new Set([
+                      "web_attack_channel_review",
+                      "web_existence_validation",
+                      "web_access_validation",
+                    ]);
+                    const hostNodes = new Set([
+                      "l1_service_recheck",
+                      "l2_hypothesis_generation",
+                      "l3_safe_validation",
+                      "poc_strategy_selection",
+                      "host_high_risk_gate",
+                      "command_primitive_verification",
+                      "l4_control_validation",
+                      "l5_impact_validation",
+                    ]);
+                    const webTasks = proofLoopTasks.filter((task: any) => webNodes.has(String(task.node_id || "").toLowerCase()));
+                    const hostTasks = proofLoopTasks.filter((task: any) => hostNodes.has(String(task.node_id || "").toLowerCase()));
+                    const mergeTasks = proofLoopTasks.filter(
+                      (task: any) =>
+                        !webNodes.has(String(task.node_id || "").toLowerCase()) &&
+                        !hostNodes.has(String(task.node_id || "").toLowerCase()),
+                    );
+                    const renderProofCard = (task: any) => {
+                      const taskNeedsGate = task.status === "waiting_user";
+                      return (
                         <div className={`host-proof-step-card ${taskNeedsGate ? "needs-gate" : ""}`} key={task.task_id}>
                           <div className="worker-report-head">
                             <strong>{hostPhaseLabel(task.node_id, L)}</strong>
                             <Badge tone={runtimeTaskTone(task.status)}>{hostStatusLabel(task.status, L)}</Badge>
                           </div>
                           <p>
-                            {taskNeedsGate
-                                ? L("generated.needsOperatorApproval")
-                                : ""}
+                            {taskNeedsGate ? L("generated.needsOperatorApproval") : ""}
                             {hostNextActionSummary(task.next_action, task.node_id, L)}
                           </p>
                           <div className="tool-call-strip compact-tool-strip">
@@ -271,12 +290,32 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                             {L("generated.viewSummary")}
                           </Button>
                         </div>
-                        );
-                      })
-                    ) : (
-                      <Empty>{L("generated.hostProofLoopTasksAreNotMaterializedYet")}</Empty>
-                    )}
-                  </div>
+                      );
+                    };
+                    if (!proofLoopTasks.length) {
+                      return <Empty>{L("generated.hostProofLoopTasksAreNotMaterializedYet")}</Empty>;
+                    }
+                    return (
+                      <>
+                        <div className="host-proof-branch-grid">
+                          <section className="host-proof-branch-column">
+                            <h4 className="host-proof-branch-title">{L("generated.webBranchColumn")}</h4>
+                            {webTasks.length ? webTasks.map(renderProofCard) : <Empty>{L("generated.noWebBranchTasksYet")}</Empty>}
+                          </section>
+                          <section className="host-proof-branch-column">
+                            <h4 className="host-proof-branch-title">{L("generated.hostBranchColumn")}</h4>
+                            {hostTasks.length ? hostTasks.map(renderProofCard) : <Empty>{L("generated.noHostBranchTasksYet")}</Empty>}
+                          </section>
+                        </div>
+                        {mergeTasks.length ? (
+                          <div className="host-proof-merge-row">
+                            <h4 className="host-proof-branch-title">{L("generated.mergeMainline")}</h4>
+                            {mergeTasks.map(renderProofCard)}
+                          </div>
+                        ) : null}
+                      </>
+                    );
+                  })()}
                 </>
               ) : (
                 <Empty>{L("generated.selectAHostRunToLoadItsFrameworkStageState")}</Empty>

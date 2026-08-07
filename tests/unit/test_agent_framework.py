@@ -7917,3 +7917,51 @@ def test_l2_requires_work_order_per_handed_off_attack_channel() -> None:
         task=task,
     )
     assert complete["status"] == "completed"
+
+
+def test_web_verdict_minimum_effort_and_mode_change_request_are_enforced() -> None:
+    from netsec_control_plane.agent_worker_runner import _normalize_final_agent_response
+
+    envelope = {
+        "node_id": "web_existence_validation",
+        "node_phase": "web_existence_validation",
+        "response_language": "en-US",
+    }
+    task = {"task_id": "task-web-existence", "agent_role": "host_pentest", "worker_kind": "web_existence_validation"}
+
+    weak = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "All channels closed",
+            "web_existence_refs": ["web_existence:1"],
+            "channel_verdicts": [
+                {"channel_finding_id": "candidate:1", "verdict": "refuted", "reason": "404"},
+                {"channel_finding_id": "candidate:2", "verdict": "unresolved", "reason": "timeout"},
+            ],
+        },
+        message={"role": "assistant", "content": "{}"},
+        envelope=envelope,
+        task=task,
+    )
+    assert weak["status"] == "deferred"
+    assert weak["blocker"] == "channel_verdict_minimum_effort_not_met"
+    assert any("refuted_without_evidence" in item for item in weak["failure_attribution"]["channel_verdict_problems"])
+    assert any("unresolved_without_repair" in item for item in weak["failure_attribution"]["channel_verdict_problems"])
+
+    escalated = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "Hydra would be required",
+            "mode_change_request": {
+                "target_mode": "manual_review",
+                "reason": "hydra_wordlist_brute is blocked in safe_mode",
+                "scope_note": "same authorized engagement scope",
+            },
+        },
+        message={"role": "assistant", "content": "{}"},
+        envelope=envelope,
+        task=task,
+    )
+    assert escalated["status"] == "waiting_user"
+    assert escalated["blocker"] == "mode_change_request_pending"
+    assert escalated["metadata"]["mode_change_request"]["target_mode"] == "manual_review"

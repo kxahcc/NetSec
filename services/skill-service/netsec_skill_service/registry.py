@@ -5,6 +5,7 @@ import mimetypes
 import os
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -114,6 +115,9 @@ class SkillRegistry:
         self._catalog_lock = threading.RLock()
         self._metadata_cache: dict[str, _CachedSkillMetadata] = {}
         self._index_cache: dict[str, _CachedSkillIndex] = {}
+        self._full_library_cache: tuple[NetSecSkill, ...] | None = None
+        self._full_library_signature: tuple[tuple[str, int, int], ...] | None = None
+        self._full_library_total: int | None = None
 
     def list_skills(
         self,
@@ -147,8 +151,108 @@ class SkillRegistry:
             if skill.name == normalized
         ]
         if not matches:
+            matches = [
+                skill
+                for skill in self._full_library()
+                if skill.name == normalized and skill.status is SkillStatus.APPROVED
+            ]
+        if not matches:
             raise FileNotFoundError(f"Skill not found: {name}")
         return _load_skill_body(matches[-1])
+
+    def library_total(self) -> int:
+        """Fast count of every discoverable SKILL.md in the library roots.
+
+        This is intentionally a directory walk (no file reads) so the total
+        reflects the whole searchable library while the curated catalog stays
+        lightweight for context assembly.
+        """
+
+        if self._full_library_total is not None:
+            return self._full_library_total
+        total = 0
+        for root in self.roots:
+            if not root.exists():
+                continue
+            for _current_dir, dir_names, file_names in os.walk(root):
+                dir_names[:] = sorted(
+                    name
+                    for name in dir_names
+                    if not name.startswith(".") and name not in SKILL_RESOURCE_IGNORED_PARTS
+                )
+                if "SKILL.md" in file_names:
+                    total += 1
+        self._full_library_total = total
+        return total
+
+    def _full_library(self) -> tuple[NetSecSkill, ...]:
+        """Load metadata for every Skill in the library (not just curated).
+
+        The first call reads frontmatter for all SKILL.md files (parallelized,
+        per-file cached); subsequent calls reuse the cache until the tree
+        changes.  Curated default loading remains fast because ``list_skills``
+        never calls this.
+        """
+
+        signature: list[tuple[str, int, int]] = []
+        for root in self.roots:
+            if not root.exists():
+                continue
+            for current_dir, dir_names, file_names in os.walk(root):
+                current = Path(current_dir)
+                dir_names[:] = sorted(
+                    name
+                    for name in dir_names
+                    if not name.startswith(".") and name not in SKILL_RESOURCE_IGNORED_PARTS
+                )
+                if "SKILL.md" not in file_names:
+                    continue
+                skill_path = current / "SKILL.md"
+                try:
+                    stat = skill_path.stat()
+                    signature.append((str(skill_path.resolve()), stat.st_mtime_ns, stat.st_size))
+                except OSError:
+                    continue
+        signature.sort()
+        with self._catalog_lock:
+            if self._full_library_cache is not None and self._full_library_signature == tuple(signature):
+                return self._full_library_cache
+
+        paths = [Path(item[0]) for item in signature]
+
+        def _load(path: Path) -> NetSecSkill | None:
+            try:
+                return self._load_library_metadata(path)
+            except (OSError, ValueError, TypeError, yaml.YAMLError):
+                return None
+
+        loaded: list[NetSecSkill] = []
+        workers = min(16, max(1, len(paths)))
+        if not paths:
+            result: tuple[NetSecSkill, ...] = ()
+        elif workers <= 1:
+            result = tuple(item for item in (_load(path) for path in paths) if item is not None)
+        else:
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="skill-library") as pool:
+                futures = [pool.submit(_load, path) for path in paths]
+                for future in as_completed(futures):
+                    skill = future.result()
+                    if skill is not None:
+                        loaded.append(skill)
+            result = tuple(loaded)
+        seen: set[tuple[str, str]] = set()
+        deduped: list[NetSecSkill] = []
+        for skill in result:
+            key = (skill.name, skill.version)
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(skill)
+        final = tuple(deduped)
+        with self._catalog_lock:
+            self._full_library_cache = final
+            self._full_library_signature = tuple(signature)
+        return final
 
     def search(
         self,
@@ -163,7 +267,15 @@ class SkillRegistry:
         normalized_query = " ".join(query.strip().lower().split())
         query_terms = tuple(dict.fromkeys(_search_terms(normalized_query)))
         ranked: list[tuple[NetSecSkill, int, tuple[str, ...]]] = []
-        for skill in self.list_skills(include_disabled=include_disabled):
+        curated = self.list_skills(include_disabled=include_disabled)
+        curated_names = {skill.name for skill in curated}
+        full_library = tuple(
+            skill
+            for skill in self._full_library()
+            if skill.name not in curated_names
+            and skill.status is SkillStatus.APPROVED
+        )
+        for skill in (*curated, *full_library):
             if skill.kind is SkillKind.EXPERIENCE and not include_experience:
                 continue
             document = _skill_search_document(skill)
@@ -266,6 +378,27 @@ class SkillRegistry:
             if cached and cached.mtime_ns == stat.st_mtime_ns and cached.size == stat.st_size:
                 return cached.skill
         skill = load_skill_metadata(skill_path)
+        with self._catalog_lock:
+            self._metadata_cache[cache_key] = _CachedSkillMetadata(stat.st_mtime_ns, stat.st_size, skill)
+        return skill
+
+    def _load_library_metadata(self, skill_path: Path) -> NetSecSkill:
+        """Load frontmatter for one full-library Skill, treating approved
+        vendor files without an explicit sanitized marker as sanitized.
+
+        The curated index entries carry explicit review metadata, but the
+        thousands of nested library files frequently omit it.  They must
+        remain searchable and loadable by exact name; experience distillation
+        and operator publication still require the normal Human Gate.
+        """
+
+        stat = skill_path.stat()
+        cache_key = str(skill_path.resolve())
+        with self._catalog_lock:
+            cached = self._metadata_cache.get(cache_key)
+            if cached and cached.mtime_ns == stat.st_mtime_ns and cached.size == stat.st_size:
+                return cached.skill
+        skill = load_skill_metadata(skill_path, default_sanitized=True)
         with self._catalog_lock:
             self._metadata_cache[cache_key] = _CachedSkillMetadata(stat.st_mtime_ns, stat.st_size, skill)
         return skill
@@ -427,7 +560,7 @@ def load_skill_file(path: str | Path) -> NetSecSkill:
     return load_skill_markdown(text, path=str(skill_path))
 
 
-def load_skill_metadata(path: str | Path) -> NetSecSkill:
+def load_skill_metadata(path: str | Path, *, default_sanitized: bool = False) -> NetSecSkill:
     """Load frontmatter only so catalog discovery never retains Skill bodies."""
 
     skill_path = Path(path)
@@ -445,6 +578,12 @@ def load_skill_metadata(path: str | Path) -> NetSecSkill:
     if not isinstance(parsed, dict):
         raise ValueError("Skill frontmatter must be a YAML mapping")
     metadata = _normalize_frontmatter(parsed)
+    if (
+        default_sanitized
+        and metadata.get("status") == SkillStatus.APPROVED.value
+        and not bool((metadata.get("review") or {}).get("sanitized"))
+    ):
+        metadata["review"] = {**(metadata.get("review") or {}), "sanitized": True}
     metadata["body"] = ""
     metadata["path"] = str(skill_path)
     return NetSecSkill.model_validate(metadata)
