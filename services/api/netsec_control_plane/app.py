@@ -2465,6 +2465,7 @@ class AgentContextResponse(BaseModel):
     tool_result_envelopes: tuple[ToolResultEnvelope, ...] = Field(default_factory=tuple)
     skill_context: SkillRecommendationContext
     available_skill_catalog: tuple[AgentSkillCatalogEntry, ...] = Field(default_factory=tuple)
+    skill_catalog_total: int = Field(default=0, ge=0)
     skill_recommendations: tuple[SkillRecommendation, ...] = Field(default_factory=tuple)
     forced_skill_contents: tuple[AgentForcedSkillContent, ...] = Field(default_factory=tuple)
     knowledge_query: KnowledgeQuery
@@ -27289,7 +27290,35 @@ def _build_agent_context_response(
                 resources=_skill_resource_summaries(skill_registry, selected_skill.name),
             )
         )
+    phase_tokens = {
+        token
+        for part in str(flow_state.current_phase or "").split("_")
+        for token in (part,)
+        if len(token) >= 3
+    }
+    technology_terms = {str(term).lower() for term in skill_context.technologies if str(term).strip()}
+    for skill in skill_registry.list_skills(statuses=(SkillStatus.APPROVED,)):
+        if len(available_skill_catalog_entries) >= 24:
+            break
+        key = (skill.name, skill.version)
+        if key in available_skill_keys or skill.kind.value == "experience":
+            continue
+        haystack = " ".join((skill.name, skill.summary, " ".join(skill.tags))).lower()
+        if any(token in haystack for token in phase_tokens) or any(
+            term in haystack for term in technology_terms if term
+        ):
+            available_skill_catalog_entries.append(
+                AgentSkillCatalogEntry(
+                    name=skill.name,
+                    description=skill.summary,
+                    kind=skill.kind.value,
+                    version=skill.version,
+                    allowed_tools=skill.allowed_tools,
+                )
+            )
+            available_skill_keys.add(key)
     available_skill_catalog = tuple(available_skill_catalog_entries)
+    skill_catalog_total = len(skill_registry.list_skills(statuses=(SkillStatus.APPROVED,)))
     forced_skills = tuple(forced_skill_contents)
     knowledge_query = _build_agent_knowledge_query(
         effective_request,
@@ -27407,6 +27436,7 @@ def _build_agent_context_response(
         host_run=host_run,
         skill_recommendations=skill_recommendations,
         available_skill_catalog=available_skill_catalog,
+        skill_catalog_total=skill_catalog_total,
         forced_skill_contents=forced_skills,
         knowledge_hits=knowledge_hits,
         safety_policy=safety_policy,
@@ -27536,6 +27566,7 @@ def _build_agent_context_response(
         tool_result_envelopes=tool_result_envelopes,
         skill_context=skill_context,
         available_skill_catalog=available_skill_catalog,
+        skill_catalog_total=skill_catalog_total,
         skill_recommendations=skill_recommendations,
         forced_skill_contents=forced_skills,
         knowledge_query=knowledge_query,
@@ -27565,6 +27596,7 @@ def _build_framework_context_assembly(
     knowledge_hits: tuple[KnowledgeSearchHit, ...],
     skill_recommendations: tuple[SkillRecommendation, ...],
     available_skill_catalog: tuple[AgentSkillCatalogEntry, ...],
+    skill_catalog_total: int = 0,
     forced_skill_contents: tuple[AgentForcedSkillContent, ...],
     conversation_memory: ConversationMemorySnapshot,
     tool_result_envelopes: tuple[ToolResultEnvelope, ...],
@@ -29025,6 +29057,7 @@ def _build_agent_prompt_brief(
         f"Current phase: {flow_state.current_phase}.",
         f"Target assets: {target_summary}.",
         f"Recommended skills: {top_skill_names}.",
+        f"Skill library: {skill_catalog_total} approved Skills available via the metadata index; use skill_search/skill_suggest for discovery beyond the catalog below.",
         f"Enabled Skill catalog: {catalog_preview}.",
         f"Forced Mission Skills: {forced_skill_names}; their complete bodies are attached in forced_skill_contents.",
         access_strategy_guidance,
