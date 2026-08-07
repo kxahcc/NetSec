@@ -129,7 +129,7 @@ class AgentToolCatalogRequest(BaseModel):
     mcp_servers_path: str | None = None
     allowed_tool_groups: tuple[str, ...] = Field(default_factory=tuple)
     blocked_tool_groups: tuple[str, ...] = Field(default_factory=tuple)
-    max_tools: int = Field(default=32, ge=1, le=80)
+    max_tools: int = Field(default=32, ge=1, le=300)
     include_hidden: bool = False
     include_unregistered: bool = True
 

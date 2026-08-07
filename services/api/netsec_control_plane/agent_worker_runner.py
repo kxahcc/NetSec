@@ -3444,7 +3444,7 @@ class _TaskToolRuntime:
                 {
                     "agent_role": agent_role,
                     "current_phase": str(self.envelope.get("node_phase") or self.task.get("phase") or ""),
-                    "max_tools": 80,
+                    "max_tools": 300,
                     "include_hidden": False,
                     "include_unregistered": True,
                 },
@@ -3479,6 +3479,54 @@ class _TaskToolRuntime:
                 ),
                 None,
             )
+            if matched is None:
+                # The tool may exist in the registry while being phase/role
+                # gated. Tell the model that instead of a misleading "not
+                # found" so it can plan the right phase or request access.
+                try:
+                    full_catalog = self.client.post_json(
+                        "/agent-tools:inspect",
+                        {
+                            "agent_role": agent_role,
+                            "current_phase": "",
+                            "max_tools": 120,
+                            "include_hidden": True,
+                            "include_unregistered": False,
+                        },
+                    )
+                    full_candidates: list[dict[str, Any]] = []
+                    for key in ("callable_tools", "gated_tools", "unavailable_tools"):
+                        rows = full_catalog.get(key) if isinstance(full_catalog.get(key), list) else []
+                        full_candidates.extend(item for item in rows if isinstance(item, dict))
+                    hidden_match = next(
+                        (
+                            item
+                            for item in full_candidates
+                            if any(
+                                requested_form
+                                in {
+                                    str(item.get("tool_id") or "").lower(),
+                                    str(item.get("binary") or "").lower(),
+                                    str(item.get("mcp_name") or "").lower(),
+                                }
+                                for requested_form in requested_ids
+                            )
+                        ),
+                        None,
+                    )
+                    if hidden_match is not None:
+                        matched = {
+                            **hidden_match,
+                            "phase_visible": False,
+                            "callable": False,
+                            "phase_note": (
+                                "Tool exists in the registry but is not callable in the current role/phase. "
+                                "Schema is provided; plan the phase/role where it becomes callable."
+                            ),
+                        }
+                        status = "success"
+                except Exception:  # noqa: BLE001 - fallback must never break tool_detail
+                    pass
             status = "success" if matched is not None else "invalid_arguments"
             payload = {
                 "type": "tool_detail_result",
