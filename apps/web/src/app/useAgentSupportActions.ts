@@ -113,7 +113,6 @@ export function useAgentSupportActions({
         : "Inspect the current Web/Supervisor autonomy context and next-stage guidance.",
       autonomy_mode_override: agentAutonomyOverride === "auto" ? null : agentAutonomyOverride,
       max_knowledge_hits: 5,
-      max_skill_recommendations: 5,
       response_language: responseLanguage,
     })) as AgentContextResponse;
     setAgentContext(payload);

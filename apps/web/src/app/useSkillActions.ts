@@ -3,11 +3,9 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { api } from "../api";
 import { netsecQueryKeys } from "../product/query-keys";
-import { buildSkillRecommendationContext } from "./requestBuilders";
 import type {
   Asset,
   SkillDraftSummary,
-  SkillRecommendation,
   SkillSummary,
   WebAssessmentResponse,
 } from "../types";
@@ -43,7 +41,6 @@ export function useSkillActions({
   engagementForm,
   webAssessment,
   skillForm,
-  setSkillRecommendations,
   setSkillDrafts,
   setSkillNotice,
 }: {
@@ -55,23 +52,9 @@ export function useSkillActions({
   engagementForm: EngagementForm;
   webAssessment: WebAssessmentResponse | null;
   skillForm: SkillForm;
-  setSkillRecommendations: Dispatch<SetStateAction<SkillRecommendation[]>>;
   setSkillDrafts: Dispatch<SetStateAction<SkillDraftSummary[]>>;
   setSkillNotice: Dispatch<SetStateAction<string>>;
 }) {
-  async function recommendSkills() {
-    const payload = (await api.recommendSkills({
-      context: buildSkillRecommendationContext({
-        selectedAssets,
-        assetForm,
-        engagementForm,
-        webAssessment,
-      }),
-    })) as { recommendations: SkillRecommendation[] };
-    setSkillRecommendations(payload.recommendations || []);
-    setSkillNotice(L("skills.notice.recommended", { count: payload.recommendations?.length || 0 }));
-  }
-
   async function refreshSkillDrafts() {
     const payload = (await api.skillDrafts()) as { drafts: SkillDraftSummary[] };
     setSkillDrafts(payload.drafts || []);
@@ -159,7 +142,6 @@ export function useSkillActions({
     loadSkillDetail,
     loadSkillResource,
     reviewSkillDraft,
-    recommendSkills,
     refreshSkillDrafts,
     refreshSkillCatalog,
     generateSkillDraft,

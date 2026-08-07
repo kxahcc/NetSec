@@ -5010,7 +5010,6 @@ def _load_task_execution_envelope(
             "host_run_id": task.get("host_run_id"),
             "explicit_goal": task.get("objective") or task.get("title") or "Execute Agent runtime task.",
             "max_knowledge_hits": 6,
-            "max_skill_recommendations": 6,
             "include_untrusted_knowledge": True,
             "include_expired_knowledge": False,
         },
@@ -8427,13 +8426,6 @@ def _skill_refs(context: dict[str, Any]) -> tuple[str, ...]:
         if not isinstance(item, dict):
             continue
         value = str(item.get("name") or "").strip()
-        if value:
-            rows.append(value)
-    for recommendation in context.get("skill_recommendations") or ():
-        if not isinstance(recommendation, dict):
-            continue
-        skill = recommendation.get("skill") if isinstance(recommendation.get("skill"), dict) else recommendation
-        value = str(skill.get("name") or skill.get("skill_id") or "").strip()
         if value:
             rows.append(value)
     return tuple(dict.fromkeys(rows))

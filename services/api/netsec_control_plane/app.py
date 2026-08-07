@@ -80,7 +80,7 @@ from netsec_agent_framework import (
 )
 from netsec_agent_framework.langgraph_backend import AgentFrameworkDependencyError
 from netsec_agent_framework.langchain_adapters import AgentFrameworkDependencyError as AgentFrameworkAdapterDependencyError
-from netsec_skill_service import NetSecSkill, SkillRecommendation, SkillRecommendationContext, SkillRegistry, SkillStatus
+from netsec_skill_service import NetSecSkill, SkillRegistry, SkillStatus
 from netsec_skill_service import (
     SkillEvaluationListResponse,
     SkillEvaluationRequest,
@@ -2214,18 +2214,6 @@ class AgentForcedSkillContent(AgentSkillCatalogEntry):
     resources: tuple[SkillResourceSummary, ...] = Field(default_factory=tuple)
 
 
-class SkillRecommendationRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    context: SkillRecommendationContext
-
-
-class SkillRecommendationResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    recommendations: tuple[SkillRecommendation, ...]
-
-
 class EngagementSkillSelectionRequest(BaseModel):
     """Persist the complete set of approved Skills attached to an engagement.
 
@@ -2379,7 +2367,6 @@ class AgentContextRequest(BaseModel):
         "operator_gated",
     ] | None = None
     max_knowledge_hits: int = Field(default=5, ge=1, le=10)
-    max_skill_recommendations: int = Field(default=5, ge=1, le=10)
     include_untrusted_knowledge: bool = True
     include_expired_knowledge: bool = False
     response_language: ResponseLanguage = "en-US"
@@ -2463,10 +2450,8 @@ class AgentContextResponse(BaseModel):
     runtime_context: AgentRuntimeContext
     tool_catalog: AgentToolCapabilityCatalog
     tool_result_envelopes: tuple[ToolResultEnvelope, ...] = Field(default_factory=tuple)
-    skill_context: SkillRecommendationContext
     available_skill_catalog: tuple[AgentSkillCatalogEntry, ...] = Field(default_factory=tuple)
     skill_catalog_total: int = Field(default=0, ge=0)
-    skill_recommendations: tuple[SkillRecommendation, ...] = Field(default_factory=tuple)
     forced_skill_contents: tuple[AgentForcedSkillContent, ...] = Field(default_factory=tuple)
     knowledge_query: KnowledgeQuery
     knowledge_hits: tuple[KnowledgeSearchHit, ...] = Field(default_factory=tuple)
@@ -3261,8 +3246,7 @@ def create_app(
     require_safe_bind(active_settings)
     active_store = store or create_control_plane_store(active_settings.database_url)
     active_skill_learning_store = skill_learning_store or SkillLearningStore()
-    active_skill_registry = skill_registry or SkillRegistry(learning_store=active_skill_learning_store)
-    active_skill_registry.bind_learning_store(active_skill_learning_store)
+    active_skill_registry = skill_registry or SkillRegistry()
     active_skill_draft_store = skill_draft_store or SkillDraftStore()
     active_skill_lifecycle_store = skill_lifecycle_store or SkillLifecycleStore(
         registry=active_skill_registry,
@@ -4182,10 +4166,8 @@ def create_app(
             cached = _mission_projection_cache.get(engagement_id)
             if (
                 cached is not None
-                and (
-                    (cached[1] == signature and now - cached[0] <= _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS)
-                    or now - cached[0] <= _MISSION_PROJECTION_CACHE_TTL_FALLBACK_SECONDS
-                )
+                and cached[1] == signature
+                and now - cached[0] <= _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS
             ):
                 return cached[2], cached[3]
         projection = build_mission_control_projection(
@@ -9636,7 +9618,6 @@ def create_app(
                     host_run_id=request.host_run_id,
                     explicit_goal=request.reason,
                     max_knowledge_hits=1,
-                    max_skill_recommendations=1,
                     include_untrusted_knowledge=True,
                     include_expired_knowledge=False,
                 ),
@@ -11446,10 +11427,6 @@ def create_app(
             skill=_skill_summary(skill, enabled=request.enabled),
         )
 
-    @app.post("/skills:recommend", response_model=SkillRecommendationResponse)
-    def recommend_skills(request: SkillRecommendationRequest) -> SkillRecommendationResponse:
-        return SkillRecommendationResponse(recommendations=active_skill_registry.recommend(request.context))
-
     @app.get(
         "/engagements/{engagement_id}/skills:selection",
         response_model=EngagementSkillSelectionResponse,
@@ -12684,7 +12661,6 @@ def create_app(
                 explicit_goal="Inspect current Agent-visible tool capabilities.",
                 autonomy_mode_override=request.autonomy_mode_override,
                 max_knowledge_hits=1,
-                max_skill_recommendations=1,
                 include_untrusted_knowledge=True,
                 include_expired_knowledge=False,
             ),
@@ -12731,7 +12707,6 @@ def create_app(
                 host_run_id=host_run_id,
                 explicit_goal="Read-only Agent Context preflight for Worker Pool or Host runtime startup.",
                 max_knowledge_hits=1,
-                max_skill_recommendations=1,
                 include_untrusted_knowledge=True,
                 include_expired_knowledge=False,
             ),
@@ -14815,7 +14790,6 @@ def create_app(
                 explicit_goal=request.description or "Evaluate the next proposed Agent action before execution.",
                 autonomy_mode_override=request.autonomy_mode_override,
                 max_knowledge_hits=5,
-                max_skill_recommendations=5,
                 include_untrusted_knowledge=True,
                 include_expired_knowledge=False,
             ),
@@ -16359,7 +16333,6 @@ def create_app(
                         agent_role="auto",
                         explicit_goal="Read-only Agent Context preflight for Worker Pool service startup.",
                         max_knowledge_hits=1,
-                        max_skill_recommendations=1,
                         include_untrusted_knowledge=True,
                         include_expired_knowledge=False,
                     ),
@@ -19480,7 +19453,6 @@ def create_app(
                 host_run_id=task.host_run_id,
                 explicit_goal=task.objective,
                 max_knowledge_hits=6,
-                max_skill_recommendations=6,
                 include_untrusted_knowledge=True,
                 include_expired_knowledge=False,
                 retrieval_guard=dict(previous_retrieval_guard or {}),
@@ -20561,16 +20533,9 @@ def create_app(
         context: AgentContextResponse,
     ) -> AgentRuntimeDispatchExecution:
         skill_lane = _context_plan_lane(context, "skill")
-        recommendations = context.skill_recommendations
-        status = "completed" if recommendations else "deferred"
-        blockers = (
-            ("Skill lane returned no approved Skill recommendations for this context.",)
-            if not recommendations
-            else ()
-        )
         event = active_store.append_event(
             engagement_id,
-            event_type="agent_runtime.skills_recommended",
+            event_type="agent_runtime.skill_catalog_ready",
             actor=request.actor_id,
             run_id=task.host_run_id,
             payload={
@@ -20578,43 +20543,31 @@ def create_app(
                 "task_id": task.task_id,
                 "context_fingerprint": context.context_fingerprint,
                 "context_plan": _runtime_task_context_plan_summary(context),
-                "recommendation_count": len(recommendations),
-                "skill_names": [item.skill.name for item in recommendations],
-                "context": context.skill_context.model_dump(mode="json"),
+                "skill_catalog_total": context.skill_catalog_total,
                 "lane_status": skill_lane.get("status", ""),
                 "lane_next_action": skill_lane.get("next_action", ""),
             },
         )
         return AgentRuntimeDispatchExecution(
-            status=status,
-            summary=f"Skill loader recommended {len(recommendations)} approved Skill(s) for the current state.",
-            next_action=(
-                "Review generated Skill drafts or publish a matching approved Skill before relying on experience reuse."
-                if not recommendations
-                else "Select approved Skills in the Operator Console before starting fresh Web or Host runs."
+            status="completed",
+            summary=(
+                f"Skill catalog ready: {context.skill_catalog_total} approved Skills exposed as metadata; "
+                "the model loads selected SKILL.md bodies on demand."
             ),
-            blockers=blockers,
-            artifact_refs=tuple(item.skill.name for item in recommendations),
+            next_action="Use skill_search/skill_load from the Agent context when a body is needed.",
+            blockers=(),
+            artifact_refs=(),
             context_fingerprint=context.context_fingerprint,
             context_plan_summary=_runtime_task_context_plan_summary(context),
             context_recommended_actions=context.context_plan.recommended_actions,
             metrics={
-                "recommendation_count": len(recommendations),
+                "skill_catalog_total": context.skill_catalog_total,
                 "approved_skill_count": len(active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))),
             },
-            metadata=(
-                {
-                    "failure_category": "knowledge_skill",
-                    "tool_names": ["skill_search"],
-                    "dedupe_key": f"{task.task_id}:skill_empty:{context.context_fingerprint}",
-                    "suggested_profile_updates": {
-                        "runtime.skill_lane_status": skill_lane.get("status", ""),
-                        "runtime.context_fingerprint": context.context_fingerprint,
-                    },
-                }
-                if not recommendations
-                else {}
-            ),
+            metadata={
+                "tool_names": ["skill_search", "skill_load"],
+                "dedupe_key": f"{task.task_id}:skill_catalog_ready:{context.context_fingerprint}",
+            },
             events=(event,),
         )
 
@@ -22427,7 +22380,6 @@ def create_app(
                 host_run_id=run_id,
                 explicit_goal=reason or f"Continue Host Pentest proof-loop for {host_run.handoff.handoff_id}",
                 max_knowledge_hits=6,
-                max_skill_recommendations=6,
                 include_untrusted_knowledge=True,
                 include_expired_knowledge=False,
             ),
@@ -27060,13 +27012,6 @@ def _agent_context_request_with_intake_defaults(
         update["autonomy_mode_override"] = default_autonomy
     if "max_knowledge_hits" not in fields_set and "max_knowledge_hits" in defaults:
         update["max_knowledge_hits"] = _bounded_int(defaults.get("max_knowledge_hits"), minimum=1, maximum=10, fallback=request.max_knowledge_hits)
-    if "max_skill_recommendations" not in fields_set and "max_skill_recommendations" in defaults:
-        update["max_skill_recommendations"] = _bounded_int(
-            defaults.get("max_skill_recommendations"),
-            minimum=1,
-            maximum=10,
-            fallback=request.max_skill_recommendations,
-        )
     if "include_untrusted_knowledge" not in fields_set and "include_untrusted_knowledge" in defaults:
         update["include_untrusted_knowledge"] = bool(defaults.get("include_untrusted_knowledge"))
     if "include_expired_knowledge" not in fields_set and "include_expired_knowledge" in defaults:
@@ -27220,21 +27165,9 @@ def _build_agent_context_response(
         target_assets=target_assets,
         events=events,
     )
-    skill_context = _build_agent_skill_context(
-        target_assets=target_assets,
-        assessment=assessment,
-        host_run=host_run,
-        scope_snapshot=engagement.scope_snapshot,
-        current_phase=flow_state.current_phase,
-        max_results=effective_request.max_skill_recommendations,
-    )
-    # No rule-based recommendation gate: the full metadata index below is the
-    # only catalog the model sees, and it decides what to load on demand.
-    skill_recommendations: tuple[SkillRecommendation, ...] = ()
     # Codex-style skill discovery: the model receives the full approved
     # metadata index (name + description) and decides which SKILL.md bodies to
-    # load on demand. Recommendation scoring is only a hint below; it must
-    # never hide skills from the model.
+    # load on demand. No rule-based scoring or recommendation gate is applied.
     approved_skills = tuple(
         skill
         for skill in skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))
@@ -27396,8 +27329,6 @@ def _build_agent_context_response(
         host_run=host_run,
         knowledge_query=knowledge_query,
         knowledge_hits=knowledge_hits,
-        skill_context=skill_context,
-        skill_recommendations=skill_recommendations,
         tool_catalog=tool_catalog,
         safety_policy=safety_policy,
         guidance_policy=guidance_policy,
@@ -27418,7 +27349,6 @@ def _build_agent_context_response(
         target_assets=target_assets,
         assessment=assessment,
         host_run=host_run,
-        skill_recommendations=skill_recommendations,
         available_skill_catalog=available_skill_catalog,
         skill_catalog_total=skill_catalog_total,
         forced_skill_contents=forced_skills,
@@ -27452,7 +27382,6 @@ def _build_agent_context_response(
         "conversation_memory": conversation_memory.model_dump(mode="json"),
         "tool_result_envelopes": [envelope.model_dump(mode="json") for envelope in tool_result_envelopes],
         "available_skill_catalog": [item.model_dump(mode="json") for item in available_skill_catalog],
-        "skill_recommendations": [rec.model_dump(mode="json") for rec in skill_recommendations],
         "forced_skill_contents": [item.model_dump(mode="json") for item in forced_skills],
         "knowledge_hits": [hit.model_dump(mode="json") for hit in knowledge_hits],
         "model_provider": model_provider.model_dump(mode="json") if model_provider else None,
@@ -27482,7 +27411,6 @@ def _build_agent_context_response(
         "conversation_memory": conversation_memory.model_dump(mode="json"),
         "tool_result_envelopes": [envelope.model_dump(mode="json") for envelope in tool_result_envelopes],
         "available_skill_catalog": [item.model_dump(mode="json") for item in available_skill_catalog],
-        "skill_recommendations": [rec.model_dump(mode="json") for rec in skill_recommendations],
         "forced_skill_contents": [item.model_dump(mode="json") for item in forced_skills],
         "knowledge_hits": [hit.model_dump(mode="json") for hit in knowledge_hits],
         "model_provider": model_provider.model_dump(mode="json") if model_provider else None,
@@ -27511,7 +27439,6 @@ def _build_agent_context_response(
         tool_catalog=tool_catalog,
         knowledge_query=knowledge_query,
         knowledge_hits=knowledge_hits,
-        skill_recommendations=skill_recommendations,
         available_skill_catalog=available_skill_catalog,
         forced_skill_contents=forced_skills,
         conversation_memory=conversation_memory,
@@ -27548,10 +27475,8 @@ def _build_agent_context_response(
         runtime_context=runtime_context,
         tool_catalog=tool_catalog,
         tool_result_envelopes=tool_result_envelopes,
-        skill_context=skill_context,
         available_skill_catalog=available_skill_catalog,
         skill_catalog_total=skill_catalog_total,
-        skill_recommendations=skill_recommendations,
         forced_skill_contents=forced_skills,
         knowledge_query=knowledge_query,
         knowledge_hits=knowledge_hits,
@@ -27578,7 +27503,6 @@ def _build_framework_context_assembly(
     tool_catalog: AgentToolCapabilityCatalog,
     knowledge_query: KnowledgeQuery,
     knowledge_hits: tuple[KnowledgeSearchHit, ...],
-    skill_recommendations: tuple[SkillRecommendation, ...],
     available_skill_catalog: tuple[AgentSkillCatalogEntry, ...],
     forced_skill_contents: tuple[AgentForcedSkillContent, ...],
     conversation_memory: ConversationMemorySnapshot,
@@ -27685,7 +27609,7 @@ def _build_framework_context_assembly(
             metrics={
                 "context_plan_warning_count": len(context_plan.warnings),
                 "knowledge_hit_count": len(knowledge_hits),
-                "skill_recommendation_count": len(skill_recommendations),
+                "skill_catalog_total": len(available_skill_catalog),
                 "target_asset_count": len(target_assets),
                 "tool_result_envelope_count": len(tool_result_envelopes),
             },
@@ -27922,73 +27846,6 @@ def _host_run_context_sort_key(record: HostRunRecord) -> tuple[int, datetime, st
         "cancelled": 5,
     }
     return (priority.get(record.status.value, 99), record.created_at, record.run_id)
-
-
-def _build_agent_skill_context(
-    *,
-    target_assets: tuple[Asset, ...],
-    assessment: WebAssessmentRecord | None,
-    host_run: HostRunRecord | None,
-    scope_snapshot: ScopePolicySnapshot,
-    current_phase: str,
-    max_results: int,
-) -> SkillRecommendationContext:
-    technologies = _unique_terms(
-        *(
-            [
-                *(assessment.web_surface.technologies if assessment else ()),
-                *(
-                    technology
-                    for observation in (assessment.web_surface.service_observations if assessment else ())
-                    for technology in observation.technologies
-                ),
-            ]
-        )
-    )
-    services = _unique_terms(
-        *(
-            [
-                *(assessment.web_surface.services if assessment else ()),
-                *(
-                    observation.service
-                    for observation in (assessment.web_surface.service_observations if assessment else ())
-                ),
-                *(
-                    str(findings.get("service"))
-                    for findings in (host_run.handoff.service_findings if host_run else ())
-                    if isinstance(findings, dict) and findings.get("service")
-                ),
-            ]
-        )
-    )
-    vulnerability_families = _unique_terms(
-        *(
-            [
-                *(finding.category for finding in (assessment.candidate_findings if assessment else ())),
-                *(
-                    str(finding.get("category"))
-                    for finding in (host_run.handoff.service_findings if host_run else ())
-                    if isinstance(finding, dict) and finding.get("category")
-                ),
-                *(
-                    finding.title
-                    for finding in (assessment.candidate_findings if assessment else ())
-                    if finding.title
-                ),
-            ]
-        )
-    )
-    asset_type = target_assets[0].asset_type if len(target_assets) == 1 else (target_assets[0].asset_type if target_assets else None)
-    risk_mode = host_run.handoff.risk_mode if host_run is not None else scope_snapshot.risk_mode
-    return SkillRecommendationContext(
-        technologies=technologies,
-        services=services,
-        vulnerability_families=vulnerability_families,
-        asset_type=asset_type,
-        risk_mode=risk_mode,
-        phase=current_phase,
-        max_results=max_results,
-    )
 
 
 _SKILL_FAMILY_RULES: tuple[tuple[str, str], ...] = (
@@ -28960,7 +28817,6 @@ def _build_agent_prompt_brief(
     target_assets: tuple[Asset, ...],
     assessment: WebAssessmentRecord | None,
     host_run: HostRunRecord | None,
-    skill_recommendations: tuple[SkillRecommendation, ...],
     available_skill_catalog: tuple[AgentSkillCatalogEntry, ...],
     skill_catalog_total: int = 0,
     forced_skill_contents: tuple[AgentForcedSkillContent, ...],
@@ -31828,7 +31684,6 @@ _ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS = 2.0
 _mission_projection_cache: dict[str, tuple[float, str, Any, tuple[AgentEvent, ...]]] = {}
 _mission_projection_cache_lock = threading.Lock()
 _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS = 60.0
-_MISSION_PROJECTION_CACHE_TTL_FALLBACK_SECONDS = 8.0
 _STATEFUL_EVENT_PREFIXES = (
     "assets.",
     "web_surface.",

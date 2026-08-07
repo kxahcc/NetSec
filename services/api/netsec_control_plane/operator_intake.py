@@ -57,7 +57,6 @@ class OperatorIntakeRequest(BaseModel):
     skill_mode: OperatorSkillMode = "auto"
     use_context_cache: bool = True
     max_knowledge_hits: int = Field(default=6, ge=1, le=12)
-    max_skill_recommendations: int = Field(default=6, ge=1, le=12)
     max_context_tokens: int | None = Field(default=None, ge=4096)
     deep_test_target_budget: int | None = Field(default=None, ge=0, le=100)
     auto_approve_candidates: bool | None = None
@@ -912,7 +911,6 @@ def _runtime_config_plan(
         },
         token_policy={
             "max_knowledge_hits": request.max_knowledge_hits,
-            "max_skill_recommendations": request.max_skill_recommendations,
             "max_context_tokens": request.max_context_tokens,
             "prompt_slimming": "phase_scoped_context_pack",
             "raw_tool_output_policy": "artifact_reference_only",
@@ -969,7 +967,6 @@ def _agent_context_defaults(
         "explicit_goal": _normalized_goal(request.message),
         "autonomy_mode_override": autonomy_mode,
         "max_knowledge_hits": request.max_knowledge_hits,
-        "max_skill_recommendations": request.max_skill_recommendations,
         "include_untrusted_knowledge": True,
         "include_expired_knowledge": False,
         "start_phase_hint": start_phase,
@@ -1132,7 +1129,7 @@ def _next_actions_for_start_phase(start_phase: OperatorStartPhase) -> tuple[str,
             "operator_intake:commit",
             "assets:approve_or_reject",
             "web-surface:probe",
-            "skills:recommend",
+            "skills:selection",
             "handoffs:preview",
         )
     if start_phase == "host_pentest_direct_review":

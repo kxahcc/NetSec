@@ -487,17 +487,6 @@ export interface SkillResourceContentResponse {
   truncated: boolean;
 }
 
-export interface SkillRecommendation {
-  skill: SkillSummary;
-  score: number;
-  ranking_score: number;
-  reasons: string[];
-  learning_sample_count: number;
-  learning_success_rate: number;
-  learning_evidence_acceptance_rate: number;
-  learning_failure_categories: Record<string, number>;
-}
-
 export interface SkillDraftSummary extends SkillSummary {
   ready_for_review: boolean;
   checks: Array<{

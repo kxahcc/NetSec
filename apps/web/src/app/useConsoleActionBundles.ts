@@ -193,7 +193,6 @@ export function useConsoleActionBundles({
     engagementForm: localState.engagementForm,
     webAssessment: remoteState.webAssessment,
     skillForm: localState.skillForm,
-    setSkillRecommendations: remoteState.setSkillRecommendations,
     setSkillDrafts: remoteState.setSkillDrafts,
     setSkillNotice: localState.setSkillNotice,
   });

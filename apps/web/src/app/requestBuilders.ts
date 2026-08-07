@@ -189,7 +189,6 @@ export interface OperatorIntakeRequest {
   skill_mode: string;
   use_context_cache: boolean;
   max_knowledge_hits: number;
-  max_skill_recommendations: number;
   response_language: string;
 }
 
@@ -227,22 +226,6 @@ export interface KnowledgeSearchRequest {
   source_types: string[];
   include_untrusted: boolean;
   include_expired: boolean;
-  max_results: number;
-}
-
-export interface SkillContextInput {
-  selectedAssets: Asset[];
-  assetForm: { assetType: string };
-  engagementForm: { riskMode: string };
-  webAssessment?: WebAssessmentResponse | null;
-}
-
-export interface SkillRecommendationContext {
-  technologies: string[];
-  services: string[];
-  vulnerability_families: string[];
-  asset_type: string;
-  risk_mode: string;
   max_results: number;
 }
 
@@ -576,7 +559,6 @@ export function buildOperatorIntakeRequest({
     skill_mode: form.skillMode,
     use_context_cache: form.useContextCache,
     max_knowledge_hits: 6,
-    max_skill_recommendations: 6,
     response_language: responseLanguage,
     ...(streamId ? { stream_id: streamId } : {}),
   };
@@ -631,28 +613,6 @@ export function buildKnowledgeSearchRequest({
     source_types: ["builtin", "upstream", "tool_doc", "imported_file", "web", "experiment"],
     include_untrusted: true,
     include_expired: false,
-    max_results: 8,
-  };
-}
-
-export function buildSkillRecommendationContext({
-  selectedAssets,
-  assetForm,
-  engagementForm,
-  webAssessment,
-}: SkillContextInput): SkillRecommendationContext {
-  const surface = webAssessment?.web_surface;
-  const observedServices = surface?.service_observations?.map((item) => item.service).filter(Boolean) || [];
-  const findingFamilies = webAssessment?.candidate_findings?.map((finding) => finding.category).filter(Boolean) || [];
-  return {
-    technologies: surface?.technologies?.length ? surface.technologies : ["generic-web"],
-    services:
-      surface?.services?.length || observedServices.length
-        ? Array.from(new Set([...(surface?.services || []), ...observedServices]))
-        : ["http", "https"],
-    vulnerability_families: findingFamilies.length ? Array.from(new Set(findingFamilies)) : ["exposure"],
-    asset_type: selectedAssets[0]?.asset_type || assetForm.assetType || "subdomain",
-    risk_mode: engagementForm.riskMode,
     max_results: 8,
   };
 }

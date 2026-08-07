@@ -825,7 +825,6 @@ def test_control_plane_api_propagates_response_language_to_intake_and_agent_cont
         json={
             "agent_role": "auto",
             "max_knowledge_hits": 1,
-            "max_skill_recommendations": 1,
         },
     )
 
@@ -1847,7 +1846,7 @@ def test_control_plane_api_reports_passive_discovery_tool_availability() -> None
     assert [tool["binary"] for tool in response.json()["tools"]] == ["subfinder", "amass", "dig"]
 
 
-def test_control_plane_api_lists_and_recommends_approved_skills(tmp_path: Path) -> None:
+def test_control_plane_api_lists_approved_skills(tmp_path: Path) -> None:
     skill_root = tmp_path / "skills"
     write_recommendable_test_skill(skill_root)
     client = TestClient(
@@ -1861,24 +1860,9 @@ def test_control_plane_api_lists_and_recommends_approved_skills(tmp_path: Path) 
     )
 
     listed = client.get("/skills")
-    recommended = client.post(
-        "/skills:recommend",
-        json={
-            "context": {
-                "technologies": ["generic-web"],
-                "services": ["https"],
-                "vulnerability_families": ["exposure"],
-                "asset_type": "subdomain",
-                "risk_mode": "safe_mode",
-            }
-        },
-    )
 
     assert listed.status_code == 200
     assert "web-safe-recon" in [skill["name"] for skill in listed.json()["skills"]]
-    assert recommended.status_code == 200
-    assert recommended.json()["recommendations"][0]["skill"]["name"] == "web-safe-recon"
-    assert "service:https" in recommended.json()["recommendations"][0]["reasons"]
 
 
 def test_control_plane_api_persists_engagement_skill_selection_for_agent_context(tmp_path: Path) -> None:
@@ -2143,7 +2127,6 @@ def test_control_plane_api_builds_stage1_agent_context_pack() -> None:
                 "agent_role": "web_asset_intelligence",
                 "explicit_goal": "Build the Stage1 Web attack-surface plan.",
                 "max_knowledge_hits": 3,
-                "max_skill_recommendations": 3,
             },
         )
 
@@ -2152,7 +2135,7 @@ def test_control_plane_api_builds_stage1_agent_context_pack() -> None:
         assert payload["schema_version"] == "netsec.agent_context/1"
         assert payload["agent_role"] == "web_asset_intelligence"
         assert payload["target_asset_ids"] == [asset_id]
-        assert payload["skill_recommendations"][0]["skill"]["name"] == "web-safe-recon"
+        assert any(item["name"] == "web-safe-recon" for item in payload["available_skill_catalog"])
         assert payload["knowledge_hits"][0]["source"]["source_id"] == "stage1-agent-context-note"
         assert "rce_exploit" in payload["safety_policy"]["blocked_tool_groups"]
         assert payload["guidance_policy"]["autonomy_mode"] == "balanced_verification"
@@ -6381,7 +6364,6 @@ def test_agent_context_marks_older_refreshable_tool_envelopes_superseded() -> No
             "agent_role": "web_asset_intelligence",
             "explicit_goal": "inspect tool result lifecycle",
             "max_knowledge_hits": 1,
-            "max_skill_recommendations": 1,
         },
     )
 

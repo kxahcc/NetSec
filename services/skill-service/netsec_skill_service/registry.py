@@ -11,46 +11,7 @@ from typing import Any
 
 import yaml
 
-from .learning import SkillLearningStore
-from .models import NetSecSkill, SkillKind, SkillRecommendation, SkillRecommendationContext, SkillStatus
-
-
-_PHASE_FALLBACK_SKILLS: dict[str, tuple[str, ...]] = {
-    "web": (
-        "web-request-crafting",
-        "waf-challenge-bypass",
-        "attack-ssrf",
-        "attack-ssti",
-        "attack-xxe",
-        "attack-cors",
-        "credential-leak-search",
-        "insecure-defaults",
-        "file-upload-validation",
-    ),
-    "host": (
-        "attack-race-condition",
-        "attack-prototype-pollution",
-        "attack-jwt",
-        "attack-open-redirect",
-        "attack-graphql",
-    ),
-    "general": (
-        "web-request-crafting",
-        "waf-challenge-bypass",
-        "credential-leak-search",
-        "insecure-defaults",
-        "variant-analysis",
-    ),
-}
-
-
-def _phase_fallback_skill_names(phase: str) -> tuple[str, ...]:
-    normalized = str(phase or "").strip().lower()
-    if "web" in normalized or "surface" in normalized or "validation" in normalized:
-        return _PHASE_FALLBACK_SKILLS["web"]
-    if "host" in normalized or "pentest" in normalized or "rce" in normalized:
-        return _PHASE_FALLBACK_SKILLS["host"]
-    return _PHASE_FALLBACK_SKILLS["general"]
+from .models import NetSecSkill, SkillKind, SkillStatus
 
 
 STANDARD_SKILL_NAME_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
@@ -61,7 +22,7 @@ SKILL_RESOURCE_MAX_BYTES = 2 * 1024 * 1024
 SKILL_RESOURCE_MAX_FILES = 256
 SKILL_RESOURCE_IGNORED_PARTS = frozenset({".git", "__pycache__", "node_modules"})
 SKILL_INDEX_FILENAME = ".netsec-skill-index.json"
-UPSTREAM_INDEX_FILENAME = "UPSTREAM_INDEX.json"
+UPSTREAM_INDEX_FILENAME = "index.json"
 SKILL_INDEX_SCHEMA_VERSION = "netsec.skill_index/1"
 
 
@@ -135,10 +96,8 @@ class SkillRegistry:
         root: str | Path | None = None,
         *,
         extra_roots: tuple[str | Path, ...] = (),
-        learning_store: SkillLearningStore | None = None,
         availability_store: SkillAvailabilityStore | None = None,
         plugin_root: str | Path | None = None,
-        minimum_learning_samples: int = 3,
     ) -> None:
         if root is None:
             roots = (default_runtime_approved_skills_root(), default_skills_root(), *tuple(Path(item) for item in extra_roots))
@@ -146,7 +105,6 @@ class SkillRegistry:
             roots = (Path(root), *tuple(Path(item) for item in extra_roots))
         self.roots = tuple(dict.fromkeys(roots))
         self.root = self.roots[0]
-        self.learning_store = learning_store
         self.availability_store = availability_store or SkillAvailabilityStore()
         self.plugin_root = Path(plugin_root) if plugin_root is not None else (Path(root) if root is not None else default_skills_root())
         # The checked-in ``skills/`` directory is the operator's plugin
@@ -154,20 +112,9 @@ class SkillRegistry:
         # "distilled experience" meaning from upstream frontmatter. Experience
         # is reserved for runs distilled and published by this system.
         self._enforce_plugin_directory_kind = root is None or plugin_root is not None
-        self.minimum_learning_samples = max(1, minimum_learning_samples)
         self._catalog_lock = threading.RLock()
         self._metadata_cache: dict[str, _CachedSkillMetadata] = {}
         self._index_cache: dict[str, _CachedSkillIndex] = {}
-
-    def bind_learning_store(self, learning_store: SkillLearningStore) -> None:
-        """Attach the observed-outcome store used for cross-run ranking.
-
-        Binding is explicit so injected registries and the application
-        lifecycle share one append-only signal store instead of silently
-        reading a different runtime directory.
-        """
-
-        self.learning_store = learning_store
 
     def list_skills(
         self,
@@ -324,7 +271,7 @@ class SkillRegistry:
                             update={
                                 "sanitized": True,
                                 "reviewed_by": "cyberstrike-upstream",
-                                "notes": "Imported from the cyberstrike UPSTREAM_INDEX.json index.",
+                                "notes": "Imported from the cyberstrike index.json index.",
                             }
                         ),
                     }
@@ -486,66 +433,6 @@ class SkillRegistry:
             clipped,
         )
 
-    def recommend(self, context: SkillRecommendationContext) -> tuple[SkillRecommendation, ...]:
-        recommendations: list[SkillRecommendation] = []
-        for skill in self.list_skills(statuses=(SkillStatus.APPROVED,)):
-            if skill.kind is SkillKind.EXPERIENCE:
-                continue
-            score, reasons = _score_skill(skill, context)
-            if score > 0:
-                summary = self.learning_store.summarize(skill.name, skill.version) if self.learning_store else None
-                ranking_score, learning_reasons = _learning_adjusted_score(
-                    score,
-                    summary,
-                    minimum_samples=self.minimum_learning_samples,
-                )
-                recommendations.append(
-                    SkillRecommendation(
-                        skill=skill,
-                        score=score,
-                        ranking_score=ranking_score,
-                        reasons=tuple((*reasons, *learning_reasons)),
-                        learning_sample_count=summary.run_count if summary else 0,
-                        learning_success_rate=summary.success_rate if summary else 0.0,
-                        learning_evidence_acceptance_rate=summary.evidence_acceptance_rate if summary else 0.0,
-                        learning_failure_categories=summary.failure_categories if summary else {},
-                    )
-                )
-        recommendations = _select_best_version_per_skill(recommendations)
-        if not recommendations:
-            # Fresh targets often have no technology/finding overlap yet (e.g.
-            # Stage 1 before candidate findings exist). Never starve the agent:
-            # fall back to a phase-appropriate baseline set of curated skills.
-            fallback_names = _phase_fallback_skill_names(context.phase)
-            existing = {skill.name for skill in self.list_skills(statuses=(SkillStatus.APPROVED,))}
-            for name in fallback_names:
-                if name not in existing:
-                    continue
-                try:
-                    skill = self.get_skill(name)
-                except FileNotFoundError:
-                    continue
-                if skill.kind is SkillKind.EXPERIENCE:
-                    continue
-                recommendations.append(
-                    SkillRecommendation(
-                        skill=skill,
-                        score=1,
-                        ranking_score=1.0,
-                        reasons=(f"phase_fallback:{context.phase or 'general'}",),
-                        learning_sample_count=0,
-                        learning_success_rate=0.0,
-                        learning_evidence_acceptance_rate=0.0,
-                        learning_failure_categories={},
-                    )
-                )
-        return tuple(
-            sorted(recommendations, key=_recommendation_sort_key)[
-                : context.max_results
-            ]
-        )
-
-
 def default_skills_root() -> Path:
     return Path(__file__).resolve().parents[3] / "skills"
 
@@ -693,7 +580,7 @@ def _search_terms(value: str) -> tuple[str, ...]:
 
 
 def _load_upstream_skill_index_meta(index_path: Path) -> dict[str, dict[str, Any]]:
-    """Load the lightweight upstream index (cyberstrike UPSTREAM_INDEX.json).
+    """Load the lightweight upstream index (cyberstrike index.json).
 
     Each SKILL.md already carries the authoritative frontmatter; this index is
     used only to enrich scanned skills with upstream provenance (e.g. the
@@ -765,132 +652,3 @@ def _skill_search_document(skill: NetSecSkill) -> str:
         )
         if str(item).strip()
     )
-
-
-def _score_skill(skill: NetSecSkill, context: SkillRecommendationContext) -> tuple[int, list[str]]:
-    score = 0
-    reasons: list[str] = []
-    score += _score_overlap("technology", skill.applies_to.technologies, context.technologies, reasons, weight=4)
-    score += _score_overlap("service", skill.applies_to.services, context.services, reasons, weight=5)
-    score += _score_overlap(
-        "vulnerability_family",
-        skill.applies_to.vulnerability_families,
-        context.vulnerability_families,
-        reasons,
-        weight=5,
-    )
-    if context.asset_type is not None and context.asset_type in skill.applies_to.asset_types:
-        score += 3
-        reasons.append(f"asset_type:{context.asset_type.value}")
-    if context.risk_mode is not None:
-        if context.risk_mode in skill.applies_to.risk_modes:
-            score += 2
-            reasons.append(f"risk_mode:{context.risk_mode.value}")
-        elif skill.risk == context.risk_mode:
-            score += 1
-            reasons.append(f"risk:{context.risk_mode.value}")
-    context_terms = [
-        str(term)
-        for term in (*context.technologies, *context.services, *context.vulnerability_families)
-        if str(term or "").strip()
-    ]
-    for tag in skill.tags:
-        tag_lower = tag.lower()
-        if any(term.lower() in tag_lower or tag_lower in term.lower() for term in context_terms):
-            score += 3
-            reasons.append(f"tag:{tag}")
-            break
-    phase = str(context.phase or "").strip()
-    if phase:
-        phase_tokens = {token for part in phase.split("_") for token in (part,)}
-        if any(token in tag.lower() for tag in skill.tags for token in phase_tokens if token):
-            score += 1
-            reasons.append(f"phase:{phase}")
-    return score, reasons
-
-
-def _recommendation_sort_key(item: SkillRecommendation) -> tuple[float, int, int, int, str, str]:
-    """Order equally relevant Skills by review quality before slug order.
-
-    A published distilled Skill is eligible for reuse, but a curated built-in
-    Skill should win an equal-score tie.  This keeps first-run recommendations
-    stable while still allowing distilled Skills to rank normally when they
-    provide a better context match.
-    """
-
-    skill = item.skill
-    is_distilled = "distilled" in skill.tags or skill.name.startswith("distilled-")
-    is_curated = bool(skill.review.reviewed_by)
-    return (
-        -(item.ranking_score or float(item.score)),
-        -item.score,
-        1 if is_distilled else 0,
-        0 if is_curated else 1,
-        skill.name,
-        skill.version,
-    )
-
-
-def _learning_adjusted_score(score: int, summary, *, minimum_samples: int) -> tuple[float, tuple[str, ...]]:
-    if summary is None or summary.run_count == 0:
-        return float(score), ()
-    if summary.run_count < minimum_samples:
-        return float(score), (f"learning:insufficient_samples={summary.run_count}",)
-
-    # Bayesian smoothing prevents a handful of perfect runs from dominating
-    # semantic relevance. The confidence ramp reaches full weight at 20 real
-    # observations; failures, blocked runs and excessive tool use reduce the
-    # learned utility and are retained as auditable recommendation reasons.
-    sample_count = summary.run_count
-    smoothed_success = (summary.success_count + 2.0) / (sample_count + 4.0)
-    smoothed_evidence = (summary.evidence_acceptance_count + 2.0) / (sample_count + 4.0)
-    failure_rate = summary.failure_count / sample_count
-    blocked_rate = summary.blocked_count / sample_count
-    efficiency_penalty = min(summary.average_tool_calls / 100.0, 0.35)
-    confidence = min(sample_count / 20.0, 1.0)
-    utility = (
-        (smoothed_success - 0.5) * 3.0
-        + (smoothed_evidence - 0.5) * 2.0
-        - failure_rate * 1.5
-        - blocked_rate * 0.75
-        - efficiency_penalty
-    )
-    ranking_score = max(0.0, float(score) + utility * confidence)
-    reasons = [
-        f"learning:runs={sample_count}",
-        f"learning:success_rate={summary.success_rate:.3f}",
-        f"learning:evidence_acceptance_rate={summary.evidence_acceptance_rate:.3f}",
-    ]
-    if summary.failure_categories:
-        categories = ",".join(f"{name}:{count}" for name, count in sorted(summary.failure_categories.items()))
-        reasons.append(f"learning:failure_categories={categories}")
-    return ranking_score, tuple(reasons)
-
-
-def _select_best_version_per_skill(recommendations: list[SkillRecommendation]) -> list[SkillRecommendation]:
-    """Avoid returning duplicate versions while still using real A/B signals.
-
-    Version comparisons remain observation-driven: no synthetic experiment
-    samples are generated. When multiple approved versions exist, the variant
-    with the strongest learned/relevance score is exposed to the Agent.
-    """
-
-    selected: dict[str, SkillRecommendation] = {}
-    for item in recommendations:
-        current = selected.get(item.skill.name)
-        if current is None or _recommendation_sort_key(item) < _recommendation_sort_key(current):
-            selected[item.skill.name] = item
-    return list(selected.values())
-
-
-def _score_overlap(
-    label: str,
-    skill_values: tuple[str, ...],
-    context_values: tuple[str, ...],
-    reasons: list[str],
-    *,
-    weight: int,
-) -> int:
-    overlap = sorted(set(skill_values) & set(context_values))
-    reasons.extend(f"{label}:{value}" for value in overlap)
-    return len(overlap) * weight

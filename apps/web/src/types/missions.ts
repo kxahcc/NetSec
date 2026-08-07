@@ -2,7 +2,7 @@
 import type { AgentContextCacheSnapshot, OperatorConversationTurn, OperatorIntakePlan, RoleModelProviderStatus, ScopeSnapshotSummary } from "./system";
 import type { AgentToolCapability, AgentToolCapabilityCatalog, Asset, CandidateFinding, EvidenceReference, ToolResultEnvelope, WebAgentContextSummary, WebAssessmentResponse, WebSurface } from "./tools";
 import type { AgentRuntimeContext, AgentRuntimeSession, AgentRuntimeSessionCockpitContextConnectors, AgentRuntimeSessionCockpitFocusTask, AgentRuntimeSessionCockpitNavigationTarget, AgentRuntimeSessionCockpitObservationFeedback, AgentRuntimeSessionCockpitOperation, AgentRuntimeSessionCockpitWorkerPoolSummary, AgentRuntimeSnapshot, AgentRuntimeTask, AgentRuntimeWorkerPoolRunnerRecord } from "./runtime";
-import type { KnowledgeSearchHit, SkillRecommendation } from "./knowledge-skills";
+import type { KnowledgeSearchHit } from "./knowledge-skills";
 import type { AgentActionCandidate, AgentEvent, AgentToolLoopTurnRecord, HostRunRecord } from "./host-reports";
 export interface AgentConversationSummary {
   conversation_id: string;
@@ -529,8 +529,6 @@ export interface AgentContextResponse {
   framework_context_assembly?: AgentContextAssemblyOutput | null;
   runtime_context: AgentRuntimeContext;
   tool_result_envelopes: ToolResultEnvelope[];
-  skill_context: Record<string, unknown>;
-  skill_recommendations: SkillRecommendation[];
   knowledge_query: Record<string, unknown>;
   knowledge_hits: KnowledgeSearchHit[];
   safety_policy: {

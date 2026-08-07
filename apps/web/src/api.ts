@@ -1136,11 +1136,6 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
-  recommendSkills: (body: unknown) =>
-    requestJson("/skills:recommend", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
   skillDrafts: () => requestJson("/skills/drafts"),
   reviewSkillDraft: (skillName: string, body: unknown) =>
     requestJson(`/skills/drafts/${encodeURIComponent(skillName)}:review`, {
