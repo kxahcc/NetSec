@@ -9775,18 +9775,41 @@ def create_app(
                     checks=tuple(checks),
                 )
             else:
-                transport_result = active_mcp_external_tool_caller.call(connector, tool_schema, request)
-                response = build_external_mcp_tool_call_response(
-                    engagement_id=engagement_id,
-                    connector=connector,
-                    tool_schema=tool_schema,
-                    request=request,
-                    current_phase=current_phase,
-                    callable_allowed=True,
-                    resolved_tool=resolved_tool.model_dump(mode="json"),
-                    checks=tuple(checks),
-                    transport_result=transport_result,
-                )
+                argument_error = _validate_external_mcp_tool_arguments(tool_schema, request.arguments)
+                if argument_error:
+                    checks.append(
+                        MCPConnectorValidationCheck(
+                            check_id="external_mcp_argument_contract",
+                            status="blocked",
+                            summary=argument_error,
+                            remediation="Fix tool arguments before retrying; read the tool schema for required fields.",
+                        )
+                    )
+                    response = build_external_mcp_tool_call_response(
+                        engagement_id=engagement_id,
+                        connector=connector,
+                        tool_schema=tool_schema,
+                        request=request,
+                        current_phase=current_phase,
+                        callable_allowed=True,
+                        resolved_tool=resolved_tool.model_dump(mode="json"),
+                        checks=tuple(checks),
+                        blocked_decision="block",
+                        blocked_error=argument_error,
+                    )
+                else:
+                    transport_result = active_mcp_external_tool_caller.call(connector, tool_schema, request)
+                    response = build_external_mcp_tool_call_response(
+                        engagement_id=engagement_id,
+                        connector=connector,
+                        tool_schema=tool_schema,
+                        request=request,
+                        current_phase=current_phase,
+                        callable_allowed=True,
+                        resolved_tool=resolved_tool.model_dump(mode="json"),
+                        checks=tuple(checks),
+                        transport_result=transport_result,
+                    )
             event = active_store.append_event(
                 engagement_id,
                 event_type=_external_mcp_tool_call_event_type(response),
@@ -26102,6 +26125,36 @@ def _post_json_urllib(url: str, payload: dict[str, Any], *, timeout: float = 90.
         return json.loads(response.read().decode("utf-8"))
 
 
+def _validate_external_mcp_tool_arguments(tool_schema: Any, arguments: dict[str, Any]) -> str:
+    """Pre-validate MCP tool arguments so agent misuse gets a repair hint
+    instead of a cryptic remote -32602 error."""
+
+    aliases = {
+        "cveId": ("cve_id", "cve"),
+        "keyword": ("component", "product", "query"),
+        "package": ("component", "product"),
+        "product": ("component", "keyword"),
+    }
+    schema = getattr(tool_schema, "input_schema", None) or {}
+    if not isinstance(schema, dict):
+        return ""
+    required = schema.get("required") or ()
+    if not isinstance(required, (list, tuple)):
+        return ""
+    normalized = dict(arguments or {})
+    for key, aliases_for_key in aliases.items():
+        if key in normalized:
+            continue
+        for alias in aliases_for_key:
+            if alias in normalized:
+                normalized[key] = normalized[alias]
+                break
+    missing = [str(item) for item in required if str(item) not in normalized]
+    if missing:
+        return "missing required arguments: " + ", ".join(missing)
+    return ""
+
+
 def _browser_session_matches_url(session: Any, url: str) -> bool:
     """Match a solved browser session to a request URL (same host)."""
 
@@ -27918,6 +27971,7 @@ def _build_agent_skill_context(
         vulnerability_families=vulnerability_families,
         asset_type=asset_type,
         risk_mode=risk_mode,
+        phase=current_phase,
         max_results=max_results,
     )
 

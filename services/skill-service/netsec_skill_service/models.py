@@ -117,12 +117,18 @@ class SkillRecommendationContext(BaseModel):
     vulnerability_families: tuple[str, ...] = Field(default_factory=tuple)
     asset_type: AssetType | None = None
     risk_mode: RiskMode | None = None
+    phase: str = Field(default="", max_length=80)
     max_results: int = Field(default=5, ge=1, le=25)
 
     @field_validator("technologies", "services", "vulnerability_families", mode="before")
     @classmethod
     def normalize_context_tuple(cls, value: object) -> tuple[str, ...]:
         return SkillApplicability.normalize_text_tuple(value)
+
+    @field_validator("phase", mode="before")
+    @classmethod
+    def normalize_phase(cls, value: object) -> str:
+        return str(value or "").strip().lower()
 
 
 class SkillRecommendation(BaseModel):
