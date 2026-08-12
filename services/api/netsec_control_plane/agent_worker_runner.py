@@ -6203,7 +6203,7 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
     if node_id == "command_primitive_verification":
         return {
             **base,
-            "node_required_refs": ("command_primitive_refs", "evidence_judgements"),
+            "node_required_refs": ("command_primitive_refs", "evidence_ref_ids"),
             "accepted_shapes": {
                 "command_primitive_refs": ["command_primitive:<stable-id>"],
                 "command_primitives": [
@@ -6216,11 +6216,17 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "evidence_ref_ids": ["ev:<target-bound-id>"],
                 "evidence_judgements": [{"level": "command_primitive", "status": "accepted|needs_evidence"}],
             },
+            "final_response_boundary": (
+                "command_primitive_refs and evidence_ref_ids must be TOP-LEVEL keys. Every claimed "
+                "command primitive MUST carry at least one target-bound evidence_ref_ids entry "
+                "(callback/readback/session proof recorded as a tool envelope or artifact). Do not "
+                "bury them inside thought_summary or observation_updates."
+            ),
         }
     if node_id == "l4_control_validation":
         return {
             **base,
-            "node_required_refs": ("l4_control_refs", "evidence_judgements"),
+            "node_required_refs": ("l4_control_refs", "evidence_ref_ids"),
             "accepted_shapes": {
                 "l4_control_refs": ["l4_control:<stable-id>"],
                 "control_validations": [
@@ -6233,11 +6239,15 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "evidence_ref_ids": ["ev:<target-bound-id>"],
                 "evidence_judgements": [{"level": "l4_control", "status": "accepted|needs_evidence"}],
             },
+            "final_response_boundary": (
+                "l4_control_refs and evidence_ref_ids must be TOP-LEVEL keys; bind before/after or "
+                "feedback-control evidence for every claimed control primitive."
+            ),
         }
     if node_id == "l5_impact_validation":
         return {
             **base,
-            "node_required_refs": ("l5_impact_refs", "evidence_judgements"),
+            "node_required_refs": ("l5_impact_refs", "evidence_ref_ids"),
             "accepted_shapes": {
                 "l5_impact_refs": ["l5_impact:<stable-id>"],
                 "impact_validations": [
@@ -6250,6 +6260,10 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "evidence_ref_ids": ["ev:<target-bound-id>"],
                 "evidence_judgements": [{"level": "l5_impact", "status": "accepted|needs_evidence"}],
             },
+            "final_response_boundary": (
+                "l5_impact_refs and evidence_ref_ids must be TOP-LEVEL keys; bind before/after "
+                "impact evidence for every claimed impact validation."
+            ),
         }
     return base
 
@@ -7737,17 +7751,29 @@ def _normalize_final_agent_response(
     structured_refs = _structured_refs_from_response(parsed, envelope=envelope, task=task)
     evidence_ref_ids = _strings(parsed.get("evidence_ref_ids") or parsed.get("evidence_refs"))
     if not evidence_ref_ids:
-        # Models sometimes nest validation candidates inside observation_updates.
+        # Models sometimes nest proof objects inside observation_updates.
         # Accept their evidence ids there too so real tool-backed findings are
         # not lost to a top-level-key mismatch.
         observation_updates = parsed.get("observation_updates")
         if isinstance(observation_updates, dict):
-            for candidate in _dict_tuple(
-                observation_updates.get("l3_candidates")
-                or observation_updates.get("candidates")
-                or observation_updates.get("validation_results")
+            for list_key in (
+                "l3_candidates",
+                "candidates",
+                "validation_results",
+                "command_primitives",
+                "command_primitive_proofs",
+                "control_validations",
+                "l4_controls",
+                "impact_validations",
+                "l5_impacts",
+                "proofs",
+                "observations",
             ):
-                evidence_ref_ids.extend(_strings(candidate.get("evidence_ref_ids") or candidate.get("evidence_refs")))
+                for item in _dict_tuple(observation_updates.get(list_key)):
+                    evidence_ref_ids.extend(
+                        _strings(item.get("evidence_ref_ids") or item.get("evidence_refs") or item.get("evidence_id"))
+                    )
+            evidence_ref_ids = _dedupe_strings(evidence_ref_ids)
     metadata: dict[str, Any] = {
         "agent_final_response_normalized": True,
         "agent_final_node_id": node_id,
@@ -8395,17 +8421,51 @@ def _structured_refs_from_response(
         refs["candidate_finding_refs"].extend(values)
     observation_updates = parsed.get("observation_updates")
     if isinstance(observation_updates, dict):
-        nested_candidates = _refs_from_object_list(
-            observation_updates.get("l3_candidates")
-            or observation_updates.get("candidates")
-            or observation_updates.get("validation_results"),
-            prefix="candidate",
-            envelope=envelope,
-            task=task,
-            node_id=node_id,
-        )
-        refs["l3_candidate_refs"].extend(nested_candidates)
-        refs["candidate_finding_refs"].extend(nested_candidates)
+        nested_refs = {
+            "l3_candidate_refs": (
+                "l3_candidates",
+                "candidates",
+                "validation_results",
+                "candidate_findings",
+            ),
+            "candidate_finding_refs": (
+                "l3_candidates",
+                "candidates",
+                "validation_results",
+                "candidate_findings",
+            ),
+            "command_primitive_refs": (
+                "command_primitives",
+                "command_primitive_proofs",
+                "rce_proofs",
+            ),
+            "l4_control_refs": (
+                "control_validations",
+                "l4_controls",
+                "feedback_control_proofs",
+            ),
+            "l5_impact_refs": (
+                "impact_validations",
+                "l5_impacts",
+                "impact_proofs",
+            ),
+        }
+        for ref_key, list_keys in nested_refs.items():
+            prefix = {
+                "l3_candidate_refs": "candidate",
+                "candidate_finding_refs": "candidate",
+                "command_primitive_refs": "command_primitive",
+                "l4_control_refs": "l4_control",
+                "l5_impact_refs": "l5_impact",
+            }[ref_key]
+            nested = _refs_from_object_list(
+                next((observation_updates.get(key) for key in list_keys if observation_updates.get(key)), None),
+                prefix=prefix,
+                envelope=envelope,
+                task=task,
+                node_id=node_id,
+            )
+            refs[ref_key].extend(nested)
     for key in ("poc_strategy_refs", "poc_refs", "strategy_refs"):
         refs["poc_strategy_refs"].extend(_strings(parsed.get(key)))
     refs["command_primitive_refs"].extend(_strings(parsed.get("command_primitive_refs")))

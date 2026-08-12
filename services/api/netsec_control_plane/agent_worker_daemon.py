@@ -545,22 +545,31 @@ class AgentWorkerDaemon:
         }
         completed_host_graph = False
         for run_id in sorted(host_run_ids):
-            host_graph = client.post_json(
-                f"/engagements/{quote(engagement_id, safe='')}/host-runs/{quote(run_id, safe='')}/agent-framework:run",
-                {
-                    "actor_id": "embedded_agent_worker",
-                    # Consume the just-reported node and let LangGraph release
-                    # exactly one successor for the next worker tick.
-                    "max_nodes": 2,
-                    "require_langgraph": True,
-                    "start_node": "auto",
-                    "include_completed": False,
-                    "include_terminal_nodes": True,
-                    "approved_gate_ids": [],
-                    "reason": "continue Host LangGraph after production LLM tool-loop result",
-                },
-            )
-            completed_host_graph = completed_host_graph or str(host_graph.get("status") or "") == "completed"
+            # A single graph continuation can consume the just-reported node
+            # without releasing its successor (e.g. a human-gate node that
+            # resolves to open_mode). Keep advancing until the coordinator
+            # stops releasing new nodes so one worker report cannot leave the
+            # run parked at a ready successor that nobody materialized.
+            for _ in range(3):
+                host_graph = client.post_json(
+                    f"/engagements/{quote(engagement_id, safe='')}/host-runs/{quote(run_id, safe='')}/agent-framework:run",
+                    {
+                        "actor_id": "embedded_agent_worker",
+                        # Consume the just-reported node and let LangGraph release
+                        # exactly one successor for the next worker tick.
+                        "max_nodes": 2,
+                        "require_langgraph": True,
+                        "start_node": "auto",
+                        "include_completed": False,
+                        "include_terminal_nodes": True,
+                        "approved_gate_ids": [],
+                        "reason": "continue Host LangGraph after production LLM tool-loop result",
+                    },
+                )
+                completed_host_graph = completed_host_graph or str(host_graph.get("status") or "") == "completed"
+                executed_count = int((host_graph.get("metrics") or {}).get("executed_node_count") or 0)
+                if executed_count <= 0:
+                    break
 
         completed_global_task = any(_is_global_graph_runtime_task(row) for row in completed_rows)
         # One graph continuation represents a completed worker generation,
