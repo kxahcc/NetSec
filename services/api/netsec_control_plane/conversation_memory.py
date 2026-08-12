@@ -491,6 +491,22 @@ def _recommended_actions(
 
 def _event_summary(event: AgentEvent, payload: dict[str, Any]) -> str:
     event_type = event.event_type
+    if event_type == "agent_runtime.memory_snapshot_recorded":
+        worker = _payload_str(payload, "worker_kind") or "worker"
+        status = _payload_str(payload, "status") or "segment"
+        summary = _clip(_payload_str(payload, "summary"), 420)
+        next_action = _clip(_payload_str(payload, "next_action"), 220)
+        repair_raw = payload.get("repair_actions")
+        repair = (
+            ", ".join(str(item) for item in repair_raw)
+            if isinstance(repair_raw, (list, tuple))
+            else _clip(_payload_str(payload, "repair_actions"), 200)
+        )
+        return (
+            f"Worker {worker} concluded {status}: {summary}"
+            f" next={next_action or 'none'}"
+            f"{'; repair=' + repair if repair else ''}."
+        )
     if event_type == "operator.message":
         return f"Operator steering message: {_clip(payload.get('message'), 500)}"
     if event_type == "operator_intake.committed":
@@ -670,7 +686,15 @@ def _event_tags(event: AgentEvent, payload: dict[str, Any]) -> tuple[str, ...]:
 
 def _event_refs(event: AgentEvent, payload: dict[str, Any]) -> tuple[str, ...]:
     refs: list[str] = []
-    for key in ("handoff_ids", "evidence_ids", "evidence_refs", "asset_ids", "candidate_ids", "imported_source_ids"):
+    for key in (
+        "handoff_ids",
+        "evidence_ids",
+        "evidence_refs",
+        "evidence_ref_ids",
+        "asset_ids",
+        "candidate_ids",
+        "imported_source_ids",
+    ):
         refs.extend(_payload_list(payload, key)[:12])
     run_id = event.run_id or _payload_str(payload, "run_id")
     if run_id:

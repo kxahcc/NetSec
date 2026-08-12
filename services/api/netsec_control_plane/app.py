@@ -367,6 +367,13 @@ from .host_evidence import (
 )
 from .host_scheduler import GraphHostRunExecutor, HostRunExecutor, HostRunScheduler
 from .localization import ResponseLanguage, normalize_response_language, response_language_instruction, response_language_label
+from .project_memory import (
+    LocalProjectMemoryStore,
+    ProjectMemoryDocument,
+    ProjectMemorySection,
+    ProjectMemoryUpdateRequest,
+    compact_project_memory_for_prompt,
+)
 from .model_config import (
     LocalModelConfigStore,
     ModelAgentRole,
@@ -3278,6 +3285,7 @@ def create_app(
     knowledge_catalog_store: KnowledgeCatalogStore | None = None,
     host_run_executor: HostRunExecutor | None = None,
     model_config_store: LocalModelConfigStore | None = None,
+    project_memory_store: LocalProjectMemoryStore | None = None,
     system_config_store: LocalSystemConfigStore | None = None,
     mcp_connector_store: LocalMCPConnectorConfigStore | None = None,
     mcp_connector_prober: MCPConnectorProber | None = None,
@@ -3326,6 +3334,9 @@ def create_app(
     active_spa_snapshot_store = SpaSnapshotStore(active_settings.spa_snapshots_path)
     active_api_contract_store = ApiContractStore(active_settings.api_contracts_path)
     active_proxy_session_store = ProxySessionStore(active_settings.proxy_sessions_path)
+    active_project_memory_store = project_memory_store or LocalProjectMemoryStore(
+        active_settings.project_memory_path
+    )
     active_model_config_store = model_config_store or LocalModelConfigStore(
         active_settings.model_defaults,
         config_path=Path(active_settings.model_config_path),
@@ -6288,6 +6299,14 @@ def create_app(
             ),
         )
 
+    @app.get("/project-memory", response_model=ProjectMemoryDocument)
+    def get_project_memory() -> ProjectMemoryDocument:
+        return active_project_memory_store.response()
+
+    @app.put("/project-memory", response_model=ProjectMemoryDocument)
+    def update_project_memory(request: ProjectMemoryUpdateRequest) -> ProjectMemoryDocument:
+        return active_project_memory_store.save(request)
+
     @app.post("/engagements/{engagement_id}/agent-runtime/tasks", response_model=AgentRuntimeMutationResponse)
     def create_engagement_agent_runtime_task(
         engagement_id: str,
@@ -6720,6 +6739,53 @@ def create_app(
             },
         )
         events: list[AgentEvent] = [report_event, *web_events, update_event]
+        if updated_task.status in {"completed", "deferred", "failed", "blocked", "ready"}:
+            # G3/G13/G22: every terminal or auto-continue segment leaves a
+            # semantic memory snapshot (conclusion, next action, failure cause
+            # and repair path) so later claims can resume without replaying
+            # the whole tool loop.  The LLM already produced these fields in
+            # its final contract; we persist them instead of paying another
+            # summarization call.
+            task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
+            report_metrics = request.metrics if isinstance(request.metrics, dict) else {}
+            report_metadata = request.metadata if isinstance(request.metadata, dict) else {}
+            memory_event = active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.memory_snapshot_recorded",
+                actor=request.actor_id,
+                run_id=task.host_run_id,
+                mission_id=task.mission_id or None,
+                conversation_id=task.conversation_id or None,
+                graph_run_id=task.graph_run_id or None,
+                payload={
+                    "schema_version": "netsec.agent_runtime_memory_snapshot/1",
+                    "task_id": task_id,
+                    "worker_kind": task.worker_kind,
+                    "agent_role": task.agent_role,
+                    "node_id": str(task_metadata.get("host_stage_node") or task.worker_kind or ""),
+                    "execution_id": str(
+                        request.metadata.get("execution_id")
+                        if isinstance(request.metadata, dict)
+                        else ""
+                    ),
+                    "turn_index": int(report_metrics.get("tool_loop_turn_index") or 0),
+                    "status": updated_task.status,
+                    "summary": _compact_event_text(request.summary or "", 800),
+                    "next_action": _compact_event_text(request.next_action or "", 600),
+                    "failure_attribution": report_metadata.get("failure_attribution") or {},
+                    "repair_actions": list(
+                        dict.fromkeys(str(item) for item in (report_metadata.get("repair_actions") or ()))
+                    ),
+                    "evidence_ref_ids": list(request.evidence_refs[:24]),
+                    "blockers": list(updated_task.blockers),
+                    "plan_progress": {
+                        "status": updated_task.status,
+                        "deviation": updated_task.status not in {"completed"},
+                        "repair_actions": list(report_metadata.get("repair_actions") or ()),
+                    },
+                },
+            )
+            events.append(memory_event)
         observation_feedback = (
             request.metadata.get("observation_feedback")
             if isinstance(request.metadata.get("observation_feedback"), dict)
@@ -17683,6 +17749,24 @@ def create_app(
             "input_evidence_records": records,
         }
 
+    def _compact_conversation_memory_for_prompt(memory: Any) -> list[dict[str, Any]]:
+        if memory is None:
+            return []
+        retained = getattr(memory, "retained_items", ()) or ()
+        rows: list[dict[str, Any]] = []
+        for item in retained[:12]:
+            rows.append(
+                {
+                    "memory_id": str(getattr(item, "memory_id", "") or ""),
+                    "channel": str(getattr(item, "channel", "") or ""),
+                    "priority": str(getattr(item, "priority", "") or ""),
+                    "summary": _compact_event_text(str(getattr(item, "summary", "") or ""), 500),
+                    "tags": list(getattr(item, "tags", ()) or ())[:6],
+                    "refs": list(getattr(item, "refs", ()) or ())[:8],
+                }
+            )
+        return rows
+
     def _runtime_task_agent_execution_envelope(
         engagement_id: str,
         task: AgentRuntimeTask,
@@ -17700,7 +17784,14 @@ def create_app(
                 agent_context=context,
                 task_metadata=task.metadata,
             )
-            return envelope.model_dump(mode="json"), context.context_fingerprint, tuple(warnings)
+            payload = envelope.model_dump(mode="json")
+            payload["conversation_memory"] = _compact_conversation_memory_for_prompt(
+                getattr(context, "conversation_memory", None)
+            )
+            payload["project_memory"] = compact_project_memory_for_prompt(
+                active_project_memory_store.response()
+            )
+            return payload, context.context_fingerprint, tuple(warnings)
 
         raw_envelope = task.metadata.get("agent_execution_envelope")
         if isinstance(raw_envelope, dict) and raw_envelope.get("schema_version"):
@@ -17727,7 +17818,14 @@ def create_app(
             },
         )
         warnings.append("Built generic production AgentNodeExecutionEnvelope for this runtime worker task.")
-        return envelope.model_dump(mode="json"), context.context_fingerprint, tuple(warnings)
+        payload = envelope.model_dump(mode="json")
+        payload["conversation_memory"] = _compact_conversation_memory_for_prompt(
+            getattr(context, "conversation_memory", None)
+        )
+        payload["project_memory"] = compact_project_memory_for_prompt(
+            active_project_memory_store.response()
+        )
+        return payload, context.context_fingerprint, tuple(warnings)
 
     def _cached_runtime_task_agent_execution_envelope(
         engagement_id: str,
@@ -18082,7 +18180,7 @@ def create_app(
         task_id: str,
         request: AgentModelCallEventRequest,
     ) -> AgentEvent:
-        task = _runtime_task_light_by_id(engagement_id, task_id)
+        task = _runtime_task_by_id(engagement_id, task_id)
         event_type = f"agent_runtime.model_call_{request.status}"
         return active_store.append_event(
             engagement_id,
@@ -18704,6 +18802,79 @@ def create_app(
                 "latest_status": latest.status if latest is not None else "",
             },
         )
+
+    @app.get("/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/plan")
+    def get_agent_runtime_task_plan(
+        engagement_id: str,
+        task_id: str,
+    ) -> dict[str, Any]:
+        """G45: durable plan ledger for one runtime task.
+
+        Aggregates the task's declared objective/steps, the executed tool-loop
+        turns, and the semantic memory snapshots (conclusions/failures/repairs)
+        recorded at each terminal or auto-continue segment.
+        """
+
+        task = _runtime_task_by_id(engagement_id, task_id)
+        events = active_store.list_recent_events(engagement_id, limit=3000)
+        turns = _agent_tool_loop_turn_records(events, task_id=task_id, limit=200)
+        task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
+        snapshots = [
+            event
+            for event in events
+            if event.event_type == "agent_runtime.memory_snapshot_recorded"
+            and isinstance(event.payload, dict)
+            and str(event.payload.get("task_id") or "") == task_id
+        ]
+        latest_turn = turns[-1] if turns else None
+        return {
+            "task_id": task_id,
+            "worker_kind": task.worker_kind,
+            "agent_role": task.agent_role,
+            "node_id": str(task_metadata.get("host_stage_node") or task.worker_kind or ""),
+            "status": task.status,
+            "objective": task.objective,
+            "steps": [
+                {
+                    "step_id": task_id,
+                    "title": task.title,
+                    "status": task.status,
+                    "next_action": task.next_action,
+                    "blockers": list(task.blockers),
+                }
+            ],
+            "progress": {
+                "turn_count": len(turns),
+                "tool_call_count": sum(
+                    1
+                    for turn in turns
+                    for call in turn.tool_calls
+                    if str(call.get("status") or "") != "skipped"
+                ),
+                "executed_tool_call_count": sum(
+                    1
+                    for turn in turns
+                    for call in turn.tool_calls
+                    if str(call.get("status") or "") in {"called", "completed", "failed"}
+                ),
+                "evidence_ref_count": sum(len(turn.evidence_ref_ids) for turn in turns),
+                "latest_status": latest_turn.status if latest_turn is not None else task.status,
+                "segment_count": len(snapshots),
+            },
+            "segments": [
+                {
+                    "recorded_at": snapshot.created_at.isoformat(),
+                    "status": str(snapshot.payload.get("status") or ""),
+                    "summary": _compact_event_text(str(snapshot.payload.get("summary") or ""), 800),
+                    "next_action": _compact_event_text(str(snapshot.payload.get("next_action") or ""), 600),
+                    "failure_attribution": snapshot.payload.get("failure_attribution") or {},
+                    "repair_actions": list(snapshot.payload.get("repair_actions") or ()),
+                    "evidence_ref_ids": list(snapshot.payload.get("evidence_ref_ids") or ())[:24],
+                    "deviation": bool((snapshot.payload.get("plan_progress") or {}).get("deviation")),
+                }
+                for snapshot in snapshots
+            ],
+        }
 
     def _agent_tool_loop_turn_records(
         events: tuple[AgentEvent, ...],

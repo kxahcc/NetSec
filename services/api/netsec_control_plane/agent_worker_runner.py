@@ -6047,6 +6047,8 @@ def _initial_messages(
         "direct_tool_names": list(direct_tool_names),
         "test_identities": list(test_identities),
         "channel_journal": channel_journal_summary or {},
+        "conversation_memory": list(envelope.get("conversation_memory") or [])[:12],
+        "project_memory": list(envelope.get("project_memory") or [])[:4],
         "budget": envelope.get("budget"),
         "response_format": {
             "type": "json_object",

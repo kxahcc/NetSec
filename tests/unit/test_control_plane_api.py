@@ -3947,6 +3947,7 @@ def test_control_plane_api_accepts_runtime_worker_report_and_releases_lease() ->
     assert [event["event_type"] for event in payload["events"]] == [
         "agent_runtime.worker_reported",
         "agent_runtime.task_updated",
+        "agent_runtime.memory_snapshot_recorded",
         "agent_runtime.task_released",
     ]
     replayed = client.get("/engagements/eng-agent-runtime-report-1/agent-runtime").json()
