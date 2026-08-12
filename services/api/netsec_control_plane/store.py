@@ -232,7 +232,13 @@ class ControlPlaneStore(Protocol):
 
     def list_events(self, engagement_id: str) -> tuple[AgentEvent, ...]: ...
 
-    def list_recent_events(self, engagement_id: str, *, limit: int) -> tuple[AgentEvent, ...]: ...
+    def list_recent_events(
+        self,
+        engagement_id: str,
+        *,
+        limit: int,
+        event_type_prefix: str | None = None,
+    ) -> tuple[AgentEvent, ...]: ...
 
     def list_recent_event_views(
         self,
@@ -623,8 +629,16 @@ class InMemoryControlPlaneStore:
         self.get_engagement(engagement_id)
         return tuple(self._events[engagement_id])
 
-    def list_recent_events(self, engagement_id: str, *, limit: int) -> tuple[AgentEvent, ...]:
+    def list_recent_events(
+        self,
+        engagement_id: str,
+        *,
+        limit: int,
+        event_type_prefix: str | None = None,
+    ) -> tuple[AgentEvent, ...]:
         events = self.list_events(engagement_id)
+        if event_type_prefix:
+            events = tuple(event for event in events if event.event_type.startswith(event_type_prefix))
         return events[-max(1, min(int(limit), 20000)) :]
 
     def list_recent_event_views(

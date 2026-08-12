@@ -17611,7 +17611,11 @@ def create_app(
         if cached is not None and time.monotonic() - cached[0] <= 30.0:
             return cached[1]
         try:
-            events = active_store.list_recent_events(engagement_id, limit=1500)
+            events = active_store.list_recent_events(
+                engagement_id,
+                limit=1500,
+                event_type_prefix="agent_runtime.task_",
+            )
         except Exception:  # noqa: BLE001 - fall back to the full projection.
             resolved = _runtime_task_by_id(engagement_id, task_id)
             _runtime_task_light_cache[cache_key] = (time.monotonic(), resolved)

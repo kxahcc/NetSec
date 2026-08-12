@@ -604,7 +604,13 @@ class SqlControlPlaneStore:
             ).scalars()
             return tuple(AgentEvent.model_validate(row) for row in rows)
 
-    def list_recent_events(self, engagement_id: str, *, limit: int) -> tuple[AgentEvent, ...]:
+    def list_recent_events(
+        self,
+        engagement_id: str,
+        *,
+        limit: int,
+        event_type_prefix: str | None = None,
+    ) -> tuple[AgentEvent, ...]:
         """Return the most recent events without materializing the full history.
 
         The hottest read paths (snapshots, tool-loop history, event feeds) only
@@ -614,11 +620,16 @@ class SqlControlPlaneStore:
 
         with self.engine.begin() as conn:
             self._get_engagement(conn, engagement_id)
-            rows = conn.execute(
+            statement = (
                 select(events.c.event)
                 .where(events.c.engagement_id == engagement_id)
                 .order_by(events.c.sequence_id.desc())
                 .limit(max(1, min(int(limit), 20000)))
+            )
+            if event_type_prefix:
+                statement = statement.where(events.c.event_type.like(f"{event_type_prefix}%"))
+            rows = conn.execute(
+                statement
             ).scalars()
             return tuple(reversed([AgentEvent.model_validate(row) for row in rows]))
 
