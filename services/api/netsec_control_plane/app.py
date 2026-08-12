@@ -3609,6 +3609,17 @@ def create_app(
             )
     active_host_executor = host_run_executor or GraphHostRunExecutor()
     active_host_scheduler = HostRunScheduler(active_store, executor=active_host_executor)
+    if enable_background_services:
+        threading.Thread(
+            target=_warmup_context_caches,
+            kwargs={
+                "skill_registry": active_skill_registry,
+                "tools_path": active_settings.tools_path,
+                "mcp_servers_path": active_mcp_connector_store.catalog_path(),
+            },
+            daemon=True,
+            name="context-cache-warmup",
+        ).start()
     # Tool approvals are single-use capabilities. FastAPI sync routes execute
     # in a thread pool, so serialize projection-read + consume-event append in
     # this Control Plane process. The durable consumed record remains the
@@ -26396,6 +26407,62 @@ def create_app(
             return {"status": "failed", "error": str(exc)[:300], "duration_ms": duration_ms}
         return {"status": "ok", "engagement_id": engagement_id, "duration_ms": duration_ms}
 
+    @app.get("/system/perf:context-assembly:breakdown")
+    def perf_context_assembly_breakdown() -> dict[str, Any]:
+        engagements = active_store.list_engagements()
+        if not engagements:
+            return {"status": "skipped", "reason": "no_engagement"}
+        engagement_id = engagements[-1].engagement_id
+        events = active_store.list_events(engagement_id)
+        breakdown: dict[str, Any] = {"engagement_id": engagement_id, "event_count": len(events)}
+
+        def timed(name: str, callback: Any) -> None:
+            started = time.perf_counter()
+            try:
+                callback()
+                breakdown[name] = round((time.perf_counter() - started) * 1000, 1)
+            except Exception as exc:  # noqa: BLE001 - breakdown is diagnostic.
+                breakdown[name] = {
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                    "error": str(exc)[:200],
+                }
+
+        def skills_step() -> None:
+            active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))
+
+        def tool_catalog_step() -> None:
+            build_agent_tool_catalog(
+                agent_role="supervisor",
+                current_phase="web_surface_assessment",
+                tools_path=active_settings.tools_path,
+                mcp_servers_path=active_mcp_connector_store.catalog_path(),
+                include_hidden=False,
+                include_unregistered=True,
+                required_tool_ids=_required_tool_ids("supervisor", "web_surface_assessment"),
+            )
+
+        def memory_step() -> None:
+            build_conversation_memory_snapshot(
+                engagement_id=engagement_id,
+                events=events,
+                query=ConversationMemoryQuery(max_items=40, include_deferred=True),
+                embedding_provider=active_knowledge_embedding_provider,
+            )
+
+        def knowledge_step() -> None:
+            if active_knowledge_sql_store is None:
+                return
+            active_knowledge_sql_store.search(
+                "login sql injection",
+                embedding_provider=active_knowledge_embedding_provider,
+            )
+
+        timed("skills", skills_step)
+        timed("tool_catalog", tool_catalog_step)
+        timed("conversation_memory", memory_step)
+        timed("knowledge_search", knowledge_step)
+        return {"status": "ok", "breakdown": breakdown}
+
     @app.get("/playbooks")
     def list_playbooks() -> dict[str, Any]:
         return {"playbooks": [playbook.__dict__ for playbook in active_playbook_registry.list()]}
@@ -32633,6 +32700,31 @@ def _tool_catalog_manifest_hash(catalog: Any) -> str:
             )
     payload = json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _warmup_context_caches(
+    *,
+    skill_registry: Any,
+    tools_path: str,
+    mcp_servers_path: str,
+) -> None:
+    """Warm skills/tool-catalog caches in the background so the first claim
+    does not pay the cold assembly cost (G10)."""
+
+    try:
+        skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))
+        skill_registry.library_total()
+        build_agent_tool_catalog(
+            agent_role="supervisor",
+            current_phase="web_surface_assessment",
+            tools_path=tools_path,
+            mcp_servers_path=mcp_servers_path,
+            include_hidden=False,
+            include_unregistered=True,
+            required_tool_ids=_required_tool_ids("supervisor", "web_surface_assessment"),
+        )
+    except Exception:  # noqa: BLE001 - warmup must never block startup.
+        pass
 
 
 def _recorded_tool_manifest_hash(events: tuple[AgentEvent, ...]) -> str:
