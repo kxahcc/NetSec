@@ -67,6 +67,37 @@ class NotificationRegistry:
         return raw if isinstance(raw, list) else []
 
 
+def ensure_default_notification_rules(registry: NotificationRegistry) -> tuple[NotificationRule, ...]:
+    """Seed out-of-box rules for gates, failures and budget overruns (G57)."""
+
+    defaults = (
+        NotificationRule(
+            rule_id="gate-waiting",
+            event_types=("agent_runtime.worker_reported:waiting_user", "action_request.created"),
+            channel="desktop",
+        ),
+        NotificationRule(
+            rule_id="task-failed",
+            event_types=(
+                "agent_runtime.worker_reported:failed",
+                "agent_runtime.tool_call_failed",
+                "agent_runtime.model_call_failed",
+            ),
+            channel="desktop",
+        ),
+        NotificationRule(
+            rule_id="budget-exceeded",
+            event_types=("agent_runtime.tool_loop_turn:deferred",),
+            channel="desktop",
+        ),
+    )
+    existing = {rule.rule_id for rule in registry.list()}
+    for rule in defaults:
+        if rule.rule_id not in existing:
+            registry.upsert(rule)
+    return registry.list()
+
+
 class NotificationOutbox:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
@@ -120,13 +151,14 @@ def dispatch_notifications(
     event_type = str(event.event_type or "")
     results: list[dict[str, Any]] = []
     for rule in registry.list():
-        if not rule.enabled or event_type not in rule.event_types:
+        if not rule.enabled or not _rule_matches(rule, event_type, event):
             continue
         if outbox.recent(rule.rule_id, event_type, window_seconds=rule.dedupe_window_seconds):
             continue
         notification = {
             "rule_id": rule.rule_id,
             "event_type": event_type,
+            "status": _event_status(event),
             "event_id": event.event_id,
             "channel": rule.channel,
             "webhook_url": rule.webhook_url if rule.channel == "webhook" else "",
@@ -162,3 +194,27 @@ def dispatch_notifications(
         )
         results.append(notification)
     return tuple(results)
+
+
+def _rule_matches(rule: NotificationRule, event_type: str, event: Any) -> bool:
+    status = _event_status(event)
+    for pattern in rule.event_types:
+        if pattern == event_type:
+            return True
+        if ":" in pattern and pattern == f"{event_type}:{status}":
+            return True
+    return False
+
+
+def _event_status(event: Any) -> str:
+    payload = getattr(event, "payload", None)
+    if isinstance(payload, dict):
+        status = payload.get("status")
+        if isinstance(status, str) and status:
+            return status
+        task = payload.get("task")
+        if isinstance(task, dict):
+            status = task.get("status")
+            if isinstance(status, str) and status:
+                return status
+    return ""

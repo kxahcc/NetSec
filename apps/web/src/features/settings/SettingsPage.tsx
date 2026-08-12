@@ -18,6 +18,7 @@ import {
   SubagentSettings,
 } from "./settings-sections";
 import { ArchivedConversationsCard } from "./ArchivedConversationsCard";
+import { GovernancePanel } from "./GovernancePanel";
 import { ProjectMemoryCard } from "./ProjectMemoryCard";
 import { RuntimeDataSettings } from "./runtime-data-settings";
 import { MODEL_AGENT_ROLES, storageBackendLabel } from "./settings-support";
@@ -178,6 +179,13 @@ export function SettingsPage(props: SettingsPageProps) {
       detail: L("generated.projectMemoryNavDetail"),
     },
     {
+      id: "settings-governance",
+      title: L("generated.governanceNavTitle"),
+      ready: true,
+      status: "",
+      detail: L("generated.governanceNavDetail"),
+    },
+    {
       id: "settings-connection",
       title: L("generated.controlPlane"),
       ready: health?.status === "ok",
@@ -272,6 +280,7 @@ export function SettingsPage(props: SettingsPageProps) {
             {activeSection === "settings-subagents" ? <SubagentSettings /> : null}
             {activeSection === "settings-archived" ? <ArchivedConversationsCard /> : null}
             {activeSection === "settings-project-memory" ? <ProjectMemoryCard /> : null}
+            {activeSection === "settings-governance" ? <GovernancePanel L={L} runAction={runAction} /> : null}
           </main>
         </div>
       </Card>

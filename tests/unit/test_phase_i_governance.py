@@ -18,6 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
 
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, create_app  # noqa: E402
+from netsec_control_plane.app import (  # noqa: E402
+    _mcp_offline_alternative_warnings,
+    _stale_skill_reference_warnings,
+)
 from netsec_control_plane.config_audit import ConfigSnapshotStore  # noqa: E402
 from netsec_control_plane.degradation import degradation_strategy_for  # noqa: E402
 from netsec_control_plane.hooks import HookRegistry, HookRule, dispatch_hooks, match_hook  # noqa: E402
@@ -26,8 +30,14 @@ from netsec_control_plane.notifications import (  # noqa: E402
     NotificationRegistry,
     NotificationRule,
     dispatch_notifications,
+    ensure_default_notification_rules,
 )
-from netsec_control_plane.regression_suite import load_regression_suite, summarize_regression_runs  # noqa: E402
+from netsec_control_plane.playbooks import summarize_playbook_runs  # noqa: E402
+from netsec_control_plane.regression_suite import (  # noqa: E402
+    evaluate_regression_case,
+    load_regression_suite,
+    summarize_regression_runs,
+)
 from netsec_control_plane.retention import RetentionPolicy, run_retention  # noqa: E402
 from netsec_control_plane.schedules import ScheduleRegistry, ScheduleRule, cron_matches, due_schedules  # noqa: E402
 from netsec_control_plane.secret_store import SecretStore  # noqa: E402
@@ -254,3 +264,119 @@ def test_phase_i_api_smoke(tmp_path) -> None:
     assert client.get("/regression").status_code == 200
     assert client.get("/regression/runs").status_code == 200
     assert client.get("/auth/status").status_code == 200
+
+
+def test_g55_playbook_runs_success_rate() -> None:
+    events = (
+        SimpleNamespace(
+            event_type="playbook.run_started",
+            payload={"playbook_id": "p1", "playbook_name": "P1", "version": "1.0"},
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.worker_reported",
+            payload={
+                "status": "completed",
+                "metadata": {"playbook_id": "p1", "playbook_step_index": 0},
+            },
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.worker_reported",
+            payload={
+                "status": "failed",
+                "metadata": {"playbook_id": "p1", "playbook_step_index": 1},
+            },
+        ),
+    )
+    summary = summarize_playbook_runs(events)
+    row = summary["runs"][0]
+    assert row["run_count"] == 1
+    assert row["completed"] == 1
+    assert row["failed"] == 1
+    assert row["success_rate"] == 0.5
+
+
+def test_g56_regression_evaluation_passes_with_evidence_and_budget() -> None:
+    case = load_regression_suite(ROOT / "configs" / "regression-suite.yaml")[0]
+    events = (
+        SimpleNamespace(
+            event_type="agent_runtime.tool_call_completed",
+            payload={"tool_id": "sqlmap_safe_probe", "summary": "sql injection confirmed in login", "duration_ms": 100},
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.tool_call_completed",
+            payload={"tool_id": "http_replay_workflow", "summary": "authentication bypass verified", "duration_ms": 80},
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.model_call_completed",
+            payload={
+                "provider": "ollama",
+                "model": "local",
+                "usage": {"prompt_tokens": 1000, "completion_tokens": 500},
+            },
+        ),
+    )
+    result = evaluate_regression_case(events, case)
+    assert result["passed"] is True
+    assert "sql_injection" in result["found"]
+    assert result["within_budget"] is True
+
+
+def test_g57_default_notification_rules_seeded(tmp_path) -> None:
+    registry = NotificationRegistry(tmp_path / "notifications.json")
+    rules = ensure_default_notification_rules(registry)
+    assert {rule.rule_id for rule in rules} == {"gate-waiting", "task-failed", "budget-exceeded"}
+
+
+def test_g70_viewer_role_is_read_only(tmp_path, monkeypatch) -> None:
+    store = InMemoryControlPlaneStore()
+    monkeypatch.setenv("NETSEC_REQUIRE_AUTH", "1")
+    monkeypatch.setenv("NETSEC_AUTH_TOKEN", "secret-token")
+    monkeypatch.setenv("NETSEC_AUTH_ROLE", "viewer")
+    client = TestClient(create_app(store=store))
+    assert client.get("/auth/status", headers={"Authorization": "Bearer secret-token"}).status_code == 200
+    denied = client.post("/schedules:check", headers={"Authorization": "Bearer secret-token"})
+    assert denied.status_code == 403
+
+
+def test_g71_config_snapshot_written_on_runtime_config_update(tmp_path) -> None:
+    client = TestClient(create_app())
+    before = client.get("/config/audit").json()["snapshots"]
+    response = client.put(
+        "/runtime-config",
+        json={
+            "database": {
+                "backend": "sqlite",
+                "sqlite_path": "runtime/state/netsec-control-plane.sqlite3",
+                "host": "127.0.0.1",
+                "port": 5432,
+                "database": "netsec",
+                "username": "netsec",
+                "password_env": "NETSEC_DATABASE_PASSWORD",
+                "sslmode": "prefer",
+            },
+            "embedding": {"provider": "disabled", "model": "bge-m3", "base_url": "http://127.0.0.1:11434"},
+        },
+    )
+    assert response.status_code == 200
+    after = client.get("/config/audit").json()["snapshots"]
+    assert len(after) > len(before)
+
+
+def test_g31_stale_skill_reference_warning() -> None:
+    class FakeRegistry:
+        def get_skill(self, name, allow_full_library=False):
+            if name == "demo":
+                return SimpleNamespace(name="demo", version="2.0")
+            raise FileNotFoundError(name)
+
+    warnings = _stale_skill_reference_warnings(("demo@1.0", "missing@1.0"), FakeRegistry())
+    assert any("1.0" in warning and "2.0" in warning for warning in warnings)
+
+
+def test_g35_mcp_offline_alternative_warning() -> None:
+    event = SimpleNamespace(
+        event_type="external_mcp.tool_call_failed",
+        payload={"failure_category": "external_mcp_server_offline"},
+    )
+    warnings = _mcp_offline_alternative_warnings((event,))
+    assert warnings and "offline" in warnings[0].lower()

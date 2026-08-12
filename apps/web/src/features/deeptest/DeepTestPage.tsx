@@ -68,6 +68,14 @@ type ToolCostRow = {
   avg_duration_ms: number;
   success_rate: number;
 };
+type SpanRow = {
+  span_id: string;
+  kind: string;
+  label: string;
+  parent_id: string;
+  status: string;
+  metadata?: { duration_ms?: number; tool_id?: string };
+};
 type LlmUsage = {
   model_call_count: number;
   completed_calls: number;
@@ -134,6 +142,10 @@ export function DeepTestPage({
     recommendations?: { recommendation_id: string; failure_mode: string; channel_count: number; suggested_skill_ids: string[] }[];
   }>({});
   const [analytics, setAnalytics] = useState<{ llm_usage?: LlmUsage; tool_costs?: ToolCostRow[] } | null>(null);
+  const [spans, setSpans] = useState<{ runs?: SpanRow[]; executions?: SpanRow[]; turns?: SpanRow[]; tools?: SpanRow[] }>({});
+  const [playbooks, setPlaybooks] = useState<{ playbook_id: string; name: string; steps: unknown[] }[]>([]);
+  const [regressionCases, setRegressionCases] = useState<{ case_id: string; name: string; target: string }[]>([]);
+  const [governanceMessage, setGovernanceMessage] = useState("");
   const [steerChannel, setSteerChannel] = useState("");
   const [steerVerdict, setSteerVerdict] = useState("unresolved");
   const [steerNext, setSteerNext] = useState("");
@@ -159,7 +171,7 @@ export function DeepTestPage({
       if (!engagementId) return;
       if (initial) setLoading(true);
       try {
-        const [channelPayload, canaryPayload, exchangePayload, templatePayload, intruderPayload, graphPayload, usagePayload, learningPayload, analyticsPayload] =
+        const [channelPayload, canaryPayload, exchangePayload, templatePayload, intruderPayload, graphPayload, usagePayload, learningPayload, analyticsPayload, spansPayload, playbooksPayload, regressionPayload] =
           await Promise.all([
             api.channelJournal(engagementId),
             api.canaries(engagementId),
@@ -170,6 +182,9 @@ export function DeepTestPage({
             api.capabilityUsage(engagementId),
             api.learningRecommendations(engagementId),
             api.engagementAnalytics(engagementId),
+            api.engagementSpans(engagementId),
+            api.playbooks(),
+            api.regression(),
           ]);
         setChannels((channelPayload as { entries?: ChannelRow[] })?.entries || []);
         setCanaries((canaryPayload as { canaries?: CanaryRow[] })?.canaries || []);
@@ -180,6 +195,9 @@ export function DeepTestPage({
         setUsage((usagePayload as { by_source?: Record<string, number> }) || {});
         setLearning((learningPayload as typeof learning) || {});
         setAnalytics((analyticsPayload as { llm_usage?: LlmUsage }) || null);
+        setSpans((spansPayload as { runs?: SpanRow[]; executions?: SpanRow[]; turns?: SpanRow[]; tools?: SpanRow[] }) || {});
+        setPlaybooks((playbooksPayload as { playbooks?: { playbook_id: string; name: string; steps: unknown[] }[] })?.playbooks || []);
+        setRegressionCases((regressionPayload as { cases?: { case_id: string; name: string; target: string }[] })?.cases || []);
         setLoadError("");
       } catch (error) {
         setLoadError(error instanceof Error ? error.message : String(error));
@@ -666,6 +684,104 @@ export function DeepTestPage({
               </div>
             )}
           </>
+        )}
+      </Panel>
+
+      {governanceMessage ? (
+        <Alert
+          type="success"
+          showIcon
+          className="panel span-12"
+          message={governanceMessage}
+          onClose={() => setGovernanceMessage("")}
+        />
+      ) : null}
+
+      <Panel title={L("generated.deepTestSpanTree")} eyebrow={L("generated.deepTestSpanTreeHint")} span="span-7">
+        {!spans.tools?.length ? (
+          <Empty>{L("generated.deepTestNoSpans")}</Empty>
+        ) : (
+          <div className="table-shell compact-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>{L("generated.deepTestSpanKind")}</th>
+                  <th>{L("generated.deepTestSpanLabel")}</th>
+                  <th>{L("generated.deepTestSpanStatus")}</th>
+                  <th>ms</th>
+                </tr>
+              </thead>
+              <tbody>
+                {spans.tools.slice(-30).reverse().map((tool) => (
+                  <tr key={tool.span_id}>
+                    <td>{tool.kind}</td>
+                    <td>{tool.label}</td>
+                    <td>{tool.status || "-"}</td>
+                    <td>{tool.metadata?.duration_ms ?? "-"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Panel>
+
+      <Panel title={L("generated.deepTestPlaybookRegression")} eyebrow={L("generated.deepTestPlaybookRegressionHint")} span="span-5">
+        <h4>{L("generated.deepTestPlaybooks")}</h4>
+        {playbooks.length === 0 ? (
+          <Empty>{L("generated.deepTestNoPlaybooks")}</Empty>
+        ) : (
+          <Space direction="vertical" style={{ width: "100%" }}>
+            {playbooks.map((playbook) => (
+              <Space key={playbook.playbook_id} wrap>
+                <Tag color="blue">{playbook.name}</Tag>
+                <Button
+                  size="small"
+                  onClick={() =>
+                    runAction(async () => {
+                      await api.runPlaybook(playbook.playbook_id, {
+                        engagement_id: engagementId,
+                        context: { url: engagementId },
+                        actor_id: "operator",
+                      });
+                      setGovernanceMessage(`Playbook ${playbook.name} started`);
+                    }, "Run playbook")
+                  }
+                >
+                  {L("generated.deepTestRunPlaybook")}
+                </Button>
+              </Space>
+            ))}
+          </Space>
+        )}
+        <h4 style={{ marginTop: 12 }}>{L("generated.deepTestRegression")}</h4>
+        {regressionCases.length === 0 ? (
+          <Empty>{L("generated.deepTestNoRegression")}</Empty>
+        ) : (
+          <Space direction="vertical" style={{ width: "100%" }}>
+            {regressionCases.map((caseRow) => (
+              <Space key={caseRow.case_id} wrap>
+                <Tag>{caseRow.name}</Tag>
+                <Button
+                  size="small"
+                  onClick={() =>
+                    runAction(async () => {
+                      const result = await api.runRegression({
+                        case_id: caseRow.case_id,
+                        engagement_id: engagementId,
+                        actor_id: "operator",
+                      });
+                      setGovernanceMessage(
+                        `Regression ${caseRow.case_id}: ${JSON.stringify((result as { evaluation?: { passed?: boolean; missing?: string[] } }).evaluation || {})}`,
+                      );
+                    }, "Run regression")
+                  }
+                >
+                  {L("generated.deepTestRunRegression")}
+                </Button>
+              </Space>
+            ))}
+          </Space>
         )}
       </Panel>
 
