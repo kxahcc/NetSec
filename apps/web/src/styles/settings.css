@@ -172,6 +172,19 @@
   padding: clamp(0.8rem, 1.5vw, 1.2rem);
 }
 
+.project-memory-section {
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.project-memory-hint {
+  margin-top: 0;
+}
+
 .settings-product-layout {
   display: grid;
   grid-template-columns: minmax(220px, 0.26fr) minmax(0, 1fr);

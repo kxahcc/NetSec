@@ -300,6 +300,7 @@ _PARALLEL_SAFE_TOOL_IDS = frozenset(
 )
 _PARALLEL_TOOL_MAX_WORKERS = 3
 _STALL_PROGRESS_THRESHOLD = 3
+_REPLAN_FAILED_TURNS_THRESHOLD = 2
 _STAGE1_OBSERVATION_WORKERS = frozenset(
     {
         "passive_recon",
@@ -716,6 +717,8 @@ def _run_claimed_task_impl(
     total_llm_tokens = 0
     turns_since_progress = 0
     last_stall_nudge_turn = 0
+    consecutive_failed_turns = 0
+    last_replan_turn = 0
     final_status = "deferred"
     final_summary = ""
     final_next_action = ""
@@ -884,7 +887,22 @@ def _run_claimed_task_impl(
                 },
             )
             break
-        if turns_since_progress >= _STALL_PROGRESS_THRESHOLD and turn_index > last_stall_nudge_turn:
+        if consecutive_failed_turns >= _REPLAN_FAILED_TURNS_THRESHOLD and turn_index > last_replan_turn:
+            # G46: consecutive tool failures are a system-level replan signal,
+            # not just a reflection hint.  The model must change hypothesis,
+            # tool or route, or conclude honestly.
+            messages.append(
+                _replan_directive_message(
+                    envelope,
+                    (
+                        f"The last {consecutive_failed_turns} tool turn(s) produced no successful call and no "
+                        "new evidence. Change the hypothesis, tool, parameters or route, or conclude honestly "
+                        "with repair_actions."
+                    ),
+                )
+            )
+            last_replan_turn = turn_index
+        elif turns_since_progress >= _STALL_PROGRESS_THRESHOLD and turn_index > last_stall_nudge_turn:
             # G24: deterministic stall detection.  The model gets an explicit
             # system nudge to change tool/hypothesis or conclude honestly
             # instead of repeating identical calls.
@@ -1909,6 +1927,10 @@ def _run_claimed_task_impl(
             if _tool_batch_made_progress(tool_records, envelopes)
             else turns_since_progress + 1
         )
+        if tool_records and not _tool_batch_made_progress(tool_records, envelopes):
+            consecutive_failed_turns += 1
+        else:
+            consecutive_failed_turns = 0
         messages.append(message)
         messages.extend(tool_messages)
         if failed_batch_calls:
@@ -8284,6 +8306,20 @@ def _tool_batch_made_progress(
     return any(bool(env.get("evidence_refs")) for env in envelopes)
 
 
+def _replan_directive_message(envelope: dict[str, Any], reason: str) -> dict[str, Any]:
+    """G46: system-level replan nudge after repeated failure or contradiction."""
+
+    return {
+        "role": "user",
+        "content": (
+            "== Re-plan required ==\n"
+            f"{reason}\n"
+            "Re-evaluate the plan: change the hypothesis, tool, parameters or route, or conclude honestly "
+            "with repair_actions. Do not repeat the same failing sequence."
+        ),
+    }
+
+
 def _tool_requires_confirmation(result: Any) -> bool:
     decision = getattr(result, "decision", None)
     if getattr(decision, "decision", None) is Decision.REQUIRE_CONFIRMATION:
@@ -8987,6 +9023,7 @@ def _compact_message_history_for_budget(
         summary_block = (
             "== Compressed earlier turns (observations remain in envelopes) ==\n"
             + "\n".join(summaries[-12:])
+            + "\nIf this compression omitted state needed for the current plan, revise the plan explicitly."
             + "\n== End compressed history =="
         )
         compacted = [*messages[:preamble], {"role": "user", "content": summary_block}, *tail]

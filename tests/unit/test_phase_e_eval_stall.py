@@ -16,6 +16,7 @@ from netsec_control_plane import create_app  # noqa: E402
 from netsec_control_plane.agent_framework_bridge import _eval_retry_spec_for_node  # noqa: E402
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _normalize_final_agent_response,
+    _replan_directive_message,
     _tool_batch_made_progress,
 )
 from netsec_v2_contracts import AgentEvent  # noqa: E402
@@ -26,6 +27,13 @@ def test_g24_tool_batch_progress_signal() -> None:
     assert _tool_batch_made_progress([{"status": "failed"}], [{"evidence_refs": [{"evidence_id": "e1"}]}]) is True
     assert _tool_batch_made_progress([{"status": "failed"}], [{"evidence_refs": []}]) is False
     assert _tool_batch_made_progress([], []) is False
+
+
+def test_g46_replan_directive_message() -> None:
+    message = _replan_directive_message({}, "Two tool turns failed without evidence.")
+    assert message["role"] == "user"
+    assert "Re-plan required" in str(message["content"])
+    assert "Two tool turns failed" in str(message["content"])
 
 
 def _eval_envelope(worker_kind: str) -> dict[str, object]:

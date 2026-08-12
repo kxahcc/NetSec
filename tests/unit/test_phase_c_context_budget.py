@@ -58,6 +58,7 @@ def test_g2_compaction_folds_old_turns_and_fits_budget() -> None:
     assert len(compacted) < len(messages)
     assert compacted[2]["role"] == "user"
     assert "Compressed earlier turns" in str(compacted[2]["content"])
+    assert "revise the plan explicitly" in str(compacted[2]["content"])
     assert estimate <= full - 1
 
 

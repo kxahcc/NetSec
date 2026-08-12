@@ -169,6 +169,12 @@ export const api = {
   health: () => requestJson("/health").then(validateControlPlaneHealth),
   systemStatus: () => requestJson("/system/status"),
   toolInventory: (refresh = false) => requestJson(`/tool-inventory${refresh ? "?refresh=true" : ""}`),
+  projectMemory: () => requestJson("/project-memory"),
+  updateProjectMemory: (body: unknown) =>
+    requestJson("/project-memory", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   subagentProfiles: () => requestJson("/subagent-profiles"),
   updateSubagentProfile: (profileId: string, body: unknown) =>
     requestJson(`/subagent-profiles/${encodeURIComponent(profileId)}`, {
