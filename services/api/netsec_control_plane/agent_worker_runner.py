@@ -719,6 +719,7 @@ def _run_claimed_task_impl(
     last_stall_nudge_turn = 0
     consecutive_failed_turns = 0
     last_replan_turn = 0
+    claimed_tool_ids: set[str] = set()
     final_status = "deferred"
     final_summary = ""
     final_next_action = ""
@@ -1493,6 +1494,13 @@ def _run_claimed_task_impl(
                 envelope=envelope,
                 task=task,
             )
+            normalized = _enforce_fingerprint_cve_step(
+                normalized,
+                parsed=parsed,
+                claimed_tool_ids=claimed_tool_ids,
+                worker_kind=str(task.get("worker_kind") or ""),
+                envelope=envelope,
+            )
             task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
             contract_retry = _contract_retry_plan(
                 normalized,
@@ -1922,6 +1930,7 @@ def _run_claimed_task_impl(
             },
         )
         trace.stage = "model_response_processing"
+        claimed_tool_ids.update(str(item.get("tool_id") or "") for item in tool_records)
         turns_since_progress = (
             0
             if _tool_batch_made_progress(tool_records, envelopes)
@@ -8317,6 +8326,47 @@ def _replan_directive_message(envelope: dict[str, Any], reason: str) -> dict[str
             "Re-evaluate the plan: change the hypothesis, tool, parameters or route, or conclude honestly "
             "with repair_actions. Do not repeat the same failing sequence."
         ),
+    }
+
+
+def _enforce_fingerprint_cve_step(
+    normalized: dict[str, Any],
+    *,
+    parsed: dict[str, Any],
+    claimed_tool_ids: set[str],
+    worker_kind: str,
+    envelope: dict[str, Any],
+) -> dict[str, Any]:
+    """G8: fingerprints without a cve_lookup step must retry, not finish.
+
+    When a conclusion worker produced technology/version fingerprints but never
+    called cve_lookup in this claim, the node is deferred with an
+    ``cve_lookup_required`` contract blocker so the next claim runs the lookup
+    (or explicitly explains why no CVE applies) before completing.
+    """
+
+    del envelope
+    if str(normalized.get("status") or "") != "completed":
+        return normalized
+    if worker_kind not in {"technology_waf", "web_surface", "safe_validation", "attack_correlator"}:
+        return normalized
+    technologies = parsed.get("technologies") if isinstance(parsed.get("technologies"), list) else []
+    metadata = normalized.get("metadata") if isinstance(normalized.get("metadata"), dict) else {}
+    fingerprint_present = bool(technologies) or bool(metadata.get("service_observations"))
+    if not fingerprint_present or "cve_lookup" in claimed_tool_ids:
+        return normalized
+    return {
+        **normalized,
+        "status": "deferred",
+        "summary": "Fingerprints were produced without a cve_lookup step.",
+        "next_action": "Run cve_lookup for the observed technologies/versions (or state why the version is not affected) and retry.",
+        "blocker": "cve_lookup_required",
+        "failure_attribution": {
+            **dict(normalized.get("failure_attribution") or {}),
+            "category": "structured_output_invalid",
+            "blockers": ("cve_lookup_required",),
+        },
+        "repair_actions": ("cve_lookup_required",),
     }
 
 
