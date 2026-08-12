@@ -1332,7 +1332,8 @@ def _run_claimed_task_impl(
         except Exception as exc:  # noqa: BLE001 - converted into a task-visible failure report.
             duration_ms = max(0, round((time.perf_counter() - model_call_started) * 1000))
             safe_error = _safe_worker_error_message(exc)
-            retryable_model_error = _worker_error_is_retryable(exc, stage="model_call")
+            model_failure = _classify_model_call_failure(exc)
+            retryable_model_error = bool(model_failure["retryable"])
             _post_model_call_event(
                 client,
                 config,
@@ -1367,6 +1368,16 @@ def _run_claimed_task_impl(
                 "LLM 调用暂时失败（超时或网络异常），任务已回到可认领队列，等待随后自动重试。",
                 "The LLM call failed transiently (timeout or network error); the task is back in the claimable queue and retries automatically.",
             )
+            if model_failure["category"] == "tool_schema_invalid":
+                provider_repair = (
+                    "The tool JSON Schema sent to the provider is invalid "
+                    "(duplicate required/enum); the task is requeued and retries "
+                    "automatically after the tool registry is repaired."
+                )
+                retry_next_action = (
+                    "The tool schema was invalid; the task is back in the "
+                    "claimable queue and will retry after the registry fix."
+                )
             _post_tool_loop_turn(
                 client,
                 config,
@@ -1385,7 +1396,7 @@ def _run_claimed_task_impl(
                 summary=provider_failure,
                 next_action=retry_next_action if retryable_model_error else provider_repair,
                 failure_attribution={
-                    "category": "llm_provider_transient_error" if retryable_model_error else "llm_provider_error",
+                    "category": model_failure["category"],
                     "error_type": type(exc).__name__,
                     "error": safe_error[:800],
                     "failure_stage": "model_call",
@@ -1393,13 +1404,9 @@ def _run_claimed_task_impl(
                     # A transient model failure requeues the task as ready;
                     # the claim boundary rejects tasks carrying blockers, so
                     # the audit category stays but the task must stay clear.
-                    "blockers": () if retryable_model_error else ("llm_provider_unavailable",),
+                    "blockers": () if retryable_model_error else (model_failure["blocker"],),
                 },
-                repair_actions=(
-                    ("retry_agent_worker_task",)
-                    if retryable_model_error
-                    else ("repair_model_provider_configuration", "retry_agent_worker_task")
-                ),
+                repair_actions=model_failure["repair_actions"],
                 update_task=True,
                 release_lease=True,
                 metadata={
@@ -1421,7 +1428,13 @@ def _run_claimed_task_impl(
                 envelope_count=total_envelopes,
                 summary=provider_failure,
                 next_action=retry_next_action if retryable_model_error else provider_repair,
-                blocker="llm_provider_transient" if retryable_model_error else "llm_provider_error",
+                blocker=(
+                    "tool_schema_invalid"
+                    if model_failure["category"] == "tool_schema_invalid"
+                    else "llm_provider_transient"
+                    if retryable_model_error
+                    else "llm_provider_error"
+                ),
                 execution_id=execution_id,
                 llm_provider=str(provider_meta.get("provider") or ""),
                 llm_model=str(provider_meta.get("model") or ""),
@@ -7005,6 +7018,49 @@ def _worker_error_is_retryable(exc: Exception, *, stage: str) -> bool:
     if any(marker in lowered for marker in transient_markers):
         return True
     return stage in {"context_assembly", "model_call", "runtime_state_commit"} and isinstance(exc, OSError)
+
+
+def _classify_model_call_failure(exc: Exception) -> dict[str, Any]:
+    """Map a model-call exception to an accurate audit category/blocker.
+
+    Provider 400s caused by an invalid tool schema are infrastructure bugs in
+    this system, not provider outages. They should be surfaced as
+    ``tool_schema_invalid`` and requeued so the task can succeed once the
+    registry is repaired, instead of being mislabelled as
+    ``llm_provider_unavailable`` with a useless "check your API key" repair.
+    """
+
+    safe_error = _safe_worker_error_message(exc)
+    lowered = safe_error.lower()
+    schema_invalid = any(
+        marker in lowered
+        for marker in (
+            "invalid schema",
+            "non-unique elements",
+            "schema for function",
+        )
+    ) or ("invalid_request_error" in lowered and "schema" in lowered)
+    if schema_invalid:
+        return {
+            "category": "tool_schema_invalid",
+            "blocker": "tool_schema_invalid",
+            "repair_actions": ("repair_tool_schema", "refresh_tool_registry", "retry_agent_worker_task"),
+            "retryable": True,
+        }
+    retryable = _worker_error_is_retryable(exc, stage="model_call")
+    if retryable:
+        return {
+            "category": "llm_provider_transient_error",
+            "blocker": "",
+            "repair_actions": ("retry_agent_worker_task",),
+            "retryable": True,
+        }
+    return {
+        "category": "llm_provider_error",
+        "blocker": "llm_provider_unavailable",
+        "repair_actions": ("repair_model_provider_configuration", "retry_agent_worker_task"),
+        "retryable": False,
+    }
 
 
 def _post_tool_loop_turn(

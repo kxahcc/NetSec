@@ -9,6 +9,34 @@ from types import SimpleNamespace
 from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 
 
+def test_model_call_failure_classification_schema_invalid() -> None:
+    from netsec_control_plane.agent_worker_runner import _classify_model_call_failure
+
+    exc = RuntimeError(
+        'LLM API HTTP 400: {"error":{"message":"Invalid schema for function '
+        "'test_identity_read': [\\\"reason\\\",\\\"reason\\\"] has non-unique "
+        'elements","type":"invalid_request_error"}}'
+    )
+    failure = _classify_model_call_failure(exc)
+    assert failure["category"] == "tool_schema_invalid"
+    assert failure["blocker"] == "tool_schema_invalid"
+    assert failure["retryable"] is True
+    assert "repair_tool_schema" in failure["repair_actions"]
+
+
+def test_model_call_failure_classification_transient_and_provider() -> None:
+    from netsec_control_plane.agent_worker_runner import _classify_model_call_failure
+
+    transient = _classify_model_call_failure(TimeoutError("connection timed out"))
+    assert transient["category"] == "llm_provider_transient_error"
+    assert transient["retryable"] is True
+
+    provider = _classify_model_call_failure(RuntimeError("LLM API HTTP 401: unauthorized"))
+    assert provider["category"] == "llm_provider_error"
+    assert provider["blocker"] == "llm_provider_unavailable"
+    assert provider["retryable"] is False
+
+
 def _runtime_config_path(max_tasks: int, max_parallel: int) -> str:
     handle = tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8")
     json.dump(
