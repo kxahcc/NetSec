@@ -5731,6 +5731,18 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             "or copies of prior tool calls. Observations, hypotheses, candidates, verified evidence and repair actions "
             "must remain separate so the platform can route state without treating attempted actions as success."
         ),
+        "tool_selection_hints": {
+            "http_request_pairs": (
+                "Use curl_http_probe for simple request/response pairs (GET/POST with body, headers, cookie or "
+                "cookie_jar). Use kali_bash_exec for flows that need a full curl command, CSRF-token login POSTs, "
+                "cookie jars, or shell pipelines. Use http_replay_workflow only when a baseline template_id already "
+                "exists; do not burn turns discovering its capture-baseline contract."
+            ),
+            "auth_surface": (
+                "Login/form POSTs with CSRF tokens: fetch the page to capture the token and session cookie first, "
+                "then POST with curl_http_probe or kali_bash_exec; keep the cookie jar for later sessioned work."
+            ),
+        },
         "common_keys": (
             "status",
             "summary",
