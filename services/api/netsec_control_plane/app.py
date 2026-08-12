@@ -859,11 +859,17 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
         "prompt_tokens": 0,
         "completion_tokens": 0,
         "total_tokens": 0,
+        "cached_prompt_tokens": 0,
+        "uncached_prompt_tokens": 0,
+        "cache_hit_rate": 0.0,
         "duration_ms": 0,
         "estimated_cost_usd": 0.0,
     }
     by_provider: dict[str, dict[str, Any]] = {}
     by_llm_worker_kind: dict[str, dict[str, Any]] = {}
+    by_model: dict[str, dict[str, Any]] = {}
+    by_day: dict[str, dict[str, Any]] = {}
+    by_hour: dict[str, dict[str, Any]] = {}
     for event in events:
         if event.event_type not in {
             "agent_runtime.model_call_completed",
@@ -881,6 +887,8 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
         )
         prompt = max(0, int(usage.get("prompt_tokens") or 0))
         completion = max(0, int(usage.get("completion_tokens") or 0))
+        cached = max(0, int(usage.get("cached_prompt_tokens") or 0))
+        uncached = max(0, int(usage.get("uncached_prompt_tokens") or 0))
         duration = max(0, int(payload.get("duration_ms") or 0))
         for bucket in (model_totals,):
             bucket["model_call_count"] += 1
@@ -888,6 +896,8 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
             bucket["prompt_tokens"] += prompt
             bucket["completion_tokens"] += completion
             bucket["total_tokens"] += total
+            bucket["cached_prompt_tokens"] += cached
+            bucket["uncached_prompt_tokens"] += uncached
             bucket["duration_ms"] += duration
         route = f"{provider}/{model}"
         provider_bucket = by_provider.setdefault(
@@ -902,6 +912,9 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
                 "prompt_tokens": 0,
                 "completion_tokens": 0,
                 "total_tokens": 0,
+                "cached_prompt_tokens": 0,
+                "uncached_prompt_tokens": 0,
+                "cache_hit_rate": 0.0,
                 "duration_ms": 0,
                 "estimated_cost_usd": 0.0,
             },
@@ -916,6 +929,27 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
                 "prompt_tokens": 0,
                 "completion_tokens": 0,
                 "total_tokens": 0,
+                "cached_prompt_tokens": 0,
+                "uncached_prompt_tokens": 0,
+                "cache_hit_rate": 0.0,
+                "duration_ms": 0,
+                "estimated_cost_usd": 0.0,
+            },
+        )
+        model_bucket = by_model.setdefault(
+            model,
+            {
+                "model": model,
+                "provider": provider,
+                "model_call_count": 0,
+                "completed_calls": 0,
+                "failed_calls": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cached_prompt_tokens": 0,
+                "uncached_prompt_tokens": 0,
+                "cache_hit_rate": 0.0,
                 "duration_ms": 0,
                 "estimated_cost_usd": 0.0,
             },
@@ -927,12 +961,62 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
             bucket["prompt_tokens"] += prompt
             bucket["completion_tokens"] += completion
             bucket["total_tokens"] += total
+            bucket["cached_prompt_tokens"] += cached
+            bucket["uncached_prompt_tokens"] += uncached
+            bucket["duration_ms"] += duration
+            bucket["estimated_cost_usd"] = round(float(bucket["estimated_cost_usd"]) + cost_usd, 6)
+        for bucket in (model_bucket,):
+            bucket["model_call_count"] += 1
+            bucket[f"{status}_calls"] += 1
+            bucket["prompt_tokens"] += prompt
+            bucket["completion_tokens"] += completion
+            bucket["total_tokens"] += total
+            bucket["cached_prompt_tokens"] += cached
+            bucket["uncached_prompt_tokens"] += uncached
             bucket["duration_ms"] += duration
             bucket["estimated_cost_usd"] = round(float(bucket["estimated_cost_usd"]) + cost_usd, 6)
         model_totals["estimated_cost_usd"] = round(
             float(model_totals["estimated_cost_usd"]) + cost_usd,
             6,
         )
+        created = getattr(event, "created_at", None)
+        if created is not None:
+            day_key = created.strftime("%Y-%m-%d")
+            hour_key = created.strftime("%Y-%m-%d %H:00")
+            for key, buckets in ((day_key, by_day), (hour_key, by_hour)):
+                bucket = buckets.setdefault(
+                    key,
+                    {
+                        "period": key,
+                        "model_call_count": 0,
+                        "completed_calls": 0,
+                        "failed_calls": 0,
+                        "prompt_tokens": 0,
+                        "completion_tokens": 0,
+                        "total_tokens": 0,
+                        "cached_prompt_tokens": 0,
+                        "uncached_prompt_tokens": 0,
+                        "duration_ms": 0,
+                        "estimated_cost_usd": 0.0,
+                    },
+                )
+                bucket["model_call_count"] += 1
+                bucket[f"{status}_calls"] += 1
+                bucket["prompt_tokens"] += prompt
+                bucket["completion_tokens"] += completion
+                bucket["total_tokens"] += total
+                bucket["cached_prompt_tokens"] += cached
+                bucket["uncached_prompt_tokens"] += uncached
+                bucket["duration_ms"] += duration
+                bucket["estimated_cost_usd"] = round(
+                    float(bucket["estimated_cost_usd"]) + cost_usd,
+                    6,
+                )
+    for bucket in (model_totals, *by_provider.values(), *by_llm_worker_kind.values(), *by_model.values(), *by_day.values(), *by_hour.values()):
+        cached_total = int(bucket.get("cached_prompt_tokens") or 0)
+        uncached_total = int(bucket.get("uncached_prompt_tokens") or 0)
+        if cached_total + uncached_total > 0:
+            bucket["cache_hit_rate"] = round(cached_total / (cached_total + uncached_total), 4)
     tool_costs: dict[str, dict[str, Any]] = {}
     for event in events:
         if not str(event.event_type or "").startswith(
@@ -977,6 +1061,9 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
             **model_totals,
             "by_provider": sorted(by_provider.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
             "by_worker_kind": sorted(by_llm_worker_kind.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
+            "by_model": sorted(by_model.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
+            "by_day": sorted(by_day.values(), key=lambda row: str(row.get("period") or "")),
+            "by_hour": sorted(by_hour.values(), key=lambda row: str(row.get("period") or "")),
         },
         "tool_costs": sorted(tool_costs.values(), key=lambda row: -int(row.get("total_duration_ms") or 0)),
     }
