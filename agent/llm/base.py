@@ -130,7 +130,13 @@ def _usage_int(value: Any) -> int | None:
 def usage_from_result(result: Any) -> dict[str, int]:
     direct = getattr(result, "usage", None)
     if isinstance(direct, dict) and direct:
-        return {str(key): int(value) for key, value in direct.items() if isinstance(value, int)}
+        merged = {str(key): int(value) for key, value in direct.items() if isinstance(value, int)}
+        raw = getattr(result, "raw", None)
+        if isinstance(raw, dict):
+            canonical = extract_usage(raw)
+            for key, value in canonical.items():
+                merged.setdefault(key, value)
+        return merged
     raw = getattr(result, "raw", None)
     if isinstance(raw, dict):
         return extract_usage(raw)
@@ -236,12 +242,12 @@ def streamed_openai_chunks(
         choices = raw.get("choices") or []
         delta = dict(choices[0].get("delta") or {}) if choices else {}
         tool_deltas = tuple(dict(item) for item in (delta.get("tool_calls") or ()) if isinstance(item, dict))
-        usage = raw.get("usage") if isinstance(raw.get("usage"), dict) else {}
+        usage = extract_usage(raw) if isinstance(raw.get("usage"), dict) else {}
         yield LLMStreamChunk(
             content=str(delta.get("content") or ""),
             reasoning=str(delta.get("reasoning_content") or ""),
             tool_call_deltas=tool_deltas,
-            usage={str(key): int(value) for key, value in usage.items() if isinstance(value, int)},
+            usage=usage,
         )
     yield LLMStreamChunk(done=True)
 
