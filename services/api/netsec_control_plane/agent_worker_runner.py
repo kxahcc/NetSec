@@ -6165,19 +6165,28 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
     if node_id == "l3_safe_validation":
         return {
             **base,
-            "node_required_refs": ("l3_candidate_refs or evidence_judgements",),
+            "node_required_refs": ("evidence_judgements",),
             "accepted_shapes": {
                 "l3_candidate_refs": ["candidate:<stable-id>"],
+                "evidence_ref_ids": ["ev:<target-bound-id>"],
                 "evidence_judgements": [
                     {
                         "level": "l3_candidate",
                         "status": "accepted|rejected|needs_evidence",
                         "finding_id": "candidate:<id>",
+                        "evidence_ref": "ev:<target-bound-id> when accepted",
                         "reason": "cite exact output/resource ref if available",
                     }
                 ],
                 "repair_actions": ["bind_l3_candidate_to_evidence_ref"],
             },
+            "final_response_boundary": (
+                "Every accepted l3 candidate MUST carry at least one target-bound "
+                "evidence_ref_ids entry (for example the tool envelope/artifact "
+                "evidence id recorded when the request/response pair produced the "
+                "observation). A candidate without an evidence ref is a contract "
+                "failure and the node must retry with the missing binding."
+            ),
         }
     if node_id == "poc_strategy_selection":
         return {
@@ -8091,7 +8100,11 @@ def _normalize_final_agent_response(
         )
         failure_attribution = {
             **failure_attribution,
-            "category": failure_attribution.get("category") or "evidence_gap",
+            "category": (
+                "structured_output_invalid"
+                if not str(failure_attribution.get("category") or "").strip()
+                else str(failure_attribution.get("category") or "")
+            ),
             "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), "host_l3_candidate_without_evidence_ref")),
         }
         repair_actions = list(_dedupe_strings((*repair_actions, "bind_l3_candidate_to_evidence_ref")))
