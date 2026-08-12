@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import json
 from pathlib import Path
+from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
@@ -14,6 +15,7 @@ from netsec_control_plane.agent_graph import AgentGraphAgentCreateRequest  # noq
 from netsec_control_plane.agent_worker_runner import _enforce_fingerprint_cve_step  # noqa: E402
 from netsec_control_plane.agent_worker_runner import _initial_messages  # noqa: E402
 from netsec_control_plane.agent_worker_runner import _normalize_final_agent_response  # noqa: E402
+from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore  # noqa: E402
 
 
 def _completed(metadata: dict[str, object] | None = None) -> dict[str, object]:
@@ -318,3 +320,276 @@ def test_g15_memory_delete_and_correct() -> None:
     assert deleted.status_code == 200
     snapshot = client.get(f"/engagements/{engagement_id}/conversation-memory").json()
     assert all(item["memory_id"] != memory_id for item in snapshot["items"])
+
+
+class _FakeMCPResourceCaller:
+    def __init__(self) -> None:
+        self.list_calls = 0
+        self.reads: list[str] = []
+
+    def list_resources(
+        self,
+        connector,
+        *,
+        timeout_seconds: float,
+        protocol_version: str,
+    ) -> tuple[dict[str, object], ...]:
+        self.list_calls += 1
+        return (
+            {
+                "uri": "db://customers/active",
+                "name": "Active customers",
+                "mimeType": "application/json",
+                "description": "read-only customer rows",
+            },
+        )
+
+    def read_resource(
+        self,
+        connector,
+        resource_uri: str,
+        *,
+        timeout_seconds: float,
+        protocol_version: str,
+        max_chars: int,
+    ) -> dict[str, object]:
+        self.reads.append(resource_uri)
+        return {
+            "uri": resource_uri,
+            "mime_type": "application/json",
+            "content": "customer rows",
+            "truncated": False,
+            "resource_count": 1,
+        }
+
+
+def _approved_mcp_connector(tmp_path: Path) -> LocalMCPConnectorConfigStore:
+    mcp_store = LocalMCPConnectorConfigStore(
+        config_path=tmp_path / "runtime" / "mcp-connectors.yaml",
+        defaults_path=tmp_path / "configs" / "runtime.defaults.yaml",
+    )
+    return mcp_store
+
+
+def test_g34_mcp_resources_list_and_read_with_audit(tmp_path: Path) -> None:
+    mcp_store = _approved_mcp_connector(tmp_path)
+    caller = _FakeMCPResourceCaller()
+    client = TestClient(create_app(mcp_connector_store=mcp_store, mcp_resource_caller=caller))
+    engagement_id = "eng-mcp-resources-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    client.put(
+        "/mcp-connectors/ext-ticketing",
+        json={
+            "enabled": True,
+            "transport": "http",
+            "url": "http://127.0.0.1:9900/mcp",
+            "risk_level": "low",
+            "approval_status": "pending",
+            "actor_id": "operator",
+        },
+    )
+    base = f"/engagements/{engagement_id}/mcp-connectors/ext-ticketing"
+
+    blocked = client.get(f"{base}/resources?actor_id=operator")
+    assert blocked.status_code == 200
+    assert blocked.json()["status"] == "blocked"
+    assert blocked.json()["decision"] == "block"
+    assert caller.list_calls == 0
+
+    client.put(
+        "/mcp-connectors/ext-ticketing",
+        json={
+            "enabled": True,
+            "transport": "http",
+            "url": "http://127.0.0.1:9900/mcp",
+            "risk_level": "low",
+            "approval_status": "approved",
+            "actor_id": "operator",
+        },
+    )
+    dry = client.get(f"{base}/resources?actor_id=operator&dry_run=true")
+    assert dry.status_code == 200
+    assert dry.json()["status"] == "dry_run"
+    assert dry.json()["callable"] is True
+    assert caller.list_calls == 0
+
+    listed = client.get(f"{base}/resources?actor_id=operator&dry_run=false")
+    assert listed.status_code == 200
+    assert listed.json()["status"] == "listed"
+    assert listed.json()["resources"][0]["uri"] == "db://customers/active"
+    assert caller.list_calls == 1
+
+    read = client.post(
+        f"{base}/resources:read",
+        json={
+            "resource_uri": "db://customers/active",
+            "dry_run": False,
+            "actor_id": "operator",
+            "reason": "unit test read approved MCP resource",
+        },
+    )
+    assert read.status_code == 200
+    assert read.json()["status"] == "read"
+    assert read.json()["result"]["content"] == "customer rows"
+    assert caller.reads == ["db://customers/active"]
+
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    event_types = [event["event_type"] for event in events]
+    assert "agent_runtime.mcp_resources_blocked" in event_types
+    assert "agent_runtime.mcp_resources_previewed" in event_types
+    assert "agent_runtime.mcp_resources_listed" in event_types
+    assert "agent_runtime.mcp_resource_read" in event_types
+
+
+def test_g34_mcp_resources_readable_through_resource_read_uri(tmp_path: Path) -> None:
+    mcp_store = _approved_mcp_connector(tmp_path)
+    caller = _FakeMCPResourceCaller()
+    client = TestClient(create_app(mcp_connector_store=mcp_store, mcp_resource_caller=caller))
+    engagement_id = "eng-mcp-resource-read-uri"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    client.put(
+        "/mcp-connectors/ext-ticketing",
+        json={
+            "enabled": True,
+            "transport": "http",
+            "url": "http://127.0.0.1:9900/mcp",
+            "risk_level": "low",
+            "approval_status": "approved",
+            "actor_id": "operator",
+        },
+    )
+    resource_uri = "db://customers/active"
+    netsec_uri = f"netsec://mcp/ext-ticketing/{quote(resource_uri, safe='')}"
+    response = client.post(
+        f"/engagements/{engagement_id}/resources:read",
+        json={
+            "actor_id": "operator",
+            "uri": netsec_uri,
+            "mode": "full",
+            "reason": "unit test MCP resource through resource_read",
+        },
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "ok"
+    assert "db://customers/active" in payload["text"]
+    assert "customer rows" in payload["text"]
+    assert caller.reads == ["db://customers/active"]
+
+    index_response = client.post(
+        f"/engagements/{engagement_id}/resources:read",
+        json={
+            "actor_id": "operator",
+            "uri": "netsec://mcp",
+            "mode": "full",
+            "reason": "unit test MCP connector index",
+        },
+    )
+    assert index_response.status_code == 200
+    assert "connector_count" in index_response.json()["text"]
+    assert "ext-ticketing" in index_response.json()["text"]
+
+
+class _FakeSemanticEmbeddingProvider:
+    provider_name = "fake-semantic"
+    model = "test"
+    _SYNONYMS = {
+        "database": "sql",
+        "query": "injection",
+        "tampering": "injection",
+        "login": "auth",
+        "credential": "auth",
+        "password": "auth",
+        "brute": "spray",
+        "force": "spray",
+    }
+
+    def embed_texts(self, texts):
+        vectors = []
+        for text in texts:
+            vector = {"sql": 0.0, "injection": 0.0, "auth": 0.0, "spray": 0.0}
+            for token in str(text).lower().split():
+                mapped = self._SYNONYMS.get(token, token)
+                if mapped in vector:
+                    vector[mapped] += 1.0
+            vectors.append(tuple(vector.values()))
+        return tuple(vectors)
+
+
+def test_g16_semantic_memory_recall_expands_related_memories(tmp_path: Path) -> None:
+    from netsec_control_plane import InMemoryControlPlaneStore
+
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            knowledge_embedding_provider=_FakeSemanticEmbeddingProvider(),
+        )
+    )
+    engagement_id = "eng-semantic-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    for task_id, summary in (
+        ("task-sql", "SQL injection in username parameter"),
+        ("task-brute", "hydra brute force login endpoint"),
+    ):
+        store.append_event(
+            engagement_id,
+            event_type="agent_runtime.memory_snapshot_recorded",
+            actor="agent_worker",
+            payload={
+                "schema_version": "netsec.agent_runtime_memory_snapshot/1",
+                "task_id": task_id,
+                "worker_kind": "web_surface",
+                "status": "completed",
+                "summary": summary,
+                "next_action": "none",
+            },
+        )
+
+    response = client.post(
+        f"/engagements/{engagement_id}/conversation-memory:query",
+        json={
+            "query": "database query tampering",
+            "retrieval_mode": "hybrid",
+            "max_items": 10,
+        },
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["metrics"]["semantic_recall_used"] is True
+    assert payload["metrics"]["retrieval_mode_used"] == "hybrid"
+    assert payload["metrics"]["semantic_keyword_hits"] == 0
+    assert payload["metrics"]["semantic_expansion_hits"] >= 1
+    assert "SQL injection in username parameter" in payload["items"][0]["summary"]
+
+
+def test_g16_semantic_memory_recall_falls_back_without_provider(tmp_path: Path) -> None:
+    from netsec_control_plane import InMemoryControlPlaneStore
+
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-semantic-fallback"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.memory_snapshot_recorded",
+        actor="agent_worker",
+        payload={
+            "schema_version": "netsec.agent_runtime_memory_snapshot/1",
+            "task_id": "task-sql",
+            "worker_kind": "web_surface",
+            "status": "completed",
+            "summary": "SQL injection in username parameter",
+            "next_action": "none",
+        },
+    )
+    response = client.post(
+        f"/engagements/{engagement_id}/conversation-memory:query",
+        json={"query": "SQL injection", "max_items": 10},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["metrics"]["semantic_recall_used"] is False
+    assert payload["metrics"]["retrieval_mode_used"] == "keyword"
+    assert any("Semantic memory recall is unavailable" in warning for warning in payload["warnings"])
+    assert "SQL injection in username parameter" in payload["items"][0]["summary"]

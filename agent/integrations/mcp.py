@@ -913,6 +913,16 @@ def mcp_server_capabilities() -> dict[str, Any]:
 def mcp_static_resources() -> list[dict[str, Any]]:
     return [
         {
+            "uri": "netsec://mcp",
+            "name": "External MCP connector resources",
+            "description": (
+                "Approved external MCP server resources. In the V2 control plane, "
+                "netsec://mcp lists callable connectors, netsec://mcp/<server_id> lists a server catalog, and "
+                "netsec://mcp/<server_id>/<urlencoded resource uri> reads one resource."
+            ),
+            "mimeType": "application/json",
+        },
+        {
             "uri": "netsec://tool-inventory",
             "name": "Kali tool inventory",
             "description": "Known Kali tools, availability, and registry adapter coverage.",
@@ -1019,6 +1029,23 @@ def mcp_resource_content(
             "uri": uri,
             "mimeType": "application/json",
             "text": json.dumps(discover_known_tools(registry), ensure_ascii=False, indent=2),
+        }
+    if uri == "netsec://mcp":
+        return {
+            "uri": uri,
+            "mimeType": "application/json",
+            "text": json.dumps(
+                {
+                    "status": "routed_to_control_plane",
+                    "routing": (
+                        "In the V2 control plane, this URI resolves approved external MCP connector resources. "
+                        "Use resource_read(netsec://mcp/<server_id>) to list a server catalog and "
+                        "resource_read(netsec://mcp/<server_id>/<urlencoded resource uri>) to read one resource."
+                    ),
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
         }
     if uri == "netsec://tool-registration-templates":
         return {

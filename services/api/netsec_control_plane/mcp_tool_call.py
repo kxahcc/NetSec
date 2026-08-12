@@ -24,9 +24,13 @@ from .mcp_probe import (
 )
 
 MCP_EXTERNAL_TOOL_CALL_SCHEMA_VERSION = "netsec.external_mcp_tool_call/1"
+MCP_RESOURCE_LIST_SCHEMA_VERSION = "netsec.mcp_resources_list/1"
+MCP_RESOURCE_READ_SCHEMA_VERSION = "netsec.mcp_resource_read/1"
 
 ExternalMCPToolCallStatus = Literal["dry_run", "called", "blocked", "failed"]
 ExternalMCPToolCallDecision = Literal["allow", "needs_user_gate", "block", "dry_run"]
+MCPResourceListStatus = Literal["dry_run", "listed", "blocked", "failed"]
+MCPResourceReadStatus = Literal["dry_run", "read", "blocked", "failed"]
 
 
 class MCPExternalToolCallRequest(BaseModel):
@@ -112,6 +116,100 @@ class MCPExternalToolCallResponse(BaseModel):
     metrics: dict[str, int | str | bool] = Field(default_factory=dict)
 
 
+class MCPResourceListRequest(BaseModel):
+    """Operator/Agent request to list approved MCP server resources."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    agent_role: Literal["supervisor", "web_asset_intelligence", "host_pentest"] = "supervisor"
+    current_phase: str | None = Field(default=None, max_length=160)
+    target_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    host_run_id: str | None = Field(default=None, max_length=180)
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    reason: str = Field(default="operator requested MCP resource catalog", max_length=800)
+    timeout_seconds: float = Field(default=30.0, ge=1.0, le=120.0)
+    protocol_version: str = Field(default=DEFAULT_MCP_PROTOCOL_VERSION, min_length=1, max_length=80)
+    dry_run: bool = True
+    max_resources: int = Field(default=200, ge=1, le=1000)
+
+    @field_validator("target_asset_ids", mode="before")
+    @classmethod
+    def _coerce_asset_ids(cls, value: object) -> tuple[str, ...]:
+        if value in (None, ""):
+            return ()
+        if isinstance(value, str):
+            return (value.strip(),) if value.strip() else ()
+        if isinstance(value, (list, tuple, set)):
+            return tuple(str(item).strip() for item in value if str(item).strip())
+        raise ValueError("expected a string list")
+
+
+class MCPResourceReadRequest(BaseModel):
+    """Operator/Agent request to read one approved MCP resource."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    agent_role: Literal["supervisor", "web_asset_intelligence", "host_pentest"] = "supervisor"
+    current_phase: str | None = Field(default=None, max_length=160)
+    target_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    host_run_id: str | None = Field(default=None, max_length=180)
+    resource_uri: str = Field(min_length=1, max_length=2000)
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    reason: str = Field(default="operator requested MCP resource read", max_length=800)
+    timeout_seconds: float = Field(default=30.0, ge=1.0, le=120.0)
+    protocol_version: str = Field(default=DEFAULT_MCP_PROTOCOL_VERSION, min_length=1, max_length=80)
+    dry_run: bool = True
+    max_chars: int = Field(default=4000, ge=400, le=20000)
+    redact_response: bool = True
+
+    @field_validator("target_asset_ids", mode="before")
+    @classmethod
+    def _coerce_asset_ids(cls, value: object) -> tuple[str, ...]:
+        if value in (None, ""):
+            return ()
+        if isinstance(value, str):
+            return (value.strip(),) if value.strip() else ()
+        if isinstance(value, (list, tuple, set)):
+            return tuple(str(item).strip() for item in value if str(item).strip())
+        raise ValueError("expected a string list")
+
+
+class MCPResourceListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: Literal["netsec.mcp_resources_list/1"] = MCP_RESOURCE_LIST_SCHEMA_VERSION
+    engagement_id: str
+    server_id: str
+    status: MCPResourceListStatus
+    decision: Literal["allow", "block", "dry_run"]
+    callable: bool = False
+    dry_run: bool = True
+    resources: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    checks: tuple[MCPConnectorValidationCheck, ...] = Field(default_factory=tuple)
+    error: str = ""
+    metrics: dict[str, int | str | bool] = Field(default_factory=dict)
+    event: dict[str, Any] | None = None
+
+
+class MCPResourceReadResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: Literal["netsec.mcp_resource_read/1"] = MCP_RESOURCE_READ_SCHEMA_VERSION
+    engagement_id: str
+    server_id: str
+    resource_uri: str
+    status: MCPResourceReadStatus
+    decision: Literal["allow", "block", "dry_run"]
+    callable: bool = False
+    dry_run: bool = True
+    result: dict[str, Any] = Field(default_factory=dict)
+    response_preview: str = ""
+    checks: tuple[MCPConnectorValidationCheck, ...] = Field(default_factory=tuple)
+    error: str = ""
+    metrics: dict[str, int | str | bool] = Field(default_factory=dict)
+    event: dict[str, Any] | None = None
+
+
 class MCPExternalToolCaller(Protocol):
     def call(
         self,
@@ -119,6 +217,30 @@ class MCPExternalToolCaller(Protocol):
         tool_schema: MCPToolSchemaDocument,
         request: MCPExternalToolCallRequest,
     ) -> MCPExternalToolTransportResult:
+        ...
+
+
+class MCPResourceCaller(Protocol):
+    """MCP resources/list + resources/read for approved connectors (G34)."""
+
+    def list_resources(
+        self,
+        connector: MCPConnectorDocument,
+        *,
+        timeout_seconds: float,
+        protocol_version: str,
+    ) -> tuple[dict[str, Any], ...]:
+        ...
+
+    def read_resource(
+        self,
+        connector: MCPConnectorDocument,
+        resource_uri: str,
+        *,
+        timeout_seconds: float,
+        protocol_version: str,
+        max_chars: int,
+    ) -> dict[str, Any]:
         ...
 
 
@@ -185,6 +307,157 @@ class DefaultMCPExternalToolCaller:
                 ),
                 duration_ms=int((time.monotonic() - started) * 1000),
             )
+
+
+class DefaultMCPResourceCaller:
+    """resources/list + resources/read transport for approved connectors."""
+
+    def list_resources(
+        self,
+        connector: MCPConnectorDocument,
+        *,
+        timeout_seconds: float,
+        protocol_version: str,
+    ) -> tuple[dict[str, Any], ...]:
+        request = MCPExternalToolCallRequest(
+            actor_id="agent_worker",
+            timeout_seconds=timeout_seconds,
+            protocol_version=protocol_version,
+        )
+        result = (
+            _call_stdio_jsonrpc(connector, request, "resources/list", {})
+            if connector.transport == "stdio"
+            else _call_http_jsonrpc(connector, request, "resources/list", {})
+        )
+        resources = result.get("resources") if isinstance(result, dict) else None
+        return tuple(item for item in (resources or ()) if isinstance(item, dict))
+
+    def read_resource(
+        self,
+        connector: MCPConnectorDocument,
+        resource_uri: str,
+        *,
+        timeout_seconds: float,
+        protocol_version: str,
+        max_chars: int,
+    ) -> dict[str, Any]:
+        request = MCPExternalToolCallRequest(
+            actor_id="agent_worker",
+            timeout_seconds=timeout_seconds,
+            protocol_version=protocol_version,
+        )
+        result = (
+            _call_stdio_jsonrpc(connector, request, "resources/read", {"uri": resource_uri})
+            if connector.transport == "stdio"
+            else _call_http_jsonrpc(connector, request, "resources/read", {"uri": resource_uri})
+        )
+        rows = [item for item in (result.get("contents") or ()) if isinstance(item, dict)]
+        text = ""
+        mime_type = "text/plain"
+        for row in rows[:1]:
+            text = str(row.get("text") or row.get("blob") or "")
+            mime_type = str(row.get("mimeType") or "text/plain")
+        return {
+            "uri": resource_uri,
+            "mime_type": mime_type,
+            "content": text[:max_chars],
+            "truncated": len(text) > max_chars,
+            "resource_count": len(rows),
+        }
+
+
+def _call_stdio_jsonrpc(
+    connector: MCPConnectorDocument,
+    request: MCPExternalToolCallRequest,
+    method: str,
+    params: dict[str, Any],
+) -> dict[str, Any]:
+    """Run one JSON-RPC method over a stdio MCP server (shared with tools)."""
+
+    if not connector.command:
+        raise MCPProbeRuntimeError(
+            "stdio MCP connector has no command configured.",
+            check_id="stdio_command",
+            remediation="Set a reviewed stdio command before calling this external MCP connector.",
+            blocked=True,
+        )
+    stderr_lines: queue.Queue[str] = queue.Queue()
+    stdout_lines: queue.Queue[str] = queue.Queue()
+    process: subprocess.Popen[str] | None = None
+    request_id = f"netsec-{method.replace('/', '-')}"
+    try:
+        process = subprocess.Popen(
+            _resolve_stdio_command(connector.command),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+        assert process.stdout is not None
+        assert process.stderr is not None
+        _start_line_reader(process.stdout, stdout_lines)
+        _start_line_reader(process.stderr, stderr_lines)
+        _send_stdio_message(
+            process,
+            _jsonrpc_request(f"{request_id}-init", "initialize", _initialize_params(request)),
+        )
+        _wait_jsonrpc_result(stdout_lines, f"{request_id}-init", timeout_seconds=request.timeout_seconds)
+        _send_stdio_message(process, _jsonrpc_notification("notifications/initialized", {}))
+        _send_stdio_message(process, _jsonrpc_request(request_id, method, params))
+        return _wait_jsonrpc_result(stdout_lines, request_id, timeout_seconds=request.timeout_seconds)
+    except FileNotFoundError as exc:
+        raise MCPProbeRuntimeError(
+            f"stdio MCP command could not be started: {exc}",
+            check_id="stdio_launch",
+            remediation="Install the external MCP server command or adjust the connector command.",
+            blocked=True,
+        ) from exc
+    finally:
+        if process is not None:
+            _terminate_process(process)
+
+
+def _call_http_jsonrpc(
+    connector: MCPConnectorDocument,
+    request: MCPExternalToolCallRequest,
+    method: str,
+    params: dict[str, Any],
+) -> dict[str, Any]:
+    """Run one JSON-RPC method over an HTTP MCP server (shared with tools)."""
+
+    if not connector.url:
+        raise MCPProbeRuntimeError(
+            "http MCP connector has no URL configured.",
+            check_id="http_url",
+            remediation="Set a reviewed MCP HTTP URL before calling this external MCP connector.",
+            blocked=True,
+        )
+    request_id = f"netsec-{method.replace('/', '-')}"
+    init = _post_jsonrpc_exchange(
+        connector.url,
+        _jsonrpc_request(f"{request_id}-init", "initialize", _initialize_params(request)),
+        timeout_seconds=request.timeout_seconds,
+        protocol_version=request.protocol_version,
+    )
+    accepted = str(init.result.get("protocolVersion") or request.protocol_version)
+    _post_jsonrpc_exchange(
+        connector.url,
+        _jsonrpc_notification("notifications/initialized", {}),
+        timeout_seconds=request.timeout_seconds,
+        protocol_version=accepted,
+        session_id=init.session_id,
+        allow_empty=True,
+    )
+    return _post_jsonrpc_exchange(
+        connector.url,
+        _jsonrpc_request(request_id, method, params),
+        timeout_seconds=request.timeout_seconds,
+        protocol_version=accepted,
+        session_id=init.session_id,
+    ).result
 
 
 def build_external_mcp_tool_call_response(
@@ -257,53 +530,12 @@ def _call_stdio_tool(
     tool_schema: MCPToolSchemaDocument,
     request: MCPExternalToolCallRequest,
 ) -> dict[str, Any]:
-    if not connector.command:
-        raise MCPProbeRuntimeError(
-            "stdio MCP connector has no command configured.",
-            check_id="stdio_command",
-            remediation="Set a reviewed stdio command before calling this external MCP tool.",
-            blocked=True,
-        )
-    stderr_lines: queue.Queue[str] = queue.Queue()
-    stdout_lines: queue.Queue[str] = queue.Queue()
-    process: subprocess.Popen[str] | None = None
-    try:
-        process = subprocess.Popen(
-            _resolve_stdio_command(connector.command),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
-        )
-        assert process.stdout is not None
-        assert process.stderr is not None
-        _start_line_reader(process.stdout, stdout_lines)
-        _start_line_reader(process.stderr, stderr_lines)
-        _send_stdio_message(process, _jsonrpc_request("netsec-call-initialize", "initialize", _initialize_params(request)))
-        _wait_jsonrpc_result(stdout_lines, "netsec-call-initialize", timeout_seconds=request.timeout_seconds)
-        _send_stdio_message(process, _jsonrpc_notification("notifications/initialized", {}))
-        _send_stdio_message(
-            process,
-            _jsonrpc_request(
-                "netsec-call-tool",
-                "tools/call",
-                {"name": tool_schema.tool_name, "arguments": dict(request.arguments)},
-            ),
-        )
-        return _wait_jsonrpc_result(stdout_lines, "netsec-call-tool", timeout_seconds=request.timeout_seconds)
-    except FileNotFoundError as exc:
-        raise MCPProbeRuntimeError(
-            f"stdio MCP command could not be started: {exc}",
-            check_id="stdio_launch",
-            remediation="Install the external MCP server command or adjust the connector command.",
-            blocked=True,
-        ) from exc
-    finally:
-        if process is not None:
-            _terminate_process(process)
+    return _call_stdio_jsonrpc(
+        connector,
+        request,
+        "tools/call",
+        {"name": tool_schema.tool_name, "arguments": dict(request.arguments)},
+    )
 
 
 def _call_http_tool(
@@ -311,39 +543,12 @@ def _call_http_tool(
     tool_schema: MCPToolSchemaDocument,
     request: MCPExternalToolCallRequest,
 ) -> dict[str, Any]:
-    if not connector.url:
-        raise MCPProbeRuntimeError(
-            "http MCP connector has no URL configured.",
-            check_id="http_url",
-            remediation="Set a reviewed MCP HTTP URL before calling this external MCP tool.",
-            blocked=True,
-        )
-    init = _post_jsonrpc_exchange(
-        connector.url,
-        _jsonrpc_request("netsec-call-initialize", "initialize", _initialize_params(request)),
-        timeout_seconds=request.timeout_seconds,
-        protocol_version=request.protocol_version,
+    return _call_http_jsonrpc(
+        connector,
+        request,
+        "tools/call",
+        {"name": tool_schema.tool_name, "arguments": dict(request.arguments)},
     )
-    accepted = str(init.result.get("protocolVersion") or request.protocol_version)
-    _post_jsonrpc_exchange(
-        connector.url,
-        _jsonrpc_notification("notifications/initialized", {}),
-        timeout_seconds=request.timeout_seconds,
-        protocol_version=accepted,
-        session_id=init.session_id,
-        allow_empty=True,
-    )
-    return _post_jsonrpc_exchange(
-        connector.url,
-        _jsonrpc_request(
-            "netsec-call-tool",
-            "tools/call",
-            {"name": tool_schema.tool_name, "arguments": dict(request.arguments)},
-        ),
-        timeout_seconds=request.timeout_seconds,
-        protocol_version=accepted,
-        session_id=init.session_id,
-    ).result
 
 
 def _redact_mapping(value: Any) -> Any:

@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sys
 from typing import Any, Literal
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 import urllib.request
 from uuid import uuid4
 
@@ -417,6 +417,7 @@ from .mcp_config import (
     MCPToolSchemaDocument,
 )
 from .mcp_probe import (
+    DEFAULT_MCP_PROTOCOL_VERSION,
     DefaultMCPConnectorProber,
     MCPConnectorProbeRequest,
     MCPConnectorProbeResponse,
@@ -424,10 +425,18 @@ from .mcp_probe import (
     mark_persisted_discovered_tools,
 )
 from .mcp_tool_call import (
+    DefaultMCPResourceCaller,
     DefaultMCPExternalToolCaller,
+    _compact_json,
+    _redact_mapping,
     MCPExternalToolCallRequest,
     MCPExternalToolCallResponse,
     MCPExternalToolCaller,
+    MCPResourceListRequest,
+    MCPResourceListResponse,
+    MCPResourceReadRequest,
+    MCPResourceReadResponse,
+    MCPResourceCaller,
     build_external_mcp_tool_call_response,
 )
 from .operator_intake import (
@@ -3314,6 +3323,8 @@ def create_app(
     mcp_connector_store: LocalMCPConnectorConfigStore | None = None,
     mcp_connector_prober: MCPConnectorProber | None = None,
     mcp_external_tool_caller: MCPExternalToolCaller | None = None,
+    mcp_resource_caller: MCPResourceCaller | None = None,
+    knowledge_embedding_provider: Any | None = None,
     knowledge_online_search_gateway: KnowledgeOnlineSearchGateway | None = None,
     enable_background_services: bool = False,
 ) -> FastAPI:
@@ -3375,6 +3386,7 @@ def create_app(
     )
     active_mcp_connector_prober = mcp_connector_prober or DefaultMCPConnectorProber()
     active_mcp_external_tool_caller = mcp_external_tool_caller or DefaultMCPExternalToolCaller()
+    active_mcp_resource_caller = mcp_resource_caller or DefaultMCPResourceCaller()
     active_knowledge_online_search_gateway = knowledge_online_search_gateway or KnowledgeOnlineSearchGateway()
     active_knowledge_registry = knowledge_registry or KnowledgeRegistry()
     active_system_environment = active_system_config_store.effective_environment()
@@ -3388,7 +3400,7 @@ def create_app(
         if active_settings.database_url
         else None
     )
-    active_knowledge_embedding_provider = embedding_provider_from_config(
+    active_knowledge_embedding_provider = knowledge_embedding_provider or embedding_provider_from_config(
         active_settings.knowledge_embedding,
         environ={
             **active_system_config_store.effective_environment(),
@@ -3782,6 +3794,7 @@ def create_app(
     app.state.skill_lifecycle_store = active_skill_lifecycle_store
     app.state.skill_learning_store = active_skill_learning_store
     app.state.knowledge_registry = active_knowledge_registry
+    app.state.knowledge_embedding_provider = active_knowledge_embedding_provider
     app.state.knowledge_sql_store = active_knowledge_sql_store
     app.state.knowledge_catalog_store = active_knowledge_catalog_store
     app.state.knowledge_document_service = active_knowledge_document_service
@@ -3792,6 +3805,7 @@ def create_app(
     app.state.mcp_connector_store = active_mcp_connector_store
     app.state.mcp_connector_prober = active_mcp_connector_prober
     app.state.mcp_external_tool_caller = active_mcp_external_tool_caller
+    app.state.mcp_resource_caller = active_mcp_resource_caller
     app.state.agent_runtime_config_store = active_agent_runtime_config_store
     app.state.subagent_profile_config_store = active_subagent_profile_config_store
     app.state.test_identity_store = active_test_identity_store
@@ -6245,6 +6259,7 @@ def create_app(
             engagement_id=engagement_id,
             events=active_store.list_events(engagement_id),
             query=request or ConversationMemoryQuery(),
+            embedding_provider=active_knowledge_embedding_provider,
         )
 
     @app.get("/engagements/{engagement_id}/conversation-memory", response_model=ConversationMemorySnapshot)
@@ -9842,7 +9857,11 @@ def create_app(
         response_model=EngagementAgentFrameworkStateResponse,
     )
     def get_engagement_agent_framework_state(engagement_id: str) -> EngagementAgentFrameworkStateResponse:
-        return build_engagement_agent_framework_state_from_store(active_store, engagement_id)
+        return build_engagement_agent_framework_state_from_store(
+            active_store,
+            engagement_id,
+            embedding_provider=active_knowledge_embedding_provider,
+        )
 
     @app.get(
         "/engagements/{engagement_id}/agent-framework/runs",
@@ -10331,6 +10350,308 @@ def create_app(
             return response.model_copy(update={"event": event.model_dump(mode="json")})
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
+
+    @app.get(
+        "/engagements/{engagement_id}/mcp-connectors/{server_id}/resources",
+        response_model=MCPResourceListResponse,
+    )
+    def list_external_mcp_resources(
+        engagement_id: str,
+        server_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+        timeout_seconds: float = Query(default=30.0, ge=1.0, le=120.0),
+        protocol_version: str = Query(default=DEFAULT_MCP_PROTOCOL_VERSION, min_length=1, max_length=80),
+        dry_run: bool = Query(default=True),
+        max_resources: int = Query(default=200, ge=1, le=1000),
+        agent_role: Literal["supervisor", "web_asset_intelligence", "host_pentest"] = "supervisor",
+        current_phase: str | None = Query(default=None, max_length=160),
+        reason: str = Query(default="operator requested MCP resource catalog", max_length=800),
+    ) -> MCPResourceListResponse:
+        active_store.get_engagement(engagement_id)
+        request = MCPResourceListRequest(
+            agent_role=agent_role,
+            current_phase=current_phase,
+            actor_id=actor_id,
+            reason=reason,
+            timeout_seconds=timeout_seconds,
+            protocol_version=protocol_version,
+            dry_run=dry_run,
+            max_resources=max_resources,
+        )
+        try:
+            connector = active_mcp_connector_store.get_connector_document(server_id)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        connector_response = active_mcp_connector_store.response()
+        status = next(
+            (item for item in connector_response.connectors if item.server_id == server_id),
+            None,
+        )
+        checks: list[MCPConnectorValidationCheck] = [
+            MCPConnectorValidationCheck(
+                check_id="external_mcp_explicit_channel",
+                status="ok",
+                summary="External MCP resource listing uses the approved server channel, not the native Kali Tool Runtime.",
+                remediation="Use local native adapters for Kali shell/files/search/scanners; reserve MCP for external services.",
+            )
+        ]
+        callable_allowed = bool(
+            status is not None
+            and status.availability == "configured"
+            and status.approval_status == "approved"
+        )
+        if not callable_allowed:
+            checks.append(
+                MCPConnectorValidationCheck(
+                    check_id="external_mcp_catalog_gate",
+                    status="blocked",
+                    summary=(
+                        "MCP connector is not approved and enabled; its resources are not callable."
+                        if status is None
+                        else f"MCP connector availability is {status.availability} ({status.approval_status})."
+                    ),
+                    remediation="Probe the MCP server, review its published catalog, then approve and enable the server.",
+                )
+            )
+            response = MCPResourceListResponse(
+                engagement_id=engagement_id,
+                server_id=server_id,
+                status="blocked",
+                decision="block",
+                callable=False,
+                dry_run=request.dry_run,
+                checks=tuple(checks),
+                error="MCP connector failed catalog gate",
+                metrics={"check_count": len(checks), "blocked_count": 1, "warning_count": 0},
+            )
+        elif request.dry_run:
+            checks.append(
+                MCPConnectorValidationCheck(
+                    check_id="external_mcp_dry_run",
+                    status="ok",
+                    summary="Dry-run completed; no external MCP resources/list was sent.",
+                    remediation="Set dry_run=false only after reviewing connector approval and read-only semantics.",
+                )
+            )
+            response = MCPResourceListResponse(
+                engagement_id=engagement_id,
+                server_id=server_id,
+                status="dry_run",
+                decision="dry_run",
+                callable=True,
+                dry_run=True,
+                checks=tuple(checks),
+                metrics={"check_count": len(checks), "blocked_count": 0, "warning_count": 0},
+            )
+        else:
+            try:
+                resources = active_mcp_resource_caller.list_resources(
+                    connector,
+                    timeout_seconds=request.timeout_seconds,
+                    protocol_version=request.protocol_version,
+                )
+            except MCPProbeRuntimeError as exc:
+                checks.append(
+                    MCPConnectorValidationCheck(
+                        check_id=exc.check_id,
+                        status="warn",
+                        summary=exc.summary,
+                        remediation=exc.remediation,
+                    )
+                )
+                response = MCPResourceListResponse(
+                    engagement_id=engagement_id,
+                    server_id=server_id,
+                    status="failed",
+                    decision="allow" if callable_allowed else "block",
+                    callable=callable_allowed,
+                    dry_run=False,
+                    checks=tuple(checks),
+                    error=exc.summary,
+                    metrics={"check_count": len(checks), "blocked_count": 0, "warning_count": 1},
+                )
+            else:
+                checks.append(
+                    MCPConnectorValidationCheck(
+                        check_id="external_mcp_resources_list",
+                        status="ok",
+                        summary=f"External MCP resources/list returned {len(resources)} resource(s).",
+                        remediation="Use the returned resource URIs through resources:read or netsec://mcp resource_read.",
+                    )
+                )
+                response = MCPResourceListResponse(
+                    engagement_id=engagement_id,
+                    server_id=server_id,
+                    status="listed",
+                    decision="allow",
+                    callable=True,
+                    dry_run=False,
+                    resources=tuple(_redact_mapping(item) for item in resources[: request.max_resources]),
+                    checks=tuple(checks),
+                    metrics={
+                        "check_count": len(checks),
+                        "blocked_count": 0,
+                        "warning_count": 0,
+                        "resource_count": len(resources),
+                        "returned_count": min(len(resources), request.max_resources),
+                    },
+                )
+        event = active_store.append_event(
+            engagement_id,
+            event_type=_mcp_resources_list_event_type(response),
+            actor=request.actor_id,
+            run_id=request.host_run_id,
+            payload=_mcp_resources_list_event_payload(response, request),
+        )
+        return response.model_copy(update={"event": event.model_dump(mode="json")})
+
+    @app.post(
+        "/engagements/{engagement_id}/mcp-connectors/{server_id}/resources:read",
+        response_model=MCPResourceReadResponse,
+    )
+    def read_external_mcp_resource(
+        engagement_id: str,
+        server_id: str,
+        request: MCPResourceReadRequest,
+    ) -> MCPResourceReadResponse:
+        active_store.get_engagement(engagement_id)
+        try:
+            connector = active_mcp_connector_store.get_connector_document(server_id)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        connector_response = active_mcp_connector_store.response()
+        status = next(
+            (item for item in connector_response.connectors if item.server_id == server_id),
+            None,
+        )
+        checks: list[MCPConnectorValidationCheck] = [
+            MCPConnectorValidationCheck(
+                check_id="external_mcp_explicit_channel",
+                status="ok",
+                summary="External MCP resource read uses the approved server channel, not the native Kali Tool Runtime.",
+                remediation="Use local native adapters for Kali shell/files/search/scanners; reserve MCP for external services.",
+            )
+        ]
+        callable_allowed = bool(
+            status is not None
+            and status.availability == "configured"
+            and status.approval_status == "approved"
+        )
+        if not callable_allowed:
+            checks.append(
+                MCPConnectorValidationCheck(
+                    check_id="external_mcp_catalog_gate",
+                    status="blocked",
+                    summary=(
+                        "MCP connector is not approved and enabled; its resources are not callable."
+                        if status is None
+                        else f"MCP connector availability is {status.availability} ({status.approval_status})."
+                    ),
+                    remediation="Probe the MCP server, review its published catalog, then approve and enable the server.",
+                )
+            )
+            response = MCPResourceReadResponse(
+                engagement_id=engagement_id,
+                server_id=server_id,
+                resource_uri=request.resource_uri,
+                status="blocked",
+                decision="block",
+                callable=False,
+                dry_run=request.dry_run,
+                checks=tuple(checks),
+                error="MCP connector failed catalog gate",
+                metrics={"check_count": len(checks), "blocked_count": 1, "warning_count": 0},
+            )
+        elif request.dry_run:
+            checks.append(
+                MCPConnectorValidationCheck(
+                    check_id="external_mcp_dry_run",
+                    status="ok",
+                    summary="Dry-run completed; no external MCP resources/read was sent.",
+                    remediation="Set dry_run=false only after reviewing connector approval and read-only semantics.",
+                )
+            )
+            response = MCPResourceReadResponse(
+                engagement_id=engagement_id,
+                server_id=server_id,
+                resource_uri=request.resource_uri,
+                status="dry_run",
+                decision="dry_run",
+                callable=True,
+                dry_run=True,
+                checks=tuple(checks),
+                metrics={"check_count": len(checks), "blocked_count": 0, "warning_count": 0},
+            )
+        else:
+            try:
+                result = active_mcp_resource_caller.read_resource(
+                    connector,
+                    request.resource_uri,
+                    timeout_seconds=request.timeout_seconds,
+                    protocol_version=request.protocol_version,
+                    max_chars=request.max_chars,
+                )
+            except MCPProbeRuntimeError as exc:
+                checks.append(
+                    MCPConnectorValidationCheck(
+                        check_id=exc.check_id,
+                        status="warn",
+                        summary=exc.summary,
+                        remediation=exc.remediation,
+                    )
+                )
+                response = MCPResourceReadResponse(
+                    engagement_id=engagement_id,
+                    server_id=server_id,
+                    resource_uri=request.resource_uri,
+                    status="failed",
+                    decision="allow" if callable_allowed else "block",
+                    callable=callable_allowed,
+                    dry_run=False,
+                    checks=tuple(checks),
+                    error=exc.summary,
+                    metrics={"check_count": len(checks), "blocked_count": 0, "warning_count": 1},
+                )
+            else:
+                checks.append(
+                    MCPConnectorValidationCheck(
+                        check_id="external_mcp_resource_read",
+                        status="ok",
+                        summary=(
+                            f"External MCP resources/read returned {result.get('resource_count', 1)} content row(s)."
+                        ),
+                        remediation="Inspect the returned content and bind any useful observation to evidence.",
+                    )
+                )
+                redacted_result = _redact_mapping(result) if request.redact_response else result
+                response_preview = _compact_json(redacted_result, limit=request.max_chars)
+                response = MCPResourceReadResponse(
+                    engagement_id=engagement_id,
+                    server_id=server_id,
+                    resource_uri=request.resource_uri,
+                    status="read",
+                    decision="allow",
+                    callable=True,
+                    dry_run=False,
+                    result=redacted_result,
+                    response_preview=response_preview,
+                    checks=tuple(checks),
+                    metrics={
+                        "check_count": len(checks),
+                        "blocked_count": 0,
+                        "warning_count": 0,
+                        "content_chars": len(str(redacted_result.get("content") or "")),
+                        "truncated": bool(redacted_result.get("truncated")),
+                    },
+                )
+        event = active_store.append_event(
+            engagement_id,
+            event_type=_mcp_resource_read_event_type(response),
+            actor=request.actor_id,
+            run_id=request.host_run_id,
+            payload=_mcp_resource_read_event_payload(response, request),
+        )
+        return response.model_copy(update={"event": event.model_dump(mode="json")})
 
     @app.get("/subagent-profiles", response_model=SubagentProfileListResponse)
     def list_subagent_profiles() -> SubagentProfileListResponse:
@@ -13366,6 +13687,7 @@ def create_app(
             if parsed.scheme != "netsec":
                 return None
             route = parsed.netloc
+            path_parts = tuple(part for part in parsed.path.strip("/").split("/") if part)
             if route == "tool-inventory":
                 inventory = build_platform_tool_inventory(
                     tools_path=active_settings.tools_path,
@@ -13448,6 +13770,87 @@ def create_app(
                     "output_root": str(runs_root),
                     "run_count": len(runs),
                     "runs": runs,
+                }
+            if route == "mcp" and not path_parts:
+                connectors = active_mcp_connector_store.response().connectors
+                callable_connectors = tuple(
+                    item
+                    for item in connectors
+                    if item.availability == "configured" and item.approval_status == "approved"
+                )
+                return {
+                    "status": "listed",
+                    "routing": (
+                        "External MCP resources are read-only and only available for approved, enabled connectors. "
+                        "Use netsec://mcp/<server_id> to list a server catalog and "
+                        "netsec://mcp/<server_id>/<urlencoded resource uri> to read one resource."
+                    ),
+                    "connector_count": len(callable_connectors),
+                    "connectors": [
+                        {
+                            "server_id": item.server_id,
+                            "transport": item.transport.value if hasattr(item.transport, "value") else str(item.transport),
+                            "risk_level": item.risk_level,
+                            "resource_uri": f"netsec://mcp/{item.server_id}",
+                            "prompt_hint": item.prompt_hint,
+                        }
+                        for item in callable_connectors[:40]
+                    ],
+                }
+            if route == "mcp" and path_parts:
+                server_id = path_parts[0]
+                try:
+                    connector = active_mcp_connector_store.get_connector_document(server_id)
+                except ValueError as exc:
+                    return {"status": "not_found", "server_id": server_id, "error": str(exc)}
+                connector_response = active_mcp_connector_store.response()
+                connector_status = next(
+                    (item for item in connector_response.connectors if item.server_id == server_id),
+                    None,
+                )
+                if not (
+                    connector_status is not None
+                    and connector_status.availability == "configured"
+                    and connector_status.approval_status == "approved"
+                ):
+                    return {
+                        "status": "blocked",
+                        "server_id": server_id,
+                        "error": "MCP connector is not approved and enabled; its resources are not callable.",
+                    }
+                if len(path_parts) == 1:
+                    resources = active_mcp_resource_caller.list_resources(
+                        connector,
+                        timeout_seconds=30.0,
+                        protocol_version=DEFAULT_MCP_PROTOCOL_VERSION,
+                    )
+                    return {
+                        "status": "listed",
+                        "server_id": server_id,
+                        "resource_count": len(resources),
+                        "resources": [
+                            {
+                                "uri": str(item.get("uri") or ""),
+                                "name": str(item.get("name") or item.get("title") or ""),
+                                "mimeType": str(item.get("mimeType") or item.get("mime_type") or ""),
+                                "description": str(item.get("description") or "")[:300],
+                            }
+                            for item in resources[:100]
+                        ],
+                    }
+                resource_uri = unquote("/".join(path_parts[1:]))
+                result = active_mcp_resource_caller.read_resource(
+                    connector,
+                    resource_uri,
+                    timeout_seconds=30.0,
+                    protocol_version=DEFAULT_MCP_PROTOCOL_VERSION,
+                    max_chars=4000,
+                )
+                return {
+                    "status": "read",
+                    "server_id": server_id,
+                    "resource_uri": resource_uri,
+                    **result,
                 }
             return None
 
@@ -28040,6 +28443,7 @@ def _build_agent_context_response(
             max_memory_tokens=max_memory_tokens,
             include_deferred=True,
         ),
+        embedding_provider=knowledge_embedding_provider,
     )
     tool_result_envelopes = _collect_tool_result_envelopes(
         events,
@@ -32807,6 +33211,93 @@ def _external_mcp_tool_call_event_payload(
             for check in response.checks[:8]
         ],
         "response_preview": response.response_preview[:2000],
+        "error": response.error,
+        "metrics": response.metrics,
+    }
+
+
+def _mcp_resources_list_event_type(response: MCPResourceListResponse) -> str:
+    if response.status == "dry_run":
+        return "agent_runtime.mcp_resources_previewed"
+    if response.status == "blocked":
+        return "agent_runtime.mcp_resources_blocked"
+    if response.status == "failed":
+        return "agent_runtime.mcp_resources_failed"
+    return "agent_runtime.mcp_resources_listed"
+
+
+def _mcp_resources_list_event_payload(
+    response: MCPResourceListResponse,
+    request: MCPResourceListRequest,
+) -> dict[str, Any]:
+    return {
+        "schema_version": response.schema_version,
+        "server_id": response.server_id,
+        "status": response.status,
+        "decision": response.decision,
+        "callable": response.callable,
+        "dry_run": response.dry_run,
+        "actor_id": request.actor_id,
+        "reason": request.reason,
+        "agent_role": request.agent_role,
+        "current_phase": request.current_phase,
+        "target_asset_ids": list(request.target_asset_ids),
+        "host_run_id": request.host_run_id,
+        "resource_count": len(response.resources),
+        "resource_uris": [str(item.get("uri") or "") for item in response.resources[:40]],
+        "checks": [
+            {
+                "check_id": check.check_id,
+                "status": check.status,
+                "summary": check.summary,
+                "remediation": check.remediation,
+            }
+            for check in response.checks[:8]
+        ],
+        "error": response.error,
+        "metrics": response.metrics,
+    }
+
+
+def _mcp_resource_read_event_type(response: MCPResourceReadResponse) -> str:
+    if response.status == "dry_run":
+        return "agent_runtime.mcp_resource_previewed"
+    if response.status == "blocked":
+        return "agent_runtime.mcp_resource_blocked"
+    if response.status == "failed":
+        return "agent_runtime.mcp_resource_failed"
+    return "agent_runtime.mcp_resource_read"
+
+
+def _mcp_resource_read_event_payload(
+    response: MCPResourceReadResponse,
+    request: MCPResourceReadRequest,
+) -> dict[str, Any]:
+    return {
+        "schema_version": response.schema_version,
+        "server_id": response.server_id,
+        "resource_uri": response.resource_uri,
+        "status": response.status,
+        "decision": response.decision,
+        "callable": response.callable,
+        "dry_run": response.dry_run,
+        "actor_id": request.actor_id,
+        "reason": request.reason,
+        "agent_role": request.agent_role,
+        "current_phase": request.current_phase,
+        "target_asset_ids": list(request.target_asset_ids),
+        "host_run_id": request.host_run_id,
+        "result_keys": sorted(str(key) for key in response.result.keys()),
+        "response_preview": response.response_preview[:2000],
+        "checks": [
+            {
+                "check_id": check.check_id,
+                "status": check.status,
+                "summary": check.summary,
+                "remediation": check.remediation,
+            }
+            for check in response.checks[:8]
+        ],
         "error": response.error,
         "metrics": response.metrics,
     }
