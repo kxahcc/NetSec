@@ -425,12 +425,14 @@ class LocalModelConfigStore:
         config_path: Path | None = None,
         secret_path: Path | None = None,
         environ: Mapping[str, str] | None = None,
+        secret_store: Any | None = None,
     ) -> None:
         repo_root = Path(__file__).resolve().parents[3]
         self.initial_defaults = defaults
         self.config_path = config_path or repo_root / "runtime" / "config" / "model-provider.json"
         self.secret_path = secret_path or repo_root / "runtime" / "secrets" / "model-provider.env"
         self.environ = environ
+        self.secret_store = secret_store
 
     def get_defaults(self) -> ModelProviderDefaults:
         return self.get_config_document().to_defaults()
@@ -580,6 +582,11 @@ class LocalModelConfigStore:
         return env
 
     def secret_environment(self) -> dict[str, str]:
+        if self.secret_store is not None:
+            return {
+                name: self.secret_store.get_secret(name)
+                for name in self.secret_store.list_names()
+            }
         if not self.secret_path.exists():
             return {}
         return _parse_dotenv(self.secret_path.read_text(encoding="utf-8"))
@@ -591,6 +598,9 @@ class LocalModelConfigStore:
         temp_path.replace(self.config_path)
 
     def _write_secret(self, auth_env: str, api_key: str) -> None:
+        if self.secret_store is not None:
+            self.secret_store.set_secret(auth_env, api_key)
+            return
         self.secret_path.parent.mkdir(parents=True, exist_ok=True)
         secrets = self.secret_environment()
         secrets[auth_env] = api_key
@@ -604,6 +614,13 @@ class LocalModelConfigStore:
         temp_path.replace(self.secret_path)
 
     def _clear_secret(self, auth_env: str | None = None) -> None:
+        if self.secret_store is not None:
+            if not auth_env:
+                for name in self.secret_store.list_names():
+                    self.secret_store.delete(name)
+                return
+            self.secret_store.delete(auth_env)
+            return
         if self.secret_path.exists():
             if not auth_env:
                 self.secret_path.unlink()

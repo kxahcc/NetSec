@@ -381,6 +381,11 @@ from .regression_suite import (
     summarize_regression_runs,
 )
 from .span_tree import build_span_tree, filter_span_tree
+
+
+_knowledge_bootstrap_cache: dict[str, tuple[float, tuple[Any, ...]]] = {}
+_knowledge_bootstrap_cache_lock = threading.Lock()
+_KNOWLEDGE_BOOTSTRAP_CACHE_MAX_AGE_SECONDS = 60.0
 from .host_evidence import (
     HostRunEvidenceSyncRecord,
     HostRunEvidenceSyncResponse,
@@ -3442,10 +3447,12 @@ def create_app(
     active_project_memory_store = project_memory_store or LocalProjectMemoryStore(
         active_settings.project_memory_path
     )
+    active_secret_store = SecretStore(Path.cwd() / "runtime" / "secrets")
     active_model_config_store = model_config_store or LocalModelConfigStore(
         active_settings.model_defaults,
         config_path=Path(active_settings.model_config_path),
         secret_path=Path(active_settings.model_secret_path),
+        secret_store=active_secret_store,
     )
     try:
         apply_network_context_environment(load_app_config(active_settings.runtime_config_path), overwrite=False)
@@ -6199,6 +6206,14 @@ def create_app(
                     payload=gate_event["payload"],
                 )
             )
+            if (
+                str(gate_event.get("event_type") or "") == "action_request.decided"
+                and str(gate_event.get("payload") or {}).get("decision") == "reject"
+            ):
+                _release_gate_blocked_tasks(
+                    engagement_id,
+                    str((gate_event.get("payload") or {}).get("action_request_id") or ""),
+                )
         if request.ensure_plan_materialized:
             events_before = active_store.list_events(engagement_id)
             snapshot = current_engagement_agent_runtime(engagement_id)
@@ -6974,6 +6989,7 @@ def create_app(
             run_id=task.host_run_id,
             payload=report_payload,
         )
+        _dispatch_governance(report_event)
         web_events = _process_web_agent_report(
             engagement_id=engagement_id,
             task=task,
@@ -26070,7 +26086,6 @@ def create_app(
     active_notification_outbox = NotificationOutbox(
         Path.cwd() / "runtime" / "state" / "notifications-outbox.jsonl"
     )
-    active_secret_store = SecretStore(Path.cwd() / "runtime" / "secrets")
     active_config_snapshot_store = ConfigSnapshotStore(
         Path.cwd() / "runtime" / "state" / "config-snapshots"
     )
@@ -26143,9 +26158,44 @@ def create_app(
             skip_store_event=True,
         )
 
+    def _release_gate_blocked_tasks(engagement_id: str, request_id: str) -> None:
+        """Unblock runtime tasks parked on a Human Gate that the timeout
+        policy just auto-rejected (G30): the decision is recorded, and the
+        waiting task is released back to the claimable queue so the workflow
+        can continue with an alternative instead of staying frozen."""
+
+        try:
+            snapshot = current_engagement_agent_runtime(engagement_id)
+        except Exception:  # noqa: BLE001 - release is best-effort.
+            return
+        for task in snapshot.tasks:
+            metadata = task.metadata if isinstance(task.metadata, dict) else {}
+            if str(metadata.get("pending_action_request_id") or "") != request_id:
+                continue
+            if task.status not in {"waiting_user", "deferred"}:
+                continue
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.task_updated",
+                actor="system:gate_timeout",
+                payload={
+                    "task_id": task.task_id,
+                    "update": {
+                        "status": "ready",
+                        "next_action": (
+                            "Gate was auto-rejected by the timeout policy; "
+                            "resume with an alternative approach or a new proposal."
+                        ),
+                        "blockers": [],
+                        "summary": "Gate timeout auto-rejected and task released.",
+                        "metadata": {"gate_timeout_rejected": request_id},
+                    },
+                },
+            )
+
     def _dispatch_governance(event: AgentEvent) -> None:
         engagement_id = event.engagement_id
-        dispatch_hooks(active_hook_registry, active_store, engagement_id, event)
+        hook_results = dispatch_hooks(active_hook_registry, active_store, engagement_id, event)
         dispatch_notifications(
             active_notification_registry,
             active_notification_outbox,
@@ -26153,6 +26203,23 @@ def create_app(
             engagement_id,
             event,
         )
+        if (
+            any("pause" in result.get("actions", ()) for result in hook_results)
+            and str(event.event_type or "").endswith("_started")
+        ):
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            task_id = str(payload.get("task_id") or "")
+            if task_id:
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.task_interrupt_requested",
+                    actor="system:hooks",
+                    payload={
+                        "task_id": task_id,
+                        "pause": True,
+                        "reason": "hook_pause",
+                    },
+                )
 
     @app.get("/hooks")
     def list_hooks() -> dict[str, Any]:
@@ -26211,6 +26278,7 @@ def create_app(
                     "payload": rule.payload or {},
                     "triggered_at": now.isoformat(),
                 }
+            action_result: dict[str, Any] = {"action": rule.action}
             if rule.engagement_id:
                 try:
                     active_store.get_engagement(rule.engagement_id)
@@ -26221,6 +26289,29 @@ def create_app(
                         payload=payload,
                     )
                     event_id = event.event_id
+                    if rule.action == "rescan":
+                        created = create_engagement_agent_runtime_task(
+                            rule.engagement_id,
+                            AgentRuntimeTaskCreateRequest(
+                                agent_role="web_asset_intelligence",
+                                worker_kind="passive_recon",
+                                title="Scheduled passive rescan",
+                                objective=(
+                                    "Scheduled passive rescan: rediscover candidate assets and "
+                                    "refresh boundary evidence without target-facing actions."
+                                ),
+                                    priority=80,
+                                    actor_id="system:schedules",
+                            ),
+                        )
+                        action_result["task_id"] = created.task.task_id
+                    elif rule.action == "report":
+                        active_store.append_event(
+                            rule.engagement_id,
+                            event_type="report.generation_requested",
+                            actor="system:schedules",
+                            payload={"schedule_id": rule.schedule_id, "payload": rule.payload or {}},
+                        )
                 except Exception:  # noqa: BLE001 - fall back to governance audit.
                     _audit_governance("schedule.triggered", payload, actor="system:schedules")
                     event_id = ""
@@ -26233,6 +26324,7 @@ def create_app(
                     "action": rule.action,
                     "event_id": event_id,
                     "engagement_id": rule.engagement_id,
+                    **action_result,
                 }
             )
         return {"checked_at": now.isoformat(), "triggered": triggered}
@@ -26640,8 +26732,14 @@ def create_app(
     @app.middleware("http")
     async def _governance_auth_middleware(request: Any, call_next: Any) -> Any:
         host = str(getattr(request.url, "host", "") or "")
-        require = auth_required() or (not is_loopback_host(host) and bool(auth_token()))
+        bind_host = str(getattr(active_settings, "host", "") or "")
+        require = auth_required() or (bind_host and not is_loopback_host(bind_host))
         if require:
+            if not auth_token():
+                return JSONResponse(
+                    status_code=503,
+                    content={"detail": "authentication_required_but_token_missing"},
+                )
             ok, reason = authenticate(request)
             if not ok:
                 return JSONResponse(status_code=401, content={"detail": reason})
@@ -29308,7 +29406,29 @@ def _build_agent_context_response(
     )
     knowledge_bootstrap_warning = ""
     knowledge_hits: tuple[Any, ...] = ()
-    if enable_knowledge:
+    knowledge_cache_key = hashlib.sha256(
+        json.dumps(
+            {
+                "engagement_id": engagement_id,
+                "agent_role": agent_role,
+                "current_phase": flow_state.current_phase,
+                "request": effective_request.model_dump(mode="json"),
+                "enable_knowledge": enable_knowledge,
+                "event_count": len(events),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            default=str,
+        ).encode("utf-8")
+    ).hexdigest()
+    with _knowledge_bootstrap_cache_lock:
+        cached_knowledge = _knowledge_bootstrap_cache.get(knowledge_cache_key)
+        if (
+            cached_knowledge is not None
+            and time.monotonic() - cached_knowledge[0] <= _KNOWLEDGE_BOOTSTRAP_CACHE_MAX_AGE_SECONDS
+        ):
+            knowledge_hits = cached_knowledge[1]
+    if enable_knowledge and not knowledge_hits and cached_knowledge is None:
         knowledge_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-context-knowledge")
         knowledge_future = knowledge_executor.submit(
             _search_agent_knowledge,
@@ -29335,7 +29455,9 @@ def _build_agent_context_response(
             )
         finally:
             knowledge_executor.shutdown(wait=False, cancel_futures=True)
-    else:
+        with _knowledge_bootstrap_cache_lock:
+            _knowledge_bootstrap_cache[knowledge_cache_key] = (time.monotonic(), knowledge_hits)
+    elif not enable_knowledge:
         knowledge_bootstrap_warning = (
             "Knowledge retrieval disabled for this task; Skills, MCP and native tools remain available."
         )

@@ -348,6 +348,7 @@ export function DeepTestPage({
   const nodes = (graph.nodes || []) as GraphNode[];
   const edges = (graph.edges || []) as GraphEdge[];
   const llm = analytics?.llm_usage;
+  const spanTurnById = new Map((spans.turns || []).map((turn) => [turn.span_id, turn.label]));
 
   const templateOptions = templates.map((template) => ({
     value: template.template_id,
@@ -701,28 +702,42 @@ export function DeepTestPage({
         {!spans.tools?.length ? (
           <Empty>{L("generated.deepTestNoSpans")}</Empty>
         ) : (
-          <div className="table-shell compact-table">
-            <table>
-              <thead>
-                <tr>
-                  <th>{L("generated.deepTestSpanKind")}</th>
-                  <th>{L("generated.deepTestSpanLabel")}</th>
-                  <th>{L("generated.deepTestSpanStatus")}</th>
-                  <th>ms</th>
-                </tr>
-              </thead>
-              <tbody>
-                {spans.tools.slice(-30).reverse().map((tool) => (
-                  <tr key={tool.span_id}>
-                    <td>{tool.kind}</td>
-                    <td>{tool.label}</td>
-                    <td>{tool.status || "-"}</td>
-                    <td>{tool.metadata?.duration_ms ?? "-"}</td>
+          <>
+            <div className="metric-grid">
+              <Tag color="blue">{spans.runs?.length || 0} runs</Tag>
+              <Tag color="cyan">{spans.executions?.length || 0} executions</Tag>
+              <Tag color="geekblue">{spans.turns?.length || 0} turns</Tag>
+              <Tag color="purple">{spans.tools?.length || 0} tools</Tag>
+            </div>
+            <div className="table-shell compact-table" style={{ marginTop: 10 }}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>{L("generated.deepTestSpanLabel")}</th>
+                    <th>{L("generated.deepTestSpanTurn")}</th>
+                    <th>{L("generated.deepTestSpanStatus")}</th>
+                    <th>ms</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {spans.tools
+                    .slice(-40)
+                    .reverse()
+                    .map((tool) => {
+                      const turnLabel = spanTurnById.get(tool.parent_id) || "-";
+                      return (
+                        <tr key={tool.span_id}>
+                          <td>{tool.label}</td>
+                          <td>{turnLabel}</td>
+                          <td>{tool.status || "-"}</td>
+                          <td>{tool.metadata?.duration_ms ?? "-"}</td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </Panel>
 

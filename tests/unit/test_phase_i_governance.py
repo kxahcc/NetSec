@@ -232,6 +232,18 @@ def test_g70_auth_required_with_token_and_origin(tmp_path, monkeypatch) -> None:
     assert with_token.json()["auth_required"] is True
 
 
+def test_g70_non_loopback_bind_fails_closed_without_token(monkeypatch) -> None:
+    from netsec_control_plane.server import ServerSettings
+
+    monkeypatch.delenv("NETSEC_AUTH_TOKEN", raising=False)
+    client = TestClient(
+        create_app(settings=ServerSettings(host="0.0.0.0", port=8000, auth_enabled=True))
+    )
+    response = client.get("/auth/status")
+    assert response.status_code == 503
+    assert "authentication_required_but_token_missing" in response.json()["detail"]
+
+
 def test_g71_config_snapshot_audit_and_rollback(tmp_path) -> None:
     store = ConfigSnapshotStore(tmp_path / "snapshots")
     config = tmp_path / "config.yaml"
