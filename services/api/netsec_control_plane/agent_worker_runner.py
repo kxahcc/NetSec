@@ -725,6 +725,18 @@ def _run_claimed_task_impl(
     tools = native_tool_runtime_model_tools(include_knowledge=True)
     if config.dynamic_bootstrap_tools:
         tools.extend(_direct_model_tools(envelope=envelope, registry=runtime.registry, cap=64))
+    # Strict providers reject duplicate function names. Built-in harness tools
+    # must win over any catalog/registry row that shadows them, and every name
+    # must appear exactly once in the payload sent to the model.
+    seen_tool_names: set[str] = set()
+    deduped_tools: list[dict[str, Any]] = []
+    for tool in tools:
+        tool_name = str((tool.get("function") or {}).get("name") or "").strip()
+        if not tool_name or tool_name in seen_tool_names:
+            continue
+        seen_tool_names.add(tool_name)
+        deduped_tools.append(tool)
+    tools = deduped_tools
     tool_schema_hash = _tool_schema_fingerprint(tools)
     recorded_schema_hash = str((task.get("metadata") or {}).get("tool_schema_hash") or "")
     if recorded_schema_hash and recorded_schema_hash != tool_schema_hash:
@@ -1332,7 +1344,8 @@ def _run_claimed_task_impl(
         except Exception as exc:  # noqa: BLE001 - converted into a task-visible failure report.
             duration_ms = max(0, round((time.perf_counter() - model_call_started) * 1000))
             safe_error = _safe_worker_error_message(exc)
-            retryable_model_error = _worker_error_is_retryable(exc, stage="model_call")
+            model_failure = _classify_model_call_failure(exc)
+            retryable_model_error = bool(model_failure["retryable"])
             _post_model_call_event(
                 client,
                 config,
@@ -1367,6 +1380,16 @@ def _run_claimed_task_impl(
                 "LLM 调用暂时失败（超时或网络异常），任务已回到可认领队列，等待随后自动重试。",
                 "The LLM call failed transiently (timeout or network error); the task is back in the claimable queue and retries automatically.",
             )
+            if model_failure["category"] == "tool_schema_invalid":
+                provider_repair = (
+                    "The tool JSON Schema sent to the provider is invalid "
+                    "(duplicate required/enum); the task is requeued and retries "
+                    "automatically after the tool registry is repaired."
+                )
+                retry_next_action = (
+                    "The tool schema was invalid; the task is back in the "
+                    "claimable queue and will retry after the registry fix."
+                )
             _post_tool_loop_turn(
                 client,
                 config,
@@ -1385,7 +1408,7 @@ def _run_claimed_task_impl(
                 summary=provider_failure,
                 next_action=retry_next_action if retryable_model_error else provider_repair,
                 failure_attribution={
-                    "category": "llm_provider_transient_error" if retryable_model_error else "llm_provider_error",
+                    "category": model_failure["category"],
                     "error_type": type(exc).__name__,
                     "error": safe_error[:800],
                     "failure_stage": "model_call",
@@ -1393,13 +1416,9 @@ def _run_claimed_task_impl(
                     # A transient model failure requeues the task as ready;
                     # the claim boundary rejects tasks carrying blockers, so
                     # the audit category stays but the task must stay clear.
-                    "blockers": () if retryable_model_error else ("llm_provider_unavailable",),
+                    "blockers": () if retryable_model_error else (model_failure["blocker"],),
                 },
-                repair_actions=(
-                    ("retry_agent_worker_task",)
-                    if retryable_model_error
-                    else ("repair_model_provider_configuration", "retry_agent_worker_task")
-                ),
+                repair_actions=model_failure["repair_actions"],
                 update_task=True,
                 release_lease=True,
                 metadata={
@@ -1421,7 +1440,13 @@ def _run_claimed_task_impl(
                 envelope_count=total_envelopes,
                 summary=provider_failure,
                 next_action=retry_next_action if retryable_model_error else provider_repair,
-                blocker="llm_provider_transient" if retryable_model_error else "llm_provider_error",
+                blocker=(
+                    "tool_schema_invalid"
+                    if model_failure["category"] == "tool_schema_invalid"
+                    else "llm_provider_transient"
+                    if retryable_model_error
+                    else "llm_provider_error"
+                ),
                 execution_id=execution_id,
                 llm_provider=str(provider_meta.get("provider") or ""),
                 llm_model=str(provider_meta.get("model") or ""),
@@ -5999,7 +6024,7 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
         )
         return {
             **base,
-            "node_required_refs": ("hypothesis_refs", "work_order_refs"),
+            "node_required_refs": ("hypotheses", "work_orders"),
             "accepted_shapes": {
                 "hypothesis_refs": ["hypothesis:<stable-id>"],
                 "work_order_refs": ["work_order:<stable-id>"],
@@ -6033,7 +6058,7 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
         )
         return {
             **base,
-            "node_required_refs": ("work_order_refs",),
+            "node_required_refs": ("work_orders",),
             "accepted_shapes": {
                 "work_order_refs": ["work_order:<stable-id>"],
                 "work_orders": [
@@ -6140,19 +6165,31 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
     if node_id == "l3_safe_validation":
         return {
             **base,
-            "node_required_refs": ("l3_candidate_refs or evidence_judgements",),
+            "node_required_refs": ("l3_candidate_refs", "evidence_ref_ids"),
             "accepted_shapes": {
                 "l3_candidate_refs": ["candidate:<stable-id>"],
+                "evidence_ref_ids": ["ev:<target-bound-id>"],
                 "evidence_judgements": [
                     {
                         "level": "l3_candidate",
                         "status": "accepted|rejected|needs_evidence",
                         "finding_id": "candidate:<id>",
+                        "evidence_ref": "ev:<target-bound-id> when accepted",
                         "reason": "cite exact output/resource ref if available",
                     }
                 ],
                 "repair_actions": ["bind_l3_candidate_to_evidence_ref"],
             },
+            "final_response_boundary": (
+                "The final JSON object must carry l3_candidate_refs (array of candidate:<id>) and "
+                "evidence_ref_ids (array of ev:<target-bound-id>) as TOP-LEVEL keys. Do not bury them "
+                "inside observation_updates; the platform routes them from the top level. "
+                "Every accepted l3 candidate MUST carry at least one target-bound "
+                "evidence_ref_ids entry (for example the tool envelope/artifact "
+                "evidence id recorded when the request/response pair produced the "
+                "observation). A candidate without an evidence ref is a contract "
+                "failure and the node must retry with the missing binding."
+            ),
         }
     if node_id == "poc_strategy_selection":
         return {
@@ -6166,7 +6203,7 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
     if node_id == "command_primitive_verification":
         return {
             **base,
-            "node_required_refs": ("command_primitive_refs", "evidence_judgements"),
+            "node_required_refs": ("command_primitive_refs", "evidence_ref_ids"),
             "accepted_shapes": {
                 "command_primitive_refs": ["command_primitive:<stable-id>"],
                 "command_primitives": [
@@ -6179,11 +6216,17 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "evidence_ref_ids": ["ev:<target-bound-id>"],
                 "evidence_judgements": [{"level": "command_primitive", "status": "accepted|needs_evidence"}],
             },
+            "final_response_boundary": (
+                "command_primitive_refs and evidence_ref_ids must be TOP-LEVEL keys. Every claimed "
+                "command primitive MUST carry at least one target-bound evidence_ref_ids entry "
+                "(callback/readback/session proof recorded as a tool envelope or artifact). Do not "
+                "bury them inside thought_summary or observation_updates."
+            ),
         }
     if node_id == "l4_control_validation":
         return {
             **base,
-            "node_required_refs": ("l4_control_refs", "evidence_judgements"),
+            "node_required_refs": ("l4_control_refs", "evidence_ref_ids"),
             "accepted_shapes": {
                 "l4_control_refs": ["l4_control:<stable-id>"],
                 "control_validations": [
@@ -6196,11 +6239,15 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "evidence_ref_ids": ["ev:<target-bound-id>"],
                 "evidence_judgements": [{"level": "l4_control", "status": "accepted|needs_evidence"}],
             },
+            "final_response_boundary": (
+                "l4_control_refs and evidence_ref_ids must be TOP-LEVEL keys; bind before/after or "
+                "feedback-control evidence for every claimed control primitive."
+            ),
         }
     if node_id == "l5_impact_validation":
         return {
             **base,
-            "node_required_refs": ("l5_impact_refs", "evidence_judgements"),
+            "node_required_refs": ("l5_impact_refs", "evidence_ref_ids"),
             "accepted_shapes": {
                 "l5_impact_refs": ["l5_impact:<stable-id>"],
                 "impact_validations": [
@@ -6213,6 +6260,10 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "evidence_ref_ids": ["ev:<target-bound-id>"],
                 "evidence_judgements": [{"level": "l5_impact", "status": "accepted|needs_evidence"}],
             },
+            "final_response_boundary": (
+                "l5_impact_refs and evidence_ref_ids must be TOP-LEVEL keys; bind before/after "
+                "impact evidence for every claimed impact validation."
+            ),
         }
     return base
 
@@ -6284,6 +6335,8 @@ def _direct_model_tools(
         for tool in registry.to_deepseek_tools():
             function = tool.get("function") if isinstance(tool.get("function"), dict) else {}
             name = str(function.get("name") or "")
+            if not name or name in BOOTSTRAP_TOOL_IDS or name in NATIVE_KNOWLEDGE_TOOL_IDS:
+                continue
             if name in rows or (name not in product_tool_ids and name not in _role_required_tool_ids(envelope)):
                 continue
             rows[name] = {
@@ -6725,7 +6778,7 @@ def _initial_messages(
                     "tools whose observations are already recorded unless a new tool call is genuinely "
                     "needed to produce the missing contract fields. A response shaped like "
                     "chosen_action/tool_calls/thought_summary is invalid: the JSON top-level keys must "
-                    "match the required contract keys (for Web workers that includes web_assessment)."
+                    f"match the required contract keys ({', '.join(required_keys) or 'status/summary/next_action'})."
                     f"{contract_shape_note}"
                 ),
             }
@@ -7007,6 +7060,78 @@ def _worker_error_is_retryable(exc: Exception, *, stage: str) -> bool:
     return stage in {"context_assembly", "model_call", "runtime_state_commit"} and isinstance(exc, OSError)
 
 
+def _classify_model_call_failure(exc: Exception) -> dict[str, Any]:
+    """Map a model-call exception to an accurate audit category/blocker.
+
+    Provider 400s caused by an invalid tool schema are infrastructure bugs in
+    this system, not provider outages. They should be surfaced as
+    ``tool_schema_invalid`` and requeued so the task can succeed once the
+    registry is repaired, instead of being mislabelled as
+    ``llm_provider_unavailable`` with a useless "check your API key" repair.
+    """
+
+    safe_error = _safe_worker_error_message(exc)
+    lowered = safe_error.lower()
+    schema_invalid = any(
+        marker in lowered
+        for marker in (
+            "invalid schema",
+            "non-unique elements",
+            "schema for function",
+        )
+    ) or ("invalid_request_error" in lowered and "schema" in lowered)
+    if schema_invalid:
+        return {
+            "category": "tool_schema_invalid",
+            "blocker": "tool_schema_invalid",
+            "repair_actions": ("repair_tool_schema", "refresh_tool_registry", "retry_agent_worker_task"),
+            "retryable": True,
+        }
+    retryable = _worker_error_is_retryable(exc, stage="model_call")
+    if retryable:
+        return {
+            "category": "llm_provider_transient_error",
+            "blocker": "",
+            "repair_actions": ("retry_agent_worker_task",),
+            "retryable": True,
+        }
+    return {
+        "category": "llm_provider_error",
+        "blocker": "llm_provider_unavailable",
+        "repair_actions": ("repair_model_provider_configuration", "retry_agent_worker_task"),
+        "retryable": False,
+    }
+
+
+def _bounded_model_tool_call(item: Any) -> Any:
+    """Bound every string field a model can author inside a tool-call record.
+
+    The control-plane contract caps ``output_summary`` at 1600 characters and
+    other narrative fields at 2000. Models occasionally paste long command
+    output or evidence into their self-reported tool calls; without bounding,
+    the worker report fails with ``string_too_long`` and the whole node is
+    marked failed during ``runtime_state_commit``.
+    """
+
+    if isinstance(item, str):
+        return _bounded_text(item, 2000)
+    if not isinstance(item, dict):
+        return item
+    bounded: dict[str, Any] = {}
+    for key, value in item.items():
+        if key == "output_summary":
+            bounded[key] = _bounded_text(str(value), 1600)
+        elif isinstance(value, str):
+            bounded[key] = _bounded_text(value, 2000)
+        elif isinstance(value, (list, tuple)):
+            bounded[key] = [_bounded_model_tool_call(part) for part in value]
+        elif isinstance(value, dict):
+            bounded[key] = _bounded_model_tool_call(value)
+        else:
+            bounded[key] = value
+    return bounded
+
+
 def _post_tool_loop_turn(
     client: JsonHttpClient,
     config: AgentWorkerRunnerConfig,
@@ -7031,6 +7156,7 @@ def _post_tool_loop_turn(
     release_lease: bool,
     metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    bounded_tool_calls = tuple(_bounded_model_tool_call(item) for item in tool_calls)
     return client.post_json(
         f"{task_path}/tool-loop:turn",
         {
@@ -7040,7 +7166,7 @@ def _post_tool_loop_turn(
             "llm_message": redact_secrets(llm_message),
             "thought_summary": _bounded_text(_thought_summary(llm_message), 2000),
             "chosen_action": _chosen_action(tool_calls, status=status),
-            "tool_calls": [redact_secrets(item) for item in tool_calls],
+            "tool_calls": [redact_secrets(item) for item in bounded_tool_calls],
             "tool_result_envelopes": [redact_secrets(item) for item in tool_result_envelopes],
             "evidence_refs": [],
             "evidence_judgements": list(evidence_judgements),
@@ -7654,6 +7780,30 @@ def _normalize_final_agent_response(
     evidence_judgements = _dict_tuple(parsed.get("evidence_judgements") or parsed.get("judgements"))
     structured_refs = _structured_refs_from_response(parsed, envelope=envelope, task=task)
     evidence_ref_ids = _strings(parsed.get("evidence_ref_ids") or parsed.get("evidence_refs"))
+    if not evidence_ref_ids:
+        # Models sometimes nest proof objects inside observation_updates.
+        # Accept their evidence ids there too so real tool-backed findings are
+        # not lost to a top-level-key mismatch.
+        observation_updates = parsed.get("observation_updates")
+        if isinstance(observation_updates, dict):
+            for list_key in (
+                "l3_candidates",
+                "candidates",
+                "validation_results",
+                "command_primitives",
+                "command_primitive_proofs",
+                "control_validations",
+                "l4_controls",
+                "impact_validations",
+                "l5_impacts",
+                "proofs",
+                "observations",
+            ):
+                for item in _dict_tuple(observation_updates.get(list_key)):
+                    evidence_ref_ids.extend(
+                        _strings(item.get("evidence_ref_ids") or item.get("evidence_refs") or item.get("evidence_id"))
+                    )
+            evidence_ref_ids = _dedupe_strings(evidence_ref_ids)
     metadata: dict[str, Any] = {
         "agent_final_response_normalized": True,
         "agent_final_node_id": node_id,
@@ -7958,7 +8108,11 @@ def _normalize_final_agent_response(
         )
         failure_attribution = {
             **failure_attribution,
-            "category": failure_attribution.get("category") or "knowledge_skill",
+            "category": (
+                "structured_output_invalid"
+                if not str(failure_attribution.get("category") or "").strip()
+                else str(failure_attribution.get("category") or "")
+            ),
             "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), "host_l2_hypothesis_refs_missing")),
         }
         repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_hypothesis_refs", "emit_attack_work_order_refs")))
@@ -8017,7 +8171,11 @@ def _normalize_final_agent_response(
         )
         failure_attribution = {
             **failure_attribution,
-            "category": failure_attribution.get("category") or "evidence_gap",
+            "category": (
+                "structured_output_invalid"
+                if not str(failure_attribution.get("category") or "").strip()
+                else str(failure_attribution.get("category") or "")
+            ),
             "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), "host_l3_candidate_without_evidence_ref")),
         }
         repair_actions = list(_dedupe_strings((*repair_actions, "bind_l3_candidate_to_evidence_ref")))
@@ -8291,6 +8449,53 @@ def _structured_refs_from_response(
         values = _strings(parsed.get(key))
         refs["l3_candidate_refs"].extend(values)
         refs["candidate_finding_refs"].extend(values)
+    observation_updates = parsed.get("observation_updates")
+    if isinstance(observation_updates, dict):
+        nested_refs = {
+            "l3_candidate_refs": (
+                "l3_candidates",
+                "candidates",
+                "validation_results",
+                "candidate_findings",
+            ),
+            "candidate_finding_refs": (
+                "l3_candidates",
+                "candidates",
+                "validation_results",
+                "candidate_findings",
+            ),
+            "command_primitive_refs": (
+                "command_primitives",
+                "command_primitive_proofs",
+                "rce_proofs",
+            ),
+            "l4_control_refs": (
+                "control_validations",
+                "l4_controls",
+                "feedback_control_proofs",
+            ),
+            "l5_impact_refs": (
+                "impact_validations",
+                "l5_impacts",
+                "impact_proofs",
+            ),
+        }
+        for ref_key, list_keys in nested_refs.items():
+            prefix = {
+                "l3_candidate_refs": "candidate",
+                "candidate_finding_refs": "candidate",
+                "command_primitive_refs": "command_primitive",
+                "l4_control_refs": "l4_control",
+                "l5_impact_refs": "l5_impact",
+            }[ref_key]
+            nested = _refs_from_object_list(
+                next((observation_updates.get(key) for key in list_keys if observation_updates.get(key)), None),
+                prefix=prefix,
+                envelope=envelope,
+                task=task,
+                node_id=node_id,
+            )
+            refs[ref_key].extend(nested)
     for key in ("poc_strategy_refs", "poc_refs", "strategy_refs"):
         refs["poc_strategy_refs"].extend(_strings(parsed.get(key)))
     refs["command_primitive_refs"].extend(_strings(parsed.get("command_primitive_refs")))

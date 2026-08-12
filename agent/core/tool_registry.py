@@ -259,13 +259,34 @@ class ToolRegistry:
             tools.append(_tool_from_mapping(item))
         registry = cls(tools)
         registry.ensure_builtin_tools()
+        registry.validate_compiled_schemas()
         return registry
 
     @classmethod
     def from_serialized(cls, tools: list[dict[str, Any]]) -> "ToolRegistry":
         registry = cls([_tool_from_mapping(item) for item in tools])
         registry.ensure_builtin_tools()
+        registry.validate_compiled_schemas()
         return registry
+
+    def validate_compiled_schemas(self) -> None:
+        """Fail fast when a compiled tool schema would be rejected by strict
+        providers (duplicate required entries or enum values)."""
+
+        for tool in self._tools.values():
+            schema = _parameters_schema(tool)
+            required = schema.get("required") or []
+            if len(required) != len(set(required)):
+                duplicates = sorted({name for name in required if required.count(name) > 1})
+                raise ValueError(f"Tool {tool.id!r} has duplicate required fields: {duplicates}")
+            properties = schema.get("properties") or {}
+            missing = [name for name in required if name not in properties]
+            if missing:
+                raise ValueError(f"Tool {tool.id!r} required fields missing from properties: {missing}")
+            for name, prop in properties.items():
+                enum_values = prop.get("enum") if isinstance(prop, dict) else None
+                if isinstance(enum_values, list) and len(enum_values) != len(set(enum_values)):
+                    raise ValueError(f"Tool {tool.id!r} field {name!r} has duplicate enum values")
 
     def get(self, tool_id: str) -> ToolSpec:
         try:
@@ -431,8 +452,12 @@ def _parameters_schema(tool: ToolSpec) -> dict[str, Any]:
         properties[name] = _argument_schema(name, spec)
         if _is_adapter_repairable_field(tool.id, name):
             properties[name]["x-context-injectable"] = True
-        if _is_required_field(name, spec, tool):
+        if name != "reason" and _is_required_field(name, spec, tool):
             required.append(name)
+    # Guard against duplicate entries (e.g. a registry row that explicitly
+    # declares reason: required_text while the audit-reason field is already
+    # added above). Strict providers reject non-unique "required" elements.
+    required = list(dict.fromkeys(required))
     return {
         "type": "object",
         "properties": properties,

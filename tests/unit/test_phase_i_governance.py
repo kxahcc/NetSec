@@ -192,6 +192,23 @@ def test_g66_secret_store_encrypts_rotates_and_audits(tmp_path) -> None:
     assert "DEEPSEEK_API_KEY" not in store.list_names()
 
 
+def test_g66_secret_store_migrates_legacy_dotenv(tmp_path) -> None:
+    from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults
+
+    store = SecretStore(tmp_path / "secrets")
+    env_path = tmp_path / "model-provider.env"
+    env_path.write_text("DEEPSEEK_API_KEY=sk-legacy\n", encoding="utf-8")
+    model_store = LocalModelConfigStore(
+        ModelProviderDefaults(),
+        config_path=tmp_path / "config.json",
+        secret_path=env_path,
+        secret_store=store,
+    )
+    env = model_store.secret_environment()
+    assert env.get("DEEPSEEK_API_KEY") == "sk-legacy"
+    assert store.get_secret("DEEPSEEK_API_KEY") == "sk-legacy"
+
+
 def test_g69_retention_deletes_expired_artifacts_and_audits(tmp_path) -> None:
     store = InMemoryControlPlaneStore()
     store.create_engagement(EngagementCreateRequest(engagement_id="eng-ret", root_domains=("example.test",)))

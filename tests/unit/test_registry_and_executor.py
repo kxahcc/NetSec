@@ -50,6 +50,32 @@ def test_tool_registry_loads_and_exports_deepseek_schema() -> None:
     assert any(item["function"]["name"] == "fscan_intranet_enum" for item in schemas)
 
 
+def test_tool_schema_required_reason_is_not_duplicated() -> None:
+    from agent.core.tool_registry import ToolSpec, _parameters_schema
+
+    registry = ToolRegistry([])
+    registry.register(
+        ToolSpec(
+            id="test_identity_read",
+            binary="internal",
+            category="test_identity",
+            phases=("validation",),
+            risk_level="low",
+            timeout_seconds=30,
+            input_schema={
+                "label": "optional_text",
+                "identity_id": "optional_string",
+                "reason": "required_text",
+            },
+        )
+    )
+    schema = _parameters_schema(registry.get("test_identity_read"))
+    required = schema["required"]
+    assert required == ["reason"]
+    assert len(required) == len(set(required))
+    registry.validate_compiled_schemas()
+
+
 def test_passive_discovery_adapters_registered_and_parsed() -> None:
     registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     subfinder = registry.get("subfinder_passive")

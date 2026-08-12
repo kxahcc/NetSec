@@ -9,6 +9,167 @@ from types import SimpleNamespace
 from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 
 
+class _RecordingClient:
+    def __init__(self) -> None:
+        self.posts: list[tuple[str, dict[str, object]]] = []
+
+    def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+        self.posts.append((path, payload))
+        return {"task": {"task_id": "retry-1"}, "event": {}, "snapshot": {}}
+
+
+def test_daemon_auto_retries_repairable_deferred_task() -> None:
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(
+            control_plane_url="http://127.0.0.1:8000",
+        )
+    )
+    client = _RecordingClient()
+    daemon._auto_retry_repairable_tasks(
+        client,
+        engagement_id="eng-lab",
+        tasks=[
+            {
+                "task_id": "task.l2",
+                "status": "deferred",
+                "attempt": 1,
+                "blockers": ("host_l2_hypothesis_refs_missing",),
+                "metadata": {"repair_actions": ("emit_structured_hypothesis_refs",), "failure_category": "knowledge_skill"},
+            }
+        ],
+    )
+    assert len(client.posts) == 1
+    path, payload = client.posts[0]
+    assert path.endswith("/agent-runtime/tasks/task.l2:retry")
+    assert payload["branch_mode"] == "retry"
+    assert payload["status"] == "ready"
+    assert payload["metadata"]["automatic_retry"] is True
+
+
+def test_daemon_skips_operator_gate_and_attempt_limit() -> None:
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(
+            control_plane_url="http://127.0.0.1:8000",
+        )
+    )
+    client = _RecordingClient()
+    daemon._auto_retry_repairable_tasks(
+        client,
+        engagement_id="eng-lab",
+        tasks=[
+            {
+                "task_id": "task.gate",
+                "status": "deferred",
+                "attempt": 1,
+                "blockers": ("mode_change_request_pending",),
+                "metadata": {"repair_actions": ("review_mode_change",)},
+            },
+            {
+                "task_id": "task.exhausted",
+                "status": "failed",
+                "attempt": 4,
+                "blockers": ("retryable",),
+                "metadata": {"repair_actions": ("retry_agent_worker_task",)},
+            },
+        ],
+    )
+    assert client.posts == []
+
+
+def test_contract_retry_plan_applies_to_structured_output_failures() -> None:
+    from netsec_control_plane.agent_worker_runner import (
+        MAX_CONTRACT_AUTO_RETRIES,
+        _contract_retry_plan,
+    )
+
+    plan = _contract_retry_plan(
+        {
+            "status": "deferred",
+            "summary": "Host L2 final response did not include hypothesis_refs or work_order_refs.",
+            "failure_attribution": {
+                "category": "structured_output_invalid",
+                "blockers": ("host_l2_hypothesis_refs_missing",),
+            },
+            "repair_actions": ("emit_structured_hypothesis_refs",),
+        },
+        {},
+        envelope={
+            "node_id": "l2_hypothesis_generation",
+            "response_language": "en-US",
+            "node_phase": "l2_hypothesis_generation",
+        },
+        turn_index=3,
+        config=type(
+            "Cfg",
+            (),
+            {"max_total_turns_per_task": 120},
+        )(),
+    )
+    assert plan is not None
+    assert plan["retry"] is True
+    assert plan["attempt"] == 1
+    assert "host_l2_hypothesis_refs_missing" in plan["missing_contract_hint"]
+    assert plan["attempt"] <= MAX_CONTRACT_AUTO_RETRIES
+
+
+def test_direct_model_tools_do_not_shadow_builtin_harness_tools() -> None:
+    from collections import Counter
+
+    from agent.core.tool_registry import ToolRegistry
+    from agent.integrations.mcp import native_tool_runtime_model_tools
+    from netsec_control_plane.agent_worker_runner import _direct_model_tools
+
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    envelope = {
+        "agent_role": "host_pentest",
+        "node_phase": "host_context_bootstrap",
+        "tool_catalog": {},
+        "objective": "bootstrap host stage",
+    }
+    tools = [
+        *native_tool_runtime_model_tools(include_knowledge=True),
+        *_direct_model_tools(envelope=envelope, registry=registry, cap=64),
+    ]
+    names = [str((tool.get("function") or {}).get("name") or "") for tool in tools]
+    counts = Counter(names)
+    duplicates = {name: count for name, count in counts.items() if count > 1}
+    assert not duplicates, f"duplicate tool names sent to provider: {duplicates}"
+    assert counts["knowledge_search"] == 1
+    assert counts["tool_call"] == 1
+
+
+def test_model_call_failure_classification_schema_invalid() -> None:
+    from netsec_control_plane.agent_worker_runner import _classify_model_call_failure
+
+    exc = RuntimeError(
+        'LLM API HTTP 400: {"error":{"message":"Invalid schema for function '
+        "'test_identity_read': [\\\"reason\\\",\\\"reason\\\"] has non-unique "
+        'elements","type":"invalid_request_error"}}'
+    )
+    failure = _classify_model_call_failure(exc)
+    assert failure["category"] == "tool_schema_invalid"
+    assert failure["blocker"] == "tool_schema_invalid"
+    assert failure["retryable"] is True
+    assert "repair_tool_schema" in failure["repair_actions"]
+
+
+def test_model_call_failure_classification_transient_and_provider() -> None:
+    from netsec_control_plane.agent_worker_runner import _classify_model_call_failure
+
+    transient = _classify_model_call_failure(TimeoutError("connection timed out"))
+    assert transient["category"] == "llm_provider_transient_error"
+    assert transient["retryable"] is True
+
+    provider = _classify_model_call_failure(RuntimeError("LLM API HTTP 401: unauthorized"))
+    assert provider["category"] == "llm_provider_error"
+    assert provider["blocker"] == "llm_provider_unavailable"
+    assert provider["retryable"] is False
+
+
 def _runtime_config_path(max_tasks: int, max_parallel: int) -> str:
     handle = tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8")
     json.dump(

@@ -583,10 +583,21 @@ class LocalModelConfigStore:
 
     def secret_environment(self) -> dict[str, str]:
         if self.secret_store is not None:
-            return {
+            env = {
                 name: self.secret_store.get_secret(name)
                 for name in self.secret_store.list_names()
             }
+            if env:
+                return env
+            # Migration fallback: an existing plaintext dotenv from before the
+            # encrypted store is imported once so upgraded deployments keep
+            # their model key without manual re-entry (G66).
+            if self.secret_path.exists():
+                legacy = _parse_dotenv(self.secret_path.read_text(encoding="utf-8"))
+                for key, value in legacy.items():
+                    self.secret_store.set_secret(key, value)
+                return legacy
+            return {}
         if not self.secret_path.exists():
             return {}
         return _parse_dotenv(self.secret_path.read_text(encoding="utf-8"))
