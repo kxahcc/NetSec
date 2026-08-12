@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import threading
 import time
@@ -18,6 +19,11 @@ from agent.core.tool_discovery import (
 )
 from agent.core.tool_registry import RESERVED_INTERNAL_BINARIES, ToolRegistry
 from agent.integrations.mcp import mcp_bootstrap_tools, native_knowledge_tools
+
+
+_CATALOG_CACHE: dict[str, tuple[float, AgentToolCapabilityCatalog]] = {}
+_CATALOG_CACHE_LOCK = threading.Lock()
+_CATALOG_CACHE_TTL_SECONDS = 10.0
 
 
 AgentToolRole = Literal["supervisor", "web_asset_intelligence", "host_pentest"]
@@ -234,6 +240,28 @@ def build_agent_tool_catalog(
     include_unregistered: bool = True,
     required_tool_ids: tuple[str, ...] = (),
 ) -> AgentToolCapabilityCatalog:
+    cache_key_parts = [
+        str(agent_role),
+        str(current_phase),
+        str(tools_path),
+        str(mcp_servers_path),
+        repr(tuple(allowed_tool_groups)),
+        repr(tuple(blocked_tool_groups)),
+        str(max_tools),
+        str(include_hidden),
+        str(include_unregistered),
+        repr(tuple(required_tool_ids)),
+    ]
+    for path in (tools_path, mcp_servers_path):
+        try:
+            cache_key_parts.append(str(Path(path).stat().st_mtime_ns))
+        except OSError:
+            cache_key_parts.append("missing")
+    cache_key = hashlib.sha256("\n".join(cache_key_parts).encode("utf-8")).hexdigest()
+    with _CATALOG_CACHE_LOCK:
+        cached = _CATALOG_CACHE.get(cache_key)
+        if cached is not None and time.monotonic() - cached[0] <= _CATALOG_CACHE_TTL_SECONDS:
+            return cached[1]
     warnings: list[str] = []
     if max_tools is None:
         # Host Stage nodes run Web and port-service branches in one loop and
@@ -347,7 +375,7 @@ def build_agent_tool_catalog(
     group_summaries = _group_summaries(
         _dedupe_capabilities((*callable_tools, *gated_tools, *unavailable_tools, *available_unregistered, *external_mcp_tools))
     )
-    return AgentToolCapabilityCatalog(
+    catalog = AgentToolCapabilityCatalog(
         agent_role=agent_role,
         current_phase=current_phase,
         tools_path=tools_path,
@@ -384,6 +412,9 @@ def build_agent_tool_catalog(
             "group_count": len(group_summaries),
         },
     )
+    with _CATALOG_CACHE_LOCK:
+        _CATALOG_CACHE[cache_key] = (time.monotonic(), catalog)
+    return catalog
 
 
 def build_platform_tool_inventory(

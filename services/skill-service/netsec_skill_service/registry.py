@@ -51,6 +51,7 @@ class SkillAvailabilityStore:
     def __init__(self, path: str | Path = "runtime/config/skill-availability.json") -> None:
         self.path = Path(path)
         self._lock = threading.RLock()
+        self._cache: tuple[int, dict[str, Any]] | None = None
 
     def is_enabled(self, skill_name: str) -> bool:
         return skill_name.strip().lower() not in self.disabled_names()
@@ -79,15 +80,27 @@ class SkillAvailabilityStore:
             temporary = self.path.with_suffix(f"{self.path.suffix}.tmp")
             temporary.write_text(json.dumps(next_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             os.replace(temporary, self.path)
+            try:
+                self._cache = (self.path.stat().st_mtime_ns, next_payload)
+            except OSError:
+                self._cache = None
 
     def _read(self) -> dict[str, Any]:
         if not self.path.exists():
             return {"schema_version": "netsec.skill_availability/1", "disabled_skills": []}
         try:
+            mtime_ns = self.path.stat().st_mtime_ns
+        except OSError:
+            return {"schema_version": "netsec.skill_availability/1", "disabled_skills": []}
+        if self._cache is not None and self._cache[0] == mtime_ns:
+            return self._cache[1]
+        try:
             payload = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return {"schema_version": "netsec.skill_availability/1", "disabled_skills": []}
-        return payload if isinstance(payload, dict) else {"disabled_skills": []}
+        normalized = payload if isinstance(payload, dict) else {"disabled_skills": []}
+        self._cache = (mtime_ns, normalized)
+        return normalized
 
 
 class SkillRegistry:
