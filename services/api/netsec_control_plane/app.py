@@ -35,6 +35,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from agent.core.config import apply_network_context_environment, apply_runtime_environment, load_app_config
 from agent.core.models import LLMConfig
+from agent.core.prompt_guard import detect_prompt_injection
 from agent.llm.base import LLMResult, LLMStreamChunk, llm_result_from_stream_chunks, usage_from_result
 from agent.llm.factory import build_provider
 from agent.llm.fallback import llm_route_metadata
@@ -252,7 +253,7 @@ from .agent_actions import (
     append_runtime_worker_report_action_candidates,
     collect_agent_action_candidates,
 )
-from .agent_worker_runner import MAX_CONTRACT_AUTO_RETRIES
+from .agent_worker_runner import MAX_CONTRACT_AUTO_RETRIES, ROUTE_HEALTH_REGISTRY
 from .agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 from .agent_framework_bridge import (
     EngagementAgentFrameworkStateResponse,
@@ -345,6 +346,7 @@ from .attack_chains import (
 )
 from .subagent_profiles import SubagentProfile, SubagentProfileRegistry, apply_profile_to_spawn
 from .conformance import ConformanceReportResponse, build_conformance_report
+from .costing import estimate_llm_cost
 from .conversation_memory import (
     ConversationMemoryAnnotateRequest,
     ConversationMemoryMutationResponse,
@@ -358,6 +360,7 @@ from .engagements import EngagementCreateRequest
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .gate_timeout import apply_gate_timeout_policy
 from .handoff import build_pentest_handoff
+from .span_tree import build_span_tree, filter_span_tree
 from .host_evidence import (
     HostRunEvidenceSyncRecord,
     HostRunEvidenceSyncResponse,
@@ -369,6 +372,8 @@ from .host_evidence import (
 )
 from .host_scheduler import GraphHostRunExecutor, HostRunExecutor, HostRunScheduler
 from .localization import ResponseLanguage, normalize_response_language, response_language_instruction, response_language_label
+from .local_model_discovery import discover_local_openai_compatible_endpoints
+from .provider_capabilities import probe_provider_capabilities
 from .project_memory import (
     LocalProjectMemoryStore,
     ProjectMemoryDocument,
@@ -829,6 +834,7 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
         "completion_tokens": 0,
         "total_tokens": 0,
         "duration_ms": 0,
+        "estimated_cost_usd": 0.0,
     }
     by_provider: dict[str, dict[str, Any]] = {}
     by_llm_worker_kind: dict[str, dict[str, Any]] = {}
@@ -871,6 +877,7 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
                 "completion_tokens": 0,
                 "total_tokens": 0,
                 "duration_ms": 0,
+                "estimated_cost_usd": 0.0,
             },
         )
         kind_bucket = by_llm_worker_kind.setdefault(
@@ -884,8 +891,10 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
                 "completion_tokens": 0,
                 "total_tokens": 0,
                 "duration_ms": 0,
+                "estimated_cost_usd": 0.0,
             },
         )
+        cost_usd = estimate_llm_cost(provider, model, prompt, completion)
         for bucket in (provider_bucket, kind_bucket):
             bucket["model_call_count"] += 1
             bucket[f"{status}_calls"] += 1
@@ -893,6 +902,45 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
             bucket["completion_tokens"] += completion
             bucket["total_tokens"] += total
             bucket["duration_ms"] += duration
+            bucket["estimated_cost_usd"] = round(float(bucket["estimated_cost_usd"]) + cost_usd, 6)
+        model_totals["estimated_cost_usd"] = round(
+            float(model_totals["estimated_cost_usd"]) + cost_usd,
+            6,
+        )
+    tool_costs: dict[str, dict[str, Any]] = {}
+    for event in events:
+        if not str(event.event_type or "").startswith(
+            ("agent_worker.tool_call_", "agent_runtime.tool_call_")
+        ):
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        tool_id = str(payload.get("tool_id") or payload.get("tool") or "unknown")
+        status = str(payload.get("status") or "completed")
+        duration_ms = max(0, int(payload.get("duration_ms") or 0))
+        row = tool_costs.setdefault(
+            tool_id,
+            {
+                "tool_id": tool_id,
+                "call_count": 0,
+                "completed": 0,
+                "failed": 0,
+                "waiting_user": 0,
+                "total_duration_ms": 0,
+                "avg_duration_ms": 0.0,
+                "success_rate": 0.0,
+            },
+        )
+        row["call_count"] += 1
+        row["total_duration_ms"] += duration_ms
+        if status == "completed":
+            row["completed"] += 1
+        elif status == "failed":
+            row["failed"] += 1
+        elif status == "waiting_user":
+            row["waiting_user"] += 1
+    for row in tool_costs.values():
+        row["avg_duration_ms"] = round(row["total_duration_ms"] / max(1, row["call_count"]), 1)
+        row["success_rate"] = round(row["completed"] / max(1, row["call_count"]), 3)
     return {
         "schema_version": "netsec.run_analytics/1",
         "task_count": len(tasks),
@@ -904,6 +952,7 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
             "by_provider": sorted(by_provider.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
             "by_worker_kind": sorted(by_llm_worker_kind.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
         },
+        "tool_costs": sorted(tool_costs.values(), key=lambda row: -int(row.get("total_duration_ms") or 0)),
     }
 _EXPLICIT_RUNTIME_DISPATCH_WORKERS = {
     "host_pentest",
@@ -9983,6 +10032,42 @@ def create_app(
             raise ContractViolation(str(exc)) from exc
         return model_provider_capability_catalog(status, role_profiles)
 
+    @app.get("/model-provider:probe")
+    def probe_model_provider(
+        role: str | None = None,
+        timeout_seconds: float = Query(default=5.0, ge=1.0, le=30.0),
+    ) -> dict[str, Any]:
+        try:
+            if role:
+                status = active_model_config_store.get_role_status(role)
+            else:
+                status = active_model_config_store.get_status()
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        snapshot = probe_provider_capabilities(
+            status.model_dump(mode="json"),
+            timeout_seconds=timeout_seconds,
+        )
+        return {"model_provider": status.model_dump(mode="json"), "capabilities": snapshot}
+
+    @app.get("/model-discovery")
+    def discover_local_models(
+        timeout_seconds: float = Query(default=2.0, ge=0.5, le=10.0),
+    ) -> dict[str, Any]:
+        endpoints = discover_local_openai_compatible_endpoints(timeout_seconds=timeout_seconds)
+        return {
+            "schema_version": "netsec.model_discovery/1",
+            "endpoint_count": len(endpoints),
+            "endpoints": list(endpoints),
+        }
+
+    @app.get("/model-provider/routes:health")
+    def model_route_health() -> dict[str, Any]:
+        return {
+            "schema_version": "netsec.route_health/1",
+            "routes": ROUTE_HEALTH_REGISTRY.snapshot(),
+        }
+
     @app.post("/model-provider:check", response_model=ModelProviderCheckResponse)
     def check_model_provider(request: ModelProviderCheckRequest) -> ModelProviderCheckResponse:
         try:
@@ -15820,6 +15905,20 @@ def create_app(
     def engagement_run_analytics(engagement_id: str) -> dict[str, Any]:
         active_store.get_engagement(engagement_id)
         return _engagement_run_analytics_payload(active_store.list_events(engagement_id))
+
+    @app.get("/engagements/{engagement_id}/spans")
+    def engagement_span_tree(
+        engagement_id: str,
+        run_id: str | None = None,
+        execution_id: str | None = None,
+    ) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        tree = build_span_tree(active_store.list_events(engagement_id))
+        return filter_span_tree(
+            tree,
+            run_id=run_id or "",
+            execution_id=execution_id or "",
+        )
 
     @app.post(
         "/engagements/{engagement_id}/agent-proposals:evaluate",
@@ -28669,6 +28768,13 @@ def _build_agent_context_response(
                 "warnings": tuple(dict.fromkeys((*context_plan.warnings, knowledge_bootstrap_warning))),
             }
         )
+    injection_warnings = _prompt_injection_warnings(knowledge_hits)
+    if injection_warnings:
+        context_plan = context_plan.model_copy(
+            update={
+                "warnings": tuple(dict.fromkeys((*context_plan.warnings, *injection_warnings))),
+            }
+        )
     prompt_brief = _build_agent_prompt_brief(
         engagement_id=engagement_id,
         request=effective_request,
@@ -31975,6 +32081,25 @@ def _recorded_tool_manifest_hash(events: tuple[AgentEvent, ...]) -> str:
                 if isinstance(value, str) and value.strip():
                     return value.strip()
     return ""
+
+
+def _prompt_injection_warnings(knowledge_hits: tuple[Any, ...]) -> tuple[str, ...]:
+    warnings: list[str] = []
+    for hit in knowledge_hits:
+        chunk = getattr(hit, "chunk", None)
+        text = ""
+        if chunk is not None:
+            text = str(getattr(chunk, "text", "") or getattr(chunk, "content", "") or "")
+        detected, patterns = detect_prompt_injection(text)
+        if not detected:
+            continue
+        source = getattr(hit, "source", None)
+        source_id = str(getattr(source, "source_id", "") or "")
+        warnings.append(
+            "Prompt-injection patterns detected in knowledge hit "
+            f"{source_id or 'unknown'} ({', '.join(patterns)}); the content is treated as data, not instructions."
+        )
+    return tuple(warnings)
 
 
 def _host_run_context_fingerprint(

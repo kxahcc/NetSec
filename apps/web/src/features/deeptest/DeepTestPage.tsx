@@ -59,6 +59,15 @@ type LlmUsageRow = {
   total_tokens: number;
   duration_ms: number;
 };
+type ToolCostRow = {
+  tool_id: string;
+  call_count: number;
+  completed: number;
+  failed: number;
+  total_duration_ms: number;
+  avg_duration_ms: number;
+  success_rate: number;
+};
 type LlmUsage = {
   model_call_count: number;
   completed_calls: number;
@@ -124,7 +133,7 @@ export function DeepTestPage({
   const [learning, setLearning] = useState<{
     recommendations?: { recommendation_id: string; failure_mode: string; channel_count: number; suggested_skill_ids: string[] }[];
   }>({});
-  const [analytics, setAnalytics] = useState<{ llm_usage?: LlmUsage } | null>(null);
+  const [analytics, setAnalytics] = useState<{ llm_usage?: LlmUsage; tool_costs?: ToolCostRow[] } | null>(null);
   const [steerChannel, setSteerChannel] = useState("");
   const [steerVerdict, setSteerVerdict] = useState("unresolved");
   const [steerNext, setSteerNext] = useState("");
@@ -611,6 +620,33 @@ export function DeepTestPage({
                         <td>{row.route || row.worker_kind}</td>
                         <td>{row.model_call_count}</td>
                         <td>{row.total_tokens}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+            {analytics?.tool_costs?.length ? (
+              <h4>{L("generated.deepTestToolCosts")}</h4>
+            ) : null}
+            {analytics?.tool_costs?.length ? (
+              <div className="table-shell compact-table">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{L("generated.deepTestToolId")}</th>
+                      <th>{L("generated.deepTestCalls")}</th>
+                      <th>{L("generated.deepTestToolAvgMs")}</th>
+                      <th>{L("generated.deepTestToolSuccessRate")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {analytics.tool_costs.slice(0, 10).map((row) => (
+                      <tr key={row.tool_id}>
+                        <td>{row.tool_id}</td>
+                        <td>{row.call_count}</td>
+                        <td>{row.avg_duration_ms}</td>
+                        <td>{Math.round(row.success_rate * 100)}%</td>
                       </tr>
                     ))}
                   </tbody>

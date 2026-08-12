@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import socket
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Protocol
 from urllib import request as urllib_request
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 
 
@@ -69,9 +70,20 @@ class WorkerPoolRunnerSummary:
 
 
 class UrlLibJsonHttpClient:
-    def __init__(self, base_url: str, *, timeout_seconds: float = 30.0) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        timeout_seconds: float = 30.0,
+        max_retries: int = 3,
+        backoff_base_seconds: float = 0.5,
+        backoff_max_seconds: float = 8.0,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
+        self.max_retries = max(0, int(max_retries))
+        self.backoff_base_seconds = backoff_base_seconds
+        self.backoff_max_seconds = backoff_max_seconds
 
     def _raise_with_body(self, exc: HTTPError, url: str) -> None:
         """Re-raise an HTTP error carrying the server response body.
@@ -98,19 +110,53 @@ class UrlLibJsonHttpClient:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        try:
-            with urllib_request.urlopen(req, timeout=self.timeout_seconds) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except HTTPError as exc:
-            self._raise_with_body(exc, req.full_url)
+        return self._request_with_retry(req)
 
     def get_json(self, path: str) -> dict[str, Any]:
         req = urllib_request.Request(f"{self.base_url}{path}", method="GET")
-        try:
-            with urllib_request.urlopen(req, timeout=self.timeout_seconds) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except HTTPError as exc:
-            self._raise_with_body(exc, req.full_url)
+        return self._request_with_retry(req)
+
+    def _request_with_retry(self, req: urllib_request.Request) -> dict[str, Any]:
+        """Issue one HTTP request with exponential backoff + jitter (G50).
+
+        Retryable conditions are transient server errors (HTTP 408/429/5xx)
+        and transport-level failures (timeout, connection reset, DNS). Client
+        errors such as 400/403/404/422 are never retried because retrying
+        would only amplify the same invalid request.
+        """
+
+        attempt = 0
+        while True:
+            try:
+                with urllib_request.urlopen(req, timeout=self.timeout_seconds) as response:
+                    return json.loads(response.read().decode("utf-8"))
+            except HTTPError as exc:
+                if attempt >= self.max_retries or not _retryable_http_error(exc.code):
+                    self._raise_with_body(exc, req.full_url)
+            except (URLError, TimeoutError, ConnectionError, OSError):
+                if attempt >= self.max_retries:
+                    raise
+            attempt += 1
+            time.sleep(_backoff_delay(attempt, base=self.backoff_base_seconds, cap=self.backoff_max_seconds))
+
+
+def _retryable_http_error(code: int) -> bool:
+    return code in {408, 429} or 500 <= code <= 599
+
+
+def _backoff_delay(
+    attempt: int,
+    *,
+    base: float,
+    cap: float,
+    jitter_floor: float = 0.8,
+    jitter_ceiling: float = 1.2,
+) -> float:
+    """Exponential delay with jitter: base * 2^(attempt-1), capped."""
+
+    delay = min(cap, base * (2 ** max(0, attempt - 1)))
+    factor = random.uniform(jitter_floor, jitter_ceiling)
+    return round(delay * factor, 3)
 
 
 def run_worker_pool_runner(

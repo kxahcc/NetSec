@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
+import time
 
 from agent.llm.base import LLMProvider, LLMResult
 
@@ -36,10 +37,11 @@ class FallbackLLMProvider:
     private ``_netsec_llm_route`` key for audit/event recording by the runtime.
     """
 
-    def __init__(self, routes: list[LLMRoute]) -> None:
+    def __init__(self, routes: list[LLMRoute], *, health_registry: Any | None = None) -> None:
         if not routes:
             raise ValueError("FallbackLLMProvider requires at least one route")
         self.routes = tuple(routes)
+        self.health_registry = health_registry
         self.config = getattr(routes[0].provider, "config", None)
         self.last_route_metadata: dict[str, Any] = {}
 
@@ -52,7 +54,12 @@ class FallbackLLMProvider:
     ) -> LLMResult:
         failures: list[dict[str, Any]] = []
         last_error: Exception | None = None
-        for index, route in enumerate(self.routes):
+        ordered_routes = (
+            self.health_registry.healthy_order(self.routes)
+            if self.health_registry is not None
+            else list(self.routes)
+        )
+        for index, route in enumerate(ordered_routes):
             if not route.configured:
                 failures.append(
                     {
@@ -65,14 +72,23 @@ class FallbackLLMProvider:
                 )
                 continue
             try:
+                started = time.monotonic()
                 result = route.provider.chat(
                     messages=messages,
                     tools=tools,
                     temperature=temperature,
                     tool_choice=tool_choice,
                 )
+                if self.health_registry is not None:
+                    self.health_registry.record_result(
+                        route.label,
+                        ok=True,
+                        latency_ms=(time.monotonic() - started) * 1000,
+                    )
             except Exception as exc:  # noqa: BLE001 - provider fallback must capture arbitrary provider errors.
                 last_error = exc
+                if self.health_registry is not None:
+                    self.health_registry.record_result(route.label, ok=False)
                 failures.append(
                     {
                         "label": route.label,
@@ -90,7 +106,7 @@ class FallbackLLMProvider:
                 "model": route.model,
                 "source": route.source,
                 "route_index": index,
-                "route_count": len(self.routes),
+                "route_count": len(ordered_routes),
                 "fallback_used": index > 0 or bool(failures),
                 "failures": failures,
             }

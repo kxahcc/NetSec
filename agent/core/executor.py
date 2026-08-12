@@ -34,6 +34,7 @@ from agent.core.credentials import (
     resolve_secret_ref,
 )
 from agent.core.redaction import redact_secrets, redact_text
+from agent.core.sandbox import resolve_sandbox_plan
 from agent.core.models import PolicyDecision, ToolCall, ToolOutput, ToolSpec
 from agent.core.knowledge import search_knowledge
 from agent.core.parsers import attach_request_context, parse_tool_output
@@ -202,6 +203,24 @@ class ToolExecutor:
             return output
 
         command = _display_command(plan)
+
+        if (
+            tool.id in {"local_shell_command", "target_shell_command", "python_probe_runner"}
+            and plan.argv
+        ):
+            sandbox_plan = resolve_sandbox_plan(tool, plan.argv, workdir=plan.cwd)
+            if sandbox_plan.mode == "docker":
+                plan = CommandPlan(
+                    argv=list(sandbox_plan.argv),
+                    cwd=plan.cwd,
+                    stdin=plan.stdin,
+                    display_argv=list(sandbox_plan.argv),
+                    note=(
+                        (f"{plan.note}\n" if plan.note else "")
+                        + "\n".join(sandbox_plan.warnings)
+                    ),
+                )
+                command = _display_command(plan)
 
         if tool.id in {"skill_search", "skill_load", "skill_unload", "skill_suggest", "skill_chain"}:
             return self._execute_skill_memory(tool, plan, arguments, command, started_at)
