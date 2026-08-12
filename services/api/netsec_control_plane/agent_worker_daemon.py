@@ -317,7 +317,18 @@ class AgentWorkerDaemon:
             fallback_max_turns=self.config.max_turns_per_task,
             fallback_max_total_turns=self.config.max_total_turns_per_task,
         )
-        worker_count = max(1, max_parallel)
+        # The Host pentest LangGraph advances one node at a time and its
+        # checkpoints assume serial node execution. Parallel workers on the
+        # same run raced node observations, duplicated evidence and inflated
+        # token cost (observed with max_parallel=8 on the lab). Force serial
+        # execution for engagements with Host-stage tasks; independent
+        # Stage 1 workers may still run in parallel.
+        has_host_stage_tasks = any(
+            isinstance(task, dict)
+            and bool((task.get("metadata") or {}).get("host_stage_node"))
+            for task in tasks
+        )
+        worker_count = 1 if has_host_stage_tasks else max(1, max_parallel)
         completed: list[Any] = []
         with self._pool_lock:
             active = self._engagement_futures.setdefault(engagement_id, set())
