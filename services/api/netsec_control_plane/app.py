@@ -31735,7 +31735,13 @@ def _host_stage_evidence_refs(host_run: HostRunRecord, events: tuple[AgentEvent,
 
 def _evidence_refs_from_payload(payload: dict[str, Any]) -> tuple[EvidenceReference, ...]:
     values: list[Any] = []
-    for key in ("evidence_refs", "evidence", "refs"):
+    for key in (
+        "evidence_refs",
+        "evidence",
+        "refs",
+        "observation_evidence_refs",
+        "observation_evidence",
+    ):
         raw = payload.get(key)
         if isinstance(raw, (list, tuple)):
             values.extend(raw)
