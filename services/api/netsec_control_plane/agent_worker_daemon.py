@@ -24,6 +24,13 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _safe_int(value: Any, *, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 @dataclass
 class AgentWorkerDaemonState:
     status: str = "created"
@@ -296,6 +303,7 @@ class AgentWorkerDaemon:
             )
         except Exception:  # noqa: BLE001 - reap is best-effort per poll.
             pass
+        self._auto_retry_repairable_tasks(client, engagement_id=engagement_id, tasks=tasks)
         if not any(str(task.get("status") or "") == "ready" for task in tasks if isinstance(task, dict)):
             return []
         (
@@ -349,6 +357,92 @@ class AgentWorkerDaemon:
                     )
                     active.add(future)
         return completed
+
+    def _auto_retry_repairable_tasks(
+        self,
+        client: UrlLibJsonHttpClient,
+        *,
+        engagement_id: str,
+        tasks: Any,
+    ) -> None:
+        """Automatically retry repairable deferred/failed tasks.
+
+        A deferred/failed task whose repair path is internal (structured-output
+        contract retry, evidence gap, transient tooling) must not wait for a
+        human to click retry.  The daemon creates a bounded retry successor the
+        same way an operator "continue" would, capped at three automatic
+        attempts.  Operator gates (pause, mode-change request, agent message)
+        are never retried automatically.
+        """
+
+        rows = [item for item in tasks if isinstance(item, dict)] if isinstance(tasks, list) else []
+        if not rows:
+            return
+        retry_eligible = (
+            "deferred",
+            "failed",
+        )
+        for task in rows:
+            status = str(task.get("status") or "").strip().lower()
+            if status not in retry_eligible:
+                continue
+            task_id = str(task.get("task_id") or "").strip()
+            if not task_id:
+                continue
+            attempt = _safe_int(task.get("attempt"), default=1)
+            if attempt >= 4:
+                continue
+            metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            blockers = tuple(
+                str(item).strip().lower()
+                for item in (*task.get("blockers", ()), *metadata.get("blockers", ()))
+                if str(item).strip()
+            )
+            repair_actions = tuple(
+                str(item).strip()
+                for item in metadata.get("repair_actions", ())
+                if str(item).strip()
+            )
+            operator_gated = any(
+                marker in blockers
+                for marker in (
+                    "operator_pause",
+                    "mode_change_request_pending",
+                    "agent_message",
+                    "agent_stopped",
+                    "waiting_user",
+                )
+            )
+            failure_category = str(metadata.get("failure_category") or "").strip().lower()
+            if operator_gated or failure_category in {"operator_gate", "human_gate"}:
+                continue
+            # Do not create another successor while one is ready/running.
+            active_successor = any(
+                isinstance(item, dict)
+                and str(item.get("source_task_id") or "") == task_id
+                and str(item.get("status") or "").strip().lower() in {"ready", "running"}
+                for item in rows
+            )
+            if active_successor:
+                continue
+            try:
+                client.post_json(
+                    f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/tasks/{quote(task_id, safe='')}:retry",
+                    {
+                        "actor_id": "embedded_agent_worker",
+                        "branch_mode": "retry",
+                        "status": "ready",
+                        "reason": "Automatic repair retry for a repairable runtime task.",
+                        "metadata": {
+                            "automatic_retry": True,
+                            "retry_count": attempt,
+                            "repair_actions": list(repair_actions),
+                            "source_status": status,
+                        },
+                    },
+                )
+            except Exception:  # noqa: BLE001 - one retry failure must not break the poll.
+                continue
 
     def _run_single_worker(
         self,

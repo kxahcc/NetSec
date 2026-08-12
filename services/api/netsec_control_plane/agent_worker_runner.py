@@ -8028,7 +8028,11 @@ def _normalize_final_agent_response(
         )
         failure_attribution = {
             **failure_attribution,
-            "category": failure_attribution.get("category") or "knowledge_skill",
+            "category": (
+                "structured_output_invalid"
+                if not str(failure_attribution.get("category") or "").strip()
+                else str(failure_attribution.get("category") or "")
+            ),
             "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), "host_l2_hypothesis_refs_missing")),
         }
         repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_hypothesis_refs", "emit_attack_work_order_refs")))
