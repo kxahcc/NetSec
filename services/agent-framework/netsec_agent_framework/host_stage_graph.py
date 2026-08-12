@@ -680,6 +680,8 @@ def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
     # send the run back into repair. Historical repair notes accumulated from
     # earlier nodes are advisory; treating them as pending repairs made the
     # run loop judge -> repair reflection forever instead of reaching report.
+    if not blockers:
+        return "host_report_recovery"
     if any("checkpoint" in item or "resume" in item or "fork" in item for item in blockers):
         return "host_checkpoint_resume"
     if any("repair_web_review" in item or "web_attack_channel" in item or "web_channel_review" in item for item in blockers):
