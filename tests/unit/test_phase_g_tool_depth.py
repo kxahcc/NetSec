@@ -1,0 +1,544 @@
+from __future__ import annotations
+
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+from agent.core.executor import ToolExecutor  # noqa: E402
+from agent.core.models import Decision, PolicyDecision, ToolCall  # noqa: E402
+from agent.core.tool_registry import ToolRegistry  # noqa: E402
+from agent.storage.evidence import EvidenceStore  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "agent-framework"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill-service"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+    AgentWorkerRunnerConfig,
+    _TaskToolRuntime,
+    _fold_chain_history,
+    _fold_tool_message,
+    _initial_messages,
+    _tool_catalog_schema_fingerprint,
+    _tool_schema_fingerprint,
+)
+from netsec_control_plane.context_planner import _tool_preflight  # noqa: E402
+from netsec_control_plane.gate_timeout import (  # noqa: E402
+    DEFAULT_GATE_AUTO_REJECT_SECONDS,
+    DEFAULT_GATE_DEGRADE_SECONDS,
+    DEFAULT_GATE_REMINDER_SECONDS,
+    GateTimeoutPolicy,
+    apply_gate_timeout_policy,
+)
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _write_minimal_config(tmp_path: Path) -> Path:
+    config = tmp_path / "lab.yaml"
+    config.write_text(
+        f"""
+lab:
+  name: test-lab
+  manifest:
+run:
+  mode: safe_mode
+  output_dir: {tmp_path.as_posix()}/runs
+  require_human_gate_for: [rce, crash]
+scope:
+  allowed_hosts: [127.0.0.1]
+  allow_subnet_targets: false
+llm:
+  provider: deepseek_official
+  base_url: https://api.deepseek.com
+  api_path: /chat/completions
+  model: deepseek-v4-pro
+  auth_env: DEEPSEEK_API_KEY
+""",
+        encoding="utf-8",
+    )
+    return config
+
+
+def test_g17_tool_message_folds_to_one_line_with_retrieval_backlink() -> None:
+    folded = _fold_tool_message(
+        json.dumps(
+            {
+                "tool_id": "nmap_scan",
+                "status": "completed",
+                "summary": "Nmap found 3 open ports on 192.168.78.130",
+                "envelope_id": "env-abc",
+            }
+        )
+    )
+    assert folded.startswith("tool nmap_scan completed:")
+    assert "env-abc" in folded
+    assert "resource_read(netsec://tool-result-envelope/env-abc)" in folded
+
+
+def test_g17_chain_history_keeps_recent_tail_and_folds_older_turns() -> None:
+    messages = [
+        {"role": "system", "content": "system"},
+        {"role": "user", "content": "task"},
+        {
+            "role": "assistant",
+            "content": "I will scan the host.",
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call-1",
+            "name": "nmap_scan",
+            "content": json.dumps(
+                {
+                    "tool_id": "nmap_scan",
+                    "status": "completed",
+                    "summary": "3 ports open",
+                    "envelope_id": "env-1",
+                }
+            ),
+        },
+        {
+            "role": "assistant",
+            "content": "Next I will check the web service.",
+        },
+    ]
+    folded = _fold_chain_history(messages[2:])
+    assert len(folded) == 3
+    assert any("tool nmap_scan completed" in line and "env-1" in line for line in folded)
+    assert any(line.startswith("assistant:") for line in folded)
+
+
+def test_g18_cancel_background_jobs_kills_persisted_jobs(tmp_path, monkeypatch) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=None,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-g18",
+            config_path=str(config_path),
+            tools_path="configs/tool-registry.yaml",
+            execute_tools=True,
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "safe_mode", "target": {}},
+    )
+    runtime.session.write_kali_shell_state(
+        {
+            "session_id": "s1",
+            "job_id": "job-1",
+            "job": {"pid": 123, "status": "running"},
+            "kind": "background_job",
+            "summary": "listener",
+        }
+    )
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        "netsec_control_plane.agent_worker_runner.call_registered_tool",
+        lambda **kwargs: calls.append(kwargs) or {},
+    )
+    killed = runtime.cancel_background_jobs()
+    assert killed == ("job-1",)
+    assert calls
+    assert calls[0]["tool_id"] == "kali_bash_kill"
+    assert calls[0]["arguments"]["job_id"] == "job-1"
+    assert calls[0]["execute"] is True
+
+
+def test_g18_cancel_background_jobs_noop_when_execution_disabled(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=None,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-g18",
+            config_path=str(config_path),
+            tools_path="configs/tool-registry.yaml",
+            execute_tools=False,
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "safe_mode", "target": {}},
+    )
+    assert runtime.cancel_background_jobs() == ()
+
+
+def test_g19_schema_fingerprint_tracks_schema_changes() -> None:
+    first = _tool_schema_fingerprint(
+        [
+            {
+                "function": {
+                    "name": "nmap_scan",
+                    "parameters": {"type": "object", "properties": {"ports": {"type": "string"}}},
+                }
+            }
+        ]
+    )
+    second = _tool_schema_fingerprint(
+        [
+            {
+                "function": {
+                    "name": "nmap_scan",
+                    "parameters": {"type": "object", "properties": {"ports": {"type": "array"}}},
+                }
+            }
+        ]
+    )
+    assert first != second
+    assert _tool_schema_fingerprint([]) != first
+
+
+def test_g19_initial_messages_carries_refresh_note_when_catalog_hash_changed() -> None:
+    envelope = {
+        "agent_role": "supervisor",
+        "node_id": "technology_waf",
+        "node_phase": "web_surface_assessment",
+        "system_prompt": "worker",
+        "task_prompt": "",
+        "response_contract": {},
+        "tool_catalog": {
+            "callable_tools": [
+                {
+                    "tool_id": "nmap_scan",
+                    "availability": "available",
+                    "callable": True,
+                    "input_schema": {"type": "object"},
+                }
+            ]
+        },
+    }
+    task = {
+        "task_id": "t1",
+        "worker_kind": "technology_waf",
+        "objective": "verify",
+        "metadata": {"tool_schema_hash": "stale-hash"},
+    }
+    messages = _initial_messages(envelope=envelope, task=task)
+    user = json.loads(messages[1]["content"])
+    assert "tool_catalog_refresh_note" in user
+
+
+def test_g19_context_preflight_marks_manifest_refresh() -> None:
+    catalog = {
+        "bootstrap_tools": [],
+        "callable_tools": [
+            {
+                "tool_id": "nmap_scan",
+                "source": "native_registry",
+                "availability": "available",
+                "callable": True,
+                "requires_human_gate": False,
+                "requires_policy_decision": False,
+            }
+        ],
+        "gated_tools": [],
+        "unavailable_tools": [],
+        "external_mcp_tools": [],
+    }
+    preflight = _tool_preflight(
+        agent_role="supervisor",
+        current_phase="web_surface_assessment",
+        tool_catalog=catalog,
+        tool_manifest_hash="hash-new",
+        recorded_tool_manifest_hash="hash-old",
+    )
+    assert preflight.tool_manifest_refresh_required is True
+    assert preflight.tool_manifest_hash == "hash-new"
+    assert any("manifest changed" in warning for warning in preflight.warnings)
+
+    fresh = _tool_preflight(
+        agent_role="supervisor",
+        current_phase="web_surface_assessment",
+        tool_catalog=catalog,
+        tool_manifest_hash="hash-same",
+        recorded_tool_manifest_hash="hash-same",
+    )
+    assert fresh.tool_manifest_refresh_required is False
+
+
+def test_g18_config_carries_tool_wall_clock_budget() -> None:
+    config = AgentWorkerRunnerConfig(
+        control_plane_url="http://127.0.0.1:8000",
+        engagement_id="eng-g18",
+    )
+    assert config.max_tool_wall_clock_seconds > 0
+
+
+def _aged_action_request(action_request_id: str, age_seconds: float) -> SimpleNamespace:
+    return SimpleNamespace(
+        action_request_id=action_request_id,
+        status=SimpleNamespace(value="waiting_user"),
+        created_at=datetime.now(timezone.utc) - timedelta(seconds=age_seconds),
+        host_run_id="run-1",
+        mission_id="m-1",
+        conversation_id="c-1",
+        graph_run_id="g-1",
+    )
+
+
+def test_g30_gate_timeout_ladder_reminds_then_degrades_then_rejects() -> None:
+    remind = _aged_action_request("ar-remind", DEFAULT_GATE_REMINDER_SECONDS + 60)
+    degrade = _aged_action_request("ar-degrade", DEFAULT_GATE_DEGRADE_SECONDS + 60)
+    reject = _aged_action_request("ar-reject", DEFAULT_GATE_AUTO_REJECT_SECONDS + 60)
+
+    specs = apply_gate_timeout_policy((remind, degrade, reject), ())
+    by_id: dict[str, list[str]] = {}
+    for spec in specs:
+        request_id = str(spec["payload"]["action_request_id"])
+        by_id.setdefault(request_id, []).append(str(spec["event_type"]))
+
+    assert by_id["ar-remind"] == ["action_request.gate_reminder"]
+    assert by_id["ar-degrade"] == ["action_request.gate_degraded"]
+    assert by_id["ar-reject"] == [
+        "action_request.decided",
+        "action_request.gate_timeout_rejected",
+    ]
+    assert specs[0]["actor"] == "system:gate_timeout"
+
+
+def test_g30_gate_timeout_policy_is_idempotent_and_disablable() -> None:
+    request = _aged_action_request("ar-dup", DEFAULT_GATE_REMINDER_SECONDS + 60)
+    marker = SimpleNamespace(
+        payload={"action_request_id": "ar-dup"},
+        event_type="action_request.gate_reminder",
+    )
+    specs = apply_gate_timeout_policy((request,), (marker,))
+    assert specs == ()
+
+    assert apply_gate_timeout_policy((request,), (), policy=GateTimeoutPolicy(enabled=False)) == ()
+
+
+def test_g59_file_edit_patch_applies_verify_and_returns_diff(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    registry = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml"))
+    store = EvidenceStore(tmp_path / "runs" / "run-1")
+    executor = ToolExecutor(store, dry_run=False, registry=registry)
+    target = tmp_path / "script.py"
+    target.write_text('TOKEN = "old"\nprint(TOKEN)\n', encoding="utf-8")
+
+    output = executor.execute(
+        registry.get("file_edit_patch"),
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall(
+                "file_edit_patch",
+                {
+                    "path": str(target),
+                    "operations": [
+                        {
+                            "op": "replace",
+                            "search": 'TOKEN = "old"',
+                            "replace": 'TOKEN = "new"',
+                            "count": 1,
+                        }
+                    ],
+                    "verify": [
+                        {"kind": "contains", "pattern": 'TOKEN = "new"'},
+                        {"kind": "not_contains", "pattern": '"old"'},
+                        {"kind": "regex", "pattern": r'TOKEN\s*=\s*"new"'},
+                    ],
+                },
+            ),
+        ),
+    )
+
+    assert output.status == "success"
+    assert target.read_text(encoding="utf-8") == 'TOKEN = "new"\nprint(TOKEN)\n'
+    payload = json.loads(output.stdout)
+    assert payload["type"] == "file_edit_patch"
+    assert payload["verification"] == [
+        {"index": 0, "kind": "contains", "pattern": 'TOKEN = "new"', "passed": True},
+        {"index": 1, "kind": "not_contains", "pattern": '"old"', "passed": True},
+        {"index": 2, "kind": "regex", "pattern": r'TOKEN\s*=\s*"new"', "passed": True},
+    ]
+    assert payload["diff"].startswith("--- a/script.py")
+    assert payload["before_sha256"] != payload["after_sha256"]
+
+
+def test_g59_file_edit_patch_rejects_missing_search_and_failed_verify(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    registry = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml"))
+    store = EvidenceStore(tmp_path / "runs" / "run-1")
+    executor = ToolExecutor(store, dry_run=False, registry=registry)
+    target = tmp_path / "script.py"
+    target.write_text('TOKEN = "old"\n', encoding="utf-8")
+    tool = registry.get("file_edit_patch")
+
+    missing = executor.execute(
+        tool,
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall(
+                "file_edit_patch",
+                {"path": str(target), "operations": [{"op": "replace", "search": "absent", "replace": "x"}]},
+            ),
+        ),
+    )
+    assert missing.status == "failed"
+    assert "search text not found" in missing.summary
+
+    verify_fail = executor.execute(
+        tool,
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall(
+                "file_edit_patch",
+                {
+                    "path": str(target),
+                    "operations": [{"op": "replace", "search": '"old"', "replace": '"new"'}],
+                    "verify": [{"kind": "contains", "pattern": "still-old"}],
+                },
+            ),
+        ),
+    )
+    assert verify_fail.status == "failed"
+    assert "verification failed" in verify_fail.summary
+    assert target.read_text(encoding="utf-8") == 'TOKEN = "old"\n'
+
+
+class _FakeWorkflowClient:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, object]]] = []
+
+    def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+        self.calls.append((path, payload))
+        if path.endswith("/web-traffic/replay"):
+            modified = bool(
+                payload.get("headers_override")
+                or payload.get("query_params_override")
+                or payload.get("body_override") is not None
+            )
+            return {
+                "exchange_id": "ex-1",
+                "template_id": "tpl-1",
+                "method": str(payload.get("method") or "GET"),
+                "url": str(payload.get("url") or "http://target.test/"),
+                "response_status": 403 if modified else 200,
+                "response_length": 10 if modified else 100,
+                "response_headers": {"Server": "nginx"},
+                "response_preview": "blocked" if modified else "baseline body",
+                "error": "",
+            }
+        if path.endswith("/evidence-diff:compare"):
+            return {
+                "status": {"changed": True, "from": 200, "to": 403},
+                "body_similarity": 0.1,
+                "marker_changed": False,
+                "differential": {},
+            }
+        return {"template_id": "tpl-1"}
+
+
+def test_g41_replay_workflow_captures_modifies_replays_and_records_evidence(
+    tmp_path,
+) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _FakeWorkflowClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-g41",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "safe_mode", "target": {}},
+    )
+
+    result = runtime._call_http_replay_workflow(
+        {
+            "template_id": "tpl-1",
+            "modifications": [{"field": "header:X-Test", "value": "1"}],
+            "canary_markers": ["blocked"],
+        }
+    )
+
+    assert result.output.status == "success"
+    payload = json.loads(result.output.stdout)
+    assert payload["stage"] == "completed"
+    assert payload["baseline"]["status"] == 200
+    assert payload["modified"]["status"] == 403
+    assert payload["status_changed"] is True
+    assert payload["evidence_ready"] is True
+    assert client.calls[0][0].endswith("/web-traffic/replay")
+    assert client.calls[1][0].endswith("/web-traffic/replay")
+    assert client.calls[1][1].get("headers_override") == {"X-Test": "1"}
+    assert any(path.endswith("/evidence-diff:compare") for path, _ in client.calls)
+
+
+def test_g41_replay_workflow_requires_modifications(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-g41",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "safe_mode", "target": {}},
+    )
+    result = runtime._call_http_replay_workflow({"template_id": "tpl-1"})
+    assert result.output.status == "invalid_arguments"
+    assert "modifications" in result.output.summary
+
+
+def test_g42_poc_sandbox_run_isolates_runs_and_cleans_up(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    registry = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml"))
+    store = EvidenceStore(tmp_path / "runs" / "run-1")
+    executor = ToolExecutor(store, dry_run=False, registry=registry)
+    output = executor.execute(
+        registry.get("poc_sandbox_run"),
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall(
+                "poc_sandbox_run",
+                {
+                    "name": "demo",
+                    "script": (
+                        "import json, os\n"
+                        "print(json.loads(os.environ['POC_INPUTS_JSON']))\n"
+                        "open('out.txt', 'w').write('ok')\n"
+                    ),
+                    "inputs": {"x": 1},
+                },
+            ),
+        ),
+    )
+
+    assert output.status == "success"
+    payload = json.loads(output.stdout)
+    assert payload["type"] == "poc_sandbox_run"
+    assert payload["cleaned_up"] is True
+    assert payload["returncode"] == 0
+    assert Path(payload["sandbox_dir"]).exists() is False
+    assert "x" in payload["inputs_keys"]
+    assert payload["stdout_preview"].strip() == "{'x': 1}"
+
+
+def test_g42_poc_sandbox_run_rejects_missing_script(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    registry = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml"))
+    store = EvidenceStore(tmp_path / "runs" / "run-1")
+    executor = ToolExecutor(store, dry_run=False, registry=registry)
+    output = executor.execute(
+        registry.get("poc_sandbox_run"),
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall("poc_sandbox_run", {"name": "empty"}),
+        ),
+    )
+    assert output.status in {"failed", "invalid_arguments"}
+    assert "script" in output.summary

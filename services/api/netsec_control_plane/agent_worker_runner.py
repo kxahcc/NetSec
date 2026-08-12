@@ -70,7 +70,7 @@ INTERACTION_TOOL_IDS = frozenset({"interaction_start", "interaction_poll"})
 ATTACK_CHAIN_TOOL_IDS = frozenset(
     {"attack_chain_view", "attack_chain_advance", "attack_chain_rollback"}
 )
-WEB_TRAFFIC_TOOL_IDS = frozenset({"http_replay", "http_intruder"})
+WEB_TRAFFIC_TOOL_IDS = frozenset({"http_replay", "http_intruder", "http_replay_workflow"})
 BROWSER_SESSION_TOOL_IDS = frozenset(
     {
         "browser_session_create",
@@ -133,6 +133,7 @@ DIRECT_TOOL_PREFERRED = (
     "attack_chain_rollback",
     "http_replay",
     "http_intruder",
+    "http_replay_workflow",
     "browser_session_create",
     "browser_session_observe",
     "browser_session_mark_solved",
@@ -140,6 +141,7 @@ DIRECT_TOOL_PREFERRED = (
     "poc_contract_create",
     "poc_contract_verify",
     "poc_contract_list",
+    "poc_sandbox_run",
     "cve_lookup",
     "action_classify",
     "action_register",
@@ -175,6 +177,7 @@ DIRECT_TOOL_PREFERRED = (
     "httpx_probe",
     "whatweb_fingerprint",
     "curl_http_probe",
+    "file_edit_patch",
     "wafw00f",
     "cdncheck",
     "nuclei_safe_templates",
@@ -271,6 +274,10 @@ class AgentWorkerRunnerConfig:
     # released back to the claimable queue with its accumulated observations,
     # so a stuck worker can never freeze the daemon's claim cycle forever.
     max_task_wall_clock_seconds: float = 1500.0
+    # Hard ceiling for cumulative tool execution time inside one claim.  When
+    # exceeded the worker cancels live background jobs and releases the task
+    # (G18) so leaked listeners/helpers cannot run past the Agent budget.
+    max_tool_wall_clock_seconds: float = 900.0
     max_context_assembly_retries: int = 0
     reason: str = "external agent worker run"
 
@@ -713,7 +720,38 @@ def _run_claimed_task_impl(
     tools = native_tool_runtime_model_tools(include_knowledge=True)
     if config.dynamic_bootstrap_tools:
         tools.extend(_direct_model_tools(envelope=envelope, registry=runtime.registry, cap=64))
+    tool_schema_hash = _tool_schema_fingerprint(tools)
+    recorded_schema_hash = str((task.get("metadata") or {}).get("tool_schema_hash") or "")
+    if recorded_schema_hash and recorded_schema_hash != tool_schema_hash:
+        task_metadata = dict(task.get("metadata") or {})
+        task_metadata["tool_schema_hash"] = tool_schema_hash
+        task_metadata["tool_catalog_refreshed"] = True
+        task = {**task, "metadata": task_metadata}
+        _post_tool_loop_turn(
+            client,
+            config,
+            task_path=task_path,
+            task=task,
+            lease_id=lease_id,
+            worker_id=worker_id,
+            holder_id=holder_id,
+            execution_id=execution_id,
+            turn_index=first_llm_turn,
+            llm_message={"role": "assistant", "content": "Tool catalog refreshed."},
+            status="running",
+            summary="Tool catalog manifest changed; direct schemas were rebuilt.",
+            next_action="Continue with the refreshed tool schemas; re-check tool_detail for changed tools.",
+            update_task=True,
+            release_lease=False,
+            metadata={
+                "tool_schema_hash": tool_schema_hash,
+                "tool_catalog_refreshed": True,
+                "recorded_tool_schema_hash": recorded_schema_hash,
+            },
+        )
+        first_llm_turn += 1
     total_tool_calls = 0
+    total_tool_seconds = 0.0
     total_envelopes = 0
     total_llm_tokens = 0
     turns_since_progress = 0
@@ -830,6 +868,54 @@ def _run_claimed_task_impl(
                     "runner_id": runner_id,
                     "cooperative_pause": True,
                     "steering_message_count": len(steering_messages),
+                },
+            )
+            break
+        if (
+            config.max_tool_wall_clock_seconds > 0
+            and total_tool_seconds >= config.max_tool_wall_clock_seconds
+        ):
+            cancelled_jobs = runtime.cancel_background_jobs()
+            final_status = "deferred"
+            final_summary = _localized(
+                envelope,
+                "Agent worker 工具累计执行时间已达本次认领预算上限，已取消后台任务并释放任务。",
+                "Agent worker cumulative tool execution time reached the per-claim budget; background jobs were cancelled and the task was released.",
+            )
+            final_next_action = _localized(
+                envelope,
+                "缩小工具范围、使用更短时间超时或分批处理，再继续任务。",
+                "Narrow the tool scope, use shorter timeouts, or split the work into smaller tasks before continuing.",
+            )
+            final_blocker = "tool_wall_clock_exceeded"
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                llm_message={"role": "assistant", "content": final_summary},
+                status=final_status,
+                summary=final_summary,
+                next_action=final_next_action,
+                failure_attribution={
+                    "category": "tool_budget_exhausted",
+                    "blockers": (final_blocker,),
+                },
+                repair_actions=("narrow_tool_scope_or_split_task",),
+                update_task=True,
+                release_lease=True,
+                metadata={
+                    "provider": provider_meta,
+                    "route": route_meta,
+                    "runner_id": runner_id,
+                    "tool_wall_clock_seconds": round(total_tool_seconds, 3),
+                    "max_tool_wall_clock_seconds": config.max_tool_wall_clock_seconds,
+                    "cancelled_background_jobs": cancelled_jobs,
                 },
             )
             break
@@ -1551,6 +1637,7 @@ def _run_claimed_task_impl(
                         "contract_failure_count": contract_retry["attempt"],
                         "contract_retry_summary": contract_retry["missing_contract_hint"],
                         "total_turns_consumed": contract_retry["total_turns_consumed"],
+                        "contract_context_refresh_requested": bool(contract_retry.get("refresh_context")),
                         **({"reflection_outcome": reflection_outcome} if reflection_outcome else {}),
                     },
                 )
@@ -1714,9 +1801,11 @@ def _run_claimed_task_impl(
                     "repeat_failure_count": prior_failures,
                 },
             )
+        batch_started = time.perf_counter()
         batch_outcomes = runtime.execute_model_tool_calls_batch(
             tuple((item["raw_call"], item["suppress_reason"]) for item in prepared_calls)
         )
+        total_tool_seconds += time.perf_counter() - batch_started
         first_failure: tuple[dict[str, Any], BaseException] | None = None
         for item, outcome in zip(prepared_calls, batch_outcomes):
             if isinstance(outcome, BaseException):
@@ -2530,6 +2619,43 @@ class _TaskToolRuntime:
                 except Exception as exc:  # noqa: BLE001 - preserved per call
                     outcomes[index] = exc
         return tuple(outcomes)  # type: ignore[return-value]
+
+    def cancel_background_jobs(self) -> tuple[str, ...]:
+        """System-level cancellation of live Kali background jobs (G18).
+
+        Reads the persisted Kali shell state and terminates every live job so
+        a leaked listener/helper cannot keep running after the Agent's tool
+        wall-clock budget is exhausted.  Returns the job ids that were killed.
+        """
+
+        if not self.config.execute_tools:
+            return ()
+        try:
+            state = self.session.load_kali_shell_state() or {}
+        except Exception:  # noqa: BLE001 - cancellation is best-effort.
+            state = {}
+        jobs = state.get("jobs") if isinstance(state.get("jobs"), dict) else {}
+        cancelled: list[str] = []
+        for job_id in tuple(jobs.keys()):
+            try:
+                call_registered_tool(
+                    config_path=self.config.config_path,
+                    tools_path=self.config.tools_path,
+                    tool_id="kali_bash_kill",
+                    arguments={"job_id": str(job_id), "reason": "tool_wall_clock_budget_exceeded"},
+                    execute=True,
+                    confirmed=True,
+                    registry=self.registry,
+                    store=self.store,
+                    session_store=self.session,
+                    scope=self.scope,
+                    mode=self.mode,
+                    require_human_gate_for=self.require_human_gate_for,
+                )
+            except Exception:  # noqa: BLE001 - keep cancelling remaining jobs.
+                continue
+            cancelled.append(str(job_id))
+        return tuple(cancelled)
 
     def _call_tool_runtime(self, tool_id: str, arguments: dict[str, Any]) -> Any:
         if tool_id in AGENT_GRAPH_TOOL_IDS:
@@ -3746,6 +3872,8 @@ class _TaskToolRuntime:
             )
 
     def _call_web_traffic_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        if tool_id == "http_replay_workflow":
+            return self._call_http_replay_workflow(arguments)
         if tool_id == "http_replay":
             return self._call_http_replay(arguments)
         if tool_id == "http_intruder":
@@ -3871,6 +3999,101 @@ class _TaskToolRuntime:
                 command=("web-traffic", "replay", ""),
                 request_arguments=arguments,
             )
+
+    def _call_http_replay_workflow(self, arguments: dict[str, Any]) -> Any:
+        """G41: capture -> modify -> replay -> compare -> evidence workflow."""
+
+        modifications = arguments.get("modifications")
+        if not isinstance(modifications, list) or not modifications:
+            return self._synthetic_result(
+                tool_id="http_replay_workflow",
+                status="invalid_arguments",
+                summary="http_replay_workflow requires a non-empty modifications list.",
+                stdout={"error": "modifications_required"},
+                stderr="modifications_required",
+                command=("web-traffic", "replay-workflow", ""),
+                request_arguments=arguments,
+            )
+        baseline_response = self._call_http_replay(arguments)
+        baseline_payload = baseline_response.output.stdout if hasattr(baseline_response, "output") else {}
+        if isinstance(baseline_payload, str):
+            try:
+                baseline_payload = json.loads(baseline_payload)
+            except json.JSONDecodeError:
+                baseline_payload = {}
+        if baseline_response.output.status != "success":
+            return self._synthetic_result(
+                tool_id="http_replay_workflow",
+                status="failed",
+                summary="http_replay_workflow baseline replay failed; workflow aborted.",
+                stdout={"stage": "baseline", "error": str(baseline_payload.get("error") or "")},
+                stderr=str(baseline_payload.get("error") or "baseline_replay_failed"),
+                command=("web-traffic", "replay-workflow", "baseline"),
+                request_arguments=arguments,
+            )
+        modified_arguments = _apply_replay_modifications(arguments, modifications)
+        modified_response = self._call_http_replay(modified_arguments)
+        modified_payload = modified_response.output.stdout if hasattr(modified_response, "output") else {}
+        if isinstance(modified_payload, str):
+            try:
+                modified_payload = json.loads(modified_payload)
+            except json.JSONDecodeError:
+                modified_payload = {}
+        if modified_response.output.status != "success":
+            return self._synthetic_result(
+                tool_id="http_replay_workflow",
+                status="failed",
+                summary="http_replay_workflow modified replay failed; workflow aborted.",
+                stdout={"stage": "modified", "error": str(modified_payload.get("error") or "")},
+                stderr=str(modified_payload.get("error") or "modified_replay_failed"),
+                command=("web-traffic", "replay-workflow", "modified"),
+                request_arguments=arguments,
+            )
+        baseline_snapshot = _replay_workflow_snapshot(baseline_payload)
+        modified_snapshot = _replay_workflow_snapshot(modified_payload)
+        markers = [str(item) for item in (arguments.get("canary_markers") or ()) if str(item).strip()]
+        differential: dict[str, Any] = {}
+        try:
+            differential = self.client.post_json(
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/evidence-diff:compare",
+                {"baseline": baseline_snapshot, "candidate": modified_snapshot, "markers": markers},
+            )
+        except Exception as exc:  # noqa: BLE001 - comparison failure is observable but not fatal.
+            differential = {"error_type": type(exc).__name__, "error": str(exc)}
+        status_changed = bool((differential.get("status") or {}).get("changed", False))
+        body_changed = bool((differential.get("body_similarity") or 1.0) < 0.999)
+        marker_changed = bool(differential.get("marker_changed", False))
+        evidence_ready = status_changed or body_changed or marker_changed
+        payload = {
+            "type": "http_replay_workflow",
+            "stage": "completed",
+            "baseline": baseline_snapshot,
+            "modified": modified_snapshot,
+            "modifications_applied": modifications,
+            "differential": differential,
+            "status_changed": status_changed,
+            "body_changed": body_changed,
+            "marker_changed": marker_changed,
+            "evidence_ready": evidence_ready,
+            "evidence_hint": (
+                "Bind the response pair to a poc_contract (status/regex/length/canary) and keep the "
+                "differential as before/after evidence."
+                if evidence_ready
+                else "No differential signal detected; try a different modification or verify the target."
+            ),
+        }
+        return self._synthetic_result(
+            tool_id="http_replay_workflow",
+            status="success",
+            summary=(
+                f"Replay workflow completed: HTTP {baseline_snapshot.get('status')} -> "
+                f"HTTP {modified_snapshot.get('status')}; evidence_ready={evidence_ready}."
+            ),
+            stdout=payload,
+            stderr="",
+            command=("web-traffic", "replay-workflow", "compare"),
+            request_arguments=arguments,
+        )
 
     def _call_http_intruder(self, arguments: dict[str, Any]) -> Any:
         payloads = arguments.get("payloads")
@@ -6120,6 +6343,14 @@ def _initial_messages(
     worker_kind_hint = str(task.get("worker_kind") or "")
     if worker_kind_hint in _EVAL_REPORT_WORKER_KINDS:
         required_keys = (*required_keys, "eval_report")
+    recorded_schema_hash = str((task.get("metadata") or {}).get("tool_schema_hash") or "")
+    current_schema_hash = _tool_catalog_schema_fingerprint(envelope)
+    tool_catalog_refreshed = bool(
+        recorded_schema_hash and current_schema_hash and recorded_schema_hash != current_schema_hash
+    )
+    contract_context_refresh = bool(
+        (task.get("metadata") or {}).get("contract_context_refresh_requested")
+    )
     user = {
         "task_id": task.get("task_id"),
         "worker_kind": task.get("worker_kind"),
@@ -6159,6 +6390,29 @@ def _initial_messages(
             else None
         ),
         "direct_tool_names": list(direct_tool_names),
+        **(
+            {
+                "tool_catalog_refresh_note": (
+                    "The Tool catalog manifest changed since this task last ran; direct schemas were rebuilt. "
+                    "Re-check tool_detail before calling previously seen tools and do not reuse stale argument "
+                    "shapes from earlier turns."
+                )
+            }
+            if tool_catalog_refreshed
+            else {}
+        ),
+        **(
+            {
+                "contract_repair_context": (
+                    "Repeated structured-output contract failures triggered a fresh context assembly for this "
+                    "claim. Do not continue prior reasoning that produced malformed JSON; rebuild the final "
+                    "response from the node contract above and emit every required key in a single valid JSON "
+                    "object without markdown fences."
+                )
+            }
+            if contract_context_refresh
+            else {}
+        ),
         "test_identities": list(test_identities),
         "channel_journal": channel_journal_summary or {},
         "conversation_memory": list(envelope.get("conversation_memory") or [])[:12],
@@ -7228,6 +7482,7 @@ def _contract_retry_plan(
         "attempt": attempt,
         "total_turns_consumed": total_turns_consumed,
         "missing_contract_hint": missing_hint,
+        "refresh_context": attempt >= 2,
         "summary": _localized(
             envelope,
             (
@@ -9141,17 +9396,14 @@ def _compact_message_history_for_budget(
             continue
         tail = messages[-tail_size:] if tail_size else []
         prefix = messages[preamble : len(messages) - tail_size] if tail_size else messages[preamble:]
-        summaries: list[str] = []
-        for message in prefix:
-            text = _message_text(message).strip()
-            if not text:
-                continue
-            role = str(message.get("role") or "")
-            label = "tool" if role == "tool" else "assistant"
-            summaries.append(f"{label}: {text[:600]}")
+        summaries = _fold_chain_history(prefix)
         summary_block = (
-            "== Compressed earlier turns (observations remain in envelopes) ==\n"
+            "== Compressed earlier turns (G17 chain compression; full observations remain in envelopes) ==\n"
             + "\n".join(summaries[-12:])
+            + (
+                "\nUse resource_read(netsec://tool-result-envelope/<envelope_id>) to fetch any folded tool "
+                "observation that is still needed for evidence."
+            )
             + "\nIf this compression omitted state needed for the current plan, revise the plan explicitly."
             + "\n== End compressed history =="
         )
@@ -9166,10 +9418,151 @@ def _compact_message_history_for_budget(
     return None, current, False
 
 
+def _fold_chain_history(messages: list[dict[str, Any]]) -> list[str]:
+    """Fold older turns into one-line chain summaries with retrieval backlinks.
+
+    G17: instead of dumping raw tool JSON into the compressed block, each tool
+    message collapses to ``tool <id> <status> <summary>; envelope=<id>`` so the
+    model can fetch the full observation with resource_read when it matters.
+    Assistant messages collapse to their first 300 characters; empty messages
+    are dropped entirely.
+    """
+
+    summaries: list[str] = []
+    for message in messages:
+        role = str(message.get("role") or "")
+        text = _message_text(message).strip()
+        if role == "tool":
+            folded = _fold_tool_message(text)
+            if folded:
+                summaries.append(folded)
+            continue
+        if not text:
+            continue
+        label = "assistant"
+        summaries.append(f"{label}: {_chain_clip(text, 300)}")
+    return summaries
+
+
+def _fold_tool_message(text: str) -> str:
+    payload = _try_json_object(text)
+    if not isinstance(payload, dict):
+        return f"tool: {_chain_clip(text, 300)}"
+    tool_id = str(payload.get("tool_id") or "")
+    status = str(payload.get("status") or "")
+    summary = str(payload.get("summary") or "")
+    envelope_id = str(payload.get("envelope_id") or "")
+    line = f"tool {tool_id} {status}: {_chain_clip(summary, 220)}"
+    if envelope_id:
+        line += f" | resource_read(netsec://tool-result-envelope/{envelope_id})"
+    return line
+
+
+def _chain_clip(text: Any, limit: int) -> str:
+    clean = " ".join(str(text or "").split())
+    if len(clean) <= limit:
+        return clean
+    return clean[: max(0, limit - 12)].rstrip() + " ...[folded]"
+
+
+def _try_json_object(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except (ValueError, TypeError):
+        return None
+
+
+def _apply_replay_modifications(
+    arguments: dict[str, Any],
+    modifications: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Apply field-level request modifications for the replay workflow (G41)."""
+
+    modified = dict(arguments)
+    for modification in modifications:
+        if not isinstance(modification, dict):
+            continue
+        field = str(modification.get("field") or "")
+        value = modification.get("value")
+        if field == "method":
+            modified["method"] = str(value or "")
+        elif field == "url":
+            modified["url"] = str(value or "")
+        elif field == "body":
+            modified["body"] = str(value or "")
+        elif field == "body_type":
+            modified["body_type"] = str(value or "")
+        elif field.startswith("header:"):
+            headers = dict(modified.get("headers") or {})
+            header_name = field.split(":", 1)[1]
+            if value is None or str(value) == "":
+                headers.pop(header_name, None)
+            else:
+                headers[header_name] = str(value)
+            modified["headers"] = headers
+        elif field.startswith("query:"):
+            query_params = dict(modified.get("query_params") or {})
+            query_name = field.split(":", 1)[1]
+            if value is None or str(value) == "":
+                query_params.pop(query_name, None)
+            else:
+                query_params[query_name] = [str(value)]
+            modified["query_params"] = query_params
+    return modified
+
+
+def _replay_workflow_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "url": str(payload.get("url") or ""),
+        "method": str(payload.get("method") or ""),
+        "status": payload.get("response_status"),
+        "length": payload.get("response_length"),
+        "headers": dict(payload.get("response_headers") or {}),
+        "body": str(payload.get("response_preview") or ""),
+    }
+
+
 def _remaining_tool_call_budget(*, used_calls: int, max_calls: int) -> int:
     if max_calls <= 0:
         return 2**31 - 1
     return max(0, max_calls - max(0, used_calls))
+
+
+def _tool_schema_fingerprint(tools: list[dict[str, Any]] | tuple[dict[str, Any], ...]) -> str:
+    """Deterministic fingerprint of the tool schemas sent to the model (G19)."""
+
+    rows = []
+    for tool in tools or ():
+        function = tool.get("function") if isinstance(tool.get("function"), dict) else {}
+        rows.append(
+            (
+                str(function.get("name") or tool.get("name") or ""),
+                str(function.get("parameters") or tool.get("parameters") or ""),
+            )
+        )
+    payload = json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _tool_catalog_schema_fingerprint(envelope: dict[str, Any]) -> str:
+    """Fingerprint of the catalog carried inside an execution envelope (G19)."""
+
+    catalog = envelope.get("tool_catalog") if isinstance(envelope.get("tool_catalog"), dict) else {}
+    rows: list[tuple[str, str, bool, str]] = []
+    for key in ("bootstrap_tools", "callable_tools", "gated_tools", "unavailable_tools", "external_mcp_tools"):
+        for item in tuple(catalog.get(key) or ()):
+            if not isinstance(item, dict):
+                continue
+            rows.append(
+                (
+                    str(item.get("tool_id") or ""),
+                    str(item.get("availability") or ""),
+                    bool(item.get("callable", False)),
+                    str(item.get("input_schema") or ""),
+                )
+            )
+    payload = json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _usage_total_tokens(usage: dict[str, int]) -> int:

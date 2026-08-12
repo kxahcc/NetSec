@@ -46,6 +46,8 @@ class AgentContextToolPreflight(BaseModel):
     strategy: str
     native_tool_runtime_policy: str
     external_mcp_policy: str
+    tool_manifest_hash: str = ""
+    tool_manifest_refresh_required: bool = False
     bootstrap_tool_ids: tuple[str, ...] = Field(default_factory=tuple)
     native_callable_tool_ids: tuple[str, ...] = Field(default_factory=tuple)
     external_mcp_tool_ids: tuple[str, ...] = Field(default_factory=tuple)
@@ -106,6 +108,8 @@ def build_agent_context_plan(
     guidance_policy: Any,
     model_provider: Any | None,
     conversation_memory: Any | None = None,
+    tool_manifest_hash: str = "",
+    recorded_tool_manifest_hash: str = "",
 ) -> AgentContextPackPlan:
     """Build the model-facing retrieval/tool/state plan for a V2 Agent Context Pack.
 
@@ -122,7 +126,13 @@ def build_agent_context_plan(
         host_run=host_run,
         knowledge_query=knowledge_query,
     )
-    tool_preflight = _tool_preflight(agent_role=agent_role, current_phase=current_phase, tool_catalog=tool_catalog)
+    tool_preflight = _tool_preflight(
+        agent_role=agent_role,
+        current_phase=current_phase,
+        tool_catalog=tool_catalog,
+        tool_manifest_hash=tool_manifest_hash,
+        recorded_tool_manifest_hash=recorded_tool_manifest_hash,
+    )
     retrieval_lanes = (
         _knowledge_lane(query_focus, knowledge_query=knowledge_query, knowledge_hits=knowledge_hits),
         _skill_lane(query_focus),
@@ -307,7 +317,14 @@ def _conversation_memory_lane(conversation_memory: Any | None) -> AgentContextRe
     )
 
 
-def _tool_preflight(*, agent_role: str, current_phase: str, tool_catalog: Any) -> AgentContextToolPreflight:
+def _tool_preflight(
+    *,
+    agent_role: str,
+    current_phase: str,
+    tool_catalog: Any,
+    tool_manifest_hash: str = "",
+    recorded_tool_manifest_hash: str = "",
+) -> AgentContextToolPreflight:
     all_tools = list(_get(tool_catalog, "bootstrap_tools", ()) or ())
     callable_tools = list(_get(tool_catalog, "callable_tools", ()) or ())
     gated_tools = list(_get(tool_catalog, "gated_tools", ()) or ())
@@ -357,6 +374,16 @@ def _tool_preflight(*, agent_role: str, current_phase: str, tool_catalog: Any) -
         warnings.append("External MCP tools are visible only through approved and enabled parent servers; native Kali tools remain Tool Runtime capabilities.")
     if not callable_tools:
         warnings.append("No callable native tools are visible; Agent should use tool_search/tool_detail and create a repair action before execution.")
+    manifest_refresh_required = bool(
+        tool_manifest_hash
+        and recorded_tool_manifest_hash
+        and tool_manifest_hash != recorded_tool_manifest_hash
+    )
+    if manifest_refresh_required:
+        warnings.append(
+            "Tool catalog manifest changed since the recorded host context; direct schemas were rebuilt and the "
+            "Agent should re-check tool_detail before calling previously seen tools."
+        )
     return AgentContextToolPreflight(
         strategy=(
             "Expose built-in function-call tools first (tool_search, tool_detail, resource_read, prompt_get, online_search, tool_call), "
@@ -364,6 +391,8 @@ def _tool_preflight(*, agent_role: str, current_phase: str, tool_catalog: Any) -
         ),
         native_tool_runtime_policy="Use native Tool Runtime for Kali shell, files, web search/Knowledge, scanners, Metasploit, listeners, and helper artifacts.",
         external_mcp_policy="Never wrap local Kali tools as external MCP by default; discover/review/call user-provided MCP connectors through the explicit external channel.",
+        tool_manifest_hash=tool_manifest_hash,
+        tool_manifest_refresh_required=manifest_refresh_required,
         bootstrap_tool_ids=tuple(str(_get(tool, "tool_id", "")) for tool in all_tools if _get(tool, "tool_id", "")),
         native_callable_tool_ids=tuple(
             str(_get(tool, "tool_id", ""))
@@ -516,6 +545,9 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
             "httpx_probe",
             "whatweb_fingerprint",
             "curl_http_probe",
+            "file_edit_patch",
+            "http_replay_workflow",
+            "poc_sandbox_run",
         )
     if agent_role == "web_asset_intelligence":
         if current_phase in {"asset_discovery", "scope_confirmation", "asset_review"}:
@@ -530,6 +562,9 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
             "httpx_probe",
             "whatweb_fingerprint",
             "curl_http_probe",
+            "file_edit_patch",
+            "http_replay_workflow",
+            "poc_sandbox_run",
             *knowledge_tools,
             *skill_tools,
         )
@@ -539,6 +574,9 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
             "kali_bash_exec",
             "local_file_read",
             "local_file_write_artifact",
+            "file_edit_patch",
+            "http_replay_workflow",
+            "poc_sandbox_run",
             *knowledge_tools,
             *skill_tools,
             "nmap_scan",

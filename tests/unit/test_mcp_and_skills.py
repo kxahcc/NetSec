@@ -494,7 +494,7 @@ def test_host_tool_runtime_manifest_describes_native_boundary(tmp_path: Path) ->
         registry=registry,
         config_path=config,
         tools_path="configs/tool-registry.yaml",
-        config=HostToolRuntimeManifestConfig(phase="service_enumeration", mode="safe_mode"),
+        config=HostToolRuntimeManifestConfig(phase="service_enumeration", mode="safe_mode", max_tools=64),
         client_snapshot={"kind": "native_tool_runtime_client"},
     ).as_dict()
 
@@ -1065,7 +1065,9 @@ def test_cli_mcp_tools_and_skills_list(tmp_path: Path, capsys) -> None:
     assert main(["--config", str(config), "tool-runtime", "tools", "--phase", "service_enumeration"]) == 0
     assert "nmap_service_scan" in capsys.readouterr().out
 
-    assert main(["--config", str(config), "tool-runtime", "manifest", "--phase", "service_enumeration"]) == 0
+    assert main(
+        ["--config", str(config), "tool-runtime", "manifest", "--phase", "service_enumeration", "--max-tools", "64"]
+    ) == 0
     manifest_out = capsys.readouterr().out
     assert "NetSec Agent Tool Runtime Manifest" in manifest_out
     assert "nmap_service_scan" in manifest_out

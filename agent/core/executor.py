@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import difflib
+import hashlib
 import json
 import os
 import re
@@ -8,9 +10,11 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
+from uuid import uuid4
 
 from agent.integrations.metasploit import (
     MetasploitRPCClient,
@@ -113,6 +117,8 @@ class ToolExecutor:
             "local_file_read": _build_local_file_read,
             "local_file_list": _build_local_file_list,
             "local_file_write_artifact": _build_local_file_write_artifact,
+            "file_edit_patch": _build_file_edit_patch,
+            "poc_sandbox_run": _build_poc_sandbox_run,
             "target_shell_command": _build_target_shell_command,
             "smbclient_enum": _build_smbclient_enum,
             "enum4linux_ng": _build_enum4linux_ng,
@@ -244,6 +250,8 @@ class ToolExecutor:
             "local_file_read",
             "local_file_list",
             "local_file_write_artifact",
+            "file_edit_patch",
+            "poc_sandbox_run",
             "target_shell_command",
         }:
             return self._execute_local_internal(tool, plan, arguments, command, started_at)
@@ -704,6 +712,169 @@ class ToolExecutor:
                 stderr = ""
                 returncode = 0
                 status = "success"
+            elif tool.id == "file_edit_patch":
+                path = _resolve_local_path(_required(arguments, "path"), allow_artifact_write=True)
+                if not path.exists() or not path.is_file():
+                    raise ToolExecutionError(f"file_edit_patch target does not exist or is not a file: {path}")
+                raw_operations = arguments.get("operations")
+                if not isinstance(raw_operations, list) or not raw_operations:
+                    raise ToolExecutionError("file_edit_patch requires a non-empty operations list")
+                before = path.read_text(encoding="utf-8", errors="replace")
+                current = before
+                applied: list[dict[str, Any]] = []
+                for index, operation in enumerate(raw_operations):
+                    if not isinstance(operation, dict):
+                        raise ToolExecutionError(f"file_edit_patch operation {index} must be an object")
+                    op = str(operation.get("op") or "replace")
+                    search = str(operation.get("search") or "")
+                    replace = str(operation.get("replace") or "")
+                    if op != "replace" or not search:
+                        raise ToolExecutionError(
+                            f"file_edit_patch operation {index} must use op=replace with a non-empty search"
+                        )
+                    count = _bounded_int(operation.get("count"), default=1, minimum=0, maximum=10000)
+                    occurrences = current.count(search)
+                    if occurrences == 0:
+                        raise ToolExecutionError(f"file_edit_patch operation {index} search text not found")
+                    if count > 0 and occurrences < count:
+                        raise ToolExecutionError(
+                            f"file_edit_patch operation {index} expected {count} occurrence(s) but found {occurrences}"
+                        )
+                    current = current.replace(search, replace, count if count > 0 else -1)
+                    applied.append(
+                        {
+                            "index": index,
+                            "op": op,
+                            "occurrences_found": occurrences,
+                            "replacements": occurrences if count == 0 else min(count, occurrences),
+                            "search_chars": len(search),
+                            "replace_chars": len(replace),
+                        }
+                    )
+                verification: list[dict[str, Any]] = []
+                raw_verify = arguments.get("verify")
+                if isinstance(raw_verify, list):
+                    for vindex, check in enumerate(raw_verify):
+                        if not isinstance(check, dict):
+                            continue
+                        kind = str(check.get("kind") or "")
+                        pattern = str(check.get("pattern") or "")
+                        if kind == "contains":
+                            passed = pattern in current
+                        elif kind == "not_contains":
+                            passed = pattern not in current
+                        elif kind == "regex":
+                            try:
+                                passed = re.search(pattern, current) is not None
+                            except re.error as exc:
+                                raise ToolExecutionError(
+                                    f"file_edit_patch verify {vindex} invalid regex: {exc}"
+                                ) from exc
+                        else:
+                            raise ToolExecutionError(
+                                f"file_edit_patch verify {vindex} unknown kind {kind!r}"
+                            )
+                        verification.append(
+                            {"index": vindex, "kind": kind, "pattern": pattern, "passed": passed}
+                        )
+                    failed = [row for row in verification if not row["passed"]]
+                    if failed:
+                        raise ToolExecutionError(
+                            "file_edit_patch verification failed: "
+                            + ", ".join(f"{row['kind']}:{row['pattern']}" for row in failed)
+                        )
+                if current == before:
+                    raise ToolExecutionError("file_edit_patch produced no change; adjust the search text")
+                path.write_text(current, encoding="utf-8", errors="replace")
+                stdout = json_dumps(
+                    {
+                        "type": "file_edit_patch",
+                        "path": str(path),
+                        "operations_applied": applied,
+                        "verification": verification,
+                        "before_sha256": hashlib.sha256(before.encode("utf-8")).hexdigest(),
+                        "after_sha256": hashlib.sha256(current.encode("utf-8")).hexdigest(),
+                        "diff": redact_text(_unified_diff(before, current, path.name)),
+                        "bytes": len(current.encode("utf-8")),
+                    }
+                )
+                stderr = ""
+                returncode = 0
+                status = "success"
+            elif tool.id == "poc_sandbox_run":
+                name = _safe_poc_name(str(arguments.get("name") or "poc"))
+                script = str(arguments.get("script") or "").strip()
+                if not script:
+                    raise ToolExecutionError("poc_sandbox_run requires a non-empty script")
+                sandbox_root = (
+                    self.evidence_store.run_dir / "poc-sandbox" / f"{name}-{uuid4().hex[:8]}"
+                ).resolve()
+                if not _is_relative_to_any(sandbox_root, (self.evidence_store.run_dir.resolve(),)):
+                    raise ToolExecutionError("poc_sandbox_run sandbox path escaped the run directory")
+                sandbox_root.mkdir(parents=True, exist_ok=True)
+                script_path = sandbox_root / "main.py"
+                script_path.write_text(script, encoding="utf-8")
+                inputs = arguments.get("inputs") if isinstance(arguments.get("inputs"), dict) else {}
+                (sandbox_root / "inputs.json").write_text(
+                    json_dumps(inputs),
+                    encoding="utf-8",
+                )
+                timeout = _effective_tool_timeout(tool, arguments)
+                env = dict(os.environ)
+                env["POC_INPUTS_JSON"] = json_dumps(inputs)
+                env["POC_SANDBOX_DIR"] = str(sandbox_root)
+                try:
+                    completed = subprocess.run(
+                        [sys.executable, str(script_path)],
+                        cwd=sandbox_root,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=timeout,
+                        errors="replace",
+                    )
+                    returncode = completed.returncode
+                    stdout_text = completed.stdout
+                    stderr_text = completed.stderr
+                    status = "success" if returncode == 0 else "failed"
+                except subprocess.TimeoutExpired as exc:
+                    returncode = None
+                    stdout_text = _timeout_stream_to_text(exc.stdout)
+                    stderr_text = _timeout_stream_to_text(exc.stderr) or (
+                        f"poc_sandbox_run timed out after {timeout}s"
+                    )
+                    status = "timeout"
+                stdout_artifact = self.evidence_store.write_tool_artifact(
+                    tool.id, "poc-stdout", stdout_text, suffix="out"
+                )
+                stderr_artifact = self.evidence_store.write_tool_artifact(
+                    tool.id, "poc-stderr", stderr_text, suffix="err"
+                )
+                cleaned_up = False
+                if _truthy(arguments.get("cleanup", True)):
+                    shutil.rmtree(sandbox_root, ignore_errors=True)
+                    cleaned_up = True
+                stdout = json_dumps(
+                    {
+                        "type": "poc_sandbox_run",
+                        "name": name,
+                        "sandbox_dir": str(sandbox_root),
+                        "script_path": str(script_path),
+                        "returncode": returncode,
+                        "status": status,
+                        "stdout_preview": redact_text(stdout_text[:8000]),
+                        "stderr_preview": redact_text(stderr_text[:4000]),
+                        "stdout_artifact": str(stdout_artifact),
+                        "stderr_artifact": str(stderr_artifact),
+                        "inputs_keys": sorted(str(key) for key in inputs.keys()),
+                        "cleaned_up": cleaned_up,
+                        "policy": (
+                            "Run inside the isolated sandbox directory with bounded timeout; output artifacts "
+                            "persist in the run evidence store even after cleanup."
+                        ),
+                    }
+                )
+                stderr = ""
             else:
                 raise ToolExecutionError(f"Unsupported local internal tool: {tool.id}")
         except subprocess.TimeoutExpired as exc:
@@ -717,7 +888,11 @@ class ToolExecutor:
             stderr = f"{type(exc).__name__}: {exc}"
             returncode = 1
 
-        stdout = redact_text(str(stdout))
+        stdout = (
+            str(stdout)
+            if tool.id in {"file_edit_patch", "poc_sandbox_run"}
+            else redact_text(str(stdout))
+        )
         stderr = redact_text(str(stderr))
         if status == "success" and _stderr_indicates_execution_failure(stderr):
             status = "failed"
@@ -2144,6 +2319,28 @@ def _build_local_file_write_artifact(tool: ToolSpec, args: dict[str, Any]) -> Co
     return CommandPlan(argv=["internal-local-file-write-artifact", path])
 
 
+def _build_file_edit_patch(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    path = str(args.get("path") or "")
+    operations = args.get("operations")
+    if not path:
+        raise ToolExecutionError("Missing required argument: path")
+    if not isinstance(operations, list) or not operations:
+        raise ToolExecutionError("file_edit_patch requires a non-empty operations list")
+    return CommandPlan(argv=["internal-file-edit-patch", path])
+
+
+def _build_poc_sandbox_run(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    name = _safe_poc_name(str(args.get("name") or "poc"))
+    if not str(args.get("script") or "").strip():
+        raise ToolExecutionError("poc_sandbox_run requires a non-empty script")
+    return CommandPlan(argv=["internal-poc-sandbox-run", name])
+
+
+def _safe_poc_name(value: str) -> str:
+    safe = "".join(ch if ch.isalnum() or ch in {"-", "_", "."} else "_" for ch in str(value).strip())
+    return (safe[:64] or "poc").strip(".")
+
+
 def _build_target_shell_command(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     raw_command = _required(args, "command")
     target = _required(args, "target")
@@ -3177,6 +3374,21 @@ def _relative_after_artifacts(path: Path) -> Path:
         if index >= 0 and index + len(marker) < len(parts):
             return Path(*parts[index + len(marker) :])
     return Path(path.name)
+
+
+def _unified_diff(before: str, after: str, name: str) -> str:
+    before_lines = before.splitlines(keepends=True)
+    after_lines = after.splitlines(keepends=True)
+    diff_lines = list(
+        difflib.unified_diff(
+            before_lines,
+            after_lines,
+            fromfile=f"a/{name}",
+            tofile=f"b/{name}",
+            lineterm="\n",
+        )
+    )
+    return "".join(diff_lines)[:20000]
 
 
 def _allowed_local_roots(*, include_tool_roots: bool = False) -> tuple[Path, ...]:
