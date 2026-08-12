@@ -37,6 +37,10 @@ class _FakeControlPlaneClient:
                     {"engagement_id": "eng-healthy"},
                 ]
             }
+        if path.endswith("/agent-runtime/worker-pool"):
+            return {"policy": {"enabled": True, "paused": False}}
+        if path.endswith("/agent-runtime?lightweight=1"):
+            return {"tasks": [{"task_id": "ready-task", "status": "ready"}]}
         raise AssertionError(path)
 
     def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:

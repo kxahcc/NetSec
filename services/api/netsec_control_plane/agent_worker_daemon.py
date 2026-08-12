@@ -10,7 +10,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from .agent_worker_runner import AgentWorkerExecutionError, AgentWorkerRunnerConfig, run_agent_worker_runner
+from .agent_worker_runner import (
+    AgentWorkerExecutionError,
+    AgentWorkerRunnerConfig,
+    _TaskExecutionTrace,
+    run_agent_worker_runner,
+)
 from .agent_runtime_config import load_agent_runtime_limits
 from .worker_pool_runner import UrlLibJsonHttpClient
 
@@ -410,7 +415,11 @@ class AgentWorkerDaemon:
             import traceback
 
             traceback.print_exc(file=sys.stderr)
-            raise AgentWorkerExecutionError(stage="daemon_worker", cause=exc) from exc
+            raise AgentWorkerExecutionError(
+                stage="daemon_worker",
+                cause=exc,
+                trace=_TaskExecutionTrace(stage="daemon_worker"),
+            ) from exc
 
     def _continue_authoritative_graphs(self, client: UrlLibJsonHttpClient, *, engagement_id: str, tasks: tuple[Any, ...]) -> None:
         if not tasks:

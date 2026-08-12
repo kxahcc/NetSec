@@ -266,6 +266,7 @@ def test_control_plane_api_uses_sql_store_when_database_url_is_configured() -> N
         assert events_response.status_code == 200
         assert [event["event_type"] for event in events_response.json()["events"]] == [
             "engagement.created",
+            "agent_runtime.worker_pool_configured",
             "assets.ingested",
             "assets.approved",
         ]
@@ -306,6 +307,7 @@ def test_control_plane_api_persists_passive_discovery_results_with_sql_store() -
         assert [asset["value"] for asset in assets_response.json()["assets"]] == ["example.test"]
         assert [event["event_type"] for event in events_response.json()["events"]] == [
             "engagement.created",
+            "agent_runtime.worker_pool_configured",
             "passive_discovery.completed",
             "assets.ingested",
         ]

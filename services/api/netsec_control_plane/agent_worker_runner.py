@@ -42,6 +42,7 @@ from netsec_v2_contracts import ToolResourceReadResponse
 
 from .agent_graph import AgentGraphSnapshot, render_graph_text
 from .agent_interrupts import agent_task_interrupt_requested, clear_agent_task_interrupt
+from .context_planner import _required_tool_ids
 from .worker_pool_runner import UrlLibJsonHttpClient
 
 
@@ -684,7 +685,7 @@ def _run_claimed_task_impl(
     trace.model = str(provider_meta.get("model") or "")
     trace.route = str(provider_meta.get("selected_route") or "")
     trace.stage = "prompt_assembly"
-    direct_tool_names = _direct_tool_names(envelope=envelope, registry=runtime.registry, cap=20)
+    direct_tool_names = _direct_tool_names(envelope=envelope, registry=runtime.registry, cap=64)
     test_identity_summaries = runtime.fetch_test_identity_summaries()
     channel_journal_summary = _fetch_channel_journal_summary(client, config.engagement_id)
     messages = _initial_messages(
@@ -698,7 +699,7 @@ def _run_claimed_task_impl(
         _clear_agent_inbox(client, config, task_path=task_path, task=task)
     tools = native_tool_runtime_model_tools(include_knowledge=True)
     if config.dynamic_bootstrap_tools:
-        tools.extend(_direct_model_tools(envelope=envelope, cap=20))
+        tools.extend(_direct_model_tools(envelope=envelope, registry=runtime.registry, cap=64))
     total_tool_calls = 0
     total_envelopes = 0
     total_llm_tokens = 0
@@ -5758,55 +5759,74 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
     return base
 
 
+def _role_required_tool_ids(envelope: dict[str, Any]) -> frozenset[str]:
+    role = str(envelope.get("agent_role") or "").strip()
+    phase = str(envelope.get("node_phase") or "").strip().lower()
+    return frozenset(
+        str(item)
+        for item in _required_tool_ids(role, phase)
+        if str(item).strip()
+    )
+
+
 def _direct_model_tools(
     *,
     envelope: dict[str, Any],
     registry: ToolRegistry | None = None,
-    cap: int = 20,
+    cap: int = 64,
 ) -> list[dict[str, Any]]:
     """Return bounded native/MCP function schemas the model can call directly.
 
     Mature coding agents expose their real tool set with schemas instead of
     forcing every call through a discover-then-nest wrapper.  We keep the
-    discovery tools for the long tail, but also expose a phase-bounded,
-    availability-checked subset (Agent coordination, Skill, native Kali
-    adapters and approved MCP tools) so the model can call them by name.
+    discovery tools for the long tail, but also expose the harness tools
+    (Agent coordination, Skill, interaction, attack-chain), every role-required
+    tool (scanning/validation workhorses stay callable by name), approved MCP
+    tools and the remaining phase-scoped adapters up to ``cap``.  Required
+    tools bypass the cap so a role can never lose its core toolkit merely
+    because the catalog grew.
     """
 
     catalog = envelope.get("tool_catalog") if isinstance(envelope.get("tool_catalog"), dict) else {}
     rows: dict[str, dict[str, Any]] = {}
-    for key in ("callable_tools", "external_mcp_tools"):
+    # Agent/product coordination and Skill tools are part of the harness and
+    # must be visible to every role regardless of phase filters.  They are
+    # registered through the Tool Runtime registry when it is available; the
+    # catalog may also carry them, in which case the rows above already have
+    # them.
+    product_tool_ids = {
+        str(item)
+        for item in (
+            *AGENT_GRAPH_TOOL_IDS,
+            *INTERACTION_TOOL_IDS,
+            *ATTACK_CHAIN_TOOL_IDS,
+            "cve_lookup",
+            "skill_search",
+            "skill_load",
+            "skill_unload",
+            "skill_suggest",
+            "skill_chain",
+        )
+    }
+    for key in ("callable_tools", "gated_tools", "external_mcp_tools"):
         for item in catalog.get(key) or ():
             if not isinstance(item, dict):
                 continue
             tool_id = str(item.get("tool_id") or "").strip()
             if not tool_id or tool_id in BOOTSTRAP_TOOL_IDS or tool_id in NATIVE_KNOWLEDGE_TOOL_IDS:
                 continue
-            if not bool(item.get("callable", True)):
+            if not bool(item.get("callable", True)) and key != "gated_tools":
+                continue
+            if str(item.get("availability") or "").lower() == "missing":
+                continue
+            if not bool(item.get("visible_to_llm", True)):
                 continue
             rows[tool_id] = item
     if registry is not None:
-        # Agent/product coordination and Skill tools must be visible to every
-        # role regardless of phase filters: they are the harness itself, not
-        # target-facing capabilities.
-        product_tool_ids = {
-            str(item)
-            for item in (
-                *AGENT_GRAPH_TOOL_IDS,
-                *INTERACTION_TOOL_IDS,
-                *ATTACK_CHAIN_TOOL_IDS,
-                "cve_lookup",
-                "skill_search",
-                "skill_load",
-                "skill_unload",
-                "skill_suggest",
-                "skill_chain",
-            )
-        }
         for tool in registry.to_deepseek_tools():
             function = tool.get("function") if isinstance(tool.get("function"), dict) else {}
             name = str(function.get("name") or "")
-            if name not in product_tool_ids or name in rows:
+            if name in rows or (name not in product_tool_ids and name not in _role_required_tool_ids(envelope)):
                 continue
             rows[name] = {
                 "tool_id": name,
@@ -5822,6 +5842,12 @@ def _direct_model_tools(
         return []
 
     current_phase = str(envelope.get("node_phase") or "").strip().lower()
+    role = str(envelope.get("agent_role") or "").strip().lower()
+    # Host pentest drives the widest workhorse set (port + Web branches in one
+    # loop) and already gets a 64-tool catalog; other roles keep a bounded
+    # direct set so the preflight token estimate stays low while role-required
+    # tools still bypass the cap below.
+    effective_cap = 64 if role == "host_pentest" else min(cap, 20)
 
     def _phase_overlap(row: dict[str, Any]) -> bool:
         if not current_phase:
@@ -5844,15 +5870,29 @@ def _direct_model_tools(
         (row for row in rows.values() if str(row.get("tool_id") or "") in DIRECT_TOOL_PREFERRED),
         key=lambda row: (DIRECT_TOOL_PREFERRED.index(str(row.get("tool_id") or "")), str(row.get("tool_id") or "")),
     )
+    role_required = _role_required_tool_ids(envelope)
+    required_rows = sorted(
+        (rows[tool_id] for tool_id in role_required if tool_id in rows),
+        key=lambda row: (
+            DIRECT_TOOL_PREFERRED.index(str(row.get("tool_id") or ""))
+            if str(row.get("tool_id") or "") in DIRECT_TOOL_PREFERRED
+            else 999,
+            str(row.get("tool_id") or ""),
+        ),
+    )
     mcp_rows = sorted(
         (row for row in rows.values() if str(row.get("source") or "") == "external_mcp"),
         key=lambda row: str(row.get("tool_id") or ""),
     )
     others = sorted(rows.values(), key=_sort_key)
 
-    def _append(row: dict[str, Any]) -> None:
+    def _append(row: dict[str, Any], *, required: bool = False) -> None:
         tool_id = str(row.get("tool_id") or "")
-        if tool_id in seen or len(result) >= cap:
+        if tool_id in seen:
+            return
+        if not required and len(result) >= effective_cap:
+            return
+        if len(result) >= effective_cap + 32:
             return
         schema = row.get("input_schema") if isinstance(row.get("input_schema"), dict) else {}
         if not schema and row.get("input_keys"):
@@ -5903,6 +5943,8 @@ def _direct_model_tools(
     # first so they survive the cap even as the tool registry grows.
     for row in product_rows:
         _append(row)
+    for row in required_rows:
+        _append(row, required=True)
     for row in mcp_rows:
         _append(row)
     for row in others:
@@ -5914,7 +5956,7 @@ def _direct_tool_names(
     *,
     envelope: dict[str, Any],
     registry: ToolRegistry | None = None,
-    cap: int = 20,
+    cap: int = 64,
 ) -> tuple[str, ...]:
     return tuple(
         str((item.get("function") or {}).get("name") or "")

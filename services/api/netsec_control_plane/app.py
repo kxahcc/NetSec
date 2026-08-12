@@ -5985,49 +5985,50 @@ def create_app(
         engagement_id: str,
         request: AgentRuntimeTaskClaimRequest,
     ) -> AgentRuntimeTaskClaimResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        task, skipped_task_ids, reason = claimable_task_from_snapshot(snapshot, request)
-        if task is None:
-            return AgentRuntimeTaskClaimResponse(
-                engagement_id=engagement_id,
-                claimed=False,
-                skipped_task_ids=skipped_task_ids,
-                reason=reason,
-                snapshot=snapshot,
+        with _engagement_claim_lock(engagement_id):
+            snapshot = current_engagement_agent_runtime(engagement_id)
+            task, skipped_task_ids, reason = claimable_task_from_snapshot(snapshot, request)
+            if task is None:
+                return AgentRuntimeTaskClaimResponse(
+                    engagement_id=engagement_id,
+                    claimed=False,
+                    skipped_task_ids=skipped_task_ids,
+                    reason=reason,
+                    snapshot=snapshot,
+                )
+            leased_task = task_with_lease(
+                task,
+                AgentRuntimeTaskLeaseRequest(
+                    worker_id=request.worker_id or task.worker_kind,
+                    holder_id=request.holder_id,
+                    ttl_seconds=request.ttl_seconds,
+                    actor_id=request.actor_id,
+                    note=request.note,
+                ),
             )
-        leased_task = task_with_lease(
-            task,
-            AgentRuntimeTaskLeaseRequest(
-                worker_id=request.worker_id or task.worker_kind,
-                holder_id=request.holder_id,
-                ttl_seconds=request.ttl_seconds,
-                actor_id=request.actor_id,
-                note=request.note,
-            ),
-        )
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.task_leased",
-            actor=request.actor_id,
-            run_id=leased_task.host_run_id,
-            payload={
-                "task_id": task.task_id,
-                "lease": leased_task.lease.model_dump(mode="json") if leased_task.lease else None,
-                "worker_id": request.worker_id or task.worker_kind,
-                "holder_id": request.holder_id,
-                "note": request.note,
-                "claim_next": True,
-                "claim_criteria": {
-                    "agent_role": request.agent_role,
-                    "worker_kind": request.worker_kind,
-                    "execution_owner": request.execution_owner,
-                    "target_asset_ids": list(request.target_asset_ids),
-                    "host_run_id": request.host_run_id,
-                    "include_planned": request.include_planned,
-                    "include_waiting_user": request.include_waiting_user,
+            event = active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.task_leased",
+                actor=request.actor_id,
+                run_id=leased_task.host_run_id,
+                payload={
+                    "task_id": task.task_id,
+                    "lease": leased_task.lease.model_dump(mode="json") if leased_task.lease else None,
+                    "worker_id": request.worker_id or task.worker_kind,
+                    "holder_id": request.holder_id,
+                    "note": request.note,
+                    "claim_next": True,
+                    "claim_criteria": {
+                        "agent_role": request.agent_role,
+                        "worker_kind": request.worker_kind,
+                        "execution_owner": request.execution_owner,
+                        "target_asset_ids": list(request.target_asset_ids),
+                        "host_run_id": request.host_run_id,
+                        "include_planned": request.include_planned,
+                        "include_waiting_user": request.include_waiting_user,
+                    },
                 },
-            },
-        )
+            )
         return AgentRuntimeTaskClaimResponse(
             engagement_id=engagement_id,
             claimed=True,
@@ -6102,64 +6103,65 @@ def create_app(
                         },
                     )
                 )
-        assignments: list[AgentRuntimeSchedulerAssignment] = []
-        claim_reason = "scheduler tick completed"
-        for index in range(request.max_claims):
-            snapshot = current_engagement_agent_runtime(engagement_id)
-            task, claim_skipped, claim_reason = claimable_task_for_scheduler_tick(snapshot, request)
-            skipped_task_ids.extend(claim_skipped)
-            if task is None:
-                break
-            worker_id = f"{request.worker_id_prefix}-{task.worker_kind}-{index + 1}"
-            holder_id = f"{request.holder_prefix}-{task.worker_kind}-{index + 1}"
-            leased_task = task_with_lease(
-                task,
-                AgentRuntimeTaskLeaseRequest(
-                    worker_id=worker_id,
-                    holder_id=holder_id,
-                    ttl_seconds=request.ttl_seconds,
-                    actor_id=request.actor_id,
-                    note=request.reason,
-                ),
-            )
-            event = active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.task_leased",
-                actor=request.actor_id,
-                run_id=leased_task.host_run_id,
-                payload={
-                    "task_id": task.task_id,
-                    "lease": leased_task.lease.model_dump(mode="json") if leased_task.lease else None,
-                    "worker_id": worker_id,
-                    "holder_id": holder_id,
-                    "note": request.reason,
-                    "claim_next": True,
-                    "scheduler_tick_id": tick_id,
-                    "claim_criteria": {
-                        "agent_roles": list(request.agent_roles),
-                        "worker_kinds": list(request.worker_kinds),
-                        "target_asset_ids": list(request.target_asset_ids),
-                        "host_run_id": request.host_run_id,
-                        "include_planned": request.include_planned,
-                        "include_waiting_user": request.include_waiting_user,
-                        "max_active_leases": request.max_active_leases,
-                        "per_role_limit": request.per_role_limit,
-                    },
-                },
-            )
-            events.append(event)
-            assignments.append(
-                AgentRuntimeSchedulerAssignment(
-                    task_id=leased_task.task_id,
-                    agent_role=leased_task.agent_role,
-                    worker_kind=leased_task.worker_kind,
-                    holder_id=holder_id,
-                    worker_id=worker_id,
-                    lease_id=leased_task.lease.lease_id if leased_task.lease else "",
-                    target_asset_ids=leased_task.target_asset_ids,
-                    host_run_id=leased_task.host_run_id,
+        with _engagement_claim_lock(engagement_id):
+            assignments: list[AgentRuntimeSchedulerAssignment] = []
+            claim_reason = "scheduler tick completed"
+            for index in range(request.max_claims):
+                snapshot = current_engagement_agent_runtime(engagement_id)
+                task, claim_skipped, claim_reason = claimable_task_for_scheduler_tick(snapshot, request)
+                skipped_task_ids.extend(claim_skipped)
+                if task is None:
+                    break
+                worker_id = f"{request.worker_id_prefix}-{task.worker_kind}-{index + 1}"
+                holder_id = f"{request.holder_prefix}-{task.worker_kind}-{index + 1}"
+                leased_task = task_with_lease(
+                    task,
+                    AgentRuntimeTaskLeaseRequest(
+                        worker_id=worker_id,
+                        holder_id=holder_id,
+                        ttl_seconds=request.ttl_seconds,
+                        actor_id=request.actor_id,
+                        note=request.reason,
+                    ),
                 )
-            )
+                event = active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.task_leased",
+                    actor=request.actor_id,
+                    run_id=leased_task.host_run_id,
+                    payload={
+                        "task_id": task.task_id,
+                        "lease": leased_task.lease.model_dump(mode="json") if leased_task.lease else None,
+                        "worker_id": worker_id,
+                        "holder_id": holder_id,
+                        "note": request.reason,
+                        "claim_next": True,
+                        "scheduler_tick_id": tick_id,
+                        "claim_criteria": {
+                            "agent_roles": list(request.agent_roles),
+                            "worker_kinds": list(request.worker_kinds),
+                            "target_asset_ids": list(request.target_asset_ids),
+                            "host_run_id": request.host_run_id,
+                            "include_planned": request.include_planned,
+                            "include_waiting_user": request.include_waiting_user,
+                            "max_active_leases": request.max_active_leases,
+                            "per_role_limit": request.per_role_limit,
+                        },
+                    },
+                )
+                events.append(event)
+                assignments.append(
+                    AgentRuntimeSchedulerAssignment(
+                        task_id=leased_task.task_id,
+                        agent_role=leased_task.agent_role,
+                        worker_kind=leased_task.worker_kind,
+                        holder_id=holder_id,
+                        worker_id=worker_id,
+                        lease_id=leased_task.lease.lease_id if leased_task.lease else "",
+                        target_asset_ids=leased_task.target_asset_ids,
+                        host_run_id=leased_task.host_run_id,
+                    )
+                )
         if assignments:
             events.append(
                 active_store.append_event(
@@ -6542,6 +6544,37 @@ def create_app(
             snapshot=current_engagement_agent_runtime(engagement_id),
         )
 
+    def _validate_worker_report_lease(
+        task: Any,
+        request: AgentRuntimeWorkerReportRequest,
+    ) -> None:
+        """Enforce the lease contract for worker reports.
+
+        An Agent Worker report must carry the exact lease it claimed; a stale
+        or missing lease is a 409 conflict and must abort the round without
+        writing a failure.  Control-plane internal finalizers (host-stage
+        graph runs) explicitly mark themselves internal so they are not
+        rejected when they finalize tasks that never went through a claim.
+        """
+
+        metadata = request.metadata if isinstance(request.metadata, dict) else {}
+        if bool(metadata.get("internal_control_plane_report")):
+            return
+        if task.lease is not None:
+            if not request.lease_id or request.lease_id != task.lease.lease_id:
+                raise StarletteHTTPException(
+                    status_code=409,
+                    detail=(
+                        f"task {task.task_id} lease mismatch: report lease "
+                        f"{request.lease_id or '<empty>'} does not match active lease {task.lease.lease_id}"
+                    ),
+                )
+        elif request.lease_id:
+            raise StarletteHTTPException(
+                status_code=409,
+                detail=f"task {task.task_id} has no active lease but a lease id was supplied",
+            )
+
     @app.post(
         "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
         response_model=AgentRuntimeWorkerReportResponse,
@@ -6555,8 +6588,7 @@ def create_app(
         task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
         if task is None:
             raise ContractViolation(f"unknown agent runtime task {task_id}")
-        if task.lease is not None and request.lease_id and request.lease_id != task.lease.lease_id:
-            raise ContractViolation(f"task {task_id} lease id does not match")
+        _validate_worker_report_lease(task, request)
         report_id = f"worker_report_{uuid4().hex}"
         reported_at = datetime.now(timezone.utc)
         report_payload = {
@@ -10340,6 +10372,32 @@ def create_app(
         with _engagements_list_cache_lock:
             _engagements_list_cache = None
         record = active_store.create_engagement(request)
+        if not record.demo_mode:
+            # Production engagements run automatically: the embedded daemon
+            # polls this policy and would otherwise stay disabled forever.
+            # Demo engagements keep the historical disabled/paused default.
+            policy = AgentRuntimeWorkerPoolPolicy(
+                enabled=True,
+                paused=False,
+                auto_reap_expired_leases=True,
+                max_rounds=3,
+                stop_on_no_claims=True,
+                stop_on_blocker=True,
+                stop_on_waiting_user=True,
+                stop_on_deferred=True,
+                tick_interval_seconds=10,
+                notes="Auto-enabled production worker pool at engagement creation.",
+            )
+            active_store.append_event(
+                record.engagement_id,
+                event_type="agent_runtime.worker_pool_configured",
+                actor="operator",
+                payload={
+                    "schema_version": "netsec.agent_runtime_worker_pool/1",
+                    "policy": policy.model_dump(mode="json"),
+                    "reason": "auto-enable production worker pool for non-demo engagement",
+                },
+            )
         return EngagementResponse(
             engagement_id=record.engagement_id,
             scope_snapshot=record.scope_snapshot,
@@ -15095,13 +15153,13 @@ def create_app(
         )
 
     def _continue_graph_after_passive_discovery(engagement_id: str, actor: str) -> None:
-        self._continue_engagement_graph(
+        _continue_engagement_graph(
             engagement_id,
             actor,
             "continue authoritative graph after passive discovery pass",
         )
 
-    def _continue_engagement_graph(self, engagement_id: str, actor: str, reason: str) -> None:
+    def _continue_engagement_graph(engagement_id: str, actor: str, reason: str) -> None:
         """Run the authoritative product graph once for an engagement.
 
         Single-flight per engagement so the direct probe endpoint, the passive
@@ -15272,7 +15330,7 @@ def create_app(
             loops while giving the next pass a chance to retry cleanly.
             """
 
-            self._continue_engagement_graph(engagement_id, actor, reason)
+            _continue_engagement_graph(engagement_id, actor, reason)
 
         def _has_unmeasured_web_assets() -> bool:
             latest_assessment = active_store.get_web_assessment(engagement_id)
@@ -15835,7 +15893,7 @@ def create_app(
         _try_sync_asset_graph_neo4j(engagement_id)
         if not request.profile.dry_run and getattr(probe_run, "assessed_asset_ids", ()):
             threading.Thread(
-                target=self._continue_engagement_graph,
+                target=_continue_engagement_graph,
                 args=(
                     engagement_id,
                     request.actor_id,
@@ -16579,6 +16637,16 @@ def create_app(
             raw_policy = payload.get("policy")
             if isinstance(raw_policy, dict):
                 policy = AgentRuntimeWorkerPoolPolicy.model_validate(raw_policy)
+        else:
+            # Pre-existing engagements created before pool auto-enable keep
+            # running: a production engagement with no explicit policy is
+            # enabled by default; demo engagements stay disabled/paused.
+            try:
+                engagement = active_store.get_engagement(engagement_id)
+                if not engagement.demo_mode:
+                    policy = AgentRuntimeWorkerPoolPolicy(enabled=True, paused=False)
+            except Exception:  # noqa: BLE001 - best-effort default resolution.
+                pass
         snapshot = current_engagement_agent_runtime(engagement_id)
         runners = _collect_worker_pool_runners(events, stale_after_seconds=120, limit=100)
         latest_job = next(iter(_collect_runtime_dispatch_jobs(events, limit=1)), None)
@@ -22141,6 +22209,7 @@ def create_app(
                                 "host_stage_node": node_id,
                                 "host_stage_node_title": node.title if node else node_id,
                                 "host_stage_graph_run": True,
+                                "internal_control_plane_report": True,
                                 "host_stage_event_ids": [item.event_id for item in execution.events],
                                 **execution.metadata,
                             },
@@ -32157,6 +32226,19 @@ _agent_runtime_cache_lock = threading.Lock()
 _AGENT_RUNTIME_CACHE_MAX_AGE_SECONDS = 3.0
 _engagements_list_cache: tuple[float, EngagementListResponse] | None = None
 _engagements_list_cache_lock = threading.Lock()
+
+# Claims are computed from an event-sourced snapshot and then committed by
+# appending a lease event.  Without serialization two concurrent claimers can
+# select the same task from the same snapshot.  A per-engagement process lock
+# makes claim-next and scheduler-tick atomic for the single-node control plane
+# (multi-node coordination is tracked as G54).
+_ENGAGEMENT_CLAIM_LOCKS: dict[str, threading.Lock] = {}
+_ENGAGEMENT_CLAIM_LOCKS_GUARD = threading.Lock()
+
+
+def _engagement_claim_lock(engagement_id: str) -> threading.Lock:
+    with _ENGAGEMENT_CLAIM_LOCKS_GUARD:
+        return _ENGAGEMENT_CLAIM_LOCKS.setdefault(engagement_id, threading.Lock())
 _ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS = 2.0
 _mission_projection_cache: dict[str, tuple[float, str, Any, tuple[AgentEvent, ...]]] = {}
 _mission_projection_cache_lock = threading.Lock()
@@ -32173,8 +32255,10 @@ _STATEFUL_EVENT_PREFIXES = (
     "stage1",
     "flow_state",
     "agent_runtime.task_created",
+    "agent_runtime.task_leased",
     "agent_runtime.task_updated",
     "agent_runtime.task_released",
+    "agent_runtime.session_",
     "action_request.",
     "agent_framework.graph_run",
 )

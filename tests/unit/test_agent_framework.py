@@ -6849,7 +6849,7 @@ def test_agent_worker_skips_tool_batch_when_actual_provider_usage_exceeds_budget
                                 "arguments": {"uri": "netsec://current-context", "mode": "head"},
                             }
                         ],
-                        "usage": {"prompt_tokens": 20_500, "completion_tokens": 600, "total_tokens": 21_100},
+                        "usage": {"prompt_tokens": 30_400, "completion_tokens": 600, "total_tokens": 31_000},
                     }
                 ]
             }
@@ -6859,7 +6859,7 @@ def test_agent_worker_skips_tool_batch_when_actual_provider_usage_exceeds_budget
     http = _RoleBudgetJsonHttp(
         client,
         role="web_asset_intelligence",
-        per_run_token_budget=20_000,
+        per_run_token_budget=30_000,
         max_tool_calls=4,
     )
 
@@ -6889,7 +6889,7 @@ def test_agent_worker_skips_tool_batch_when_actual_provider_usage_exceeds_budget
     assert history["metrics"]["executed_tool_call_count"] == 0
     assert history["metrics"]["skipped_tool_call_count"] == 1
     assert history["turns"][0]["metadata"]["actual_usage_over_budget"] is True
-    assert history["turns"][0]["metadata"]["used_tokens"] == 21_100
+    assert history["turns"][0]["metadata"]["used_tokens"] == 31_000
     assert history["turns"][0]["tool_calls"][0]["status"] == "skipped"
     assert not any(path.endswith("/resources:read") for path, _payload in http.posted)
 

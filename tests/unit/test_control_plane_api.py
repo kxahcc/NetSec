@@ -552,6 +552,7 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
     events = client.get("/engagements/eng-1/events")
     assert [event["event_type"] for event in events.json()["events"]] == [
         "engagement.created",
+        "agent_runtime.worker_pool_configured",
         "assets.ingested",
         "assets.approved",
         "targets.selected",
@@ -560,7 +561,7 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
         "handoffs.previewed",
     ]
     assert events.json()["engagement_id"] == "eng-1"
-    assert events.json()["event_count"] == 7
+    assert events.json()["event_count"] == 8
     assert events.json()["next_cursor"] == events.json()["events"][-1]["event_id"]
 
     first_page = client.get("/engagements/eng-1/events?limit=2").json()
@@ -572,6 +573,7 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
     assert first_page["event_count"] == 2
     assert first_page["has_more"] is True
     assert [event["event_type"] for event in next_page["events"]] == [
+        "assets.ingested",
         "assets.approved",
         "targets.selected",
         "web_surface.assessed",
@@ -4616,6 +4618,16 @@ def test_control_plane_api_worker_pool_is_maintenance_only_and_cannot_compete_wi
     assert created.status_code == 200
 
     initial = client.get("/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool").json()
+    # G4: production engagements are enabled by default; an initial tick runs
+    # the dispatch loop (maintenance kinds are empty so nothing executes).
+    auto_tick = client.post(
+        "/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool:tick",
+        json={"reason": "auto-enabled pool initial tick"},
+    ).json()
+    disabled = client.put(
+        "/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool",
+        json={"enabled": False, "paused": True, "reason": "disable to exercise the skip path"},
+    ).json()
     skipped = client.post(
         "/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool:tick",
         json={"reason": "disabled pool should not dispatch"},
@@ -4669,7 +4681,12 @@ def test_control_plane_api_worker_pool_is_maintenance_only_and_cannot_compete_wi
     ).json()
     events = client.get("/engagements/eng-agent-runtime-worker-pool-1/events").json()["events"]
 
-    assert initial["desired_state"] == "disabled"
+    assert initial["policy"]["enabled"] is True
+    assert initial["policy"]["paused"] is False
+    assert initial["desired_state"] == "running"
+    assert auto_tick["executed"] is True
+    assert auto_tick["loop"]["metrics"]["executed_task_count"] == 0
+    assert disabled["desired_state"] == "disabled"
     assert skipped["executed"] is False
     assert skipped["skipped_reason"] == "worker_pool_disabled"
     assert configured["desired_state"] == "running"
@@ -5420,6 +5437,7 @@ def test_control_plane_api_runs_passive_discovery_and_ingests_candidates() -> No
     events = client.get("/engagements/eng-passive-api-1/events")
     assert [event["event_type"] for event in events.json()["events"]] == [
         "engagement.created",
+        "agent_runtime.worker_pool_configured",
         "passive_discovery.completed",
         "assets.ingested",
     ]
