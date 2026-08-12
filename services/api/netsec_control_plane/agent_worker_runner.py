@@ -5732,6 +5732,11 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             "must remain separate so the platform can route state without treating attempted actions as success."
         ),
         "tool_selection_hints": {
+            "artifact_reads": (
+                "Do not re-read an artifact or tool envelope you have already read in this node; its content "
+                "is already in the observation context. A resource_read that returns 'already read multiple "
+                "times' means the content is available in your observations - move on instead of retrying."
+            ),
             "http_request_pairs": (
                 "Use curl_http_probe for simple request/response pairs (GET/POST with body, headers, cookie or "
                 "cookie_jar). Use kali_bash_exec for flows that need a full curl command, CSRF-token login POSTs, "
@@ -6357,7 +6362,7 @@ def _direct_model_tools(
                 "source": "native_registry",
                 "callable": True,
                 "input_schema": function.get("parameters") or {},
-                "phases": ("all",),
+                "phases": tuple(str(phase) for phase in (tool.get("phases") or ())),
                 "risk_level": "low",
                 "notes": str(function.get("description") or ""),
             }

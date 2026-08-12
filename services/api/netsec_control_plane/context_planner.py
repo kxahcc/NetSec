@@ -569,30 +569,94 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
             *skill_tools,
         )
     if agent_role == "host_pentest":
-        return (
-            *bootstrap,
+        common_web = (
+            "curl_http_probe",
             "kali_bash_exec",
             "local_file_read",
             "local_file_write_artifact",
             "file_edit_patch",
             "http_replay_workflow",
             "poc_sandbox_run",
-            *knowledge_tools,
-            *skill_tools,
+        )
+        common_intel = (*knowledge_tools, *skill_tools, "cve_lookup")
+        if current_phase in {"host_context_bootstrap", "l1_service_recheck"}:
+            return (
+                *bootstrap,
+                *common_web,
+                *common_intel,
+                "nmap_scan",
+                "whatweb_fingerprint",
+                "test_identity_read",
+            )
+        if current_phase in {"web_attack_channel_review", "web_existence_validation", "web_access_validation"}:
+            return (
+                *bootstrap,
+                *common_web,
+                *common_intel,
+                "nuclei_safe_templates",
+                "ffuf_content_discovery",
+                "sqlmap_safe_probe",
+                "browser_verify",
+                "secret_scan_run",
+                "api_contract_plan",
+                "test_identity_read",
+            )
+        if current_phase == "l2_hypothesis_generation":
+            return (
+                *bootstrap,
+                *common_web,
+                *common_intel,
+                "nmap_scan",
+                "test_identity_read",
+            )
+        if current_phase == "l3_safe_validation":
+            return (
+                *bootstrap,
+                *common_web,
+                *common_intel,
+                "nuclei_safe_templates",
+                "ffuf_content_discovery",
+                "sqlmap_safe_probe",
+                "browser_verify",
+                "secret_scan_run",
+                "api_contract_plan",
+                "test_identity_read",
+            )
+        if current_phase == "poc_strategy_selection":
+            return (
+                *bootstrap,
+                *common_web,
+                *common_intel,
+                "metasploit_module_search",
+                "msfrpcd_status_check",
+                "sqlmap_safe_probe",
+                "test_identity_read",
+            )
+        if current_phase in {
+            "command_primitive_verification",
+            "l4_control_validation",
+            "l5_impact_validation",
+        }:
+            return (
+                *bootstrap,
+                *common_web,
+                *common_intel,
+                "browser_verify",
+                "test_identity_read",
+            )
+        if current_phase in {
+            "host_evidence_judge",
+            "host_repair_reflection",
+            "host_checkpoint_resume",
+            "host_report_recovery",
+        }:
+            return (*bootstrap, *knowledge_tools, *skill_tools, "resource_read", "local_file_read")
+        return (
+            *bootstrap,
+            *common_web,
+            *common_intel,
             "nmap_scan",
-            "metasploit_module_search",
-            "msfrpcd_status_check",
-            "curl_http_probe",
-            "nuclei_safe_templates",
-            "ffuf_content_discovery",
-            "sqlmap_safe_probe",
-            "zap_active_scan",
-            "browser_verify",
-            "secret_scan_run",
-            "api_contract_plan",
-            "cve_lookup",
             "test_identity_read",
-            "hydra_wordlist_brute",
         )
     if current_phase in {"asset_discovery", "scope_confirmation"}:
         return (*bootstrap, *knowledge_tools, *skill_tools, "subfinder_passive", "amass_passive")
