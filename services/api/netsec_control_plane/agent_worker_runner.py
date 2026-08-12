@@ -19,6 +19,7 @@ from urllib.parse import quote, urlencode, urlparse
 from agent.core.config import apply_runtime_environment, load_app_config
 from agent.core.models import Decision, LLMConfig, Scope, ToolOutput
 from agent.core.prompt_slimming import compact_finding_for_prompt
+from agent.core.prompt_guard import INSTRUCTION_HIERARCHY, guard_tool_message
 from agent.core.redaction import redact_secrets
 from agent.core.run_state import ToolObservation
 from agent.core.tool_call import (
@@ -45,6 +46,8 @@ from netsec_v2_contracts import ToolResourceReadResponse
 from .agent_graph import AgentGraphSnapshot, render_graph_text
 from .agent_interrupts import agent_task_interrupt_requested, clear_agent_task_interrupt
 from .context_planner import _required_tool_ids
+from .provider_capabilities import probe_provider_capabilities
+from .route_health import RouteHealthRegistry
 from .worker_pool_runner import UrlLibJsonHttpClient
 
 
@@ -285,6 +288,7 @@ class AgentWorkerRunnerConfig:
 MAX_CONTRACT_AUTO_RETRIES = 3
 MAX_ARTIFACT_READS = 3
 MAX_RESOURCE_READS_PER_TASK = 15
+ROUTE_HEALTH_REGISTRY = RouteHealthRegistry()
 
 # Tool calls that are safe to run concurrently inside one model turn: they are
 # read-only, never consume human gates, never mutate target state and never
@@ -1156,7 +1160,7 @@ def _run_claimed_task_impl(
             else:
                 result = provider.chat(
                     messages=messages,
-                    tools=tools,
+                    tools=(None if _use_text_tool_protocol(provider_meta) else tools),
                     temperature=float(provider_meta.get("temperature") if provider_meta.get("temperature") is not None else 0.2),
                     tool_choice="auto",
                 )
@@ -1431,6 +1435,8 @@ def _run_claimed_task_impl(
         trace.stage = "model_response_processing"
         tool_calls = tuple(getattr(result, "tool_calls", ()) or ())
         message = dict(getattr(result, "message", {}) or {})
+        if _use_text_tool_protocol(provider_meta):
+            tool_calls = _text_protocol_tool_calls(message, tool_calls)
         reflection_outcome = _reflection_outcome_for_model_action(
             pending_reflection,
             tool_calls=tool_calls,
@@ -2031,7 +2037,7 @@ def _run_claimed_task_impl(
         else:
             consecutive_failed_turns = 0
         messages.append(message)
-        messages.extend(tool_messages)
+        messages.extend(guard_tool_message(item) for item in tool_messages)
         if failed_batch_calls:
             pending_reflection = {
                 "trigger_turn_index": turn_index,
@@ -5454,6 +5460,22 @@ def _build_task_provider(
     selected = next((item for item in role_profiles if isinstance(item, dict) and item.get("role") == role), None)
     if selected is None:
         selected = model_status.get("model_provider") if isinstance(model_status.get("model_provider"), dict) else {}
+    model_hint = str(
+        (task.get("metadata") or {}).get("model_hint")
+        or envelope.get("model_hint")
+        or ""
+    ).strip()
+    if model_hint in {"fast", "strong"}:
+        fallback_chain = selected.get("fallback_chain") if isinstance(selected, dict) else None
+        if model_hint == "fast" and isinstance(fallback_chain, list) and fallback_chain:
+            selected = {**selected, **fallback_chain[0]}
+    elif "/" in model_hint:
+        hint_provider, hint_model = model_hint.split("/", 1)
+        selected = {
+            **selected,
+            "provider": str(hint_provider).strip(),
+            "model": str(hint_model).strip(),
+        }
     provider_meta = {
         "role": role,
         "provider": str(selected.get("provider") or ""),
@@ -5471,7 +5493,9 @@ def _build_task_provider(
         "context_window_tokens": selected.get("context_window_tokens"),
         "selected_route": selected.get("selected_route") or "primary",
         "fallback_count": selected.get("fallback_count") or 0,
+        "model_hint": model_hint,
     }
+    provider_meta["capabilities"] = probe_provider_capabilities(selected)
     selected_backend = str(selected.get("resolved_backend") or selected.get("backend") or "").strip().lower()
     selected_provider = str(selected.get("provider") or "").strip().lower()
     recorded_replay_path = config.recorded_llm_path
@@ -5559,13 +5583,80 @@ def _build_task_provider(
                     configured=bool(provider_meta.get("configured")),
                 ),
                 *fallback_routes,
-            ]
+            ],
+            health_registry=ROUTE_HEALTH_REGISTRY,
         )
     return provider, provider_meta
 
 
 def _effective_dry_run_llm(config: AgentWorkerRunnerConfig) -> bool:
     return bool(config.dry_run_llm and not config.recorded_llm_path)
+
+
+def _use_text_tool_protocol(provider_meta: dict[str, Any]) -> bool:
+    """Decide whether to fall back to the text JSON tool protocol (G65)."""
+
+    env_value = os.environ.get("NETSEC_TEXT_TOOL_PROTOCOL", "").strip().lower()
+    if env_value in {"1", "true", "yes"}:
+        return True
+    capabilities = provider_meta.get("capabilities") if isinstance(provider_meta.get("capabilities"), dict) else {}
+    if capabilities.get("supports_tool_calling") is False:
+        return True
+    return False
+
+
+def _text_protocol_tool_calls(
+    message: dict[str, Any],
+    existing: tuple[dict[str, Any], ...],
+) -> tuple[dict[str, Any], ...]:
+    """Parse text-emitted tool requests for models without tool calling."""
+
+    if existing:
+        return existing
+    content = str(message.get("content") or "")
+    try:
+        parsed = json.loads(content)
+    except (ValueError, TypeError):
+        return ()
+    if not isinstance(parsed, dict):
+        return ()
+    raw = parsed.get("tool_calls")
+    if isinstance(raw, list):
+        calls: list[dict[str, Any]] = []
+        for index, item in enumerate(raw):
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("tool_id") or item.get("tool") or item.get("name") or "")
+            if not name:
+                continue
+            arguments = item.get("arguments") or {}
+            arguments_json = arguments if isinstance(arguments, str) else json.dumps(
+                arguments, ensure_ascii=False, default=str
+            )
+            calls.append(
+                {
+                    "id": str(item.get("id") or f"text-{index}"),
+                    "type": "function",
+                    "function": {"name": name, "arguments": arguments_json},
+                }
+            )
+        return tuple(calls)
+    if parsed.get("action") == "tool" or parsed.get("tool_id") or parsed.get("tool"):
+        name = str(parsed.get("tool_id") or parsed.get("tool") or parsed.get("name") or "")
+        if not name:
+            return ()
+        arguments = parsed.get("arguments") or {}
+        arguments_json = arguments if isinstance(arguments, str) else json.dumps(
+            arguments, ensure_ascii=False, default=str
+        )
+        return (
+            {
+                "id": str(parsed.get("id") or "text-0"),
+                "type": "function",
+                "function": {"name": name, "arguments": arguments_json},
+            },
+        )
+    return ()
 
 
 def _provider_from_status(status: dict[str, Any]) -> LLMProvider:
@@ -6449,6 +6540,7 @@ def _initial_messages(
             ),
             "tool_intent_explicit": True,
         },
+        "instruction_hierarchy": INSTRUCTION_HIERARCHY,
         "execution_policy": {
             "read_tool_detail_once": (
                 "tool_detail returns the complete schema. After one read, execute the tool directly with tool_call; "

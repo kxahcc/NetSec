@@ -4,7 +4,7 @@ import hashlib
 import ipaddress
 import json
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Literal
 from urllib.parse import urlsplit
@@ -40,6 +40,28 @@ from netsec_v2_contracts import (
 )
 
 from netsec_web_intel_agent.domains import is_subdomain, registrable_domain
+
+
+# G64: node-level model hints so planning/judging use the strong route and
+# fast discovery/probing uses the fast route. The hint rides in task metadata
+# and is resolved by the worker against the role profile's primary/fallback
+# routes (or an explicit provider/model override).
+_NODE_MODEL_HINTS: dict[str, str] = {
+    "web_asset_discovery": "fast",
+    "web_surface_assessment": "fast",
+    "technology_waf": "fast",
+    "safe_validation": "fast",
+    "web_existence_validation": "fast",
+    "l1_service_recheck": "fast",
+    "l2_hypothesis_generation": "fast",
+    "l3_safe_validation": "fast",
+    "host_evidence_judge": "strong",
+    "attack_correlator": "strong",
+    "skill_distiller": "strong",
+    "skill_reviewer": "strong",
+    "poc_strategy_selection": "strong",
+    "stage1_summary": "strong",
+}
 
 from .conversation_memory import ConversationMemoryQuery, build_conversation_memory_snapshot
 from .host_evidence import collect_evidence_refs
@@ -1335,6 +1357,18 @@ def _task_specs_for_graph_node(
                     },
                 )
             )
+    node_hint = _NODE_MODEL_HINTS.get(str(call.node_id or ""), "")
+    if node_hint:
+        specs = [
+            replace(
+                spec,
+                metadata={
+                    **dict(spec.metadata or {}),
+                    "model_hint": node_hint,
+                },
+            )
+            for spec in specs
+        ]
     return tuple(specs)
 
 
@@ -1427,6 +1461,11 @@ def _eval_retry_spec_for_node(
             "eval_rounds_used": rounds_used + 1,
             "eval_max_rounds": _EVAL_MAX_ROUNDS,
             "previous_eval_report_id": str(latest.get("turn_id") or ""),
+            **(
+                {"model_hint": _NODE_MODEL_HINTS.get(str(call.node_id or ""), "")}
+                if _NODE_MODEL_HINTS.get(str(call.node_id or ""), "")
+                else {}
+            ),
         },
     )
 
