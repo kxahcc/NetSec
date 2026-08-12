@@ -205,9 +205,11 @@ tools:
     max_timeout_seconds: 300
     input_schema:
       url: url
-      method: enum_get_head_options
+      method: enum_get_head_options_post_put_patch_delete
       timeout_seconds: optional_integer
       headers: optional_string_map
+      body: optional_string
+      body_type: optional_enum_none_raw_form_json
       cookie: optional_string
       cookie_jar: optional_string
       service: optional_enum_http_https_web
@@ -216,6 +218,7 @@ tools:
       password_ref: optional_configured_secret_ref
       credential_id: optional_credential_candidate_id
     output_parser: http_response_summary
+    notes: "HTTP(S) request probe via curl. Supports GET/HEAD/OPTIONS/POST/PUT/PATCH/DELETE; pass body/body_type for POST-style payloads and cookie or cookie_jar for session-bound requests. Prefer this tool for simple request/response pairs (including CSRF-token login POSTs); use http_replay_workflow only when you already have a baseline template."
     policy:
       defaults:
         method: GET
@@ -287,7 +290,7 @@ tools:
     risk_level: medium
     timeout_seconds: 60
     max_timeout_seconds: 300
-    notes: Capture-baseline -> modify -> replay -> compare -> evidence workflow (G41). Replays the baseline request, applies field modifications (method/url/header/query/body), replays the modified request, and records a differential evidence payload through evidence-diff.
+    notes: "Capture-baseline -> modify -> replay -> compare -> evidence workflow (G41). Requires a baseline template: provide template_id, or first capture a baseline via the baseline capture flow before replay. For one-shot request/response pairs (especially CSRF-token login POSTs) prefer curl_http_probe or kali_bash_exec instead of this adapter."
     input_schema:
       template_id: optional_string
       method: optional_enum_get_post_put_patch_delete_options_head

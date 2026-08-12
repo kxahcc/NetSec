@@ -949,6 +949,53 @@ def test_curl_http_probe_supports_cookie_replay(tmp_path: Path) -> None:
     assert "cookie_jar" in blocked.summary
 
 
+def test_curl_http_probe_supports_post_body_and_json(tmp_path: Path) -> None:
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    store = EvidenceStore(tmp_path)
+    executor = ToolExecutor(store, dry_run=True, registry=registry)
+    tool = registry.get("curl_http_probe")
+
+    output = executor.execute(
+        tool,
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall(
+                tool.id,
+                {
+                    "url": "https://example.test/login.php",
+                    "method": "POST",
+                    "body": "username=admin&password=secret&user_token=tok",
+                    "body_type": "form",
+                    "cookie": "PHPSESSID=abc",
+                },
+            ),
+        ),
+    )
+    assert output.status == "dry_run"
+    assert "-X" in output.command
+    assert "POST" in output.command
+    assert "--data" in output.command
+    assert "--data" in output.command
+    assert "<redacted>" in output.command
+    assert "secret" not in output.command
+
+    json_output = executor.execute(
+        tool,
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall(
+                tool.id,
+                {"url": "https://example.test/api", "method": "POST", "body": '{"a":1}', "body_type": "json"},
+            ),
+        ),
+    )
+    assert json_output.status == "dry_run"
+    assert "Content-Type: application/json" in json_output.command
+    assert "--data" in json_output.command
+
+
 def test_httpx_probe_supports_cookie_header(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from agent.core import executor as executor_module
 

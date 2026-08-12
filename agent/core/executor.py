@@ -1833,6 +1833,14 @@ def _build_curl_http_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
         _require_agent_cookie_jar_path(cookie_jar)
         command.extend(["-b", cookie_jar])
         display_command.extend(["-b", cookie_jar])
+    body = str(args.get("body") or "")
+    if body:
+        body_type = str(args.get("body_type") or "raw").strip().lower()
+        if body_type == "json":
+            command.extend(["-H", "Content-Type: application/json"])
+            display_command.extend(["-H", "Content-Type: application/json"])
+        command.extend(["--data", body])
+        display_command.extend(["--data", "<redacted>"])
     auth_mode = str(args.get("auth_mode") or "").strip().lower()
     if auth_mode and auth_mode not in {"none", "anonymous"}:
         username = str(args.get("username") or "").strip()

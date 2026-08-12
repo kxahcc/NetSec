@@ -304,8 +304,7 @@ class AgentWorkerDaemon:
         except Exception:  # noqa: BLE001 - reap is best-effort per poll.
             pass
         self._auto_retry_repairable_tasks(client, engagement_id=engagement_id, tasks=tasks)
-        if not any(str(task.get("status") or "") == "ready" for task in tasks if isinstance(task, dict)):
-            return []
+        has_ready = any(str(task.get("status") or "") == "ready" for task in tasks if isinstance(task, dict))
         (
             max_tasks,
             max_parallel,
@@ -334,7 +333,7 @@ class AgentWorkerDaemon:
                     )
                     raise
             free = max(0, worker_count - len(active))
-            if free > 0:
+            if has_ready and free > 0:
                 if self._pool is None:
                     self._pool = ThreadPoolExecutor(
                         max_workers=max(4, self.config.max_parallel_tasks_per_engagement),

@@ -11,6 +11,43 @@ from netsec_control_plane.app import _engagement_run_analytics_payload  # noqa: 
 from netsec_v2_contracts import AgentEvent  # noqa: E402
 
 
+def test_extract_usage_normalizes_deepseek_cache_fields() -> None:
+    from agent.llm.base import LLMResult, extract_usage, usage_from_result
+
+    raw = {
+        "message": {"role": "assistant", "content": "ok"},
+        "usage": {
+            "prompt_tokens": 25983,
+            "completion_tokens": 1573,
+            "total_tokens": 27556,
+            "prompt_cache_hit_tokens": 12544,
+            "prompt_cache_miss_tokens": 13439,
+        },
+    }
+    usage = extract_usage(raw)
+    assert usage["prompt_cache_hit_tokens"] == 12544
+    assert usage["cached_prompt_tokens"] == 12544
+    assert usage["uncached_prompt_tokens"] == 13439
+
+    # Streaming paths assemble usage without canonical keys; usage_from_result
+    # must recover them from the raw payload.
+    result = LLMResult(
+        raw=raw,
+        message={"role": "assistant", "content": "ok"},
+        tool_calls=(),
+        usage={
+            "prompt_tokens": 25983,
+            "completion_tokens": 1573,
+            "total_tokens": 27556,
+            "prompt_cache_hit_tokens": 12544,
+            "prompt_cache_miss_tokens": 13439,
+        },
+    )
+    merged = usage_from_result(result)
+    assert merged["cached_prompt_tokens"] == 12544
+    assert merged["uncached_prompt_tokens"] == 13439
+
+
 def _event(event_type: str, payload: dict) -> AgentEvent:
     return AgentEvent(
         event_id=f"ev-{event_type}",

@@ -24413,7 +24413,7 @@ def create_app(
         ):
             if field_name in graph_state:
                 updates[field_name] = graph_state.get(field_name) or ""
-        for field_name in (
+        cumulative_ref_fields = (
             "service_finding_refs",
             "hypothesis_refs",
             "work_order_refs",
@@ -24433,6 +24433,17 @@ def create_app(
             "skill_refs",
             "loaded_skill_names",
             "tool_manifest_hashes",
+        )
+        for field_name in cumulative_ref_fields:
+            if field_name in graph_state:
+                # Cumulative reference lanes must never lose facts discovered
+                # by later worker generations. The freshly assembled base
+                # state (events -> refs) is the authoritative floor; the
+                # checkpoint can only add to it.
+                updates[field_name] = _dedupe_preserve_order(
+                    (*getattr(base, field_name, ()), *(graph_state.get(field_name) or ()))
+                )
+        for field_name in (
             "pending_gate_ids",
             "repair_actions",
             "blockers",
@@ -25931,6 +25942,17 @@ def create_app(
             host_run,
             events=active_store.list_events(engagement_id),
         )
+        try:
+            persisted_report = _create_persisted_report_draft(
+                report,
+                actor_id=actor_id,
+                note="Automatic draft created when the Host run reached report recovery.",
+            )
+            report_id = persisted_report.report_id
+            report_sha256 = persisted_report.markdown_sha256
+        except Exception:  # noqa: BLE001 - a report persistence failure must not fail the terminal node.
+            report_id = str(report.report_id or "")
+            report_sha256 = str(report.markdown_sha256 or "")
         return emit(
             engagement_id=engagement_id,
             run_id=run_id,
@@ -25943,9 +25965,9 @@ def create_app(
             ),
             next_action="Review report, recovery branches and Skill draft candidates in the Web console.",
             evidence_refs=stage_state.evidence_refs,
-            artifact_refs=(f"report:{report.report_id}",),
+            artifact_refs=(f"report:{report_id}",),
             metrics={**context_summary, "report_evidence_ref_count": len(report.evidence_refs)},
-            metadata={"report_id": report.report_id, "report_sha256": report.markdown_sha256},
+            metadata={"report_id": report_id, "report_sha256": report_sha256},
         )
 
     def _host_stage_node_execution(
@@ -31735,7 +31757,13 @@ def _host_stage_evidence_refs(host_run: HostRunRecord, events: tuple[AgentEvent,
 
 def _evidence_refs_from_payload(payload: dict[str, Any]) -> tuple[EvidenceReference, ...]:
     values: list[Any] = []
-    for key in ("evidence_refs", "evidence", "refs"):
+    for key in (
+        "evidence_refs",
+        "evidence",
+        "refs",
+        "observation_evidence_refs",
+        "observation_evidence",
+    ):
         raw = payload.get(key)
         if isinstance(raw, (list, tuple)):
             values.extend(raw)

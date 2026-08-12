@@ -53,6 +53,7 @@ ENUM_ARGUMENT_VALUES: dict[str, tuple[str, ...]] = {
     "enum_dir_dns_vhost": ("dir", "dns", "vhost"),
     "enum_exploit_only": ("exploit",),
     "enum_get_head_options": ("GET", "HEAD", "OPTIONS"),
+    "enum_get_head_options_post_put_patch_delete": ("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"),
     "enum_host_discovery_top_ports_full_tcp_udp_light_service_version_safe_scripts_targeted_scripts": (
         "host_discovery",
         "top_ports",

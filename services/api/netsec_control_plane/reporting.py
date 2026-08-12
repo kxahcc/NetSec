@@ -107,6 +107,7 @@ def build_engagement_report(
         _asset_section(assets),
         _web_surface_section(assessment),
         _finding_section(candidate_findings),
+        _host_validation_section(events),
         _evidence_section(all_evidence_refs),
         _host_run_section(host_runs, events=events, host_syncs_by_run=host_syncs_by_run),
         _host_tool_runtime_section(host_runs, events=events),
@@ -125,6 +126,7 @@ def build_engagement_report(
         "host_evidence_sync_count": len(host_evidence_syncs),
         "host_evidence_ref_count": len(host_evidence_refs),
         "evidence_ref_count": len(all_evidence_refs),
+        "host_validation_finding_count": len(_host_validation_findings(events)),
         "agent_action_count": len(agent_actions),
         "agent_action_awaiting_user_count": _agent_action_status_count(agent_actions, "awaiting_user"),
         "agent_action_ready_for_retry_count": _agent_action_status_count(agent_actions, "ready_for_retry"),
@@ -535,6 +537,72 @@ def _finding_section(findings: tuple[Any, ...]) -> ReportSection:
             ]
         ),
     )
+
+
+def _host_validation_findings(events: tuple[AgentEvent, ...]) -> tuple[dict[str, Any], ...]:
+    """Extract Stage 2 validated proof refs (L3/command primitive/L4/L5) from
+    tool-loop turns so a successful Host run surfaces its verified findings
+    in the report instead of only showing Stage 1 candidates."""
+
+    seen_refs: set[str] = set()
+    items: list[dict[str, Any]] = []
+    for event in events:
+        if event.event_type != "agent_runtime.tool_loop_turn_recorded":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        refs: list[str] = []
+        for key in (
+            "l3_candidate_refs",
+            "command_primitive_refs",
+            "l4_control_refs",
+            "l5_impact_refs",
+        ):
+            for ref in _strings_from_any(metadata.get(key)):
+                if ref and ref not in seen_refs:
+                    seen_refs.add(ref)
+                    refs.append(ref)
+        if not refs:
+            continue
+        summary = str(payload.get("summary") or payload.get("thought_summary") or "")
+        items.append(
+            {
+                "task_id": str(payload.get("task_id") or ""),
+                "status": str(payload.get("status") or ""),
+                "proof_refs": refs,
+                "summary": _compact_text(summary, 600),
+            }
+        )
+    return tuple(items)
+
+
+def _host_validation_section(events: tuple[AgentEvent, ...]) -> ReportSection:
+    findings = _host_validation_findings(events)
+    if not findings:
+        return ReportSection(
+            section_id="host_validation",
+            title="Host validation findings",
+            summary="No Stage 2 validated proof refs have been recorded yet.",
+        )
+    return ReportSection(
+        section_id="host_validation",
+        title="Host validation findings",
+        summary=(
+            "Stage 2 proof refs bound to the approved target: L3 candidates, command primitives, "
+            "feedback-control and impact validation evidence from the Host proof loop."
+        ),
+        items=findings,
+    )
+
+
+def _strings_from_any(value: Any) -> tuple[str, ...]:
+    if isinstance(value, (list, tuple)):
+        return tuple(str(item).strip() for item in value if str(item).strip())
+    return (str(value).strip(),) if str(value).strip() else ()
+
+
+def _compact_text(value: str, limit: int) -> str:
+    return " ".join(str(value).split())[:limit]
 
 
 def _evidence_section(evidence_refs: tuple[EvidenceReference, ...]) -> ReportSection:
