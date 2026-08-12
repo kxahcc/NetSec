@@ -6024,7 +6024,7 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
         )
         return {
             **base,
-            "node_required_refs": ("hypothesis_refs", "work_order_refs"),
+            "node_required_refs": ("hypotheses", "work_orders"),
             "accepted_shapes": {
                 "hypothesis_refs": ["hypothesis:<stable-id>"],
                 "work_order_refs": ["work_order:<stable-id>"],
@@ -6058,7 +6058,7 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
         )
         return {
             **base,
-            "node_required_refs": ("work_order_refs",),
+            "node_required_refs": ("work_orders",),
             "accepted_shapes": {
                 "work_order_refs": ["work_order:<stable-id>"],
                 "work_orders": [
@@ -6752,7 +6752,7 @@ def _initial_messages(
                     "tools whose observations are already recorded unless a new tool call is genuinely "
                     "needed to produce the missing contract fields. A response shaped like "
                     "chosen_action/tool_calls/thought_summary is invalid: the JSON top-level keys must "
-                    "match the required contract keys (for Web workers that includes web_assessment)."
+                    f"match the required contract keys ({', '.join(required_keys) or 'status/summary/next_action'})."
                     f"{contract_shape_note}"
                 ),
             }
