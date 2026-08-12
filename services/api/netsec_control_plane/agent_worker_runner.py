@@ -5362,6 +5362,18 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             "alternative is not viable, emit mode_change_request so the operator can approve the "
             "mode change. Never silently finish a node because a tool was blocked."
         ),
+        "retrieval_decision": {
+            "must_retrieve": (
+                "After fingerprinting versioned components: run cve_lookup and knowledge_search for the "
+                "observed stack before concluding the node."
+            ),
+            "optional": (
+                "Generic probes: retrieve knowledge only when the current evidence is insufficient."
+            ),
+            "prohibited": (
+                "Never retrieve when target-bound evidence already answers the decision."
+            ),
+        },
     }
     if worker_kind == "skill_distiller":
         return {
@@ -6127,6 +6139,14 @@ def _initial_messages(
         "channel_journal": channel_journal_summary or {},
         "conversation_memory": list(envelope.get("conversation_memory") or [])[:12],
         "project_memory": list(envelope.get("project_memory") or [])[:4],
+        "knowledge_retrieval_policy": {
+            "must_retrieve": (
+                "After fingerprinting versioned components, call cve_lookup and knowledge_search "
+                "for the observed stack before concluding."
+            ),
+            "optional": "Generic probes retrieve only when evidence is insufficient.",
+            "prohibited": "Do not retrieve when target-bound evidence already answers the decision.",
+        },
         "budget": envelope.get("budget"),
         "response_format": {
             "type": "json_object",

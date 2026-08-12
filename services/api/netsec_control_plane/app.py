@@ -6793,6 +6793,37 @@ def create_app(
                 },
             )
             events.append(memory_event)
+        report_metadata = request.metadata if isinstance(request.metadata, dict) else {}
+        applied_skills = list(
+            dict.fromkeys(
+                str(item)
+                for item in (report_metadata.get("applied_skill_refs") or ())
+                if str(item).strip()
+            )
+        )
+        if applied_skills:
+            # G33: every task records which skills it actually used and how the
+            # run ended, so skill search/ranking can learn from outcomes.
+            events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.skill_usage_feedback_recorded",
+                    actor=request.actor_id,
+                    run_id=task.host_run_id,
+                    mission_id=task.mission_id or None,
+                    conversation_id=task.conversation_id or None,
+                    graph_run_id=task.graph_run_id or None,
+                    payload={
+                        "schema_version": "netsec.agent_runtime_skill_usage_feedback/1",
+                        "task_id": task_id,
+                        "worker_kind": task.worker_kind,
+                        "status": updated_task.status,
+                        "skill_refs": applied_skills[:16],
+                        "evidence_ref_count": len(request.evidence_refs),
+                        "summary": _compact_event_text(request.summary or "", 600),
+                    },
+                )
+            )
         observation_feedback = (
             request.metadata.get("observation_feedback")
             if isinstance(request.metadata.get("observation_feedback"), dict)
