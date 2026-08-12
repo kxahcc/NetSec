@@ -356,6 +356,7 @@ from .conversation_memory import (
 from .context_planner import AgentContextPackPlan, _required_tool_ids, build_agent_context_plan
 from .engagements import EngagementCreateRequest
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
+from .gate_timeout import apply_gate_timeout_policy
 from .handoff import build_pentest_handoff
 from .host_evidence import (
     HostRunEvidenceSyncRecord,
@@ -6101,6 +6102,23 @@ def create_app(
         materialized_task_ids: list[str] = []
         skipped_task_ids: list[str] = []
         events: list[AgentEvent] = []
+        gate_events = apply_gate_timeout_policy(
+            current_mission_projection(engagement_id).action_requests,
+            active_store.list_events(engagement_id),
+        )
+        for gate_event in gate_events:
+            events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type=str(gate_event["event_type"]),
+                    actor=str(gate_event["actor"]),
+                    run_id=gate_event.get("run_id"),
+                    mission_id=gate_event.get("mission_id"),
+                    conversation_id=gate_event.get("conversation_id"),
+                    graph_run_id=gate_event.get("graph_run_id"),
+                    payload=gate_event["payload"],
+                )
+            )
         if request.ensure_plan_materialized:
             events_before = active_store.list_events(engagement_id)
             snapshot = current_engagement_agent_runtime(engagement_id)
@@ -28625,6 +28643,8 @@ def _build_agent_context_response(
         include_unregistered=True,
         required_tool_ids=_required_tool_ids(agent_role, flow_state.current_phase),
     )
+    tool_manifest_hash = _tool_catalog_manifest_hash(tool_catalog)
+    recorded_tool_manifest_hash = _recorded_tool_manifest_hash(events)
     context_plan = build_agent_context_plan(
         engagement_id=engagement_id,
         agent_role=agent_role,
@@ -28640,6 +28660,8 @@ def _build_agent_context_response(
         guidance_policy=guidance_policy,
         model_provider=model_provider,
         conversation_memory=conversation_memory,
+        tool_manifest_hash=tool_manifest_hash,
+        recorded_tool_manifest_hash=recorded_tool_manifest_hash,
     )
     if knowledge_bootstrap_warning:
         context_plan = context_plan.model_copy(
@@ -31910,6 +31932,49 @@ def _host_stage_judge_repair_for_level(level: str) -> str:
     if normalized in {"candidate", "l3", "l3_candidate", "vulnerability_candidate"}:
         return "bind_l3_candidate_to_evidence_ref"
     return "bind_claim_to_target_bound_evidence_ref"
+
+
+def _tool_catalog_manifest_hash(catalog: Any) -> str:
+    """Deterministic manifest hash for the tool catalog sent to the model.
+
+    G19 preflight: the hash covers tool ids, availability, callable state and
+    input schemas so a registry/catalog change produces a new manifest hash
+    and the worker can detect that the direct schemas it is about to send were
+    rebuilt since the last recorded host context.
+    """
+
+    rows: list[tuple[Any, ...]] = []
+    for key in (
+        "bootstrap_tools",
+        "callable_tools",
+        "gated_tools",
+        "unavailable_tools",
+        "available_unregistered",
+        "external_mcp_tools",
+    ):
+        for item in tuple(getattr(catalog, key, ()) or ()):
+            rows.append(
+                (
+                    str(getattr(item, "tool_id", "") or ""),
+                    str(getattr(item, "availability", "") or ""),
+                    bool(getattr(item, "callable", False)),
+                    str(getattr(item, "input_schema", "") or ""),
+                )
+            )
+    payload = json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _recorded_tool_manifest_hash(events: tuple[AgentEvent, ...]) -> str:
+    for event in reversed(events):
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        for source in (payload, metadata):
+            for key in ("tool_runtime_manifest_hash", "tool_manifest_hash", "manifest_hash"):
+                value = source.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+    return ""
 
 
 def _host_run_context_fingerprint(

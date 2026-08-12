@@ -279,6 +279,43 @@ tools:
         length_delta_threshold: 50
     retry_strategies: [reduce_timeout]
 
+  - id: http_replay_workflow
+    binary: netsec-web-traffic
+    category: web_validation
+    phases: [web_validation, exploitation_validation]
+    min_mode: safe_mode
+    risk_level: medium
+    timeout_seconds: 60
+    max_timeout_seconds: 300
+    notes: Capture-baseline -> modify -> replay -> compare -> evidence workflow (G41). Replays the baseline request, applies field modifications (method/url/header/query/body), replays the modified request, and records a differential evidence payload through evidence-diff.
+    input_schema:
+      template_id: optional_string
+      method: optional_enum_get_post_put_patch_delete_options_head
+      url: optional_url
+      headers: optional_string_map
+      query_params: optional_string_array_map
+      body: optional_string
+      body_type: optional_enum_none_raw_form_json
+      modifications:
+        type: array
+        items:
+          type: object
+          properties:
+            field:
+              type: string
+              description: method, url, body, body_type, header:<Name>, query:<Name>
+            value:
+              type: string
+          required: [field]
+      canary_markers:
+        type: array
+        items:
+          type: string
+      timeout_seconds: optional_integer
+      reason: optional_string
+    output_parser: http_response_summary
+    retry_strategies: [reduce_timeout]
+
   - id: whatweb_fingerprint
     binary: whatweb
     category: web_enumeration
@@ -508,6 +545,25 @@ tools:
       reason: optional_string
     output_parser: json_output_parser
     notes: List PoC contracts so the Agent can resume or reference existing verification work.
+
+  - id: poc_sandbox_run
+    binary: internal
+    category: poc_validation
+    phases: [exploitation_validation]
+    min_mode: manual_review
+    risk_level: high
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    requires_policy_decision: true
+    notes: Isolated PoC sandbox one-shot workflow (G42). Creates a dedicated directory, writes the PoC script plus inputs.json, runs it with a bounded timeout, captures stdout/stderr/exit artifacts, and cleans the sandbox afterwards unless cleanup=false. Link the returned script_ref to poc_contract_create and verify with real response evidence.
+    input_schema:
+      name: optional_string
+      script: string
+      inputs: optional_json
+      timeout_seconds: optional_integer
+      cleanup: optional_boolean
+      reason: optional_string
+    output_parser: json_output_parser
 
   - id: cve_lookup
     binary: netsec-control-plane
@@ -1635,6 +1691,47 @@ tools:
       path: artifact_relative_path
       content: text
       overwrite: optional_boolean
+    output_parser: local_file_parser
+
+  - id: file_edit_patch
+    binary: internal
+    category: local_kali
+    phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation, report]
+    min_mode: safe_mode
+    risk_level: medium
+    timeout_seconds: 30
+    requires_policy_decision: true
+    notes: Structured file editing primitive (G59). Applies ordered search/replace operations to an approved project/artifact file, verifies the result with contains/not_contains/regex checks, and returns a unified diff plus before/after hashes. Use it instead of rewriting whole scripts/PoCs with local_file_write_artifact.
+    input_schema:
+      path: local_project_path
+      operations:
+        type: array
+        items:
+          type: object
+          properties:
+            op:
+              type: string
+              enum: [replace]
+            search:
+              type: string
+            replace:
+              type: string
+            count:
+              type: integer
+              description: Number of occurrences to replace (1 by default; use 0 for all).
+          required: [op, search]
+      verify:
+        type: array
+        items:
+          type: object
+          properties:
+            kind:
+              type: string
+              enum: [contains, not_contains, regex]
+            pattern:
+              type: string
+          required: [kind, pattern]
+      reason: optional_text
     output_parser: local_file_parser
 
   - id: target_shell_command
