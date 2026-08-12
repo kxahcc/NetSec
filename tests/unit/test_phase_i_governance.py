@@ -1,0 +1,256 @@
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "agent-framework"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill-service"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
+
+from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, create_app  # noqa: E402
+from netsec_control_plane.config_audit import ConfigSnapshotStore  # noqa: E402
+from netsec_control_plane.degradation import degradation_strategy_for  # noqa: E402
+from netsec_control_plane.hooks import HookRegistry, HookRule, dispatch_hooks, match_hook  # noqa: E402
+from netsec_control_plane.notifications import (  # noqa: E402
+    NotificationOutbox,
+    NotificationRegistry,
+    NotificationRule,
+    dispatch_notifications,
+)
+from netsec_control_plane.regression_suite import load_regression_suite, summarize_regression_runs  # noqa: E402
+from netsec_control_plane.retention import RetentionPolicy, run_retention  # noqa: E402
+from netsec_control_plane.schedules import ScheduleRegistry, ScheduleRule, cron_matches, due_schedules  # noqa: E402
+from netsec_control_plane.secret_store import SecretStore  # noqa: E402
+from netsec_control_plane.worker_registry import WorkerRegistration, WorkerRegistry  # noqa: E402
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_g51_degradation_strategy_switches_and_concludes() -> None:
+    assert degradation_strategy_for(kind="tool", consecutive_failures=3, has_fallback_route=False)["strategy"] == "switch_tool"
+    assert degradation_strategy_for(kind="model", consecutive_failures=3, has_fallback_route=True)["strategy"] == "switch_model"
+    assert degradation_strategy_for(kind="model", consecutive_failures=6, has_fallback_route=True)["strategy"] == "conclude"
+
+
+def test_g52_hooks_match_and_dispatch_with_audit(tmp_path) -> None:
+    store = InMemoryControlPlaneStore()
+    store.create_engagement(EngagementCreateRequest(engagement_id="eng-hook", root_domains=("example.test",)))
+    registry = HookRegistry(tmp_path / "hooks.json")
+    registry.upsert(
+        HookRule(
+            hook_id="h1",
+            event_patterns=("agent_runtime.tool_call_",),
+            actions=("notify", "pause"),
+        )
+    )
+    assert match_hook(registry.list()[0], "agent_runtime.tool_call_completed") is True
+    event = SimpleNamespace(
+        event_id="ev-1",
+        event_type="agent_runtime.tool_call_completed",
+        engagement_id="eng-hook",
+    )
+    results = dispatch_hooks(registry, store, "eng-hook", event)
+    assert results[0]["actions"] == ["notify", "pause"]
+    types = [item.event_type for item in store.list_events("eng-hook")]
+    assert "hook.dispatched" in types
+
+
+def test_g53_cron_matches_and_due_schedules(tmp_path) -> None:
+    moment = datetime(2026, 8, 12, 3, 30, tzinfo=timezone.utc)
+    assert cron_matches("30 3 * * *", moment) is True
+    assert cron_matches("0 3 * * *", moment) is False
+    assert cron_matches("*/15 * * * *", moment.replace(minute=30)) is True
+    registry = ScheduleRegistry(tmp_path / "schedules.json")
+    registry.upsert(
+        ScheduleRule(
+            schedule_id="s1",
+            cron="30 3 * * *",
+            action="rescan",
+            engagement_id="",
+            payload={},
+        )
+    )
+    assert due_schedules(registry, moment)[0].schedule_id == "s1"
+    assert due_schedules(registry, moment.replace(hour=4)) == ()
+
+
+def test_g54_worker_registry_heartbeat_leader_and_suggestion() -> None:
+    registry = WorkerRegistry(heartbeat_ttl_seconds=60)
+    registry.register(
+        WorkerRegistration(worker_id="w1", host="h1", roles=("host_pentest",), heartbeat_at=time.monotonic())
+    )
+    registry.register(
+        WorkerRegistration(worker_id="w2", host="h2", roles=("web_asset_intelligence",), heartbeat_at=time.monotonic())
+    )
+    assert len(registry.healthy()) == 2
+    assert registry.leader().worker_id == "w1"
+    assert registry.suggested_worker("host_pentest").worker_id == "w1"
+    assert registry.heartbeat("w1") is not None
+
+
+def test_g55_playbook_defaults_and_run_via_api(tmp_path) -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-playbook"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    playbooks = client.get("/playbooks").json()["playbooks"]
+    assert any(item["playbook_id"] == "web-login-validation" for item in playbooks)
+    run = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "seed",
+            "objective": "seed task",
+            "priority": 1,
+            "actor_id": "operator",
+        },
+    )
+    assert run.status_code == 200
+    response = client.post(
+        "/playbooks/web-login-validation:run",
+        json={"engagement_id": engagement_id, "context": {"url": "http://127.0.0.1:8080/app"}, "actor_id": "operator"},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["step_count"] == 3
+    assert len(payload["created_tasks"]) == 3
+
+
+def test_g56_regression_suite_loads_and_summarizes() -> None:
+    cases = load_regression_suite(ROOT / "configs" / "regression-suite.yaml")
+    assert any(case.case_id == "dvwa-sqli-login" for case in cases)
+    events = (
+        SimpleNamespace(event_type="regression.run_started", payload={"case_id": "dvwa-sqli-login"}),
+        SimpleNamespace(
+            event_type="regression.case_completed",
+            payload={"case_id": "dvwa-sqli-login", "cost_usd": 0.4},
+        ),
+        SimpleNamespace(
+            event_type="regression.case_failed",
+            payload={"case_id": "wordpress-user-enum"},
+        ),
+    )
+    summary = summarize_regression_runs(events)
+    assert summary["runs"][0]["success_rate"] == 1.0
+    assert summary["runs"][1]["success_rate"] == 0.0
+
+
+def test_g57_notification_rules_dedupe_and_audit(tmp_path) -> None:
+    store = InMemoryControlPlaneStore()
+    store.create_engagement(EngagementCreateRequest(engagement_id="eng-notify", root_domains=("example.test",)))
+    registry = NotificationRegistry(tmp_path / "notifications.json")
+    registry.upsert(
+        NotificationRule(
+            rule_id="n1",
+            event_types=("agent_runtime.worker_reported",),
+            channel="desktop",
+        )
+    )
+    outbox = NotificationOutbox(tmp_path / "outbox.jsonl")
+    event = SimpleNamespace(event_id="ev-1", event_type="agent_runtime.worker_reported")
+    first = dispatch_notifications(registry, outbox, store, "eng-notify", event)
+    second = dispatch_notifications(registry, outbox, store, "eng-notify", event)
+    assert len(first) == 1
+    assert second == ()
+    assert len(outbox.list()) == 1
+    types = [item.event_type for item in store.list_events("eng-notify")]
+    assert "notification.dispatched" in types
+
+
+def test_g66_secret_store_encrypts_rotates_and_audits(tmp_path) -> None:
+    store = SecretStore(tmp_path / "secrets")
+    store.set_secret("DEEPSEEK_API_KEY", "sk-abc")
+    assert store.get_secret("DEEPSEEK_API_KEY") == "sk-abc"
+    raw = (tmp_path / "secrets" / "encrypted.json").read_text(encoding="utf-8")
+    assert "sk-abc" not in raw
+    result = store.rotate()
+    assert result["rotated"] is True
+    assert store.get_secret("DEEPSEEK_API_KEY") == "sk-abc"
+    assert store.delete("DEEPSEEK_API_KEY") is True
+    assert "DEEPSEEK_API_KEY" not in store.list_names()
+
+
+def test_g69_retention_deletes_expired_artifacts_and_audits(tmp_path) -> None:
+    store = InMemoryControlPlaneStore()
+    store.create_engagement(EngagementCreateRequest(engagement_id="eng-ret", root_domains=("example.test",)))
+    artifact_dir = tmp_path / "artifacts" / "runs" / "run-1" / "evidence"
+    artifact_dir.mkdir(parents=True)
+    old_file = artifact_dir / "old.txt"
+    old_file.write_text("old", encoding="utf-8")
+    old_time = time.time() - 40 * 86400
+    os.utime(old_file, (old_time, old_time))
+    fresh_file = artifact_dir / "fresh.txt"
+    fresh_file.write_text("fresh", encoding="utf-8")
+    audit_path = tmp_path / "audit.jsonl"
+    result = run_retention(
+        tmp_path,
+        store,
+        "eng-ret",
+        policy=RetentionPolicy(artifacts_ttl_days=30, backups_ttl_days=14, dry_run=False),
+        audit=lambda event_type, payload: audit_path.write_text(
+            json.dumps({"event_type": event_type, "payload": payload}),
+            encoding="utf-8",
+        ),
+    )
+    assert result["removed_count"] == 1
+    assert not old_file.exists()
+    assert fresh_file.exists()
+    assert "retention.cleaned" in audit_path.read_text(encoding="utf-8")
+
+
+def test_g70_auth_required_with_token_and_origin(tmp_path, monkeypatch) -> None:
+    store = InMemoryControlPlaneStore()
+    monkeypatch.setenv("NETSEC_REQUIRE_AUTH", "1")
+    monkeypatch.setenv("NETSEC_AUTH_TOKEN", "secret-token")
+    client = TestClient(create_app(store=store))
+    no_token = client.get("/auth/status")
+    assert no_token.status_code == 401
+    with_token = client.get("/auth/status", headers={"Authorization": "Bearer secret-token"})
+    assert with_token.status_code == 200
+    assert with_token.json()["auth_required"] is True
+
+
+def test_g71_config_snapshot_audit_and_rollback(tmp_path) -> None:
+    store = ConfigSnapshotStore(tmp_path / "snapshots")
+    config = tmp_path / "config.yaml"
+    config.write_text("original\n", encoding="utf-8")
+    snapshot = store.snapshot(config)
+    config.write_text("changed\n", encoding="utf-8")
+    store.rollback(snapshot["snapshot_id"])
+    assert config.read_text(encoding="utf-8") == "original\n"
+    assert store.list()[0]["sha256"] == snapshot["sha256"]
+
+
+def test_phase_i_api_smoke(tmp_path) -> None:
+    client = TestClient(create_app())
+    assert client.get("/hooks").status_code == 200
+    hook = client.put("/hooks/h-test", json={"event_patterns": ["agent_runtime."], "actions": ["notify"]})
+    assert hook.status_code == 200
+    assert client.get("/hooks").json()["hooks"][0]["hook_id"] == "h-test"
+    schedule = client.put("/schedules/s-test", json={"cron": "0 3 * * 0", "action": "rescan"})
+    assert schedule.status_code == 200
+    assert client.post("/schedules:check").status_code == 200
+    worker = client.post("/workers:register", json={"worker_id": "w1", "host": "h1"})
+    assert worker.status_code == 200
+    assert client.get("/workers:leader").json()["leader"]["worker_id"] == "w1"
+    secret = client.put("/secrets/TEST_KEY", json={"value": "v1"})
+    assert secret.status_code == 200
+    assert client.get("/secrets").json()["secrets"] == ["TEST_KEY"]
+    assert client.post("/secrets:rotate").status_code == 200
+    assert client.post("/retention:run?dry_run=true").status_code == 200
+    assert client.get("/config/audit").status_code == 200
+    assert client.get("/regression").status_code == 200
+    assert client.get("/regression/runs").status_code == 200
+    assert client.get("/auth/status").status_code == 200

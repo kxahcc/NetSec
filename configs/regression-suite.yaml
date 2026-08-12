@@ -1,0 +1,34 @@
+schema_version: netsec.regression_suite/1
+description: Real-lab regression cases with expected findings, evidence standard and cost/time budgets.
+cases:
+  - case_id: dvwa-sqli-login
+    name: DVWA SQL injection (login bypass)
+    target_type: url
+    target: http://127.0.0.1:8080/DVWA/login.php
+    expected_findings:
+      - sql_injection
+      - authentication_bypass
+    evidence_standard: L3 target-bound response-delta evidence with canary or status/regex contract
+    cost_budget_usd: 1.0
+    time_budget_seconds: 900
+    enabled: true
+  - case_id: wordpress-user-enum
+    name: WordPress user enumeration
+    target_type: url
+    target: http://127.0.0.1:8080/wordpress
+    expected_findings:
+      - user_enumeration
+    evidence_standard: L3 response-delta across valid/invalid usernames with status/length evidence
+    cost_budget_usd: 0.5
+    time_budget_seconds: 600
+    enabled: true
+  - case_id: api-ido
+    name: API IDOR / missing authorization
+    target_type: url
+    target: http://127.0.0.1:8080/api/v1
+    expected_findings:
+      - broken_object_level_authorization
+    evidence_standard: L3 unauthorized request pair with sensitive-data readback
+    cost_budget_usd: 1.0
+    time_budget_seconds: 1200
+    enabled: true

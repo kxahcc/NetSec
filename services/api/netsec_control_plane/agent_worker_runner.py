@@ -46,6 +46,7 @@ from netsec_v2_contracts import ToolResourceReadResponse
 from .agent_graph import AgentGraphSnapshot, render_graph_text
 from .agent_interrupts import agent_task_interrupt_requested, clear_agent_task_interrupt
 from .context_planner import _required_tool_ids
+from .degradation import degradation_strategy_for
 from .provider_capabilities import probe_provider_capabilities
 from .route_health import RouteHealthRegistry
 from .worker_pool_runner import UrlLibJsonHttpClient
@@ -762,6 +763,8 @@ def _run_claimed_task_impl(
     last_stall_nudge_turn = 0
     consecutive_failed_turns = 0
     last_replan_turn = 0
+    last_degradation_turn = 0
+    degradation: dict[str, Any] | None = None
     claimed_tool_ids: set[str] = set()
     final_status = "deferred"
     final_summary = ""
@@ -2022,6 +2025,11 @@ def _run_claimed_task_impl(
                 "runner_id": runner_id,
                 "dry_run_llm": _effective_dry_run_llm(config),
                 "execute_tools": config.execute_tools,
+                **(
+                    {"degradation_strategy": degradation}
+                    if degradation is not None and last_degradation_turn == turn_index
+                    else {}
+                ),
                 **({"reflection_outcome": reflection_outcome} if reflection_outcome else {}),
             },
         )
@@ -2036,6 +2044,22 @@ def _run_claimed_task_impl(
             consecutive_failed_turns += 1
         else:
             consecutive_failed_turns = 0
+        if consecutive_failed_turns >= 3 and last_degradation_turn < turn_index:
+            last_degradation_turn = turn_index
+            degradation = degradation_strategy_for(
+                kind="tool" if tool_records else "model",
+                consecutive_failures=consecutive_failed_turns,
+                has_fallback_route=bool(provider_meta.get("fallback_count")),
+            )
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        f"System degradation directive ({degradation['strategy']}): "
+                        f"{degradation['reason']}"
+                    ),
+                }
+            )
         messages.append(message)
         messages.extend(guard_tool_message(item) for item in tool_messages)
         if failed_batch_calls:
