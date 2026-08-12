@@ -299,6 +299,7 @@ _PARALLEL_SAFE_TOOL_IDS = frozenset(
     }
 )
 _PARALLEL_TOOL_MAX_WORKERS = 3
+_STALL_PROGRESS_THRESHOLD = 3
 _STAGE1_OBSERVATION_WORKERS = frozenset(
     {
         "passive_recon",
@@ -309,6 +310,15 @@ _STAGE1_OBSERVATION_WORKERS = frozenset(
         "attack_correlator",
     }
 )
+_EVAL_REPORT_WORKER_KINDS = frozenset(
+    {
+        "safe_validation",
+        "attack_correlator",
+        "evidence_judge",
+        "skill_distiller",
+    }
+)
+MAX_EVAL_ROUNDS = 2
 
 
 @dataclass(frozen=True)
@@ -704,6 +714,8 @@ def _run_claimed_task_impl(
     total_tool_calls = 0
     total_envelopes = 0
     total_llm_tokens = 0
+    turns_since_progress = 0
+    last_stall_nudge_turn = 0
     final_status = "deferred"
     final_summary = ""
     final_next_action = ""
@@ -872,6 +884,22 @@ def _run_claimed_task_impl(
                 },
             )
             break
+        if turns_since_progress >= _STALL_PROGRESS_THRESHOLD and turn_index > last_stall_nudge_turn:
+            # G24: deterministic stall detection.  The model gets an explicit
+            # system nudge to change tool/hypothesis or conclude honestly
+            # instead of repeating identical calls.
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        f"== Stall detection ==\nNo new evidence or successful tool observation for "
+                        f"{turns_since_progress} consecutive turns. Re-evaluate the approach: change the tool, "
+                        "parameters or hypothesis, or conclude with an honest status (deferred/failed) and "
+                        "repair_actions. Do not repeat identical calls."
+                    ),
+                }
+            )
+            last_stall_nudge_turn = turn_index
         last_turn_index = turn_index
         if _task_wall_clock_exceeded(config=config, claim_started_at=claim_started_at):
             raise _AgentWorkerStreamInterrupted(reason="task_wall_clock")
@@ -1876,6 +1904,11 @@ def _run_claimed_task_impl(
             },
         )
         trace.stage = "model_response_processing"
+        turns_since_progress = (
+            0
+            if _tool_batch_made_progress(tool_records, envelopes)
+            else turns_since_progress + 1
+        )
         messages.append(message)
         messages.extend(tool_messages)
         if failed_batch_calls:
@@ -6017,6 +6050,9 @@ def _initial_messages(
         if str(item).strip()
     )
     required_keys = tuple(dict.fromkeys((*contract_keys, *node_required_refs)))
+    worker_kind_hint = str(task.get("worker_kind") or "")
+    if worker_kind_hint in _EVAL_REPORT_WORKER_KINDS:
+        required_keys = (*required_keys, "eval_report")
     user = {
         "task_id": task.get("task_id"),
         "worker_kind": task.get("worker_kind"),
@@ -6044,6 +6080,17 @@ def _initial_messages(
         "failure_categories": envelope.get("failure_categories"),
         "tool_loop_policy": envelope.get("tool_loop_policy"),
         "node_output_contract": _node_output_contract(envelope=envelope, task=task),
+        "eval_report_contract": (
+            {
+                "verdict": "accepted|needs_evidence|rejected|unproven",
+                "threshold_met": False,
+                "evidence_refs": ["exact evidence ids evaluated"],
+                "repair_hint": "next tool/parameter/hypothesis change if the verdict is not accepted",
+                "round": 0,
+            }
+            if worker_kind_hint in _EVAL_REPORT_WORKER_KINDS
+            else None
+        ),
         "direct_tool_names": list(direct_tool_names),
         "test_identities": list(test_identities),
         "channel_journal": channel_journal_summary or {},
@@ -7638,6 +7685,38 @@ def _normalize_final_agent_response(
                 }
                 blocker = blocker or judge_feedback["blockers"][0]
 
+    if worker_kind in _EVAL_REPORT_WORKER_KINDS:
+        eval_report = parsed.get("eval_report") if isinstance(parsed.get("eval_report"), dict) else None
+        if eval_report is not None:
+            verdict = str(eval_report.get("verdict") or "").strip().lower()
+            if verdict not in {"accepted", "needs_evidence", "rejected", "unproven"} or not isinstance(
+                eval_report.get("evidence_refs"), list
+            ):
+                eval_report = None
+        if eval_report is not None:
+            metadata["eval_report"] = redact_secrets(eval_report)
+        elif status == "completed":
+            status = "deferred"
+            summary = _localized(
+                envelope,
+                "结论节点未返回统一评估报告 eval_report。",
+                "Conclusion node did not return the required eval_report.",
+            )
+            next_action = _localized(
+                envelope,
+                "重新生成并输出 eval_report（verdict/evidence_refs/threshold_met/repair_hint）。",
+                "Regenerate and emit eval_report (verdict/evidence_refs/threshold_met/repair_hint).",
+            )
+            blocker = blocker or "eval_report_contract_missing"
+            failure_attribution = {
+                **failure_attribution,
+                "category": failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings(
+                    (*_strings(failure_attribution.get("blockers")), "eval_report_contract_missing")
+                ),
+            }
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_eval_report")))
+
     if status in {"blocked", "deferred", "failed"} and not failure_attribution.get("category"):
         failure_attribution["category"] = "no_progress"
     if repair_actions:
@@ -8194,6 +8273,17 @@ def _tool_result_is_error(result: Any) -> bool:
     return status not in {"success", "ok", "dry_run"}
 
 
+def _tool_batch_made_progress(
+    tool_records: list[dict[str, Any]] | tuple[dict[str, Any], ...],
+    envelopes: list[dict[str, Any]] | tuple[dict[str, Any], ...],
+) -> bool:
+    """G24: a tool batch counts as progress when a call succeeded or produced evidence."""
+
+    if any(str(item.get("status") or "") == "completed" for item in tool_records):
+        return True
+    return any(bool(env.get("evidence_refs")) for env in envelopes)
+
+
 def _tool_requires_confirmation(result: Any) -> bool:
     decision = getattr(result, "decision", None)
     if getattr(decision, "decision", None) is Decision.REQUIRE_CONFIRMATION:
@@ -8660,6 +8750,7 @@ def _budget_from_context(context: dict[str, Any]) -> dict[str, int | str | bool]
     model_provider = context.get("model_provider") if isinstance(context.get("model_provider"), dict) else {}
     return {
         "max_tool_calls": _safe_int(model_provider.get("max_tool_calls"), default=0),
+        "max_eval_rounds": MAX_EVAL_ROUNDS,
         "context_budget_tokens": _safe_int(model_provider.get("max_context_tokens"), default=0),
         "output_budget_tokens": _safe_int(model_provider.get("max_output_tokens"), default=0),
         "per_run_token_budget": _safe_int(model_provider.get("per_run_token_budget"), default=0),

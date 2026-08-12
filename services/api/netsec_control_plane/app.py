@@ -2610,6 +2610,13 @@ class HandoffPreviewRequest(BaseModel):
     asset_ids: tuple[str, ...] = Field(min_length=1)
     actor_id: str = Field(default="operator", min_length=1)
     reason: str | None = None
+    auto_start_stage2: bool | None = Field(
+        default=None,
+        description=(
+            "Explicitly start Stage 2 after preparing Host Missions.  When omitted the risk mode decides: "
+            "open_mode auto-starts; safe_mode/manual_review keep the human runtime-start gate."
+        ),
+    )
     finding_ids: tuple[str, ...] = Field(
         default_factory=tuple,
         description=(
@@ -18511,6 +18518,40 @@ def create_app(
                     "trigger_turn_index": int(reflection_outcome.get("trigger_turn_index") or 0),
                 },
             )
+        eval_report = (
+            request.metadata.get("eval_report")
+            if isinstance(request.metadata, dict) and isinstance(request.metadata.get("eval_report"), dict)
+            else None
+        )
+        if eval_report:
+            # G60: persist the unified evaluation report for conclusion nodes
+            # so the graph can route non-accepted verdicts back to the same
+            # node, bounded by max_eval_rounds (G61/G62).
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.eval_report_recorded",
+                actor=request.actor_id,
+                run_id=task.host_run_id,
+                mission_id=task.mission_id,
+                conversation_id=task.conversation_id,
+                graph_run_id=task.graph_run_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_eval_report/1",
+                    "task_id": task_id,
+                    "node_id": str(
+                        (task.metadata.get("host_stage_node") if isinstance(task.metadata, dict) else "")
+                        or task.worker_kind
+                        or ""
+                    ),
+                    "worker_kind": task.worker_kind,
+                    "turn_id": turn_id,
+                    "verdict": str(eval_report.get("verdict") or "unproven").strip().lower(),
+                    "threshold_met": bool(eval_report.get("threshold_met")),
+                    "evidence_ref_ids": list(_strings_from_any(eval_report.get("evidence_refs")))[:24],
+                    "repair_hint": _compact_event_text(eval_report.get("repair_hint") or "", 600),
+                    "round": int(eval_report.get("round") or 0),
+                },
+            )
         host_stage_progress_event = _append_host_stage_tool_loop_progress_event(
             engagement_id=engagement_id,
             task=task,
@@ -21873,6 +21914,20 @@ def create_app(
     @app.post("/engagements/{engagement_id}/host-runs:prepare", response_model=HostRunPrepareResponse)
     def prepare_host_runs(engagement_id: str, request: HandoffPreviewRequest) -> HostRunPrepareResponse:
         built = _build_stage2_handoffs(active_store, engagement_id, request, model_config_store=active_model_config_store)
+        engagement = active_store.get_engagement(engagement_id)
+        risk_mode_value = str(
+            getattr(getattr(engagement.scope_snapshot, "risk_mode", None), "value", "")
+            or getattr(engagement.scope_snapshot, "risk_mode", "")
+            or ""
+        )
+        # G7: auto-start Stage 2 when the operator asks for it or the risk
+        # mode explicitly allows unattended progression.  Human gates for
+        # high-risk tool actions remain untouched.
+        start_runtime = (
+            request.auto_start_stage2
+            if request.auto_start_stage2 is not None
+            else risk_mode_value == "open_mode"
+        )
         host_runs: list[HostRunRecord] = []
         resolved_handoffs: list[PentestHandoff] = []
         context_files: list[str] = []
@@ -21894,6 +21949,7 @@ def create_app(
                     existing,
                     actor_id=request.actor_id,
                     reason=f"initialize prepared Host Mission graph for {existing.run_id}",
+                    start_runtime=start_runtime,
                 )
                 context_file = active_host_scheduler.context_envelope_path(existing.run_id)
                 host_runs.append(existing)
@@ -21965,6 +22021,7 @@ def create_app(
                 record,
                 actor_id=request.actor_id,
                 reason=f"initialize Host Mission graph for {record.run_id}",
+                start_runtime=start_runtime,
             )
             host_runs[-1] = record
             final_context_fingerprint = _host_agent_context_file_fingerprint(context_file)
@@ -21993,7 +22050,7 @@ def create_app(
             payload={
                 "run_ids": [record.run_id for record in host_runs],
                 "handoff_ids": [record.handoff.handoff_id for record in host_runs],
-                "execution_requested": False,
+                "execution_requested": start_runtime,
                 "execution_backend": "langgraph_agent_worker",
                 "model_provider": built.model_provider.model_dump(mode="json"),
                 "agent_context_files": context_files,

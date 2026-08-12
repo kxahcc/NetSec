@@ -1048,6 +1048,9 @@ def _task_specs_for_graph_node(
     store: ControlPlaneStore,
     source_metrics: dict[str, int | float | str | bool],
 ) -> tuple[_RuntimeTaskSpec, ...]:
+    eval_retry = _eval_retry_spec_for_node(call, global_state, store=store)
+    if eval_retry is not None:
+        return (eval_retry,)
     approved_asset_ids = tuple(global_state.approved_asset_ids)
     candidate_or_approved_ids = _dedupe_tuple((*global_state.candidate_asset_ids, *global_state.approved_asset_ids))
     web_target_ids = _web_surface_target_asset_ids(global_state)
@@ -1329,6 +1332,99 @@ def _task_specs_for_graph_node(
                 )
             )
     return tuple(specs)
+
+
+# G61/G62: a conclusion node whose latest EvalReport is not accepted is
+# re-materialized (same worker) instead of advancing, bounded by this budget.
+_EVAL_MAX_ROUNDS = 2
+_EVAL_ROUTING_NODES = frozenset(
+    {
+        "web_surface_assessment",
+        "stage1_summary",
+        "evidence_judge",
+        "skill_distiller",
+    }
+)
+
+
+def _latest_eval_report(store: ControlPlaneStore, engagement_id: str, node_id: str) -> dict[str, Any] | None:
+    try:
+        events = store.list_recent_events(engagement_id, limit=500)
+    except Exception:  # noqa: BLE001 - eval routing is best-effort.
+        return None
+    for event in reversed(events):
+        if event.event_type != "agent_runtime.eval_report_recorded":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if str(payload.get("node_id") or "") == node_id:
+            return payload
+    return None
+
+
+def _eval_retry_spec_for_node(
+    call: AgentGraphServiceCall,
+    global_state: NetSecAgentGlobalState,
+    *,
+    store: ControlPlaneStore,
+) -> _RuntimeTaskSpec | None:
+    """Return a retry spec when the node's latest EvalReport needs another round."""
+
+    if call.node_id not in _EVAL_ROUTING_NODES:
+        return None
+    latest = _latest_eval_report(store, global_state.engagement_id, call.node_id)
+    if latest is None:
+        return None
+    if str(latest.get("verdict") or "").strip().lower() == "accepted":
+        return None
+    rounds_used = max(0, int(latest.get("round") or 0))
+    if rounds_used >= _EVAL_MAX_ROUNDS:
+        return None
+    worker_kind = {
+        "web_surface_assessment": "safe_validation",
+        "stage1_summary": "attack_correlator",
+        "evidence_judge": "evidence_judge",
+        "skill_distiller": "skill_distiller",
+    }[call.node_id]
+    target_asset_ids = tuple(global_state.approved_asset_ids) or tuple(global_state.candidate_asset_ids)
+    objective = {
+        "web_surface_assessment": (
+            "Re-run non-destructive safe validation after the previous eval_report was not accepted."
+        ),
+        "stage1_summary": (
+            "Re-correlate attack paths after the previous eval_report was not accepted."
+        ),
+        "evidence_judge": (
+            "Re-judge the evidence set after the previous eval_report was not accepted."
+        ),
+        "skill_distiller": (
+            "Re-draft the skill proposal after the previous eval_report was not accepted."
+        ),
+    }[call.node_id]
+    return _RuntimeTaskSpec(
+        agent_role={
+            "web_surface_assessment": "web_asset_intelligence",
+            "stage1_summary": "web_asset_intelligence",
+            "evidence_judge": "evidence_judge",
+            "skill_distiller": "skill_distiller",
+        }[call.node_id],
+        worker_kind=worker_kind,
+        title=f"Eval retry: {worker_kind}",
+        objective=objective,
+        target_asset_ids=target_asset_ids,
+        host_run_id=_single_host_run_id(global_state.host_run_ids),
+        status="ready",
+        priority=86,
+        next_action=(
+            f"Previous eval_report verdict={latest.get('verdict')} was not accepted; "
+            f"apply repair_hint and re-emit eval_report (round {rounds_used + 1}/{_EVAL_MAX_ROUNDS})."
+        ),
+        metadata={
+            "eval_retry": True,
+            "eval_rounds_used": rounds_used + 1,
+            "eval_max_rounds": _EVAL_MAX_ROUNDS,
+            "previous_eval_report_id": str(latest.get("turn_id") or ""),
+        },
+    )
 
 
 def _evidence_judge_input_refs(
