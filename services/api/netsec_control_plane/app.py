@@ -253,6 +253,7 @@ from .agent_actions import (
     append_runtime_worker_report_action_candidates,
     collect_agent_action_candidates,
 )
+from .agent_interrupts import signal_agent_task_interrupt
 from .agent_worker_runner import MAX_CONTRACT_AUTO_RETRIES, ROUTE_HEALTH_REGISTRY
 from .agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 from .agent_framework_bridge import (
@@ -26210,6 +26211,11 @@ def create_app(
             payload = event.payload if isinstance(event.payload, dict) else {}
             task_id = str(payload.get("task_id") or "")
             if task_id:
+                signal_agent_task_interrupt(
+                    engagement_id,
+                    task_id,
+                    reason="hook_pause",
+                )
                 active_store.append_event(
                     engagement_id,
                     event_type="agent_runtime.task_interrupt_requested",
@@ -26390,6 +26396,28 @@ def create_app(
     @app.get("/notifications/outbox")
     def list_notification_outbox(limit: int = Query(default=100, ge=1, le=500)) -> dict[str, Any]:
         return {"notifications": list(active_notification_outbox.list(limit=limit))}
+
+    @app.get("/notifications/stream")
+    def stream_notifications() -> StreamingResponse:
+        def generator():
+            seen: set[str] = set()
+            while True:
+                for row in active_notification_outbox.list(limit=200):
+                    key = (
+                        f"{row.get('enqueued_at_monotonic')}:{row.get('event_id') or ''}:"
+                        f"{row.get('rule_id') or ''}"
+                    )
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    yield f"data: {json.dumps(row, ensure_ascii=False)}\n\n"
+                time.sleep(1.0)
+
+        return StreamingResponse(
+            generator(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @app.get("/secrets")
     def list_secrets() -> dict[str, Any]:

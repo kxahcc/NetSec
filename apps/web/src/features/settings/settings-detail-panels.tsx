@@ -461,7 +461,7 @@ export function getProviderPresetMap(modelProviderCapabilities: ModelProviderCap
 
 export function getBackendOptions(modelProviderCapabilities: ModelProviderCapabilityCatalog | null) {
   const supported = modelProviderCapabilities?.supported_backends || [];
-  const preferred = ["auto", "litellm", "openai_compatible", "ollama", "recorded_replay"];
+  const preferred = ["auto", "litellm", "openai_compatible", "ollama"];
   const productBackends = preferred.filter((backend) => supported.includes(backend));
   return productBackends.length ? productBackends : preferred.slice(0, 2);
 }

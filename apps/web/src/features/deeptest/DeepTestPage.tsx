@@ -4,6 +4,7 @@ import { ReloadOutlined } from "@ant-design/icons";
 import { Empty, Panel } from "../../components/ui";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { api } from "../../api";
+import { DeepTestAnalytics } from "./DeepTestAnalytics";
 import "./deeptest.css";
 
 type Localizer = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
@@ -48,7 +49,7 @@ type IntruderRunRow = {
 
 type GraphNode = { id: string; kind: string; label?: string; status?: string };
 type GraphEdge = { source: string; target: string; kind?: string };
-type LlmUsageRow = {
+export type LlmUsageRow = {
   route?: string;
   worker_kind?: string;
   model_call_count: number;
@@ -59,7 +60,7 @@ type LlmUsageRow = {
   total_tokens: number;
   duration_ms: number;
 };
-type ToolCostRow = {
+export type ToolCostRow = {
   tool_id: string;
   call_count: number;
   completed: number;
@@ -76,7 +77,7 @@ type SpanRow = {
   status: string;
   metadata?: { duration_ms?: number; tool_id?: string };
 };
-type LlmUsage = {
+export type LlmUsage = {
   model_call_count: number;
   completed_calls: number;
   failed_calls: number;
@@ -84,6 +85,7 @@ type LlmUsage = {
   completion_tokens: number;
   total_tokens: number;
   duration_ms: number;
+  estimated_cost_usd?: number;
   by_provider?: LlmUsageRow[];
   by_worker_kind?: LlmUsageRow[];
 };
@@ -137,7 +139,6 @@ export function DeepTestPage({
   const [templates, setTemplates] = useState<{ template_id: string; method: string; url: string }[]>([]);
   const [intruderRuns, setIntruderRuns] = useState<IntruderRunRow[]>([]);
   const [graph, setGraph] = useState<{ nodes?: unknown[]; edges?: unknown[] }>({});
-  const [usage, setUsage] = useState<{ by_source?: Record<string, number> }>({});
   const [learning, setLearning] = useState<{
     recommendations?: { recommendation_id: string; failure_mode: string; channel_count: number; suggested_skill_ids: string[] }[];
   }>({});
@@ -171,7 +172,7 @@ export function DeepTestPage({
       if (!engagementId) return;
       if (initial) setLoading(true);
       try {
-        const [channelPayload, canaryPayload, exchangePayload, templatePayload, intruderPayload, graphPayload, usagePayload, learningPayload, analyticsPayload, spansPayload, playbooksPayload, regressionPayload] =
+        const [channelPayload, canaryPayload, exchangePayload, templatePayload, intruderPayload, graphPayload, learningPayload, analyticsPayload, spansPayload, playbooksPayload, regressionPayload] =
           await Promise.all([
             api.channelJournal(engagementId),
             api.canaries(engagementId),
@@ -179,7 +180,6 @@ export function DeepTestPage({
             api.webTrafficTemplates(engagementId),
             api.webTrafficIntruderRuns(engagementId),
             api.channelGraph(engagementId),
-            api.capabilityUsage(engagementId),
             api.learningRecommendations(engagementId),
             api.engagementAnalytics(engagementId),
             api.engagementSpans(engagementId),
@@ -192,7 +192,6 @@ export function DeepTestPage({
         setTemplates((templatePayload as { templates?: { template_id: string; method: string; url: string }[] })?.templates || []);
         setIntruderRuns((intruderPayload as { runs?: IntruderRunRow[] })?.runs || []);
         setGraph((graphPayload as { nodes?: unknown[]; edges?: unknown[] }) || {});
-        setUsage((usagePayload as { by_source?: Record<string, number> }) || {});
         setLearning((learningPayload as typeof learning) || {});
         setAnalytics((analyticsPayload as { llm_usage?: LlmUsage }) || null);
         setSpans((spansPayload as { runs?: SpanRow[]; executions?: SpanRow[]; turns?: SpanRow[]; tools?: SpanRow[] }) || {});
@@ -343,8 +342,6 @@ export function DeepTestPage({
     }, L("generated.deepTestGenerateLearningFailed"));
   };
 
-  const bySource = usage.by_source || {};
-  const usageEntries = Object.entries(bySource);
   const nodes = (graph.nodes || []) as GraphNode[];
   const edges = (graph.edges || []) as GraphEdge[];
   const llm = analytics?.llm_usage;
@@ -405,7 +402,20 @@ export function DeepTestPage({
         />
       ) : null}
 
+      <Panel title={L("generated.deepTestAnalyticsTitle")} eyebrow={L("generated.deepTestAnalyticsHint")} span="span-12">
+        <DeepTestAnalytics L={L} llm={llm} toolCosts={analytics?.tool_costs} />
+      </Panel>
+
       <Panel title={L("generated.deepTestTrafficTools")} eyebrow={L("generated.deepTestTrafficToolsEyebrow")} span="span-8">
+        {channels.length === 0 && exchanges.length === 0 ? (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message={L("generated.deepTestStage2GuideTitle")}
+            description={L("generated.deepTestStage2GuideDetail")}
+          />
+        ) : null}
         <div className="deeptest-tool-grid">
           <section className="deeptest-tool">
             <h4>{L("generated.deepTestCreateTemplate")}</h4>
@@ -598,93 +608,6 @@ export function DeepTestPage({
           <div className="graph-shell">
             <ChannelGraphSvg nodes={nodes} edges={edges} />
           </div>
-        )}
-      </Panel>
-
-      <Panel title={L("generated.deepTestLlmUsage")} eyebrow={L("generated.deepTestLlmUsageHint")} span="span-4">
-        {!llm || llm.model_call_count === 0 ? (
-          <Empty>{L("generated.deepTestNoLlmUsage")}</Empty>
-        ) : (
-          <>
-            <div className="metric-grid">
-              <Tag color="blue">
-                {L("generated.deepTestModelCalls")}: {llm.model_call_count}
-              </Tag>
-              <Tag color="purple">
-                {L("generated.deepTestTotalTokens")}: {llm.total_tokens}
-              </Tag>
-              <Tag>
-                {L("generated.deepTestPromptTokens")}: {llm.prompt_tokens}
-              </Tag>
-              <Tag>
-                {L("generated.deepTestCompletionTokens")}: {llm.completion_tokens}
-              </Tag>
-              <Tag color={llm.failed_calls ? "red" : "default"}>
-                {L("generated.deepTestFailedCalls")}: {llm.failed_calls}
-              </Tag>
-            </div>
-            {llm.by_provider?.length ? (
-              <div className="table-shell compact-table">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>{L("generated.deepTestRoute")}</th>
-                      <th>{L("generated.deepTestCalls")}</th>
-                      <th>{L("generated.deepTestTotalTokens")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {llm.by_provider.slice(0, 8).map((row) => (
-                      <tr key={row.route || row.worker_kind || "unknown"}>
-                        <td>{row.route || row.worker_kind}</td>
-                        <td>{row.model_call_count}</td>
-                        <td>{row.total_tokens}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : null}
-            {analytics?.tool_costs?.length ? (
-              <h4>{L("generated.deepTestToolCosts")}</h4>
-            ) : null}
-            {analytics?.tool_costs?.length ? (
-              <div className="table-shell compact-table">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>{L("generated.deepTestToolId")}</th>
-                      <th>{L("generated.deepTestCalls")}</th>
-                      <th>{L("generated.deepTestToolAvgMs")}</th>
-                      <th>{L("generated.deepTestToolSuccessRate")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {analytics.tool_costs.slice(0, 10).map((row) => (
-                      <tr key={row.tool_id}>
-                        <td>{row.tool_id}</td>
-                        <td>{row.call_count}</td>
-                        <td>{row.avg_duration_ms}</td>
-                        <td>{Math.round(row.success_rate * 100)}%</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : null}
-            <h4>{L("generated.deepTestUsage")}</h4>
-            {usageEntries.length === 0 ? (
-              <Empty>{L("generated.deepTestNoUsage")}</Empty>
-            ) : (
-              <div className="metric-grid">
-                {usageEntries.map(([source, count]) => (
-                  <Tag key={source} color="blue">
-                    {source}: {count}
-                  </Tag>
-                ))}
-              </div>
-            )}
-          </>
         )}
       </Panel>
 

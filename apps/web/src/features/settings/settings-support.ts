@@ -35,18 +35,6 @@ export const MODEL_AGENT_ROLES: ModelAgentRole[] = [
 
 export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   {
-    provider: "recorded_replay",
-    label: "Record / Replay",
-    region: "Local",
-    backend: "recorded_replay",
-    defaultModel: "recorded-fixture",
-    modelOptions: ["recorded-fixture"],
-    defaultBaseUrl: "",
-    defaultApiPath: "",
-    defaultAuthEnv: "",
-    descriptionKey: "settings.provider.recorded_replay.description",
-  },
-  {
     provider: "deepseek_official",
     label: "DeepSeek",
     region: "CN",

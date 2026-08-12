@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Input, Select, Space, Tag } from "antd";
 
@@ -29,6 +29,28 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
   const outboxQuery = useQuery({ queryKey: ["governance", "outbox"], queryFn: api.notificationOutbox });
   const secretsQuery = useQuery({ queryKey: ["governance", "secrets"], queryFn: api.secrets });
   const auditQuery = useQuery({ queryKey: ["governance", "configAudit"], queryFn: api.configAudit });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      return;
+    }
+    if (Notification.permission === "default") {
+      void Notification.requestPermission();
+    }
+    const source = new EventSource("/notifications/stream");
+    source.onmessage = (event) => {
+      try {
+        const row = JSON.parse(event.data) as { event_type?: string; message?: string };
+        if (Notification.permission === "granted") {
+          new Notification(`NetSec: ${row.event_type || "event"}`, { body: row.message || "" });
+        }
+        void outboxQuery.refetch();
+      } catch {
+        // Ignore malformed stream rows.
+      }
+    };
+    return () => source.close();
+  }, [outboxQuery]);
 
   const flash = (text: string) => {
     setMessage(text);
