@@ -158,6 +158,19 @@ def build_conversation_memory_snapshot(
         for item in (_memory_item_for_event(engagement_id, event, annotations) for event in events)
         if item is not None
     )
+    memory_ops = _memory_ops_from_events(events)
+    if memory_ops.deleted_ids or memory_ops.merged_source_ids or memory_ops.corrected or memory_ops.merged_targets:
+        by_id = {item.memory_id: item for item in raw_items}
+        raw_items = tuple(
+            item
+            for item in raw_items
+            if item.memory_id not in memory_ops.deleted_ids
+            and item.memory_id not in memory_ops.merged_source_ids
+        )
+        raw_items = tuple(
+            _apply_memory_ops(item, memory_ops, by_id=by_id)
+            for item in raw_items
+        )
     filtered_items = _filter_items(raw_items, request)
     retained_items, deferred_items = _fit_items_to_budget(filtered_items, request)
     if not request.include_annotations:
@@ -244,7 +257,12 @@ def _memory_item_for_event(
     event: AgentEvent,
     annotations_by_memory_id: dict[str, tuple[ConversationMemoryAnnotation, ...]],
 ) -> ConversationMemoryItem | None:
-    if event.event_type == "conversation_memory.annotated":
+    if event.event_type in {
+        "conversation_memory.annotated",
+        "conversation_memory.deleted",
+        "conversation_memory.merged",
+        "conversation_memory.corrected",
+    }:
         return None
     payload = event.payload if isinstance(event.payload, dict) else {}
     summary = _event_summary(event, payload)
@@ -307,6 +325,87 @@ def _annotations_from_events(events: tuple[AgentEvent, ...]) -> dict[str, tuple[
         memory_id: tuple(sorted(items, key=lambda item: (item.created_at, item.annotation_id)))
         for memory_id, items in grouped.items()
     }
+
+
+class _MemoryOps:
+    def __init__(
+        self,
+        *,
+        deleted_ids: set[str],
+        merged_source_ids: set[str],
+        merged_targets: dict[str, tuple[str, ...]],
+        corrected: dict[str, str],
+    ) -> None:
+        self.deleted_ids = deleted_ids
+        self.merged_source_ids = merged_source_ids
+        self.merged_targets = merged_targets
+        self.corrected = corrected
+
+
+def _memory_ops_from_events(events: tuple[AgentEvent, ...]) -> _MemoryOps:
+    deleted_ids: set[str] = set()
+    corrected: dict[str, str] = {}
+    merged_targets: dict[str, tuple[str, ...]] = {}
+    merged_source_ids: set[str] = set()
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        event_type = event.event_type
+        if event_type == "conversation_memory.deleted":
+            memory_id = _payload_str(payload, "memory_id")
+            if memory_id:
+                deleted_ids.add(memory_id)
+        elif event_type == "conversation_memory.corrected":
+            memory_id = _payload_str(payload, "memory_id")
+            corrected_summary = _payload_str(payload, "corrected_summary")
+            if memory_id and corrected_summary:
+                corrected[memory_id] = corrected_summary
+        elif event_type == "conversation_memory.merged":
+            target_memory_id = _payload_str(payload, "target_memory_id")
+            source_memory_ids = tuple(_payload_list(payload, "source_memory_ids"))
+            if target_memory_id and source_memory_ids:
+                merged_targets[target_memory_id] = source_memory_ids
+                merged_source_ids.update(source_memory_ids)
+    return _MemoryOps(
+        deleted_ids=deleted_ids,
+        merged_source_ids=merged_source_ids,
+        merged_targets=merged_targets,
+        corrected=corrected,
+    )
+
+
+def _apply_memory_ops(
+    item: ConversationMemoryItem,
+    ops: _MemoryOps,
+    *,
+    by_id: dict[str, ConversationMemoryItem],
+) -> ConversationMemoryItem:
+    if item.memory_id in ops.corrected:
+        item = item.model_copy(
+            update={
+                "summary": ops.corrected[item.memory_id],
+                "tags": (*item.tags, "corrected"),
+            }
+        )
+    source_ids = ops.merged_targets.get(item.memory_id)
+    if source_ids:
+        merged_summaries: list[str] = []
+        for source_id in source_ids[:3]:
+            source = by_id.get(source_id)
+            if source is not None and source.summary:
+                merged_summaries.append(_clip(source.summary, 200))
+        if merged_summaries:
+            item = item.model_copy(
+                update={
+                    "summary": item.summary + " [merged: " + " | ".join(merged_summaries) + "]",
+                    "detail": (
+                        item.detail + "\nMerged from: " + ", ".join(source_ids[:8])
+                        if item.detail
+                        else "Merged from: " + ", ".join(source_ids[:8])
+                    ),
+                    "tags": (*item.tags, "merged"),
+                }
+            )
+    return item
 
 
 def _filter_items(

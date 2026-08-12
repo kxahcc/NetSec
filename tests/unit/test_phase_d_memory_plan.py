@@ -170,3 +170,78 @@ def test_g13_worker_prompt_includes_memory_and_project_memory() -> None:
     user = json.loads(messages[1]["content"])
     assert user["conversation_memory"][0]["memory_id"] == "mem-1"
     assert user["project_memory"][0]["id"] == "rules"
+
+
+def test_memory_chain_reaches_real_llm_prompt() -> None:
+    """End-to-end: persisted memory + project memory appear in the real prompt."""
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        project_store = LocalProjectMemoryStore(Path(temp_dir) / "project-memory.json")
+        client = TestClient(create_app(project_memory_store=project_store))
+        client.put(
+            "/project-memory",
+            json={
+                "actor_id": "operator",
+                "sections": [
+                    {
+                        "id": "rules",
+                        "title": "Project rules",
+                        "content": "**Never** test outside approved scope.",
+                    }
+                ],
+            },
+        )
+        engagement_id = "eng-mem-chain-1"
+        client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+        created = client.post(
+            f"/engagements/{engagement_id}/agent-runtime/tasks",
+            json={
+                "agent_role": "web_asset_intelligence",
+                "worker_kind": "web_surface",
+                "title": "memory chain task",
+                "objective": "verify memory reaches prompt",
+                "priority": 80,
+                "actor_id": "operator",
+            },
+        )
+        task_id = created.json()["task"]["task_id"]
+        claimed = client.post(
+            f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+            json={
+                "agent_role": "web_asset_intelligence",
+                "worker_kind": "web_surface",
+                "holder_id": "worker-chain",
+                "worker_id": "worker-chain",
+                "include_planned": True,
+            },
+        ).json()
+        report = client.post(
+            f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
+            json={
+                "actor_id": "agent_worker",
+                "lease_id": claimed["task"]["lease"]["lease_id"],
+                "worker_id": "worker-chain",
+                "holder_id": "worker-chain",
+                "status": "deferred",
+                "summary": "Login wall needs challenge solving.",
+                "next_action": "Try browser challenge flow next.",
+                "release_lease": True,
+                "metadata": {"execution_id": "exec-chain-1"},
+            },
+        )
+        assert report.status_code == 200
+
+        envelope = client.get(
+            f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/execution-envelope?actor_id=operator"
+        ).json()["execution_envelope"]
+        assert envelope["project_memory"][0]["id"] == "rules"
+        memory_rows = envelope["conversation_memory"]
+        assert any("concluded deferred" in row["summary"] for row in memory_rows)
+
+        messages = _initial_messages(
+            envelope=envelope,
+            task={"worker_kind": "web_surface", "task_id": task_id},
+        )
+        user = json.loads(messages[1]["content"])
+        assert user["project_memory"][0]["content"] == "**Never** test outside approved scope."
+        assert any("Login wall needs challenge solving" in row["summary"] for row in user["conversation_memory"])

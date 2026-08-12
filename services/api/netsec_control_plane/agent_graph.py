@@ -98,7 +98,7 @@ class AgentGraphAgentCreateRequest(BaseModel):
     priority: int = Field(default=50, ge=0, le=100)
     scope_snapshot_id: str = Field(default="", max_length=160)
     risk_mode: str = Field(default="", max_length=40)
-    inherit_context: bool = True
+    inherit_context: bool = False
     actor_id: str = Field(default="agent_worker", min_length=1, max_length=120)
     metadata: dict[str, Any] = Field(default_factory=dict)
 

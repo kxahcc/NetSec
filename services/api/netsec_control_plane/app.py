@@ -143,6 +143,7 @@ from netsec_knowledge_service import (
     KnowledgeGraphCandidateReviewRequest,
     KnowledgeGraphCandidateReviewResponse,
     KnowledgeGraphCandidateStatus,
+    GraphCandidateRecord,
     KnowledgeGraphViewResponse,
     KnowledgeGraphExpandRequest,
     KnowledgeGraphExpandResponse,
@@ -2602,6 +2603,22 @@ class ActionRequestProposalResponse(BaseModel):
     action_request: ActionRequest
     event: AgentEvent
     existing: bool = False
+
+
+class ConversationMemoryMergeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_memory_ids: tuple[str, ...] = Field(min_length=1, max_length=24)
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    reason: str = Field(default="", max_length=800)
+
+
+class ConversationMemoryCorrectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    corrected_summary: str = Field(min_length=1, max_length=1200)
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    reason: str = Field(default="", max_length=800)
 
 
 class HandoffPreviewRequest(BaseModel):
@@ -6306,6 +6323,112 @@ def create_app(
             ),
         )
 
+    def _memory_item_or_raise(engagement_id: str, memory_id: str) -> Any:
+        snapshot = current_engagement_conversation_memory(
+            engagement_id,
+            ConversationMemoryQuery(max_items=200, include_deferred=True),
+        )
+        source = next((item for item in snapshot.items if item.memory_id == memory_id), None)
+        if source is None:
+            raise ContractViolation(f"unknown conversation memory item {memory_id}")
+        return source
+
+    @app.delete("/engagements/{engagement_id}/conversation-memory/{memory_id}")
+    def delete_conversation_memory_item(
+        engagement_id: str,
+        memory_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+        reason: str = Query(default="delete memory item from Web UI", max_length=800),
+    ) -> dict[str, Any]:
+        source = _memory_item_or_raise(engagement_id, memory_id)
+        event = active_store.append_event(
+            engagement_id,
+            event_type="conversation_memory.deleted",
+            actor=actor_id,
+            mission_id=source.mission_id or None,
+            conversation_id=source.conversation_id or None,
+            graph_run_id=source.graph_run_id or None,
+            payload={
+                "schema_version": "netsec.conversation_memory_ops/1",
+                "memory_id": memory_id,
+                "source_event_id": source.source_event_id,
+                "reason": reason,
+            },
+        )
+        return {
+            "memory_id": memory_id,
+            "deleted": True,
+            "event": event.model_dump(mode="json"),
+            "snapshot": current_engagement_conversation_memory(
+                engagement_id,
+                ConversationMemoryQuery(max_items=200, include_deferred=True),
+            ).model_dump(mode="json"),
+        }
+
+    @app.post("/engagements/{engagement_id}/conversation-memory/{memory_id}:merge")
+    def merge_conversation_memory_items(
+        engagement_id: str,
+        memory_id: str,
+        request: ConversationMemoryMergeRequest,
+    ) -> dict[str, Any]:
+        target = _memory_item_or_raise(engagement_id, memory_id)
+        for source_id in request.source_memory_ids:
+            _memory_item_or_raise(engagement_id, source_id)
+        event = active_store.append_event(
+            engagement_id,
+            event_type="conversation_memory.merged",
+            actor=request.actor_id,
+            mission_id=target.mission_id or None,
+            conversation_id=target.conversation_id or None,
+            graph_run_id=target.graph_run_id or None,
+            payload={
+                "schema_version": "netsec.conversation_memory_ops/1",
+                "target_memory_id": memory_id,
+                "source_memory_ids": list(request.source_memory_ids),
+                "reason": request.reason,
+            },
+        )
+        return {
+            "memory_id": memory_id,
+            "merged": True,
+            "event": event.model_dump(mode="json"),
+            "snapshot": current_engagement_conversation_memory(
+                engagement_id,
+                ConversationMemoryQuery(max_items=200, include_deferred=True),
+            ).model_dump(mode="json"),
+        }
+
+    @app.post("/engagements/{engagement_id}/conversation-memory/{memory_id}:correct")
+    def correct_conversation_memory_item(
+        engagement_id: str,
+        memory_id: str,
+        request: ConversationMemoryCorrectRequest,
+    ) -> dict[str, Any]:
+        target = _memory_item_or_raise(engagement_id, memory_id)
+        event = active_store.append_event(
+            engagement_id,
+            event_type="conversation_memory.corrected",
+            actor=request.actor_id,
+            mission_id=target.mission_id or None,
+            conversation_id=target.conversation_id or None,
+            graph_run_id=target.graph_run_id or None,
+            payload={
+                "schema_version": "netsec.conversation_memory_ops/1",
+                "memory_id": memory_id,
+                "corrected_summary": request.corrected_summary,
+                "reason": request.reason,
+            },
+        )
+        return {
+            "memory_id": memory_id,
+            "corrected": True,
+            "event": event.model_dump(mode="json"),
+            "snapshot": current_engagement_conversation_memory(
+                engagement_id,
+                ConversationMemoryQuery(max_items=200, include_deferred=True),
+            ).model_dump(mode="json"),
+        }
+
     @app.get("/project-memory", response_model=ProjectMemoryDocument)
     def get_project_memory() -> ProjectMemoryDocument:
         return active_project_memory_store.response()
@@ -6570,6 +6693,100 @@ def create_app(
             snapshot=current_engagement_agent_runtime(engagement_id),
         )
 
+    def _runtime_entities_from_report_metadata(metadata: dict[str, Any]) -> list[dict[str, Any]]:
+        """G14/G36: extract candidate entities from worker observations."""
+
+        entities: list[dict[str, Any]] = []
+        observations = metadata.get("service_observations")
+        if isinstance(observations, list):
+            for observation in observations:
+                if not isinstance(observation, dict):
+                    continue
+                name = str(
+                    observation.get("product")
+                    or observation.get("service")
+                    or observation.get("name")
+                    or ""
+                ).strip()
+                if not name:
+                    continue
+                entity_type = "service" if observation.get("service") else "product"
+                entities.append(
+                    {
+                        "entity_type": entity_type,
+                        "name": name,
+                        "version": str(observation.get("version") or ""),
+                        "metadata": {
+                            key: observation.get(key)
+                            for key in ("port", "host", "protocol", "transport")
+                            if observation.get(key) is not None
+                        },
+                    }
+                )
+        assessment = metadata.get("web_assessment_candidate")
+        if isinstance(assessment, dict):
+            technologies = assessment.get("technologies")
+            if isinstance(technologies, list):
+                for technology in technologies:
+                    if not isinstance(technology, dict):
+                        continue
+                    name = str(technology.get("name") or "").strip()
+                    if name:
+                        entities.append(
+                            {
+                                "entity_type": "technology",
+                                "name": name,
+                                "version": str(technology.get("version") or ""),
+                                "metadata": {},
+                            }
+                        )
+        return entities[:24]
+
+    def _push_runtime_entity_graph_candidates(
+        engagement_id: str,
+        task: Any,
+        entities: list[dict[str, Any]],
+        *,
+        evidence_refs: list[str],
+        version: str,
+    ) -> None:
+        """Best-effort: publish runtime observations as Knowledge Graph candidates."""
+
+        if active_knowledge_sql_store is None:
+            return
+        candidates = []
+        for index, entity in enumerate(entities):
+            candidates.append(
+                GraphCandidateRecord(
+                    candidate_id=f"runtime-{task.task_id}-{index}",
+                    source_id=f"runtime:{engagement_id}",
+                    version=version,
+                    chunk_id=f"runtime-obs:{task.task_id}",
+                    candidate_kind="entity",
+                    status=KnowledgeGraphCandidateStatus.CANDIDATE,
+                    confidence=0.7,
+                    model="runtime-observation-extractor",
+                    prompt_version="runtime-findings/1",
+                    ontology_version="netsec-knowledge-graph-extraction/1",
+                    payload={
+                        "entity_type": entity.get("entity_type", "entity"),
+                        "name": entity.get("name", ""),
+                        "version": entity.get("version", ""),
+                        "metadata": entity.get("metadata", {}),
+                        "evidence_ref_ids": evidence_refs[:8],
+                    },
+                )
+            )
+        try:
+            active_knowledge_sql_store.replace_graph_candidates(
+                f"runtime:{engagement_id}",
+                version,
+                tuple(candidates),
+                replace_all_versions=False,
+            )
+        except Exception:  # noqa: BLE001 - graph archival must never fail the report.
+            pass
+
     def _validate_worker_report_lease(
         task: Any,
         request: AgentRuntimeWorkerReportRequest,
@@ -6823,6 +7040,70 @@ def create_app(
                         "summary": _compact_event_text(request.summary or "", 600),
                     },
                 )
+            )
+            # Also persist append-only outcomes in the Skill learning store.
+            try:
+                outcome_status = {
+                    "completed": "succeeded",
+                    "deferred": "deferred",
+                    "blocked": "blocked",
+                    "failed": "failed",
+                    "cancelled": "cancelled",
+                }.get(updated_task.status, "deferred")
+                for skill_name in applied_skills[:16]:
+                    active_skill_learning_store.record(
+                        SkillRunOutcome(
+                            signal_id=f"{task_id}:{skill_name}:{report_id}",
+                            skill_name=skill_name,
+                            skill_version="",
+                            engagement_id=engagement_id,
+                            mission_id=task.mission_id or "",
+                            run_id=task.host_run_id or "",
+                            task_id=task_id,
+                            status=outcome_status,
+                            evidence_accepted=bool(request.evidence_refs),
+                            evidence_ref_count=len(request.evidence_refs),
+                            tool_call_count=int(report_metrics.get("tool_call_count") or 0),
+                            failure_category=str(
+                                (report_metadata.get("failure_attribution") or {}).get("category") or ""
+                            ),
+                            repair_actions=tuple(
+                                str(item) for item in (report_metadata.get("repair_actions") or ())[:6]
+                            ),
+                        )
+                    )
+            except Exception:  # noqa: BLE001 - learning-store writes must never fail the report.
+                pass
+        runtime_entities = _runtime_entities_from_report_metadata(report_metadata)
+        if runtime_entities:
+            # G14/G36: runtime observations become auditable entity records and,
+            # when the Knowledge graph store is available, candidate entities
+            # for the review gate.
+            events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.entity_observation_recorded",
+                    actor=request.actor_id,
+                    run_id=task.host_run_id,
+                    mission_id=task.mission_id or None,
+                    conversation_id=task.conversation_id or None,
+                    graph_run_id=task.graph_run_id or None,
+                    payload={
+                        "schema_version": "netsec.agent_runtime_entity_observation/1",
+                        "task_id": task_id,
+                        "worker_kind": task.worker_kind,
+                        "entities": runtime_entities,
+                        "evidence_ref_ids": list(request.evidence_refs[:24]),
+                        "source_tool": task.worker_kind,
+                    },
+                )
+            )
+            _push_runtime_entity_graph_candidates(
+                engagement_id,
+                task,
+                runtime_entities,
+                evidence_refs=list(request.evidence_refs),
+                version=str(report_metadata.get("execution_id") or report_id),
             )
         observation_feedback = (
             request.metadata.get("observation_feedback")
@@ -7102,6 +7383,24 @@ def create_app(
             )
         name = str(profile_overrides.get("name") or request.name)
         task_objective = str(profile_overrides.get("task") or request.task)
+        suggested_profiles: list[str] = []
+        if profile is None:
+            # G40: offer specialist profiles by task keywords (suggestion only,
+            # never a gate).
+            lowered_objective = task_objective.lower()
+            keyword_map = {
+                "subdomain_recon": ("subdomain", "dns", "enumerate", "asset discovery"),
+                "web_surface_prober": ("web", "http", "surface", "probe", "url", "endpoint"),
+                "access_strategy_researcher": ("login", "credential", "access", "auth", "bypass"),
+                "sql_injection_validator": ("sql", "injection", "sqli", "parameter"),
+                "xss_validator": ("xss", "cross-site", "script", "reflected"),
+                "web_access_control_validator": ("idor", "authorization", "access control", "role", "privilege"),
+                "evidence_reviewer": ("evidence", "judge", "review", "verify"),
+                "knowledge_deep_dive": ("knowledge", "rag", "research", "retrieval"),
+            }
+            for profile_id, keywords in keyword_map.items():
+                if any(keyword in lowered_objective for keyword in keywords):
+                    suggested_profiles.append(profile_id)
         skills = tuple(str(item).strip() for item in profile_overrides.get("skills") or requested_skills)[:5]
         role = str(profile_overrides.get("agent_role") or request.agent_role)
         worker_kind = str(profile_overrides.get("worker_kind") or request.worker_kind)
@@ -7157,6 +7456,7 @@ def create_app(
                     "agent_graph_agent_id": agent_id,
                     "skills": list(skills),
                     **spawn_metadata,
+                    **({"suggested_profiles": suggested_profiles} if suggested_profiles else {}),
                     "scope_snapshot_id": request.scope_snapshot_id,
                     "risk_mode": request.risk_mode,
                     "inherit_context": request.inherit_context,
@@ -7204,6 +7504,7 @@ def create_app(
                     "priority": request.priority,
                     "actor_id": request.actor_id,
                     **spawn_metadata,
+                    **({"suggested_profiles": suggested_profiles} if suggested_profiles else {}),
                 },
             },
         )
@@ -7220,6 +7521,7 @@ def create_app(
                 "name": request.name,
                 "parent_id": parent_id or "",
                 "status": "running",
+                **({"suggested_profiles": suggested_profiles} if suggested_profiles else {}),
             },
             snapshot=build_agent_graph_snapshot(
                 engagement_id=engagement_id,
@@ -7511,6 +7813,13 @@ def create_app(
                     report_lines.append("")
                     report_lines.append("Recommendations:")
                     report_lines.extend(f"- {item}" for item in request.final_recommendations)
+                if not request.success:
+                    report_lines.append("")
+                    report_lines.append(
+                        "System suggestion: options are (a) retry with adjusted parameters/hypothesis, "
+                        "(b) fork this child as a new branch, or (c) redistribute the subtask to another "
+                        "specialist. Review the failure before repeating identical work."
+                    )
                 # The agent_graph.completed projection already delivers exactly
                 # one completion message to the parent's inbox; writing another
                 # message_delivered here duplicated the report and inflated the
@@ -7859,6 +8168,31 @@ def create_app(
         existing_inbox = list(task.metadata.get("agent_inbox_messages") or ())
         if inbox_text:
             existing_inbox.append(inbox_text)
+        if task.status in {"ready", "planned"}:
+            # Queued/ready parents still receive messages: persist the inbox so
+            # the next claim processes it instead of silently dropping it.
+            return (
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.task_updated",
+                    actor=actor_id,
+                    run_id=task.host_run_id,
+                    payload={
+                        "task_id": task.task_id,
+                        "update": {
+                            "status": task.status,
+                            "next_action": "Agent inbox has new messages; process them on the next claim.",
+                            "blockers": list(task.blockers),
+                            "evidence_refs": list(task.evidence_refs),
+                            "metadata": {
+                                "agent_pending_messages": max(0, pending_messages),
+                                "agent_inbox_messages": existing_inbox,
+                                "agent_inbox_message_ids": list(message_ids),
+                            },
+                        },
+                    },
+                ),
+            )
         if task.status == "waiting_agent":
             return (
                 active_store.append_event(

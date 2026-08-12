@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import threading
 import time
@@ -2878,6 +2879,14 @@ class _TaskToolRuntime:
                     request_arguments=arguments,
                 )
             if tool_id == "agent_spawn":
+                memory_rows = envelope.get("conversation_memory") or []
+                parent_context_summary = " | ".join(
+                    str(row.get("summary") or "")[:300] for row in memory_rows[:4]
+                )
+                if not parent_context_summary:
+                    project_rows = envelope.get("project_memory") or []
+                    if project_rows:
+                        parent_context_summary = str(project_rows[0].get("content") or "")[:600]
                 response = self.client.post_json(
                     f"{base}/agents",
                     {
@@ -2906,11 +2915,12 @@ class _TaskToolRuntime:
                             or self.mode
                             or ""
                         ),
-                        "inherit_context": bool(arguments.get("inherit_context", True)),
+                        "inherit_context": bool(arguments.get("inherit_context", False)),
                         "actor_id": self.config.actor_id,
                         "metadata": {
                             "spawned_by": current_agent_id,
                             "spawn_reason": str(arguments.get("reason") or ""),
+                            "parent_context_summary": parent_context_summary[:1200],
                         },
                     },
                 )
@@ -4799,12 +4809,26 @@ class _TaskToolRuntime:
                 request_arguments=arguments,
             )
         except Exception as exc:  # noqa: BLE001 - external connector failures are Agent observations.
+            offline = any(
+                marker in type(exc).__name__
+                for marker in ("Connection", "Timeout", "URLError", "OSError")
+            )
+            failure_label = "external_mcp_server_offline" if offline else "external_mcp_error"
             return self._synthetic_result(
                 tool_id=tool_id,
                 status="failed",
-                summary=f"External MCP tool failed: {type(exc).__name__}: {exc}",
-                stdout={"tool_id": tool_id, "error_type": type(exc).__name__, "error": str(exc)},
-                stderr=str(exc),
+                summary=(
+                    "External MCP server offline or unreachable"
+                    if offline
+                    else f"External MCP tool failed: {type(exc).__name__}: {exc}"
+                ),
+                stdout={
+                    "tool_id": tool_id,
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                    "failure_category": failure_label,
+                },
+                stderr=f"{failure_label}: {str(exc)[:800]}",
                 command=("control-plane", "external-mcp", server_id, tool_name),
                 request_arguments=arguments,
             )
@@ -6252,8 +6276,10 @@ def _initial_messages(
                 "You can organize work with other Agents through the agent_* tools. "
                 "Before spawning, call agent_view_graph to avoid duplicating an existing specialist. "
                 "Use agent_spawn when a subtask is large, parallelizable, or needs a different "
-                "specialization (1-3 related skills, max 5); the child inherits this task's scope, "
-                "risk mode and budget and cannot escape them. "
+                "specialization (1-3 related skills, max 5); the child inherits scope, risk mode and "
+                "budget and cannot escape them. By default the child receives only a compact parent "
+                "summary (not the full conversation); pass inherit_context:true only when the child "
+                "truly needs the parent's entire context. "
                 "Use agent_send_message for essential peer coordination only. "
                 "When you have nothing useful to do until a child/peer replies, call agent_wait: "
                 "the task parks without consuming model turns and resumes automatically when a "
@@ -7281,6 +7307,17 @@ def _normalize_final_agent_response(
     if worker_kind == "skill_distiller":
         skill_draft = parsed.get("skill_draft") if isinstance(parsed.get("skill_draft"), dict) else None
         distillation_basis = parsed.get("distillation_basis") if isinstance(parsed.get("distillation_basis"), dict) else {}
+        invalid_name = False
+        if skill_draft:
+            draft_name = str(skill_draft.get("name") or "").strip()
+            # G32: distilled skills must carry a stable lowercase
+            # ``distilled-`` prefixed name so source/kind is self-describing.
+            valid_name = draft_name.startswith("distilled-") and bool(
+                re.fullmatch(r"[a-z0-9][a-z0-9._-]*", draft_name)
+            )
+            if not valid_name:
+                invalid_name = True
+                skill_draft = None
         if skill_draft:
             metadata["skill_draft_candidate"] = redact_secrets(skill_draft)
             metadata["skill_distillation_basis"] = redact_secrets(distillation_basis)
@@ -7297,12 +7334,32 @@ def _normalize_final_agent_response(
                 "Retry the Distiller with evidence/tool/checkpoint refs and emit the Skill output contract.",
             )
             blocker = blocker or "skill_draft_contract_missing"
+            if invalid_name:
+                blocker = "skill_name_invalid"
+                summary = _localized(
+                    envelope,
+                    "Skill Distiller 名称不符合规范：必须为 distilled- 前缀的小写点线连字符命名。",
+                    "Skill Distiller name is invalid: use a lowercase distilled- prefixed dotted/dashed name.",
+                )
+                next_action = _localized(
+                    envelope,
+                    "将 skill_draft.name 改为 distilled- 前缀的小写命名后重试。",
+                    "Rename skill_draft.name with the distilled- prefix and retry.",
+                )
             failure_attribution = {
                 **failure_attribution,
                 "category": failure_attribution.get("category") or "structured_output_invalid",
                 "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
             }
-            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_skill_draft")))
+            repair_actions = list(
+                _dedupe_strings(
+                    (
+                        *repair_actions,
+                        "emit_structured_skill_draft",
+                        *(["rename_skill_draft_to_distilled_naming"] if invalid_name else []),
+                    )
+                )
+            )
     elif worker_kind == "skill_reviewer":
         verdict = parsed.get("review_verdict") if isinstance(parsed.get("review_verdict"), dict) else None
         if verdict:
@@ -8297,6 +8354,8 @@ def _failure_category_for_output(output: ToolOutput) -> str | None:
     if status == "not_implemented":
         return "capability_not_implemented"
     text = f"{output.stderr}\n{output.stdout}\n{output.summary}".lower()
+    if "external_mcp_server_offline" in text:
+        return "external_mcp_server_offline"
     if status == "invalid_arguments" or "missing required argument" in text or "invalid tool arguments" in text:
         # Argument/schema rejections are model-side misuse, not a missing local
         # dependency.  They must be checked before the generic "missing" rule,
