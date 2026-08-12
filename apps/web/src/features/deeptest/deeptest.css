@@ -65,3 +65,74 @@
     grid-template-columns: 1fr;
   }
 }
+
+.deeptest-analytics .analytics-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 4px;
+}
+
+.deeptest-analytics .analytics-chart {
+  min-height: 220px;
+}
+
+.bar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.bar-row {
+  display: grid;
+  grid-template-columns: 130px 1fr 64px;
+  align-items: center;
+  gap: 8px;
+}
+
+.bar-label {
+  font-size: 12px;
+  color: var(--text-secondary, #667085);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar-track {
+  height: 8px;
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.12);
+  overflow: hidden;
+}
+
+.bar-fill {
+  height: 100%;
+  border-radius: 6px;
+  transition: width 0.35s ease;
+}
+
+.model-bar {
+  background: linear-gradient(90deg, #1677ff, #69b1ff);
+}
+
+.tool-bar {
+  background: linear-gradient(90deg, #722ed1, #b37feb);
+}
+
+.kind-bar {
+  background: linear-gradient(90deg, #13c2c2, #5cdbd3);
+}
+
+.bar-value {
+  font-size: 12px;
+  text-align: right;
+  color: var(--text-primary, #1d2939);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1100px) {
+  .deeptest-analytics .analytics-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -8,7 +8,9 @@ from typing import Any
 
 SANDBOX_MODE_ENV = "NETSEC_TOOL_SANDBOX"
 DEFAULT_SANDBOX_IMAGE = "debian:stable-slim"
-SANDBOXABLE_TOOL_IDS = frozenset({"local_shell_command", "target_shell_command", "python_probe_runner"})
+SANDBOXABLE_TOOL_IDS = frozenset(
+    {"local_shell_command", "target_shell_command", "python_probe_runner", "kali_bash_exec"}
+)
 
 
 @dataclass(frozen=True)

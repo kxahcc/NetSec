@@ -115,3 +115,19 @@ def test_g12_direct_tool_catalog_is_deterministic() -> None:
     second = json.dumps(_direct_model_tools(envelope=envelope, cap=64), ensure_ascii=False, sort_keys=True)
     assert first == second
     assert "nmap_scan" in first
+
+
+def test_g21_token_estimate_within_15_percent_for_ascii() -> None:
+    from netsec_control_plane.agent_worker_runner import _estimate_llm_request_tokens
+
+    sample = [{"role": "user", "content": "Repeat this exact message: " + "word " * 500}]
+    estimate = _estimate_llm_request_tokens(sample, [], max_output_tokens=2000)
+    try:
+        import tiktoken
+
+        encoding = tiktoken.get_encoding("cl100k_base")
+        actual = len(encoding.encode(" ".join(str(item["content"]) for item in sample))) + 2000
+    except Exception:  # noqa: BLE001 - tiktoken may be unavailable in minimal environments.
+        return
+    assert actual > 0
+    assert abs(estimate - actual) / actual < 0.15

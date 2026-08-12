@@ -34,7 +34,7 @@ from agent.core.credentials import (
     resolve_secret_ref,
 )
 from agent.core.redaction import redact_secrets, redact_text
-from agent.core.sandbox import resolve_sandbox_plan
+from agent.core.sandbox import resolve_sandbox_plan, sandbox_mode
 from agent.core.models import PolicyDecision, ToolCall, ToolOutput, ToolSpec
 from agent.core.knowledge import search_knowledge
 from agent.core.parsers import attach_request_context, parse_tool_output
@@ -596,6 +596,12 @@ class ToolExecutor:
                 stderr = completed.stderr
                 returncode = completed.returncode
             elif tool.id == "kali_bash_exec":
+                if sandbox_mode() in {"docker", "auto"}:
+                    raise ToolExecutionError(
+                        "kali_bash_exec cannot run inside the Docker sandbox; use target_shell_command/"
+                        "local_shell_command (docker-wrapped) or set NETSEC_TOOL_SANDBOX=off to use the "
+                        "persistent Kali shell."
+                    )
                 timeout = _effective_tool_timeout(tool, arguments)
                 session_id = _safe_session_id(str(arguments.get("session_id") or "default"))
                 cwd = str(_resolve_local_cwd(arguments.get("cwd"))) if arguments.get("cwd") else None

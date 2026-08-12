@@ -132,6 +132,7 @@ class SkillRegistry:
         self._full_library_signature: tuple[tuple[str, int, int], ...] | None = None
         self._full_library_total: int | None = None
         self._full_library_build_lock = threading.Lock()
+        self._full_library_cache_path = Path("runtime/state/skill-library-cache.json")
 
     def list_skills(
         self,
@@ -237,13 +238,52 @@ class SkillRegistry:
         with self._catalog_lock:
             if self._full_library_cache is not None and self._full_library_signature == tuple(signature):
                 return self._full_library_cache
+            persisted = self._load_persisted_full_library(signature)
+            if persisted is not None:
+                self._full_library_cache = persisted
+                self._full_library_signature = tuple(signature)
+                return persisted
 
         paths = [Path(item[0]) for item in signature]
         with self._full_library_build_lock:
             with self._catalog_lock:
                 if self._full_library_cache is not None and self._full_library_signature == tuple(signature):
                     return self._full_library_cache
-            return self._build_full_library(paths, signature)
+            result = self._build_full_library(paths, signature)
+            self._persist_full_library_cache(result, signature)
+            return result
+
+    def _load_persisted_full_library(self, signature: list[tuple[str, int, int]]) -> tuple[NetSecSkill, ...] | None:
+        try:
+            payload = json.loads(self._full_library_cache_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        if payload.get("schema_version") != "netsec.skill_library_cache/1":
+            return None
+        if [list(item) for item in signature] != payload.get("signature"):
+            return None
+        try:
+            return tuple(
+                NetSecSkill.model_validate(row)
+                for row in payload.get("skills", ())
+                if isinstance(row, dict)
+            )
+        except (ValueError, TypeError):
+            return None
+
+    def _persist_full_library_cache(self, skills: tuple[NetSecSkill, ...], signature: list[tuple[str, int, int]]) -> None:
+        try:
+            payload = {
+                "schema_version": "netsec.skill_library_cache/1",
+                "signature": [list(item) for item in signature],
+                "skills": [skill.model_dump(mode="json") for skill in skills],
+            }
+            self._full_library_cache_path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self._full_library_cache_path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            os.replace(temporary, self._full_library_cache_path)
+        except Exception:  # noqa: BLE001 - cache persistence is best-effort.
+            pass
 
     def _build_full_library(
         self,
