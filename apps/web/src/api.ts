@@ -940,6 +940,58 @@ export const api = {
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/test-identities`),
   engagementAnalytics: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/analytics`),
+  engagementSpans: (engagementId: string, runId = "", executionId = "") =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/spans${
+        runId || executionId
+          ? `?${new URLSearchParams({ ...(runId ? { run_id: runId } : {}), ...(executionId ? { execution_id: executionId } : {}) }).toString()}`
+          : ""
+      }`,
+    ),
+  hooks: () => requestJson("/hooks"),
+  upsertHook: (hookId: string, body: unknown) =>
+    requestJson(`/hooks/${encodeURIComponent(hookId)}`, { method: "PUT", body: JSON.stringify(body) }),
+  deleteHook: (hookId: string) => requestJson(`/hooks/${encodeURIComponent(hookId)}`, { method: "DELETE" }),
+  schedules: () => requestJson("/schedules"),
+  upsertSchedule: (scheduleId: string, body: unknown) =>
+    requestJson(`/schedules/${encodeURIComponent(scheduleId)}`, { method: "PUT", body: JSON.stringify(body) }),
+  deleteSchedule: (scheduleId: string) =>
+    requestJson(`/schedules/${encodeURIComponent(scheduleId)}`, { method: "DELETE" }),
+  checkSchedules: () => requestJson("/schedules:check", { method: "POST" }),
+  notificationRules: () => requestJson("/notifications/rules"),
+  upsertNotificationRule: (ruleId: string, body: unknown) =>
+    requestJson(`/notifications/rules/${encodeURIComponent(ruleId)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  deleteNotificationRule: (ruleId: string) =>
+    requestJson(`/notifications/rules/${encodeURIComponent(ruleId)}`, { method: "DELETE" }),
+  notificationOutbox: () => requestJson("/notifications/outbox"),
+  secrets: () => requestJson("/secrets"),
+  upsertSecret: (name: string, value: string) =>
+    requestJson(`/secrets/${encodeURIComponent(name)}`, {
+      method: "PUT",
+      body: JSON.stringify({ value }),
+    }),
+  deleteSecret: (name: string) => requestJson(`/secrets/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  rotateSecrets: () => requestJson("/secrets:rotate", { method: "POST" }),
+  runRetention: (dryRun: boolean) =>
+    requestJson(`/retention:run?dry_run=${dryRun}`, { method: "POST" }),
+  configAudit: () => requestJson("/config/audit"),
+  rollbackConfig: (snapshotId: string) =>
+    requestJson(`/config/audit/${encodeURIComponent(snapshotId)}:rollback`, { method: "POST" }),
+  modelDiscovery: () => requestJson("/model-discovery"),
+  playbooks: () => requestJson("/playbooks"),
+  runPlaybook: (playbookId: string, body: unknown) =>
+    requestJson(`/playbooks/${encodeURIComponent(playbookId)}:run`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  playbookRuns: (playbookId: string) =>
+    requestJson(`/playbooks/${encodeURIComponent(playbookId)}/runs`),
+  regression: () => requestJson("/regression"),
+  runRegression: (body: unknown) => requestJson("/regression:run", { method: "POST", body: JSON.stringify(body) }),
+  regressionRuns: () => requestJson("/regression/runs"),
   createTestIdentity: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/test-identities`, {
       method: "POST",

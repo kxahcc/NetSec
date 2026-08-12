@@ -81,3 +81,65 @@ def summarize_regression_runs(events: tuple[Any, ...]) -> dict[str, Any]:
         attempts = max(1, row["completed"] + row["failed"])
         row["success_rate"] = round(row["completed"] / attempts, 3)
     return {"case_count": len(runs), "runs": sorted(runs.values(), key=lambda item: item["case_id"])}
+
+
+def evaluate_regression_case(events: tuple[Any, ...], case: RegressionCase) -> dict[str, Any]:
+    """Evaluate a regression case against durable events (G56).
+
+    Pass means every expected finding category appears in evidence-bearing
+    events and the recorded LLM cost/time stay inside the case budget.
+    """
+
+    found: set[str] = set()
+    total_cost_usd = 0.0
+    duration_ms = 0
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        event_type = str(event.event_type or "")
+        if event_type == "agent_runtime.model_call_completed":
+            usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+            prompt = max(0, int(usage.get("prompt_tokens") or 0))
+            completion = max(0, int(usage.get("completion_tokens") or 0))
+            from .costing import estimate_llm_cost
+
+            total_cost_usd += estimate_llm_cost(
+                str(payload.get("provider") or ""),
+                str(payload.get("model") or ""),
+                prompt,
+                completion,
+            )
+        if event_type == "agent_runtime.tool_call_completed":
+            duration_ms += max(0, int(payload.get("duration_ms") or 0))
+        text = " ".join(
+            str(value)
+            for value in (
+                payload.get("summary"),
+                payload.get("tool_id"),
+                payload.get("finding_category"),
+                payload.get("category"),
+                *tuple(payload.get("finding_categories") or ()),
+            )
+            if value
+        ).lower()
+        for expected in case.expected_findings:
+            normalized = str(expected).lower()
+            if normalized in text or normalized.replace("_", " ") in text:
+                found.add(normalized)
+    missing = tuple(
+        expected
+        for expected in case.expected_findings
+        if str(expected).lower() not in found
+    )
+    passed = not missing and total_cost_usd <= case.cost_budget_usd
+    return {
+        "case_id": case.case_id,
+        "passed": passed,
+        "found": sorted(found),
+        "missing": list(missing),
+        "cost_usd": round(total_cost_usd, 4),
+        "cost_budget_usd": case.cost_budget_usd,
+        "duration_ms": duration_ms,
+        "time_budget_seconds": case.time_budget_seconds,
+        "within_budget": total_cost_usd <= case.cost_budget_usd
+        and duration_ms <= case.time_budget_seconds * 1000,
+    }

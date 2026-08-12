@@ -111,3 +111,63 @@ def playbook_run_payload(playbook: Playbook, context: dict[str, Any]) -> dict[st
             for step in playbook.steps
         ],
     }
+
+
+def summarize_playbook_runs(events: tuple[Any, ...]) -> dict[str, Any]:
+    """Aggregate playbook run outcomes from durable events (G55)."""
+
+    runs: dict[str, dict[str, Any]] = {}
+    step_outcomes: dict[str, dict[str, int]] = {}
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "playbook.run_started":
+            playbook_id = str(payload.get("playbook_id") or "")
+            runs.setdefault(
+                playbook_id,
+                {
+                    "playbook_id": playbook_id,
+                    "name": str(payload.get("playbook_name") or playbook_id),
+                    "version": str(payload.get("version") or ""),
+                    "run_count": 0,
+                    "completed": 0,
+                    "failed": 0,
+                    "success_rate": 0.0,
+                },
+            )["run_count"] += 1
+        elif event.event_type == "agent_runtime.worker_reported":
+            metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+            playbook_id = str(metadata.get("playbook_id") or "")
+            raw_step = metadata.get("playbook_step_index")
+            step_index = int(raw_step) if raw_step is not None else -1
+            if not playbook_id or step_index < 0:
+                continue
+            key = f"{playbook_id}:{step_index}"
+            bucket = step_outcomes.setdefault(key, {"completed": 0, "failed": 0})
+            status = str(payload.get("status") or "")
+            if status == "completed":
+                bucket["completed"] += 1
+            elif status in {"failed", "deferred", "blocked"}:
+                bucket["failed"] += 1
+    for key, bucket in step_outcomes.items():
+        playbook_id = key.split(":", 1)[0]
+        row = runs.setdefault(
+            playbook_id,
+            {
+                "playbook_id": playbook_id,
+                "name": playbook_id,
+                "version": "",
+                "run_count": 0,
+                "completed": 0,
+                "failed": 0,
+                "success_rate": 0.0,
+            },
+        )
+        row["completed"] += bucket["completed"]
+        row["failed"] += bucket["failed"]
+    for row in runs.values():
+        attempts = row["completed"] + row["failed"]
+        row["success_rate"] = round(row["completed"] / max(1, attempts), 3) if attempts else 0.0
+    return {
+        "playbook_count": len(runs),
+        "runs": sorted(runs.values(), key=lambda item: item["playbook_id"]),
+    }

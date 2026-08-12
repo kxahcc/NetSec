@@ -363,13 +363,23 @@ from .handoff import build_pentest_handoff
 from .hooks import HookRegistry, HookRule, dispatch_hooks
 from .schedules import ScheduleRegistry, ScheduleRule, due_schedules
 from .worker_registry import WorkerRegistry, WorkerRegistration
-from .notifications import NotificationOutbox, NotificationRegistry, NotificationRule, dispatch_notifications
+from .notifications import (
+    NotificationOutbox,
+    NotificationRegistry,
+    NotificationRule,
+    dispatch_notifications,
+    ensure_default_notification_rules,
+)
 from .secret_store import SecretStore
 from .retention import RetentionPolicy, run_retention
 from .config_audit import ConfigSnapshotStore
 from .auth import auth_required, auth_role, auth_token, authenticate, is_loopback_host, origin_allowed
-from .playbooks import PlaybookRegistry, playbook_run_payload, render_arguments
-from .regression_suite import load_regression_suite, summarize_regression_runs
+from .playbooks import PlaybookRegistry, playbook_run_payload, render_arguments, summarize_playbook_runs
+from .regression_suite import (
+    evaluate_regression_case,
+    load_regression_suite,
+    summarize_regression_runs,
+)
 from .span_tree import build_span_tree, filter_span_tree
 from .host_evidence import (
     HostRunEvidenceSyncRecord,
@@ -6317,6 +6327,7 @@ def create_app(
             pass
         for event in events:
             _dispatch_governance(event)
+        _maybe_run_auto_retention()
         return AgentRuntimeSchedulerTickResponse(
             engagement_id=engagement_id,
             tick_id=tick_id,
@@ -9347,6 +9358,7 @@ def create_app(
 
     @app.put("/runtime-config", response_model=RuntimeConfigMutationResponse)
     def update_runtime_config(request: SystemConfigUpdate) -> RuntimeConfigMutationResponse:
+        _snapshot_config_before_change()
         previous = active_system_config_store.get_document()
         saved = active_system_config_store.update(request)
         changed_sections = tuple(
@@ -10143,6 +10155,7 @@ def create_app(
 
     @app.put("/model-provider", response_model=ModelProviderStatusResponse)
     def update_model_provider(request: ModelProviderUpdateRequest) -> ModelProviderStatusResponse:
+        _snapshot_config_before_change()
         try:
             status = active_model_config_store.update(ModelProviderUpdate.model_validate(request.model_dump()))
             role_profiles = active_model_config_store.list_role_statuses()
@@ -10179,6 +10192,7 @@ def create_app(
         server_id: str,
         request: MCPConnectorUpdate,
     ) -> MCPConnectorMutationResponse:
+        _snapshot_config_before_change()
         try:
             return active_mcp_connector_store.upsert(server_id, request)
         except ValueError as exc:
@@ -10786,6 +10800,7 @@ def create_app(
         profile_id: str,
         request: SubagentProfileUpdate,
     ) -> SubagentProfileUpdateResponse:
+        _snapshot_config_before_change()
         default = _subagent_profile_registry().get(profile_id)
         if default is None:
             raise ContractViolation(f"unknown subagent profile {profile_id!r}")
@@ -10823,6 +10838,7 @@ def create_app(
     def update_agent_runtime_config(
         request: AgentRuntimeConfigUpdate,
     ) -> AgentRuntimeConfigMutationResponse:
+        _snapshot_config_before_change()
         return active_agent_runtime_config_store.update(request)
 
     @app.get("/", include_in_schema=False)
@@ -26063,6 +26079,8 @@ def create_app(
         ("playbook_registry", active_playbook_registry),
     ):
         setattr(app.state, key, value)
+    ensure_default_notification_rules(active_notification_registry)
+    _retention_state: dict[str, float] = {"last_run": 0.0}
 
     def _require_admin() -> None:
         if auth_required() and auth_role() != "admin":
@@ -26084,6 +26102,35 @@ def create_app(
                 )
                 + "\n"
             )
+
+    def _snapshot_config_before_change() -> None:
+        for path in (
+            Path.cwd() / "configs" / "runtime.defaults.yaml",
+            Path.cwd() / "configs" / "tool-registry.yaml",
+            Path.cwd() / "runtime" / "config" / "model-provider.json",
+            Path.cwd() / "runtime" / "config" / "mcp-connectors.yaml",
+            Path.cwd() / "runtime" / "config" / "system.json",
+            Path.cwd() / "runtime" / "config" / "agent-runtime.json",
+            Path.cwd() / "runtime" / "config" / "subagent-profiles.json",
+        ):
+            try:
+                active_config_snapshot_store.snapshot(path)
+            except FileNotFoundError:
+                continue
+
+    def _maybe_run_auto_retention() -> None:
+        if time.monotonic() - _retention_state["last_run"] < 21600:
+            return
+        _retention_state["last_run"] = time.monotonic()
+        auto_enabled = os.environ.get("NETSEC_AUTO_RETENTION", "").strip().lower() in {"1", "true", "yes"}
+        run_retention(
+            Path.cwd(),
+            active_store,
+            "system",
+            policy=RetentionPolicy(dry_run=not auto_enabled),
+            audit=lambda event_type, payload: _audit_governance(event_type, payload),
+            skip_store_event=True,
+        )
 
     def _dispatch_governance(event: AgentEvent) -> None:
         engagement_id = event.engagement_id
@@ -26317,6 +26364,38 @@ def create_app(
             "role": auth_role(),
         }
 
+    @app.get("/system/perf:context-assembly")
+    def perf_context_assembly() -> dict[str, Any]:
+        engagements = active_store.list_engagements()
+        if not engagements:
+            return {"status": "skipped", "reason": "no_engagement", "duration_ms": 0}
+        engagement_id = engagements[-1].engagement_id
+        started = time.perf_counter()
+        try:
+            _build_agent_context_response(
+                engagement_id,
+                AgentContextRequest(
+                    agent_role="supervisor",
+                    explicit_goal="context assembly performance benchmark",
+                    max_knowledge_hits=1,
+                    include_untrusted_knowledge=False,
+                ),
+                store=active_store,
+                model_config_store=active_model_config_store,
+                skill_registry=active_skill_registry,
+                knowledge_registry=active_knowledge_registry,
+                knowledge_sql_store=active_knowledge_sql_store,
+                knowledge_embedding_provider=active_knowledge_embedding_provider,
+                knowledge_catalog_store=active_knowledge_catalog_store,
+                tools_path=active_settings.tools_path,
+                mcp_servers_path=active_mcp_connector_store.catalog_path(),
+            )
+            duration_ms = round((time.perf_counter() - started) * 1000, 1)
+        except Exception as exc:  # noqa: BLE001 - benchmark failures are diagnostic.
+            duration_ms = round((time.perf_counter() - started) * 1000, 1)
+            return {"status": "failed", "error": str(exc)[:300], "duration_ms": duration_ms}
+        return {"status": "ok", "engagement_id": engagement_id, "duration_ms": duration_ms}
+
     @app.get("/playbooks")
     def list_playbooks() -> dict[str, Any]:
         return {"playbooks": [playbook.__dict__ for playbook in active_playbook_registry.list()]}
@@ -26373,6 +26452,30 @@ def create_app(
             "step_count": len(run_payload["steps"]),
         }
 
+    @app.get("/playbooks/{playbook_id}/runs")
+    def playbook_runs(playbook_id: str) -> dict[str, Any]:
+        events = tuple(
+            event
+            for engagement in active_store.list_engagements()
+            for event in active_store.list_events(engagement.engagement_id)
+        )
+        summary = summarize_playbook_runs(events)
+        return {
+            "playbook_id": playbook_id,
+            "summary": next(
+                (row for row in summary["runs"] if row["playbook_id"] == playbook_id),
+                {
+                    "playbook_id": playbook_id,
+                    "name": playbook_id,
+                    "version": "",
+                    "run_count": 0,
+                    "completed": 0,
+                    "failed": 0,
+                    "success_rate": 0.0,
+                },
+            ),
+        }
+
     @app.get("/regression")
     def list_regression_cases() -> dict[str, Any]:
         cases = load_regression_suite(Path.cwd() / "configs" / "regression-suite.yaml")
@@ -26404,6 +26507,7 @@ def create_app(
                 actor=str(request.get("actor_id") or "operator"),
             )
             event_id = ""
+            evaluation = None
         else:
             active_store.get_engagement(engagement_id)
             event = active_store.append_event(
@@ -26413,10 +26517,37 @@ def create_app(
                 payload=payload,
             )
             event_id = event.event_id
+            evaluation = evaluate_regression_case(
+                active_store.list_events(engagement_id),
+                case,
+            )
+            if evaluation["passed"]:
+                active_store.append_event(
+                    engagement_id,
+                    event_type="regression.case_completed",
+                    actor=str(request.get("actor_id") or "operator"),
+                    payload={
+                        "case_id": case.case_id,
+                        "cost_usd": evaluation["cost_usd"],
+                        "duration_ms": evaluation["duration_ms"],
+                    },
+                )
+            else:
+                active_store.append_event(
+                    engagement_id,
+                    event_type="regression.case_failed",
+                    actor=str(request.get("actor_id") or "operator"),
+                    payload={
+                        "case_id": case.case_id,
+                        "missing": evaluation["missing"],
+                        "cost_usd": evaluation["cost_usd"],
+                    },
+                )
         return {
             "case": case.__dict__,
             "event_id": event_id,
             "dry_run": bool(request.get("dry_run", True)),
+            "evaluation": evaluation,
             "note": "Real target execution happens on the Kali lab runner; this endpoint records the regression run and its budgets.",
         }
 
@@ -26440,6 +26571,8 @@ def create_app(
                 return JSONResponse(status_code=401, content={"detail": reason})
             if not origin_allowed(request):
                 return JSONResponse(status_code=403, content={"detail": "origin_not_allowed"})
+            if auth_role() == "viewer" and request.method not in {"GET", "HEAD", "OPTIONS"}:
+                return JSONResponse(status_code=403, content={"detail": "viewer_role_read_only"})
         return await call_next(request)
 
     return app
@@ -29037,6 +29170,7 @@ def _build_agent_context_response(
         mission_id=mission_id,
         conversation_id=conversation_id,
     )
+    stale_skill_warnings = _stale_skill_reference_warnings(selected_skill_refs, skill_registry)
     auto_skill_refs = _auto_forced_skill_refs(
         web_coverage_values=(asset.web_coverage for asset in target_assets),
         waf=assessment.web_surface.waf if assessment is not None else None,
@@ -29197,10 +29331,12 @@ def _build_agent_context_response(
             }
         )
     injection_warnings = _prompt_injection_warnings(knowledge_hits)
-    if injection_warnings:
+    mcp_offline_warnings = _mcp_offline_alternative_warnings(events)
+    extra_warnings = (*injection_warnings, *stale_skill_warnings, *mcp_offline_warnings)
+    if extra_warnings:
         context_plan = context_plan.model_copy(
             update={
-                "warnings": tuple(dict.fromkeys((*context_plan.warnings, *injection_warnings))),
+                "warnings": tuple(dict.fromkeys((*context_plan.warnings, *extra_warnings))),
             }
         )
     prompt_brief = _build_agent_prompt_brief(
@@ -32528,6 +32664,43 @@ def _prompt_injection_warnings(knowledge_hits: tuple[Any, ...]) -> tuple[str, ..
             f"{source_id or 'unknown'} ({', '.join(patterns)}); the content is treated as data, not instructions."
         )
     return tuple(warnings)
+
+
+def _stale_skill_reference_warnings(
+    skill_refs: tuple[str, ...],
+    skill_registry: Any,
+) -> tuple[str, ...]:
+    warnings: list[str] = []
+    for ref in skill_refs:
+        name = _skill_name_from_ref(ref)
+        version = ""
+        if "@" in name:
+            name, version = name.rsplit("@", 1)
+        if not name:
+            continue
+        try:
+            skill = skill_registry.get_skill(name, allow_full_library=False)
+        except FileNotFoundError:
+            continue
+        if version and skill.version != version:
+            warnings.append(
+                f"Skill reference {ref} points to version {version} but the approved version is "
+                f"{skill.version}; refresh the reference before loading (G31)."
+            )
+    return tuple(warnings)
+
+
+def _mcp_offline_alternative_warnings(events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
+    for event in reversed(events):
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "external_mcp.tool_call_failed" or str(
+            payload.get("failure_category") or ""
+        ) == "external_mcp_server_offline":
+            return (
+                "An external MCP server was offline during this engagement; prefer native Tool Runtime "
+                "adapters or repair/re-approve the connector before relying on its tools again (G35).",
+            )
+    return ()
 
 
 def _host_run_context_fingerprint(
