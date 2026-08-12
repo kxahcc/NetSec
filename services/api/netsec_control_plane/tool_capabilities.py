@@ -51,6 +51,7 @@ _DEFAULT_REQUIRED_CATALOG_IDS = frozenset(
         "skill_load",
         "skill_unload",
         "skill_suggest",
+        "cve_lookup",
         "interaction_start",
         "interaction_poll",
         "attack_chain_view",
@@ -228,12 +229,18 @@ def build_agent_tool_catalog(
     mcp_servers_path: str = "configs/runtime.defaults.yaml",
     allowed_tool_groups: tuple[str, ...] = (),
     blocked_tool_groups: tuple[str, ...] = (),
-    max_tools: int = 32,
+    max_tools: int | None = None,
     include_hidden: bool = False,
     include_unregistered: bool = True,
     required_tool_ids: tuple[str, ...] = (),
 ) -> AgentToolCapabilityCatalog:
     warnings: list[str] = []
+    if max_tools is None:
+        # Host Stage nodes run Web and port-service branches in one loop and
+        # need the full Web validation toolset (curl/nuclei/ffuf/sqlmap/ZAP/
+        # browser/secret-scan/CVE) visible up front instead of behind a
+        # discovery-only cap.
+        max_tools = 64 if agent_role == "host_pentest" else 32
     registry = _load_registry(tools_path, warnings)
     phase_filters = _phase_filters(agent_role, current_phase)
     availability = _binary_availability(registry, include_hidden=True, warnings=warnings)

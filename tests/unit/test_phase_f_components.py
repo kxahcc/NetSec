@@ -1,0 +1,595 @@
+from __future__ import annotations
+
+import sys
+import json
+from pathlib import Path
+from urllib.parse import quote
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from fastapi.testclient import TestClient
+
+from netsec_control_plane import create_app  # noqa: E402
+from netsec_control_plane.agent_graph import AgentGraphAgentCreateRequest  # noqa: E402
+from netsec_control_plane.agent_worker_runner import _enforce_fingerprint_cve_step  # noqa: E402
+from netsec_control_plane.agent_worker_runner import _initial_messages  # noqa: E402
+from netsec_control_plane.agent_worker_runner import _normalize_final_agent_response  # noqa: E402
+from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore  # noqa: E402
+
+
+def _completed(metadata: dict[str, object] | None = None) -> dict[str, object]:
+    return {"status": "completed", "metadata": metadata or {}}
+
+
+def test_g8_fingerprints_without_cve_lookup_retry() -> None:
+    parsed = {"technologies": [{"name": "jQuery", "version": "1.11.3"}]}
+    normalized = _enforce_fingerprint_cve_step(
+        _completed(),
+        parsed=parsed,
+        claimed_tool_ids=set(),
+        worker_kind="technology_waf",
+        envelope={},
+    )
+    assert normalized["status"] == "deferred"
+    assert normalized["blocker"] == "cve_lookup_required"
+    assert normalized["failure_attribution"]["category"] == "structured_output_invalid"
+    assert "cve_lookup_required" in normalized["repair_actions"]
+
+
+def test_g8_cve_lookup_in_claim_satisfies_step() -> None:
+    parsed = {"technologies": [{"name": "jQuery", "version": "1.11.3"}]}
+    normalized = _enforce_fingerprint_cve_step(
+        _completed(),
+        parsed=parsed,
+        claimed_tool_ids={"cve_lookup"},
+        worker_kind="technology_waf",
+        envelope={},
+    )
+    assert normalized["status"] == "completed"
+
+
+def test_g8_no_fingerprints_no_retry() -> None:
+    normalized = _enforce_fingerprint_cve_step(
+        _completed(),
+        parsed={},
+        claimed_tool_ids=set(),
+        worker_kind="technology_waf",
+        envelope={},
+    )
+    assert normalized["status"] == "completed"
+
+
+def test_g37_retrieval_decision_policy_is_in_prompt() -> None:
+    envelope = {
+        "agent_role": "web_asset_intelligence",
+        "node_id": "technology_waf",
+        "node_phase": "web_surface_assessment",
+        "system_prompt": "worker",
+        "task_prompt": "",
+        "response_contract": {},
+    }
+    messages = _initial_messages(envelope=envelope, task={"worker_kind": "technology_waf"})
+    user = json.loads(messages[1]["content"])
+    policy = user["knowledge_retrieval_policy"]
+    assert "cve_lookup and knowledge_search" in policy["must_retrieve"]
+    assert "prohibited" in policy
+
+
+def test_g33_skill_usage_feedback_event_recorded() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-skill-feedback-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    created = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "skill feedback task",
+            "objective": "verify skill feedback",
+            "priority": 80,
+            "actor_id": "operator",
+        },
+    )
+    task_id = created.json()["task"]["task_id"]
+    claimed = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "holder_id": "worker-skill",
+            "worker_id": "worker-skill",
+            "include_planned": True,
+        },
+    ).json()
+    report = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
+        json={
+            "actor_id": "agent_worker",
+            "lease_id": claimed["task"]["lease"]["lease_id"],
+            "worker_id": "worker-skill",
+            "holder_id": "worker-skill",
+            "status": "completed",
+            "summary": "surface mapped",
+            "next_action": "none",
+            "evidence_refs": ["ev:obs-1"],
+            "release_lease": True,
+            "metadata": {"applied_skill_refs": ["web-scan-methodology"]},
+        },
+    )
+    assert report.status_code == 200
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    feedback = [e for e in events if e["event_type"] == "agent_runtime.skill_usage_feedback_recorded"]
+    assert len(feedback) == 1
+    assert feedback[0]["payload"]["skill_refs"] == ["web-scan-methodology"]
+    assert feedback[0]["payload"]["evidence_ref_count"] == 1
+
+
+def test_g32_distilled_skill_name_validation() -> None:
+    envelope = {
+        "agent_role": "skill_distiller",
+        "node_id": "skill_distiller",
+        "node_phase": "skill_distiller",
+        "response_language": "en-US",
+        "system_prompt": "worker",
+        "context_refs": {},
+    }
+    parsed = {
+        "status": "completed",
+        "summary": "draft",
+        "next_action": "none",
+        "evidence_judgements": [],
+        "skill_draft": {"name": "Bad Name", "title": "x"},
+        "distillation_basis": {},
+    }
+    normalized = _normalize_final_agent_response(
+        parsed,
+        message={"role": "assistant", "content": "draft"},
+        envelope=envelope,
+        task={"worker_kind": "skill_distiller"},
+    )
+    assert normalized["status"] == "deferred"
+    assert "skill_name_invalid" in normalized["failure_attribution"]["blockers"]
+
+    parsed["skill_draft"]["name"] = "distilled-web-scan"
+    parsed["eval_report"] = {
+        "verdict": "accepted",
+        "threshold_met": True,
+        "evidence_refs": [],
+        "repair_hint": "",
+        "round": 0,
+    }
+    normalized_ok = _normalize_final_agent_response(
+        parsed,
+        message={"role": "assistant", "content": "draft"},
+        envelope=envelope,
+        task={"worker_kind": "skill_distiller"},
+    )
+    assert normalized_ok["status"] == "completed"
+    assert normalized_ok["metadata"]["skill_draft_candidate"]["name"] == "distilled-web-scan"
+
+
+def test_g14_runtime_entities_recorded_from_worker_report() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-entities-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    created = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "technology_waf",
+            "title": "entity task",
+            "objective": "verify entities",
+            "priority": 80,
+            "actor_id": "operator",
+        },
+    )
+    task_id = created.json()["task"]["task_id"]
+    claimed = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "technology_waf",
+            "holder_id": "worker-ent",
+            "worker_id": "worker-ent",
+            "include_planned": True,
+        },
+    ).json()
+    report = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
+        json={
+            "actor_id": "agent_worker",
+            "lease_id": claimed["task"]["lease"]["lease_id"],
+            "worker_id": "worker-ent",
+            "holder_id": "worker-ent",
+            "status": "completed",
+            "summary": "fingerprinted",
+            "next_action": "none",
+            "evidence_refs": ["ev:obs-1"],
+            "release_lease": True,
+            "metadata": {
+                "service_observations": [
+                    {"service": "http", "product": "nginx", "version": "1.24.0", "port": 80}
+                ],
+                "web_assessment_candidate": {"technologies": [{"name": "jQuery", "version": "1.11.3"}]},
+            },
+        },
+    )
+    assert report.status_code == 200
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    entity_events = [e for e in events if e["event_type"] == "agent_runtime.entity_observation_recorded"]
+    assert len(entity_events) == 1
+    types = {entity["entity_type"] for entity in entity_events[0]["payload"]["entities"]}
+    assert types == {"service", "technology"}
+
+
+def test_g40_spawn_suggests_specialist_profiles() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-spawn-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    spawned = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={
+            "name": "sql-checker",
+            "task": "validate SQL injection on the login parameter",
+            "actor_id": "operator",
+        },
+    )
+    assert spawned.status_code == 200
+    suggested = spawned.json()["result"].get("suggested_profiles", [])
+    assert "sql_injection_validator" in suggested
+
+
+def test_g38_subagent_inherits_compact_context_by_default() -> None:
+    assert AgentGraphAgentCreateRequest(name="x", task="y").inherit_context is False
+
+
+def test_g39_failed_child_completion_suggests_retry_options() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-parent-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    parent = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={"name": "parent", "task": "coordinate validation", "actor_id": "operator"},
+    ).json()
+    parent_id = parent["result"]["agent_id"]
+    child = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={
+            "name": "child",
+            "task": "validate channel",
+            "parent_agent_id": parent_id,
+            "actor_id": "operator",
+        },
+    ).json()
+    child_id = child["result"]["agent_id"]
+    finished = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents/{child_id}:finish",
+        json={
+            "agent_id": child_id,
+            "success": False,
+            "result_summary": "channel validation failed",
+            "report_to_parent": True,
+            "actor_id": "agent_worker",
+        },
+    )
+    assert finished.status_code == 200
+    graph = client.get(f"/engagements/{engagement_id}/agent-graph").json()
+    parent_node = next(agent for agent in graph["agents"] if agent["agent_id"] == parent_id)
+    assert parent_node["pending_message_count"] >= 1
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    parent_task = next(task for task in runtime["tasks"] if task["task_id"] == parent_node["task_id"])
+    inbox = " ".join(str(item) for item in parent_task["metadata"].get("agent_inbox_messages", []))
+    assert "System suggestion" in inbox
+
+
+def test_g15_memory_delete_and_correct() -> None:
+    from netsec_control_plane import InMemoryControlPlaneStore
+
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-memops-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.memory_snapshot_recorded",
+        actor="agent_worker",
+        payload={
+            "schema_version": "netsec.agent_runtime_memory_snapshot/1",
+            "task_id": "task-1",
+            "worker_kind": "web_surface",
+            "status": "completed",
+            "summary": "Original conclusion",
+            "next_action": "none",
+        },
+    )
+    memory = client.get(f"/engagements/{engagement_id}/conversation-memory").json()
+    memory_id = memory["items"][0]["memory_id"]
+
+    corrected = client.post(
+        f"/engagements/{engagement_id}/conversation-memory/{memory_id}:correct",
+        json={"corrected_summary": "Corrected conclusion after re-check", "actor_id": "operator"},
+    )
+    assert corrected.status_code == 200
+    snapshot = client.get(f"/engagements/{engagement_id}/conversation-memory").json()
+    assert any("Corrected conclusion" in item["summary"] for item in snapshot["items"])
+
+    deleted = client.delete(
+        f"/engagements/{engagement_id}/conversation-memory/{memory_id}?actor_id=operator&reason=cleanup"
+    )
+    assert deleted.status_code == 200
+    snapshot = client.get(f"/engagements/{engagement_id}/conversation-memory").json()
+    assert all(item["memory_id"] != memory_id for item in snapshot["items"])
+
+
+class _FakeMCPResourceCaller:
+    def __init__(self) -> None:
+        self.list_calls = 0
+        self.reads: list[str] = []
+
+    def list_resources(
+        self,
+        connector,
+        *,
+        timeout_seconds: float,
+        protocol_version: str,
+    ) -> tuple[dict[str, object], ...]:
+        self.list_calls += 1
+        return (
+            {
+                "uri": "db://customers/active",
+                "name": "Active customers",
+                "mimeType": "application/json",
+                "description": "read-only customer rows",
+            },
+        )
+
+    def read_resource(
+        self,
+        connector,
+        resource_uri: str,
+        *,
+        timeout_seconds: float,
+        protocol_version: str,
+        max_chars: int,
+    ) -> dict[str, object]:
+        self.reads.append(resource_uri)
+        return {
+            "uri": resource_uri,
+            "mime_type": "application/json",
+            "content": "customer rows",
+            "truncated": False,
+            "resource_count": 1,
+        }
+
+
+def _approved_mcp_connector(tmp_path: Path) -> LocalMCPConnectorConfigStore:
+    mcp_store = LocalMCPConnectorConfigStore(
+        config_path=tmp_path / "runtime" / "mcp-connectors.yaml",
+        defaults_path=tmp_path / "configs" / "runtime.defaults.yaml",
+    )
+    return mcp_store
+
+
+def test_g34_mcp_resources_list_and_read_with_audit(tmp_path: Path) -> None:
+    mcp_store = _approved_mcp_connector(tmp_path)
+    caller = _FakeMCPResourceCaller()
+    client = TestClient(create_app(mcp_connector_store=mcp_store, mcp_resource_caller=caller))
+    engagement_id = "eng-mcp-resources-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    client.put(
+        "/mcp-connectors/ext-ticketing",
+        json={
+            "enabled": True,
+            "transport": "http",
+            "url": "http://127.0.0.1:9900/mcp",
+            "risk_level": "low",
+            "approval_status": "pending",
+            "actor_id": "operator",
+        },
+    )
+    base = f"/engagements/{engagement_id}/mcp-connectors/ext-ticketing"
+
+    blocked = client.get(f"{base}/resources?actor_id=operator")
+    assert blocked.status_code == 200
+    assert blocked.json()["status"] == "blocked"
+    assert blocked.json()["decision"] == "block"
+    assert caller.list_calls == 0
+
+    client.put(
+        "/mcp-connectors/ext-ticketing",
+        json={
+            "enabled": True,
+            "transport": "http",
+            "url": "http://127.0.0.1:9900/mcp",
+            "risk_level": "low",
+            "approval_status": "approved",
+            "actor_id": "operator",
+        },
+    )
+    dry = client.get(f"{base}/resources?actor_id=operator&dry_run=true")
+    assert dry.status_code == 200
+    assert dry.json()["status"] == "dry_run"
+    assert dry.json()["callable"] is True
+    assert caller.list_calls == 0
+
+    listed = client.get(f"{base}/resources?actor_id=operator&dry_run=false")
+    assert listed.status_code == 200
+    assert listed.json()["status"] == "listed"
+    assert listed.json()["resources"][0]["uri"] == "db://customers/active"
+    assert caller.list_calls == 1
+
+    read = client.post(
+        f"{base}/resources:read",
+        json={
+            "resource_uri": "db://customers/active",
+            "dry_run": False,
+            "actor_id": "operator",
+            "reason": "unit test read approved MCP resource",
+        },
+    )
+    assert read.status_code == 200
+    assert read.json()["status"] == "read"
+    assert read.json()["result"]["content"] == "customer rows"
+    assert caller.reads == ["db://customers/active"]
+
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    event_types = [event["event_type"] for event in events]
+    assert "agent_runtime.mcp_resources_blocked" in event_types
+    assert "agent_runtime.mcp_resources_previewed" in event_types
+    assert "agent_runtime.mcp_resources_listed" in event_types
+    assert "agent_runtime.mcp_resource_read" in event_types
+
+
+def test_g34_mcp_resources_readable_through_resource_read_uri(tmp_path: Path) -> None:
+    mcp_store = _approved_mcp_connector(tmp_path)
+    caller = _FakeMCPResourceCaller()
+    client = TestClient(create_app(mcp_connector_store=mcp_store, mcp_resource_caller=caller))
+    engagement_id = "eng-mcp-resource-read-uri"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    client.put(
+        "/mcp-connectors/ext-ticketing",
+        json={
+            "enabled": True,
+            "transport": "http",
+            "url": "http://127.0.0.1:9900/mcp",
+            "risk_level": "low",
+            "approval_status": "approved",
+            "actor_id": "operator",
+        },
+    )
+    resource_uri = "db://customers/active"
+    netsec_uri = f"netsec://mcp/ext-ticketing/{quote(resource_uri, safe='')}"
+    response = client.post(
+        f"/engagements/{engagement_id}/resources:read",
+        json={
+            "actor_id": "operator",
+            "uri": netsec_uri,
+            "mode": "full",
+            "reason": "unit test MCP resource through resource_read",
+        },
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "ok"
+    assert "db://customers/active" in payload["text"]
+    assert "customer rows" in payload["text"]
+    assert caller.reads == ["db://customers/active"]
+
+    index_response = client.post(
+        f"/engagements/{engagement_id}/resources:read",
+        json={
+            "actor_id": "operator",
+            "uri": "netsec://mcp",
+            "mode": "full",
+            "reason": "unit test MCP connector index",
+        },
+    )
+    assert index_response.status_code == 200
+    assert "connector_count" in index_response.json()["text"]
+    assert "ext-ticketing" in index_response.json()["text"]
+
+
+class _FakeSemanticEmbeddingProvider:
+    provider_name = "fake-semantic"
+    model = "test"
+    _SYNONYMS = {
+        "database": "sql",
+        "query": "injection",
+        "tampering": "injection",
+        "login": "auth",
+        "credential": "auth",
+        "password": "auth",
+        "brute": "spray",
+        "force": "spray",
+    }
+
+    def embed_texts(self, texts):
+        vectors = []
+        for text in texts:
+            vector = {"sql": 0.0, "injection": 0.0, "auth": 0.0, "spray": 0.0}
+            for token in str(text).lower().split():
+                mapped = self._SYNONYMS.get(token, token)
+                if mapped in vector:
+                    vector[mapped] += 1.0
+            vectors.append(tuple(vector.values()))
+        return tuple(vectors)
+
+
+def test_g16_semantic_memory_recall_expands_related_memories(tmp_path: Path) -> None:
+    from netsec_control_plane import InMemoryControlPlaneStore
+
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            knowledge_embedding_provider=_FakeSemanticEmbeddingProvider(),
+        )
+    )
+    engagement_id = "eng-semantic-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    for task_id, summary in (
+        ("task-sql", "SQL injection in username parameter"),
+        ("task-brute", "hydra brute force login endpoint"),
+    ):
+        store.append_event(
+            engagement_id,
+            event_type="agent_runtime.memory_snapshot_recorded",
+            actor="agent_worker",
+            payload={
+                "schema_version": "netsec.agent_runtime_memory_snapshot/1",
+                "task_id": task_id,
+                "worker_kind": "web_surface",
+                "status": "completed",
+                "summary": summary,
+                "next_action": "none",
+            },
+        )
+
+    response = client.post(
+        f"/engagements/{engagement_id}/conversation-memory:query",
+        json={
+            "query": "database query tampering",
+            "retrieval_mode": "hybrid",
+            "max_items": 10,
+        },
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["metrics"]["semantic_recall_used"] is True
+    assert payload["metrics"]["retrieval_mode_used"] == "hybrid"
+    assert payload["metrics"]["semantic_keyword_hits"] == 0
+    assert payload["metrics"]["semantic_expansion_hits"] >= 1
+    assert "SQL injection in username parameter" in payload["items"][0]["summary"]
+
+
+def test_g16_semantic_memory_recall_falls_back_without_provider(tmp_path: Path) -> None:
+    from netsec_control_plane import InMemoryControlPlaneStore
+
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-semantic-fallback"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.memory_snapshot_recorded",
+        actor="agent_worker",
+        payload={
+            "schema_version": "netsec.agent_runtime_memory_snapshot/1",
+            "task_id": "task-sql",
+            "worker_kind": "web_surface",
+            "status": "completed",
+            "summary": "SQL injection in username parameter",
+            "next_action": "none",
+        },
+    )
+    response = client.post(
+        f"/engagements/{engagement_id}/conversation-memory:query",
+        json={"query": "SQL injection", "max_items": 10},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["metrics"]["semantic_recall_used"] is False
+    assert payload["metrics"]["retrieval_mode_used"] == "keyword"
+    assert any("Semantic memory recall is unavailable" in warning for warning in payload["warnings"])
+    assert "SQL injection in username parameter" in payload["items"][0]["summary"]

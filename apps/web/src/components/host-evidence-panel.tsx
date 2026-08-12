@@ -1,5 +1,6 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { useState } from "react";
 import { CloseCircleOutlined, EyeOutlined, FileTextOutlined, ReloadOutlined, SettingOutlined } from "@ant-design/icons";
 import { Button, Input, Select, Space } from "antd";
 
@@ -24,6 +25,7 @@ import {
 
 export function HostEvidencePanel(props: HostEvidencePanelProps) {
   const { locale, L } = useI18n();
+  const [handoffOpen, setHandoffOpen] = useState(false);
   const {
     hostModelReady,
     selectedSkillRefs,
@@ -226,48 +228,122 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                     </p>
                   ) : null}
 
-                  <div className="host-proof-step-grid">
-                    {proofLoopTasks.length ? (
-                      proofLoopTasks.map((task: any) => {
-                        const taskNeedsGate = task.status === "waiting_user";
-                        return (
-                        <div className={`host-proof-step-card ${taskNeedsGate ? "needs-gate" : ""}`} key={task.task_id}>
-                          <div className="worker-report-head">
-                            <strong>{hostPhaseLabel(task.node_id, L)}</strong>
-                            <Badge tone={runtimeTaskTone(task.status)}>{hostStatusLabel(task.status, L)}</Badge>
-                          </div>
-                          <p>
-                            {taskNeedsGate
-                                ? L("generated.needsOperatorApproval")
-                                : ""}
-                            {hostNextActionSummary(task.next_action, task.node_id, L)}
-                          </p>
-                          <div className="tool-call-strip compact-tool-strip">
-                            <span>{L("generated.tools.d0cfd990")} {task.tool_intent_count}</span>
-                            <span>{L("generated.resources")} {task.resource_read_intent_count}</span>
-                            {task.reasoning_patterns?.slice(0, 2).map((pattern: string) => (
-                              <span key={`${task.task_id}-${pattern}`}>{reasoningPatternLabel(pattern, L)}</span>
-                            ))}
-                          </div>
-                          <Button
-                            size="small"
-                            icon={<EyeOutlined />}
-                            onClick={() =>
-                              runAction(
-                                () => loadRuntimeTaskExecutionEnvelope(task.task_id),
-                                L("generated.loadHostAgentExecutionSummaryFailed"),
-                              )
-                            }
-                          >
-                            {L("generated.viewSummary")}
-                          </Button>
-                        </div>
-                        );
-                      })
-                    ) : (
-                      <Empty>{L("generated.hostProofLoopTasksAreNotMaterializedYet")}</Empty>
-                    )}
-                  </div>
+                  {(() => {
+                    const NODE_ORDER = [
+                      "host_context_bootstrap",
+                      "web_attack_channel_review",
+                      "web_existence_validation",
+                      "web_access_validation",
+                      "l1_service_recheck",
+                      "l2_hypothesis_generation",
+                      "l3_safe_validation",
+                      "poc_strategy_selection",
+                      "host_high_risk_gate",
+                      "command_primitive_verification",
+                      "l4_control_validation",
+                      "l5_impact_validation",
+                      "host_evidence_judge",
+                      "host_repair_reflection",
+                      "host_checkpoint_resume",
+                      "host_report_recovery",
+                    ];
+                    const webNodes = new Set([
+                      "web_attack_channel_review",
+                      "web_existence_validation",
+                      "web_access_validation",
+                    ]);
+                    const hostNodes = new Set([
+                      "l1_service_recheck",
+                      "l2_hypothesis_generation",
+                      "l3_safe_validation",
+                      "poc_strategy_selection",
+                      "host_high_risk_gate",
+                      "command_primitive_verification",
+                      "l4_control_validation",
+                      "l5_impact_validation",
+                    ]);
+                    if (!proofLoopTasks.length) {
+                      return <Empty>{L("generated.hostProofLoopTasksAreNotMaterializedYet")}</Empty>;
+                    }
+                    const orderIndex = (nodeId: string) => {
+                      const index = NODE_ORDER.indexOf(String(nodeId || "").toLowerCase());
+                      return index < 0 ? NODE_ORDER.length : index;
+                    };
+                    const orderedTasks = [...proofLoopTasks].sort(
+                      (a: any, b: any) => orderIndex(a.node_id) - orderIndex(b.node_id),
+                    );
+                    const branchLabel = (nodeId: string) => {
+                      const normalized = String(nodeId || "").toLowerCase();
+                      if (normalized === "host_context_bootstrap") return L("generated.commonStart");
+                      if (webNodes.has(normalized)) return L("generated.webBranchColumn");
+                      if (hostNodes.has(normalized)) return L("generated.hostBranchColumn");
+                      return L("generated.mergeMainline");
+                    };
+                    const rowTone = (status: string) => {
+                      const normalized = String(status || "").toLowerCase();
+                      if (["completed", "succeeded"].includes(normalized)) return "done";
+                      if (["running", "waiting_worker"].includes(normalized)) return "running";
+                      if (normalized === "waiting_user") return "gate";
+                      if (["blocked", "deferred", "failed"].includes(normalized)) return "warn";
+                      if (["cancelled", "interrupted"].includes(normalized)) return "muted";
+                      return "planned";
+                    };
+                    return (
+                      <div className="host-proof-timeline">
+                        {orderedTasks.map((task: any) => {
+                          const normalizedStatus = String(task.status || "").toLowerCase();
+                          const taskNeedsGate = normalizedStatus === "waiting_user";
+                          const taskHasExecution = !["ready", "planned"].includes(normalizedStatus);
+                          const evidenceCount = Array.isArray(task.evidence_refs)
+                            ? task.evidence_refs.length
+                            : Number(task.evidence_ref_count || 0);
+                          return (
+                            <div className={`host-proof-timeline-row tone-${rowTone(normalizedStatus)}`} key={task.task_id}>
+                              <div className="host-proof-timeline-head">
+                                <span className="host-proof-timeline-dot" />
+                                <strong>{hostPhaseLabel(task.node_id, L)}</strong>
+                                <Badge tone={runtimeTaskTone(normalizedStatus)}>{hostStatusLabel(normalizedStatus, L)}</Badge>
+                                <span className="host-proof-timeline-branch">{branchLabel(task.node_id)}</span>
+                              </div>
+                              <p className="host-proof-timeline-next">
+                                {taskNeedsGate ? L("generated.needsOperatorApproval") : ""}
+                                {hostNextActionSummary(task.next_action, task.node_id, L)}
+                              </p>
+                              <div className="host-proof-timeline-meta">
+                                <span>{L("generated.tools.d0cfd990")} {task.tool_intent_count}</span>
+                                <span>{L("generated.resources")} {task.resource_read_intent_count}</span>
+                                <span>{L("generated.evidence.fe46ceba")} {evidenceCount}</span>
+                                {(task.reasoning_patterns || [])
+                                  .map((pattern: string) => ({
+                                    pattern,
+                                    label: reasoningPatternLabel(pattern, L),
+                                  }))
+                                  .filter(({ pattern, label }: { pattern: string; label: string }) => Boolean(label) && label !== pattern)
+                                  .slice(0, 2)
+                                  .map(({ label }: { label: string }, index: number) => (
+                                    <span key={`${task.task_id}-pattern-${index}`}>{label}</span>
+                                  ))}
+                              </div>
+                              <Button
+                                size="small"
+                                icon={<EyeOutlined />}
+                                disabled={!taskHasExecution}
+                                title={taskHasExecution ? undefined : L("generated.notExecutedYet")}
+                                onClick={() =>
+                                  runAction(
+                                    () => loadRuntimeTaskExecutionEnvelope(task.task_id),
+                                    L("generated.loadHostAgentExecutionSummaryFailed"),
+                                  )
+                                }
+                              >
+                                {taskHasExecution ? L("generated.viewSummary") : L("generated.notExecutedYet")}
+                              </Button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
                 </>
               ) : (
                 <Empty>{L("generated.selectAHostRunToLoadItsFrameworkStageState")}</Empty>
@@ -378,10 +454,15 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
             <Empty>{recoveryNotice}</Empty>
           )}
           {handoffPreview ? (
-            <AdvancedSection title={L("generated.viewHostHandoffSummary")} className="compact-advanced">
-                <div className="handoff-summary-view markdown-body">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{handoffPreview}</ReactMarkdown>
-                </div>
+            <AdvancedSection
+              title={L("generated.viewHostHandoffSummary")}
+              className="compact-advanced"
+              activeKey={handoffOpen ? ["content"] : []}
+              onActiveKeyChange={(keys) => setHandoffOpen(keys.includes("content"))}
+            >
+              <div className="handoff-summary-view markdown-body">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>{handoffPreview}</ReactMarkdown>
+              </div>
             </AdvancedSection>
           ) : null}
           <AdvancedSection

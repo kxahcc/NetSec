@@ -9,12 +9,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from netsec_v2_contracts import AgentEvent
 
 
-ReportLifecycleStatus = Literal["live_summary", "draft", "in_review", "final", "superseded"]
+ReportLifecycleStatus = Literal["live_summary", "draft", "in_review", "final", "superseded", "deleted"]
 PERSISTED_REPORT_STATUSES: tuple[ReportLifecycleStatus, ...] = (
     "draft",
     "in_review",
     "final",
     "superseded",
+    "deleted",
 )
 REPORT_LIFECYCLE_EVENT_TYPES = frozenset(
     {
@@ -22,6 +23,7 @@ REPORT_LIFECYCLE_EVENT_TYPES = frozenset(
         "report.review_submitted",
         "report.finalized",
         "report.superseded",
+        "report.deleted",
     }
 )
 
@@ -50,6 +52,8 @@ class ReportLifecycleRevision(BaseModel):
     reviewed_at: datetime | None = None
     reviewed_by: str = ""
     finalized_at: datetime | None = None
+    deleted_at: datetime | None = None
+    deleted_by: str = ""
     review_notes: str = ""
     supersedes_report_id: str = ""
     superseded_by: str = ""
@@ -133,7 +137,7 @@ def project_report_lifecycle(
             reverse=True,
         )
     )
-    active = tuple(item for item in revisions if item.status != "superseded")
+    active = tuple(item for item in revisions if item.status not in {"superseded", "deleted"})
     latest = active[0] if active else (revisions[0] if revisions else None)
     latest_final = next((item for item in revisions if item.status == "final"), None)
     return ReportLifecycleListResponse(
@@ -166,4 +170,5 @@ def lifecycle_event_type(status: ReportLifecycleStatus) -> str:
         "in_review": "report.review_submitted",
         "final": "report.finalized",
         "superseded": "report.superseded",
+        "deleted": "report.deleted",
     }.get(status, "report.live_summary")

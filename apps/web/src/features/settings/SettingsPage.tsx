@@ -18,6 +18,7 @@ import {
   SubagentSettings,
 } from "./settings-sections";
 import { ArchivedConversationsCard } from "./ArchivedConversationsCard";
+import { ProjectMemoryCard } from "./ProjectMemoryCard";
 import { RuntimeDataSettings } from "./runtime-data-settings";
 import { MODEL_AGENT_ROLES, storageBackendLabel } from "./settings-support";
 import type { SettingsPageProps } from "./settings-types";
@@ -170,6 +171,13 @@ export function SettingsPage(props: SettingsPageProps) {
       detail: L("generated.archivedConversationsDetail"),
     },
     {
+      id: "settings-project-memory",
+      title: L("generated.projectMemoryNavTitle"),
+      ready: true,
+      status: "",
+      detail: L("generated.projectMemoryNavDetail"),
+    },
+    {
       id: "settings-connection",
       title: L("generated.controlPlane"),
       ready: health?.status === "ok",
@@ -263,6 +271,7 @@ export function SettingsPage(props: SettingsPageProps) {
             {activeSection === "settings-tools" ? <KaliToolRuntimeSettings {...props} /> : null}
             {activeSection === "settings-subagents" ? <SubagentSettings /> : null}
             {activeSection === "settings-archived" ? <ArchivedConversationsCard /> : null}
+            {activeSection === "settings-project-memory" ? <ProjectMemoryCard /> : null}
           </main>
         </div>
       </Card>

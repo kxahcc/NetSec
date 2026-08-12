@@ -929,6 +929,38 @@ def test_stage2_ready_assets_collapse_url_and_service_for_same_endpoint() -> Non
     ready = stage2_ready_assets((service, url, second_path), assessment)
 
     assert tuple(asset.asset_id for asset in ready) == (service.asset_id,)
+
+
+def test_stage2_ready_assets_keeps_ip_and_url_running_in_parallel() -> None:
+    approved_at = datetime.now(timezone.utc)
+    ip = Asset(
+        asset_id="asset-ip",
+        asset_type=AssetType.IP,
+        value="127.0.0.1",
+        status=AssetStatus.APPROVED,
+        scope_snapshot_id="scope-stage2",
+        approved_at=approved_at,
+    )
+    url = Asset(
+        asset_id="asset-url-ip",
+        asset_type=AssetType.URL,
+        value="http://127.0.0.1:4280/login.php",
+        status=AssetStatus.APPROVED,
+        scope_snapshot_id="scope-stage2",
+        approved_at=approved_at,
+    )
+
+    # The URL is not yet assessed, but the bare IP is already a direct Host
+    # target: Host branch and Web branch run as two parallel missions.
+    mixed_not_assessed = stage2_ready_assets((ip, url), None)
+    assert tuple(asset.asset_id for asset in mixed_not_assessed) == (ip.asset_id,)
+
+    assessed = SimpleNamespace(asset_ids=(url.asset_id,))
+    mixed_assessed = stage2_ready_assets((ip, url), assessed)
+    assert tuple(asset.asset_id for asset in mixed_assessed) == (ip.asset_id, url.asset_id)
+
+    # Without any URL/service asset, the IP is the direct Host target.
+    assert tuple(asset.asset_id for asset in stage2_ready_assets((ip,), None)) == (ip.asset_id,)
 from netsec_web_intel_agent import DiscoveredAsset  # noqa: E402
 
 
@@ -6817,7 +6849,7 @@ def test_agent_worker_skips_tool_batch_when_actual_provider_usage_exceeds_budget
                                 "arguments": {"uri": "netsec://current-context", "mode": "head"},
                             }
                         ],
-                        "usage": {"prompt_tokens": 20_500, "completion_tokens": 600, "total_tokens": 21_100},
+                        "usage": {"prompt_tokens": 30_400, "completion_tokens": 600, "total_tokens": 31_000},
                     }
                 ]
             }
@@ -6827,7 +6859,7 @@ def test_agent_worker_skips_tool_batch_when_actual_provider_usage_exceeds_budget
     http = _RoleBudgetJsonHttp(
         client,
         role="web_asset_intelligence",
-        per_run_token_budget=20_000,
+        per_run_token_budget=30_000,
         max_tool_calls=4,
     )
 
@@ -6857,7 +6889,7 @@ def test_agent_worker_skips_tool_batch_when_actual_provider_usage_exceeds_budget
     assert history["metrics"]["executed_tool_call_count"] == 0
     assert history["metrics"]["skipped_tool_call_count"] == 1
     assert history["turns"][0]["metadata"]["actual_usage_over_budget"] is True
-    assert history["turns"][0]["metadata"]["used_tokens"] == 21_100
+    assert history["turns"][0]["metadata"]["used_tokens"] == 31_000
     assert history["turns"][0]["tool_calls"][0]["status"] == "skipped"
     assert not any(path.endswith("/resources:read") for path, _payload in http.posted)
 
@@ -7917,3 +7949,51 @@ def test_l2_requires_work_order_per_handed_off_attack_channel() -> None:
         task=task,
     )
     assert complete["status"] == "completed"
+
+
+def test_web_verdict_minimum_effort_and_mode_change_request_are_enforced() -> None:
+    from netsec_control_plane.agent_worker_runner import _normalize_final_agent_response
+
+    envelope = {
+        "node_id": "web_existence_validation",
+        "node_phase": "web_existence_validation",
+        "response_language": "en-US",
+    }
+    task = {"task_id": "task-web-existence", "agent_role": "host_pentest", "worker_kind": "web_existence_validation"}
+
+    weak = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "All channels closed",
+            "web_existence_refs": ["web_existence:1"],
+            "channel_verdicts": [
+                {"channel_finding_id": "candidate:1", "verdict": "refuted", "reason": "404"},
+                {"channel_finding_id": "candidate:2", "verdict": "unresolved", "reason": "timeout"},
+            ],
+        },
+        message={"role": "assistant", "content": "{}"},
+        envelope=envelope,
+        task=task,
+    )
+    assert weak["status"] == "deferred"
+    assert weak["blocker"] == "channel_verdict_minimum_effort_not_met"
+    assert any("refuted_without_evidence" in item for item in weak["failure_attribution"]["channel_verdict_problems"])
+    assert any("unresolved_without_repair" in item for item in weak["failure_attribution"]["channel_verdict_problems"])
+
+    escalated = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "Hydra would be required",
+            "mode_change_request": {
+                "target_mode": "manual_review",
+                "reason": "hydra_wordlist_brute is blocked in safe_mode",
+                "scope_note": "same authorized engagement scope",
+            },
+        },
+        message={"role": "assistant", "content": "{}"},
+        envelope=envelope,
+        task=task,
+    )
+    assert escalated["status"] == "waiting_user"
+    assert escalated["blocker"] == "mode_change_request_pending"
+    assert escalated["metadata"]["mode_change_request"]["target_mode"] == "manual_review"

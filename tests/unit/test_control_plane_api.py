@@ -552,6 +552,7 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
     events = client.get("/engagements/eng-1/events")
     assert [event["event_type"] for event in events.json()["events"]] == [
         "engagement.created",
+        "agent_runtime.worker_pool_configured",
         "assets.ingested",
         "assets.approved",
         "targets.selected",
@@ -560,7 +561,7 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
         "handoffs.previewed",
     ]
     assert events.json()["engagement_id"] == "eng-1"
-    assert events.json()["event_count"] == 7
+    assert events.json()["event_count"] == 8
     assert events.json()["next_cursor"] == events.json()["events"][-1]["event_id"]
 
     first_page = client.get("/engagements/eng-1/events?limit=2").json()
@@ -572,6 +573,7 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
     assert first_page["event_count"] == 2
     assert first_page["has_more"] is True
     assert [event["event_type"] for event in next_page["events"]] == [
+        "assets.ingested",
         "assets.approved",
         "targets.selected",
         "web_surface.assessed",
@@ -1872,6 +1874,11 @@ def test_control_plane_api_lists_approved_skills(tmp_path: Path) -> None:
 def test_control_plane_api_recommends_skills_via_llm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import netsec_control_plane.app as app_module
 
+    monkeypatch.setattr(
+        app_module.LocalModelConfigStore,
+        "effective_environment",
+        lambda self: {"DEEPSEEK_API_KEY": "test-key"},
+    )
     skill_root = tmp_path / "skills"
     write_recommendable_test_skill(skill_root)
     client = TestClient(
@@ -1884,8 +1891,8 @@ def test_control_plane_api_recommends_skills_via_llm(tmp_path: Path, monkeypatch
         )
     )
 
-    class FakeModel:
-        def invoke(self, messages):
+    class FakeProvider:
+        def chat(self, messages, temperature=0.0):
             content = json.dumps(
                 [
                     {"type": "thinking", "thinking": "select the best web skill"},
@@ -1895,12 +1902,12 @@ def test_control_plane_api_recommends_skills_via_llm(tmp_path: Path, monkeypatch
                     },
                 ]
             )
-            return type("Answer", (), {"content": content})()
+            return type("Result", (), {"message": {"content": content}})()
 
     monkeypatch.setattr(
         app_module,
-        "_build_knowledge_langchain_chat_model",
-        lambda status, environ, max_output_tokens, request_timeout: FakeModel(),
+        "build_provider",
+        lambda config: FakeProvider(),
     )
     response = client.post(
         "/skills:recommend",
@@ -1914,14 +1921,14 @@ def test_control_plane_api_recommends_skills_via_llm(tmp_path: Path, monkeypatch
     assert payload["total_skills"] >= 1
     assert payload["model"]
 
-    class FailingModel:
-        def invoke(self, messages):
+    class FailingProvider:
+        def chat(self, messages, temperature=0.0):
             raise RuntimeError("model unavailable")
 
     monkeypatch.setattr(
         app_module,
-        "_build_knowledge_langchain_chat_model",
-        lambda status, environ, max_output_tokens, request_timeout: FailingModel(),
+        "build_provider",
+        lambda config: FailingProvider(),
     )
     failed = client.post(
         "/skills:recommend",
@@ -3940,6 +3947,7 @@ def test_control_plane_api_accepts_runtime_worker_report_and_releases_lease() ->
     assert [event["event_type"] for event in payload["events"]] == [
         "agent_runtime.worker_reported",
         "agent_runtime.task_updated",
+        "agent_runtime.memory_snapshot_recorded",
         "agent_runtime.task_released",
     ]
     replayed = client.get("/engagements/eng-agent-runtime-report-1/agent-runtime").json()
@@ -4611,6 +4619,16 @@ def test_control_plane_api_worker_pool_is_maintenance_only_and_cannot_compete_wi
     assert created.status_code == 200
 
     initial = client.get("/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool").json()
+    # G4: production engagements are enabled by default; an initial tick runs
+    # the dispatch loop (maintenance kinds are empty so nothing executes).
+    auto_tick = client.post(
+        "/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool:tick",
+        json={"reason": "auto-enabled pool initial tick"},
+    ).json()
+    disabled = client.put(
+        "/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool",
+        json={"enabled": False, "paused": True, "reason": "disable to exercise the skip path"},
+    ).json()
     skipped = client.post(
         "/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool:tick",
         json={"reason": "disabled pool should not dispatch"},
@@ -4664,7 +4682,12 @@ def test_control_plane_api_worker_pool_is_maintenance_only_and_cannot_compete_wi
     ).json()
     events = client.get("/engagements/eng-agent-runtime-worker-pool-1/events").json()["events"]
 
-    assert initial["desired_state"] == "disabled"
+    assert initial["policy"]["enabled"] is True
+    assert initial["policy"]["paused"] is False
+    assert initial["desired_state"] == "running"
+    assert auto_tick["executed"] is True
+    assert auto_tick["loop"]["metrics"]["executed_task_count"] == 0
+    assert disabled["desired_state"] == "disabled"
     assert skipped["executed"] is False
     assert skipped["skipped_reason"] == "worker_pool_disabled"
     assert configured["desired_state"] == "running"
@@ -5415,6 +5438,7 @@ def test_control_plane_api_runs_passive_discovery_and_ingests_candidates() -> No
     events = client.get("/engagements/eng-passive-api-1/events")
     assert [event["event_type"] for event in events.json()["events"]] == [
         "engagement.created",
+        "agent_runtime.worker_pool_configured",
         "passive_discovery.completed",
         "assets.ingested",
     ]

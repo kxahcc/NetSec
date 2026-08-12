@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+    _compact_message_history_for_budget,
+    _direct_model_tools,
+    _estimate_llm_request_tokens,
+    _estimate_tokens,
+)
+
+
+def _long_history(turns: int = 6) -> list[dict[str, object]]:
+    messages: list[dict[str, object]] = [
+        {"role": "system", "content": "system" * 200},
+        {"role": "user", "content": "objective" * 200},
+    ]
+    for index in range(turns):
+        messages.append(
+            {
+                "role": "assistant",
+                "content": f"assistant reasoning {index} " + "x" * 1500,
+            }
+        )
+        messages.append(
+            {
+                "role": "tool",
+                "tool_call_id": f"call-{index}",
+                "content": f"tool observation {index} " + "y" * 1500,
+            }
+        )
+    return messages
+
+
+def test_g21_cjk_text_is_not_undercounted() -> None:
+    assert _estimate_tokens("你好世界") >= 3
+    assert _estimate_tokens("hello world") >= 1
+
+
+def test_g2_compaction_folds_old_turns_and_fits_budget() -> None:
+    messages = _long_history()
+    tools: list[dict[str, object]] = []
+    full = _estimate_llm_request_tokens(messages, tools, max_output_tokens=128)
+    compacted, estimate, did_compact = _compact_message_history_for_budget(
+        messages,
+        tools,
+        used_tokens=0,
+        budget_tokens=full - 1,
+        max_output_tokens=128,
+    )
+    assert did_compact is True
+    assert compacted is not None
+    assert len(compacted) < len(messages)
+    assert compacted[2]["role"] == "user"
+    assert "Compressed earlier turns" in str(compacted[2]["content"])
+    assert "revise the plan explicitly" in str(compacted[2]["content"])
+    assert estimate <= full - 1
+
+
+def test_g20_compaction_returns_none_when_budget_is_impossible() -> None:
+    messages = _long_history()
+    result, _estimate, did_compact = _compact_message_history_for_budget(
+        messages,
+        [],
+        used_tokens=0,
+        budget_tokens=60,
+        max_output_tokens=128,
+    )
+    assert result is None
+    assert did_compact is False
+
+
+def test_g2_compaction_is_noop_when_budget_allows() -> None:
+    messages = _long_history()
+    result, _estimate, did_compact = _compact_message_history_for_budget(
+        messages,
+        [],
+        used_tokens=0,
+        budget_tokens=1_000_000,
+        max_output_tokens=128,
+    )
+    assert result is messages
+    assert did_compact is False
+
+
+def test_g12_direct_tool_catalog_is_deterministic() -> None:
+    envelope = {
+        "agent_role": "host_pentest",
+        "node_phase": "l3_safe_validation",
+        "tool_catalog": {
+            "callable_tools": [
+                {
+                    "tool_id": "nmap_scan",
+                    "title": "nmap_scan",
+                    "source": "native_registry",
+                    "callable": True,
+                    "visible_to_llm": True,
+                    "availability": "available",
+                    "input_schema": {"type": "object", "properties": {"target": {"type": "string"}}},
+                    "phases": ("all",),
+                    "risk_level": "low",
+                    "notes": "port scanner",
+                }
+            ],
+            "gated_tools": [],
+            "external_mcp_tools": [],
+        },
+    }
+    first = json.dumps(_direct_model_tools(envelope=envelope, cap=64), ensure_ascii=False, sort_keys=True)
+    second = json.dumps(_direct_model_tools(envelope=envelope, cap=64), ensure_ascii=False, sort_keys=True)
+    assert first == second
+    assert "nmap_scan" in first

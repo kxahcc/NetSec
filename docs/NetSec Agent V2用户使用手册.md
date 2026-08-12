@@ -156,7 +156,7 @@ Knowledge 角色可以从文档生成实体和关系候选。打开候选审核�
 
 ### 9.1 技能插件
 
-普通插件目录结构为 `skills/<name>/SKILL.md`（可含 `references/` 与 `scripts/`）。把符合规范的包放入 `skills/` 后刷新页面即可发现，无需维护根索引；大型集合可携带 `.netsec-skill-index.json`。启用的插件会把 name、description、tag 等轻量信息暴露给 Agent；Agent 通过 `skill_search`/`skill_load` 使用，禁用后不进入自动目录。
+普通插件目录结构为 `skills/<name>/SKILL.md`（可含 `references/` 与 `scripts/`）。把符合规范的包放入 `skills/` 后刷新页面即可发现，无需维护根索引；大型集合可携带 `index.json`。启用的插件会把 name、description、tag 等轻量信息暴露给 Agent；Agent 通过 `skill_search`/`skill_load` 使用，禁用后不进入自动目录。
 
 ### 9.2 测试经验
 

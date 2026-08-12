@@ -169,6 +169,12 @@ export const api = {
   health: () => requestJson("/health").then(validateControlPlaneHealth),
   systemStatus: () => requestJson("/system/status"),
   toolInventory: (refresh = false) => requestJson(`/tool-inventory${refresh ? "?refresh=true" : ""}`),
+  projectMemory: () => requestJson("/project-memory"),
+  updateProjectMemory: (body: unknown) =>
+    requestJson("/project-memory", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   subagentProfiles: () => requestJson("/subagent-profiles"),
   updateSubagentProfile: (profileId: string, body: unknown) =>
     requestJson(`/subagent-profiles/${encodeURIComponent(profileId)}`, {
@@ -886,6 +892,16 @@ export const api = {
     }),
   finalizeReport: (reportId: string, body: unknown) =>
     requestJson(`/reports/${encodeURIComponent(reportId)}:finalize`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  reopenReport: (reportId: string, body: unknown) =>
+    requestJson(`/reports/${encodeURIComponent(reportId)}:reopen`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteReportRevision: (reportId: string, body: unknown) =>
+    requestJson(`/reports/${encodeURIComponent(reportId)}:delete`, {
       method: "POST",
       body: JSON.stringify(body),
     }),

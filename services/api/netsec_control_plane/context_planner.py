@@ -544,6 +544,17 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
             "nmap_scan",
             "metasploit_module_search",
             "msfrpcd_status_check",
+            "curl_http_probe",
+            "nuclei_safe_templates",
+            "ffuf_content_discovery",
+            "sqlmap_safe_probe",
+            "zap_active_scan",
+            "browser_verify",
+            "secret_scan_run",
+            "api_contract_plan",
+            "cve_lookup",
+            "test_identity_read",
+            "hydra_wordlist_brute",
         )
     if current_phase in {"asset_discovery", "scope_confirmation"}:
         return (*bootstrap, *knowledge_tools, *skill_tools, "subfinder_passive", "amass_passive")

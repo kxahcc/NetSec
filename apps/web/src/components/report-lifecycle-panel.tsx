@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Popconfirm, Skeleton, Space, Typography } from "antd";
-import { CheckCircleOutlined, FileAddOutlined, SendOutlined } from "@ant-design/icons";
+import { CheckCircleOutlined, DeleteOutlined, FileAddOutlined, SendOutlined, UndoOutlined } from "@ant-design/icons";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
@@ -105,12 +105,35 @@ export function ReportLifecyclePanel({
     },
     onError: (reason) => setError((reason as Error).message),
   });
+  const reopen = useMutation({
+    mutationFn: (reportId: string) => api.reopenReport(reportId, { actor_id: "operator" }) as Promise<ReportResponse>,
+    onSuccess: async (report) => {
+      setError("");
+      setSelectedReportId(report.report_id);
+      onSelectReport(report);
+      await invalidate();
+    },
+    onError: (reason) => setError((reason as Error).message),
+  });
+  const removeRevision = useMutation({
+    mutationFn: (reportId: string) => api.deleteReportRevision(reportId, { actor_id: "operator" }) as Promise<ReportResponse>,
+    onSuccess: async (report) => {
+      setError("");
+      setSelectedReportId("");
+      onSelectReport(null);
+      await invalidate();
+    },
+    onError: (reason) => setError((reason as Error).message),
+  });
 
   const revisions = useMemo(() => lifecycle.data?.revisions || [], [lifecycle.data?.revisions]);
-  const busy = createDraft.isPending || submit.isPending || finalize.isPending;
+  const busy = createDraft.isPending || submit.isPending || finalize.isPending || reopen.isPending || removeRevision.isPending;
+  const published = revisions.filter((revision) => revision.status === "final");
+  const drafts = revisions.filter((revision) => revision.status === "draft" || revision.status === "in_review");
+  const archived = revisions.filter((revision) => revision.status === "superseded" || revision.status === "deleted");
 
   return (
-    <Panel title={L("report.lifecycle.title")} eyebrow={L("report.lifecycle.eyebrow")} span="span-4">
+    <Panel title={L("report.lifecycle.title")} eyebrow={L("report.lifecycle.eyebrow")} span="span-6">
       <Space wrap className="button-row">
         <Button
           type={!selectedReportId ? "primary" : "default"}
@@ -138,55 +161,127 @@ export function ReportLifecyclePanel({
       {lifecycle.isLoading ? <Skeleton className="report-lifecycle-loading" active title={false} paragraph={{ rows: 2 }} /> : null}
       {!lifecycle.isLoading && !revisions.length ? <Empty>{L("report.lifecycle.empty")}</Empty> : null}
       {!lifecycle.isLoading && revisions.length ? (
-        <div className="report-lifecycle-list" role="list">
-          {revisions.map((revision: ReportLifecycleRevision) => {
-          const selected = selectedReportId === revision.report_id;
-          return (
-            <div
-              key={revision.report_id}
-              role="listitem"
-              className="report-lifecycle-item"
-            >
-              <Button
-                type="text"
-                block
-                className={`report-lifecycle-row ${selected ? "active" : ""}`}
-                onClick={() => setSelectedReportId(revision.report_id)}
-              >
-                <span>
-                  <Typography.Text strong>{L("report.lifecycle.revision", { revision: revision.revision })}</Typography.Text>
-                  <Typography.Text type="secondary">{compact(revision.created_at, 19)}</Typography.Text>
-                </span>
-                <Badge tone={reportLifecycleTone(revision.status)}>{L(`report.lifecycle.status.${revision.status}`)}</Badge>
-              </Button>
-              <div className="report-lifecycle-actions">
-                {revision.status === "draft" ? (
-                  <Button
-                    type="link"
-                    size="small"
-                    icon={<SendOutlined />}
-                    onClick={() => submit.mutate(revision.report_id)}
-                    disabled={busy}
-                  >
-                    {L("report.lifecycle.submit")}
-                  </Button>
-                ) : revision.status === "in_review" ? (
-                  <Popconfirm
-                    title={L("report.lifecycle.finalizeConfirm")}
-                    onConfirm={() => finalize.mutate(revision.report_id)}
-                  >
-                    <Button type="link" size="small" icon={<CheckCircleOutlined />} disabled={busy}>
-                      {L("report.lifecycle.finalize")}
-                    </Button>
-                  </Popconfirm>
-                ) : null}
+        <>
+          <div className="report-lifecycle-group">
+            <h4 className="report-lifecycle-group-title">{L("report.lifecycle.published")}</h4>
+            {published.length ? (
+              <div className="report-lifecycle-list" role="list">
+                {published.map((revision) => renderLifecycleRow(revision, L, selectedReportId, setSelectedReportId, reopen, busy))}
+              </div>
+            ) : (
+              <Empty>{L("report.lifecycle.noPublished")}</Empty>
+            )}
+          </div>
+          <div className="report-lifecycle-group">
+            <h4 className="report-lifecycle-group-title">{L("report.lifecycle.drafts")}</h4>
+            {drafts.length ? (
+              <div className="report-lifecycle-list" role="list">
+                {drafts.map((revision) =>
+                  renderLifecycleRow(revision, L, selectedReportId, setSelectedReportId, reopen, busy, submit, finalize, removeRevision),
+                )}
+              </div>
+            ) : (
+              <Empty>{L("report.lifecycle.noDrafts")}</Empty>
+            )}
+          </div>
+          {archived.length ? (
+            <div className="report-lifecycle-group report-lifecycle-archived">
+              <h4 className="report-lifecycle-group-title">{L("report.lifecycle.status.superseded")} / {L("report.lifecycle.status.deleted")}</h4>
+              <div className="report-lifecycle-list" role="list">
+                {archived.map((revision) =>
+                  renderLifecycleRow(revision, L, selectedReportId, setSelectedReportId, reopen, busy, undefined, undefined, removeRevision, true),
+                )}
               </div>
             </div>
-          );
-          })}
-        </div>
+          ) : null}
+        </>
       ) : null}
     </Panel>
+  );
+}
+
+function renderLifecycleRow(
+  revision: ReportLifecycleRevision,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+  selectedReportId: string,
+  setSelectedReportId: (id: string) => void,
+  reopen: any,
+  busy: boolean,
+  submit?: any,
+  finalize?: any,
+  removeRevision?: any,
+  archivedOnly = false,
+) {
+  const selected = selectedReportId === revision.report_id;
+  return (
+    <div key={revision.report_id} role="listitem" className="report-lifecycle-item">
+      <Button
+        type="text"
+        block
+        className={`report-lifecycle-row ${selected ? "active" : ""}`}
+        onClick={() => setSelectedReportId(revision.report_id)}
+      >
+        <span>
+          <Typography.Text strong>{L("report.lifecycle.revision", { revision: revision.revision })}</Typography.Text>
+          <Typography.Text type="secondary">{compact(revision.created_at, 19)}</Typography.Text>
+        </span>
+        <Badge tone={reportLifecycleTone(revision.status)}>{L(`report.lifecycle.status.${revision.status}`)}</Badge>
+      </Button>
+      <div className="report-lifecycle-actions">
+        {revision.status === "draft" ? (
+          <>
+            <Button
+              type="link"
+              size="small"
+              icon={<SendOutlined />}
+              onClick={() => submit?.mutate(revision.report_id)}
+              disabled={busy}
+            >
+              {L("report.lifecycle.submit")}
+            </Button>
+            <Popconfirm
+              title={L("report.lifecycle.deleteConfirm")}
+              onConfirm={() => removeRevision?.mutate(revision.report_id)}
+            >
+              <Button type="link" size="small" danger icon={<DeleteOutlined />} disabled={busy}>
+                {L("report.lifecycle.delete")}
+              </Button>
+            </Popconfirm>
+          </>
+        ) : revision.status === "in_review" ? (
+          <>
+            <Popconfirm
+              title={L("report.lifecycle.finalizeConfirm")}
+              onConfirm={() => finalize?.mutate(revision.report_id)}
+            >
+              <Button type="link" size="small" icon={<CheckCircleOutlined />} disabled={busy}>
+                {L("report.lifecycle.finalize")}
+              </Button>
+            </Popconfirm>
+            <Popconfirm title={L("report.lifecycle.reopenConfirm")} onConfirm={() => reopen.mutate(revision.report_id)}>
+              <Button type="link" size="small" icon={<UndoOutlined />} disabled={busy}>
+                {L("report.lifecycle.reopen")}
+              </Button>
+            </Popconfirm>
+          </>
+        ) : revision.status === "final" ? (
+          <Popconfirm title={L("report.lifecycle.reopenConfirm")} onConfirm={() => reopen.mutate(revision.report_id)}>
+            <Button type="link" size="small" icon={<UndoOutlined />} disabled={busy}>
+              {L("report.lifecycle.reopen")}
+            </Button>
+          </Popconfirm>
+        ) : archivedOnly && revision.status === "superseded" ? (
+          <Popconfirm
+            title={L("report.lifecycle.deleteConfirm")}
+            onConfirm={() => removeRevision?.mutate(revision.report_id)}
+          >
+            <Button type="link" size="small" danger icon={<DeleteOutlined />} disabled={busy}>
+              {L("report.lifecycle.delete")}
+            </Button>
+          </Popconfirm>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
@@ -194,5 +289,6 @@ function reportLifecycleTone(status: ReportLifecycleRevision["status"]): string 
   if (status === "final") return "ok";
   if (status === "in_review") return "warn";
   if (status === "superseded") return "neutral";
+  if (status === "deleted") return "neutral";
   return "ready";
 }

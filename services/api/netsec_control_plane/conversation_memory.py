@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -25,6 +26,7 @@ class ConversationMemoryQuery(BaseModel):
     asset_ids: tuple[str, ...] = Field(default_factory=tuple)
     host_run_id: str | None = Field(default=None, max_length=180)
     tags: tuple[str, ...] = Field(default_factory=tuple)
+    retrieval_mode: Literal["auto", "keyword", "hybrid"] = "auto"
     max_items: int = Field(default=32, ge=1, le=200)
     max_memory_tokens: int = Field(default=6000, ge=512, le=64000)
     include_deferred: bool = True
@@ -150,6 +152,7 @@ def build_conversation_memory_snapshot(
     engagement_id: str,
     events: tuple[AgentEvent, ...],
     query: ConversationMemoryQuery | None = None,
+    embedding_provider: Any | None = None,
 ) -> ConversationMemorySnapshot:
     request = query or ConversationMemoryQuery()
     annotations = _annotations_from_events(events)
@@ -158,7 +161,26 @@ def build_conversation_memory_snapshot(
         for item in (_memory_item_for_event(engagement_id, event, annotations) for event in events)
         if item is not None
     )
-    filtered_items = _filter_items(raw_items, request)
+    memory_ops = _memory_ops_from_events(events)
+    if memory_ops.deleted_ids or memory_ops.merged_source_ids or memory_ops.corrected or memory_ops.merged_targets:
+        by_id = {item.memory_id: item for item in raw_items}
+        raw_items = tuple(
+            item
+            for item in raw_items
+            if item.memory_id not in memory_ops.deleted_ids
+            and item.memory_id not in memory_ops.merged_source_ids
+        )
+        raw_items = tuple(
+            _apply_memory_ops(item, memory_ops, by_id=by_id)
+            for item in raw_items
+        )
+    semantic_enabled = _semantic_mode_active(request, embedding_provider)
+    filtered_items = _filter_items(raw_items, request, semantic_enabled=semantic_enabled)
+    filtered_items, semantic_metrics = _semantic_rank_items(
+        filtered_items,
+        request,
+        embedding_provider=embedding_provider if semantic_enabled else None,
+    )
     retained_items, deferred_items = _fit_items_to_budget(filtered_items, request)
     if not request.include_annotations:
         filtered_items = _strip_annotations(filtered_items)
@@ -173,6 +195,9 @@ def build_conversation_memory_snapshot(
         annotations=annotations,
     )
     warnings = _warnings(request=request, items=filtered_items, retained=retained_items, deferred=deferred_items)
+    semantic_warning = semantic_metrics.get("semantic_warning")
+    if isinstance(semantic_warning, str) and semantic_warning:
+        warnings = (*warnings, semantic_warning)
     return ConversationMemorySnapshot(
         engagement_id=engagement_id,
         mission_id=request.mission_id,
@@ -195,6 +220,7 @@ def build_conversation_memory_snapshot(
             "retained_tokens": sum(item.token_estimate for item in retained_items),
             "annotation_count": sum(len(item.annotations) for item in filtered_items),
             "overflow_state": "compress" if deferred_items else "ok",
+            **semantic_metrics,
         },
         warnings=warnings,
         recommended_actions=_recommended_actions(request=request, retained=retained_items, deferred=deferred_items),
@@ -244,7 +270,12 @@ def _memory_item_for_event(
     event: AgentEvent,
     annotations_by_memory_id: dict[str, tuple[ConversationMemoryAnnotation, ...]],
 ) -> ConversationMemoryItem | None:
-    if event.event_type == "conversation_memory.annotated":
+    if event.event_type in {
+        "conversation_memory.annotated",
+        "conversation_memory.deleted",
+        "conversation_memory.merged",
+        "conversation_memory.corrected",
+    }:
         return None
     payload = event.payload if isinstance(event.payload, dict) else {}
     summary = _event_summary(event, payload)
@@ -309,14 +340,98 @@ def _annotations_from_events(events: tuple[AgentEvent, ...]) -> dict[str, tuple[
     }
 
 
+class _MemoryOps:
+    def __init__(
+        self,
+        *,
+        deleted_ids: set[str],
+        merged_source_ids: set[str],
+        merged_targets: dict[str, tuple[str, ...]],
+        corrected: dict[str, str],
+    ) -> None:
+        self.deleted_ids = deleted_ids
+        self.merged_source_ids = merged_source_ids
+        self.merged_targets = merged_targets
+        self.corrected = corrected
+
+
+def _memory_ops_from_events(events: tuple[AgentEvent, ...]) -> _MemoryOps:
+    deleted_ids: set[str] = set()
+    corrected: dict[str, str] = {}
+    merged_targets: dict[str, tuple[str, ...]] = {}
+    merged_source_ids: set[str] = set()
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        event_type = event.event_type
+        if event_type == "conversation_memory.deleted":
+            memory_id = _payload_str(payload, "memory_id")
+            if memory_id:
+                deleted_ids.add(memory_id)
+        elif event_type == "conversation_memory.corrected":
+            memory_id = _payload_str(payload, "memory_id")
+            corrected_summary = _payload_str(payload, "corrected_summary")
+            if memory_id and corrected_summary:
+                corrected[memory_id] = corrected_summary
+        elif event_type == "conversation_memory.merged":
+            target_memory_id = _payload_str(payload, "target_memory_id")
+            source_memory_ids = tuple(_payload_list(payload, "source_memory_ids"))
+            if target_memory_id and source_memory_ids:
+                merged_targets[target_memory_id] = source_memory_ids
+                merged_source_ids.update(source_memory_ids)
+    return _MemoryOps(
+        deleted_ids=deleted_ids,
+        merged_source_ids=merged_source_ids,
+        merged_targets=merged_targets,
+        corrected=corrected,
+    )
+
+
+def _apply_memory_ops(
+    item: ConversationMemoryItem,
+    ops: _MemoryOps,
+    *,
+    by_id: dict[str, ConversationMemoryItem],
+) -> ConversationMemoryItem:
+    if item.memory_id in ops.corrected:
+        item = item.model_copy(
+            update={
+                "summary": ops.corrected[item.memory_id],
+                "tags": (*item.tags, "corrected"),
+            }
+        )
+    source_ids = ops.merged_targets.get(item.memory_id)
+    if source_ids:
+        merged_summaries: list[str] = []
+        for source_id in source_ids[:3]:
+            source = by_id.get(source_id)
+            if source is not None and source.summary:
+                merged_summaries.append(_clip(source.summary, 200))
+        if merged_summaries:
+            item = item.model_copy(
+                update={
+                    "summary": item.summary + " [merged: " + " | ".join(merged_summaries) + "]",
+                    "detail": (
+                        item.detail + "\nMerged from: " + ", ".join(source_ids[:8])
+                        if item.detail
+                        else "Merged from: " + ", ".join(source_ids[:8])
+                    ),
+                    "tags": (*item.tags, "merged"),
+                }
+            )
+    return item
+
+
 def _filter_items(
     items: tuple[ConversationMemoryItem, ...],
     query: ConversationMemoryQuery,
+    *,
+    semantic_enabled: bool,
 ) -> tuple[ConversationMemoryItem, ...]:
     filtered: list[ConversationMemoryItem] = []
     query_text = query.query.strip().lower()
     tag_filter = {tag.lower() for tag in query.tags}
     asset_filter = set(query.asset_ids)
+    use_keyword_only = bool(query_text) and not semantic_enabled
     for item in items:
         if query.mission_id and item.mission_id != query.mission_id:
             continue
@@ -336,7 +451,7 @@ def _filter_items(
             continue
         if tag_filter and not tag_filter.intersection(tag.lower() for tag in item.tags):
             continue
-        if query_text:
+        if use_keyword_only:
             haystack = " ".join(
                 [
                     item.summary,
@@ -351,7 +466,149 @@ def _filter_items(
             if query_text not in haystack:
                 continue
         filtered.append(item)
-    return tuple(sorted(filtered, key=lambda item: _item_sort_key(item, query.agent_role))[: query.max_items])
+    return tuple(sorted(filtered, key=lambda item: _item_sort_key(item, query.agent_role)))
+
+
+def _semantic_mode_active(
+    query: ConversationMemoryQuery,
+    embedding_provider: Any | None,
+) -> bool:
+    if not query.query.strip():
+        return False
+    if query.retrieval_mode == "keyword":
+        return False
+    if query.retrieval_mode == "hybrid":
+        return embedding_provider is not None
+    return embedding_provider is not None and str(getattr(embedding_provider, "provider_name", "")) != "hash"
+
+
+def _semantic_rank_items(
+    items: tuple[ConversationMemoryItem, ...],
+    query: ConversationMemoryQuery,
+    *,
+    embedding_provider: Any | None,
+) -> tuple[tuple[ConversationMemoryItem, ...], dict[str, Any]]:
+    query_text = query.query.strip()
+    if not query_text:
+        ranked = tuple(sorted(items, key=lambda item: _item_sort_key(item, query.agent_role))[: query.max_items])
+        return ranked, {
+            "retrieval_mode_used": "recent",
+            "semantic_recall_used": False,
+            "semantic_scored_count": 0,
+            "semantic_keyword_hits": 0,
+            "semantic_expansion_hits": 0,
+        }
+    if embedding_provider is None:
+        ranked = tuple(sorted(items, key=lambda item: _item_sort_key(item, query.agent_role))[: query.max_items])
+        return ranked, {
+            "retrieval_mode_used": "keyword",
+            "semantic_recall_used": False,
+            "semantic_scored_count": 0,
+            "semantic_keyword_hits": len(ranked),
+            "semantic_expansion_hits": 0,
+            "semantic_warning": (
+                "Semantic memory recall is unavailable because no embedding provider is configured; "
+                "fell back to keyword retrieval."
+            ),
+        }
+    if str(getattr(embedding_provider, "provider_name", "")) == "hash":
+        ranked = tuple(sorted(items, key=lambda item: _item_sort_key(item, query.agent_role))[: query.max_items])
+        return ranked, {
+            "retrieval_mode_used": "keyword",
+            "semantic_recall_used": False,
+            "semantic_scored_count": 0,
+            "semantic_keyword_hits": len(ranked),
+            "semantic_expansion_hits": 0,
+            "semantic_warning": (
+                "Semantic memory recall is unavailable because the configured embedding provider is the "
+                "non-semantic hash fallback; fell back to keyword retrieval."
+            ),
+        }
+    if not items:
+        return (), {
+            "retrieval_mode_used": "hybrid",
+            "semantic_recall_used": True,
+            "semantic_scored_count": 0,
+            "semantic_keyword_hits": 0,
+            "semantic_expansion_hits": 0,
+        }
+    haystacks = [
+        " ".join(
+            [
+                item.summary,
+                item.detail,
+                item.event_type,
+                item.channel,
+                " ".join(item.tags),
+                " ".join(annotation.note for annotation in item.annotations),
+            ]
+        )
+        for item in items
+    ]
+    try:
+        vectors = embedding_provider.embed_texts((query_text, *haystacks))
+    except Exception as exc:  # noqa: BLE001 - embedding failure must not break memory assembly.
+        ranked = tuple(sorted(items, key=lambda item: _item_sort_key(item, query.agent_role))[: query.max_items])
+        return ranked, {
+            "retrieval_mode_used": "keyword",
+            "semantic_recall_used": False,
+            "semantic_scored_count": 0,
+            "semantic_keyword_hits": len(ranked),
+            "semantic_expansion_hits": 0,
+            "semantic_warning": f"Semantic memory recall failed ({type(exc).__name__}); fell back to keyword retrieval.",
+        }
+    if len(vectors) != len(haystacks) + 1:
+        ranked = tuple(sorted(items, key=lambda item: _item_sort_key(item, query.agent_role))[: query.max_items])
+        return ranked, {
+            "retrieval_mode_used": "keyword",
+            "semantic_recall_used": False,
+            "semantic_scored_count": 0,
+            "semantic_keyword_hits": len(ranked),
+            "semantic_expansion_hits": 0,
+            "semantic_warning": "Semantic memory recall returned an invalid vector count; fell back to keyword retrieval.",
+        }
+    query_vector = tuple(vectors[0])
+    scored: list[tuple[ConversationMemoryItem, float]] = []
+    for item, vector in zip(items, vectors[1:]):
+        score = _cosine_similarity(query_vector, tuple(vector))
+        scored.append((item, score))
+    lowered = query_text.lower()
+    keyword_hits: list[tuple[ConversationMemoryItem, float]] = []
+    semantic_hits: list[tuple[ConversationMemoryItem, float]] = []
+    for item, score in scored:
+        haystack = " ".join(
+            [
+                item.summary,
+                item.detail,
+                item.event_type,
+                item.channel,
+                " ".join(item.tags),
+                " ".join(annotation.note for annotation in item.annotations),
+            ]
+        ).lower()
+        target = keyword_hits if lowered in haystack else semantic_hits
+        target.append((item, score))
+    keyword_hits.sort(key=lambda pair: pair[1], reverse=True)
+    semantic_hits.sort(key=lambda pair: pair[1], reverse=True)
+    ranked = tuple(item for item, _score in [*keyword_hits, *semantic_hits][: query.max_items])
+    return ranked, {
+        "retrieval_mode_used": "hybrid",
+        "semantic_recall_used": True,
+        "semantic_scored_count": len(scored),
+        "semantic_keyword_hits": len(keyword_hits),
+        "semantic_expansion_hits": min(len(semantic_hits), max(0, query.max_items - len(keyword_hits))),
+        "embedding_provider": str(getattr(embedding_provider, "provider_name", "")),
+        "embedding_model": str(getattr(embedding_provider, "model", "") or ""),
+    }
+
+
+def _cosine_similarity(left: tuple[float, ...], right: tuple[float, ...]) -> float:
+    if not left or len(left) != len(right):
+        return 0.0
+    dot = sum(a * b for a, b in zip(left, right))
+    norm_left = math.sqrt(sum(a * a for a in left)) or 1.0
+    norm_right = math.sqrt(sum(b * b for b in right)) or 1.0
+    return dot / (norm_left * norm_right)
 
 
 def _fit_items_to_budget(
@@ -491,6 +748,22 @@ def _recommended_actions(
 
 def _event_summary(event: AgentEvent, payload: dict[str, Any]) -> str:
     event_type = event.event_type
+    if event_type == "agent_runtime.memory_snapshot_recorded":
+        worker = _payload_str(payload, "worker_kind") or "worker"
+        status = _payload_str(payload, "status") or "segment"
+        summary = _clip(_payload_str(payload, "summary"), 420)
+        next_action = _clip(_payload_str(payload, "next_action"), 220)
+        repair_raw = payload.get("repair_actions")
+        repair = (
+            ", ".join(str(item) for item in repair_raw)
+            if isinstance(repair_raw, (list, tuple))
+            else _clip(_payload_str(payload, "repair_actions"), 200)
+        )
+        return (
+            f"Worker {worker} concluded {status}: {summary}"
+            f" next={next_action or 'none'}"
+            f"{'; repair=' + repair if repair else ''}."
+        )
     if event_type == "operator.message":
         return f"Operator steering message: {_clip(payload.get('message'), 500)}"
     if event_type == "operator_intake.committed":
@@ -670,7 +943,15 @@ def _event_tags(event: AgentEvent, payload: dict[str, Any]) -> tuple[str, ...]:
 
 def _event_refs(event: AgentEvent, payload: dict[str, Any]) -> tuple[str, ...]:
     refs: list[str] = []
-    for key in ("handoff_ids", "evidence_ids", "evidence_refs", "asset_ids", "candidate_ids", "imported_source_ids"):
+    for key in (
+        "handoff_ids",
+        "evidence_ids",
+        "evidence_refs",
+        "evidence_ref_ids",
+        "asset_ids",
+        "candidate_ids",
+        "imported_source_ids",
+    ):
         refs.extend(_payload_list(payload, key)[:12])
     run_id = event.run_id or _payload_str(payload, "run_id")
     if run_id:

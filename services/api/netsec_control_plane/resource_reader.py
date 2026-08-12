@@ -510,6 +510,16 @@ def _read_virtual_resource(
                 "assets": [_asset_context_row(asset) for asset in assets],
             },
         )
+    if route == "context" and path_parts:
+        payload = _context_task_payload(events, path_parts[0])
+        if payload is None:
+            return ToolResourceReadResponse(
+                uri=request.uri,
+                mode=request.mode,
+                status="not_found",
+                warnings=(f"runtime task {path_parts[0]} was not found in engagement event history",),
+            )
+        return _virtual_json_response(request, payload)
     if virtual_resource_loader is not None:
         payload = virtual_resource_loader(request.uri)
         if payload is not None:
@@ -520,6 +530,46 @@ def _read_virtual_resource(
         status="unsupported",
         warnings=(f"unsupported netsec resource uri: {request.uri}",),
     )
+
+
+def _context_task_payload(
+    events: tuple[AgentEvent, ...],
+    task_id: str,
+) -> dict[str, Any] | None:
+    """Build a compact runtime-task context view for ``netsec://context/<task>``."""
+
+    normalized = task_id.strip()
+    payload: dict[str, Any] | None = None
+    for event in events:
+        if event.event_type not in {"agent_runtime.task_created", "agent_runtime.task_updated"}:
+            continue
+        event_payload = event.payload if isinstance(event.payload, dict) else {}
+        task_payload = event_payload.get("task")
+        update = event_payload.get("update")
+        candidate: dict[str, Any] | None = None
+        if isinstance(task_payload, dict) and str(task_payload.get("task_id") or "") == normalized:
+            candidate = dict(task_payload)
+        elif isinstance(update, dict) and str(event_payload.get("task_id") or "") == normalized:
+            candidate = dict(update)
+        if candidate is None:
+            continue
+        candidate = redact_secrets(candidate)
+        if payload is None:
+            payload = candidate
+        else:
+            payload.update({key: value for key, value in candidate.items() if value not in (None, "", [])})
+    if payload is None:
+        return None
+    return {
+        "schema_version": "netsec.runtime_task_context/1",
+        "task_id": normalized,
+        "task": payload,
+        "usage_hint": (
+            "This is the compact task view from engagement events. Use resource_read "
+            "with netsec://tool-result-envelope/<id> or netsec://artifacts/<relative-path> "
+            "for exact raw evidence."
+        ),
+    }
 
 
 def _current_context_resource_payload(
@@ -880,8 +930,16 @@ def _virtual_json_response(
     response = _slice_text(text, request)
     json_value = value if request.mode is ToolResourceReadMode.JSONPATH and not request.query else None
     if request.mode is ToolResourceReadMode.JSONPATH and request.query:
-        json_value = _apply_jsonpath(value, request.query)
-        response = _jsonpath_response(json_value, request)
+        try:
+            json_value = _apply_jsonpath(value, request.query)
+            response = _jsonpath_response(json_value, request)
+        except ValueError as exc:
+            return ToolResourceReadResponse(
+                uri=request.uri,
+                mode=request.mode,
+                status="unsupported",
+                warnings=(str(exc),),
+            )
     return response.model_copy(
         update={
             "uri": request.uri,
@@ -1082,7 +1140,16 @@ def _read_grep(path: Path, request: ToolResourceReadRequest) -> ToolResourceRead
 
 def _read_jsonpath(path: Path, request: ToolResourceReadRequest) -> ToolResourceReadResponse:
     value = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-    selected = _apply_jsonpath(value, request.query or "$")
+    try:
+        selected = _apply_jsonpath(value, request.query or "$")
+    except ValueError as exc:
+        return ToolResourceReadResponse(
+            uri=str(path),
+            resolved_uri=str(path),
+            mode=request.mode,
+            status="unsupported",
+            warnings=(str(exc),),
+        )
     return _jsonpath_response(selected, request).model_copy(
         update={
             "uri": str(path),

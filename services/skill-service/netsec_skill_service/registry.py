@@ -5,6 +5,7 @@ import mimetypes
 import os
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,8 +22,7 @@ LOADABLE_SKILL_RESOURCE_SUFFIXES = frozenset(
 SKILL_RESOURCE_MAX_BYTES = 2 * 1024 * 1024
 SKILL_RESOURCE_MAX_FILES = 256
 SKILL_RESOURCE_IGNORED_PARTS = frozenset({".git", "__pycache__", "node_modules"})
-SKILL_INDEX_FILENAME = ".netsec-skill-index.json"
-UPSTREAM_INDEX_FILENAME = "index.json"
+SKILL_INDEX_FILENAME = "index.json"
 SKILL_INDEX_SCHEMA_VERSION = "netsec.skill_index/1"
 
 
@@ -115,6 +115,10 @@ class SkillRegistry:
         self._catalog_lock = threading.RLock()
         self._metadata_cache: dict[str, _CachedSkillMetadata] = {}
         self._index_cache: dict[str, _CachedSkillIndex] = {}
+        self._full_library_cache: tuple[NetSecSkill, ...] | None = None
+        self._full_library_signature: tuple[tuple[str, int, int], ...] | None = None
+        self._full_library_total: int | None = None
+        self._full_library_build_lock = threading.Lock()
 
     def list_skills(
         self,
@@ -140,16 +144,134 @@ class SkillRegistry:
                     seen.add(key)
         return tuple(sorted(loaded, key=lambda item: (item.name, item.version)))
 
-    def get_skill(self, name: str, *, include_disabled: bool = False) -> NetSecSkill:
+    def get_skill(
+        self,
+        name: str,
+        *,
+        include_disabled: bool = False,
+        allow_full_library: bool = True,
+    ) -> NetSecSkill:
         normalized = name.strip().lower()
         matches = [
             skill
             for skill in self.list_skills(statuses=(SkillStatus.APPROVED,), include_disabled=include_disabled)
             if skill.name == normalized
         ]
+        if not matches and allow_full_library:
+            matches = [
+                skill
+                for skill in self._full_library()
+                if skill.name == normalized and skill.status is SkillStatus.APPROVED
+            ]
         if not matches:
             raise FileNotFoundError(f"Skill not found: {name}")
         return _load_skill_body(matches[-1])
+
+    def library_total(self) -> int:
+        """Fast count of every discoverable SKILL.md in the library roots.
+
+        This is intentionally a directory walk (no file reads) so the total
+        reflects the whole searchable library while the curated catalog stays
+        lightweight for context assembly.
+        """
+
+        if self._full_library_total is not None:
+            return self._full_library_total
+        total = 0
+        for root in self.roots:
+            if not root.exists():
+                continue
+            for _current_dir, dir_names, file_names in os.walk(root):
+                dir_names[:] = sorted(
+                    name
+                    for name in dir_names
+                    if not name.startswith(".") and name not in SKILL_RESOURCE_IGNORED_PARTS
+                )
+                if "SKILL.md" in file_names:
+                    total += 1
+        self._full_library_total = total
+        return total
+
+    def _full_library(self) -> tuple[NetSecSkill, ...]:
+        """Load metadata for every Skill in the library (not just curated).
+
+        The first call reads frontmatter for all SKILL.md files (parallelized,
+        per-file cached); subsequent calls reuse the cache until the tree
+        changes.  Curated default loading remains fast because ``list_skills``
+        never calls this.
+        """
+
+        signature: list[tuple[str, int, int]] = []
+        for root in self.roots:
+            if not root.exists():
+                continue
+            for current_dir, dir_names, file_names in os.walk(root):
+                current = Path(current_dir)
+                dir_names[:] = sorted(
+                    name
+                    for name in dir_names
+                    if not name.startswith(".") and name not in SKILL_RESOURCE_IGNORED_PARTS
+                )
+                if "SKILL.md" not in file_names:
+                    continue
+                skill_path = current / "SKILL.md"
+                try:
+                    stat = skill_path.stat()
+                    signature.append((str(skill_path.resolve()), stat.st_mtime_ns, stat.st_size))
+                except OSError:
+                    continue
+        signature.sort()
+        with self._catalog_lock:
+            if self._full_library_cache is not None and self._full_library_signature == tuple(signature):
+                return self._full_library_cache
+
+        paths = [Path(item[0]) for item in signature]
+        with self._full_library_build_lock:
+            with self._catalog_lock:
+                if self._full_library_cache is not None and self._full_library_signature == tuple(signature):
+                    return self._full_library_cache
+            return self._build_full_library(paths, signature)
+
+    def _build_full_library(
+        self,
+        paths: list[Path],
+        signature: list[tuple[str, int, int]],
+    ) -> tuple[NetSecSkill, ...]:
+        """Load and cache the full library under the single-flight build lock."""
+
+        def _load(path: Path) -> NetSecSkill | None:
+            try:
+                return self._load_library_metadata(path)
+            except (OSError, ValueError, TypeError, yaml.YAMLError):
+                return None
+
+        loaded: list[NetSecSkill] = []
+        workers = min(16, max(1, len(paths)))
+        if not paths:
+            result: tuple[NetSecSkill, ...] = ()
+        elif workers <= 1:
+            result = tuple(item for item in (_load(path) for path in paths) if item is not None)
+        else:
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="skill-library") as pool:
+                futures = [pool.submit(_load, path) for path in paths]
+                for future in as_completed(futures):
+                    skill = future.result()
+                    if skill is not None:
+                        loaded.append(skill)
+            result = tuple(loaded)
+        seen: set[tuple[str, str]] = set()
+        deduped: list[NetSecSkill] = []
+        for skill in result:
+            key = (skill.name, skill.version)
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(skill)
+        final = tuple(deduped)
+        with self._catalog_lock:
+            self._full_library_cache = final
+            self._full_library_signature = tuple(signature)
+        return final
 
     def search(
         self,
@@ -164,7 +286,15 @@ class SkillRegistry:
         normalized_query = " ".join(query.strip().lower().split())
         query_terms = tuple(dict.fromkeys(_search_terms(normalized_query)))
         ranked: list[tuple[NetSecSkill, int, tuple[str, ...]]] = []
-        for skill in self.list_skills(include_disabled=include_disabled):
+        curated = self.list_skills(include_disabled=include_disabled)
+        curated_names = {skill.name for skill in curated}
+        full_library = tuple(
+            skill
+            for skill in self._full_library()
+            if skill.name not in curated_names
+            and skill.status is SkillStatus.APPROVED
+        )
+        for skill in (*curated, *full_library):
             if skill.kind is SkillKind.EXPERIENCE and not include_experience:
                 continue
             document = _skill_search_document(skill)
@@ -237,7 +367,6 @@ class SkillRegistry:
         return tuple(ranked[: max(1, min(max_results, 50))])
 
     def _catalog_skills(self, root: Path) -> tuple[NetSecSkill, ...]:
-        upstream_meta: dict[str, dict[str, Any]] = {}
         loaded: list[NetSecSkill] = []
         for current_dir, dir_names, file_names in os.walk(root):
             current = Path(current_dir)
@@ -250,8 +379,6 @@ class SkillRegistry:
                 loaded.extend(self._load_skill_index(current / SKILL_INDEX_FILENAME))
                 dir_names[:] = []
                 continue
-            if UPSTREAM_INDEX_FILENAME in file_names:
-                upstream_meta.update(_load_upstream_skill_index_meta(current / UPSTREAM_INDEX_FILENAME))
             if "SKILL.md" not in file_names:
                 continue
             skill_path = current / "SKILL.md"
@@ -259,23 +386,6 @@ class SkillRegistry:
                 skill = self._load_skill_metadata(skill_path)
             except (OSError, ValueError, TypeError, yaml.YAMLError):
                 continue
-            upstream = upstream_meta.get(skill.name)
-            if upstream:
-                metadata = dict(skill.metadata)
-                metadata["upstream"] = "cyberstrike"
-                metadata["verified"] = upstream.get("verified") or ""
-                skill = skill.model_copy(
-                    update={
-                        "metadata": metadata,
-                        "review": skill.review.model_copy(
-                            update={
-                                "sanitized": True,
-                                "reviewed_by": "cyberstrike-upstream",
-                                "notes": "Imported from the cyberstrike index.json index.",
-                            }
-                        ),
-                    }
-                )
             loaded.append(skill)
         return tuple(loaded)
 
@@ -291,6 +401,27 @@ class SkillRegistry:
             self._metadata_cache[cache_key] = _CachedSkillMetadata(stat.st_mtime_ns, stat.st_size, skill)
         return skill
 
+    def _load_library_metadata(self, skill_path: Path) -> NetSecSkill:
+        """Load frontmatter for one full-library Skill, treating approved
+        vendor files without an explicit sanitized marker as sanitized.
+
+        The curated index entries carry explicit review metadata, but the
+        thousands of nested library files frequently omit it.  They must
+        remain searchable and loadable by exact name; experience distillation
+        and operator publication still require the normal Human Gate.
+        """
+
+        stat = skill_path.stat()
+        cache_key = str(skill_path.resolve())
+        with self._catalog_lock:
+            cached = self._metadata_cache.get(cache_key)
+            if cached and cached.mtime_ns == stat.st_mtime_ns and cached.size == stat.st_size:
+                return cached.skill
+        skill = load_skill_metadata(skill_path, default_sanitized=True)
+        with self._catalog_lock:
+            self._metadata_cache[cache_key] = _CachedSkillMetadata(stat.st_mtime_ns, stat.st_size, skill)
+        return skill
+
     def _load_skill_index(self, index_path: Path) -> tuple[NetSecSkill, ...]:
         stat = index_path.stat()
         cache_key = str(index_path.resolve())
@@ -299,26 +430,27 @@ class SkillRegistry:
             if cached and cached.mtime_ns == stat.st_mtime_ns and cached.size == stat.st_size:
                 return cached.skills
         payload = json.loads(index_path.read_text(encoding="utf-8"))
-        if not isinstance(payload, dict) or payload.get("schema_version") != SKILL_INDEX_SCHEMA_VERSION:
+        if not isinstance(payload, dict) or not isinstance(payload.get("skills"), list):
             raise ValueError(f"Unsupported Skill index: {index_path}")
         indexed: list[NetSecSkill] = []
         index_root = index_path.parent.resolve()
+        skill_paths_by_name: dict[str, Path] = {}
+        for candidate in index_root.rglob("SKILL.md"):
+            if candidate.is_file():
+                skill_paths_by_name.setdefault(candidate.parent.name.lower(), candidate)
         for item in payload.get("skills", ()):
             if not isinstance(item, dict):
                 continue
-            relative_path = Path(str(item.get("path") or ""))
-            if relative_path.is_absolute() or any(part in {"", ".", ".."} for part in relative_path.parts):
-                continue
-            skill_path = (index_root / relative_path).resolve()
-            if not skill_path.is_relative_to(index_root) or skill_path.name != "SKILL.md" or not skill_path.is_file():
-                continue
-            metadata = item.get("metadata")
-            if not isinstance(metadata, dict):
-                continue
             try:
-                indexed.append(NetSecSkill.model_validate({**metadata, "path": str(skill_path), "body": ""}))
-            except (ValueError, TypeError):
+                skill = _skill_from_index_entry(
+                    item,
+                    index_root=index_root,
+                    resolved_path=skill_paths_by_name.get(str(item.get("name") or "").strip().lower()),
+                )
+            except (ValueError, TypeError, OSError):
                 continue
+            if skill is not None:
+                indexed.append(skill)
         result = tuple(indexed)
         with self._catalog_lock:
             self._index_cache[cache_key] = _CachedSkillIndex(stat.st_mtime_ns, stat.st_size, result)
@@ -447,7 +579,7 @@ def load_skill_file(path: str | Path) -> NetSecSkill:
     return load_skill_markdown(text, path=str(skill_path))
 
 
-def load_skill_metadata(path: str | Path) -> NetSecSkill:
+def load_skill_metadata(path: str | Path, *, default_sanitized: bool = False) -> NetSecSkill:
     """Load frontmatter only so catalog discovery never retains Skill bodies."""
 
     skill_path = Path(path)
@@ -465,6 +597,12 @@ def load_skill_metadata(path: str | Path) -> NetSecSkill:
     if not isinstance(parsed, dict):
         raise ValueError("Skill frontmatter must be a YAML mapping")
     metadata = _normalize_frontmatter(parsed)
+    if (
+        default_sanitized
+        and metadata.get("status") == SkillStatus.APPROVED.value
+        and not bool((metadata.get("review") or {}).get("sanitized"))
+    ):
+        metadata["review"] = {**(metadata.get("review") or {}), "sanitized": True}
     metadata["body"] = ""
     metadata["path"] = str(skill_path)
     return NetSecSkill.model_validate(metadata)
@@ -604,35 +742,73 @@ def _search_terms(value: str) -> tuple[str, ...]:
     )
 
 
-def _load_upstream_skill_index_meta(index_path: Path) -> dict[str, dict[str, Any]]:
-    """Load the lightweight upstream index (cyberstrike index.json).
+def _skill_from_index_entry(
+    item: dict[str, Any],
+    *,
+    index_root: Path,
+    resolved_path: Path | None = None,
+) -> NetSecSkill | None:
+    """Build lightweight metadata for one indexed Skill without parsing SKILL.md.
 
-    Each SKILL.md already carries the authoritative frontmatter; this index is
-    used only to enrich scanned skills with upstream provenance (e.g. the
-    ``verified`` marker). The directory scan itself remains the source of
-    truth and supports skills nested at any depth.
+    Supports the internal generated index schema (path + full metadata) and
+    the CyberStrike upstream ``index.json`` schema (name + description +
+    files). The latter keeps the catalog fast for large vendor collections:
+    only the index file is read, never thousands of SKILL.md files.
     """
 
-    try:
-        payload = json.loads(index_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    if not isinstance(payload, dict) or not isinstance(payload.get("skills"), list):
-        return {}
-    result: dict[str, dict[str, Any]] = {}
-    for item in payload["skills"]:
-        if not isinstance(item, dict):
-            continue
-        name = str(item.get("name") or "").strip().lower()
-        if not name:
-            continue
-        result[name] = {
-            "verified": str(item.get("verified") or ""),
-            "description": str(item.get("description") or ""),
-            "tech_stack": list(item.get("tech_stack") or ()) if isinstance(item.get("tech_stack"), list) else [],
-            "cwe_ids": list(item.get("cwe_ids") or ()) if isinstance(item.get("cwe_ids"), list) else [],
+    relative_path = str(item.get("path") or "").strip()
+    name = str(item.get("name") or "").strip()
+    if relative_path:
+        candidate = Path(relative_path)
+        if candidate.is_absolute() or any(part in {"", ".", ".."} for part in candidate.parts):
+            return None
+        skill_path = (index_root / candidate).resolve()
+    elif name:
+        direct = index_root / name / "SKILL.md"
+        skill_path = direct.resolve() if direct.is_file() else resolved_path
+        if skill_path is None:
+            return None
+    else:
+        return None
+    if not skill_path.is_relative_to(index_root) or skill_path.name != "SKILL.md" or not skill_path.is_file():
+        return None
+
+    metadata = item.get("metadata")
+    if isinstance(metadata, dict):
+        frontmatter = dict(metadata)
+        frontmatter.pop("path", None)
+        frontmatter.pop("body", None)
+    else:
+        frontmatter = {
+            "name": name,
+            "description": str(item.get("description") or "").strip() or name,
+            "tags": item.get("tags") if isinstance(item.get("tags"), list) else (),
+            "sanitized": True,
+            "reviewed_by": "cyberstrike-upstream",
         }
-    return result
+        for key in ("category", "owasp_id", "cis_id", "verified", "tech_stack", "cwe_ids", "prerequisites", "chains_with"):
+            if item.get(key) not in (None, "", [], ()):
+                frontmatter[key] = item[key]
+    normalized = _normalize_frontmatter(frontmatter)
+    normalized["path"] = str(skill_path)
+    normalized["body"] = ""
+    normalized.setdefault("status", SkillStatus.APPROVED.value)
+    normalized["review"] = {
+        "sanitized": True,
+        "reviewed_by": "cyberstrike-upstream",
+        "notes": "Imported from the skill collection index.json.",
+    }
+    extension_metadata = dict(normalized.get("metadata") or {})
+    extension_metadata.setdefault("upstream", "cyberstrike")
+    if str(item.get("verified") or ""):
+        extension_metadata["verified"] = str(item["verified"])
+    if isinstance(item.get("files"), list):
+        extension_metadata["index_files"] = [str(entry) for entry in item["files"]]
+    normalized["metadata"] = extension_metadata
+    try:
+        return NetSecSkill.model_validate(normalized)
+    except (ValueError, TypeError):
+        return None
 
 
 def _metadata_values(skill: NetSecSkill, key: str) -> set[str]:

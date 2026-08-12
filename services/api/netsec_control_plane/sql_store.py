@@ -210,6 +210,22 @@ class SqlControlPlaneStore:
     def initialize_schema(engine: Engine) -> None:
         metadata.create_all(engine)
         with engine.begin() as conn:
+            # The agent loop writes a model/tool event per turn and the runtime
+            # projection reads all events for the engagement on every turn.
+            # Without these indexes SQLite/PostgreSQL fall back to a full-table
+            # scan, which serializes 4 parallel workers into multi-minute stalls.
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_control_plane_events_engagement_sequence "
+                    "ON control_plane_events (engagement_id, sequence_id DESC)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_control_plane_events_engagement_created "
+                    "ON control_plane_events (engagement_id, created_at DESC)"
+                )
+            )
             _reconcile_web_assessment_columns(conn)
             _reconcile_engagement_demo_column(conn)
             current_version = conn.execute(
@@ -588,7 +604,13 @@ class SqlControlPlaneStore:
             ).scalars()
             return tuple(AgentEvent.model_validate(row) for row in rows)
 
-    def list_recent_events(self, engagement_id: str, *, limit: int) -> tuple[AgentEvent, ...]:
+    def list_recent_events(
+        self,
+        engagement_id: str,
+        *,
+        limit: int,
+        event_type_prefix: str | None = None,
+    ) -> tuple[AgentEvent, ...]:
         """Return the most recent events without materializing the full history.
 
         The hottest read paths (snapshots, tool-loop history, event feeds) only
@@ -598,11 +620,16 @@ class SqlControlPlaneStore:
 
         with self.engine.begin() as conn:
             self._get_engagement(conn, engagement_id)
-            rows = conn.execute(
+            statement = (
                 select(events.c.event)
                 .where(events.c.engagement_id == engagement_id)
                 .order_by(events.c.sequence_id.desc())
                 .limit(max(1, min(int(limit), 20000)))
+            )
+            if event_type_prefix:
+                statement = statement.where(events.c.event_type.like(f"{event_type_prefix}%"))
+            rows = conn.execute(
+                statement
             ).scalars()
             return tuple(reversed([AgentEvent.model_validate(row) for row in rows]))
 
@@ -631,31 +658,25 @@ class SqlControlPlaneStore:
                     events.c.event_type,
                     events.c.actor,
                     events.c.created_at,
+                    events.c.event,
                 )
                 .where(events.c.engagement_id == engagement_id)
                 .order_by(events.c.sequence_id.desc())
                 .limit(max(1, min(int(limit), 20000)))
             ).all()
             rows = list(reversed(rows))
-            payload_by_id: dict[str, dict[str, Any]] = {}
-            relevant_ids = [row.event_id for row in rows if row.event_type in relevant]
-            if relevant_ids:
-                payload_rows = conn.execute(
-                    select(events.c.event_id, events.c.event).where(
-                        events.c.event_id.in_(relevant_ids)
-                    )
-                ).all()
-                for event_id, payload in payload_rows:
-                    if isinstance(payload, dict):
-                        payload_by_id[event_id] = payload
         return tuple(
             AgentEventView(
                 event_id=row.event_id,
                 event_type=row.event_type,
                 actor=row.actor,
                 created_at=row.created_at,
-                payload=payload_by_id.get(row.event_id, {}),
+                payload=row.event.get("payload", {}) if row.event_type in relevant and isinstance(row.event, dict) else {},
                 sequence_id=row.sequence_id,
+                run_id=str(row.event.get("run_id") or "") if isinstance(row.event, dict) else "",
+                mission_id=str(row.event.get("mission_id") or "") if isinstance(row.event, dict) else "",
+                conversation_id=str(row.event.get("conversation_id") or "") if isinstance(row.event, dict) else "",
+                graph_run_id=str(row.event.get("graph_run_id") or "") if isinstance(row.event, dict) else "",
             )
             for row in rows
         )

@@ -73,6 +73,10 @@ class AgentEventView:
     created_at: datetime
     payload: dict[str, Any] = field(default_factory=dict)
     sequence_id: int = 0
+    run_id: str = ""
+    mission_id: str = ""
+    conversation_id: str = ""
+    graph_run_id: str = ""
 
 
 def _utc_now() -> datetime:
@@ -228,7 +232,13 @@ class ControlPlaneStore(Protocol):
 
     def list_events(self, engagement_id: str) -> tuple[AgentEvent, ...]: ...
 
-    def list_recent_events(self, engagement_id: str, *, limit: int) -> tuple[AgentEvent, ...]: ...
+    def list_recent_events(
+        self,
+        engagement_id: str,
+        *,
+        limit: int,
+        event_type_prefix: str | None = None,
+    ) -> tuple[AgentEvent, ...]: ...
 
     def list_recent_event_views(
         self,
@@ -619,8 +629,16 @@ class InMemoryControlPlaneStore:
         self.get_engagement(engagement_id)
         return tuple(self._events[engagement_id])
 
-    def list_recent_events(self, engagement_id: str, *, limit: int) -> tuple[AgentEvent, ...]:
+    def list_recent_events(
+        self,
+        engagement_id: str,
+        *,
+        limit: int,
+        event_type_prefix: str | None = None,
+    ) -> tuple[AgentEvent, ...]:
         events = self.list_events(engagement_id)
+        if event_type_prefix:
+            events = tuple(event for event in events if event.event_type.startswith(event_type_prefix))
         return events[-max(1, min(int(limit), 20000)) :]
 
     def list_recent_event_views(
@@ -640,6 +658,10 @@ class InMemoryControlPlaneStore:
                 created_at=event.created_at,
                 payload=event.payload if event.event_type in relevant else {},
                 sequence_id=index,
+                run_id=event.run_id or "",
+                mission_id=event.mission_id or "",
+                conversation_id=event.conversation_id or "",
+                graph_run_id=event.graph_run_id or "",
             )
             for index, event in enumerate(events)
         )

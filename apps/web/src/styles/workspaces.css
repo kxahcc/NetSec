@@ -1831,7 +1831,7 @@ tr.row-selected td {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.18rem 0;
+  padding: 0.45rem 0;
 }
 
 .report-lifecycle-actions:empty {
@@ -1842,18 +1842,47 @@ tr.row-selected td {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.55rem;
+  gap: 0.7rem;
+  min-height: 3.4rem;
+  padding: 0.55rem 0.5rem;
   text-align: left;
 }
 
 .report-lifecycle-row > span:first-child {
   display: grid;
-  gap: 0.14rem;
+  gap: 0.28rem;
   min-width: 0;
+}
+
+.report-lifecycle-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.15rem;
 }
 
 .report-lifecycle-row.active {
   background: var(--surface-selected, #f4f8ff);
+}
+
+.report-lifecycle-group {
+  margin-top: 0.9rem;
+}
+
+.report-lifecycle-group-title {
+  margin: 0 0 0.35rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.report-lifecycle-group .report-lifecycle-list {
+  margin-top: 0.35rem;
+  max-height: 340px;
+}
+
+.report-lifecycle-archived {
+  opacity: 0.78;
 }
 
 .skill-performance-grid {

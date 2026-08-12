@@ -59,6 +59,8 @@ class EngagementReportResponse(BaseModel):
     reviewed_at: datetime | None = None
     reviewed_by: str = ""
     finalized_at: datetime | None = None
+    deleted_at: datetime | None = None
+    deleted_by: str = ""
     review_notes: str = ""
     supersedes_report_id: str = ""
     superseded_by: str = ""
@@ -259,10 +261,25 @@ def transition_report(
     }
     if status == "in_review":
         update.update({"submitted_at": now, "submitted_by": actor_id})
+        update.update({"reviewed_at": None, "reviewed_by": "", "finalized_at": None})
     elif status == "final":
         update.update({"reviewed_at": now, "reviewed_by": actor_id, "finalized_at": now})
     elif status == "superseded":
         update.update({"superseded_by": superseded_by})
+    elif status == "deleted":
+        update.update({"deleted_at": now, "deleted_by": actor_id})
+    elif status == "draft":
+        update.update(
+            {
+                "submitted_at": None,
+                "submitted_by": "",
+                "reviewed_at": None,
+                "reviewed_by": "",
+                "finalized_at": None,
+                "deleted_at": None,
+                "deleted_by": "",
+            }
+        )
     transitioned = report.model_copy(update=update)
     return transitioned, report_lifecycle_revision(transitioned)
 
@@ -290,6 +307,8 @@ def report_lifecycle_revision(report: EngagementReportResponse) -> ReportLifecyc
         reviewed_at=report.reviewed_at,
         reviewed_by=report.reviewed_by,
         finalized_at=report.finalized_at,
+        deleted_at=report.deleted_at,
+        deleted_by=report.deleted_by,
         review_notes=report.review_notes,
         supersedes_report_id=report.supersedes_report_id,
         superseded_by=report.superseded_by,
@@ -1226,6 +1245,17 @@ def _markdown_report(report: EngagementReportResponse) -> str:
         "",
         f"{'来源 SHA-256' if zh else 'Source SHA-256'}: `{report.source_sha256}`",
         "",
+    ]
+    model_label = _report_model_label(report.metrics)
+    if model_label:
+        lines.extend(
+            [
+                f"{'生成模型' if zh else 'Model'}: `{model_label}`",
+                "",
+            ]
+        )
+    lines.extend(
+        [
         "## 执行摘要" if zh else "## Executive summary",
         "",
         report.executive_summary,
@@ -1234,10 +1264,19 @@ def _markdown_report(report: EngagementReportResponse) -> str:
         "",
         *[f"- {item}" for item in report.safety_boundary],
         "",
-    ]
+        ]
+    )
     for section in report.sections:
         lines.extend(_markdown_section(section, response_language=report.response_language))
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _report_model_label(metrics: dict[str, Any]) -> str:
+    provider = str(metrics.get("model_provider") or "").strip()
+    model = str(metrics.get("model") or "").strip()
+    if provider and model:
+        return f"{provider}/{model}"
+    return provider or model
 
 
 def _markdown_section(section: ReportSection, *, response_language: ResponseLanguage = "en-US") -> list[str]:

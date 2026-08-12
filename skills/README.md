@@ -19,7 +19,7 @@ Their source and license are recorded in `TRAILOFBITS_NOTICE.md`. These small
 operator packages intentionally use normal directory discovery and do not need
 an index file.
 
-Large vendor collections may include `.netsec-skill-index.json` to avoid repeatedly parsing every Markdown file. Rebuild the CyberStrike index after a vendor update with:
+Large vendor collections may include `index.json` to avoid repeatedly parsing every Markdown file. Rebuild the CyberStrike index after a vendor update with:
 
 ```bash
 python scripts/build_skill_index.py skills/cyberstrike \

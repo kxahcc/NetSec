@@ -595,6 +595,7 @@ def main(argv: list[str] | None = None) -> int:
         app,
         host=settings.host,
         port=settings.port,
+        timeout_graceful_shutdown=15,
     )
     return 0
 

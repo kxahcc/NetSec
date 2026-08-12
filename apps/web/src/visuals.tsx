@@ -212,10 +212,12 @@ function GraphNodePill({
   node,
   selected,
   onClick,
+  onPointerDown,
 }: {
   node: AssetGraphLayoutNode;
   selected: boolean;
   onClick?: () => void;
+  onPointerDown?: (event: React.PointerEvent<SVGGElement>) => void;
 }) {
   const { locale, L } = useI18n();
   const nodeStatus = graphStatusLabel(node.status, L);
@@ -231,7 +233,7 @@ function GraphNodePill({
 
   if (node.kind === "service") {
     return (
-      <g className={className} transform={`translate(${node.x}, ${node.y})`} onClick={onClick}>
+      <g className={className} transform={`translate(${node.x}, ${node.y})`} onClick={onClick} onPointerDown={onPointerDown}>
         <title>{title}</title>
         <rect x={-104} y={-24} width={208} height={48} rx={16} />
         <text className="graph-label" textAnchor="middle" y={-2}>
@@ -246,7 +248,7 @@ function GraphNodePill({
 
   if (node.kind === "external") {
     return (
-      <g className={className} transform={`translate(${node.x}, ${node.y})`}>
+      <g className={className} transform={`translate(${node.x}, ${node.y})`} onPointerDown={onPointerDown}>
         <title>{title}</title>
         <rect x={-102} y={-20} width={204} height={40} rx={14} />
         <text className="graph-label graph-label-center" textAnchor="middle" y={5}>
@@ -257,7 +259,7 @@ function GraphNodePill({
   }
 
   return (
-    <g className={className} transform={`translate(${node.x}, ${node.y})`} onClick={onClick}>
+    <g className={className} transform={`translate(${node.x}, ${node.y})`} onClick={onClick} onPointerDown={onPointerDown}>
       <title>{title}</title>
       <circle r={34} />
       {riskClass ? <circle className={riskClass} cx={26} cy={-26} r={6} /> : null}
@@ -354,8 +356,20 @@ export function AssetGraphViz({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; originX: number; originY: number; moved: boolean } | null>(null);
   const movedRef = useRef(false);
+  const graphSignature = useMemo(() => {
+    if (!visibleGraph) {
+      return "";
+    }
+    return `${visibleGraph.nodes.map((node) => node.node_id).join("|")}::${visibleGraph.edges.map((edge) => edge.edge_id).join("|")}`;
+  }, [visibleGraph]);
   const [viewport, setViewport] = useState({ x: 0, y: 0, k: 1 });
   const [panning, setPanning] = useState(false);
+  const [nodeOffsets, setNodeOffsets] = useState<Record<string, { dx: number; dy: number }>>({});
+  const dragNodeRef = useRef<{ id: string; startX: number; startY: number; nodeX: number; nodeY: number } | null>(null);
+
+  useEffect(() => {
+    setNodeOffsets({});
+  }, [graphSignature]);
 
   const fitViewport = useMemo(() => {
     if (!layout || !layout.nodes.length) {
@@ -384,6 +398,42 @@ export function AssetGraphViz({
       setViewport(fitViewport);
     }
   }, [fitViewport, layout]);
+
+  const renderedLayout = useMemo(() => {
+    if (!layout) {
+      return null;
+    }
+    const nodes = layout.nodes.map((node) => {
+      const offset = nodeOffsets[node.node_id];
+      return offset ? { ...node, x: node.x + offset.dx, y: node.y + offset.dy } : node;
+    });
+    const byId = new Map(nodes.map((node) => [node.node_id, node]));
+    const edges = layout.edges
+      .map((edge) => {
+        const source = byId.get(edge.source_id);
+        const target = byId.get(edge.target_id);
+        if (!source || !target) {
+          return null;
+        }
+        const sourceX = source.x;
+        const sourceY = source.y;
+        const targetX = target.x;
+        const targetY = target.y;
+        const sourceRadius = source.kind === "asset" || source.kind === "service" ? 30 : 22;
+        const targetRadius = target.kind === "asset" || target.kind === "service" ? 30 : 22;
+        const startY = sourceY + sourceRadius;
+        const endY = targetY - targetRadius;
+        const dy = Math.max(36, Math.abs(endY - startY));
+        const control1Y = startY + dy * 0.45;
+        const control2Y = endY - dy * 0.45;
+        return {
+          ...edge,
+          path: `M ${sourceX} ${startY} C ${sourceX} ${control1Y}, ${targetX} ${control2Y}, ${targetX} ${endY}`,
+        };
+      })
+      .filter((edge): edge is AssetGraphEdge & { path: string; opacity: number } => edge !== null);
+    return { nodes, edges };
+  }, [layout, nodeOffsets]);
 
   useEffect(() => {
     const svg = svgRef.current;
@@ -426,6 +476,19 @@ export function AssetGraphViz({
   };
 
   const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
+    const dragNode = dragNodeRef.current;
+    if (dragNode) {
+      const rect = svgRef.current?.getBoundingClientRect();
+      const scaleX = rect?.width ? 1000 / rect.width : 1;
+      const scaleY = rect?.height ? 620 / rect.height : 1;
+      const dx = ((event.clientX - dragNode.startX) * scaleX) / viewport.k;
+      const dy = ((event.clientY - dragNode.startY) * scaleY) / viewport.k;
+      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+        movedRef.current = true;
+      }
+      setNodeOffsets((current) => ({ ...current, [dragNode.id]: { dx, dy } }));
+      return;
+    }
     const drag = dragRef.current;
     if (!drag) {
       return;
@@ -443,6 +506,7 @@ export function AssetGraphViz({
   };
 
   const handlePointerUp = () => {
+    dragNodeRef.current = null;
     dragRef.current = null;
     setPanning(false);
     window.setTimeout(() => {
@@ -467,6 +531,7 @@ export function AssetGraphViz({
   if (!graph || !layout) {
     return <p className="empty">{L("generated.runWebSurfaceProbeAfterAssetApprovalToPopulateTheAssetGraph")}</p>;
   }
+  const rendered = renderedLayout ?? layout;
 
   return (
     <div className="graph-shell">
@@ -514,18 +579,29 @@ export function AssetGraphViz({
           </defs>
           <g transform={`translate(${viewport.x}, ${viewport.y}) scale(${viewport.k})`}>
             <rect x={-3000} y={-3000} width={6000} height={6000} fill="transparent" />
-            {layout.edges.map((edge) => (
+            {rendered.edges.map((edge) => (
               <g key={edge.edge_id} className="graph-edge" opacity={edge.opacity}>
                 <path d={edge.path} markerEnd="url(#graph-arrow)" />
                 <title>{`${graphRelationLabel(edge.relation_type, L)} · ${L("generated.confidence")} ${edge.confidence.toFixed(2)}`}</title>
               </g>
             ))}
-            {layout.nodes.map((node) => (
+            {rendered.nodes.map((node) => (
               <GraphNodePill
                 key={node.node_id}
                 node={node}
                 selected={selectedAssetIds.includes(node.node_id)}
                 onClick={node.kind === "asset" ? () => handleNodeClick(node.node_id) : undefined}
+                onPointerDown={(event) => {
+                  event.stopPropagation();
+                  dragNodeRef.current = {
+                    id: node.node_id,
+                    startX: event.clientX,
+                    startY: event.clientY,
+                    nodeX: node.x,
+                    nodeY: node.y,
+                  };
+                  movedRef.current = false;
+                }}
               />
             ))}
           </g>

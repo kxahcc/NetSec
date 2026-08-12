@@ -288,7 +288,7 @@ Kali 控制面默认监听回环。Windows 浏览器通过 SSH tunnel 访问：`
 
 ### 26.1 技能插件
 
-把符合规范的技能包放入 `skills/<name>/SKILL.md`（可含 `references/` 与 `scripts/`）后刷新 Skills 页面即可发现。大型集合可携带 `.netsec-skill-index.json`。
+把符合规范的技能包放入 `skills/<name>/SKILL.md`（可含 `references/` 与 `scripts/`）后刷新 Skills 页面即可发现。大型集合可携带 `index.json`。
 
 ### 26.2 测试经验与学习推荐
 

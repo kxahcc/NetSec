@@ -664,7 +664,7 @@ Skill 保存“如何做”，Knowledge 保存“已知什么”。系统维护�
 
 ```mermaid
 flowchart LR
-    Discover[目录 - 索引发现<br/>skills -  目录  -  .netsec-skill-index.json] --> Meta[轻量元数据<br/>name  -  description  -  tags  -  CWE]
+    Discover[目录 - 索引发现<br/>skills - 目录 - index.json] --> Meta[轻量元数据<br/>name - description - tags - CWE]
     Meta --> Search[skill_search 搜索候选]
     Search --> Load[skill_load 按需读取单个正文]
     Load --> Use[注入当前运行上下文使用]

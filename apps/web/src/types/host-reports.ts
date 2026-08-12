@@ -545,7 +545,7 @@ export interface ReportLifecycleRevision {
   mission_id: string;
   conversation_id: string;
   revision: number;
-  status: "draft" | "in_review" | "final" | "superseded";
+  status: "draft" | "in_review" | "final" | "superseded" | "deleted";
   response_language: "zh-CN" | "en-US";
   title: string;
   source_report_id: string;
@@ -558,6 +558,8 @@ export interface ReportLifecycleRevision {
   reviewed_at?: string | null;
   reviewed_by: string;
   finalized_at?: string | null;
+  deleted_at?: string | null;
+  deleted_by: string;
   review_notes: string;
   supersedes_report_id: string;
   superseded_by: string;

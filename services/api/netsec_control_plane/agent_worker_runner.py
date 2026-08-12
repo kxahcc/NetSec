@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import threading
 import time
@@ -9,6 +10,7 @@ import hashlib
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.error import HTTPError
@@ -42,6 +44,7 @@ from netsec_v2_contracts import ToolResourceReadResponse
 
 from .agent_graph import AgentGraphSnapshot, render_graph_text
 from .agent_interrupts import agent_task_interrupt_requested, clear_agent_task_interrupt
+from .context_planner import _required_tool_ids
 from .worker_pool_runner import UrlLibJsonHttpClient
 
 
@@ -297,6 +300,8 @@ _PARALLEL_SAFE_TOOL_IDS = frozenset(
     }
 )
 _PARALLEL_TOOL_MAX_WORKERS = 3
+_STALL_PROGRESS_THRESHOLD = 3
+_REPLAN_FAILED_TURNS_THRESHOLD = 2
 _STAGE1_OBSERVATION_WORKERS = frozenset(
     {
         "passive_recon",
@@ -307,6 +312,15 @@ _STAGE1_OBSERVATION_WORKERS = frozenset(
         "attack_correlator",
     }
 )
+_EVAL_REPORT_WORKER_KINDS = frozenset(
+    {
+        "safe_validation",
+        "attack_correlator",
+        "evidence_judge",
+        "skill_distiller",
+    }
+)
+MAX_EVAL_ROUNDS = 2
 
 
 @dataclass(frozen=True)
@@ -684,7 +698,7 @@ def _run_claimed_task_impl(
     trace.model = str(provider_meta.get("model") or "")
     trace.route = str(provider_meta.get("selected_route") or "")
     trace.stage = "prompt_assembly"
-    direct_tool_names = _direct_tool_names(envelope=envelope, registry=runtime.registry, cap=20)
+    direct_tool_names = _direct_tool_names(envelope=envelope, registry=runtime.registry, cap=64)
     test_identity_summaries = runtime.fetch_test_identity_summaries()
     channel_journal_summary = _fetch_channel_journal_summary(client, config.engagement_id)
     messages = _initial_messages(
@@ -698,10 +712,15 @@ def _run_claimed_task_impl(
         _clear_agent_inbox(client, config, task_path=task_path, task=task)
     tools = native_tool_runtime_model_tools(include_knowledge=True)
     if config.dynamic_bootstrap_tools:
-        tools.extend(_direct_model_tools(envelope=envelope, cap=20))
+        tools.extend(_direct_model_tools(envelope=envelope, registry=runtime.registry, cap=64))
     total_tool_calls = 0
     total_envelopes = 0
     total_llm_tokens = 0
+    turns_since_progress = 0
+    last_stall_nudge_turn = 0
+    consecutive_failed_turns = 0
+    last_replan_turn = 0
+    claimed_tool_ids: set[str] = set()
     final_status = "deferred"
     final_summary = ""
     final_next_action = ""
@@ -816,16 +835,15 @@ def _run_claimed_task_impl(
             break
         token_budget = _safe_int(provider_meta.get("per_run_token_budget"), default=0)
         max_output_tokens = _safe_int(provider_meta.get("max_output_tokens"), default=0)
-        estimated_request_tokens = _estimate_llm_request_tokens(
+        context_compacted = False
+        messages, estimated_request_tokens, context_compacted = _compact_message_history_for_budget(
             messages,
             tools,
-            max_output_tokens=max_output_tokens,
-        )
-        if not _token_budget_allows(
             used_tokens=total_llm_tokens,
             budget_tokens=token_budget,
-            estimated_request_tokens=estimated_request_tokens,
-        ):
+            max_output_tokens=max_output_tokens,
+        )
+        if messages is None:
             final_status = "deferred"
             final_summary = _localized(
                 envelope,
@@ -866,9 +884,42 @@ def _run_claimed_task_impl(
                     "used_tokens": total_llm_tokens,
                     "estimated_request_tokens": estimated_request_tokens,
                     "request_skipped": True,
+                    "context_compaction_attempted": True,
+                    "context_compaction_insufficient": True,
                 },
             )
             break
+        if consecutive_failed_turns >= _REPLAN_FAILED_TURNS_THRESHOLD and turn_index > last_replan_turn:
+            # G46: consecutive tool failures are a system-level replan signal,
+            # not just a reflection hint.  The model must change hypothesis,
+            # tool or route, or conclude honestly.
+            messages.append(
+                _replan_directive_message(
+                    envelope,
+                    (
+                        f"The last {consecutive_failed_turns} tool turn(s) produced no successful call and no "
+                        "new evidence. Change the hypothesis, tool, parameters or route, or conclude honestly "
+                        "with repair_actions."
+                    ),
+                )
+            )
+            last_replan_turn = turn_index
+        elif turns_since_progress >= _STALL_PROGRESS_THRESHOLD and turn_index > last_stall_nudge_turn:
+            # G24: deterministic stall detection.  The model gets an explicit
+            # system nudge to change tool/hypothesis or conclude honestly
+            # instead of repeating identical calls.
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        f"== Stall detection ==\nNo new evidence or successful tool observation for "
+                        f"{turns_since_progress} consecutive turns. Re-evaluate the approach: change the tool, "
+                        "parameters or hypothesis, or conclude with an honest status (deferred/failed) and "
+                        "repair_actions. Do not repeat identical calls."
+                    ),
+                }
+            )
+            last_stall_nudge_turn = turn_index
         last_turn_index = turn_index
         if _task_wall_clock_exceeded(config=config, claim_started_at=claim_started_at):
             raise _AgentWorkerStreamInterrupted(reason="task_wall_clock")
@@ -902,7 +953,22 @@ def _run_claimed_task_impl(
                 f"正在调用 {trace.provider or 'LLM'} / {trace.model or 'default model'}。",
                 f"Calling {trace.provider or 'LLM'} / {trace.model or 'default model'}.",
             ),
+            metadata={"context_compacted": context_compacted} if context_compacted else None,
         )
+        heartbeat_stop = threading.Event()
+        heartbeat_thread = threading.Thread(
+            target=_heartbeat_during_model_call,
+            args=(client, config, task_path),
+            kwargs={
+                "lease_id": lease_id,
+                "holder_id": holder_id,
+                "turn_index": turn_index,
+                "stop_event": heartbeat_stop,
+            },
+            name=f"netsec-model-heartbeat-{task_id[-12:]}",
+            daemon=True,
+        )
+        heartbeat_thread.start()
         try:
             interrupt_requested, interrupt_reason = agent_task_interrupt_requested(
                 config.engagement_id,
@@ -1272,6 +1338,9 @@ def _run_claimed_task_impl(
                 conversation_id=str(task.get("conversation_id") or ""),
                 graph_run_id=str(task.get("graph_run_id") or ""),
             )
+        finally:
+            heartbeat_stop.set()
+            heartbeat_thread.join(timeout=2.0)
 
         trace.stage = "model_response_processing"
         tool_calls = tuple(getattr(result, "tool_calls", ()) or ())
@@ -1425,6 +1494,13 @@ def _run_claimed_task_impl(
                 message=message,
                 envelope=envelope,
                 task=task,
+            )
+            normalized = _enforce_fingerprint_cve_step(
+                normalized,
+                parsed=parsed,
+                claimed_tool_ids=claimed_tool_ids,
+                worker_kind=str(task.get("worker_kind") or ""),
+                envelope=envelope,
             )
             task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
             contract_retry = _contract_retry_plan(
@@ -1855,6 +1931,16 @@ def _run_claimed_task_impl(
             },
         )
         trace.stage = "model_response_processing"
+        claimed_tool_ids.update(str(item.get("tool_id") or "") for item in tool_records)
+        turns_since_progress = (
+            0
+            if _tool_batch_made_progress(tool_records, envelopes)
+            else turns_since_progress + 1
+        )
+        if tool_records and not _tool_batch_made_progress(tool_records, envelopes):
+            consecutive_failed_turns += 1
+        else:
+            consecutive_failed_turns = 0
         messages.append(message)
         messages.extend(tool_messages)
         if failed_batch_calls:
@@ -2793,6 +2879,14 @@ class _TaskToolRuntime:
                     request_arguments=arguments,
                 )
             if tool_id == "agent_spawn":
+                memory_rows = envelope.get("conversation_memory") or []
+                parent_context_summary = " | ".join(
+                    str(row.get("summary") or "")[:300] for row in memory_rows[:4]
+                )
+                if not parent_context_summary:
+                    project_rows = envelope.get("project_memory") or []
+                    if project_rows:
+                        parent_context_summary = str(project_rows[0].get("content") or "")[:600]
                 response = self.client.post_json(
                     f"{base}/agents",
                     {
@@ -2821,11 +2915,12 @@ class _TaskToolRuntime:
                             or self.mode
                             or ""
                         ),
-                        "inherit_context": bool(arguments.get("inherit_context", True)),
+                        "inherit_context": bool(arguments.get("inherit_context", False)),
                         "actor_id": self.config.actor_id,
                         "metadata": {
                             "spawned_by": current_agent_id,
                             "spawn_reason": str(arguments.get("reason") or ""),
+                            "parent_context_summary": parent_context_summary[:1200],
                         },
                     },
                 )
@@ -4714,12 +4809,26 @@ class _TaskToolRuntime:
                 request_arguments=arguments,
             )
         except Exception as exc:  # noqa: BLE001 - external connector failures are Agent observations.
+            offline = any(
+                marker in type(exc).__name__
+                for marker in ("Connection", "Timeout", "URLError", "OSError")
+            )
+            failure_label = "external_mcp_server_offline" if offline else "external_mcp_error"
             return self._synthetic_result(
                 tool_id=tool_id,
                 status="failed",
-                summary=f"External MCP tool failed: {type(exc).__name__}: {exc}",
-                stdout={"tool_id": tool_id, "error_type": type(exc).__name__, "error": str(exc)},
-                stderr=str(exc),
+                summary=(
+                    "External MCP server offline or unreachable"
+                    if offline
+                    else f"External MCP tool failed: {type(exc).__name__}: {exc}"
+                ),
+                stdout={
+                    "tool_id": tool_id,
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                    "failure_category": failure_label,
+                },
+                stderr=f"{failure_label}: {str(exc)[:800]}",
                 command=("control-plane", "external-mcp", server_id, tool_name),
                 request_arguments=arguments,
             )
@@ -5267,6 +5376,28 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             "failure_attribution",
             "repair_actions",
         ),
+        "mode_change_request": {
+            "target_mode": "manual_review|open_mode",
+            "reason": "which tool/action was blocked by the current risk mode and why the change is required",
+            "scope_note": "remains inside the authorized engagement scope",
+        },
+        "risk_mode_escalation_rule": (
+            "When a target-facing tool is blocked by the current risk mode and a lower-risk "
+            "alternative is not viable, emit mode_change_request so the operator can approve the "
+            "mode change. Never silently finish a node because a tool was blocked."
+        ),
+        "retrieval_decision": {
+            "must_retrieve": (
+                "After fingerprinting versioned components: run cve_lookup and knowledge_search for the "
+                "observed stack before concluding the node."
+            ),
+            "optional": (
+                "Generic probes: retrieve knowledge only when the current evidence is insufficient."
+            ),
+            "prohibited": (
+                "Never retrieve when target-bound evidence already answers the decision."
+            ),
+        },
     }
     if worker_kind == "skill_distiller":
         return {
@@ -5612,13 +5743,17 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                         "verdict": "confirmed|refuted|unresolved",
                         "reason": "cite request-pair delta or exact response marker",
                         "evidence_ref": "ev:<target-bound-id>",
+                        "attempted_alternatives": ["tool/params tried before this verdict (required for refuted)"],
+                        "repair_actions": ["next tool/session/method change (required for unresolved)"],
                     }
                 ],
             },
             "verdict_rule": (
                 "confirmed requires a target-facing request-pair delta (status/body/content-length differs with a "
-                "controlled probe); refuted requires an explicit negative result; unresolved means the probe failed "
-                "or evidence is ambiguous and should trigger a repair action, not a finding."
+                "controlled probe) AND a target-bound evidence_ref; refuted requires an explicit negative result AND at least one bounded probe "
+                "tool evidence ref plus the attempted_alternatives list; unresolved means the probe failed or "
+                "evidence is ambiguous and MUST carry repair_actions (change tool, params, session or method). "
+                "A verdict without these fields is treated as incomplete and will not finish the node."
             ),
         }
     if node_id == "web_access_validation":
@@ -5650,14 +5785,18 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                         "verdict": "confirmed|refuted|unresolved",
                         "reason": "cite exact request pair and response delta",
                         "evidence_ref": "ev:<target-bound-id>",
+                        "attempted_alternatives": ["tool/params tried before this verdict (required for refuted)"],
+                        "repair_actions": ["next tool/session/method change (required for unresolved)"],
                     }
                 ],
             },
             "verdict_rule": (
                 "confirmed requires target-side response deltas (authorization bypass, sensitive data returned for "
-                "object B or without auth, injection echo) or browser-observed behavior; refuted requires explicit "
-                "negative evidence; unresolved triggers a repair action (change tool, params, session, or method) "
-                "instead of a finding. Client-side hints alone are hypotheses."
+                "object B or without auth, injection echo) or browser-observed behavior, AND a target-bound "
+                "evidence_ref; refuted requires explicit "
+                "negative evidence AND at least one bounded probe tool evidence ref plus the attempted_alternatives "
+                "list; unresolved MUST carry repair_actions (change tool, params, session, or method) instead of a "
+                "finding. Client-side hints alone are hypotheses. A verdict without these fields will not finish the node."
             ),
         }
     if node_id == "l3_safe_validation":
@@ -5740,54 +5879,74 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
     return base
 
 
+def _role_required_tool_ids(envelope: dict[str, Any]) -> frozenset[str]:
+    role = str(envelope.get("agent_role") or "").strip()
+    phase = str(envelope.get("node_phase") or "").strip().lower()
+    return frozenset(
+        str(item)
+        for item in _required_tool_ids(role, phase)
+        if str(item).strip()
+    )
+
+
 def _direct_model_tools(
     *,
     envelope: dict[str, Any],
     registry: ToolRegistry | None = None,
-    cap: int = 20,
+    cap: int = 64,
 ) -> list[dict[str, Any]]:
     """Return bounded native/MCP function schemas the model can call directly.
 
     Mature coding agents expose their real tool set with schemas instead of
     forcing every call through a discover-then-nest wrapper.  We keep the
-    discovery tools for the long tail, but also expose a phase-bounded,
-    availability-checked subset (Agent coordination, Skill, native Kali
-    adapters and approved MCP tools) so the model can call them by name.
+    discovery tools for the long tail, but also expose the harness tools
+    (Agent coordination, Skill, interaction, attack-chain), every role-required
+    tool (scanning/validation workhorses stay callable by name), approved MCP
+    tools and the remaining phase-scoped adapters up to ``cap``.  Required
+    tools bypass the cap so a role can never lose its core toolkit merely
+    because the catalog grew.
     """
 
     catalog = envelope.get("tool_catalog") if isinstance(envelope.get("tool_catalog"), dict) else {}
     rows: dict[str, dict[str, Any]] = {}
-    for key in ("callable_tools", "external_mcp_tools"):
+    # Agent/product coordination and Skill tools are part of the harness and
+    # must be visible to every role regardless of phase filters.  They are
+    # registered through the Tool Runtime registry when it is available; the
+    # catalog may also carry them, in which case the rows above already have
+    # them.
+    product_tool_ids = {
+        str(item)
+        for item in (
+            *AGENT_GRAPH_TOOL_IDS,
+            *INTERACTION_TOOL_IDS,
+            *ATTACK_CHAIN_TOOL_IDS,
+            "cve_lookup",
+            "skill_search",
+            "skill_load",
+            "skill_unload",
+            "skill_suggest",
+            "skill_chain",
+        )
+    }
+    for key in ("callable_tools", "gated_tools", "external_mcp_tools"):
         for item in catalog.get(key) or ():
             if not isinstance(item, dict):
                 continue
             tool_id = str(item.get("tool_id") or "").strip()
             if not tool_id or tool_id in BOOTSTRAP_TOOL_IDS or tool_id in NATIVE_KNOWLEDGE_TOOL_IDS:
                 continue
-            if not bool(item.get("callable", True)):
+            if not bool(item.get("callable", True)) and key != "gated_tools":
+                continue
+            if str(item.get("availability") or "").lower() == "missing":
+                continue
+            if not bool(item.get("visible_to_llm", True)):
                 continue
             rows[tool_id] = item
     if registry is not None:
-        # Agent/product coordination and Skill tools must be visible to every
-        # role regardless of phase filters: they are the harness itself, not
-        # target-facing capabilities.
-        product_tool_ids = {
-            str(item)
-            for item in (
-                *AGENT_GRAPH_TOOL_IDS,
-                *INTERACTION_TOOL_IDS,
-                *ATTACK_CHAIN_TOOL_IDS,
-                "skill_search",
-                "skill_load",
-                "skill_unload",
-                "skill_suggest",
-                "skill_chain",
-            )
-        }
         for tool in registry.to_deepseek_tools():
             function = tool.get("function") if isinstance(tool.get("function"), dict) else {}
             name = str(function.get("name") or "")
-            if name not in product_tool_ids or name in rows:
+            if name in rows or (name not in product_tool_ids and name not in _role_required_tool_ids(envelope)):
                 continue
             rows[name] = {
                 "tool_id": name,
@@ -5803,6 +5962,12 @@ def _direct_model_tools(
         return []
 
     current_phase = str(envelope.get("node_phase") or "").strip().lower()
+    role = str(envelope.get("agent_role") or "").strip().lower()
+    # Host pentest drives the widest workhorse set (port + Web branches in one
+    # loop) and already gets a 64-tool catalog; other roles keep a bounded
+    # direct set so the preflight token estimate stays low while role-required
+    # tools still bypass the cap below.
+    effective_cap = 64 if role == "host_pentest" else min(cap, 20)
 
     def _phase_overlap(row: dict[str, Any]) -> bool:
         if not current_phase:
@@ -5825,15 +5990,29 @@ def _direct_model_tools(
         (row for row in rows.values() if str(row.get("tool_id") or "") in DIRECT_TOOL_PREFERRED),
         key=lambda row: (DIRECT_TOOL_PREFERRED.index(str(row.get("tool_id") or "")), str(row.get("tool_id") or "")),
     )
+    role_required = _role_required_tool_ids(envelope)
+    required_rows = sorted(
+        (rows[tool_id] for tool_id in role_required if tool_id in rows),
+        key=lambda row: (
+            DIRECT_TOOL_PREFERRED.index(str(row.get("tool_id") or ""))
+            if str(row.get("tool_id") or "") in DIRECT_TOOL_PREFERRED
+            else 999,
+            str(row.get("tool_id") or ""),
+        ),
+    )
     mcp_rows = sorted(
         (row for row in rows.values() if str(row.get("source") or "") == "external_mcp"),
         key=lambda row: str(row.get("tool_id") or ""),
     )
     others = sorted(rows.values(), key=_sort_key)
 
-    def _append(row: dict[str, Any]) -> None:
+    def _append(row: dict[str, Any], *, required: bool = False) -> None:
         tool_id = str(row.get("tool_id") or "")
-        if tool_id in seen or len(result) >= cap:
+        if tool_id in seen:
+            return
+        if not required and len(result) >= effective_cap:
+            return
+        if len(result) >= effective_cap + 32:
             return
         schema = row.get("input_schema") if isinstance(row.get("input_schema"), dict) else {}
         if not schema and row.get("input_keys"):
@@ -5884,6 +6063,8 @@ def _direct_model_tools(
     # first so they survive the cap even as the tool registry grows.
     for row in product_rows:
         _append(row)
+    for row in required_rows:
+        _append(row, required=True)
     for row in mcp_rows:
         _append(row)
     for row in others:
@@ -5895,7 +6076,7 @@ def _direct_tool_names(
     *,
     envelope: dict[str, Any],
     registry: ToolRegistry | None = None,
-    cap: int = 20,
+    cap: int = 64,
 ) -> tuple[str, ...]:
     return tuple(
         str((item.get("function") or {}).get("name") or "")
@@ -5936,6 +6117,9 @@ def _initial_messages(
         if str(item).strip()
     )
     required_keys = tuple(dict.fromkeys((*contract_keys, *node_required_refs)))
+    worker_kind_hint = str(task.get("worker_kind") or "")
+    if worker_kind_hint in _EVAL_REPORT_WORKER_KINDS:
+        required_keys = (*required_keys, "eval_report")
     user = {
         "task_id": task.get("task_id"),
         "worker_kind": task.get("worker_kind"),
@@ -5963,9 +6147,30 @@ def _initial_messages(
         "failure_categories": envelope.get("failure_categories"),
         "tool_loop_policy": envelope.get("tool_loop_policy"),
         "node_output_contract": _node_output_contract(envelope=envelope, task=task),
+        "eval_report_contract": (
+            {
+                "verdict": "accepted|needs_evidence|rejected|unproven",
+                "threshold_met": False,
+                "evidence_refs": ["exact evidence ids evaluated"],
+                "repair_hint": "next tool/parameter/hypothesis change if the verdict is not accepted",
+                "round": 0,
+            }
+            if worker_kind_hint in _EVAL_REPORT_WORKER_KINDS
+            else None
+        ),
         "direct_tool_names": list(direct_tool_names),
         "test_identities": list(test_identities),
         "channel_journal": channel_journal_summary or {},
+        "conversation_memory": list(envelope.get("conversation_memory") or [])[:12],
+        "project_memory": list(envelope.get("project_memory") or [])[:4],
+        "knowledge_retrieval_policy": {
+            "must_retrieve": (
+                "After fingerprinting versioned components, call cve_lookup and knowledge_search "
+                "for the observed stack before concluding."
+            ),
+            "optional": "Generic probes retrieve only when evidence is insufficient.",
+            "prohibited": "Do not retrieve when target-bound evidence already answers the decision.",
+        },
         "budget": envelope.get("budget"),
         "response_format": {
             "type": "json_object",
@@ -6071,8 +6276,10 @@ def _initial_messages(
                 "You can organize work with other Agents through the agent_* tools. "
                 "Before spawning, call agent_view_graph to avoid duplicating an existing specialist. "
                 "Use agent_spawn when a subtask is large, parallelizable, or needs a different "
-                "specialization (1-3 related skills, max 5); the child inherits this task's scope, "
-                "risk mode and budget and cannot escape them. "
+                "specialization (1-3 related skills, max 5); the child inherits scope, risk mode and "
+                "budget and cannot escape them. By default the child receives only a compact parent "
+                "summary (not the full conversation); pass inherit_context:true only when the child "
+                "truly needs the parent's entire context. "
                 "Use agent_send_message for essential peer coordination only. "
                 "When you have nothing useful to do until a child/peer replies, call agent_wait: "
                 "the task parks without consuming model turns and resumes automatically when a "
@@ -6297,6 +6504,7 @@ def _post_model_call_event(
     error_message: str = "",
     retryable: bool = False,
     summary: str = "",
+    metadata: dict[str, Any] | None = None,
 ) -> bool:
     """Emit progress without making observability a Worker failure boundary."""
 
@@ -6330,6 +6538,7 @@ def _post_model_call_event(
                     "role": str(provider_meta.get("role") or ""),
                     "backend": str(provider_meta.get("resolved_backend") or provider_meta.get("backend") or ""),
                     "fallback_count": _safe_int(provider_meta.get("fallback_count"), default=0),
+                    **(metadata or {}),
                 },
             },
         )
@@ -6783,6 +6992,37 @@ def _heartbeat_task(
         return
 
 
+_MODEL_CALL_HEARTBEAT_INTERVAL_SECONDS = 120.0
+
+
+def _heartbeat_during_model_call(
+    client: JsonHttpClient,
+    config: AgentWorkerRunnerConfig,
+    task_path: str,
+    *,
+    lease_id: str,
+    holder_id: str,
+    turn_index: int,
+    stop_event: threading.Event,
+) -> None:
+    """Keep the lease fresh while a long model call is streaming or blocking.
+
+    A provider request can take longer than the stale-lease threshold (300s);
+    without mid-call heartbeats the control plane would reap the lease and the
+    worker's next report would be rejected as a 409 conflict (G27).
+    """
+
+    while not stop_event.wait(_MODEL_CALL_HEARTBEAT_INTERVAL_SECONDS):
+        _heartbeat_task(
+            client,
+            config,
+            task_path,
+            lease_id=lease_id,
+            holder_id=holder_id,
+            turn_index=turn_index,
+        )
+
+
 def _post_runner_heartbeat(
     client: JsonHttpClient,
     config: AgentWorkerRunnerConfig,
@@ -7067,6 +7307,17 @@ def _normalize_final_agent_response(
     if worker_kind == "skill_distiller":
         skill_draft = parsed.get("skill_draft") if isinstance(parsed.get("skill_draft"), dict) else None
         distillation_basis = parsed.get("distillation_basis") if isinstance(parsed.get("distillation_basis"), dict) else {}
+        invalid_name = False
+        if skill_draft:
+            draft_name = str(skill_draft.get("name") or "").strip()
+            # G32: distilled skills must carry a stable lowercase
+            # ``distilled-`` prefixed name so source/kind is self-describing.
+            valid_name = draft_name.startswith("distilled-") and bool(
+                re.fullmatch(r"[a-z0-9][a-z0-9._-]*", draft_name)
+            )
+            if not valid_name:
+                invalid_name = True
+                skill_draft = None
         if skill_draft:
             metadata["skill_draft_candidate"] = redact_secrets(skill_draft)
             metadata["skill_distillation_basis"] = redact_secrets(distillation_basis)
@@ -7083,12 +7334,32 @@ def _normalize_final_agent_response(
                 "Retry the Distiller with evidence/tool/checkpoint refs and emit the Skill output contract.",
             )
             blocker = blocker or "skill_draft_contract_missing"
+            if invalid_name:
+                blocker = "skill_name_invalid"
+                summary = _localized(
+                    envelope,
+                    "Skill Distiller 名称不符合规范：必须为 distilled- 前缀的小写点线连字符命名。",
+                    "Skill Distiller name is invalid: use a lowercase distilled- prefixed dotted/dashed name.",
+                )
+                next_action = _localized(
+                    envelope,
+                    "将 skill_draft.name 改为 distilled- 前缀的小写命名后重试。",
+                    "Rename skill_draft.name with the distilled- prefix and retry.",
+                )
             failure_attribution = {
                 **failure_attribution,
                 "category": failure_attribution.get("category") or "structured_output_invalid",
                 "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
             }
-            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_skill_draft")))
+            repair_actions = list(
+                _dedupe_strings(
+                    (
+                        *repair_actions,
+                        "emit_structured_skill_draft",
+                        *(["rename_skill_draft_to_distilled_naming"] if invalid_name else []),
+                    )
+                )
+            )
     elif worker_kind == "skill_reviewer":
         verdict = parsed.get("review_verdict") if isinstance(parsed.get("review_verdict"), dict) else None
         if verdict:
@@ -7266,6 +7537,29 @@ def _normalize_final_agent_response(
             repair_actions = list(
                 _dedupe_strings((*repair_actions, "emit_one_judgement_per_input_evidence_ref"))
             )
+    mode_change_request = parsed.get("mode_change_request")
+    if mode_change_request and status == "completed":
+        metadata["mode_change_request"] = redact_secrets(mode_change_request)
+        status = "waiting_user"
+        summary = _localized(
+            envelope,
+            "Agent 请求切换风险模式以继续目标侧执行，已暂停等待操作员审批。",
+            "The Agent requested a risk-mode change to continue target-side execution; the task paused for operator approval.",
+        )
+        next_action = _localized(
+            envelope,
+            "请审核 mode_change_request 的理由与范围；批准后切换 manual_review/open_mode 并继续，或拒绝后让 Agent 换用低风险替代方案。",
+            "Review the mode_change_request rationale and scope; approve to switch manual_review/open_mode and continue, or reject so the Agent uses a lower-risk alternative.",
+        )
+        blocker = blocker or "mode_change_request_pending"
+        failure_attribution = {
+            **failure_attribution,
+            "category": failure_attribution.get("category") or "risk_mode_escalation",
+            "blockers": _dedupe_strings(
+                (*_strings(failure_attribution.get("blockers")), "mode_change_request_pending")
+            ),
+            "mode_change_request": redact_secrets(mode_change_request),
+        }
     for key, values in structured_refs.items():
         if values:
             metadata[key] = list(values)
@@ -7352,6 +7646,43 @@ def _normalize_final_agent_response(
         }
         repair_actions = list(_dedupe_strings((*repair_actions, "bind_l3_candidate_to_evidence_ref")))
         blocker = blocker or "host_l3_candidate_without_evidence_ref"
+
+    if node_id in {"web_existence_validation", "web_access_validation"} and status == "completed":
+        verdicts = parsed.get("channel_verdicts")
+        if not isinstance(verdicts, list):
+            problems = (("channel_verdicts_missing", "channel_verdicts must be a list for every handed-off channel"),)
+        else:
+            problems = _channel_verdict_minimum_effort_problems(verdicts)
+        if problems:
+            status = "deferred"
+            summary = _localized(
+                envelope,
+                "Web 通道判定缺少最低努力证据：refuted 需要工具证据与替代尝试，unresolved 必须携带修复动作。",
+                "Web channel verdicts lack minimum-effort evidence: refuted needs tool evidence + attempted alternatives, unresolved must carry repair_actions.",
+            )
+            next_action = _localized(
+                envelope,
+                "对每个通道补上有界探测工具证据与替代尝试，或为 unresolved 通道明确下一步工具/参数/会话/方法变化后再重试。",
+                "Attach bounded probe tool evidence and attempted alternatives per refuted channel, or state the next tool/params/session/method change for unresolved channels, then retry.",
+            )
+            blocker = blocker or "channel_verdict_minimum_effort_not_met"
+            failure_attribution = {
+                **failure_attribution,
+                "category": failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings(
+                    (*_strings(failure_attribution.get("blockers")), "channel_verdict_minimum_effort_not_met")
+                ),
+                "channel_verdict_problems": [f"{code}: {detail}" for code, detail in problems[:6]],
+            }
+            repair_actions = list(
+                _dedupe_strings(
+                    (
+                        *repair_actions,
+                        "attach_bounded_probe_evidence_and_alternatives_before_refuting",
+                        "attach_repair_actions_to_unresolved_verdicts",
+                    )
+                )
+            )
 
     if node_id == "poc_strategy_selection" and status == "completed" and not structured_refs.get("poc_strategy_refs"):
         status = "deferred"
@@ -7462,6 +7793,38 @@ def _normalize_final_agent_response(
                 }
                 blocker = blocker or judge_feedback["blockers"][0]
 
+    if worker_kind in _EVAL_REPORT_WORKER_KINDS:
+        eval_report = parsed.get("eval_report") if isinstance(parsed.get("eval_report"), dict) else None
+        if eval_report is not None:
+            verdict = str(eval_report.get("verdict") or "").strip().lower()
+            if verdict not in {"accepted", "needs_evidence", "rejected", "unproven"} or not isinstance(
+                eval_report.get("evidence_refs"), list
+            ):
+                eval_report = None
+        if eval_report is not None:
+            metadata["eval_report"] = redact_secrets(eval_report)
+        elif status == "completed":
+            status = "deferred"
+            summary = _localized(
+                envelope,
+                "结论节点未返回统一评估报告 eval_report。",
+                "Conclusion node did not return the required eval_report.",
+            )
+            next_action = _localized(
+                envelope,
+                "重新生成并输出 eval_report（verdict/evidence_refs/threshold_met/repair_hint）。",
+                "Regenerate and emit eval_report (verdict/evidence_refs/threshold_met/repair_hint).",
+            )
+            blocker = blocker or "eval_report_contract_missing"
+            failure_attribution = {
+                **failure_attribution,
+                "category": failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings(
+                    (*_strings(failure_attribution.get("blockers")), "eval_report_contract_missing")
+                ),
+            }
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_eval_report")))
+
     if status in {"blocked", "deferred", "failed"} and not failure_attribution.get("category"):
         failure_attribution["category"] = "no_progress"
     if repair_actions:
@@ -7479,6 +7842,49 @@ def _normalize_final_agent_response(
         "repair_actions": tuple(_dedupe_strings(repair_actions)),
         "metadata": metadata,
     }
+
+
+def _channel_verdict_minimum_effort_problems(verdicts: list[dict[str, Any]]) -> tuple[tuple[str, str], ...]:
+    """Enforce the minimum-effort contract on Web channel verdicts.
+
+    refuted verdicts must cite at least one bounded probe tool evidence ref and
+    list the alternatives that were attempted; unresolved verdicts must carry
+    concrete repair actions.  This prevents the model from silently closing a
+    channel after a single 404/timeout or from stopping without a next move.
+    """
+
+    problems: list[tuple[str, str]] = []
+    for index, verdict in enumerate(verdicts):
+        if not isinstance(verdict, dict):
+            problems.append((f"channel_verdict_{index}_invalid", "verdict entry must be an object"))
+            continue
+        channel = str(verdict.get("channel_finding_id") or f"channel[{index}]")
+        v = str(verdict.get("verdict") or "").strip().lower()
+        if v not in {"confirmed", "refuted", "unresolved"}:
+            problems.append((f"channel_{channel}_verdict_invalid", f"verdict={v!r} must be confirmed/refuted/unresolved"))
+            continue
+        if v == "confirmed":
+            if not str(verdict.get("evidence_ref") or "").strip():
+                problems.append(
+                    (f"channel_{channel}_confirmed_without_evidence", "confirmed requires a target-bound evidence_ref")
+                )
+        if v == "refuted":
+            if not str(verdict.get("evidence_ref") or "").strip():
+                problems.append(
+                    (f"channel_{channel}_refuted_without_evidence", "refuted requires a bounded probe tool evidence_ref")
+                )
+            alternatives = verdict.get("attempted_alternatives")
+            if not isinstance(alternatives, (list, tuple)) or not alternatives:
+                problems.append(
+                    (f"channel_{channel}_refuted_without_alternatives", "refuted requires attempted_alternatives")
+                )
+        elif v == "unresolved":
+            repairs = verdict.get("repair_actions")
+            if not isinstance(repairs, (list, tuple)) or not repairs:
+                problems.append(
+                    (f"channel_{channel}_unresolved_without_repair", "unresolved requires repair_actions")
+                )
+    return tuple(dict.fromkeys(problems))
 
 
 def _structured_refs_from_response(
@@ -7948,6 +8354,8 @@ def _failure_category_for_output(output: ToolOutput) -> str | None:
     if status == "not_implemented":
         return "capability_not_implemented"
     text = f"{output.stderr}\n{output.stdout}\n{output.summary}".lower()
+    if "external_mcp_server_offline" in text:
+        return "external_mcp_server_offline"
     if status == "invalid_arguments" or "missing required argument" in text or "invalid tool arguments" in text:
         # Argument/schema rejections are model-side misuse, not a missing local
         # dependency.  They must be checked before the generic "missing" rule,
@@ -7973,6 +8381,72 @@ def _tool_result_is_error(result: Any) -> bool:
     output = getattr(result, "output", None)
     status = str(getattr(output, "status", "") or "").lower()
     return status not in {"success", "ok", "dry_run"}
+
+
+def _tool_batch_made_progress(
+    tool_records: list[dict[str, Any]] | tuple[dict[str, Any], ...],
+    envelopes: list[dict[str, Any]] | tuple[dict[str, Any], ...],
+) -> bool:
+    """G24: a tool batch counts as progress when a call succeeded or produced evidence."""
+
+    if any(str(item.get("status") or "") == "completed" for item in tool_records):
+        return True
+    return any(bool(env.get("evidence_refs")) for env in envelopes)
+
+
+def _replan_directive_message(envelope: dict[str, Any], reason: str) -> dict[str, Any]:
+    """G46: system-level replan nudge after repeated failure or contradiction."""
+
+    return {
+        "role": "user",
+        "content": (
+            "== Re-plan required ==\n"
+            f"{reason}\n"
+            "Re-evaluate the plan: change the hypothesis, tool, parameters or route, or conclude honestly "
+            "with repair_actions. Do not repeat the same failing sequence."
+        ),
+    }
+
+
+def _enforce_fingerprint_cve_step(
+    normalized: dict[str, Any],
+    *,
+    parsed: dict[str, Any],
+    claimed_tool_ids: set[str],
+    worker_kind: str,
+    envelope: dict[str, Any],
+) -> dict[str, Any]:
+    """G8: fingerprints without a cve_lookup step must retry, not finish.
+
+    When a conclusion worker produced technology/version fingerprints but never
+    called cve_lookup in this claim, the node is deferred with an
+    ``cve_lookup_required`` contract blocker so the next claim runs the lookup
+    (or explicitly explains why no CVE applies) before completing.
+    """
+
+    del envelope
+    if str(normalized.get("status") or "") != "completed":
+        return normalized
+    if worker_kind not in {"technology_waf", "web_surface", "safe_validation", "attack_correlator"}:
+        return normalized
+    technologies = parsed.get("technologies") if isinstance(parsed.get("technologies"), list) else []
+    metadata = normalized.get("metadata") if isinstance(normalized.get("metadata"), dict) else {}
+    fingerprint_present = bool(technologies) or bool(metadata.get("service_observations"))
+    if not fingerprint_present or "cve_lookup" in claimed_tool_ids:
+        return normalized
+    return {
+        **normalized,
+        "status": "deferred",
+        "summary": "Fingerprints were produced without a cve_lookup step.",
+        "next_action": "Run cve_lookup for the observed technologies/versions (or state why the version is not affected) and retry.",
+        "blocker": "cve_lookup_required",
+        "failure_attribution": {
+            **dict(normalized.get("failure_attribution") or {}),
+            "category": "structured_output_invalid",
+            "blockers": ("cve_lookup_required",),
+        },
+        "repair_actions": ("cve_lookup_required",),
+    }
 
 
 def _tool_requires_confirmation(result: Any) -> bool:
@@ -8117,6 +8591,13 @@ def _recovery_hints_for_failed_calls(failed_calls: list[dict[str, Any]]) -> list
             "subdomain discovery, httpx_probe for HTTP fingerprinting. Third-party OSINT web APIs (crt.sh, dnsdumpster, hackertarget, "
             "securitytrails, public URL lookups) are outside the approved scope and stay blocked."
         )
+    if categories & {"policy_blocked", "risk_blocked", "mode_gated", "requires_human_gate"} or "risk mode" in summaries:
+        hints.append(
+            "A tool was blocked or gated by the current risk mode. Try a lower-risk alternative first "
+            "(curl/nuclei-safe/ffuf instead of sqlmap/hydra, browser_verify before exploitation). If the "
+            "task genuinely requires a higher mode, include mode_change_request in the final response "
+            "with target_mode, reason and scope_note so the operator can approve it - do not silently finish."
+        )
     elif tool_ids & osint_http_tools:
         hints.append(
             "The failed HTTP/OSINT tool has local registered equivalents inside scope: httpx_probe for probing, "
@@ -8152,14 +8633,13 @@ def _recovery_hints_for_failed_calls(failed_calls: list[dict[str, Any]]) -> list
             "amass_passive/httpx_probe) instead of re-reading metadata."
         )
     if "resource_read" in tool_ids and (
-        "netsec://tool-inventory" in summaries or "unsupported" in summaries
+        "netsec://tool-inventory" in summaries and "unsupported" in summaries
     ):
         hints.append(
-            "resource_read cannot open capability-inventory URIs. Inspect registered tools with "
-            "tool_search (plain keywords such as 'amass passive') or tool_inventory_query, then call "
-            "the concrete tool with tool_call. Supported virtual resources are current-context, "
-            "current-session, event/<id>, evidence/<id>, tool-result-envelope/<id> and "
-            "artifacts/<relative-path>."
+            "netsec://tool-inventory is a supported read-only resource; an unsupported "
+            "status means the mode/query was not handled. Retry with mode=head and "
+            "max_chars (inventory is large), or use tool_search (plain keywords such as "
+            "'amass passive') for a narrower view, then call the concrete tool with tool_call."
         )
     if "read_budget_suppressed" in categories:
         hints.append(
@@ -8302,20 +8782,20 @@ def _resource_read_summary(resource: dict[str, Any]) -> str:
         if validated.status == "unsupported":
             if str(validated.uri or "").startswith("netsec://tool-inventory"):
                 summary += (
-                    " This URI is not a readable resource. Use tool_search or "
-                    "tool_inventory_query to inspect registered capabilities; "
-                    "resource_read only opens netsec://current-context, "
-                    "netsec://current-session, netsec://event/<id>, "
-                    "netsec://evidence/<id>, netsec://tool-result-envelope/<id> "
-                    "and netsec://artifacts/<relative-path>."
+                    " netsec://tool-inventory IS a supported read-only resource. "
+                    "An unsupported status here means the request mode or URI "
+                    "variant was not handled (for example mode=full on a large "
+                    "inventory). Retry with mode=head/jsonpath and max_chars, "
+                    "or use tool_search/tool_inventory_query for a narrower view."
                 )
             elif str(validated.uri or "").startswith("netsec://"):
                 summary += (
                     " Supported netsec:// virtual resources: current-context, "
-                    "current-session, event/<id>, evidence/<id>, "
-                    "tool-result-envelope/<id>, artifacts/<relative-path>. For "
-                    "tool capability metadata use tool_search/tool_detail/"
-                    "tool_inventory_query instead."
+                    "current-session, tool-inventory, tool-registration-templates, "
+                    "skills, knowledge, run-index, event/<id>, evidence/<id>, "
+                    "tool-result-envelope/<id>, assets, artifacts/<relative-path>. "
+                    "Retry with a supported mode (head/jsonpath) before falling "
+                    "back to tool_search/tool_detail/tool_inventory_query."
                 )
         elif validated.status == "not_found":
             summary += (
@@ -8435,6 +8915,7 @@ def _budget_from_context(context: dict[str, Any]) -> dict[str, int | str | bool]
     model_provider = context.get("model_provider") if isinstance(context.get("model_provider"), dict) else {}
     return {
         "max_tool_calls": _safe_int(model_provider.get("max_tool_calls"), default=0),
+        "max_eval_rounds": MAX_EVAL_ROUNDS,
         "context_budget_tokens": _safe_int(model_provider.get("max_context_tokens"), default=0),
         "output_budget_tokens": _safe_int(model_provider.get("max_output_tokens"), default=0),
         "per_run_token_budget": _safe_int(model_provider.get("per_run_token_budget"), default=0),
@@ -8548,9 +9029,43 @@ def _default_runner_id() -> str:
     return f"{safe_host}-{os.getpid()}"
 
 
-def _estimate_tokens(messages: list[dict[str, Any]]) -> int:
-    text = json.dumps(messages, ensure_ascii=False, default=str)
-    return max(1, len(text) // 4)
+def _estimate_tokens(value: Any) -> int:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+    return max(1, _estimate_text_tokens(text))
+
+
+def _estimate_text_tokens(text: str) -> int:
+    """Estimate provider tokens with a real tokenizer when available.
+
+    tiktoken's cl100k_base is a close approximation for OpenAI-compatible
+    endpoints (DeepSeek and most domestic gateways); when it is not installed
+    the fallback is CJK-aware (Chinese characters cost ~1 token each) instead
+    of the old ``chars // 4`` heuristic that badly undercounted CJK text.
+    """
+
+    tokenizer = _cached_tokenizer()
+    if tokenizer is not None:
+        try:
+            return max(1, len(tokenizer.encode(text)))
+        except Exception:  # noqa: BLE001 - estimator must never fail a call.
+            pass
+    cjk_chars = sum(
+        1
+        for ch in text
+        if "\u4e00" <= ch <= "\u9fff" or "\u3000" <= ch <= "\u303f" or "\uff00" <= ch <= "\uffef"
+    )
+    other_chars = max(0, len(text) - cjk_chars)
+    return max(1, int(cjk_chars * 1.1 + other_chars / 4))
+
+
+@lru_cache(maxsize=1)
+def _cached_tokenizer() -> Any:
+    try:
+        import tiktoken  # type: ignore[import-not-found]
+
+        return tiktoken.get_encoding("cl100k_base")
+    except Exception:  # noqa: BLE001 - optional dependency.
+        return None
 
 
 def _estimate_llm_request_tokens(
@@ -8577,6 +9092,78 @@ def _token_budget_allows(
     if budget_tokens <= 0:
         return True
     return max(0, used_tokens) + max(0, estimated_request_tokens) <= budget_tokens
+
+
+# Trailing assistant/tool messages kept whole while compacting; older turns
+# collapse into one bounded summary message (G2/G20).
+_COMPACTION_TAIL_SIZES = (10, 6, 4, 2, 0)
+
+
+def _message_text(message: dict[str, Any]) -> str:
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    return json.dumps(content, ensure_ascii=False, default=str) if content is not None else ""
+
+
+def _compact_message_history_for_budget(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    *,
+    used_tokens: int,
+    budget_tokens: int,
+    max_output_tokens: int,
+) -> tuple[list[dict[str, Any]] | None, int, bool]:
+    """Compress the in-claim history when the next request exceeds the budget.
+
+    Returns ``(messages, estimate, compacted)``.  The oldest turns are pruned
+    and folded into one bounded summary message; only when even the most
+    aggressive compaction cannot fit the remaining budget does the caller
+    defer (G2/G20: prune -> summarise -> defer, never defer first).
+    """
+
+    if budget_tokens <= 0:
+        return (
+            messages,
+            _estimate_llm_request_tokens(messages, tools, max_output_tokens=max_output_tokens),
+            False,
+        )
+    current = _estimate_llm_request_tokens(messages, tools, max_output_tokens=max_output_tokens)
+    if _token_budget_allows(
+        used_tokens=used_tokens,
+        budget_tokens=budget_tokens,
+        estimated_request_tokens=current,
+    ):
+        return messages, current, False
+    preamble = 2 if len(messages) >= 2 else len(messages)
+    for tail_size in _COMPACTION_TAIL_SIZES:
+        if tail_size >= len(messages) - preamble:
+            continue
+        tail = messages[-tail_size:] if tail_size else []
+        prefix = messages[preamble : len(messages) - tail_size] if tail_size else messages[preamble:]
+        summaries: list[str] = []
+        for message in prefix:
+            text = _message_text(message).strip()
+            if not text:
+                continue
+            role = str(message.get("role") or "")
+            label = "tool" if role == "tool" else "assistant"
+            summaries.append(f"{label}: {text[:600]}")
+        summary_block = (
+            "== Compressed earlier turns (observations remain in envelopes) ==\n"
+            + "\n".join(summaries[-12:])
+            + "\nIf this compression omitted state needed for the current plan, revise the plan explicitly."
+            + "\n== End compressed history =="
+        )
+        compacted = [*messages[:preamble], {"role": "user", "content": summary_block}, *tail]
+        estimate = _estimate_llm_request_tokens(compacted, tools, max_output_tokens=max_output_tokens)
+        if _token_budget_allows(
+            used_tokens=used_tokens,
+            budget_tokens=budget_tokens,
+            estimated_request_tokens=estimate,
+        ):
+            return compacted, estimate, True
+    return None, current, False
 
 
 def _remaining_tool_call_budget(*, used_calls: int, max_calls: int) -> int:
