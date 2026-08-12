@@ -86,8 +86,13 @@ export type LlmUsage = {
   total_tokens: number;
   duration_ms: number;
   estimated_cost_usd?: number;
+  cached_prompt_tokens?: number;
+  uncached_prompt_tokens?: number;
   by_provider?: LlmUsageRow[];
   by_worker_kind?: LlmUsageRow[];
+  by_model?: unknown[];
+  by_day?: unknown[];
+  by_hour?: unknown[];
 };
 
 const CHANNEL_PAGE_SIZE = 30;

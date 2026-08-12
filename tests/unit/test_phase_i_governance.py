@@ -392,3 +392,49 @@ def test_g35_mcp_offline_alternative_warning() -> None:
     )
     warnings = _mcp_offline_alternative_warnings((event,))
     assert warnings and "offline" in warnings[0].lower()
+
+
+def test_g49_analytics_model_day_and_cache_breakdown() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-analytics-breakdown"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    for index in range(2):
+        client.post(
+            f"/engagements/{engagement_id}/agent-runtime/tasks",
+            json={
+                "agent_role": "web_asset_intelligence",
+                "worker_kind": "web_surface",
+                "title": f"task-{index}",
+                "objective": "analytics",
+                "priority": 1,
+                "actor_id": "operator",
+            },
+        )
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.model_call_completed",
+        actor="agent_worker",
+        payload={
+            "provider": "deepseek_official",
+            "model": "deepseek-v4-flash",
+            "worker_kind": "web_surface",
+            "duration_ms": 100,
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 50,
+                "total_tokens": 150,
+                "cached_prompt_tokens": 40,
+                "uncached_prompt_tokens": 60,
+            },
+        },
+    )
+    payload = client.get(f"/engagements/{engagement_id}/analytics").json()
+    llm = payload["llm_usage"]
+    assert llm["cached_prompt_tokens"] == 40
+    assert llm["uncached_prompt_tokens"] == 60
+    assert llm["cache_hit_rate"] == 0.4
+    assert llm["by_model"][0]["model"] == "deepseek-v4-flash"
+    assert llm["by_model"][0]["total_tokens"] == 150
+    assert llm["by_day"] and llm["by_day"][0]["total_tokens"] == 150
+    assert llm["by_hour"] and llm["by_hour"][0]["total_tokens"] == 150
