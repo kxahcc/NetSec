@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+
+@dataclass(frozen=True)
+class PlaybookStep:
+    title: str
+    tool_id: str
+    arguments_template: dict[str, Any] = field(default_factory=dict)
+    evidence_required: bool = True
+    gate: bool = False
+
+
+@dataclass(frozen=True)
+class Playbook:
+    playbook_id: str
+    name: str
+    version: str = "1.0"
+    description: str = ""
+    steps: tuple[PlaybookStep, ...] = ()
+    enabled: bool = True
+
+
+class PlaybookRegistry:
+    def __init__(self, defaults_path: str | Path, runtime_path: str | Path) -> None:
+        self.defaults_path = Path(defaults_path)
+        self.runtime_path = Path(runtime_path)
+
+    def _load(self) -> tuple[Playbook, ...]:
+        rows: list[dict[str, Any]] = []
+        for path in (self.defaults_path, self.runtime_path):
+            if not path.exists():
+                continue
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            rows.extend(item for item in (raw if isinstance(raw, list) else []) if isinstance(item, dict))
+        return tuple(_playbook_from_row(row) for row in rows)
+
+    def list(self) -> tuple[Playbook, ...]:
+        return self._load()
+
+    def get(self, playbook_id: str) -> Playbook | None:
+        return next((item for item in self.list() if item.playbook_id == playbook_id), None)
+
+
+def _playbook_from_row(row: dict[str, Any]) -> Playbook:
+    steps = tuple(
+        PlaybookStep(
+            title=str(step.get("title") or ""),
+            tool_id=str(step.get("tool_id") or ""),
+            arguments_template=dict(step.get("arguments_template") or {}),
+            evidence_required=bool(step.get("evidence_required", True)),
+            gate=bool(step.get("gate", False)),
+        )
+        for step in (row.get("steps") or [])
+        if isinstance(step, dict)
+    )
+    return Playbook(
+        playbook_id=str(row.get("playbook_id") or ""),
+        name=str(row.get("name") or ""),
+        version=str(row.get("version") or "1.0"),
+        description=str(row.get("description") or ""),
+        steps=steps,
+        enabled=bool(row.get("enabled", True)),
+    )
+
+
+def render_arguments(template: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+    rendered: dict[str, Any] = {}
+    for key, value in template.items():
+        if isinstance(value, str):
+            rendered[key] = _substitute(value, context)
+        elif isinstance(value, list):
+            rendered[key] = [_substitute(str(item), context) for item in value]
+        elif isinstance(value, dict):
+            rendered[key] = render_arguments(value, context)
+        else:
+            rendered[key] = value
+    return rendered
+
+
+def _substitute(text: str, context: dict[str, Any]) -> str:
+    def replace(match: re.Match[str]) -> str:
+        key = match.group(1)
+        return str(context.get(key, match.group(0)))
+
+    return re.sub(r"\{([a-zA-Z0-9_.]+)\}", replace, text)
+
+
+def playbook_run_payload(playbook: Playbook, context: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "playbook_id": playbook.playbook_id,
+        "playbook_name": playbook.name,
+        "version": playbook.version,
+        "context": context,
+        "steps": [
+            {
+                "title": step.title,
+                "tool_id": step.tool_id,
+                "arguments": render_arguments(step.arguments_template, context),
+                "evidence_required": step.evidence_required,
+                "gate": step.gate,
+            }
+            for step in playbook.steps
+        ],
+    }

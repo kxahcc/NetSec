@@ -360,6 +360,16 @@ from .engagements import EngagementCreateRequest
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .gate_timeout import apply_gate_timeout_policy
 from .handoff import build_pentest_handoff
+from .hooks import HookRegistry, HookRule, dispatch_hooks
+from .schedules import ScheduleRegistry, ScheduleRule, due_schedules
+from .worker_registry import WorkerRegistry, WorkerRegistration
+from .notifications import NotificationOutbox, NotificationRegistry, NotificationRule, dispatch_notifications
+from .secret_store import SecretStore
+from .retention import RetentionPolicy, run_retention
+from .config_audit import ConfigSnapshotStore
+from .auth import auth_required, auth_role, auth_token, authenticate, is_loopback_host, origin_allowed
+from .playbooks import PlaybookRegistry, playbook_run_payload, render_arguments
+from .regression_suite import load_regression_suite, summarize_regression_runs
 from .span_tree import build_span_tree, filter_span_tree
 from .host_evidence import (
     HostRunEvidenceSyncRecord,
@@ -6305,6 +6315,8 @@ def create_app(
             events.extend(chain_events)
         except Exception:  # noqa: BLE001 - chain orchestration is best-effort per tick.
             pass
+        for event in events:
+            _dispatch_governance(event)
         return AgentRuntimeSchedulerTickResponse(
             engagement_id=engagement_id,
             tick_id=tick_id,
@@ -19074,7 +19086,7 @@ def create_app(
     ) -> AgentEvent:
         task = _runtime_task_by_id(engagement_id, task_id)
         event_type = f"agent_runtime.model_call_{request.status}"
-        return active_store.append_event(
+        event = active_store.append_event(
             engagement_id,
             event_type=event_type,
             actor=request.actor_id,
@@ -19104,6 +19116,8 @@ def create_app(
                 "metadata": _compact_mapping_for_event(request.metadata, limit=16, chars=800),
             },
         )
+        _dispatch_governance(event)
+        return event
 
     @app.post(
         "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/model-stream",
@@ -19175,7 +19189,7 @@ def create_app(
         request: AgentToolCallEventRequest,
     ) -> AgentEvent:
         task = _runtime_task_by_id(engagement_id, task_id)
-        return active_store.append_event(
+        event = active_store.append_event(
             engagement_id,
             event_type=f"agent_runtime.tool_call_{request.status}",
             actor=request.actor_id,
@@ -19200,6 +19214,8 @@ def create_app(
                 "metadata": _compact_mapping_for_event(request.metadata, limit=16, chars=800),
             },
         )
+        _dispatch_governance(event)
+        return event
 
     @app.post(
         "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-loop:turn",
@@ -26013,6 +26029,418 @@ def create_app(
             events=active_store.list_events(engagement_id),
         )
         return HostRunRecoveryApiResponse(engagement_id=engagement_id, recovery=recovery)
+
+    # ------------------------------------------------------------------
+    # Stage I: governance & support (hooks, schedules, workers,
+    # notifications, secrets, retention, config audit, playbooks,
+    # regression suite, auth)
+    # ------------------------------------------------------------------
+    active_hook_registry = HookRegistry(Path.cwd() / "runtime" / "state" / "hooks.json")
+    active_schedule_registry = ScheduleRegistry(Path.cwd() / "runtime" / "state" / "schedules.json")
+    active_notification_registry = NotificationRegistry(
+        Path.cwd() / "runtime" / "state" / "notifications.json"
+    )
+    active_notification_outbox = NotificationOutbox(
+        Path.cwd() / "runtime" / "state" / "notifications-outbox.jsonl"
+    )
+    active_secret_store = SecretStore(Path.cwd() / "runtime" / "secrets")
+    active_config_snapshot_store = ConfigSnapshotStore(
+        Path.cwd() / "runtime" / "state" / "config-snapshots"
+    )
+    active_worker_registry = WorkerRegistry()
+    active_playbook_registry = PlaybookRegistry(
+        Path.cwd() / "configs" / "playbooks.json",
+        Path.cwd() / "runtime" / "state" / "playbooks.json",
+    )
+    for key, value in (
+        ("hook_registry", active_hook_registry),
+        ("schedule_registry", active_schedule_registry),
+        ("notification_registry", active_notification_registry),
+        ("notification_outbox", active_notification_outbox),
+        ("secret_store", active_secret_store),
+        ("config_snapshot_store", active_config_snapshot_store),
+        ("worker_registry", active_worker_registry),
+        ("playbook_registry", active_playbook_registry),
+    ):
+        setattr(app.state, key, value)
+
+    def _require_admin() -> None:
+        if auth_required() and auth_role() != "admin":
+            raise ContractViolation("admin role required")
+
+    def _audit_governance(event_type: str, payload: dict[str, Any], *, actor: str = "operator") -> None:
+        path = Path.cwd() / "runtime" / "state" / "governance-audit.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(
+                    {
+                        "event_type": event_type,
+                        "actor": actor,
+                        "payload": payload,
+                        "at": datetime.now(timezone.utc).isoformat(),
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+
+    def _dispatch_governance(event: AgentEvent) -> None:
+        engagement_id = event.engagement_id
+        dispatch_hooks(active_hook_registry, active_store, engagement_id, event)
+        dispatch_notifications(
+            active_notification_registry,
+            active_notification_outbox,
+            active_store,
+            engagement_id,
+            event,
+        )
+
+    @app.get("/hooks")
+    def list_hooks() -> dict[str, Any]:
+        return {"hooks": [rule.__dict__ for rule in active_hook_registry.list()]}
+
+    @app.put("/hooks/{hook_id}")
+    def upsert_hook(hook_id: str, request: dict[str, Any]) -> dict[str, Any]:
+        _require_admin()
+        rule = HookRule(
+            hook_id=hook_id,
+            event_patterns=tuple(str(item) for item in request.get("event_patterns") or ("agent_runtime.",)),
+            actions=tuple(str(item) for item in request.get("actions") or ("notify",)),
+            script=str(request.get("script") or ""),
+            enabled=bool(request.get("enabled", True)),
+        )
+        return {"hook": active_hook_registry.upsert(rule).__dict__}
+
+    @app.delete("/hooks/{hook_id}")
+    def delete_hook(hook_id: str) -> dict[str, Any]:
+        _require_admin()
+        return {"deleted": active_hook_registry.delete(hook_id)}
+
+    @app.get("/schedules")
+    def list_schedules() -> dict[str, Any]:
+        return {"schedules": [rule.__dict__ for rule in active_schedule_registry.list()]}
+
+    @app.put("/schedules/{schedule_id}")
+    def upsert_schedule(schedule_id: str, request: dict[str, Any]) -> dict[str, Any]:
+        _require_admin()
+        rule = ScheduleRule(
+            schedule_id=schedule_id,
+            cron=str(request.get("cron") or "0 3 * * 0"),
+            action=str(request.get("action") or "rescan"),
+            engagement_id=str(request.get("engagement_id") or ""),
+            payload=dict(request.get("payload") or {}),
+            enabled=bool(request.get("enabled", True)),
+        )
+        return {"schedule": active_schedule_registry.upsert(rule).__dict__}
+
+    @app.delete("/schedules/{schedule_id}")
+    def delete_schedule(schedule_id: str) -> dict[str, Any]:
+        _require_admin()
+        return {"deleted": active_schedule_registry.delete(schedule_id)}
+
+    @app.post("/schedules:check")
+    def check_schedules() -> dict[str, Any]:
+        _require_admin()
+        now = datetime.now(timezone.utc)
+        triggered: list[dict[str, Any]] = []
+        for rule in due_schedules(active_schedule_registry, now):
+            payload = {
+                    "schedule_id": rule.schedule_id,
+                    "cron": rule.cron,
+                    "action": rule.action,
+                    "engagement_id": rule.engagement_id,
+                    "payload": rule.payload or {},
+                    "triggered_at": now.isoformat(),
+                }
+            if rule.engagement_id:
+                try:
+                    active_store.get_engagement(rule.engagement_id)
+                    event = active_store.append_event(
+                        rule.engagement_id,
+                        event_type="schedule.triggered",
+                        actor="system:schedules",
+                        payload=payload,
+                    )
+                    event_id = event.event_id
+                except Exception:  # noqa: BLE001 - fall back to governance audit.
+                    _audit_governance("schedule.triggered", payload, actor="system:schedules")
+                    event_id = ""
+            else:
+                _audit_governance("schedule.triggered", payload, actor="system:schedules")
+                event_id = ""
+            triggered.append(
+                {
+                    "schedule_id": rule.schedule_id,
+                    "action": rule.action,
+                    "event_id": event_id,
+                    "engagement_id": rule.engagement_id,
+                }
+            )
+        return {"checked_at": now.isoformat(), "triggered": triggered}
+
+    @app.post("/workers:register")
+    def register_worker(request: dict[str, Any]) -> dict[str, Any]:
+        worker_id = str(request.get("worker_id") or "").strip()
+        if not worker_id:
+            raise ContractViolation("worker_id is required")
+        registration = active_worker_registry.register(
+            WorkerRegistration(
+                worker_id=worker_id,
+                host=str(request.get("host") or ""),
+                pid=request.get("pid"),
+                roles=tuple(str(item) for item in (request.get("roles") or ())),
+                capabilities=tuple(str(item) for item in (request.get("capabilities") or ())),
+            )
+        )
+        return {"worker": registration.__dict__}
+
+    @app.post("/workers/{worker_id}:heartbeat")
+    def heartbeat_worker(worker_id: str) -> dict[str, Any]:
+        record = active_worker_registry.heartbeat(worker_id)
+        if record is None:
+            raise ContractViolation(f"unknown worker {worker_id}")
+        return {"worker": record.__dict__}
+
+    @app.get("/workers")
+    def list_workers() -> dict[str, Any]:
+        return {
+            "workers": [item.__dict__ for item in active_worker_registry.list()],
+            "healthy_count": len(active_worker_registry.healthy()),
+        }
+
+    @app.get("/workers:leader")
+    def worker_leader() -> dict[str, Any]:
+        leader = active_worker_registry.leader()
+        return {"leader": leader.__dict__ if leader else None}
+
+    @app.get("/notifications/rules")
+    def list_notification_rules() -> dict[str, Any]:
+        return {"rules": [rule.__dict__ for rule in active_notification_registry.list()]}
+
+    @app.put("/notifications/rules/{rule_id}")
+    def upsert_notification_rule(rule_id: str, request: dict[str, Any]) -> dict[str, Any]:
+        _require_admin()
+        rule = NotificationRule(
+            rule_id=rule_id,
+            event_types=tuple(str(item) for item in (request.get("event_types") or ())),
+            channel=str(request.get("channel") or "desktop"),
+            webhook_url=str(request.get("webhook_url") or ""),
+            enabled=bool(request.get("enabled", True)),
+            dedupe_window_seconds=int(request.get("dedupe_window_seconds") or 300),
+            rate_limit_per_hour=int(request.get("rate_limit_per_hour") or 10),
+        )
+        return {"rule": active_notification_registry.upsert(rule).__dict__}
+
+    @app.delete("/notifications/rules/{rule_id}")
+    def delete_notification_rule(rule_id: str) -> dict[str, Any]:
+        _require_admin()
+        return {"deleted": active_notification_registry.delete(rule_id)}
+
+    @app.get("/notifications/outbox")
+    def list_notification_outbox(limit: int = Query(default=100, ge=1, le=500)) -> dict[str, Any]:
+        return {"notifications": list(active_notification_outbox.list(limit=limit))}
+
+    @app.get("/secrets")
+    def list_secrets() -> dict[str, Any]:
+        _require_admin()
+        return {"secrets": list(active_secret_store.list_names())}
+
+    @app.put("/secrets/{name}")
+    def set_secret(name: str, request: dict[str, Any]) -> dict[str, Any]:
+        _require_admin()
+        value = str(request.get("value") or "")
+        if not value:
+            raise ContractViolation("secret value is required")
+        active_secret_store.set_secret(name, value)
+        _audit_governance(
+            "secret.updated",
+            {"name": name, "encrypted": True},
+            actor=str(request.get("actor_id") or "operator"),
+        )
+        return {"name": name, "encrypted": True}
+
+    @app.delete("/secrets/{name}")
+    def delete_secret(name: str) -> dict[str, Any]:
+        _require_admin()
+        deleted = active_secret_store.delete(name)
+        _audit_governance("secret.deleted", {"name": name})
+        return {"name": name, "deleted": deleted}
+
+    @app.post("/secrets:rotate")
+    def rotate_secrets() -> dict[str, Any]:
+        _require_admin()
+        result = active_secret_store.rotate()
+        _audit_governance("secret.rotated", result)
+        return result
+
+    @app.post("/retention:run")
+    def run_retention_route(
+        dry_run: bool = Query(default=True),
+        artifacts_ttl_days: int = Query(default=30, ge=1, le=3650),
+        backups_ttl_days: int = Query(default=14, ge=1, le=3650),
+    ) -> dict[str, Any]:
+        _require_admin()
+        engagement_id = "system"
+        return run_retention(
+            Path.cwd(),
+            active_store,
+            engagement_id,
+            policy=RetentionPolicy(
+                artifacts_ttl_days=artifacts_ttl_days,
+                backups_ttl_days=backups_ttl_days,
+                dry_run=dry_run,
+            ),
+            audit=lambda event_type, payload: _audit_governance(event_type, payload),
+            skip_store_event=True,
+        )
+
+    @app.get("/config/audit")
+    def list_config_audit() -> dict[str, Any]:
+        return {"snapshots": list(active_config_snapshot_store.list())}
+
+    @app.post("/config/audit/{snapshot_id}:rollback")
+    def rollback_config_snapshot(snapshot_id: str) -> dict[str, Any]:
+        _require_admin()
+        try:
+            result = active_config_snapshot_store.rollback(snapshot_id)
+        except FileNotFoundError as exc:
+            raise ContractViolation(str(exc)) from exc
+        _audit_governance("config.rolled_back", result)
+        return result
+
+    @app.get("/auth/status")
+    def auth_status() -> dict[str, Any]:
+        return {
+            "auth_required": auth_required(),
+            "auth_token_configured": bool(auth_token()),
+            "role": auth_role(),
+        }
+
+    @app.get("/playbooks")
+    def list_playbooks() -> dict[str, Any]:
+        return {"playbooks": [playbook.__dict__ for playbook in active_playbook_registry.list()]}
+
+    @app.post("/playbooks/{playbook_id}:run")
+    def run_playbook(playbook_id: str, request: dict[str, Any]) -> dict[str, Any]:
+        playbook = active_playbook_registry.get(playbook_id)
+        if playbook is None or not playbook.enabled:
+            raise ContractViolation(f"unknown or disabled playbook {playbook_id}")
+        engagement_id = str(request.get("engagement_id") or "").strip()
+        if not engagement_id:
+            raise ContractViolation("engagement_id is required")
+        active_store.get_engagement(engagement_id)
+        context = dict(request.get("context") or {})
+        run_payload = playbook_run_payload(playbook, context)
+        started = active_store.append_event(
+            engagement_id,
+            event_type="playbook.run_started",
+            actor=str(request.get("actor_id") or "operator"),
+            payload=run_payload,
+        )
+        created_tasks: list[dict[str, Any]] = []
+        for index, step in enumerate(run_payload["steps"]):
+            created = create_engagement_agent_runtime_task(
+                engagement_id,
+                AgentRuntimeTaskCreateRequest(
+                    agent_role="host_pentest" if step.get("gate") else "supervisor",
+                    title=f"Playbook {playbook.name} step {index + 1}: {step['title']}",
+                    objective=(
+                        f"Execute playbook step {index + 1} ({step['tool_id']}) with "
+                        f"arguments {json.dumps(step.get('arguments') or {}, ensure_ascii=False)}; "
+                        f"evidence_required={step.get('evidence_required')}."
+                    ),
+                    priority=70,
+                    actor_id=str(request.get("actor_id") or "operator"),
+                    metadata={
+                        "playbook_id": playbook.playbook_id,
+                        "playbook_step_index": index,
+                        "tool_id": step.get("tool_id"),
+                    },
+                ),
+            )
+            created_tasks.append(
+                {
+                    "step_index": index,
+                    "task_id": created.task.task_id,
+                    "tool_id": step.get("tool_id"),
+                }
+            )
+        return {
+            "playbook_id": playbook.playbook_id,
+            "run_event_id": started.event_id,
+            "created_tasks": created_tasks,
+            "step_count": len(run_payload["steps"]),
+        }
+
+    @app.get("/regression")
+    def list_regression_cases() -> dict[str, Any]:
+        cases = load_regression_suite(Path.cwd() / "configs" / "regression-suite.yaml")
+        return {"cases": [case.__dict__ for case in cases]}
+
+    @app.post("/regression:run")
+    def run_regression(request: dict[str, Any]) -> dict[str, Any]:
+        _require_admin()
+        cases = load_regression_suite(Path.cwd() / "configs" / "regression-suite.yaml")
+        case = next(
+            (item for item in cases if item.case_id == str(request.get("case_id") or "")),
+            None,
+        )
+        if case is None:
+            raise ContractViolation("unknown regression case id")
+        engagement_id = str(request.get("engagement_id") or "").strip() or "system"
+        payload = {
+            "case_id": case.case_id,
+            "name": case.name,
+            "target": case.target,
+            "dry_run": bool(request.get("dry_run", True)),
+            "cost_budget_usd": case.cost_budget_usd,
+            "time_budget_seconds": case.time_budget_seconds,
+        }
+        if engagement_id == "system":
+            _audit_governance(
+                "regression.run_started",
+                payload,
+                actor=str(request.get("actor_id") or "operator"),
+            )
+            event_id = ""
+        else:
+            active_store.get_engagement(engagement_id)
+            event = active_store.append_event(
+                engagement_id,
+                event_type="regression.run_started",
+                actor=str(request.get("actor_id") or "operator"),
+                payload=payload,
+            )
+            event_id = event.event_id
+        return {
+            "case": case.__dict__,
+            "event_id": event_id,
+            "dry_run": bool(request.get("dry_run", True)),
+            "note": "Real target execution happens on the Kali lab runner; this endpoint records the regression run and its budgets.",
+        }
+
+    @app.get("/regression/runs")
+    def regression_runs() -> dict[str, Any]:
+        events = tuple(
+            event
+            for engagement in active_store.list_engagements()
+            for event in active_store.list_events(engagement.engagement_id)
+            if event.event_type in {"regression.run_started", "regression.case_completed", "regression.case_failed"}
+        )
+        return summarize_regression_runs(events)
+
+    @app.middleware("http")
+    async def _governance_auth_middleware(request: Any, call_next: Any) -> Any:
+        host = str(getattr(request.url, "host", "") or "")
+        require = auth_required() or (not is_loopback_host(host) and bool(auth_token()))
+        if require:
+            ok, reason = authenticate(request)
+            if not ok:
+                return JSONResponse(status_code=401, content={"detail": reason})
+            if not origin_allowed(request):
+                return JSONResponse(status_code=403, content={"detail": "origin_not_allowed"})
+        return await call_next(request)
 
     return app
 
