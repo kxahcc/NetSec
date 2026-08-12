@@ -9,6 +9,32 @@ from types import SimpleNamespace
 from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 
 
+def test_direct_model_tools_do_not_shadow_builtin_harness_tools() -> None:
+    from collections import Counter
+
+    from agent.core.tool_registry import ToolRegistry
+    from agent.integrations.mcp import native_tool_runtime_model_tools
+    from netsec_control_plane.agent_worker_runner import _direct_model_tools
+
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    envelope = {
+        "agent_role": "host_pentest",
+        "node_phase": "host_context_bootstrap",
+        "tool_catalog": {},
+        "objective": "bootstrap host stage",
+    }
+    tools = [
+        *native_tool_runtime_model_tools(include_knowledge=True),
+        *_direct_model_tools(envelope=envelope, registry=registry, cap=64),
+    ]
+    names = [str((tool.get("function") or {}).get("name") or "") for tool in tools]
+    counts = Counter(names)
+    duplicates = {name: count for name, count in counts.items() if count > 1}
+    assert not duplicates, f"duplicate tool names sent to provider: {duplicates}"
+    assert counts["knowledge_search"] == 1
+    assert counts["tool_call"] == 1
+
+
 def test_model_call_failure_classification_schema_invalid() -> None:
     from netsec_control_plane.agent_worker_runner import _classify_model_call_failure
 

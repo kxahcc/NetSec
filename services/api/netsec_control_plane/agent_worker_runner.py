@@ -725,6 +725,18 @@ def _run_claimed_task_impl(
     tools = native_tool_runtime_model_tools(include_knowledge=True)
     if config.dynamic_bootstrap_tools:
         tools.extend(_direct_model_tools(envelope=envelope, registry=runtime.registry, cap=64))
+    # Strict providers reject duplicate function names. Built-in harness tools
+    # must win over any catalog/registry row that shadows them, and every name
+    # must appear exactly once in the payload sent to the model.
+    seen_tool_names: set[str] = set()
+    deduped_tools: list[dict[str, Any]] = []
+    for tool in tools:
+        tool_name = str((tool.get("function") or {}).get("name") or "").strip()
+        if not tool_name or tool_name in seen_tool_names:
+            continue
+        seen_tool_names.add(tool_name)
+        deduped_tools.append(tool)
+    tools = deduped_tools
     tool_schema_hash = _tool_schema_fingerprint(tools)
     recorded_schema_hash = str((task.get("metadata") or {}).get("tool_schema_hash") or "")
     if recorded_schema_hash and recorded_schema_hash != tool_schema_hash:
@@ -6297,6 +6309,8 @@ def _direct_model_tools(
         for tool in registry.to_deepseek_tools():
             function = tool.get("function") if isinstance(tool.get("function"), dict) else {}
             name = str(function.get("name") or "")
+            if not name or name in BOOTSTRAP_TOOL_IDS or name in NATIVE_KNOWLEDGE_TOOL_IDS:
+                continue
             if name in rows or (name not in product_tool_ids and name not in _role_required_tool_ids(envelope)):
                 continue
             rows[name] = {
