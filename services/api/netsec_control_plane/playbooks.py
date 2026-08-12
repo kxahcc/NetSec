@@ -138,6 +138,11 @@ def summarize_playbook_runs(events: tuple[Any, ...]) -> dict[str, Any]:
             metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
             playbook_id = str(metadata.get("playbook_id") or "")
             raw_step = metadata.get("playbook_step_index")
+            if not playbook_id:
+                nested = metadata.get("task_metadata_slice") if isinstance(metadata.get("task_metadata_slice"), dict) else {}
+                playbook_id = str(nested.get("playbook_id") or "")
+                if raw_step is None:
+                    raw_step = nested.get("playbook_step_index")
             step_index = int(raw_step) if raw_step is not None else -1
             if not playbook_id or step_index < 0:
                 continue

@@ -38,6 +38,11 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _use_text_tool_protocol,
 )
 from netsec_control_plane.costing import estimate_llm_cost  # noqa: E402
+from netsec_control_plane.conversation_memory import (  # noqa: E402
+    ConversationMemoryItem,
+    ConversationMemoryQuery,
+    _semantic_rank_items,
+)
 from netsec_control_plane.local_model_discovery import (  # noqa: E402
     discover_local_openai_compatible_endpoints,
 )
@@ -435,3 +440,44 @@ def test_g68_local_model_discovery_finds_running_endpoint() -> None:
         assert "local-model" in endpoints[0]["models"]
     finally:
         server.shutdown()
+
+
+class _CountingEmbeddingProvider:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, ...]] = []
+
+    @property
+    def provider_name(self) -> str:
+        return "counting"
+
+    def embed_texts(self, texts):
+        self.calls.append(tuple(str(text) for text in texts))
+        return tuple((1.0, float(index)) for index in range(len(texts)))
+
+
+def test_g15_semantic_recall_caches_item_embeddings() -> None:
+    from datetime import datetime, timezone
+
+    provider = _CountingEmbeddingProvider()
+    items = (
+        ConversationMemoryItem(
+            memory_id="mem-1",
+            engagement_id="eng",
+            source_event_id="ev-1",
+            role="agent",
+            actor="agent_worker",
+            event_type="agent_runtime.memory_snapshot_recorded",
+            channel="runtime_task",
+            summary="sql injection in login",
+            priority="hot",
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
+        ),
+    )
+    query = ConversationMemoryQuery(query="database query tampering", retrieval_mode="hybrid", max_items=10)
+    first, _ = _semantic_rank_items(items, query, embedding_provider=provider)
+    second, _ = _semantic_rank_items(items, query, embedding_provider=provider)
+    assert first and second
+    assert len(provider.calls) == 2
+    assert len(provider.calls[0]) == 2  # query + one item
+    assert len(provider.calls[1]) == 1  # only the query; item embedding reused

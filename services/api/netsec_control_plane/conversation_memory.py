@@ -3,12 +3,17 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import threading
 from datetime import datetime, timezone
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from netsec_v2_contracts import AgentEvent
+
+
+_EMBEDDING_CACHE: dict[str, tuple[float, ...]] = {}
+_EMBEDDING_CACHE_LOCK = threading.Lock()
 
 
 MemoryPriority = Literal["pinned", "hot", "warm", "deferred", "archived"]
@@ -532,19 +537,17 @@ def _semantic_rank_items(
             "semantic_keyword_hits": 0,
             "semantic_expansion_hits": 0,
         }
-    haystacks = [
-        " ".join(
-            [
-                item.summary,
-                item.detail,
-                item.event_type,
-                item.channel,
-                " ".join(item.tags),
-                " ".join(annotation.note for annotation in item.annotations),
-            ]
-        )
-        for item in items
-    ]
+    haystacks: list[str] = []
+    needed: list[tuple[ConversationMemoryItem, str, str]] = []
+    for item in items:
+        haystack = _semantic_haystack(item)
+        cache_key = f"{item.memory_id}:{hashlib.sha256(haystack.encode('utf-8')).hexdigest()}"
+        with _EMBEDDING_CACHE_LOCK:
+            cached = _EMBEDDING_CACHE.get(cache_key)
+        if cached is not None:
+            continue
+        needed.append((item, cache_key, haystack))
+        haystacks.append(haystack)
     try:
         vectors = embedding_provider.embed_texts((query_text, *haystacks))
     except Exception as exc:  # noqa: BLE001 - embedding failure must not break memory assembly.
@@ -568,8 +571,22 @@ def _semantic_rank_items(
             "semantic_warning": "Semantic memory recall returned an invalid vector count; fell back to keyword retrieval.",
         }
     query_vector = tuple(vectors[0])
+    item_vectors: dict[str, tuple[float, ...]] = {}
+    for index, (item, cache_key, _haystack) in enumerate(needed):
+        vector = tuple(vectors[index + 1])
+        item_vectors[item.memory_id] = vector
+        with _EMBEDDING_CACHE_LOCK:
+            _EMBEDDING_CACHE[cache_key] = vector
     scored: list[tuple[ConversationMemoryItem, float]] = []
-    for item, vector in zip(items, vectors[1:]):
+    for item in items:
+        vector = item_vectors.get(item.memory_id)
+        if vector is None:
+            haystack = _semantic_haystack(item)
+            cache_key = f"{item.memory_id}:{hashlib.sha256(haystack.encode('utf-8')).hexdigest()}"
+            with _EMBEDDING_CACHE_LOCK:
+                vector = _EMBEDDING_CACHE.get(cache_key)
+        if vector is None:
+            continue
         score = _cosine_similarity(query_vector, tuple(vector))
         scored.append((item, score))
     lowered = query_text.lower()
@@ -595,11 +612,25 @@ def _semantic_rank_items(
         "retrieval_mode_used": "hybrid",
         "semantic_recall_used": True,
         "semantic_scored_count": len(scored),
+        "semantic_cached_items": len(items) - len(needed),
         "semantic_keyword_hits": len(keyword_hits),
         "semantic_expansion_hits": min(len(semantic_hits), max(0, query.max_items - len(keyword_hits))),
         "embedding_provider": str(getattr(embedding_provider, "provider_name", "")),
         "embedding_model": str(getattr(embedding_provider, "model", "") or ""),
     }
+
+
+def _semantic_haystack(item: ConversationMemoryItem) -> str:
+    return " ".join(
+        [
+            item.summary,
+            item.detail,
+            item.event_type,
+            item.channel,
+            " ".join(item.tags),
+            " ".join(annotation.note for annotation in item.annotations),
+        ]
+    )
 
 
 def _cosine_similarity(left: tuple[float, ...], right: tuple[float, ...]) -> float:

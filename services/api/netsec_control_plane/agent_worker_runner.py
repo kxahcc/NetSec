@@ -7060,6 +7060,11 @@ def _post_tool_loop_turn(
                 "host_run_id": task.get("host_run_id"),
                 "worker_runner": "agent_worker_runner",
                 "worker_lease_id": lease_id,
+                "task_metadata_slice": {
+                    key: value
+                    for key, value in ((task.get("metadata") or {}).items())
+                    if key in {"playbook_id", "playbook_step_index", "model_hint"}
+                },
                 "knowledge_retrieval_guard": (
                     dict((task.get("metadata") or {}).get("knowledge_retrieval_guard") or {})
                     if isinstance(task.get("metadata"), dict)
