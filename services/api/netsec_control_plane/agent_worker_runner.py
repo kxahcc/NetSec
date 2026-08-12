@@ -9,6 +9,7 @@ import hashlib
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.error import HTTPError
@@ -817,16 +818,15 @@ def _run_claimed_task_impl(
             break
         token_budget = _safe_int(provider_meta.get("per_run_token_budget"), default=0)
         max_output_tokens = _safe_int(provider_meta.get("max_output_tokens"), default=0)
-        estimated_request_tokens = _estimate_llm_request_tokens(
+        context_compacted = False
+        messages, estimated_request_tokens, context_compacted = _compact_message_history_for_budget(
             messages,
             tools,
-            max_output_tokens=max_output_tokens,
-        )
-        if not _token_budget_allows(
             used_tokens=total_llm_tokens,
             budget_tokens=token_budget,
-            estimated_request_tokens=estimated_request_tokens,
-        ):
+            max_output_tokens=max_output_tokens,
+        )
+        if messages is None:
             final_status = "deferred"
             final_summary = _localized(
                 envelope,
@@ -867,6 +867,8 @@ def _run_claimed_task_impl(
                     "used_tokens": total_llm_tokens,
                     "estimated_request_tokens": estimated_request_tokens,
                     "request_skipped": True,
+                    "context_compaction_attempted": True,
+                    "context_compaction_insufficient": True,
                 },
             )
             break
@@ -903,7 +905,22 @@ def _run_claimed_task_impl(
                 f"正在调用 {trace.provider or 'LLM'} / {trace.model or 'default model'}。",
                 f"Calling {trace.provider or 'LLM'} / {trace.model or 'default model'}.",
             ),
+            metadata={"context_compacted": context_compacted} if context_compacted else None,
         )
+        heartbeat_stop = threading.Event()
+        heartbeat_thread = threading.Thread(
+            target=_heartbeat_during_model_call,
+            args=(client, config, task_path),
+            kwargs={
+                "lease_id": lease_id,
+                "holder_id": holder_id,
+                "turn_index": turn_index,
+                "stop_event": heartbeat_stop,
+            },
+            name=f"netsec-model-heartbeat-{task_id[-12:]}",
+            daemon=True,
+        )
+        heartbeat_thread.start()
         try:
             interrupt_requested, interrupt_reason = agent_task_interrupt_requested(
                 config.engagement_id,
@@ -1273,6 +1290,9 @@ def _run_claimed_task_impl(
                 conversation_id=str(task.get("conversation_id") or ""),
                 graph_run_id=str(task.get("graph_run_id") or ""),
             )
+        finally:
+            heartbeat_stop.set()
+            heartbeat_thread.join(timeout=2.0)
 
         trace.stage = "model_response_processing"
         tool_calls = tuple(getattr(result, "tool_calls", ()) or ())
@@ -6358,6 +6378,7 @@ def _post_model_call_event(
     error_message: str = "",
     retryable: bool = False,
     summary: str = "",
+    metadata: dict[str, Any] | None = None,
 ) -> bool:
     """Emit progress without making observability a Worker failure boundary."""
 
@@ -6391,6 +6412,7 @@ def _post_model_call_event(
                     "role": str(provider_meta.get("role") or ""),
                     "backend": str(provider_meta.get("resolved_backend") or provider_meta.get("backend") or ""),
                     "fallback_count": _safe_int(provider_meta.get("fallback_count"), default=0),
+                    **(metadata or {}),
                 },
             },
         )
@@ -6842,6 +6864,37 @@ def _heartbeat_task(
         )
     except Exception:
         return
+
+
+_MODEL_CALL_HEARTBEAT_INTERVAL_SECONDS = 120.0
+
+
+def _heartbeat_during_model_call(
+    client: JsonHttpClient,
+    config: AgentWorkerRunnerConfig,
+    task_path: str,
+    *,
+    lease_id: str,
+    holder_id: str,
+    turn_index: int,
+    stop_event: threading.Event,
+) -> None:
+    """Keep the lease fresh while a long model call is streaming or blocking.
+
+    A provider request can take longer than the stale-lease threshold (300s);
+    without mid-call heartbeats the control plane would reap the lease and the
+    worker's next report would be rejected as a 409 conflict (G27).
+    """
+
+    while not stop_event.wait(_MODEL_CALL_HEARTBEAT_INTERVAL_SECONDS):
+        _heartbeat_task(
+            client,
+            config,
+            task_path,
+            lease_id=lease_id,
+            holder_id=holder_id,
+            turn_index=turn_index,
+        )
 
 
 def _post_runner_heartbeat(
@@ -8718,9 +8771,43 @@ def _default_runner_id() -> str:
     return f"{safe_host}-{os.getpid()}"
 
 
-def _estimate_tokens(messages: list[dict[str, Any]]) -> int:
-    text = json.dumps(messages, ensure_ascii=False, default=str)
-    return max(1, len(text) // 4)
+def _estimate_tokens(value: Any) -> int:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+    return max(1, _estimate_text_tokens(text))
+
+
+def _estimate_text_tokens(text: str) -> int:
+    """Estimate provider tokens with a real tokenizer when available.
+
+    tiktoken's cl100k_base is a close approximation for OpenAI-compatible
+    endpoints (DeepSeek and most domestic gateways); when it is not installed
+    the fallback is CJK-aware (Chinese characters cost ~1 token each) instead
+    of the old ``chars // 4`` heuristic that badly undercounted CJK text.
+    """
+
+    tokenizer = _cached_tokenizer()
+    if tokenizer is not None:
+        try:
+            return max(1, len(tokenizer.encode(text)))
+        except Exception:  # noqa: BLE001 - estimator must never fail a call.
+            pass
+    cjk_chars = sum(
+        1
+        for ch in text
+        if "\u4e00" <= ch <= "\u9fff" or "\u3000" <= ch <= "\u303f" or "\uff00" <= ch <= "\uffef"
+    )
+    other_chars = max(0, len(text) - cjk_chars)
+    return max(1, int(cjk_chars * 1.1 + other_chars / 4))
+
+
+@lru_cache(maxsize=1)
+def _cached_tokenizer() -> Any:
+    try:
+        import tiktoken  # type: ignore[import-not-found]
+
+        return tiktoken.get_encoding("cl100k_base")
+    except Exception:  # noqa: BLE001 - optional dependency.
+        return None
 
 
 def _estimate_llm_request_tokens(
@@ -8747,6 +8834,77 @@ def _token_budget_allows(
     if budget_tokens <= 0:
         return True
     return max(0, used_tokens) + max(0, estimated_request_tokens) <= budget_tokens
+
+
+# Trailing assistant/tool messages kept whole while compacting; older turns
+# collapse into one bounded summary message (G2/G20).
+_COMPACTION_TAIL_SIZES = (10, 6, 4, 2, 0)
+
+
+def _message_text(message: dict[str, Any]) -> str:
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    return json.dumps(content, ensure_ascii=False, default=str) if content is not None else ""
+
+
+def _compact_message_history_for_budget(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    *,
+    used_tokens: int,
+    budget_tokens: int,
+    max_output_tokens: int,
+) -> tuple[list[dict[str, Any]] | None, int, bool]:
+    """Compress the in-claim history when the next request exceeds the budget.
+
+    Returns ``(messages, estimate, compacted)``.  The oldest turns are pruned
+    and folded into one bounded summary message; only when even the most
+    aggressive compaction cannot fit the remaining budget does the caller
+    defer (G2/G20: prune -> summarise -> defer, never defer first).
+    """
+
+    if budget_tokens <= 0:
+        return (
+            messages,
+            _estimate_llm_request_tokens(messages, tools, max_output_tokens=max_output_tokens),
+            False,
+        )
+    current = _estimate_llm_request_tokens(messages, tools, max_output_tokens=max_output_tokens)
+    if _token_budget_allows(
+        used_tokens=used_tokens,
+        budget_tokens=budget_tokens,
+        estimated_request_tokens=current,
+    ):
+        return messages, current, False
+    preamble = 2 if len(messages) >= 2 else len(messages)
+    for tail_size in _COMPACTION_TAIL_SIZES:
+        if tail_size >= len(messages) - preamble:
+            continue
+        tail = messages[-tail_size:] if tail_size else []
+        prefix = messages[preamble : len(messages) - tail_size] if tail_size else messages[preamble:]
+        summaries: list[str] = []
+        for message in prefix:
+            text = _message_text(message).strip()
+            if not text:
+                continue
+            role = str(message.get("role") or "")
+            label = "tool" if role == "tool" else "assistant"
+            summaries.append(f"{label}: {text[:600]}")
+        summary_block = (
+            "== Compressed earlier turns (observations remain in envelopes) ==\n"
+            + "\n".join(summaries[-12:])
+            + "\n== End compressed history =="
+        )
+        compacted = [*messages[:preamble], {"role": "user", "content": summary_block}, *tail]
+        estimate = _estimate_llm_request_tokens(compacted, tools, max_output_tokens=max_output_tokens)
+        if _token_budget_allows(
+            used_tokens=used_tokens,
+            budget_tokens=budget_tokens,
+            estimated_request_tokens=estimate,
+        ):
+            return compacted, estimate, True
+    return None, current, False
 
 
 def _remaining_tool_call_budget(*, used_calls: int, max_calls: int) -> int:
