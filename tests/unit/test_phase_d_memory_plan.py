@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -13,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
 
 from netsec_control_plane import create_app  # noqa: E402
+from netsec_control_plane.project_memory import LocalProjectMemoryStore  # noqa: E402
 from netsec_control_plane.agent_worker_runner import _initial_messages  # noqa: E402
 from netsec_control_plane.conversation_memory import build_conversation_memory_snapshot  # noqa: E402
 from netsec_v2_contracts import AgentEvent  # noqa: E402
@@ -58,40 +60,42 @@ def test_g3_memory_snapshot_becomes_semantic_memory_item() -> None:
 
 
 def test_g58_project_memory_put_get_and_envelope_injection() -> None:
-    client = TestClient(create_app())
-    put = client.put(
-        "/project-memory",
-        json={
-            "actor_id": "operator",
-            "sections": [
-                {
-                    "id": "rules",
-                    "title": "Project rules",
-                    "content": "Never test outside approved scope. Prefer non-destructive probes.",
-                }
-            ],
-        },
-    )
-    assert put.status_code == 200
-    got = client.get("/project-memory").json()
-    assert got["sections"][0]["id"] == "rules"
+    with tempfile.TemporaryDirectory() as temp_dir:
+        project_store = LocalProjectMemoryStore(Path(temp_dir) / "project-memory.json")
+        client = TestClient(create_app(project_memory_store=project_store))
+        put = client.put(
+            "/project-memory",
+            json={
+                "actor_id": "operator",
+                "sections": [
+                    {
+                        "id": "rules",
+                        "title": "Project rules",
+                        "content": "Never test outside approved scope. Prefer non-destructive probes.",
+                    }
+                ],
+            },
+        )
+        assert put.status_code == 200
+        got = client.get("/project-memory").json()
+        assert got["sections"][0]["id"] == "rules"
 
-    client.post("/engagements", json={"engagement_id": "eng-proj-mem-1", "root_domains": ["example.test"]})
-    created = client.post(
-        "/engagements/eng-proj-mem-1/agent-runtime/tasks",
-        json={
-            "agent_role": "web_asset_intelligence",
-            "worker_kind": "web_surface",
-            "title": "project memory task",
-            "objective": "verify project memory in envelope",
-            "actor_id": "operator",
-        },
-    )
-    task_id = created.json()["task"]["task_id"]
-    envelope = client.get(
-        f"/engagements/eng-proj-mem-1/agent-runtime/tasks/{task_id}/execution-envelope?actor_id=operator"
-    ).json()["execution_envelope"]
-    assert envelope["project_memory"][0]["id"] == "rules"
+        client.post("/engagements", json={"engagement_id": "eng-proj-mem-1", "root_domains": ["example.test"]})
+        created = client.post(
+            "/engagements/eng-proj-mem-1/agent-runtime/tasks",
+            json={
+                "agent_role": "web_asset_intelligence",
+                "worker_kind": "web_surface",
+                "title": "project memory task",
+                "objective": "verify project memory in envelope",
+                "actor_id": "operator",
+            },
+        )
+        task_id = created.json()["task"]["task_id"]
+        envelope = client.get(
+            f"/engagements/eng-proj-mem-1/agent-runtime/tasks/{task_id}/execution-envelope?actor_id=operator"
+        ).json()["execution_envelope"]
+        assert envelope["project_memory"][0]["id"] == "rules"
 
 
 def test_g45_plan_ledger_aggregates_turns_and_memory_segments() -> None:
