@@ -53,9 +53,42 @@ class ConversationTimelineResponse(BaseModel):
     engagement_id: str
     mission_id: str
     conversation_id: str
-    events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
+    events: tuple["ConversationTimelineEvent", ...] = Field(default_factory=tuple)
     action_requests: tuple[ActionRequest, ...] = Field(default_factory=tuple)
     event_cursor: str = ""
+
+
+class ConversationTimelineEvent(BaseModel):
+    """Lightweight timeline event with identity, safe for read-model endpoints."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: str
+    event_type: str
+    actor: str
+    created_at: datetime
+    payload: dict[str, Any] = Field(default_factory=dict)
+    sequence_id: int = 0
+    run_id: str = ""
+    mission_id: str = ""
+    conversation_id: str = ""
+    graph_run_id: str = ""
+
+
+def _timeline_event_view(event: Any) -> ConversationTimelineEvent:
+    payload = event.payload if isinstance(event.payload, dict) else {}
+    return ConversationTimelineEvent(
+        event_id=str(getattr(event, "event_id", "") or ""),
+        event_type=str(getattr(event, "event_type", "") or ""),
+        actor=str(getattr(event, "actor", "") or ""),
+        created_at=getattr(event, "created_at", datetime.now(timezone.utc)),
+        payload=payload,
+        sequence_id=int(getattr(event, "sequence_id", 0) or 0),
+        run_id=str(getattr(event, "run_id", "") or ""),
+        mission_id=str(getattr(event, "mission_id", "") or ""),
+        conversation_id=str(getattr(event, "conversation_id", "") or ""),
+        graph_run_id=str(getattr(event, "graph_run_id", "") or ""),
+    )
 
 
 class ActionRequestListResponse(BaseModel):
@@ -549,7 +582,7 @@ def conversation_timeline(
         return not event.conversation_id or event.conversation_id not in mission_product_conversation_ids
 
     scoped_events = tuple(
-        event
+        _timeline_event_view(event)
         for event in events
         if belongs_to_timeline(event)
     )

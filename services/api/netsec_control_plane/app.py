@@ -4368,7 +4368,7 @@ def create_app(
         return conversation_timeline(
             projection=projection,
             conversation_id=conversation_id,
-            events=active_store.list_recent_event_views(engagement_id, limit=600),
+            events=active_store.list_recent_events(engagement_id, limit=600),
         )
 
     @app.get(
@@ -32254,6 +32254,8 @@ _STATEFUL_EVENT_PREFIXES = (
     "operator_intake",
     "stage1",
     "flow_state",
+    "report.",
+    "conversation.",
     "agent_runtime.task_created",
     "agent_runtime.task_leased",
     "agent_runtime.task_updated",
@@ -32300,7 +32302,14 @@ def _build_flow_state(
     model_provider: ModelProviderStatus | None,
     events: tuple[AgentEvent, ...] = (),
 ) -> FlowStateResponse:
-    signature = _stateful_event_signature(events)
+    # The model provider is an input to the flow metrics: background/probe
+    # paths build flow with ``None`` (showing "invalid"), while report and
+    # readiness paths resolve the real provider.  Include it in the cache key
+    # so one path can never serve another path's model identity.
+    provider = getattr(model_provider, "provider", "") or ""
+    model = getattr(model_provider, "model", "") or ""
+    model_signature = f"{provider}/{model}" if provider or model else "none"
+    signature = f"{_stateful_event_signature(events)}:{model_signature}"
     cached = _cached_flow_state(engagement_id, signature, time.monotonic())
     if cached is not None:
         return cached

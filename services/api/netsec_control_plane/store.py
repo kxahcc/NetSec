@@ -73,6 +73,10 @@ class AgentEventView:
     created_at: datetime
     payload: dict[str, Any] = field(default_factory=dict)
     sequence_id: int = 0
+    run_id: str = ""
+    mission_id: str = ""
+    conversation_id: str = ""
+    graph_run_id: str = ""
 
 
 def _utc_now() -> datetime:
@@ -640,6 +644,10 @@ class InMemoryControlPlaneStore:
                 created_at=event.created_at,
                 payload=event.payload if event.event_type in relevant else {},
                 sequence_id=index,
+                run_id=event.run_id or "",
+                mission_id=event.mission_id or "",
+                conversation_id=event.conversation_id or "",
+                graph_run_id=event.graph_run_id or "",
             )
             for index, event in enumerate(events)
         )

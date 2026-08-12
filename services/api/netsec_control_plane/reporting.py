@@ -1245,6 +1245,17 @@ def _markdown_report(report: EngagementReportResponse) -> str:
         "",
         f"{'来源 SHA-256' if zh else 'Source SHA-256'}: `{report.source_sha256}`",
         "",
+    ]
+    model_label = _report_model_label(report.metrics)
+    if model_label:
+        lines.extend(
+            [
+                f"{'生成模型' if zh else 'Model'}: `{model_label}`",
+                "",
+            ]
+        )
+    lines.extend(
+        [
         "## 执行摘要" if zh else "## Executive summary",
         "",
         report.executive_summary,
@@ -1253,10 +1264,19 @@ def _markdown_report(report: EngagementReportResponse) -> str:
         "",
         *[f"- {item}" for item in report.safety_boundary],
         "",
-    ]
+        ]
+    )
     for section in report.sections:
         lines.extend(_markdown_section(section, response_language=report.response_language))
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _report_model_label(metrics: dict[str, Any]) -> str:
+    provider = str(metrics.get("model_provider") or "").strip()
+    model = str(metrics.get("model") or "").strip()
+    if provider and model:
+        return f"{provider}/{model}"
+    return provider or model
 
 
 def _markdown_section(section: ReportSection, *, response_language: ResponseLanguage = "en-US") -> list[str]:

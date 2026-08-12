@@ -890,41 +890,13 @@ def materializable_tasks_from_snapshot(
     resolved_plan_id = plan_id or _task_id("runtime_plan", snapshot.engagement_id, snapshot.current_phase, uuid4().hex[:8])
     for task in snapshot.tasks:
         if _task_is_projection_only(task):
-            # Projection-only tasks are the flow's planned board, not executable
-            # records.  Materializing a plan must convert them into real
-            # Agent-Worker claimable tasks instead of skipping them, otherwise
-            # Stage 1/Stage 2 workers (supervisor, safe_validation,
-            # host_handoff, ...) are never actually runnable.
-            if worker_filter and task.worker_kind not in worker_filter:
-                skipped.append(task.task_id)
-                continue
-            if not request.include_supervisor and task.worker_kind == "supervisor":
-                skipped.append(task.task_id)
-                continue
-            if not request.include_completed and task.status == "completed":
-                skipped.append(task.task_id)
-                continue
-            selected.append(
-                task.model_copy(
-                    update={
-                        "metadata": {
-                            **task.metadata,
-                            **(  # The judge validates every input ref; bind
-                                # available engagement evidence automatically so
-                                # it does not depend on a supervisor-only action.
-                                {"input_evidence_refs": list(evidence_refs)}
-                                if task.worker_kind == "evidence_judge"
-                                else {}
-                            ),
-                            "source": "runtime_worker_plan",
-                            "execution_owner": "agent_worker",
-                            "materialized_from_projection": True,
-                            "runtime_plan_id": resolved_plan_id,
-                            "runtime_plan_reason": request.reason,
-                        }
-                    }
-                )
-            )
+            # Projection-only tasks are the flow's planned board, not
+            # executable records.  The authoritative LangGraph production
+            # handler is the only creator of real runtime tasks; a plan or
+            # scheduler tick must never promote a projection into a claimable
+            # task (that was the historical dual-track bug that made the board
+            # show phantom runnable work).
+            skipped.append(task.task_id)
             continue
         if len(selected) >= request.max_tasks:
             skipped.append(task.task_id)

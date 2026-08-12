@@ -124,6 +124,49 @@ def test_embedded_worker_continues_global_graph_after_host_graph_completes() -> 
     assert calls[1][0].endswith("/agent-framework/graph:run")
 
 
+def test_embedded_worker_parks_global_graph_while_global_task_is_deferred() -> None:
+    """G25: a deferred global task must keep the authoritative graph parked."""
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test"))
+    calls: list[str] = []
+
+    class _Client:
+        def get_json(self, path: str) -> dict[str, object]:
+            assert path.endswith("/agent-runtime")
+            return {
+                "tasks": [
+                    {
+                        "task_id": "stage1-web-deferred",
+                        "host_run_id": "",
+                        "status": "deferred",
+                        "metadata": {
+                            "source": "agent_framework_service_handler",
+                            "graph_node_id": "web_surface_assessment",
+                        },
+                    }
+                ]
+            }
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            calls.append(path)
+            return {}
+
+    daemon._continue_authoritative_graphs(
+        _Client(),
+        engagement_id="eng-deferred",
+        tasks=(
+            SimpleNamespace(
+                task_id="stage1-web-deferred",
+                host_run_id="",
+                mission_id="",
+                conversation_id="",
+                graph_run_id="",
+            ),
+        ),
+    )
+    assert calls == []
+
+
 def test_embedded_worker_continues_one_canonical_global_graph_without_child_lineage() -> None:
     daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test"))
     calls: list[tuple[str, dict[str, object]]] = []

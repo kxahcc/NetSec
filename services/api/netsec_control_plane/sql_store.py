@@ -647,31 +647,25 @@ class SqlControlPlaneStore:
                     events.c.event_type,
                     events.c.actor,
                     events.c.created_at,
+                    events.c.event,
                 )
                 .where(events.c.engagement_id == engagement_id)
                 .order_by(events.c.sequence_id.desc())
                 .limit(max(1, min(int(limit), 20000)))
             ).all()
             rows = list(reversed(rows))
-            payload_by_id: dict[str, dict[str, Any]] = {}
-            relevant_ids = [row.event_id for row in rows if row.event_type in relevant]
-            if relevant_ids:
-                payload_rows = conn.execute(
-                    select(events.c.event_id, events.c.event).where(
-                        events.c.event_id.in_(relevant_ids)
-                    )
-                ).all()
-                for event_id, payload in payload_rows:
-                    if isinstance(payload, dict):
-                        payload_by_id[event_id] = payload
         return tuple(
             AgentEventView(
                 event_id=row.event_id,
                 event_type=row.event_type,
                 actor=row.actor,
                 created_at=row.created_at,
-                payload=payload_by_id.get(row.event_id, {}),
+                payload=row.event.get("payload", {}) if row.event_type in relevant and isinstance(row.event, dict) else {},
                 sequence_id=row.sequence_id,
+                run_id=str(row.event.get("run_id") or "") if isinstance(row.event, dict) else "",
+                mission_id=str(row.event.get("mission_id") or "") if isinstance(row.event, dict) else "",
+                conversation_id=str(row.event.get("conversation_id") or "") if isinstance(row.event, dict) else "",
+                graph_run_id=str(row.event.get("graph_run_id") or "") if isinstance(row.event, dict) else "",
             )
             for row in rows
         )
