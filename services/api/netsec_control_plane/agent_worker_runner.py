@@ -6712,6 +6712,14 @@ def _initial_messages(
                 "action_mark_executed after it completes, and action_rollback with a note when compensation "
                 "is performed."
             ),
+            "skill_usage_policy": (
+                "Use skill_search/skill_suggest/skill_chain to discover relevant skills for the current "
+                "phase. After selecting the 1-3 most relevant hits (WSTG procedures, credential-leak "
+                "search, CAPTCHA handling, file-upload validation, etc.), you MUST call skill_load with the "
+                "exact name to read the full body before performing the corresponding target action. A "
+                "skill summary in search results is metadata, not the procedure. Only skip loading when the "
+                "search result explicitly says the body is already loaded in this context."
+            ),
             "agent_coordination": (
                 "You can organize work with other Agents through the agent_* tools. "
                 "Before spawning, call agent_view_graph to avoid duplicating an existing specialist. "
