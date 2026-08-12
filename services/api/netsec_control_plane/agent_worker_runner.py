@@ -7103,6 +7103,35 @@ def _classify_model_call_failure(exc: Exception) -> dict[str, Any]:
     }
 
 
+def _bounded_model_tool_call(item: Any) -> Any:
+    """Bound every string field a model can author inside a tool-call record.
+
+    The control-plane contract caps ``output_summary`` at 1600 characters and
+    other narrative fields at 2000. Models occasionally paste long command
+    output or evidence into their self-reported tool calls; without bounding,
+    the worker report fails with ``string_too_long`` and the whole node is
+    marked failed during ``runtime_state_commit``.
+    """
+
+    if isinstance(item, str):
+        return _bounded_text(item, 2000)
+    if not isinstance(item, dict):
+        return item
+    bounded: dict[str, Any] = {}
+    for key, value in item.items():
+        if key == "output_summary":
+            bounded[key] = _bounded_text(str(value), 1600)
+        elif isinstance(value, str):
+            bounded[key] = _bounded_text(value, 2000)
+        elif isinstance(value, (list, tuple)):
+            bounded[key] = [_bounded_model_tool_call(part) for part in value]
+        elif isinstance(value, dict):
+            bounded[key] = _bounded_model_tool_call(value)
+        else:
+            bounded[key] = value
+    return bounded
+
+
 def _post_tool_loop_turn(
     client: JsonHttpClient,
     config: AgentWorkerRunnerConfig,
@@ -7127,6 +7156,7 @@ def _post_tool_loop_turn(
     release_lease: bool,
     metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    bounded_tool_calls = tuple(_bounded_model_tool_call(item) for item in tool_calls)
     return client.post_json(
         f"{task_path}/tool-loop:turn",
         {
@@ -7136,7 +7166,7 @@ def _post_tool_loop_turn(
             "llm_message": redact_secrets(llm_message),
             "thought_summary": _bounded_text(_thought_summary(llm_message), 2000),
             "chosen_action": _chosen_action(tool_calls, status=status),
-            "tool_calls": [redact_secrets(item) for item in tool_calls],
+            "tool_calls": [redact_secrets(item) for item in bounded_tool_calls],
             "tool_result_envelopes": [redact_secrets(item) for item in tool_result_envelopes],
             "evidence_refs": [],
             "evidence_judgements": list(evidence_judgements),
