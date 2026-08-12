@@ -224,7 +224,7 @@ tools:
   - id: http_replay
     binary: netsec-web-traffic
     category: web_validation
-    phases: [web_validation, exploitation_validation]
+    phases: [web_attack_channel_review, web_existence_validation, web_access_validation, web_enumeration, validation]
     min_mode: safe_mode
     risk_level: low
     timeout_seconds: 30
@@ -248,7 +248,7 @@ tools:
   - id: http_intruder
     binary: netsec-web-traffic
     category: web_validation
-    phases: [web_validation, exploitation_validation]
+    phases: [web_attack_channel_review, web_existence_validation, web_access_validation, web_enumeration, validation]
     min_mode: safe_mode
     risk_level: low
     timeout_seconds: 60
@@ -282,7 +282,7 @@ tools:
   - id: http_replay_workflow
     binary: netsec-web-traffic
     category: web_validation
-    phases: [web_validation, exploitation_validation]
+    phases: [web_attack_channel_review, web_existence_validation, web_access_validation, web_enumeration, validation]
     min_mode: safe_mode
     risk_level: medium
     timeout_seconds: 60
@@ -491,7 +491,7 @@ tools:
   - id: poc_contract_create
     binary: netsec-control-plane
     category: poc_validation
-    phases: [exploitation_validation]
+    phases: [poc_strategy_selection, command_primitive_verification, rce_confirmation, validation]
     min_mode: safe_mode
     risk_level: low
     timeout_seconds: 20
@@ -516,7 +516,7 @@ tools:
   - id: poc_contract_verify
     binary: netsec-control-plane
     category: poc_validation
-    phases: [exploitation_validation]
+    phases: [poc_strategy_selection, command_primitive_verification, rce_confirmation, validation]
     min_mode: safe_mode
     risk_level: low
     timeout_seconds: 30
@@ -535,7 +535,7 @@ tools:
   - id: poc_contract_list
     binary: netsec-control-plane
     category: poc_validation
-    phases: [exploitation_validation]
+    phases: [poc_strategy_selection, command_primitive_verification, rce_confirmation, validation]
     min_mode: safe_mode
     risk_level: low
     timeout_seconds: 20
@@ -549,7 +549,7 @@ tools:
   - id: poc_sandbox_run
     binary: internal
     category: poc_validation
-    phases: [exploitation_validation]
+    phases: [poc_strategy_selection, command_primitive_verification, rce_confirmation, validation]
     min_mode: manual_review
     risk_level: high
     timeout_seconds: 120
