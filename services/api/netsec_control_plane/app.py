@@ -26450,17 +26450,26 @@ def create_app(
             )
 
         def knowledge_step() -> None:
-            if active_knowledge_sql_store is None:
-                return
-            active_knowledge_sql_store.search(
-                "login sql injection",
-                embedding_provider=active_knowledge_embedding_provider,
+            _search_agent_knowledge(
+                KnowledgeQuery(query="login sql injection", max_results=4),
+                knowledge_registry=active_knowledge_registry,
+                knowledge_sql_store=active_knowledge_sql_store,
+                knowledge_embedding_provider=active_knowledge_embedding_provider,
+                knowledge_catalog_store=active_knowledge_catalog_store,
             )
+
+        def assessment_step() -> None:
+            active_store.get_web_assessment(engagement_id)
+
+        def host_runs_step() -> None:
+            active_store.list_host_runs(engagement_id)
 
         timed("skills", skills_step)
         timed("tool_catalog", tool_catalog_step)
         timed("conversation_memory", memory_step)
         timed("knowledge_search", knowledge_step)
+        timed("web_assessment", assessment_step)
+        timed("host_runs", host_runs_step)
         return {"status": "ok", "breakdown": breakdown}
 
     @app.get("/playbooks")
