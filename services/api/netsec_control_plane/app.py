@@ -24413,7 +24413,7 @@ def create_app(
         ):
             if field_name in graph_state:
                 updates[field_name] = graph_state.get(field_name) or ""
-        for field_name in (
+        cumulative_ref_fields = (
             "service_finding_refs",
             "hypothesis_refs",
             "work_order_refs",
@@ -24433,6 +24433,17 @@ def create_app(
             "skill_refs",
             "loaded_skill_names",
             "tool_manifest_hashes",
+        )
+        for field_name in cumulative_ref_fields:
+            if field_name in graph_state:
+                # Cumulative reference lanes must never lose facts discovered
+                # by later worker generations. The freshly assembled base
+                # state (events -> refs) is the authoritative floor; the
+                # checkpoint can only add to it.
+                updates[field_name] = _dedupe_preserve_order(
+                    (*getattr(base, field_name, ()), *(graph_state.get(field_name) or ()))
+                )
+        for field_name in (
             "pending_gate_ids",
             "repair_actions",
             "blockers",
