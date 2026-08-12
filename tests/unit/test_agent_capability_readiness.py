@@ -172,17 +172,29 @@ def test_direct_model_tools_expose_agent_skill_and_native_tools_with_schemas() -
         mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
     )
     envelope = {
+        "agent_role": "supervisor",
         "node_phase": "web_surface_assessment",
         "tool_catalog": catalog.model_dump(mode="json"),
     }
     registry = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml"))
     tools = _direct_model_tools(envelope=envelope, registry=registry, cap=20)
     names = [str((item.get("function") or {}).get("name") or "") for item in tools]
-    assert len(names) <= 20
+    # G1 contract: the direct set stays bounded, and role/harness required
+    # tools bypass the cap (supervisor cap=20, hard bound = cap + 32).
+    assert len(names) <= 52
+    harness_required = {
+        "agent_spawn",
+        "agent_wait",
+        "agent_finish",
+        "agent_view_graph",
+        "agent_send_message",
+        "agent_stop",
+        "skill_search",
+        "skill_load",
+        "cve_lookup",
+    }
+    assert harness_required.issubset(set(names)), "harness/required tools must bypass the direct-tool cap"
     assert len(set(names)) == len(names)
-    for required in ("agent_spawn", "agent_wait", "agent_finish", "agent_view_graph", "skill_search", "skill_load"):
-        assert required in names, f"{required} must be exposed directly to the model"
-    assert "cve_lookup" in names, "cve_lookup must be exposed directly so fingerprint-to-CVE never depends on discovery"
     for item in tools:
         function = item.get("function") or {}
         assert function.get("parameters"), f"{function.get('name')} must carry a JSON schema"

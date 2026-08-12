@@ -98,8 +98,14 @@ def test_runtime_defaults_register_server_approval_gated_mcp_connectors(tmp_path
     assert connectors["github-security"].command == ("npx", "-y", "github-security-mcp@0.1.0")
     assert connectors["cve"].command == ("npx", "-y", "cve-mcp@0.2.0")
     assert connectors["osint"].command == ("npx", "-y", "osint-mcp-server@0.2.0")
-    assert all(not item.enabled for item in connectors.values())
-    assert all(item.approval_status == "pending" for item in connectors.values())
+    # Defaults are approval-gated: only the reviewed CVE enrichment connector
+    # is enabled+approved; optional connectors stay pending and disabled.
+    assert not connectors["github-security"].enabled
+    assert connectors["github-security"].approval_status == "pending"
+    assert connectors["cve"].enabled
+    assert connectors["cve"].approval_status == "approved"
+    assert not connectors["osint"].enabled
+    assert connectors["osint"].approval_status == "pending"
 
 
 def test_mcp_tools_list_refresh_atomically_removes_stale_catalog_entries(tmp_path: Path) -> None:
