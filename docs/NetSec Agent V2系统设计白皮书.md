@@ -106,6 +106,8 @@ flowchart LR
 
 ### 2.1 Agent 运行时三层模型（基础层 / 编排层 / 增强层）
 
+说明：本章开头的“架构分层职责”描述系统部署拓扑（操作层 → 数据层）；本节的三层模型描述 Agent 运行时的认知与执行结构，两者是不同视角，共同构成总体架构。
+
 从 Agent 工程实现的角度，系统把运行时划分为三层：基础层（L0）、编排层（L1）与增强层（L2）。层与层之间只通过明确的契约交互：增强层把方法与外部能力交给上下文；编排层决定何时、以什么顺序调用模型与工具；基础层保证每一次模型调用前后的事件、状态、预算与可观测性完整。LLM Provider 位于三层之下，作为被统一路由的外部依赖。
 
 ```mermaid
@@ -170,7 +172,7 @@ sequenceDiagram
     LG->>LG: 推进后继节点（连续 advance）
     LG->>EJ: Evidence Judge 评审（聚焦证据子集）
     LG->>R: 报告 Recovery 落库（mission 级草稿）
-    R-->>W: 审核→提交→定稿
+    R-->>W: 审核、提交、定稿
 ```
 
 | 阶段 | 系统动作 | 关键约束 |
@@ -433,8 +435,8 @@ flowchart LR
     Canary[Canary 双通道] --> Judge
     Diff[结构化差分 - artifact 复核] --> Judge
     Judge --> Verdict{已确认}
-    Verdict -- 否 --> Journal
-    Verdict -- 是 --> Report[证据升级 - 报告]
+    Verdict --> Journal[回退重验]
+    Verdict --> Report[证据升级 - 报告]
 ```
 
 ### 6.1 Evidence Judge 与独立复核
@@ -571,7 +573,7 @@ MCP 是外部能力边界，接入与治理路线：
 | 4 | 用户审核 | 服务器来源、启动方式、完整能力目录 |
 | 5 | 服务器级批准与启用 | 当前及以后发现的工具整体可用 |
 
-每个 MCP 子进程只接收该连接器允许的密钥；MCP 公共情报按 Knowledge 处理，不能自动升级为目标观察证据。 MCP resources 由系统读取并暴露为上下文资源，与工具目录同受服务器级批准治理；连接器离线时，上下文会提示可用的原生替代工具，而不是静默失败。
+每个 MCP 子进程只接收该连接器允许的密钥；MCP 公共情报按 Knowledge 处理，不能自动升级为目标观察证据。MCP resources 由系统读取并暴露为上下文资源，与工具目录同受服务器级批准治理；连接器离线时，上下文会提示可用的原生替代工具，而不是静默失败。
 
 ## 9. 动作治理与授权边界
 
@@ -621,7 +623,7 @@ MCP 是外部能力边界，接入与治理路线：
 
 ### 10.2 调度、租约与 Worker 池
 
-Agent Worker 池默认启用：daemon 按 worker kind 轮询领取任务，认领通过 dedupe_key 与 lease 校验保持原子；lease 带 TTL 与心跳，过期任务可被重新认领，owner 校验防止并发执行同一任务。Worker-pool 策略采用 fail-closed：策略文件不可读时直接跳过整个 engagement，避免控制面繁忙时恢复已暂停/归档项目造成 CPU 空转与模型 token 浪费。daemon 把任何非终态后代（含 deferred/failed）都视为阻塞新重试的来源，一个失败节点最多产生一个后继，从根本上防止重试风暴。 在 `manual_review` / `open_mode` 下，Host Start 门按风险模式自动批准并启动 Stage 2，不需要额外人工点击；`safe_mode` 下仍要求先显式切换风险模式。
+Agent Worker 池默认启用：daemon 按 worker kind 轮询领取任务，认领通过 dedupe_key 与 lease 校验保持原子；lease 带 TTL 与心跳，过期任务可被重新认领，owner 校验防止并发执行同一任务。Worker-pool 策略采用 fail-closed：策略文件不可读时直接跳过整个 engagement，避免控制面繁忙时恢复已暂停/归档项目造成 CPU 空转与模型 token 浪费。daemon 把任何非终态后代（含 deferred/failed）都视为阻塞新重试的来源，一个失败节点最多产生一个后继，从根本上防止重试风暴。在 `manual_review` / `open_mode` 下，Host Start 门按风险模式自动批准并启动 Stage 2，不需要额外人工点击；`safe_mode` 下仍要求先显式切换风险模式。
 
 ### 10.3 Hooks、定时任务与通知
 
@@ -715,7 +717,7 @@ LiteLLM 是统一模型后端依赖。模型配置维度：
 
 ### 12.1 记忆体系
 
-系统按成熟认知架构的五类记忆实现，全部落在领域模型上，不与通用 memory blob 混用：
+系统按成熟认知架构的五类记忆实现，全部落在领域模型上，不与通用记忆容器混用：
 
 | 记忆类型 | 本系统实现 |
 | --- | --- |
@@ -726,7 +728,7 @@ LiteLLM 是统一模型后端依赖。模型配置维度：
 | 实体记忆 | 知识图谱（technology/service/product/version/cve/attack_technique/tool/evidence_requirement…）+ 资产图 + test_identities |
 | 程序性记忆 | Skills：目录索引 + 按需加载；证据验收 → 蒸馏 → 人工发布 |
 
-记忆写入侧已补齐“整理”闭环：阶段/任务结束时由 LLM 沉淀高优先级语义记忆（关键结论、失败原因、修复路径）；运行期观测到的新主机/URL/版本/凭据/端点自动投给图谱抽取管线（带候选审核门）；经验检索支持语义向量召回（按 memory_id + 内容哈希缓存，重复查询只 embed 新内容）；记忆提供合并/删除/纠偏操作并留审计。
+记忆写入侧形成“整理”闭环：阶段/任务结束时由 LLM 沉淀高优先级语义记忆（关键结论、失败原因、修复路径）；运行期观测到的新主机/URL/版本/凭据/端点自动投给图谱抽取管线（带候选审核门）；经验检索支持语义向量召回（按 memory_id + 内容哈希缓存，重复查询只 embed 新内容）；记忆提供合并/删除/纠偏操作并留审计。
 
 ### 12.2 模型路由与 Provider 管理
 
@@ -737,7 +739,6 @@ LiteLLM 是统一模型后端依赖。模型配置维度：
 
 每个 Agent 节点在调用模型前经过同一条上下文装配链（见下表），长输出不会完整塞入模型上下文：系统保留摘要、关键事实、结构化字段、Evidence 引用和 `artifact_uri`，模型需要细节时通过资源读取工具执行 head、tail、range、grep 或 JSONPath。Context Assembly 刻意保留四种来源（Knowledge、Skills、Tool/MCP Catalog、Observation/Evidence），不合并成一段“增强 Prompt”。
 
-长输出不会完整塞入模型上下文。系统保留摘要、关键事实、结构化字段、Evidence 引用和 `artifact_uri`；模型需要细节时再通过资源读取工具执行 head、tail、range、grep 或 JSONPath。Context Assembly 刻意保留四种来源（Knowledge、Skills、Tool/MCP Catalog、Observation/Evidence），不合并成一段“增强 Prompt”。
 
 ### 12.3 上下文装配流水线
 
@@ -800,8 +801,10 @@ flowchart LR
 ```mermaid
 flowchart LR
     Q[Agent 当前节点受约束查询] --> QR[Query Rewrite  -  术语扩展  -  元数据过滤]
-    QR --> M{多通道并行}
-    M --> A[OpenSearch BM25]
+    QR --> G{嵌入熔断}
+    G --> M{多通道并行}
+    G -.-> A[OpenSearch BM25]
+    M --> A
     M --> B[pgvector HNSW]
     M --> C[PostgreSQL 元数据 - 精确引用]
     M --> D[Neo4j 1-2 hop 有界扩展]
@@ -810,10 +813,8 @@ flowchart LR
     C --> F
     D --> F
     F --> R[TEI bge-reranker 有限候选重排]
-    R --> O[输出 citation  -  ranking trace]
-    R -. 重排不可用/超时 .-> O
-    Q --> G{嵌入熔断}
-    G -. 是 .-> A
+    F -.-> O[输出 citation  -  ranking trace]
+    R --> O
 ```
 
 | 检索通道 | 后端 | 作用 | 降级行为 |
@@ -826,7 +827,6 @@ flowchart LR
 
 检索全程受控：单次会话设置总检索轮次、token 预算、超时与熔断；每个结果必须带 source version、chunk hash、citation 与 ranking trace。知识库检索可按任务整体关闭（任务级 `enable_knowledge` → intake 意图 → 运行时默认值），关闭后跳过查询改写、嵌入与重排，Skills、MCP 与原生工具不受影响。
 
-摄取与更新遵循“对象版本 + 内容 hash → 解析与清洗 → 文档感知切分 → PostgreSQL 权威事务 → pgvector/OpenSearch 投影 → 图谱候选提取 → 人工确认 → Neo4j 投影”。图谱候选按 chunk 隔离失败并保留部分覆盖，缺少原文引用的候选被拒绝；候选经人工确认后触发后台重建。检索组合 BM25、pgvector、元数据与图谱通道，RRF 融合后由 TEI 对有限候选重排；查询嵌入带缓存并按 provider 熔断降级；单次会话设置总检索轮次、token 预算、超时和熔断。知识库检索可按任务整体关闭以提速。
 
 Knowledge、联网资料和 MCP 公共情报统一标记为 `source=knowledge`、`evidence_eligible=false`；只有绑定批准目标且来自实际工具执行的现场结果才可标记为 `source=observation`。控制面把资产、服务、候选发现和攻击路径同步到 Neo4j，使知识图谱与攻击面图连通成跨域图。
 
@@ -857,11 +857,11 @@ flowchart LR
 
 两种加载路径：Agent 按需加载（先元数据后正文，避免整个技能库塞入上下文）与系统强制注入（Stage 1 覆盖/候选发现命中规则时，把对应攻击 Skill 正文直接放进下一阶段上下文，例如 `waf_blocked` → `waf-challenge-bypass`、上传信号 → `file-upload-validation`、SPA 信号 → `spa-js-surface-mapping`）。用户在任务开始前显式选择的 Skill 属于 forced context，不会被自动卸载。
 
-系统会根据已批准资产的 `waf_blocked` 覆盖、WAF 指纹和候选发现族，自动把对应攻击 Skill 作为强制内容注入执行上下文，而不是等待模型自行调用 `skill_load`。Experience Skill 不默认进入 Agent 自动搜索目录；旧任务 Evidence 不会随 Skill 迁移到新任务。
+强制注入由已批准资产的 `waf_blocked` 覆盖、WAF 指纹和候选发现族自动触发，不等待模型自行调用 `skill_load`。Experience Skill 不默认进入 Agent 自动搜索目录；旧任务 Evidence 不会随 Skill 迁移到新任务。
 
 ## 16. MCP
 
-MCP 用于接入系统外部的工具服务，不替代原生 Tool Runtime。接入与治理路线见第 8.4 节；默认 Kali 配置准备以下连接器：
+MCP 用于接入系统外部的工具服务，不替代原生 Tool Runtime。接入与治理路线见第 8.3 节；默认 Kali 配置准备以下连接器：
 
 | 连接器 | 用途 | 数据性质 |
 | --- | --- | --- |
@@ -869,7 +869,7 @@ MCP 用于接入系统外部的工具服务，不替代原生 Tool Runtime。接
 | CVE | 漏洞情报（VulnCheck/AttackerKB） | Knowledge，配合指纹形成候选 |
 | OSINT | 公开信息检索 | Knowledge |
 
-每个 MCP 子进程只接收该连接器允许的密钥；MCP 公共情报按 Knowledge 处理，不能自动升级为目标观察证据。 MCP resources 由系统读取并暴露为上下文资源，与工具目录同受服务器级批准治理；连接器离线时，上下文会提示可用的原生替代工具，而不是静默失败。
+每个 MCP 子进程只接收该连接器允许的密钥；MCP 公共情报按 Knowledge 处理，不能自动升级为目标观察证据。MCP resources 由系统读取并暴露为上下文资源，与工具目录同受服务器级批准治理；连接器离线时，上下文会提示可用的原生替代工具，而不是静默失败。
 
 ## 17. 持久化、恢复与分支
 
@@ -940,7 +940,7 @@ Web 不改写仓库内默认配置。数据库、Embedding、搜索、图谱和�
 | 录制回放 | recorded provider + fake tools 验证真实 tool-loop | 不冒充模型的执行语义 |
 | Kali 实机 | 真实 LiteLLM、数据栈、Ollama、MCP、原生工具、ZAP/浏览器与授权目标端到端验证 | 外部依赖与真实行为 |
 
-在修复指南 G1–G71 全部收口后，工程验证增加性能与成本验收：上下文组装 warm 实测 247ms（Kali 重启后），cold 约 7.4s（技能库/工具目录缓存 + 启动预热后）；看板轮询端点窗口化并启用 10s 缓存；模型调用缓存命中率以 90% 为优化目标，稳定工具前缀与消息压缩是主要手段。真实靶场回归以“期望漏洞发现 + token/时间预算”双重判定，任何超出合理成本的执行都会被拆帧定位到具体阶段。
+工程验证同步纳入性能与成本验收：上下文组装 warm 实测 247ms（Kali 重启后），cold 约 7.4s（技能库/工具目录缓存 + 启动预热后）；看板轮询端点窗口化并启用 10s 缓存；模型调用缓存命中率以 90% 为优化目标，稳定工具前缀与消息压缩是主要手段。真实靶场回归以“期望漏洞发现 + token/时间预算”双重判定，任何超出合理成本的执行都会被拆帧定位到具体阶段。
 
 除测试层外，产品内提供独立的演示/回放通道：以 `demo_mode=true` 创建的 Engagement 是演示项目（默认 `example.test`），嵌入式 Worker 对该项目强制使用录制模型回复并禁用真实工具执行，因此不产生任何真实流量、不依赖模型密钥与外部工具；时间线、任务与证据展示和真实项目一致，演示证据不进入正式报告。
 
