@@ -6180,6 +6180,7 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             ),
         }
     if node_id == "l3_safe_validation":
+        l3_channels = _envelope_attack_channels(envelope)
         return {
             **base,
             "node_required_refs": ("l3_candidate_refs", "evidence_ref_ids"),
@@ -6207,6 +6208,17 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "observation). A candidate without an evidence ref is a contract "
                 "failure and the node must retry with the missing binding."
             ),
+            "channel_coverage_requirement": (
+                "Validate EVERY attack_channel listed in context_refs (including L2 work orders): "
+                "for sqli channels run sqlmap_safe_probe with the authenticated cookie jar or a manual "
+                "bounded injection pair; for xss/upload/path_traversal run bounded request pairs or "
+                "browser_verify; for auth channels verify credential/session behavior; for "
+                "content_discovery run ffuf_content_discovery or curl path checks. A channel with no "
+                "validation result (confirmed, refuted, or unresolved-with-reason) is a coverage "
+                "failure. Emit one l3_candidate_ref per validated channel and record the evidence_ref_ids."
+            )
+            if l3_channels
+            else None,
         }
     if node_id == "poc_strategy_selection":
         return {
@@ -7847,6 +7859,12 @@ def _normalize_final_agent_response(
         metadata["web_assessment_candidate"] = redact_secrets(parsed["web_assessment"])
     if isinstance(parsed.get("services"), list):
         metadata["service_observations"] = redact_secrets(parsed["services"])
+    if isinstance(parsed.get("work_orders"), list) or isinstance(parsed.get("attack_work_orders"), list):
+        metadata["agent_work_orders"] = redact_secrets(
+            parsed.get("work_orders") or parsed.get("attack_work_orders")
+        )
+    if isinstance(parsed.get("hypotheses"), list):
+        metadata["agent_hypotheses"] = redact_secrets(parsed["hypotheses"])
     worker_kind = str(task.get("worker_kind") or "")
     skill_refs = _strings(
         (envelope.get("context_refs") or {}).get("skill_refs")

@@ -656,6 +656,9 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
             *common_web,
             *common_intel,
             "nmap_scan",
+            "metasploit_module_search",
+            "msfrpcd_status_check",
+            "sqlmap_safe_probe",
             "test_identity_read",
         )
     if current_phase in {"asset_discovery", "scope_confirmation"}:
