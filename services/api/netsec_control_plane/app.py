@@ -25943,16 +25943,30 @@ def create_app(
             events=active_store.list_events(engagement_id),
         )
         try:
-            persisted_report = _create_persisted_report_draft(
+            persisted_report = self._create_persisted_report_draft(
                 report,
                 actor_id=actor_id,
                 note="Automatic draft created when the Host run reached report recovery.",
             )
             report_id = persisted_report.report_id
             report_sha256 = persisted_report.markdown_sha256
-        except Exception:  # noqa: BLE001 - a report persistence failure must not fail the terminal node.
+        except Exception as exc:  # noqa: BLE001 - a report persistence failure must not fail the terminal node.
             report_id = str(report.report_id or "")
             report_sha256 = str(report.markdown_sha256 or "")
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.host_report_persist_failed",
+                actor=str(actor_id or "system"),
+                run_id=run_id,
+                mission_id=host_run.mission_id,
+                conversation_id=host_run.conversation_id,
+                graph_run_id=host_run.graph_run_id,
+                payload={
+                    "schema_version": "netsec.host_report_persist/1",
+                    "error_type": type(exc).__name__,
+                    "error": str(exc)[:800],
+                },
+            )
         return emit(
             engagement_id=engagement_id,
             run_id=run_id,
