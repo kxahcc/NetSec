@@ -16,9 +16,9 @@
 **验证可信**
 
 - 双通道 Canary：≥2 个独立通道或 OOB 回调命中才确认，模型自述不作为证据。
-- Evidence Judge 独立复核：artifact 哈希复核、canary confirmed 校验、结构化差分。
+- Evidence Judge 独立复核：artifact 哈希复核、canary confirmed 校验、结构化差分；单次聚焦最多 12 个证据引用，跨 Host Run 证据隔离守卫。
 - PoC 契约：每个证据升级绑定显式输入与成功判据，判据命中才升级。
-- Evidence Judge 聚焦复核：单次最多 12 个证据引用；跨 Host Run 证据隔离守卫；报告按 Mission 落库，过程视图与审核发布分离。
+- 报告按 Mission 落库：实时摘要与持久化草稿/版本分离，过程视图不会误当最终报告。
 
 **工具与情报**
 

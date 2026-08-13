@@ -107,14 +107,14 @@ sequenceDiagram
     LG->>LG: 推进后继节点（连续 advance）
     LG->>EJ: Evidence Judge 评审（聚焦证据子集）
     LG->>R: 报告 Recovery 落库（mission 级草稿）
-    R-->>W: 审核→提交→定稿
+    R-->>W: 审核、提交、定稿
 ```
 
 理解这一帧有助于判断系统“卡在哪里”：图未物化、任务未被认领、上下文组装超时、模型调用超时、工具执行被门禁、契约解析失败，都会落在不同的可观测阶段，并由不同的重试/人工策略处理。逐阶段明细见白皮书第 2.2 节。
 
 ## 3. 产品形态
 
-Web 界面由八个主要工作区组成：
+Web 界面由九个主要工作区组成：
 
 | 工作区 | 用途 |
 | --- | --- |
@@ -147,7 +147,7 @@ Web 界面由八个主要工作区组成：
   -> 成功路径沉淀为 Experience Skill，失败归因沉淀为学习推荐
 ```
 
-明确 IP、IP:port 或服务可以直接创建 Host 任务，不强制先经过域名资产发现。 URL/域名/Web 资产进入 Host 阶段时由 Agent 自动判定入口：Web 资产先走 Web 攻击通道主线，纯 IP/服务走 Host 端口主线；本机靶场这类“IP 索引的网页服务”（如 `http://192.168.x.x:port`）同样按 URL 资产判定，先走 Web 分支，其端口面由 Host 分支复核。系统仍会建立 ScopePolicySnapshot 与 Rules of Engagement，限制工具只能作用于用户批准的目标。
+明确 IP、IP:port 或服务可以直接创建 Host 任务，不强制先经过域名资产发现。URL/域名/Web 资产进入 Host 阶段时由 Agent 自动判定入口：Web 资产先走 Web 攻击通道主线，纯 IP/服务走 Host 端口主线；本机靶场这类“IP 索引的网页服务”（如 `http://192.168.x.x:port`）同样按 URL 资产判定，先走 Web 分支，其端口面由 Host 分支复核。系统仍会建立 ScopePolicySnapshot 与 Rules of Engagement，限制工具只能作用于用户批准的目标。
 
 这条流程不是只能向前运行的固定管线。证据不足时可以回到验证节点，工具失败时可以进入 Reflection，通道难度过高时 Planner 会换工具、换方法或放弃低价值分支，用户可以暂停、恢复或从 Checkpoint 创建 Fork；报告和 Skill 从同一组持久状态和引用中产生。
 
@@ -166,11 +166,12 @@ flowchart LR
     end
     subgraph S2[Stage 2 深测]
         F --> G{入口形态}
-        G -- URL 或 Web 入口 --> H[Web 攻击通道<br/>评审、存在性、访问与注入]
-        G -- IP 或服务 --> I[Host 端口主线<br/>L1 回扫、假设、验证]
+        G --> H[Web 攻击通道<br/>URL/Web 入口：评审、存在性、访问与注入]
+        G --> I[Host 端口主线<br/>IP/服务入口：L1 回扫、假设、验证]
         H --> J[汇合：PoC 策略、高危门、命令原语、L4/L5]
         I --> J
-        H -- 无存活通道 --> I
+        H --> N[无存活通道]
+        N --> I
     end
     J --> K[证据评审、报告、经验沉淀]
 ```
@@ -267,9 +268,9 @@ Rules of Engagement（RoE）为真实目标绑定持久授权：范围根与拒�
 
 ## 9. 工具体系
 
-系统把工具分为四层：内置 Agent 工具（Knowledge、Skill、资源读取、联网访问、工具发现、通道状态、PoC、治理与情报工具）；原生适配器（`configs/tool-registry.yaml` 中的结构化 Tool contract，当前 100+ 契约）；Kali 二进制（nmap、nuclei、rustscan、fscan、Metasploit、ZAP 等）；外部 MCP（独立服务器发现的工具，服务器级批准后整体可用）。
+系统把工具分为四层：内置 Agent 工具（Knowledge、Skill、资源读取、联网访问、工具发现、通道状态、PoC、治理与情报工具）；原生适配器（`configs/tool-registry.yaml` 中的结构化 Tool contract，当前 130+ 契约）；Kali 二进制（nmap、nuclei、rustscan、fscan、Metasploit、ZAP 等）；外部 MCP（独立服务器发现的工具，服务器级批准后整体可用）。
 
-工具结果统一进入 ToolResultEnvelope：摘要、关键事实、结构化字段、Evidence 引用与 artifact URI 进入上下文，长输出保存为 artifact 按需读取。工具执行前由 PolicyEngine 与 RoE 双重校验；只读工具同轮可并行执行，写/门禁工具保持串行。 Host 阶段所有节点共享 29 个公共工具稳定前缀（harness、Knowledge、Skills、Interaction、CVE 情报），阶段专用工具按序追加，保证 Provider 前缀缓存不因节点切换失效；核心编排/skill/交互/攻击链/身份工具在模型可见目录中强制保留，不受工具上限截断。
+工具结果统一进入 ToolResultEnvelope：摘要、关键事实、结构化字段、Evidence 引用与 artifact URI 进入上下文，长输出保存为 artifact 按需读取。工具执行前由 PolicyEngine 与 RoE 双重校验；只读工具同轮可并行执行，写/门禁工具保持串行。Host 阶段所有节点共享 29 个公共工具稳定前缀（harness、Knowledge、Skills、Interaction、CVE 情报），阶段专用工具按序追加，保证 Provider 前缀缓存不因节点切换失效；核心编排/skill/交互/攻击链/身份工具在模型可见目录中强制保留，不受工具上限截断。
 
 除扫描器外，系统还提供自建测试工具面：语义化流量 harness（Repeater 请求编辑重放、Intruder 差分模糊测试）、挑战感知浏览器会话与 SPA 快照、PoC 契约注册与验证、Canary 生命周期、时序盲注/布尔差分判据、OOB 回调验证、JWT/反序列化构造助手。
 
