@@ -10,27 +10,32 @@
 - 两阶段测试模型：Stage 1 资产攻击面识别 → Stage 2 深测（Web 通道主线 + 直接 IP/服务主线，最终汇合到服务器侧）。
 - 通道级状态（ChannelTestJournal + FADE）：每个攻击通道持久记录尝试、失败归因、证据、难度与下一步，恢复不靠模型记忆。
 - 多 Agent 协作：子 Agent 继承授权范围、消息可中断模型调用、并行执行、生命周期一致性自动检查。
+- 三层运行时（基础/编排/增强）+ 一帧完整生命周期：每次模型调用前后都有确定性的上下文装配、记忆、预算、证据落库与可观测性收口。
+- Worker 池默认启用：认领/租约/心跳原子化，策略 fail-closed；失败节点至多一个后继，杜绝重试风暴。
 
 **验证可信**
 
 - 双通道 Canary：≥2 个独立通道或 OOB 回调命中才确认，模型自述不作为证据。
 - Evidence Judge 独立复核：artifact 哈希复核、canary confirmed 校验、结构化差分。
 - PoC 契约：每个证据升级绑定显式输入与成功判据，判据命中才升级。
+- Evidence Judge 聚焦复核：单次最多 12 个证据引用；跨 Host Run 证据隔离守卫；报告按 Mission 落库，过程视图与审核发布分离。
 
 **工具与情报**
 
-- Web 测试工具面：Repeater/Intruder（差分模糊测试）、挑战感知浏览器、SPA 快照、OOB 回调、ZAP（后端已就绪）。
+- Web 测试工具面：Repeater/Intruder（差分模糊测试）、挑战感知浏览器、SPA 快照、OOB 回调、ZAP、API 契约测试、代理会话与源码密钥扫描。
 - 指纹 → CVE 情报闭环；Knowledge 混合检索（BM25 + 向量 + 图谱 + 重排）；Skills 按需加载与强制注入。
 - MCP 服务器级审批接入外部能力。
+- 稳定工具前缀与模型路由：Host 节点共享 29 个公共工具稳定前缀，Provider 前缀缓存不因节点切换失效；按角色/节点动态选模型，健康/延迟驱动降权与 fallback。
 
 **治理与安全**
 
 - Rules of Engagement：范围、方法、破坏性上限、认证/Canary/OOB 许可，越界动作平台层拒绝。
 - 破坏性指数 0–4、补偿动作、执行/回滚审计；阶段质量门阻止带病推进。
+- 治理与自动化：Hooks、定时任务、通知（SSE + 桌面 + Outbox）、密钥加密与轮换、数据保留与清理、配置审计与回滚；Web 认证分级（viewer/admin）。
 
 **可观测与沉淀**
 
-- 全程时间线 + 运行统计（阶段漏斗、工具使用、难度分布）+ 深测看板（ChannelGraph）。
+- 全程时间线 + 运行统计 + 深测看板（运行分析总览 KPI/图表、Span 链路回放、探测工作台、ChannelGraph）。
 - 学习闭环：失败归因 → skill 推荐/蒸馏 → 审核入库；Pause/Continue/Checkpoint/Fork/跨重启恢复。
 
 ## 核心能力
@@ -40,12 +45,13 @@
 | 资产攻击面识别 | 子域/资产发现、归属边界、Web/API 评估、覆盖状态、关联簇、攻击路径 |
 | 主机深测 | 通道验证（L1'–L3'）与 L1–L5 proof-loop、跨主机攻击链（顺序门禁/证据继承/回滚） |
 | 通道级状态 | ChannelTestJournal + FADE：尝试/归因/证据/难度/推荐 |
-| 验证体系 | 双通道 Canary、Evidence Judge 独立复核、PoC 契约、OOB 回调 |
-| Web 工具面 | Repeater/Intruder、浏览器会话、SPA 快照、ZAP |
-| 情报与知识 | 指纹→CVE、Knowledge 混合检索、Skills 按需加载、MCP |
-| 治理 | RoE、破坏性指数、补偿/回滚、阶段质量门 |
+| 验证体系 | 双通道 Canary、Evidence Judge 独立复核（聚焦 12 引用）、PoC 契约、OOB 回调、跨 run 证据隔离 |
+| Web 工具面 | Repeater/Intruder、浏览器会话、SPA 快照、ZAP、API 契约、代理会话、密钥扫描 |
+| 情报与知识 | 指纹→CVE、Knowledge 混合检索、Skills 目录索引+按需加载、MCP（含 resources） |
+| 治理 | RoE、破坏性指数、补偿/回滚、阶段质量门、治理与自动化（Hooks/定时/通知/密钥/保留/配置审计） |
 | 多 Agent | 子 Agent、消息中断、并行执行、一致性检查 |
-| 可观测 | 时间线、运行统计、深测看板 |
+| Agent 运行时 | 三层运行时（基础/编排/增强）、一帧生命周期、Worker 池与租约、防重试风暴、稳定工具前缀缓存 |
+| 可观测 | 时间线、运行统计、深测看板（分析总览/Span 回放/ChannelGraph/探测工作台） |
 | 长任务 | Pause/Continue/Checkpoint/Fork/跨重启恢复 |
 
 ## 工作方式
@@ -60,6 +66,8 @@
 ```
 
 每个关键节点都由大模型决策、确定性策略约束、人工门禁复核，并持续写入持久状态，因此既具备 Agent 的自主性，又保留安全测试要求的可控性与可审计性。
+
+每个节点内部由 Worker 微循环推进：上下文装配（稳定前缀 + 记忆）→ 模型调用 → 工具批处理（门禁/沙箱/证据封装）→ 契约校验（缺失自动纠正重试，上限 3 次）→ 图推进；Evidence Judge 在节点边界复核聚焦证据子集，报告 Recovery 按 Mission 落库。逐帧说明见白皮书 2.2 节。
 
 ## 架构概览
 
@@ -96,7 +104,7 @@ python -m netsec_control_plane --host 127.0.0.1 --port 8000
 
 ## 文档
 
-- [系统设计白皮书](docs/NetSec%20Agent%20V2系统设计白皮书.md)：设计目标、架构与实现原理（含架构图、Stage 2 状态图、RAG/Skills 技术路线、工具总表）
+- [系统设计白皮书](docs/NetSec%20Agent%20V2系统设计白皮书.md)：设计目标、架构与实现原理（含分层架构、一帧生命周期、Stage 2 状态图、RAG/Skills 技术路线、工具总表）
 - [系统说明](docs/NetSec%20Agent%20V2系统说明.md)：产品定位、核心概念与系统组成
 - [用户使用手册](docs/NetSec%20Agent%20V2用户使用手册.md)：Web 界面操作与任务流程
 - [Kali 部署与人工验证指南](docs/Kali部署与人工验证指南.md)：环境部署、升级、运行维护与验收
