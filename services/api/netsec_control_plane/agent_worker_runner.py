@@ -6186,12 +6186,11 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "Stage 1 is observation-only in safe_mode: no payload delivery, no sqlmap/nuclei execution, no "
                 "authentication bypass attempts. These channels feed Stage 2 validation where sqlmap/nuclei/Burp run "
                 "under the appropriate mode. "
-                "Always emit the complete web_assessment object: even when tools fail or the environment blocks a "
-                "probe, record the successful observations you have, mark blocked coverage items as blocked, and put "
-                "the failure causes into failure_attribution/repair_actions - never return an empty contract. "
-                "If the runtime context already contains WebSurfaceAssessment observations (urls, services, "
-                "technologies, WAF/CDN), treat them as recorded evidence: do not re-probe the same URLs; fill "
-                "missing coverage items and produce channel hypotheses instead."
+                "web_assessment is OPTIONAL enrichment: the deterministic bootstrap already records urls, services, "
+                "technologies and coverage.  Emit a web_assessment object only when you have additional structured "
+                "facts or channel hypotheses; otherwise reply with a compact summary plus candidate_findings. "
+                "Never re-probe the same URLs just to fill the contract, and never loop tools to satisfy a schema: "
+                "the control plane closes the assessment from recorded observations even when web_assessment is absent."
             ),
             "commit_boundary": (
                 "Only approved task target_asset_ids are committed. Candidate findings stay capped below verified Host proof "
@@ -8194,24 +8193,23 @@ def _normalize_final_agent_response(
         if isinstance(discoveries, list):
             metadata["asset_discoveries_candidate"] = redact_secrets(discoveries)
         elif status == "completed":
-            status = "deferred"
+            # Discovery is an enrichment lane: the deterministic bootstrap
+            # already ingests candidates before this LLM worker runs.  A
+            # missing discoveries contract is closed with a warning instead of
+            # deferring (an empty discovery result is also a valid outcome).
+            status = "completed"
             summary = _localized(
                 envelope,
-                "Passive Recon 未返回必需的 asset_discoveries 输出契约。",
-                "Passive Recon did not return the required asset_discoveries output contract.",
+                "Passive Recon 未输出 asset_discoveries；已按确定性引导的候选收口，不阻塞流程。",
+                "Passive Recon did not emit asset_discoveries; closed from the deterministic bootstrap candidates without blocking.",
             )
             next_action = _localized(
                 envelope,
-                "请重试 Passive Recon，并输出带来源引用且受 scope 约束的发现。",
-                "Retry Passive Recon and emit scope-bound discoveries with source citations.",
+                "后续节点继续使用已引导的候选资产。",
+                "Later nodes continue from the bootstrapped candidate assets.",
             )
-            blocker = blocker or "asset_discoveries_contract_missing"
-            failure_attribution = {
-                **failure_attribution,
-                "category": failure_attribution.get("category") or "structured_output_invalid",
-                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
-            }
-            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_asset_discoveries")))
+            metadata["asset_discoveries_degraded"] = True
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_asset_discoveries_if_more_evidence")))
     elif worker_kind == "dns_ownership":
         discoveries = parsed.get("asset_discoveries") or parsed.get("discoveries")
         ownership_conclusions = parsed.get("ownership_conclusions")
@@ -8220,66 +8218,56 @@ def _normalize_final_agent_response(
         if isinstance(ownership_conclusions, list):
             metadata["ownership_conclusions_candidate"] = redact_secrets(ownership_conclusions)
         if status == "completed" and not isinstance(discoveries, list):
-            status = "deferred"
+            status = "completed"
             summary = _localized(
                 envelope,
-                "Dns Ownership 未返回必需的 asset_discoveries 输出契约。",
-                "Dns Ownership did not return the required asset_discoveries output contract.",
+                "Dns Ownership 未输出 asset_discoveries；已按确定性引导的候选收口，不阻塞流程。",
+                "Dns Ownership did not emit asset_discoveries; closed from the deterministic bootstrap candidates without blocking.",
             )
             next_action = _localized(
                 envelope,
-                "请重试 Dns Ownership，并输出受 scope 约束的子域/IP 发现与归属结论。",
-                "Retry Dns Ownership and emit scope-bound subdomain/IP discoveries plus ownership conclusions.",
+                "后续节点继续使用已引导的候选资产。",
+                "Later nodes continue from the bootstrapped candidate assets.",
             )
-            blocker = blocker or "asset_discoveries_contract_missing"
-            failure_attribution = {
-                **failure_attribution,
-                "category": failure_attribution.get("category") or "structured_output_invalid",
-                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
-            }
-            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_asset_discoveries")))
+            metadata["asset_discoveries_degraded"] = True
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_asset_discoveries_if_more_evidence")))
         elif status == "completed" and not isinstance(ownership_conclusions, list):
-            status = "deferred"
+            status = "completed"
             summary = _localized(
                 envelope,
-                "Dns Ownership 未返回必需的 ownership_conclusions 输出契约。",
-                "Dns Ownership did not return the required ownership_conclusions output contract.",
+                "Dns Ownership 未输出 ownership_conclusions；已降级为未完成归属标注，不阻塞流程。",
+                "Dns Ownership did not emit ownership_conclusions; degraded to unassigned ownership without blocking.",
             )
             next_action = _localized(
                 envelope,
-                "请重试 Dns Ownership，并为发现的资产输出归属结论（first-party/third-party/CDN/WAF/SaaS）。",
-                "Retry Dns Ownership and emit ownership conclusions for discovered assets.",
+                "后续节点可在证据充足时补充归属结论。",
+                "Later nodes may supplement ownership conclusions when evidence is sufficient.",
             )
-            blocker = blocker or "ownership_conclusions_contract_missing"
-            failure_attribution = {
-                **failure_attribution,
-                "category": failure_attribution.get("category") or "structured_output_invalid",
-                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
-            }
-            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_ownership_conclusions")))
+            metadata["ownership_conclusions_degraded"] = True
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_ownership_conclusions_if_more_evidence")))
     elif worker_kind in {"web_surface", "technology_waf", "safe_validation"}:
         assessment = parsed.get("web_assessment") if isinstance(parsed.get("web_assessment"), dict) else None
         if assessment:
             metadata["web_assessment_candidate"] = redact_secrets(assessment)
         elif status == "completed":
-            status = "deferred"
+            # The web_assessment object is an OPTIONAL enrichment: the
+            # deterministic bootstrap already records surface facts, and the
+            # control plane assembles the durable assessment from those
+            # records plus the model's candidate_findings.  Missing it must
+            # not defer the worker or burn contract retries.
+            status = "completed"
             summary = _localized(
                 envelope,
-                f"{worker_kind} 未返回必需的 web_assessment 输出契约。",
-                f"{worker_kind} did not return the required web_assessment output contract.",
+                f"{worker_kind} 未输出 web_assessment 对象；已按已记录的观测与候选发现收口，不阻塞交接。",
+                f"{worker_kind} did not emit a web_assessment object; the assessment was closed from recorded observations and candidate findings without blocking handoff.",
             )
             next_action = _localized(
                 envelope,
-                "请重试该 worker，并输出绑定目标的 Web surface 事实、候选发现和证据引用。",
-                "Retry the worker and emit target-bound Web surface facts, candidate findings and evidence references.",
+                "后续节点可使用已记录的 surface 事实与候选发现继续验证。",
+                "Later nodes may continue validation from the recorded surface facts and candidate findings.",
             )
-            blocker = blocker or "web_assessment_contract_missing"
-            failure_attribution = {
-                **failure_attribution,
-                "category": failure_attribution.get("category") or "structured_output_invalid",
-                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
-            }
-            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_web_assessment")))
+            metadata["web_assessment_degraded"] = True
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_web_assessment_if_more_evidence")))
     elif worker_kind == "attack_correlator":
         paths = parsed.get("attack_paths") if isinstance(parsed.get("attack_paths"), list) else None
         if isinstance(paths, list):

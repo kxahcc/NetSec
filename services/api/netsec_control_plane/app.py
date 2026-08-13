@@ -8884,25 +8884,27 @@ def create_app(
             return tuple(web_events)
         raw_assessment = metadata.get("web_assessment_candidate")
         if not isinstance(raw_assessment, dict):
-            return tuple(
-                [
-                    *web_events,
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="agent_runtime.web_output_rejected",
-                        actor="web_output_contract_validator",
-                        mission_id=task.mission_id or None,
-                        conversation_id=task.conversation_id or None,
-                        graph_run_id=task.graph_run_id or None,
-                        payload={
-                            "source_task_id": task.task_id,
-                            "worker_report_id": report_id,
-                            "worker_kind": task.worker_kind,
-                            "reason": "web_assessment_contract_missing",
-                        },
-                    ),
-                ]
+            # web_assessment is optional enrichment: the deterministic
+            # bootstrap already recorded surface facts, and the worker may
+            # close with a compact summary.  Record a degradation warning
+            # instead of rejecting the whole worker.
+            web_events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.web_output_degraded",
+                    actor="web_output_contract_validator",
+                    mission_id=task.mission_id or None,
+                    conversation_id=task.conversation_id or None,
+                    graph_run_id=task.graph_run_id or None,
+                    payload={
+                        "source_task_id": task.task_id,
+                        "worker_report_id": report_id,
+                        "worker_kind": task.worker_kind,
+                        "reason": "web_assessment_contract_missing_degraded",
+                    },
+                )
             )
+            return tuple(web_events)
         def _resolve_web_asset_id(value: str) -> str:
             from urllib.parse import urlsplit as _urlsplit
 
@@ -8938,38 +8940,61 @@ def create_app(
             raw_assessment,
             resolve_asset_id=_resolve_web_asset_id,
         )
+        def _salvage_valid(contract_cls: Any, items: Any, *, label: str) -> tuple[tuple[Any, ...], list[str]]:
+            valid: list[Any] = []
+            warnings: list[str] = []
+            for index, item in enumerate(items or ()):
+                try:
+                    valid.append(contract_cls.model_validate(item))
+                except ValueError as exc:
+                    warnings.append(f"{label}[{index}]: {str(exc)[:240]}")
+            return tuple(valid), warnings
+
+        salvage_warnings: list[str] = []
         try:
             incoming_surface = WebSurface.model_validate(raw_assessment.get("web_surface") or {})
-            incoming_relations = tuple(
-                AssetRelation.model_validate(item) for item in (raw_assessment.get("relations") or ())
-            )
-            incoming_findings = tuple(
-                CandidateFinding.model_validate(item) for item in (raw_assessment.get("candidate_findings") or ())
-            )
-            incoming_findings = _with_validation_plans(incoming_findings, surface=incoming_surface)
-            incoming_evidence = tuple(
-                EvidenceReference.model_validate(item) for item in (raw_assessment.get("evidence_refs") or ())
-            )
         except ValueError as exc:
-            return tuple(
-                [
-                    *web_events,
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="agent_runtime.web_output_rejected",
-                        actor="web_output_contract_validator",
-                        mission_id=task.mission_id or None,
-                        conversation_id=task.conversation_id or None,
-                        graph_run_id=task.graph_run_id or None,
-                        payload={
-                            "source_task_id": task.task_id,
-                            "worker_report_id": report_id,
-                            "worker_kind": task.worker_kind,
-                            "reason": "invalid_web_assessment_contract",
-                            "validation_error": str(exc)[:1600],
-                        },
-                    ),
-                ]
+            incoming_surface = WebSurface()
+            salvage_warnings.append(f"web_surface: {str(exc)[:240]}")
+        incoming_relations, relation_warnings = _salvage_valid(
+            AssetRelation,
+            raw_assessment.get("relations") or (),
+            label="relations",
+        )
+        incoming_findings, finding_warnings = _salvage_valid(
+            CandidateFinding,
+            raw_assessment.get("candidate_findings") or (),
+            label="candidate_findings",
+        )
+        incoming_findings = _with_validation_plans(incoming_findings, surface=incoming_surface)
+        incoming_evidence, evidence_warnings = _salvage_valid(
+            EvidenceReference,
+            raw_assessment.get("evidence_refs") or (),
+            label="evidence_refs",
+        )
+        salvage_warnings.extend(relation_warnings)
+        salvage_warnings.extend(finding_warnings)
+        salvage_warnings.extend(evidence_warnings)
+        if salvage_warnings:
+            web_events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.web_output_degraded",
+                    actor="web_output_contract_validator",
+                    mission_id=task.mission_id or None,
+                    conversation_id=task.conversation_id or None,
+                    graph_run_id=task.graph_run_id or None,
+                    payload={
+                        "source_task_id": task.task_id,
+                        "worker_report_id": report_id,
+                        "worker_kind": task.worker_kind,
+                        "reason": "web_assessment_partially_valid",
+                        "warnings": salvage_warnings[:12],
+                        "valid_finding_count": len(incoming_findings),
+                        "valid_relation_count": len(incoming_relations),
+                        "valid_evidence_count": len(incoming_evidence),
+                    },
+                )
             )
         def bind_evidence(ref: EvidenceReference) -> EvidenceReference:
             return ref.model_copy(
