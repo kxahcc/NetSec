@@ -898,7 +898,7 @@ def test_agent_worker_does_not_recover_terminal_turn_from_previous_lease() -> No
     assert recovered is None
 
 
-def test_stage2_ready_assets_collapse_url_and_service_for_same_endpoint() -> None:
+def test_stage2_ready_assets_keeps_url_and_service_for_same_endpoint() -> None:
     approved_at = datetime.now(timezone.utc)
     service = Asset(
         asset_id="asset-service",
@@ -926,9 +926,52 @@ def test_stage2_ready_assets_collapse_url_and_service_for_same_endpoint() -> Non
     )
     assessment = SimpleNamespace(asset_ids=(url.asset_id, second_path.asset_id))
 
+    # The URL carries the assessed Web context (Web branch) while the service
+    # is the host:port boundary (Host branch): both must stay Stage2-ready so
+    # web-channel validation and port/service validation run in parallel.
     ready = stage2_ready_assets((service, url, second_path), assessment)
 
-    assert tuple(asset.asset_id for asset in ready) == (service.asset_id,)
+    assert tuple(asset.asset_id for asset in ready) == (service.asset_id, url.asset_id)
+
+
+def test_final_contract_present_prefers_embedded_contract() -> None:
+    # A text-protocol model may embed the final contract in message.content
+    # and still list tool_calls; the harness must finalize instead of
+    # discarding the contract and re-running tools.
+    from netsec_control_plane.agent_worker_runner import _final_contract_present
+
+    assert _final_contract_present({"web_assessment": {"coverage": []}}, "web_surface")
+    assert _final_contract_present({"attack_paths": []}, "attack_correlator")
+    assert _final_contract_present({"asset_discoveries": []}, "passive_recon")
+    assert _final_contract_present({"evidence_judgements": []}, "evidence_judge")
+    assert not _final_contract_present({"web_assessment": {}}, "attack_correlator")
+    assert not _final_contract_present({"summary": "done"}, "web_surface")
+    assert not _final_contract_present({}, "web_surface")
+
+
+def test_stage2_ready_assets_filters_ip_valued_subdomain() -> None:
+    approved_at = datetime.now(timezone.utc)
+    bogus = Asset(
+        asset_id="asset-subdomain-ip",
+        asset_type=AssetType.SUBDOMAIN,
+        value="192.168.78.1",
+        status=AssetStatus.APPROVED,
+        scope_snapshot_id="scope-stage2",
+        approved_at=approved_at,
+    )
+    url = Asset(
+        asset_id="asset-url",
+        asset_type=AssetType.URL,
+        value="http://192.168.78.1:4280/login.php",
+        status=AssetStatus.APPROVED,
+        scope_snapshot_id="scope-stage2",
+        approved_at=approved_at,
+    )
+    assessment = SimpleNamespace(asset_ids=(bogus.asset_id, url.asset_id))
+
+    ready = stage2_ready_assets((bogus, url), assessment)
+
+    assert tuple(asset.asset_id for asset in ready) == (url.asset_id,)
 
 
 def test_stage2_ready_assets_keeps_ip_and_url_running_in_parallel() -> None:

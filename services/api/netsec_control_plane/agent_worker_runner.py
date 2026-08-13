@@ -1465,6 +1465,10 @@ def _run_claimed_task_impl(
         message = dict(getattr(result, "message", {}) or {})
         if _use_text_tool_protocol(provider_meta):
             tool_calls = _text_protocol_tool_calls(message, tool_calls)
+        if _final_contract_present(_parse_final_model_content(message), str(task.get("worker_kind") or "")):
+            # The required output contract is already in the message; prefer
+            # finalizing over executing the same-turn tool requests.
+            tool_calls = ()
         reflection_outcome = _reflection_outcome_for_model_action(
             pending_reflection,
             tool_calls=tool_calls,
@@ -8921,6 +8925,35 @@ def _parse_final_model_content(message: dict[str, Any]) -> dict[str, Any]:
             parsed["_parsed_json"] = True
             return parsed
     return {"summary": content, "_parsed_json": False}
+
+
+def _final_contract_present(parsed: dict[str, Any], worker_kind: str) -> bool:
+    """Return True when the parsed model message already carries the required
+    output contract for this worker kind.
+
+    Text-protocol providers frequently emit the final JSON contract in
+    message.content while ALSO listing follow-up tool_calls in the same
+    response.  Executing those tools would discard the already-valid contract
+    and trigger an expensive retry loop, so the harness must prefer the
+    contract and finalize immediately.
+    """
+
+    if not isinstance(parsed, dict):
+        return False
+    checks = {
+        "passive_recon": lambda p: isinstance(p.get("asset_discoveries"), list),
+        "dns_ownership": lambda p: isinstance(p.get("ownership_conclusions"), list),
+        "web_surface": lambda p: isinstance(p.get("web_assessment"), dict),
+        "technology_waf": lambda p: isinstance(p.get("technology_assessment"), dict),
+        "safe_validation": lambda p: isinstance(p.get("validation_results"), list),
+        "attack_correlator": lambda p: isinstance(p.get("attack_paths"), list),
+        "evidence_judge": lambda p: isinstance(p.get("evidence_judgements"), list),
+        "skill_distiller": lambda p: isinstance(p.get("skill_draft"), dict),
+        "skill_reviewer": lambda p: isinstance(p.get("skill_review"), dict),
+        "knowledge_retriever": lambda p: isinstance(p.get("knowledge_results"), list),
+    }
+    checker = checks.get(str(worker_kind or ""))
+    return bool(checker and checker(parsed))
 
 
 def _bounded_text(value: Any, limit: int) -> str:
