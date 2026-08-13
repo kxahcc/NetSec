@@ -1839,7 +1839,7 @@ class AgentRuntimeDispatchLoopRequest(BaseModel):
     stop_on_no_claims: bool = True
     stop_on_blocker: bool = True
     stop_on_waiting_user: bool = True
-    stop_on_deferred: bool = True
+    stop_on_deferred: bool = False
     reason: str = Field(default="run bounded maintenance runtime dispatch loop", max_length=800)
 
 
@@ -1898,7 +1898,7 @@ class AgentRuntimeWorkerPoolPolicy(BaseModel):
     stop_on_no_claims: bool = True
     stop_on_blocker: bool = True
     stop_on_waiting_user: bool = True
-    stop_on_deferred: bool = True
+    stop_on_deferred: bool = False
     tick_interval_seconds: int = Field(default=10, ge=2, le=3600)
     notes: str = Field(default="", max_length=1200)
 
@@ -1935,7 +1935,7 @@ class AgentRuntimeWorkerPoolUpdateRequest(BaseModel):
     stop_on_no_claims: bool = True
     stop_on_blocker: bool = True
     stop_on_waiting_user: bool = True
-    stop_on_deferred: bool = True
+    stop_on_deferred: bool = False
     tick_interval_seconds: int = Field(default=10, ge=2, le=3600)
     notes: str = Field(default="", max_length=1200)
     reason: str = Field(default="configure runtime worker pool", max_length=800)

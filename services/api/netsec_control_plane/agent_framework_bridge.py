@@ -223,7 +223,6 @@ def build_engagement_agent_framework_state(
             for asset in approved_assets
             if asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
             and asset.asset_id not in set(assessment.asset_ids if assessment else ())
-            and asset.asset_id not in set(assessment.attempted_asset_ids if assessment else ())
         ),
         stage2_ready_asset_ids=tuple(asset.asset_id for asset in stage2_ready),
         selected_target_ids=selected_target_ids,
@@ -1824,10 +1823,18 @@ def _generation_has_active_tasks(task_records: tuple[dict[str, Any], ...]) -> bo
 def _stage1_completion(global_state: NetSecAgentGlobalState) -> tuple[str, str]:
     metadata = global_state.metadata if isinstance(global_state.metadata, dict) else {}
     stage2_ready = tuple(_strings(metadata.get("stage2_ready_asset_ids")))
+    unmeasured_web = tuple(_strings(metadata.get("web_coverage_missing_asset_ids")))
     if global_state.candidate_asset_ids:
         return "waiting_user", "Review and resolve every discovered candidate asset before Web/API assessment."
     if global_state.blockers:
         return "blocked", "Review the Stage 1 failure summary, then retry, narrow scope, change tools, or pause the Mission."
+    if global_state.approved_asset_ids and unmeasured_web:
+        return (
+            "blocked",
+            "Web/API 攻击面评估未完成："
+            + ", ".join(unmeasured_web[:8])
+            + " 尚未完成覆盖；先完成 web_surface 评估再进入交接。",
+        )
     if stage2_ready or global_state.selected_target_ids or global_state.host_run_ids:
         return "handoff_ready", "Review the Stage 1 summary and choose which eligible targets should enter isolated Host Missions."
     if global_state.approved_asset_ids and not global_state.web_assessment_id:
@@ -2032,15 +2039,15 @@ def _production_service_status(
             # deterministic bootstrap keeps making progress.  Terminal-but-
             # failed LLM workers no longer force completion on their own.
             assessed_ids = set(web_assessment.asset_ids) if web_assessment is not None else set()
-            attempted_ids = (
-                set(web_assessment.attempted_asset_ids) if web_assessment is not None else set()
-            )
+            # `attempted` only means the probe started; it must not count as
+            # measured.  Counting it here let the graph advance to
+            # target_selection before the assessment landed, silently dropping
+            # every URL from the Web branch handoff.
             unmeasured_asset_ids = tuple(
                 asset.asset_id
                 for asset in approved_assets
                 if asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
                 and asset.asset_id not in assessed_ids
-                and asset.asset_id not in attempted_ids
             )
             if not unmeasured_asset_ids:
                 return "completed", ()
@@ -2711,13 +2718,14 @@ def _derive_current_node_and_phase(
         if ownership_status != "completed":
             return "web_asset_discovery", "asset_discovery"
         return "asset_review", "asset_review"
+    # Stage 1 completes only when every approved Web/domain asset has been
+    # measured (successful coverage or a recorded no-response attempt).
+    # Direct IP/service readiness must NOT shortcut this: a URL asset that is
+    # still unmeasured would otherwise be dropped from target selection and
+    # the Web branch would never run.
+    if approved_asset_ids and approved_unmeasured_ids:
+        return "web_surface_assessment", "web_surface_assessment"
     if assessment is not None:
-        # Stage 1 completes when every approved Web/domain asset has been
-        # measured (successful coverage or a recorded no-response attempt).
-        # safe_validation is an enrichment lane, not a completion gate; the
-        # deterministic bootstrap owns unmeasured assets.
-        if approved_asset_ids and approved_unmeasured_ids:
-            return "web_surface_assessment", "web_surface_assessment"
         return "stage1_summary", "stage1_summary"
     if approved_asset_ids:
         if stage2_ready_asset_ids:

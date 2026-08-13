@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
+import ipaddress
 from urllib.parse import urlsplit
 
 from netsec_v2_contracts import Asset, AssetType
@@ -26,7 +27,10 @@ def stage2_ready_assets(
     ready = tuple(
         asset
         for asset in approved_assets
-        if asset.asset_id in assessed_ids or is_direct_host_stage2_asset(asset)
+        if (
+            not _is_ip_valued_subdomain(asset)
+            and (asset.asset_id in assessed_ids or is_direct_host_stage2_asset(asset))
+        )
     )
     return _canonical_host_execution_assets(ready)
 
@@ -50,30 +54,51 @@ def _assessed_asset_ids(assessment: Any | None) -> set[str]:
 
 
 def _canonical_host_execution_assets(assets: tuple[Asset, ...]) -> tuple[Asset, ...]:
-    """Collapse multiple asset views of one concrete Host endpoint.
+    """Keep the Web view and the Host view of one endpoint so both branches run.
 
-    Asset discovery deliberately keeps URL and service records separate: a
-    URL carries path/Web context while a service is the executable host:port
-    boundary.  Stage 2 must not turn both records into duplicate Host Missions.
-    Prefer the service record for an identical endpoint and otherwise keep one
-    URL per endpoint; the discarded URL remains in the assessment/evidence
-    graph and is still injected into the handoff context.
+    A URL and a SERVICE for the same host:port are two valid Stage 2 execution
+    views, not duplicates: the URL carries Web channels/hypotheses (Web
+    branch), while the service is the executable host:port boundary (Host
+    branch).  Dropping the URL would silently discard all assessed Web
+    context and force every web application down the port-scanning path.
+    At most one URL and one service are retained per endpoint; assets without
+    a concrete endpoint (IP, domain views) remain unchanged.
     """
 
-    winners: dict[tuple[str, int], Asset] = {}
+    url_winners: dict[tuple[str, int], Asset] = {}
+    service_winners: dict[tuple[str, int], Asset] = {}
     for asset in assets:
         endpoint = _host_endpoint(asset)
         if endpoint is None:
             continue
-        current = winners.get(endpoint)
-        if current is None or _host_asset_priority(asset) < _host_asset_priority(current):
-            winners[endpoint] = asset
-    winner_ids = {asset.asset_id for asset in winners.values()}
+        if asset.asset_type is AssetType.URL:
+            url_winners.setdefault(endpoint, asset)
+        elif asset.asset_type is AssetType.SERVICE:
+            service_winners.setdefault(endpoint, asset)
+    keep_ids = {asset.asset_id for asset in url_winners.values()}
+    keep_ids.update(asset.asset_id for asset in service_winners.values())
     return tuple(
         asset
         for asset in assets
-        if _host_endpoint(asset) is None or asset.asset_id in winner_ids
+        if _host_endpoint(asset) is None or asset.asset_id in keep_ids
     )
+
+
+def _is_ip_valued_subdomain(asset: Asset) -> bool:
+    """A subdomain record whose value is an IP address is a discovery artifact.
+
+    DNS/subdomain discovery must never produce an IP-valued subdomain; such
+    records are data-quality noise and must not become Stage 2 targets.
+    """
+
+    if asset.asset_type is not AssetType.SUBDOMAIN:
+        return False
+    value = str(asset.value or "").strip().rstrip(".")
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
 
 
 def _host_endpoint(asset: Asset) -> tuple[str, int] | None:
@@ -94,7 +119,3 @@ def _host_endpoint(asset: Asset) -> tuple[str, int] | None:
     except ValueError:
         return None
     return None
-
-
-def _host_asset_priority(asset: Asset) -> int:
-    return 0 if asset.asset_type is AssetType.SERVICE else 1
