@@ -277,8 +277,13 @@ class AgentWorkerDaemon:
             pool_status = client.get_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/worker-pool"
             )
-        except Exception:  # noqa: BLE001 - worker-pool preflight is best-effort.
-            pool_status = {}
+        except Exception:  # noqa: BLE001 - never run tasks when the policy is unknown.
+            # Fail closed: if the worker-pool policy cannot be read (control
+            # plane overloaded, transient HTTP error), do NOT fall back to
+            # "enabled". A paused engagement must never be resumed by a failed
+            # preflight; doing so caused runaway retry loops that pegged CPU
+            # and burned model tokens on archived lab runs.
+            return []
         policy = pool_status.get("policy") if isinstance(pool_status, dict) else {}
         if not bool(policy.get("enabled", True)) or bool(policy.get("paused", False)):
             # Operator paused/disabled the runtime worker pool (e.g. from the

@@ -56,10 +56,10 @@ function modelLabel(route: string | undefined): string {
   return parts[parts.length - 1] || route;
 }
 
-function hitRate(row: { cached_prompt_tokens?: number; uncached_prompt_tokens?: number }): number {
+function hitRate(row: { cached_prompt_tokens?: number; uncached_prompt_tokens?: number }): number | null {
   const cached = Number(row.cached_prompt_tokens || 0);
   const uncached = Number(row.uncached_prompt_tokens || 0);
-  if (cached + uncached === 0) return 0;
+  if (cached + uncached === 0) return null;
   return cached / (cached + uncached);
 }
 
@@ -132,7 +132,10 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
     {
       title: L("generated.deepTestCacheHitRate"),
       width: 120,
-      render: (_value, row) => `${Math.round(hitRate(row) * 100)}%`,
+      render: (_value, row) => {
+        const rate = hitRate(row);
+        return rate === null ? "?" : `${Math.round(rate * 100)}%`;
+      },
     },
     {
       title: L("generated.deepTestMetricCost"),
@@ -173,7 +176,14 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
         </Tooltip>
       ),
     },
-    { title: L("generated.deepTestCacheHitRate"), width: 110, render: (_value, row) => `${Math.round(hitRate(row) * 100)}%` },
+    {
+      title: L("generated.deepTestCacheHitRate"),
+      width: 110,
+      render: (_value, row) => {
+        const rate = hitRate(row);
+        return rate === null ? "?" : `${Math.round(rate * 100)}%`;
+      },
+    },
     { title: L("generated.deepTestMetricCost"), width: 110, render: (_value, row) => `$${Number(row.estimated_cost_usd || 0).toFixed(4)}` },
   ];
 
@@ -189,7 +199,8 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
 
   const cached = Number(llm?.cached_prompt_tokens || 0);
   const uncached = Number(llm?.uncached_prompt_tokens || 0);
-  const cacheRate = cached + uncached > 0 ? cached / (cached + uncached) : 0;
+  const hasCalls = Number(llm?.model_call_count || 0) > 0;
+  const cacheRate = cached + uncached > 0 ? cached / (cached + uncached) : hasCalls ? 0 : null;
   const toolCallsTotal = (toolCosts || []).reduce((sum, row) => sum + row.call_count, 0);
   const modelOptions = [
     { value: "all", label: L("generated.deepTestAllModels") },
@@ -201,7 +212,11 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
     { title: L("generated.deepTestTotalTokens"), value: llm?.total_tokens || 0 },
     { title: L("generated.deepTestMetricCost"), value: Number(llm?.estimated_cost_usd || 0).toFixed(4), prefix: "$" },
     { title: L("generated.deepTestToolCallsTotal"), value: toolCallsTotal },
-    { title: L("generated.deepTestCacheHitRate"), value: Math.round(cacheRate * 100), suffix: "%" },
+    {
+      title: L("generated.deepTestCacheHitRate"),
+      value: cacheRate === null ? "?" : Math.round(cacheRate * 100),
+      suffix: cacheRate === null ? "" : "%",
+    },
     {
       title: L("generated.deepTestFailedCalls"),
       value: llm?.failed_calls || 0,

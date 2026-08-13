@@ -776,6 +776,9 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
                 "other": 0,
                 "tool_call_count": 0,
                 "total_tokens": 0,
+                "cached_prompt_tokens": 0,
+                "uncached_prompt_tokens": 0,
+                "cache_hit_rate": 0.0,
                 "latency_ms": 0,
                 "envelope_count": 0,
                 "blocker_count": 0,
@@ -794,6 +797,72 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
         for key in ("tool_call_count", "total_tokens", "latency_ms", "envelope_count"):
             bucket[key] += int(row.get(key) or 0)
         bucket["blocker_count"] += int(row.get("blocker_count") or 0)
+
+    # Enrich per-kind cost/progress from durable model-call and tool-call
+    # events. worker_reported metrics are optional and were frequently absent,
+    # leaving the task table with zero tokens/tools while the LLM summary had
+    # real numbers.
+    tool_call_counts: dict[str, int] = {}
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "agent_runtime.model_call_completed":
+            kind = str(payload.get("worker_kind") or "unknown")
+            bucket = by_kind.setdefault(
+                kind,
+                {
+                    "worker_kind": kind,
+                    "task_count": 0,
+                    "completed": 0,
+                    "failed": 0,
+                    "blocked": 0,
+                    "other": 0,
+                    "tool_call_count": 0,
+                    "total_tokens": 0,
+                    "cached_prompt_tokens": 0,
+                    "uncached_prompt_tokens": 0,
+                    "cache_hit_rate": 0.0,
+                    "latency_ms": 0,
+                    "envelope_count": 0,
+                    "blocker_count": 0,
+                },
+            )
+            usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+            bucket["total_tokens"] += int(usage.get("total_tokens") or 0) or (
+                int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0)
+            )
+            bucket["cached_prompt_tokens"] += int(usage.get("cached_prompt_tokens") or 0)
+            bucket["uncached_prompt_tokens"] += int(usage.get("uncached_prompt_tokens") or 0)
+            bucket["latency_ms"] += int(payload.get("duration_ms") or 0)
+        elif event.event_type == "agent_runtime.tool_call_started":
+            task_id = str(payload.get("task_id") or "")
+            kind = str((tasks.get(task_id) or {}).get("worker_kind") or payload.get("worker_kind") or "unknown")
+            tool_call_counts[kind] = tool_call_counts.get(kind, 0) + 1
+    for kind, count in tool_call_counts.items():
+        bucket = by_kind.setdefault(
+            kind,
+            {
+                "worker_kind": kind,
+                "task_count": 0,
+                "completed": 0,
+                "failed": 0,
+                "blocked": 0,
+                "other": 0,
+                "tool_call_count": 0,
+                "total_tokens": 0,
+                "cached_prompt_tokens": 0,
+                "uncached_prompt_tokens": 0,
+                "cache_hit_rate": 0.0,
+                "latency_ms": 0,
+                "envelope_count": 0,
+                "blocker_count": 0,
+            },
+        )
+        bucket["tool_call_count"] += count
+    for bucket in by_kind.values():
+        cached_total = int(bucket.get("cached_prompt_tokens") or 0)
+        uncached_total = int(bucket.get("uncached_prompt_tokens") or 0)
+        if cached_total + uncached_total > 0:
+            bucket["cache_hit_rate"] = round(cached_total / (cached_total + uncached_total), 4)
 
     stage_groups = {
         "stage1_asm": {
