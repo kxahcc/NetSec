@@ -1340,7 +1340,7 @@ tools:
       query: service_or_phase_query
       max_results: optional_integer
     output_parser: skill_search_parser
-    notes: Internal memory lookup. Returns reusable skill summaries only; it never executes target actions.
+    notes: "Internal memory lookup. Returns reusable skill summaries only; it never executes target actions. After selecting the 1-3 most relevant hits, call skill_load to read the full skill body before performing the corresponding target action."
 
   - id: skill_load
     binary: internal
@@ -1351,6 +1351,7 @@ tools:
     timeout_seconds: 30
     input_schema:
       name: skill_name
+    notes: "Load the full body of a selected skill into the current execution context. Required after skill_search/skill_suggest selects a skill that governs the next target-facing step (for example WSTG procedure, credential-leak search, CAPTCHA handling)."
     output_parser: skill_load_parser
     notes: Internal memory load. Loaded skills guide reasoning but do not bypass scope, policy, fresh evidence, or gates.
 
@@ -1378,7 +1379,7 @@ tools:
       findings: optional_string_list
       max_results: optional_integer
     output_parser: skill_suggest_parser
-    notes: Search the lightweight plugin index using current findings and state. Returns metadata only and does not load Skill bodies.
+    notes: "Search the lightweight plugin index using current findings and state. Returns metadata only and does not load Skill bodies. After selecting a relevant skill, call skill_load to read its full body before performing the target action."
 
   - id: skill_chain
     binary: internal

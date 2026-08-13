@@ -5732,6 +5732,11 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             "must remain separate so the platform can route state without treating attempted actions as success."
         ),
         "tool_selection_hints": {
+            "artifact_reads": (
+                "Do not re-read an artifact or tool envelope you have already read in this node; its content "
+                "is already in the observation context. A resource_read that returns 'already read multiple "
+                "times' means the content is available in your observations - move on instead of retrying."
+            ),
             "http_request_pairs": (
                 "Use curl_http_probe for simple request/response pairs (GET/POST with body, headers, cookie or "
                 "cookie_jar). Use kali_bash_exec for flows that need a full curl command, CSRF-token login POSTs, "
@@ -6357,7 +6362,7 @@ def _direct_model_tools(
                 "source": "native_registry",
                 "callable": True,
                 "input_schema": function.get("parameters") or {},
-                "phases": ("all",),
+                "phases": tuple(str(phase) for phase in (tool.get("phases") or ())),
                 "risk_level": "low",
                 "notes": str(function.get("description") or ""),
             }
@@ -6706,6 +6711,14 @@ def _initial_messages(
                 "another path. For approved state-changing actions, action_register(...) before execution, "
                 "action_mark_executed after it completes, and action_rollback with a note when compensation "
                 "is performed."
+            ),
+            "skill_usage_policy": (
+                "Use skill_search/skill_suggest/skill_chain to discover relevant skills for the current "
+                "phase. After selecting the 1-3 most relevant hits (WSTG procedures, credential-leak "
+                "search, CAPTCHA handling, file-upload validation, etc.), you MUST call skill_load with the "
+                "exact name to read the full body before performing the corresponding target action. A "
+                "skill summary in search results is metadata, not the procedure. Only skip loading when the "
+                "search result explicitly says the body is already loaded in this context."
             ),
             "agent_coordination": (
                 "You can organize work with other Agents through the agent_* tools. "
