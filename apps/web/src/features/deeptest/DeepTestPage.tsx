@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import cytoscape from "cytoscape";
 import { Alert, Button, Input, Pagination, Select, Space, Tag } from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
 import { Empty, Panel } from "../../components/ui";
@@ -611,7 +612,7 @@ export function DeepTestPage({
           <Empty>{L("generated.deepTestNoGraph")}</Empty>
         ) : (
           <div className="graph-shell">
-            <ChannelGraphSvg nodes={nodes} edges={edges} />
+            <ChannelGraph nodes={nodes} edges={edges} />
           </div>
         )}
       </Panel>
@@ -875,58 +876,90 @@ function capitalize(value: string): string {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
 }
 
-function ChannelGraphSvg({ nodes, edges }: { nodes: GraphNode[]; edges: GraphEdge[] }) {
-  const byKind: Record<string, GraphNode[]> = {};
-  for (const node of nodes) {
-    (byKind[node.kind] ||= []).push(node);
-  }
-  const xOf: Record<string, number> = { channel: 130, chain: 380, agent: 630 };
-  const pos: Record<string, { x: number; y: number }> = {};
-  let rows = 0;
-  for (const [kind, items] of Object.entries(byKind)) {
-    const x = xOf[kind] ?? 380;
-    items.forEach((node, index) => {
-      pos[node.id] = { x, y: 44 + index * 64 };
-      rows = Math.max(rows, index + 1);
-    });
-  }
-  const height = Math.max(140, rows * 64 + 40);
-  const kindColor: Record<string, string> = {
-    channel: "#1677ff",
-    chain: "#722ed1",
-    agent: "#13c2c2",
-  };
-  return (
-    <svg width="780" height={height} className="graph-svg" role="img" aria-label="Channel graph">
-      {edges.map((edge, index) => {
-        const from = pos[edge.source];
-        const to = pos[edge.target];
-        if (!from || !to) return null;
-        return (
-          <line
-            key={index}
-            x1={from.x}
-            y1={from.y}
-            x2={to.x}
-            y2={to.y}
-            stroke="#bbb"
-            strokeWidth="1"
-            strokeDasharray={edge.kind === "evidence_link" ? "4 3" : undefined}
-          />
-        );
-      })}
-      {Object.entries(pos).map(([id, point]) => {
-        const node = nodes.find((item) => item.id === id);
-        const color = kindColor[node?.kind || ""] || "#666";
-        return (
-          <g key={id}>
-            <circle cx={point.x} cy={point.y} r="12" fill={color} />
-            <text x={point.x + 18} y={point.y + 4} fontSize="11">
-              {(node?.label || node?.id || id).slice(0, 26)}
-            </text>
-          </g>
-        );
-      })}
-    </svg>
+function ChannelGraph({ nodes, edges }: { nodes: GraphNode[]; edges: GraphEdge[] }) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const graphRef = useRef<cytoscape.Core | null>(null);
+  const elements = useMemo(
+    () => [
+      ...nodes.map((node) => ({
+        data: { id: node.id, label: node.label || node.id, kind: node.kind || "" },
+      })),
+      ...edges.map((edge, index) => ({
+        data: {
+          id: `edge-${index}`,
+          source: edge.source,
+          target: edge.target,
+          kind: edge.kind || "",
+        },
+      })),
+    ],
+    [nodes, edges],
   );
+
+  useEffect(() => {
+    if (!containerRef.current) return;
+    graphRef.current?.destroy();
+    const graph = cytoscape({
+      container: containerRef.current,
+      elements,
+      minZoom: 0.2,
+      maxZoom: 2.5,
+      wheelSensitivity: 0.15,
+      style: [
+        {
+          selector: "node",
+          style: {
+            "background-color": "#1677ff",
+            "border-color": "#ffffff",
+            "border-width": 2,
+            color: "#172033",
+            label: "data(label)",
+            "font-size": 10,
+            "text-background-color": "#ffffff",
+            "text-background-opacity": 0.88,
+            "text-background-padding": "3px",
+            "text-margin-y": 8,
+            "text-valign": "bottom",
+            width: 30,
+            height: 30,
+          },
+        },
+        { selector: 'node[kind = "channel"]', style: { "background-color": "#1677ff" } },
+        { selector: 'node[kind = "chain"]', style: { "background-color": "#722ed1", shape: "round-rectangle" } },
+        { selector: 'node[kind = "agent"]', style: { "background-color": "#13a8a8" } },
+        {
+          selector: "edge",
+          style: {
+            width: 1.5,
+            "line-color": "#a8b2c2",
+            "target-arrow-color": "#a8b2c2",
+            "target-arrow-shape": "triangle",
+            "curve-style": "bezier",
+            "line-style": "solid",
+          },
+        },
+        { selector: 'edge[kind = "evidence_link"]', style: { "line-style": "dashed" } },
+        { selector: ":selected", style: { "border-color": "#111827", "border-width": 3, "line-color": "#111827" } },
+      ],
+      layout: {
+        name: "cose",
+        animate: false,
+        fit: true,
+        padding: 40,
+        nodeRepulsion: () => 8000,
+        idealEdgeLength: () => 120,
+      },
+    });
+    graphRef.current = graph;
+    const observer = new ResizeObserver(() => {
+      graph.resize();
+    });
+    observer.observe(containerRef.current);
+    return () => {
+      observer.disconnect();
+      graph.destroy();
+    };
+  }, [elements]);
+
+  return <div ref={containerRef} style={{ height: 420, width: "100%" }} role="img" aria-label="Channel graph" />;
 }

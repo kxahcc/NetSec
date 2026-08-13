@@ -776,6 +776,9 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
                 "other": 0,
                 "tool_call_count": 0,
                 "total_tokens": 0,
+                "cached_prompt_tokens": 0,
+                "uncached_prompt_tokens": 0,
+                "cache_hit_rate": 0.0,
                 "latency_ms": 0,
                 "envelope_count": 0,
                 "blocker_count": 0,
@@ -794,6 +797,72 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
         for key in ("tool_call_count", "total_tokens", "latency_ms", "envelope_count"):
             bucket[key] += int(row.get(key) or 0)
         bucket["blocker_count"] += int(row.get("blocker_count") or 0)
+
+    # Enrich per-kind cost/progress from durable model-call and tool-call
+    # events. worker_reported metrics are optional and were frequently absent,
+    # leaving the task table with zero tokens/tools while the LLM summary had
+    # real numbers.
+    tool_call_counts: dict[str, int] = {}
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "agent_runtime.model_call_completed":
+            kind = str(payload.get("worker_kind") or "unknown")
+            bucket = by_kind.setdefault(
+                kind,
+                {
+                    "worker_kind": kind,
+                    "task_count": 0,
+                    "completed": 0,
+                    "failed": 0,
+                    "blocked": 0,
+                    "other": 0,
+                    "tool_call_count": 0,
+                    "total_tokens": 0,
+                    "cached_prompt_tokens": 0,
+                    "uncached_prompt_tokens": 0,
+                    "cache_hit_rate": 0.0,
+                    "latency_ms": 0,
+                    "envelope_count": 0,
+                    "blocker_count": 0,
+                },
+            )
+            usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+            bucket["total_tokens"] += int(usage.get("total_tokens") or 0) or (
+                int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0)
+            )
+            bucket["cached_prompt_tokens"] += int(usage.get("cached_prompt_tokens") or 0)
+            bucket["uncached_prompt_tokens"] += int(usage.get("uncached_prompt_tokens") or 0)
+            bucket["latency_ms"] += int(payload.get("duration_ms") or 0)
+        elif event.event_type == "agent_runtime.tool_call_started":
+            task_id = str(payload.get("task_id") or "")
+            kind = str((tasks.get(task_id) or {}).get("worker_kind") or payload.get("worker_kind") or "unknown")
+            tool_call_counts[kind] = tool_call_counts.get(kind, 0) + 1
+    for kind, count in tool_call_counts.items():
+        bucket = by_kind.setdefault(
+            kind,
+            {
+                "worker_kind": kind,
+                "task_count": 0,
+                "completed": 0,
+                "failed": 0,
+                "blocked": 0,
+                "other": 0,
+                "tool_call_count": 0,
+                "total_tokens": 0,
+                "cached_prompt_tokens": 0,
+                "uncached_prompt_tokens": 0,
+                "cache_hit_rate": 0.0,
+                "latency_ms": 0,
+                "envelope_count": 0,
+                "blocker_count": 0,
+            },
+        )
+        bucket["tool_call_count"] += count
+    for bucket in by_kind.values():
+        cached_total = int(bucket.get("cached_prompt_tokens") or 0)
+        uncached_total = int(bucket.get("uncached_prompt_tokens") or 0)
+        if cached_total + uncached_total > 0:
+            bucket["cache_hit_rate"] = round(cached_total / (cached_total + uncached_total), 4)
 
     stage_groups = {
         "stage1_asm": {
@@ -4359,7 +4428,7 @@ def create_app(
         lightweight: bool = False,
     ) -> AgentRuntimeSnapshot:
         cache_key = f"{engagement_id}:{1 if lightweight else 0}"
-        events = active_store.list_recent_events(engagement_id, limit=5000)
+        events = active_store.list_recent_events(engagement_id, limit=600)
         signature = _stateful_event_signature(events)
         with _agent_runtime_cache_lock:
             cached = _agent_runtime_cache.get(cache_key)
@@ -4431,9 +4500,9 @@ def create_app(
         assets = active_store.list_assets(engagement_id)
         assessment = active_store.get_web_assessment(engagement_id)
         host_runs = active_store.list_host_runs(engagement_id)
-        events = active_store.list_recent_events(engagement_id, limit=5000)
+        event_views = active_store.list_recent_event_views(engagement_id, limit=600)
         now = time.monotonic()
-        signature = _stateful_event_signature(events)
+        signature = _stateful_event_signature(event_views)
         with _mission_projection_cache_lock:
             cached = _mission_projection_cache.get(engagement_id)
             if (
@@ -4442,6 +4511,7 @@ def create_app(
                 and now - cached[0] <= _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS
             ):
                 return cached[2], cached[3]
+        events = active_store.list_recent_events(engagement_id, limit=1000)
         projection = build_mission_control_projection(
             engagement=engagement,
             snapshot=build_current_engagement_agent_runtime(
@@ -4499,15 +4569,27 @@ def create_app(
     def list_agent_conversations(
         include_archived: bool = Query(default=False),
     ) -> AgentConversationListResponse:
-        conversations = []
-        for engagement in active_store.list_engagements():
-            conversations.extend(
-                build_agent_conversation_summaries_from_projection(
-                    projection=current_mission_projection(engagement.engagement_id),
-                    include_archived=include_archived,
-                )
+        global _conversations_list_cache
+        with _conversations_list_cache_lock:
+            cached = _conversations_list_cache
+            if (
+                cached is not None
+                and not include_archived
+                and time.monotonic() - cached[0] <= _conversations_list_cache_max_age_seconds
+            ):
+                return cached[1]
+        records = active_store.list_engagements()
+
+        def _conversation_summaries(record: Any) -> tuple[Any, ...]:
+            return build_agent_conversation_summaries_from_projection(
+                projection=current_mission_projection(record.engagement_id),
+                include_archived=include_archived,
             )
-        return AgentConversationListResponse(
+
+        with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
+            per_engagement = tuple(pool.map(_conversation_summaries, records))
+        conversations = [item for group in per_engagement for item in group]
+        result = AgentConversationListResponse(
             conversations=tuple(
                 sorted(
                     conversations,
@@ -4516,17 +4598,32 @@ def create_app(
                 )
             )
         )
+        if not include_archived:
+            with _conversations_list_cache_lock:
+                _conversations_list_cache = (time.monotonic(), result)
+        return result
 
     @app.get("/missions", response_model=MissionListResponse)
     def list_missions() -> MissionListResponse:
-        missions = tuple(
-            mission
-            for engagement in active_store.list_engagements()
-            for mission in _visible_mission_list(engagement.engagement_id)
-        )
-        return MissionListResponse(
+        global _missions_list_cache
+        with _missions_list_cache_lock:
+            cached = _missions_list_cache
+            if cached is not None and time.monotonic() - cached[0] <= _missions_list_cache_max_age_seconds:
+                return cached[1]
+        records = active_store.list_engagements()
+
+        def _visible_missions(record: Any) -> tuple[Any, ...]:
+            return _visible_mission_list(record.engagement_id)
+
+        with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
+            per_engagement = tuple(pool.map(_visible_missions, records))
+        missions = tuple(mission for group in per_engagement for mission in group)
+        result = MissionListResponse(
             missions=tuple(sorted(missions, key=lambda item: (item.updated_at, item.created_at), reverse=True))
         )
+        with _missions_list_cache_lock:
+            _missions_list_cache = (time.monotonic(), result)
+        return result
 
     @app.get("/engagements/{engagement_id}/missions", response_model=MissionListResponse)
     def list_engagement_missions(engagement_id: str) -> MissionListResponse:
@@ -11355,17 +11452,20 @@ def create_app(
             model_provider = active_model_config_store.get_role_status("host_pentest")
         except ValueError:
             model_provider = None
-        summaries = tuple(
-            _engagement_summary(
+        records = active_store.list_engagements()
+
+        def _build_engagement_summary(record: Any) -> EngagementSummary:
+            return _engagement_summary(
                 record,
                 assets=active_store.list_assets(record.engagement_id),
                 assessment=active_store.get_web_assessment(record.engagement_id),
                 host_runs=active_store.list_host_runs(record.engagement_id),
                 model_provider=model_provider,
-                events=active_store.list_events(record.engagement_id),
+                events=active_store.list_recent_events(record.engagement_id, limit=200),
             )
-            for record in active_store.list_engagements()
-        )
+
+        with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
+            summaries = tuple(pool.map(_build_engagement_summary, records))
         result = EngagementListResponse(engagements=summaries)
         with _engagements_list_cache_lock:
             _engagements_list_cache = (time.monotonic(), result)
@@ -34613,7 +34713,13 @@ _ENGAGEMENT_CLAIM_LOCKS_GUARD = threading.Lock()
 def _engagement_claim_lock(engagement_id: str) -> threading.Lock:
     with _ENGAGEMENT_CLAIM_LOCKS_GUARD:
         return _ENGAGEMENT_CLAIM_LOCKS.setdefault(engagement_id, threading.Lock())
-_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS = 2.0
+_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS = 15.0
+_conversations_list_cache: tuple[float, AgentConversationListResponse] | None = None
+_conversations_list_cache_lock = threading.Lock()
+_conversations_list_cache_max_age_seconds = 10.0
+_missions_list_cache: tuple[float, MissionListResponse] | None = None
+_missions_list_cache_lock = threading.Lock()
+_missions_list_cache_max_age_seconds = 10.0
 _mission_projection_cache: dict[str, tuple[float, str, Any, tuple[AgentEvent, ...]]] = {}
 _mission_projection_cache_lock = threading.Lock()
 _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS = 60.0
