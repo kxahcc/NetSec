@@ -738,6 +738,16 @@ def _run_claimed_task_impl(
         seen_tool_names.add(tool_name)
         deduped_tools.append(tool)
     tools = deduped_tools
+    blocked_prefixes = _node_blocked_tool_prefixes(task)
+    if blocked_prefixes:
+        tools = [
+            tool
+            for tool in tools
+            if not any(
+                str((tool.get("function") or {}).get("name") or "").startswith(prefix)
+                for prefix in blocked_prefixes
+            )
+        ]
     tool_schema_hash = _tool_schema_fingerprint(tools)
     recorded_schema_hash = str((task.get("metadata") or {}).get("tool_schema_hash") or "")
     if recorded_schema_hash and recorded_schema_hash != tool_schema_hash:
@@ -6741,6 +6751,70 @@ def _direct_tool_names(
         for item in _direct_model_tools(envelope=envelope, registry=registry, cap=cap)
         if (item.get("function") or {}).get("name")
     )
+
+
+_NODE_BLOCKED_TOOL_PREFIXES: dict[str, tuple[str, ...]] = {
+    "host_context_bootstrap": (
+        "curl_", "http_", "httpx", "whatweb", "ffuf", "gobuster", "feroxbuster", "katana",
+        "nikto", "nuclei", "sqlmap", "zap_", "hydra", "wfuzz", "arjun", "wpscan", "burp",
+        "nmap_", "rustscan", "masscan", "fscan", "dnsrecon", "dnsx", "browser", "spa_",
+        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
+        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
+        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
+    ),
+    "web_attack_channel_review": (
+        "curl_", "http_", "httpx", "whatweb", "ffuf", "gobuster", "feroxbuster", "katana",
+        "nikto", "nuclei", "sqlmap", "zap_", "hydra", "wfuzz", "arjun", "wpscan", "burp",
+        "nmap_", "rustscan", "masscan", "fscan", "dnsrecon", "dnsx", "browser", "spa_",
+        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
+        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
+        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
+    ),
+    "l1_service_recheck": (
+        "sqlmap", "zap_", "nuclei", "ffuf", "gobuster", "feroxbuster", "katana", "nikto",
+        "hydra", "wfuzz", "arjun", "wpscan", "burp", "http_intruder", "browser", "spa_",
+        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
+        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
+        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
+    ),
+    "l2_hypothesis_generation": (
+        "curl_", "http_", "httpx", "whatweb", "ffuf", "gobuster", "feroxbuster", "katana",
+        "nikto", "nuclei", "sqlmap", "zap_", "hydra", "wfuzz", "arjun", "wpscan", "burp",
+        "nmap_", "rustscan", "masscan", "fscan", "dnsrecon", "dnsx", "browser", "spa_",
+        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
+        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
+        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
+    ),
+    "host_evidence_judge": (
+        "curl_", "http_", "httpx", "whatweb", "ffuf", "gobuster", "feroxbuster", "katana",
+        "nikto", "nuclei", "sqlmap", "zap_", "hydra", "wfuzz", "arjun", "wpscan", "burp",
+        "nmap_", "rustscan", "masscan", "fscan", "dnsrecon", "dnsx", "browser", "spa_",
+        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
+        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
+        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
+    ),
+    "host_repair_reflection": (
+        "curl_", "http_", "httpx", "whatweb", "ffuf", "gobuster", "feroxbuster", "katana",
+        "nikto", "nuclei", "sqlmap", "zap_", "hydra", "wfuzz", "arjun", "wpscan", "burp",
+        "nmap_", "rustscan", "masscan", "fscan", "dnsrecon", "dnsx", "browser", "spa_",
+        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
+        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
+        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
+    ),
+    "host_report_recovery": (
+        "curl_", "http_", "httpx", "whatweb", "ffuf", "gobuster", "feroxbuster", "katana",
+        "nikto", "nuclei", "sqlmap", "zap_", "hydra", "wfuzz", "arjun", "wpscan", "burp",
+        "nmap_", "rustscan", "masscan", "fscan", "dnsrecon", "dnsx", "browser", "spa_",
+        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
+        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
+        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
+    ),
+}
+
+
+def _node_blocked_tool_prefixes(task: dict[str, Any]) -> tuple[str, ...]:
+    node_id = str((task.get("metadata") or {}).get("host_stage_node") or "")
+    return _NODE_BLOCKED_TOOL_PREFIXES.get(node_id, ())
 
 
 def _node_tool_discipline(task: dict[str, Any]) -> str:
