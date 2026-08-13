@@ -77,10 +77,22 @@ def _canonical_host_execution_assets(assets: tuple[Asset, ...]) -> tuple[Asset, 
             service_winners.setdefault(endpoint, asset)
     keep_ids = {asset.asset_id for asset in url_winners.values()}
     keep_ids.update(asset.asset_id for asset in service_winners.values())
+    # A bare IP run duplicates the Host branch when the same host already has
+    # concrete service assets: keep at most one Host view per host (service
+    # preferred) plus one Web view per endpoint.  This prevents 3 parallel
+    # runs (URL + service + IP) for a single web application.
+    service_hosts = {host for (host, _port) in service_winners}
     return tuple(
         asset
         for asset in assets
-        if _host_endpoint(asset) is None or asset.asset_id in keep_ids
+        if (
+            _host_endpoint(asset) is None
+            or asset.asset_id in keep_ids
+        )
+        and not (
+            asset.asset_type is AssetType.IP
+            and str(asset.value or "").strip().rstrip(".").lower() in service_hosts
+        )
     )
 
 

@@ -8303,31 +8303,35 @@ def _normalize_final_agent_response(
             )
         )
         missing_refs = tuple(ref for ref in expected_refs if ref not in returned_refs)
-        unexpected_refs = tuple(ref for ref in returned_refs if ref not in expected_refs)
-        if status == "completed" and (not evidence_judgements or missing_refs or unexpected_refs):
-            status = "deferred"
+        if status == "completed" and missing_refs:
+            # Evidence Judge must never block the flow over missing per-ref
+            # judgements: the safe default is "not promoted".  Auto-fill
+            # un-judged refs with needs_evidence and continue; explicit
+            # judgements for the rest are still honored.
+            auto_judgements = tuple(
+                {
+                    "evidence_id": ref,
+                    "verdict": "needs_evidence",
+                    "level": "needs_evidence",
+                    "reason": "auto: no explicit judgement provided; evidence stays un-promoted",
+                    "confidence": 0.0,
+                }
+                for ref in missing_refs
+            )
+            evidence_judgements = (*evidence_judgements, *auto_judgements)
+            metadata["judge_auto_filled_refs"] = list(missing_refs)
             summary = _localized(
                 envelope,
-                "Evidence Judge 未返回与输入证据逐项对应的完整结构化结论。",
-                "Evidence Judge did not return one complete structured judgement for every input evidence reference.",
+                f"Evidence Judge 对 {len(expected_refs)} 条输入证据中的 {len(missing_refs)} 条未显式判定，已按 needs_evidence 安全默认补齐（不升级任何证据）。",
+                f"Evidence Judge left {len(missing_refs)} of {len(expected_refs)} input evidence refs un-judged; auto-filled as needs_evidence (no promotion).",
             )
             next_action = _localized(
                 envelope,
-                "请只返回紧凑 JSON，并为每个输入 evidence_id 输出一条结论，不要重复工具调用。",
-                "Return compact JSON only with one judgement per input evidence_id and do not repeat tool calls.",
+                "后续在证据更充分时可重新提交显式判定。",
+                "Explicit judgements can be re-submitted later when evidence is stronger.",
             )
-            blocker = blocker or "evidence_judge_output_contract_incomplete"
-            failure_attribution = {
-                **failure_attribution,
-                "category": failure_attribution.get("category") or "structured_output_invalid",
-                "blockers": _dedupe_strings(
-                    (*_strings(failure_attribution.get("blockers")), blocker)
-                ),
-                "missing_evidence_refs": missing_refs,
-                "unexpected_evidence_refs": unexpected_refs,
-            }
             repair_actions = list(
-                _dedupe_strings((*repair_actions, "emit_one_judgement_per_input_evidence_ref"))
+                _dedupe_strings((*repair_actions, "judge_remaining_refs_explicitly_if_more_evidence"))
             )
     mode_change_request = parsed.get("mode_change_request")
     if mode_change_request and status == "completed":

@@ -990,6 +990,40 @@ def test_stage2_ready_assets_filters_ip_valued_subdomain() -> None:
     assert tuple(asset.asset_id for asset in ready) == (url.asset_id,)
 
 
+def test_stage2_ready_assets_drops_redundant_ip_when_service_exists() -> None:
+    approved_at = datetime.now(timezone.utc)
+    ip = Asset(
+        asset_id="asset-ip",
+        asset_type=AssetType.IP,
+        value="192.168.78.1",
+        status=AssetStatus.APPROVED,
+        scope_snapshot_id="scope-stage2",
+        approved_at=approved_at,
+    )
+    service = Asset(
+        asset_id="asset-service",
+        asset_type=AssetType.SERVICE,
+        value="192.168.78.1:4280",
+        status=AssetStatus.APPROVED,
+        scope_snapshot_id="scope-stage2",
+        approved_at=approved_at,
+    )
+    url = Asset(
+        asset_id="asset-url",
+        asset_type=AssetType.URL,
+        value="http://192.168.78.1:4280/login.php",
+        status=AssetStatus.APPROVED,
+        scope_snapshot_id="scope-stage2",
+        approved_at=approved_at,
+    )
+    assessed = SimpleNamespace(asset_ids=(url.asset_id,))
+
+    # URL (Web branch) + service (Host branch) stay; the bare IP run would
+    # duplicate the Host branch and is dropped.
+    ready = stage2_ready_assets((ip, service, url), assessed)
+    assert tuple(asset.asset_id for asset in ready) == (service.asset_id, url.asset_id)
+
+
 def test_stage2_ready_assets_keeps_ip_and_url_running_in_parallel() -> None:
     approved_at = datetime.now(timezone.utc)
     ip = Asset(
