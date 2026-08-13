@@ -197,16 +197,16 @@ sequenceDiagram
 | --- | --- | --- |
 | 上下文管理 | 分层上下文、预算分面、稳定前缀缓存、子任务隔离 | compact envelope + 上下文计划（query_focus / retrieval lanes / tool_preflight / llm_contract）；29 个公共工具稳定前缀；子 Agent 只继承 scope + 摘要 + 必要证据 |
 | 记忆 | 感知 / 短期 / 长期 / 实体 / 程序性五类记忆 | ToolResultEnvelope（感知）；claim 内消息序列（短期）；conversation_memory 事件型 + channel_journal（长期事件）；Knowledge 向量检索（长期语义）；资产图 / 知识图谱 / test_identities（实体）；Skills 与经验蒸馏（程序性）；阶段结束 LLM 沉淀语义记忆、运行期实体自动建档、经验语义向量召回、记忆运维（merge/delete/correct） |
-| 工具调用 | schema 完整、观察协议、失败反射、只读并行、权限门控 | 解析 → 指纹去重 → 读取预算 → 门禁 → 策略 → 执行 → envelope → 事件 → 反射的完整链路；`tool_search / tool_detail` 发现长尾工具；工具结果链式压缩 |
+| 工具调用 | schema 完整、观察协议、失败反射、只读并行、权限门控 | 解析 → 指纹去重 → 读取预算 → 门禁 → 策略 → 执行 → envelope → 事件 → 反射的完整链路；`tool_search / tool_detail` 发现长尾工具；工具结果链式压缩；认领级墙钟预算与后台任务系统级取消；结构化文件编辑原语 `file_edit_patch` |
 | 压缩与预算 | 接近窗口自动压缩、保留最近 N 轮 | 跨 claim 不携带历史消息，按事件记忆 + envelope + checkpoint 重建；降级链（超预算 → deferred）；ASCII token 估算误差 <15% |
 | 提示词体系 | 指令分层、防注入、稳定前缀 | system+user JSON 契约；显式指令层级与提示注入检测；强制指令段字节稳定前置 |
 | 推理与规划 | 计划-执行分离、偏差自动 replan | Plan-then-Execute；计划账本；偏差记录自动 replan；停滞检测 |
 | 护栏与沙箱 | 读/写分离、破坏性门控、OS 级兜底 | Scope / RoE / PolicyEngine / 人工门；破坏性指数 0–4；Docker 沙箱包装高危 shell 原语（local_shell / target_shell / python_probe / kali_bash） |
 | 可观测性与成本 | span 树、成本归因、缓存统计 | 端到端 span（run/execution/turn/tool）；工具 / 节点成本归因；缓存命中统计（无测量显示占位符）；KPI + 图表看板 |
-| 错误处理与恢复 | 有界重试、失败归因、防风暴 | 输出契约自动重试 ≤3、知识/证据缺口重试 ≤2、预算耗尽暴露 ready_for_retry；daemon 以非终态后代阻塞新重试，单节点至多一个后继 |
+| 错误处理与恢复 | 有界重试、失败归因、防风暴 | 输出契约自动重试 ≤3、知识/证据缺口重试 ≤2、预算耗尽暴露 ready_for_retry；连续失败自动降级；控制面 HTTP 重试退避；daemon 以非终态后代阻塞新重试，单节点至多一个后继 |
 | LLM Provider 与路由 | 统一路由、能力探测、健康降权 | LiteLLM 统一后端；角色路由 + 按节点/任务动态选模型；provider 能力探测与文本工具协议；健康 / 延迟驱动降权；本地 OpenAI 兼容端点自动发现；主 / fallback / replay / dry-run |
 | 配置与密钥 | 默认值 / 运行时配置 / 密钥分离 | 仓库只读默认值 + runtime/config + runtime/secrets 加密存储（0600、轮换审计）；配置变更自动快照与回滚 |
-| 数据持久化 | 权威库 + 可重建投影 | PostgreSQL/SQLite 权威事件；pgvector / OpenSearch / Neo4j 投影可重建 |
+| 数据持久化 | 权威库 + 可重建投影 | PostgreSQL/SQLite 权威事件；pgvector / OpenSearch / Neo4j 投影可重建；保留策略与自动清理（默认 dry-run） |
 | 控制面安全 | 认证、CSRF、分级授权 | 非 loopback 绑定强制认证（fail-closed）；viewer 只读 / admin 治理分级；密钥不进入模型上下文 |
 
 #### 编排层 L1
@@ -571,7 +571,7 @@ MCP 是外部能力边界，接入与治理路线：
 | 4 | 用户审核 | 服务器来源、启动方式、完整能力目录 |
 | 5 | 服务器级批准与启用 | 当前及以后发现的工具整体可用 |
 
-每个 MCP 子进程只接收该连接器允许的密钥；MCP 公共情报按 Knowledge 处理，不能自动升级为目标观察证据。
+每个 MCP 子进程只接收该连接器允许的密钥；MCP 公共情报按 Knowledge 处理，不能自动升级为目标观察证据。 MCP resources 由系统读取并暴露为上下文资源，与工具目录同受服务器级批准治理；连接器离线时，上下文会提示可用的原生替代工具，而不是静默失败。
 
 ## 9. 动作治理与授权边界
 
@@ -621,7 +621,7 @@ MCP 是外部能力边界，接入与治理路线：
 
 ### 10.2 调度、租约与 Worker 池
 
-Agent Worker 池默认启用：daemon 按 worker kind 轮询领取任务，认领通过 dedupe_key 与 lease 校验保持原子；lease 带 TTL 与心跳，过期任务可被重新认领，owner 校验防止并发执行同一任务。Worker-pool 策略采用 fail-closed：策略文件不可读时直接跳过整个 engagement，避免控制面繁忙时恢复已暂停/归档项目造成 CPU 空转与模型 token 浪费。daemon 把任何非终态后代（含 deferred/failed）都视为阻塞新重试的来源，一个失败节点最多产生一个后继，从根本上防止重试风暴。
+Agent Worker 池默认启用：daemon 按 worker kind 轮询领取任务，认领通过 dedupe_key 与 lease 校验保持原子；lease 带 TTL 与心跳，过期任务可被重新认领，owner 校验防止并发执行同一任务。Worker-pool 策略采用 fail-closed：策略文件不可读时直接跳过整个 engagement，避免控制面繁忙时恢复已暂停/归档项目造成 CPU 空转与模型 token 浪费。daemon 把任何非终态后代（含 deferred/failed）都视为阻塞新重试的来源，一个失败节点最多产生一个后继，从根本上防止重试风暴。 在 `manual_review` / `open_mode` 下，Host Start 门按风险模式自动批准并启动 Stage 2，不需要额外人工点击；`safe_mode` 下仍要求先显式切换风险模式。
 
 ### 10.3 Hooks、定时任务与通知
 
@@ -869,7 +869,7 @@ MCP 用于接入系统外部的工具服务，不替代原生 Tool Runtime。接
 | CVE | 漏洞情报（VulnCheck/AttackerKB） | Knowledge，配合指纹形成候选 |
 | OSINT | 公开信息检索 | Knowledge |
 
-每个 MCP 子进程只接收该连接器允许的密钥；MCP 公共情报按 Knowledge 处理，不能自动升级为目标观察证据。
+每个 MCP 子进程只接收该连接器允许的密钥；MCP 公共情报按 Knowledge 处理，不能自动升级为目标观察证据。 MCP resources 由系统读取并暴露为上下文资源，与工具目录同受服务器级批准治理；连接器离线时，上下文会提示可用的原生替代工具，而不是静默失败。
 
 ## 17. 持久化、恢复与分支
 
