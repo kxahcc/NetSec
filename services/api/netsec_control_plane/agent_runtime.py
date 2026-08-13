@@ -1176,6 +1176,12 @@ def _task_or_retry_successor_completed(
     dependency = task_by_id.get(task_id)
     if dependency is None:
         return False
+    # Derived projections are read-model records (supervisor root, host
+    # coordinator), not real work items: they must never act as unsatisfied
+    # prerequisites, or a control-plane restart would deadlock every ready
+    # task that depends on them.
+    if str(dependency.metadata.get("source") or "").strip() == "derived_projection":
+        return True
     if dependency.status == "completed":
         return True
     retry_successors = (

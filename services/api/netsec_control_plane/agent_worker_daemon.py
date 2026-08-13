@@ -31,6 +31,81 @@ def _safe_int(value: Any, *, default: int) -> int:
         return default
 
 
+@dataclass(frozen=True)
+class WorkerSubmissionSpec:
+    """One worker to submit this poll.
+
+    kind == "run"  -> a host-run worker (serial per run, claim scoped to that run)
+    kind == "lane" -> an independent stage-1/coordination worker (no run scope)
+    """
+
+    kind: str
+    host_run_id: str | None = None
+    runner_index: int = 0
+
+
+def _is_real_ready_task(task: Any) -> bool:
+    """A task that can actually be worked: ready and not a read-model projection.
+
+    Derived projections and ``projection_only`` records are UI read-models;
+    they must never generate worker demand, occupy slots, or be claimed.
+    """
+
+    if not isinstance(task, dict):
+        return False
+    if str(task.get("status") or "") != "ready":
+        return False
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    if str(metadata.get("source") or "").strip().lower() == "derived_projection":
+        return False
+    if str(metadata.get("execution_owner") or "").strip().lower() == "projection_only":
+        return False
+    return True
+
+
+def plan_worker_submissions(
+    *,
+    tasks: tuple[dict[str, Any], ...],
+    active_run_ids: set[str],
+    active_lane_count: int,
+    max_parallel: int,
+) -> tuple[WorkerSubmissionSpec, ...]:
+    """Decide which workers this poll should submit.
+
+    Rules (same-run serial, cross-run parallel):
+    - A host run has at most one active run-worker; serial per run is enforced
+      by never submitting a second worker for a run that already has one.
+    - Different runs may run in parallel (each is an isolated evidence space).
+    - Stage-1/independent lanes fill the remaining slots up to max_parallel.
+    - Only real (non-projection) ready tasks create demand.
+    """
+
+    run_demand: set[str] = set()
+    lane_demand = False
+    for task in tasks:
+        if not _is_real_ready_task(task):
+            continue
+        metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+        run_id = str(task.get("host_run_id") or "")
+        if metadata.get("host_stage_node") and run_id:
+            run_demand.add(run_id)
+        elif not metadata.get("host_stage_node"):
+            lane_demand = True
+    specs: list[WorkerSubmissionSpec] = []
+    used = len(active_run_ids) + active_lane_count
+    free = max(0, max_parallel - used)
+    index = 0
+    for run_id in sorted(run_demand - active_run_ids):
+        if free <= 0:
+            break
+        specs.append(WorkerSubmissionSpec(kind="run", host_run_id=run_id, runner_index=index))
+        free -= 1
+        index += 1
+    if lane_demand and free > 0:
+        specs.append(WorkerSubmissionSpec(kind="lane", host_run_id=None, runner_index=index))
+    return tuple(specs)
+
+
 @dataclass
 class AgentWorkerDaemonState:
     status: str = "created"
@@ -48,6 +123,10 @@ class AgentWorkerDaemonState:
     active_engagement_id: str = ""
     last_failed_engagement_id: str = ""
     stop_reason: str = ""
+    active_run_count: int = 0
+    active_lane_count: int = 0
+    free_slots: int = 0
+    has_ready: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return dict(self.__dict__)
@@ -97,6 +176,7 @@ class AgentWorkerDaemon:
         self._pool_lock = threading.Lock()
         self._pool: ThreadPoolExecutor | None = None
         self._engagement_futures: dict[str, set[Any]] = {}
+        self._run_futures: dict[tuple[str, str], Any] = {}
         self._state = AgentWorkerDaemonState()
 
     def start(self) -> None:
@@ -309,7 +389,6 @@ class AgentWorkerDaemon:
         except Exception:  # noqa: BLE001 - reap is best-effort per poll.
             pass
         self._auto_retry_repairable_tasks(client, engagement_id=engagement_id, tasks=tasks)
-        has_ready = any(str(task.get("status") or "") == "ready" for task in tasks if isinstance(task, dict))
         (
             max_tasks,
             max_parallel,
@@ -322,55 +401,93 @@ class AgentWorkerDaemon:
             fallback_max_turns=self.config.max_turns_per_task,
             fallback_max_total_turns=self.config.max_total_turns_per_task,
         )
-        # The Host pentest LangGraph advances one node at a time and its
-        # checkpoints assume serial node execution. Parallel workers on the
-        # same run raced node observations, duplicated evidence and inflated
-        # token cost (observed with max_parallel=8 on the lab). Force serial
-        # execution for engagements with Host-stage tasks; independent
-        # Stage 1 workers may still run in parallel.
-        has_host_stage_tasks = any(
-            isinstance(task, dict)
-            and bool((task.get("metadata") or {}).get("host_stage_node"))
-            for task in tasks
-        )
-        worker_count = 1 if has_host_stage_tasks else max(1, max_parallel)
+
+        def _collect_done(future: Any) -> Any:
+            """Return the worker summary, or record the failure and continue.
+
+            A failed worker future must never raise through the poll cycle:
+            that would put the whole daemon into degraded state and silently
+            stop claiming every other engagement.
+            """
+            try:
+                return future.result()
+            except Exception as exc:  # noqa: BLE001 - isolate one worker failure.
+                self._set_state(
+                    last_failed_engagement_id=engagement_id,
+                    last_error=f"{engagement_id}: worker future: {type(exc).__name__}: {exc}"[:1200],
+                    last_error_at=_utc_now(),
+                )
+                return None
+
         completed: list[Any] = []
         with self._pool_lock:
+            # Reap finished lane workers.
             active = self._engagement_futures.setdefault(engagement_id, set())
             done = {future for future in active if future.done()}
             for future in done:
                 active.discard(future)
-                try:
-                    completed.append(future.result())
-                except Exception as exc:  # noqa: BLE001 - one failed worker must not break the cycle.
-                    self._set_state(
-                        last_failed_engagement_id=engagement_id,
-                        last_error=f"{engagement_id}: worker future: {type(exc).__name__}: {exc}"[:1200],
-                    )
-                    raise
-            free = max(0, worker_count - len(active))
-            if has_ready and free > 0:
-                if self._pool is None:
-                    self._pool = ThreadPoolExecutor(
-                        max_workers=max(4, self.config.max_parallel_tasks_per_engagement),
-                        thread_name_prefix="netsec-agent-worker-pool",
-                    )
-                for index in range(free):
-                    future = self._pool.submit(
-                        self._run_single_worker,
-                        UrlLibJsonHttpClient(
-                            self.config.control_plane_url,
-                            timeout_seconds=self.config.http_timeout_seconds,
-                        ),
-                        engagement_id=engagement_id,
-                        runner_index=index,
-                        max_tasks=max_tasks,
-                        max_parallel=max_parallel,
-                        max_turns=max_turns,
-                        max_total_turns=max_total_turns,
-                        demo_mode=demo_mode,
-                    )
+                result = _collect_done(future)
+                if result is not None:
+                    completed.append(result)
+            # Reap finished run workers (one per host run).
+            stale_runs = [
+                key
+                for key, future in self._run_futures.items()
+                if key[0] == engagement_id and future.done()
+            ]
+            for key in stale_runs:
+                future = self._run_futures.pop(key)
+                result = _collect_done(future)
+                if result is not None:
+                    completed.append(result)
+            active_run_ids = {
+                run_id
+                for (eng, run_id), future in self._run_futures.items()
+                if eng == engagement_id and not future.done()
+            }
+            active_lane_count = len(active)
+            has_ready = any(_is_real_ready_task(task) for task in tasks)
+            # Same run stays serial (one run-worker per run); different runs
+            # and stage-1 lanes share the remaining slots up to max_parallel.
+            specs = plan_worker_submissions(
+                tasks=tasks,
+                active_run_ids=active_run_ids,
+                active_lane_count=active_lane_count,
+                max_parallel=max_parallel,
+            )
+            if specs and self._pool is None:
+                self._pool = ThreadPoolExecutor(
+                    max_workers=max(4, self.config.max_parallel_tasks_per_engagement),
+                    thread_name_prefix="netsec-agent-worker-pool",
+                )
+            for spec in specs:
+                future = self._pool.submit(
+                    self._run_single_worker,
+                    UrlLibJsonHttpClient(
+                        self.config.control_plane_url,
+                        timeout_seconds=self.config.http_timeout_seconds,
+                    ),
+                    engagement_id=engagement_id,
+                    runner_index=spec.runner_index,
+                    max_tasks=max_tasks,
+                    max_parallel=max_parallel,
+                    max_turns=max_turns,
+                    max_total_turns=max_total_turns,
+                    host_run_id=spec.host_run_id,
+                    worker_kinds=("host_pentest",) if spec.kind == "run" else (),
+                    force_single_task=(spec.kind == "run"),
+                    demo_mode=demo_mode,
+                )
+                if spec.kind == "run":
+                    self._run_futures[(engagement_id, spec.host_run_id)] = future
+                else:
                     active.add(future)
+            self._set_state(
+                active_run_count=len(active_run_ids),
+                active_lane_count=active_lane_count,
+                free_slots=max(0, max_parallel - len(active_run_ids) - active_lane_count),
+                has_ready=has_ready,
+            )
         return completed
 
     def _auto_retry_repairable_tasks(
@@ -476,6 +593,9 @@ class AgentWorkerDaemon:
         max_parallel: int,
         max_turns: int,
         max_total_turns: int,
+        host_run_id: str | None = None,
+        worker_kinds: tuple[str, ...] = (),
+        force_single_task: bool = False,
         demo_mode: bool = False,
     ) -> Any:
         try:
@@ -490,8 +610,15 @@ class AgentWorkerDaemon:
                     model_secret_path=self.config.model_secret_path,
                     # In parallel mode each thread claims exactly one task per pass
                     # so no single worker drains the ready queue.  Serial mode keeps
-                    # the historical batch cap.
-                    max_tasks=1 if runner_index > 0 or max_parallel > 1 else max_tasks,
+                    # the historical batch cap.  Run workers are always single-task:
+                    # the daemon re-submits one per poll, keeping each host run serial.
+                    max_tasks=(
+                        1
+                        if force_single_task
+                        else (1 if runner_index > 0 or max_parallel > 1 else max_tasks)
+                    ),
+                    host_run_id=host_run_id,
+                    worker_kinds=worker_kinds,
                     max_turns_per_task=max_turns,
                     max_total_turns_per_task=max_total_turns,
                     max_task_wall_clock_seconds=self.config.max_task_wall_clock_seconds,

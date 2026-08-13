@@ -1,0 +1,163 @@
+# -*- coding: utf-8 -*-
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "web-intel-agent"))
+sys.path.insert(0, str(ROOT / "services" / "skill-service"))
+sys.path.insert(0, str(ROOT / "services" / "knowledge-service"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
+    WorkerSubmissionSpec,
+    _is_real_ready_task,
+    plan_worker_submissions,
+)
+from netsec_control_plane.agent_runtime import (  # noqa: E402
+    AgentRuntimeContextWindow,
+    AgentRuntimeSnapshot,
+    AgentRuntimeTask,
+    AgentRuntimeTaskClaimRequest,
+    claimable_task_from_snapshot,
+)
+
+
+def _task(*, status="ready", worker_kind="host_pentest", run_id="", node=None, source="host_stage_langgraph_materializer", owner="agent_worker"):
+    metadata = {
+        "source": source,
+        "execution_owner": owner,
+    }
+    if node:
+        metadata["host_stage_node"] = node
+    return {
+        "task_id": f"task-{worker_kind}-{run_id}-{node or ''}",
+        "status": status,
+        "worker_kind": worker_kind,
+        "host_run_id": run_id,
+        "metadata": metadata,
+    }
+
+
+def test_is_real_ready_task_filters_projections():
+    assert _is_real_ready_task(_task(run_id="A", node="web_attack_channel_review"))
+    assert not _is_real_ready_task(_task(status="running", run_id="A", node="web_attack_channel_review"))
+    assert not _is_real_ready_task(_task(source="derived_projection", run_id="", node=""))
+    assert not _is_real_ready_task(_task(owner="projection_only", run_id="", node=""))
+
+
+def test_two_runs_submit_in_parallel():
+    tasks = (
+        _task(run_id="A", node="web_existence_validation"),
+        _task(run_id="B", node="l1_service_recheck"),
+    )
+    specs = plan_worker_submissions(tasks=tasks, active_run_ids=set(), active_lane_count=0, max_parallel=4)
+    assert {s.host_run_id for s in specs} == {"A", "B"}
+    assert all(s.kind == "run" for s in specs)
+
+
+def test_same_run_stays_serial():
+    tasks = (
+        _task(run_id="A", node="web_attack_channel_review"),
+        _task(run_id="A", node="web_existence_validation"),
+    )
+    specs = plan_worker_submissions(tasks=tasks, active_run_ids={"A"}, active_lane_count=0, max_parallel=4)
+    assert specs == ()
+
+
+def test_lane_fills_remaining_slot():
+    # A is active (1 slot); max_parallel=3 leaves two slots: run B takes one,
+    # the stage-1 lane fills the other.
+    tasks = (
+        _task(run_id="B", node="l1_service_recheck"),
+        _task(worker_kind="passive_recon", run_id="", node=None),
+    )
+    specs = plan_worker_submissions(tasks=tasks, active_run_ids={"A"}, active_lane_count=0, max_parallel=3)
+    assert [s.kind for s in specs] == ["run", "lane"]
+    assert specs[0].host_run_id == "B"
+
+
+def test_run_priority_over_lane_when_slot_is_single():
+    # A is active; only one free slot: a ready host run must win over a lane.
+    tasks = (
+        _task(run_id="B", node="l1_service_recheck"),
+        _task(worker_kind="passive_recon", run_id="", node=None),
+    )
+    specs = plan_worker_submissions(tasks=tasks, active_run_ids={"A"}, active_lane_count=0, max_parallel=2)
+    assert [s.kind for s in specs] == ["run"]
+    assert specs[0].host_run_id == "B"
+
+
+def test_projections_create_no_demand():
+    tasks = (
+        _task(source="derived_projection", run_id="A", node=""),
+        _task(owner="projection_only", run_id="", node=""),
+    )
+    specs = plan_worker_submissions(tasks=tasks, active_run_ids=set(), active_lane_count=0, max_parallel=4)
+    assert specs == ()
+
+
+def test_max_parallel_bounds_runs():
+    tasks = (
+        _task(run_id="A", node="x"),
+        _task(run_id="B", node="x"),
+        _task(run_id="C", node="x"),
+    )
+    specs = plan_worker_submissions(tasks=tasks, active_run_ids=set(), active_lane_count=0, max_parallel=2)
+    assert len(specs) == 2
+
+
+def _snapshot_with_tasks(*tasks):
+    return AgentRuntimeSnapshot(
+        engagement_id="eng",
+        current_phase="host_pentest_running",
+        current_task_id=tasks[0].task_id if tasks else "",
+        tasks=tuple(tasks),
+        context_window=AgentRuntimeContextWindow(strategy="compact"),
+    )
+
+
+def _rt_task(task_id, *, worker_kind="host_pentest", run_id="A", node="web_attack_channel_review", status="ready", source="host_stage_langgraph_materializer", owner="agent_worker"):
+    return AgentRuntimeTask(
+        task_id=task_id,
+        engagement_id="eng",
+        agent_role="host_pentest",
+        title=task_id,
+        objective="test",
+        status=status,
+        phase="host_pentest",
+        worker_kind=worker_kind,
+        host_run_id=run_id or None,
+        metadata={"host_stage_node": node, "source": source, "execution_owner": owner},
+    )
+
+
+def test_claim_next_scoped_to_host_run():
+    snap = _snapshot_with_tasks(
+        _rt_task("a-node", run_id="A", node="l1_service_recheck"),
+        _rt_task("b-node", run_id="B", node="l1_service_recheck"),
+    )
+    claimed_a, _, _ = claimable_task_from_snapshot(
+        snap,
+        AgentRuntimeTaskClaimRequest(actor_id="op", worker_id="w", holder_id="h", execution_owner="agent_worker", worker_kind="host_pentest", host_run_id="A"),
+    )
+    assert claimed_a is not None and claimed_a.task_id == "a-node"
+    claimed_b, _, _ = claimable_task_from_snapshot(
+        snap,
+        AgentRuntimeTaskClaimRequest(actor_id="op", worker_id="w", holder_id="h", execution_owner="agent_worker", worker_kind="host_pentest", host_run_id="B"),
+    )
+    assert claimed_b is not None and claimed_b.task_id == "b-node"
+
+
+def test_claim_next_never_claims_projections():
+    snap = _snapshot_with_tasks(
+        _rt_task("proj", run_id="A", node="", source="derived_projection", owner="projection_only"),
+        _rt_task("real", run_id="A", node="web_attack_channel_review"),
+    )
+    claimed, skipped, _ = claimable_task_from_snapshot(
+        snap,
+        AgentRuntimeTaskClaimRequest(actor_id="op", worker_id="w", holder_id="h", execution_owner="agent_worker", worker_kind="host_pentest", host_run_id="A"),
+    )
+    assert claimed is not None and claimed.task_id == "real"
+    assert "proj" in skipped
