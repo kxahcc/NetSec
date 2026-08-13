@@ -1037,7 +1037,7 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
         "web_asset_intelligence": {
             "temperature": 0.15,
             "max_context_tokens": 65536,
-            "max_output_tokens": 4096,
+            "max_output_tokens": 8192,
             "per_run_token_budget": 700000,
             "max_tool_calls": 160,
             "notes": "Prioritizes breadth, ownership reasoning, safe Web surface probes, and structured candidate findings.",

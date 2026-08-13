@@ -324,14 +324,15 @@ _STAGE1_OBSERVATION_WORKERS = frozenset(
         "attack_correlator",
     }
 )
-_EVAL_REPORT_WORKER_KINDS = frozenset(
-    {
-        "safe_validation",
-        "attack_correlator",
-        "evidence_judge",
-        "skill_distiller",
-    }
-)
+# No dedicated evaluator worker kind exists in the runtime today.  The
+# EvalReport (G60-G62) is recorded from task metadata by the control plane
+# (agent_runtime.eval_report_recorded) and must NOT be force-required from
+# stage-1 workers: those kinds already have their own output contracts
+# (safe_validation -> validation_results, attack_correlator -> attack_paths,
+# evidence_judge -> evidence_judgements, skill_distiller -> skill_draft).
+# Requiring eval_report here overrode every one of those contracts and made
+# the workers defer forever.
+_EVAL_REPORT_WORKER_KINDS = frozenset()
 MAX_EVAL_ROUNDS = 2
 
 
@@ -840,7 +841,24 @@ def _run_claimed_task_impl(
                 graph_run_id=str(task.get("graph_run_id") or ""),
             )
 
-    for turn_index in range(first_llm_turn, config.max_turns_per_task + 1):
+    claim_worker_kind = str(task.get("worker_kind") or "")
+    task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    repair_only_claim = _repair_only_claim(task_metadata)
+    per_claim_turn_cap = _bounded_stage1_turn_cap(claim_worker_kind, config.max_turns_per_task)
+    repair_turns = 0
+    if repair_only_claim:
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    "Contract repair mode: tool calls are disabled. The previous final response was missing the "
+                    "required output contract. Emit the complete final JSON contract now using the observations "
+                    "already recorded; do not call tools."
+                ),
+            }
+        )
+
+    for turn_index in range(first_llm_turn, per_claim_turn_cap + 1):
         runtime.turn_index = turn_index
         trace.turn_index = turn_index
         trace.stage = "model_call_preflight"
@@ -1676,6 +1694,7 @@ def _run_claimed_task_impl(
                         "contract_retry_summary": contract_retry["missing_contract_hint"],
                         "total_turns_consumed": contract_retry["total_turns_consumed"],
                         "contract_context_refresh_requested": bool(contract_retry.get("refresh_context")),
+                        "contract_repair_only": True,
                         **({"reflection_outcome": reflection_outcome} if reflection_outcome else {}),
                     },
                 )
@@ -1785,6 +1804,91 @@ def _run_claimed_task_impl(
                 },
             )
             break
+
+        if repair_only_claim and tool_calls:
+            repair_turns += 1
+            if repair_turns >= 3:
+                final_status = "deferred"
+                final_summary = _localized(
+                    envelope,
+                    "契约修复模式下模型仍持续请求工具，未输出所需输出契约。",
+                    "The model kept requesting tools during contract repair without emitting the required output contract.",
+                )
+                final_next_action = _localized(
+                    envelope,
+                    "请检查模型输出格式或提高输出预算后重试。",
+                    "Review the model output format or raise the output budget before retrying.",
+                )
+                final_blocker = "contract_repair_tool_calls_exhausted"
+                _post_tool_loop_turn(
+                    client,
+                    config,
+                    task_path=task_path,
+                    task=task,
+                    lease_id=lease_id,
+                    worker_id=worker_id,
+                    holder_id=holder_id,
+                    execution_id=execution_id,
+                    turn_index=turn_index,
+                    llm_message=message,
+                    status=final_status,
+                    summary=final_summary,
+                    next_action=final_next_action,
+                    failure_attribution={
+                        "category": "structured_output_invalid",
+                        "blockers": (final_blocker,),
+                    },
+                    repair_actions=("emit_structured_contract_only",),
+                    update_task=True,
+                    release_lease=True,
+                    metadata={
+                        "contract_repair_only": True,
+                        "contract_repair_turns": repair_turns,
+                        "provider": provider_meta,
+                        "route": route_meta,
+                        "usage": usage,
+                        "runner_id": runner_id,
+                    },
+                )
+                break
+            skipped_repair_calls = tuple(
+                _skipped_tool_call_record(
+                    raw_call,
+                    reason="Contract repair mode disables tool execution.",
+                )
+                for raw_call in tool_calls
+            )
+            messages.append(
+                {
+                    "role": "user",
+                    "content": "工具调用已在契约修复模式下禁用；请直接输出最终 JSON 契约，不要再调用工具。",
+                }
+            )
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                llm_message=message,
+                tool_calls=skipped_repair_calls,
+                status="running",
+                summary="Contract repair mode suppressed tool requests; the model must emit the final JSON contract.",
+                next_action="Emit the complete final JSON contract without tool calls.",
+                update_task=False,
+                release_lease=False,
+                metadata={
+                    "contract_repair_only": True,
+                    "contract_repair_turns": repair_turns,
+                    "provider": provider_meta,
+                    "runner_id": runner_id,
+                },
+            )
+            continue
 
         tool_records: list[dict[str, Any]] = []
         envelopes: list[dict[str, Any]] = []
@@ -2100,13 +2204,65 @@ def _run_claimed_task_impl(
     else:
         task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
         auto_continue_count = _safe_int(task_metadata.get("auto_continue_count"), default=0)
-        total_turns_consumed = _safe_int(task_metadata.get("total_turns_consumed"), default=0) + config.max_turns_per_task
+        total_turns_consumed = (
+            _safe_int(task_metadata.get("total_turns_consumed"), default=0) + per_claim_turn_cap
+        )
         progress_note = _localized(
             envelope,
             f"当前节点已完成 {total_tool_calls} 次工具调用并保留 {total_envelopes} 个观测。",
             f"This node completed {total_tool_calls} tool call(s) and retained {total_envelopes} observation envelope(s).",
         )
-        if total_turns_consumed < config.max_total_turns_per_task:
+        bounded_stage1 = claim_worker_kind in _BOUNDED_STAGE1_WORKER_KINDS
+        already_forced_final = bool(task_metadata.get("tool_budget_exhausted_force_final"))
+        within_total_budget = total_turns_consumed < config.max_total_turns_per_task
+        if within_total_budget and bounded_stage1 and not already_forced_final:
+            # Bounded stage-1 workers must not replay tool loops: the next
+            # segment runs contract-repair-only (tools disabled), which is one
+            # cheap finalization attempt instead of another multi-turn probe.
+            next_auto_continue = auto_continue_count + 1
+            final_status = "ready"
+            final_summary = _localized(
+                envelope,
+                f"达到单次轮次上限，转入只输出最终契约的收尾段（第 {next_auto_continue} 段；任务总轮次 {total_turns_consumed}/{config.max_total_turns_per_task}）。{progress_note}",
+                f"Per-claim turn cap reached; switching to a final-contract-only segment (segment {next_auto_continue}; task turns {total_turns_consumed}/{config.max_total_turns_per_task}). {progress_note}",
+            )
+            final_next_action = _localized(
+                envelope,
+                "下一段禁止调用工具，只输出节点输出契约。",
+                "The next segment disables tools and only emits the node output contract.",
+            )
+            final_blocker = "max_turns_reached_force_final"
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=per_claim_turn_cap,
+                llm_message={"role": "assistant", "content": final_summary},
+                status=final_status,
+                summary=final_summary,
+                next_action=final_next_action,
+                # Status "ready" must stay claimable: any blockers here would
+                # make the control plane skip the task on the next claim.
+                failure_attribution={},
+                update_task=True,
+                release_lease=True,
+                metadata={
+                    "provider": provider_meta,
+                    "runner_id": runner_id,
+                    "failure_category": "max_turns_reached",
+                    "auto_continue_reason": "max_turns_reached_force_final",
+                    "auto_continue_count": next_auto_continue,
+                    "total_turns_consumed": total_turns_consumed,
+                    "max_total_turns_per_task": config.max_total_turns_per_task,
+                    "tool_budget_exhausted_force_final": True,
+                },
+            )
+        elif within_total_budget:
             next_auto_continue = auto_continue_count + 1
             final_status = "ready"
             final_summary = _localized(
@@ -2129,13 +2285,11 @@ def _run_claimed_task_impl(
                 worker_id=worker_id,
                 holder_id=holder_id,
                 execution_id=execution_id,
-                turn_index=config.max_turns_per_task,
+                turn_index=per_claim_turn_cap,
                 llm_message={"role": "assistant", "content": final_summary},
                 status=final_status,
                 summary=final_summary,
                 next_action=final_next_action,
-                # Status "ready" must stay claimable: any blockers here would
-                # make the control plane skip the task on the next claim.
                 failure_attribution={},
                 update_task=True,
                 release_lease=True,
@@ -2171,7 +2325,7 @@ def _run_claimed_task_impl(
                 worker_id=worker_id,
                 holder_id=holder_id,
                 execution_id=execution_id,
-                turn_index=config.max_turns_per_task,
+                turn_index=per_claim_turn_cap,
                 llm_message={"role": "assistant", "content": final_summary},
                 status=final_status,
                 summary=final_summary,
@@ -5974,7 +6128,21 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                         "cdn": "optional CDN",
                         "error_behavior": ["error page / stack trace / framework default page fact"],
                         "services": ["https:443"],
-                        "service_observations": [],
+                        "service_observations": [
+                            {
+                                "service_id": "obs-1",
+                                "host": "approved.example",
+                                "port": 443,
+                                "service": "https",
+                                "scheme": "https",
+                                "url": "https://approved.example/",
+                                "status_code": 200,
+                                "title": "Example title",
+                                "technologies": [],
+                                "source_tool": "curl_http_probe",
+                                "evidence_refs": [],
+                            }
+                        ],
                         "screenshots": [],
                     },
                     "coverage": [
@@ -8117,23 +8285,22 @@ def _normalize_final_agent_response(
         if isinstance(paths, list):
             metadata["attack_paths_candidate"] = redact_secrets(paths)
         elif status == "completed":
-            status = "deferred"
+            # Attack correlation is an enrichment lane, not a Stage 1 gate.
+            # A missing attack_paths contract must degrade to an empty
+            # hypothesis set with a warning instead of deferring and burning
+            # contract retries that replay the whole probe loop.
+            status = "completed"
             summary = _localized(
                 envelope,
-                "Attack Correlator did not return the required attack_paths output contract.",
-                "Attack Correlator did not return the required attack_paths output contract.",
+                "Attack Correlator 未返回 attack_paths；已降级为空攻击链假设，不阻塞 Stage 1 交接。",
+                "Attack Correlator returned no attack_paths; degraded to an empty hypothesis set without blocking Stage 1 handoff.",
             )
             next_action = _localized(
                 envelope,
-                "Retry and emit structured attack-chain hypotheses with validation sequences.",
-                "Retry and emit structured attack-chain hypotheses with validation sequences.",
+                "后续节点可在新增证据后重新生成攻击链假设。",
+                "Later nodes may regenerate attack-chain hypotheses after new evidence arrives.",
             )
-            blocker = blocker or "attack_paths_contract_missing"
-            failure_attribution = {
-                **failure_attribution,
-                "category": failure_attribution.get("category") or "structured_output_invalid",
-                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
-            }
+            metadata["attack_paths_degraded"] = True
             repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_attack_paths")))
     elif worker_kind == "evidence_judge":
         task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
@@ -8954,6 +9121,50 @@ def _final_contract_present(parsed: dict[str, Any], worker_kind: str) -> bool:
     }
     checker = checks.get(str(worker_kind or ""))
     return bool(checker and checker(parsed))
+
+
+_BOUNDED_STAGE1_WORKER_KINDS = frozenset(
+    {
+        "passive_recon",
+        "dns_ownership",
+        "web_surface",
+        "technology_waf",
+        "safe_validation",
+        "attack_correlator",
+        "evidence_judge",
+        "knowledge_retriever",
+        "skill_loader",
+        "skill_distiller",
+        "skill_reviewer",
+    }
+)
+
+
+def _repair_only_claim(task_metadata: dict[str, Any]) -> bool:
+    """A claim that must not execute tools: contract repair or force-final.
+
+    Both states mean the model already has all the observations it needs and
+    must only emit the output contract; executing tools would replay the
+    expensive probe loop that produced the missing contract.
+    """
+
+    return bool(
+        task_metadata.get("contract_repair_only")
+        or task_metadata.get("tool_budget_exhausted_force_final")
+    )
+
+
+def _bounded_stage1_turn_cap(worker_kind: str, default_cap: int) -> int:
+    """Cap per-claim tool turns for stage-1/coordination worker kinds.
+
+    These workers are cheap synthesis lanes; letting them run 16-turn probe
+    segments repeatedly (up to the 120-turn total budget) is the main token
+    sink observed on the lab.
+    """
+
+    if worker_kind in _BOUNDED_STAGE1_WORKER_KINDS:
+        return min(default_cap, 10)
+    return default_cap
 
 
 def _bounded_text(value: Any, limit: int) -> str:

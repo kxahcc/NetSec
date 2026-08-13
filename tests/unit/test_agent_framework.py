@@ -949,6 +949,22 @@ def test_final_contract_present_prefers_embedded_contract() -> None:
     assert not _final_contract_present({}, "web_surface")
 
 
+def test_repair_only_and_bounded_turn_cap() -> None:
+    from netsec_control_plane.agent_worker_runner import (
+        _BOUNDED_STAGE1_WORKER_KINDS,
+        _bounded_stage1_turn_cap,
+        _repair_only_claim,
+    )
+
+    assert _repair_only_claim({"contract_repair_only": True})
+    assert _repair_only_claim({"tool_budget_exhausted_force_final": True})
+    assert not _repair_only_claim({})
+    assert _bounded_stage1_turn_cap("web_surface", 16) == 10
+    assert _bounded_stage1_turn_cap("attack_correlator", 16) == 10
+    assert _bounded_stage1_turn_cap("host_pentest", 16) == 16
+    assert "web_surface" in _BOUNDED_STAGE1_WORKER_KINDS
+
+
 def test_stage2_ready_assets_filters_ip_valued_subdomain() -> None:
     approved_at = datetime.now(timezone.utc)
     bogus = Asset(
