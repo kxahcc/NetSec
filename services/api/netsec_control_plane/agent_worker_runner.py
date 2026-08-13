@@ -5747,6 +5747,21 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "Login/form POSTs with CSRF tokens: fetch the page to capture the token and session cookie first, "
                 "then POST with curl_http_probe or kali_bash_exec; keep the cookie jar for later sessioned work."
             ),
+            "specialized_tools": (
+                "curl/request pairs are the fast path for visible request/response behavior, but switch to "
+                "specialized tooling when the target does not behave like a simple lab: "
+                "(1) injection with no visible error/echo, suspected blind/boolean/time-based SQLi -> "
+                "sqlmap_safe_probe with the authenticated cookie jar and the exact url/param/method; "
+                "(2) path, parameter, backup or content enumeration -> ffuf_content_discovery with a bounded "
+                "wordlist (or gobuster/feroxbuster equivalents); "
+                "(3) JavaScript-rendered pages, DOM-only behavior, CAPTCHA/challenge walls -> browser_verify / "
+                "browser_challenge_solve with the persisted cookie jar; "
+                "(4) versioned components with known CVEs -> nuclei_safe_templates with a severity allowlist; "
+                "(5) login/credential brute force -> hydra only under the required risk mode with bounded "
+                "attempts. A node that finishes a channel with only curl pairs while the evidence is "
+                "inconclusive is not complete: either escalate the tool, or record unresolved with the "
+                "specific reason."
+            ),
         },
         "common_keys": (
             "status",
