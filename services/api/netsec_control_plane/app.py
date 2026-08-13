@@ -33646,14 +33646,14 @@ def _host_stage_node_dependencies(node_id: str) -> tuple[str, ...]:
 def _host_stage_node_priority(node_id: str, status: str) -> int:
     base = {
         "host_context_bootstrap": 92,
-        "web_attack_channel_review": 91,
-        "web_existence_validation": 88,
-        "web_access_validation": 85,
+        "web_attack_channel_review": 96,
+        "web_existence_validation": 95,
+        "web_access_validation": 94,
         "l1_service_recheck": 90,
         "l2_hypothesis_generation": 86,
         "l3_safe_validation": 84,
         "poc_strategy_selection": 82,
-        "host_high_risk_gate": 95,
+        "host_high_risk_gate": 97,
         "command_primitive_verification": 88,
         "l4_control_validation": 78,
         "l5_impact_validation": 74,
