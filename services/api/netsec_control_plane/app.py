@@ -711,6 +711,100 @@ _SAFE_RUNTIME_DISPATCH_WORKERS = {
 }
 
 
+def _coerce_web_surface_service_observations(
+    raw_assessment: dict[str, Any],
+    *,
+    resolve_asset_id: Any = None,
+) -> dict[str, Any]:
+    """Coerce model-friendly shapes back into the strict Web assessment contract.
+
+    Models routinely emit ``service_observations`` as plain text lines, put
+    advisory evidence ids (strings) into ``evidence_refs`` arrays, and write
+    relations as ``{from, relation, to}`` instead of ``AssetRelation``
+    objects.  Rejecting the whole assessment on any of these alone would burn
+    contract retries and hide otherwise valid coverage; normalize them so the
+    rest of the contract can commit.
+    """
+
+    if not isinstance(raw_assessment, dict):
+        return raw_assessment
+    surface = raw_assessment.get("web_surface")
+    if isinstance(surface, dict):
+        observations = surface.get("service_observations")
+        if isinstance(observations, list):
+            urls = tuple(str(item) for item in surface.get("urls") or () if str(item))
+            normalized: list[dict[str, Any]] = []
+            for index, item in enumerate(observations):
+                if isinstance(item, dict):
+                    item = dict(item)
+                    refs = item.get("evidence_refs")
+                    if isinstance(refs, list):
+                        # String entries are advisory evidence ids from the
+                        # model; authoritative EvidenceReference records live
+                        # at assessment level.  Dropping the strings keeps the
+                        # observation valid.
+                        item["evidence_refs"] = [ref for ref in refs if isinstance(ref, dict)]
+                    normalized.append(item)
+                    continue
+                text = str(item or "").strip()
+                if not text:
+                    continue
+                normalized.append(
+                    {
+                        "service_id": f"obs-{index}",
+                        "host": "target",
+                        "port": None,
+                        "service": "http",
+                        "scheme": "http",
+                        "url": urls[0] if urls else None,
+                        "status_code": None,
+                        "title": text[:300],
+                        "technologies": [],
+                        "source_tool": "llm_observation",
+                        "evidence_refs": [],
+                    }
+                )
+            surface["service_observations"] = normalized
+
+    findings = raw_assessment.get("candidate_findings")
+    if isinstance(findings, list):
+        for finding in findings:
+            if not isinstance(finding, dict):
+                continue
+            refs = finding.get("evidence_refs")
+            if isinstance(refs, list):
+                finding["evidence_refs"] = [ref for ref in refs if isinstance(ref, dict)]
+
+    relations = raw_assessment.get("relations")
+    if isinstance(relations, list):
+        normalized_relations: list[dict[str, Any]] = []
+        for index, relation in enumerate(relations):
+            if not isinstance(relation, dict):
+                continue
+            if {"from", "relation", "to"} <= set(relation.keys()):
+                src = str(relation.get("from") or "")
+                dst = str(relation.get("to") or "")
+                rel_type = str(relation.get("relation") or "")
+                src_id = resolve_asset_id(src) if resolve_asset_id else ""
+                dst_id = resolve_asset_id(dst) if resolve_asset_id else ""
+                if not (src_id and dst_id and rel_type):
+                    continue
+                normalized_relations.append(
+                    {
+                        "relation_id": str(relation.get("relation_id") or f"rel-{index}"),
+                        "from_asset_id": src_id,
+                        "to_asset_id": dst_id,
+                        "relation_type": rel_type,
+                        "confidence": float(relation.get("confidence") or 1.0),
+                        "evidence_refs": [],
+                    }
+                )
+            else:
+                normalized_relations.append(relation)
+        raw_assessment["relations"] = normalized_relations
+    return raw_assessment
+
+
 def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[str, Any]:
     """Aggregate per-worker-kind runtime cost/progress from durable events."""
 
@@ -8702,10 +8796,14 @@ def create_app(
             if task.worker_kind == "attack_correlator":
                 raw_paths = metadata.get("attack_paths_candidate")
                 if not isinstance(raw_paths, list):
-                    return (
+                    # Attack correlation is an enrichment lane, not a Stage 1
+                    # gate: a missing attack_paths contract must degrade to an
+                    # empty hypothesis set instead of rejecting the worker and
+                    # burning contract retries that replay the probe loop.
+                    web_events.append(
                         active_store.append_event(
                             engagement_id,
-                            event_type="agent_runtime.web_output_rejected",
+                            event_type="agent_runtime.attack_paths_degraded",
                             actor="web_output_contract_validator",
                             mission_id=task.mission_id or None,
                             conversation_id=task.conversation_id or None,
@@ -8714,10 +8812,12 @@ def create_app(
                                 "source_task_id": task.task_id,
                                 "worker_report_id": report_id,
                                 "worker_kind": task.worker_kind,
-                                "reason": "attack_paths_contract_missing",
+                                "reason": "attack_paths_contract_missing_degraded",
+                                "path_count": 0,
                             },
-                        ),
+                        )
                     )
+                    raw_paths = []
                 try:
                     incoming_paths = tuple(AttackPath.model_validate(item) for item in raw_paths)
                 except ValueError as exc:
@@ -8803,6 +8903,41 @@ def create_app(
                     ),
                 ]
             )
+        def _resolve_web_asset_id(value: str) -> str:
+            from urllib.parse import urlsplit as _urlsplit
+
+            text = str(value or "").strip()
+            if not text:
+                return ""
+            try:
+                parsed = _urlsplit(text if "://" in text else f"//{text}")
+                host = (parsed.hostname or "").rstrip(".").lower()
+                port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+            except ValueError:
+                host = text.rstrip(".").lower()
+                port = None
+            for asset in active_store.list_assets(engagement_id):
+                asset_value = str(getattr(asset, "value", "") or "")
+                if not asset_value:
+                    continue
+                if asset_value == text:
+                    return asset.asset_id
+                try:
+                    a_parsed = _urlsplit(asset_value if "://" in asset_value else f"//{asset_value}")
+                    a_host = (a_parsed.hostname or "").rstrip(".").lower()
+                    a_port = a_parsed.port or (443 if a_parsed.scheme.lower() == "https" else 80)
+                except ValueError:
+                    continue
+                if a_host == host and (port is None or a_port == port):
+                    return asset.asset_id
+                if a_host == text:
+                    return asset.asset_id
+            return ""
+
+        raw_assessment = _coerce_web_surface_service_observations(
+            raw_assessment,
+            resolve_asset_id=_resolve_web_asset_id,
+        )
         try:
             incoming_surface = WebSurface.model_validate(raw_assessment.get("web_surface") or {})
             incoming_relations = tuple(
