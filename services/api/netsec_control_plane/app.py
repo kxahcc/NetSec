@@ -4442,6 +4442,14 @@ def create_app(
                 and now - cached[0] <= _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS
             ):
                 return cached[2], cached[3]
+        import logging
+
+        logging.getLogger("netsec.cache").info(
+            "mission projection MISS engagement=%s cached=%s events=%d",
+            engagement_id,
+            bool(cached is not None and cached[1] == signature),
+            len(events),
+        )
         projection = build_mission_control_projection(
             engagement=engagement,
             snapshot=build_current_engagement_agent_runtime(
