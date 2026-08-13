@@ -8301,7 +8301,11 @@ def _normalize_final_agent_response(
             )
             failure_attribution = {
                 **failure_attribution,
-                "category": failure_attribution.get("category") or "evidence_gap",
+                "category": (
+                    "structured_output_invalid"
+                    if not str(failure_attribution.get("category") or "").strip()
+                    else str(failure_attribution.get("category") or "")
+                ),
                 "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), f"{ref_key}_missing")),
             }
             repair_actions = list(_dedupe_strings((*repair_actions, repair_action)))
@@ -8320,7 +8324,11 @@ def _normalize_final_agent_response(
             )
             failure_attribution = {
                 **failure_attribution,
-                "category": failure_attribution.get("category") or "evidence_gap",
+                "category": (
+                    "structured_output_invalid"
+                    if not str(failure_attribution.get("category") or "").strip()
+                    else str(failure_attribution.get("category") or "")
+                ),
                 "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), missing_blocker)),
             }
             repair_actions = list(_dedupe_strings((*repair_actions, repair_action)))
