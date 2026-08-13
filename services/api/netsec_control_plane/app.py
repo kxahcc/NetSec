@@ -4359,7 +4359,7 @@ def create_app(
         lightweight: bool = False,
     ) -> AgentRuntimeSnapshot:
         cache_key = f"{engagement_id}:{1 if lightweight else 0}"
-        events = active_store.list_recent_events(engagement_id, limit=5000)
+        events = active_store.list_recent_events(engagement_id, limit=1000)
         signature = _stateful_event_signature(events)
         with _agent_runtime_cache_lock:
             cached = _agent_runtime_cache.get(cache_key)
@@ -11362,7 +11362,7 @@ def create_app(
                 assessment=active_store.get_web_assessment(record.engagement_id),
                 host_runs=active_store.list_host_runs(record.engagement_id),
                 model_provider=model_provider,
-                events=active_store.list_events(record.engagement_id),
+                events=active_store.list_recent_events(record.engagement_id, limit=200),
             )
             for record in active_store.list_engagements()
         )
@@ -34613,7 +34613,7 @@ _ENGAGEMENT_CLAIM_LOCKS_GUARD = threading.Lock()
 def _engagement_claim_lock(engagement_id: str) -> threading.Lock:
     with _ENGAGEMENT_CLAIM_LOCKS_GUARD:
         return _ENGAGEMENT_CLAIM_LOCKS.setdefault(engagement_id, threading.Lock())
-_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS = 2.0
+_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS = 15.0
 _mission_projection_cache: dict[str, tuple[float, str, Any, tuple[AgentEvent, ...]]] = {}
 _mission_projection_cache_lock = threading.Lock()
 _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS = 60.0
