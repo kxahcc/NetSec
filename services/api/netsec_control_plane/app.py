@@ -19599,6 +19599,37 @@ def create_app(
                 else {}
             )
             projected_report = _host_stage_tool_loop_worker_report_projection(task, request, host_stage_metadata)
+            if (
+                str(task.metadata.get("host_stage_node") or "") == "host_report_recovery"
+                and projected_report["status"] == "completed"
+            ):
+                try:
+                    live_report = current_engagement_report(engagement_id)
+                    persisted_report = _create_persisted_report_draft(
+                        live_report,
+                        actor_id=request.actor_id,
+                        note="Automatic draft created when the Host run reached report recovery.",
+                    )
+                    projected_report["metadata"] = {
+                        **projected_report["metadata"],
+                        "report_id": persisted_report.report_id,
+                        "report_sha256": persisted_report.markdown_sha256,
+                    }
+                except Exception as exc:  # noqa: BLE001 - persistence must not fail the turn commit.
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="agent_runtime.host_report_persist_failed",
+                        actor=str(request.actor_id or "system"),
+                        run_id=task.host_run_id or "",
+                        mission_id=task.mission_id or None,
+                        conversation_id=task.conversation_id or None,
+                        graph_run_id=task.graph_run_id or None,
+                        payload={
+                            "schema_version": "netsec.host_report_persist/1",
+                            "error_type": type(exc).__name__,
+                            "error": str(exc)[:800],
+                        },
+                    )
             coordination_execution: AgentRuntimeDispatchExecution | None = None
             if task.worker_kind == "host_handoff" and projected_report["status"] == "completed":
                 # A model response may decide that the handoff is ready, but it
