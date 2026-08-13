@@ -1,315 +1,100 @@
 # NetSec Agent V2 用户使用手册
 
-## 1. 使用前提
+本手册以 Web 控制台为操作主线，说明每个页面的功能、含义与操作方式。系统默认地址为 `http://127.0.0.1:8000/app/`（部署见 Kali 部署指南）。
 
-NetSec Agent V2 只用于明确授权的域名、IP、CIDR、服务、靶场或实验网络。首次完整使用应在 Kali 上完成环境部署，并使用自有测试目标验证。
+## 1. 全局界面
 
-系统的正式入口是 Web UI。安装、服务启动和故障诊断见 [Kali 部署与人工验证指南](./Kali部署与人工验证指南.md)。本手册从 Web 已经可以访问开始说明日常操作。
+- 右上角：显示当前默认模型（只显示模型名）、控制面连接状态、当前任务标识。
+- 左侧导航：Agent Chat、Task Center、Assets & Web Surface、Host Pentest、Deep Test Dashboard、Reports & Evidence、Knowledge、Skills、Settings。
+- 语言切换：右上角可在中文/英文间切换。
 
-## 2. 第一次进入系统
+## 2. Agent Chat（会话）
 
-打开 `http://127.0.0.1:8000/app/`。远程 Kali 建议通过 SSH tunnel 访问，不要直接把未启用认证的控制面暴露到网络。
+会话是发起任务与观察 Agent 执行的主入口。
 
-首次使用按以下顺序准备：
+### 发起任务
+1. 点击"New conversation"或"新建授权测试"。
+2. 选择起始点类型：
+   - Domain entry：输入根域名，系统执行资产发现与 Web 攻击面评估。
+   - URL / admin path：直接指定 URL，系统探测技术栈、入口与候选。
+   - IP / 端口：直连服务目标，进入 Host 深测。
+3. 输入授权目标并确认 Scope（允许范围、拒绝规则、风险模式）。
+4. 任务创建后自动进入 Stage 1 流程。
 
-1. 在左下角设置入口选择中文或 English。
-2. 配置默认模型和 API Key，检查角色模型路由。
-3. 选择风险模式。
-4. 检查数据库、Embedding、TEI 重排、OpenSearch、Neo4j 和对象存储。
-5. 检查 Kali 工具环境（含 ZAP、浏览器等可选能力）。
-6. 探测 MCP 工具目录并审核整个 MCP 服务器。
-7. 导入或上传 Knowledge，完成索引。
-8. 检查 Skills 目录与学习推荐。
-9. 为真实目标配置 Rules of Engagement（RoE）。
-10. 新建会话并创建首个任务。
+### 会话操作
+- 实时执行流：会话窗口展示 Agent 的模型调用、工具执行与关键观察；可折叠查看证据与资源提示。
+- 发送补充指令：在输入框发送消息（如"优先测试登录接口""把风险模式切到 manual_review"），Agent 会纳入后续决策。
+- 暂停/恢复：可在任务中心或会话头部暂停 Worker 池；暂停后任务保留，恢复后继续。
+- 查看 Host 交接摘要：Stage 1 完成后，在会话中可预览交接包（资产、候选、Scope 快照）。
 
-## 3. 设置模型
+## 3. Task Center（任务中心）
 
-进入“设置 > 模型”。
+- 任务状态：planned / ready / running / deferred / waiting_user / completed / failed 等状态卡片。
+- 运行统计：合计任务数、LLM 调用数、Token、工具调用、缓存命中率、失败数；Worker 维度表格（tasks / done / fail / tools / tokens / 耗时）。
+- LLM 用量与工具统计：可筛选模型与指标（调用数/Token/成本/耗时），按日/小时趋势、缓存命中率、工具成功率。
+- 操作：对 deferred/failed 任务可"重试"；等待人工确认的任务在此处理（批准/拒绝）。
 
-### 3.1 Provider
+## 4. Assets & Web Surface（资产与 Web 攻击面）
 
-选择 Provider 后填写：Provider 类型或 OpenAI-compatible 类型、Base URL、实际模型 ID、API Key、请求超时和重试。API Key 保存到本地 secret store，页面不会回显完整值。模型列表是辅助选择，以 Provider 实际可用模型 ID 为准，也可以直接输入。
+- 资产图：知识图谱式动态图，节点可拖动、滚轮缩放；展示域名/子域/IP/URL/服务及其关系。
+- 资产列表：每个资产的类型、来源、状态（候选/已批准/拒绝）、所有权与边界标记。
+- 审核操作：对候选资产批准或拒绝；批准后进入 Web 探测或直接 Host 交接。
+- Web 攻击面：已探测 URL、技术栈、WAF/CDN、入口点（登录/API/上传）、安全头、候选发现（SQLi/XSS/上传等通道）。
 
-保存后先执行连接测试。Kali 完整安装 `requirements.txt` 后 LiteLLM 会作为统一后端启用，状态应显示 LiteLLM 正常而不是 fallback。
+## 5. Host Pentest（Host 深测）
 
-### 3.2 默认模型与角色模型
+- Host run 列表：每个 run 的状态（prepared/running/succeeded/failed）、目标、LLM 用量。
+- 节点推进：bootstrap → L1 服务复检 → L2 假设/工单 → L3 安全验证 → PoC 策略 → 高风险门 → Command Primitive → L4/L5 → Evidence Judge → 报告，逐节点显示状态。
+- 恢复与分支：run 失败或暂停后，可查看 checkpoint、准备恢复或创建分支。
+- 高风险门：需要人工确认的动作（模式切换、命令原语、L4/L5）会暂停等待批准。
 
-默认模型供所有角色继承。只有确有需要时才覆盖角色：Supervisor（长上下文、规划和稳定 Tool calling）、Web Asset Intelligence（信息整理、Web 技术理解和工具选择）、Host Pentest（推理、工具反馈分析和修复能力）、Knowledge（Query Rewrite、实体关系提取和引用）、Evidence Judge（保守判定、结构化输出和反证识别）、Skill Distiller/Reviewer（总结、脱敏和可复用性审核）。
+## 6. Deep Test Dashboard（探测看板）
 
-角色配置与默认模型使用同一套 Provider、模型和高级参数结构。未覆盖的角色继续继承默认值。
+- 通道状态：Stage 2 中每个攻击通道（登录/SQLi/上传/XSS 等）的 verdict、尝试次数、主导失败模式、难度。
+- Canary：验证锚点的状态与命中情况。
+- Web 流量工具：模板创建、Replay、Intruder（差分请求）、Exchanges（HTTP 请求/响应记录）。
+- 关系图：通道/攻击链/Agent 的动态图，可缩放拖动。
+- 运行分析：模型调用/Token/成本/缓存命中率/工具统计（见任务中心说明）。
+- 学习推荐：基于通道失败模式生成的技能推荐。
 
-### 3.3 子 Agent Profile 与 Agent 运行时
+## 7. Reports & Evidence（报告与证据）
 
-“设置 > 子 Agent”管理两类与模型角色不同层的配置：
+### 报告流程
+1. 统一输出（实时摘要）：显示当前任务实时生成的报告预览，随任务变化。这是动态摘要，不是已审核报告。
+2. 创建草稿：点击"创建草稿"把当前实时摘要固化为可审核草稿（进入审核与发布流程）。
+3. 审核与发布：
+   - 草稿列表：可提交审核（in_review）、定稿（final）、重开、删除。
+   - 已发布：final 报告在此列出。
+4. 报告查看：Markdown 渲染，含执行摘要、授权范围、资产、Web 攻击面、候选发现、Host 验证发现、证据引用、修复建议。
 
-- **专家 Profile**：系统内置可被 `agent_spawn(profile=...)` 引用的子 Agent 专家（子域发现、Web 攻击面探测、SQLi/XSS 通道验证、访问控制验证、访问策略研究、证据复核、知识深挖）。每个 Profile 映射到模型角色、worker 契约、工具集和单次工具轮次上限；可停用、调整轮次上限与工具集、或一键恢复默认。
-- **Agent 运行时上限**：每任务领取上限、并行子 Agent 数、单段轮次与任务总轮次。这些配置对嵌入式 Agent Worker 即时生效（无需重启控制面）。
-- **知识库检索默认开关**：在 Knowledge 页面顶部可关闭“启用知识库检索（默认）”，关闭后新任务默认跳过 Knowledge 检索，Skills、MCP 与原生工具不受影响。
-- **演示模式**：在 Scope 页面点击“演示模式（回放，无真实流量）”即可创建 `example.test` 演示项目，以录制模型回复 + 禁用工具执行的方式完整走一遍流程。
+### 证据与审计
+- 证据资源：目标绑定证据引用（artifact、session、readback 指针）。
+- 审计事件：Agent 决策、工具执行、模型调用的完整轨迹（可筛选）。
 
-角色模型配置决定“用哪个模型思考”，子 Agent Profile 决定“专家如何组装、允许哪些工具、花多少轮次”，两者相互独立。
+## 8. Knowledge（知识库）
 
-## 4. 设置风险模式与授权边界
+- 文档与来源：上传/导入文档，查看索引状态与来源列表。
+- 检索测试：输入查询验证 RAG 命中与引用。
+- 知识图谱：实体/关系图（可缩放拖动），候选实体审核（批准/拒绝）。
+- 索引运行：文档索引、向量化、图谱抽取的最近运行状态。
 
-进入“设置 > 边界与风险”。
+## 9. Skills（技能）
 
-| 模式 | 适用场景 | 高风险动作 |
-| --- | --- | --- |
-| 安全模式 `safe_mode` | 初次查看、低风险发现 | 直接阻止 |
-| 人工审核 `manual_review` | 推荐的授权测试默认模式 | 等待用户一次性批准 |
-| 完全开放 `open_mode` | 隔离靶场、明确授权且可承受影响 | Scope 内由模型决定 |
+- 技能目录：内置技能 + CyberStrike 技能（有索引的按需加载），支持搜索筛选。
+- 按需加载：Agent 在任务中通过 skill_search 发现、skill_load 加载正文；本页可查看已加载技能与状态。
+- 草稿与审核：经验蒸馏出的技能草稿可在此审核发布。
+- 手动加载：对明确需要的技能可强制加载到会话上下文。
 
-模式不会删除模型可见的工具。它决定工具执行前的 Policy 结果。首轮端到端验证建议使用人工审核模式，便于确认 Gate、Evidence 和恢复流程。
+## 10. Settings（设置）
 
-对真实目标，建议同时在“设置 > 边界与风险 > Rules of Engagement”登记授权：范围根、排除模式、允许的 HTTP 方法、破坏性等级上限（0–4）、是否允许认证测试/Canary/OOB 回调。没有 RoE 时系统按保守默认执行（仅读/扫描）。你可以随时查看动作治理台账：每个写/利用动作都带破坏性指数、补偿动作、执行与回滚记录。
+- 模型：默认模型、角色模型（supervisor/host_pentest 等）、Provider/Base URL/API Key、上下文窗口与 Token 预算。
+- 工具：工具注册表（原生适配器/Kali 环境依赖/MCP），可用性探测、依赖缺失提示、策略门槛。
+- MCP 连接器：外部 MCP server 配置与探测。
+- 运行时：Worker 池（启停/暂停）、并行度、轮询间隔、日志级别。
+- 身份/密钥：模型密钥、测试身份（测试账号），密钥加密存储。
 
-## 5. 设置数据与 Knowledge 服务
+## 11. 常见操作问答
 
-进入“设置 > 存储与 Knowledge”。
-
-### 5.1 数据库
-
-Windows 初验可以使用 SQLite。Kali 产品验证推荐 PostgreSQL + pgvector。页面应准确显示以下状态之一：内存、SQLite、PostgreSQL、PostgreSQL + pgvector 或连接失败。保存数据库配置需要受控重启，不支持把正在运行的任务无提示热切换到另一数据库。
-
-### 5.2 Embedding
-
-推荐配置：Provider `Ollama`、Model `bge-m3`、Base URL `http://127.0.0.1:11434`、Dimension 1024。执行 Ollama 探测和样例 embedding。保存并重启后，对已有文档执行重新索引；只保存模型配置不会自动为旧文档补齐向量。
-
-### 5.3 Cross-encoder 重排
-
-Kali Knowledge Stack 默认运行 Hugging Face TEI 并加载 `BAAI/bge-reranker-v2-m3`：Base URL `http://127.0.0.1:8081`、API Path `/rerank`。重排只处理 BM25、pgvector 和图谱通道融合后的有限候选集；服务不可用时检索回退到确定性融合排序。页面的“测试连接”应实际向 `/rerank` 发送 query/texts 请求，而不只是检查端口。
-
-### 5.4 OpenSearch
-
-OpenSearch 只负责 BM25 文本检索，不存向量。检查连接、索引名和 cluster health。索引是 PostgreSQL 权威 chunk 的投影，异常时通过 reindex 修复，不手工修改单条索引文档。
-
-### 5.5 Neo4j
-
-配置 Bolt URI、数据库、用户名和密码，执行连接测试。Neo4j 保存审核通过的知识图谱与资产攻击面投影；实体关系候选仍需在 Knowledge 页面确认。
-
-### 5.6 对象存储
-
-单机默认使用 `knowledge/objects`。原始文件保留为内容源，PostgreSQL 保存 URI、hash、版本和生命周期。需要远端对象存储时再配置 S3-compatible endpoint 和 bucket。
-
-## 6. 检查工具
-
-进入“设置 > 工具”。页面按能力层显示：内置 Agent 工具、原生 Tool Registry 适配器、Kali 二进制可用性、Metasploit RPC、ZAP/浏览器等可选能力、外部 MCP 工具。“已安装二进制数量”和“可调用 adapter 数量”不是同一个指标；缺少计划中会用到的工具时，按 Kali 指南安装并重新探测。
-
-### 6.1 分析调试工具链（可选）：接入 Burp Pro
-
-Burp 系列工具通过 Burp Suite Professional 的 REST API 工作。社区版没有 REST API，因此系统按“服务就绪、接入即用”设计：未配置 Pro 时工具状态显示未就绪但不影响其他能力。接入步骤：
-
-1. 在 Burp Suite Professional 中打开 Settings → Suite → REST API，启用并复制 API key。
-2. 把 API key 写入 Kali 的 `runtime/secrets/model-provider.env`（或系统环境变量）的 `NETSEC_BURP_API_KEY`。
-3. 编辑 `configs/runtime.defaults.yaml` 的 `integrations.burp`：`enabled: true`，确认 `base_url` 与 Burp 一致（默认 `http://127.0.0.1:1337`）。
-4. 重启控制面，在“设置 > 工具”中确认 `burp_*` 工具已进入目录。
-
-`burp_status`、`burp_scan_status`、`burp_findings` 是只读操作；`burp_active_scan` 是真实动作，受 manual_review 门禁与 Scope 校验约束，dry-run 只预览不发送流量。Burp issues 属于候选/分析输入，经证据校准后才可作为报告证据。
-
-### 6.2 系统内置 Web 测试工具
-
-即使没有 Burp Pro，系统也内置完整的 Web 测试工具面：`http_replay`（请求编辑与重放）、`http_intruder`（插入点差分模糊测试，判据含状态码/长度/正则/时间窗/布尔差分）、`browser_verify`/`browser_challenge_solve`（Playwright 浏览器与 WAF 挑战处理）、`proxy_request`（代理转发验证）、`webshell_probe`（命令通道回显验证）、`spa_snapshot_record`（SPA 路由/API/DOM 快照）、`poc_contract_create/verify`（PoC 契约）、`cve_lookup`（指纹→CVE 情报）、`interaction_start/poll`（OOB 回调验证）。
-
-| 你遇到的情况 | 使用的工具 | 说明 |
-| --- | --- | --- |
-| 需要重放/修改一个已捕获请求 | `http_replay` | 从流量 journal 或内联请求建模板，编辑后重放 |
-| 需要模糊测试某个参数/插入点 | `http_intruder` | 按状态码/长度/正则/时间窗/布尔差分给出命中 |
-| 页面被 WAF/JS 挑战挡住 | `browser_challenge_solve` + `browser_session_*` | 观察级执行挑战、保存 Cookie 并复用会话 |
-| 目标是 JS 重型/SPA 页面 | `browser_verify` + `spa_snapshot_record` | 记录路由/API/DOM 与页面内 JS 结果 |
-| 需要证明漏洞（防误报） | `poc_contract_create/verify` + Canary | 显式成功判据，命中才升级 |
-| 识别出组件版本想查已知漏洞 | `cve_lookup` | 内置精选表 + cve MCP 补充 |
-| 盲注/SSRF/XXE 需要回调证据 | `interaction_start/poll` | HTTP/DNS 双通道 OOB |
-| 执行写/利用动作前 | `roe_check` + `action_register` | RoE 校验、破坏性指数与补偿登记 |
-
-## 7. 配置 MCP
-
-进入“设置 > MCP”。Kali 默认准备 GitHub Security、CVE 和 OSINT 三个 Connector。
-
-每个 MCP 服务器的正确流程是：新建并保存服务器的 stdio 命令或 HTTP 地址；执行 probe（系统只调用 `initialize` 和 `tools/list`，不执行工具）；查看服务器发布的完整只读工具目录和 Schema；审核服务器来源、启动命令和完整目录；批准并启用整个服务器。
-
-MCP 服务器是唯一审批边界，不逐个审核工具，也不为 MCP 工具设置单独的角色或阶段白名单。服务器批准并启用后，其当前工具和后续 probe 新发现的工具一起进入 Agent 工具目录；停用或撤销服务器批准会整体移除。Scope 和全局风险模式仍在实际调用时生效。MCP 返回的公开情报属于 Knowledge，不是目标现场 Evidence。
-
-## 8. 维护 Knowledge
-
-进入“Knowledge”。
-
-### 8.1 添加内容
-
-支持拖拽或选择 PDF、Word、Markdown、HTML 和文本文件，也可以输入 URL 抓取网页。上传后系统会保存原始对象、提取文本、清理编码和页面噪声、切分 chunk，并创建索引任务。文档列表应显示来源和文件名、当前版本和 hash、解析状态、chunk 数量、Embedding/BM25/图谱投影状态，以及启用、停用、更新、回滚和重新索引操作。
-
-### 8.2 更新与回滚
-
-上传同一来源的新内容会创建新版本。旧版本进入 superseded 状态，不应继续出现在 active 检索结果中。回滚会重新激活选定版本，并重建必要投影。重建/删除等长操作在后台执行并显示进度，不会占用前端连接。
-
-### 8.3 搜索测试
-
-在检索测试中输入问题，检查 BM25 和 vector 通道是否都命中、citation 是否包含文档/版本/chunk/hash、是否按需返回相邻 chunk 或父 section、图谱可用时是否有有界关系扩展、结果是否标记 `source=knowledge` 与 `evidence_eligible=false`。
-
-### 8.4 图谱候选
-
-Knowledge 角色可以从文档生成实体和关系候选。打开候选审核，确认实体标准化、关系方向、来源 chunk、模型和 ontology version。批准后投影到 Neo4j；拒绝时填写原因。
-
-## 9. 管理 Skills 与学习推荐
-
-进入“Skills”。系统显示技能插件、测试经验和学习推荐三类内容。
-
-### 9.1 技能插件
-
-普通插件目录结构为 `skills/<name>/SKILL.md`（可含 `references/` 与 `scripts/`）。把符合规范的包放入 `skills/` 后刷新页面即可发现，无需维护根索引；大型集合可携带 `index.json`。启用的插件会把 name、description、tag 等轻量信息暴露给 Agent；Agent 通过 `skill_search`/`skill_load` 使用，禁用后不进入自动目录。
-
-### 9.2 测试经验
-
-成功任务可以自动生成 Experience Skill 草稿。审核时检查是否去除真实目标、客户数据和凭据、是否引用足够 Evidence、适用/失败条件是否清楚、是否只沉淀方法而不复制旧任务结果。批准后发布；Experience Skill 不默认进入 Agent 自动搜索，在新任务开始前由用户显式选择。
-
-### 9.3 学习推荐
-
-系统按通道失败归因（例如 WAF 挑战、登录墙、上传过滤）跨通道聚合生成学习推荐，推荐带证据引用并建议对应 Skill。你可以在“Skills > 学习推荐”查看、忽略、排队，或直接“蒸馏”生成 Skill 草稿进入审核。
-
-### 9.4 为新任务选择 Skill
-
-在新会话 Composer 中打开 Skill 选择器，或从 Skills 页面选择后返回新任务。必须在 Mission 开始前完成选择。被选 Skill 作为 forced context 提供给模型；模型可以决定如何应用，但不能把旧证据当作新目标证据。
-
-## 10. 新建会话与任务
-
-点击左侧“新建会话”。会话是交互分支，任务中心中的 Mission 是实际执行对象，两者不同。
-
-在底部输入框描述：授权目标、希望完成的测试目标、明确排除项、可接受影响或时间限制。发送前检查模型、风险模式、Knowledge、forced Skills、MCP 与 RoE 状态。发送箭头在运行中会变为中断按钮。
-
-Agent 首先返回目标理解和计划（execution_steps），然后生成 Scope 确认。确认前仔细检查目标、阶段、资产上限、主动动作和风险模式。
-
-## 11. Agent Cockpit
-
-### 11.1 中间时间线
-
-时间线按发生顺序显示：用户消息、Agent 计划或阶段决策、子 Agent/角色切换、Tool call 和参数摘要、Tool Observation 和 artifact 引用、Evidence Judge 反馈与独立复核结果、Reflection 和 repair action、Human Gate、通道状态更新、报告或 Skill 产出。长命令输出默认折叠，使用资源读取查看细节。
-
-### 11.2 右侧状态栏
-
-右侧只跟踪当前任务：当前阶段、当前 Agent、正在运行的工具、待确认项、Evidence 数量、通道状态摘要（尝试次数、主导失败模式、难度）、Knowledge/Skill 状态和下一步。内部 Graph ID、event payload 和 worker 调试信息位于高级详情。
-
-### 11.3 人工确认
-
-待确认 Gate 同时出现在时间线和右侧状态栏。Gate 必须说明将执行什么、对哪个目标执行、风险和可能影响、使用的工具和参数摘要、预期获得什么证据、批准后进入哪一步。选择批准、修改或拒绝，批准只生效一次。
-
-## 12. Stage 1 资产攻击面识别流程
-
-在“资产与 Web 攻击面”页面，系统按以下层次呈现测绘结果：
-
-- **覆盖状态**：每个已批准资产标记 `存活 / WAF 拦截 / 无响应 / 未覆盖 / 探测中 / 已评估`，顶部状态条显示汇总。
-- **关注度与批量操作**：列表可按关注度/状态筛选、表头全选当前筛选结果，顶部“已选 N + 批量操作”统一执行批准/拒绝/探测/Host 交接。
-- **关联分析**：同 IP、同技术栈、WAF 前置、暴露面（login/api/admin/upload）四类关联簇，以及候选攻击路径（资产 → 通道 → 验证工具/门禁）。
-- **验证计划**：每个候选发现带明确的 Stage 2 验证序列（工具 + 门禁 + 命令模板）。
-- **攻击路径分析（LLM）**：correlator worker 输出的攻击链假设卡片（链路、依据、优先级、置信度、验证序列）。
-- **图谱探查（Neo4j）**：选中资产后按 1..N 跳扩展，展示资产 → 服务 → 发现 → 路径 → 知识实体的跨域路径。
-
-任务事件按代推进：先看到 `passive_recon`/`dns_ownership` 子任务创建并运行，等发现代完成后才看到 Web 评估子任务；覆盖与安全验证代完成后才出现 Stage 1 证据摘要和“选择 Host 深测目标”门禁。新任务不会一创建就跳到摘要或 Host 选择；攻击路径增强在摘要出现后异步补充，不阻塞交接。
-
-资产页中的候选不是漏洞结论。banner、技术版本和 CVE 匹配只能帮助形成假设；候选通道会交接给 Stage 2，由 sqlmap、nuclei、Burp、Intruder 或 PoC 契约在对应风险模式下验证。
-
-## 13. 通道状态与 Canary 验证
-
-Stage 2 测试期间，系统为每个攻击通道（URL、findings、Host 服务）自动维护持久状态：尝试过什么工具、失败原因（WAF 挑战/登录墙/超时等）、已有证据、当前结论、难度与下一步建议。你可以在资产页的“通道状态”面板查看：通道列表、尝试次数、主导失败模式、相关性分组（同 host/WAF 共享 blocker）、难度信号与推荐动作。暂停、失败重试或分支后系统能准确恢复。
-
-验证结论遵循双通道 Canary 规则：Agent 会向授权目标嵌入唯一测试锚点值，只有该值在至少两个独立位置（响应内容、错误页、存储数据、日志）或通过外部回调通道出现，对应漏洞才会被标记为“确认”；仅一处出现只算强候选，不会直接进入报告。Canary 生命周期（生成/观察/确认/过期/撤销）在通道状态面板可查。
-
-## 14. Web 流量工具（Repeater / Intruder）
-
-在“深测看板 > Web 流量”中，你可以看到系统自动记录的语义化流量 journal：每次 curl/httpx/nuclei/ffuf/browser/replay/intruder 请求的 URL、方法、状态、响应摘要、参数/Cookie/WAF 标记与插入点。
-
-Agent 在会话中使用 `http_replay` 对已捕获请求进行编辑重放，使用 `http_intruder` 对插入点（query/form/json/header/body/path）跑 payload 集，并按状态码、长度、正则、时间窗与布尔差分判据给出命中/未命中。所有重放与模糊测试结果自动进入通道状态与证据轨迹。
-
-## 15. 创建 Host Handoff
-
-选择建议深测目标（或自行勾选）后生成 Host Mission。若目标属于同一条攻击路径，系统会自动组成跨目标攻击链：每一步按顺序执行，前一步未完成不会启动下一步；后一步自动继承前序证据并接收前序步骤发布的链产物（凭据引用、会话、代理端点、webshell URL——只传引用不传明文）；前一步成功后自动推进下一步，也可手动推进；失败步骤可回滚到上一步修复后重试。
-
-在资产页选择一个已批准资产或服务，打开 Handoff 预览，确认目标和端口、来源和 Scope、Web Surface 和服务观察、候选漏洞与未确认项、Knowledge citation/Skill refs/Evidence refs、风险模式和 Host 配额。创建 Handoff 后系统生成新的 Host Mission 和独立 Conversation；Host Start Gate 会明确说明批准后将创建/启动哪个 Host Run。多选资产应分别创建隔离的 Host Mission。
-
-## 16. Host L1-L5 与阶段质量门
-
-进入 Host 页面或对应 Conversation，按阶段查看：
-
-| 阶段 | 用户检查内容 |
-| --- | --- |
-| L1'/L2'/L3' | Web 通道工作单是否覆盖全部交接通道、存在性证据、越权/注入验证 |
-| L1 | 工具目标是否正确，端口和服务是否由新 observation 支持 |
-| L2 | 漏洞假设是否绑定事实、Knowledge citation 和验证计划 |
-| L3 | 是否为低影响验证，失败是否保留而非包装成成功 |
-| PoC | 工具/模块/脚本选择和 PoC 契约判据是否合理 |
-| Command Primitive | 是否有目标侧回读、会话或回调证据 |
-| L4 | 是否证明稳定控制和 before/after 反馈 |
-| L5 | 是否在 Scope 与风险模式允许范围内证明有界影响 |
-| Judge | 是否正确降级 attempted、banner-only、stale 或 unbound 结果 |
-| Reflection | 是否给出有限、可解释的修复路径 |
-
-每个阶段都有质量门：进入下一阶段前必须满足显式证据/覆盖率判据，不满足时任务停留在本阶段并给出 blocker 说明。人工审核模式下，高风险动作必须出现 Gate。如果页面刷新后 Gate 消失、批准没有反馈或工具没有继续执行，应停止任务并按故障章节检查。
-
-## 17. 深测看板（ChannelGraph）
-
-“深测看板”把通道状态、攻击链与 Agent 位置画成一张图：每个通道节点显示状态、难度、主导失败模式与证据数；攻击链节点显示步骤、当前步与状态；Agent 节点显示谁正在测什么。你可以对单个通道下发结构化转向指令（换工具、暂停、升级为 PoC、调整并行），指令按语义执行并写入审计。看板同时展示共享 blocker 汇总、优先级通道排序与运行统计（阶段漏斗、按来源工具使用、难度分布）。
-
-## 18. 任务中心与会话管理
-
-任务中心列出用户 Mission，状态包括规划中、运行中、等待确认、暂停、完成和失败。点击 Mission 返回对应 Agent Conversation；Pause 停止领取新节点；Continue 从当前图状态继续；Fork 从持久 Checkpoint 创建并存会话分支；完成且有报告的 Mission 可以直接跳转报告。左侧会话列表管理主 Conversation 和 Fork；删除会话前确认是否仍关联需要保留的 Mission、报告或 Evidence。
-
-## 19. Checkpoint、Resume 与 Fork
-
-在 Host 或任务恢复界面选择 Checkpoint，先查看恢复预览和目标节点，再通过 Resume Gate 执行。恢复同一 Mission 时不应重复已完成工具调用或重新消费旧 Gate。
-
-Fork 后左侧应同时出现原会话和新分支，新分支显示来源 Checkpoint；在新分支输入替代策略或调整配置，原分支消息、工具、报告和状态保持不变。Fork 用于比较不同路径；要在全新目标复用方法，应使用 Skill，不应 Fork 旧目标任务。
-
-## 20. 报告
-
-报告页按 Mission 管理版本：实时摘要（随执行更新的过程视图）、草稿、审核中、最终报告、已替代（被新最终版本替代，仍保留审计）。阅读版默认显示 Scope、资产发现路径、Web Surface、Host attack chain、Evidence 等级、修复建议和引用；JSON、hash、event id 和 artifact URI 放在高级详情。所有高等级结论都应能跳转到 observation/evidence；Knowledge citation 只能作为背景资料。
-
-## 21. 一条推荐的首轮路径
-
-```text
-设置 LiteLLM Provider/API Key
-  -> 检查 PostgreSQL/pgvector/OpenSearch/Neo4j/Ollama
-  -> 探测并审核 MCP
-  -> 导入 Knowledge 并检查 hybrid retrieval
-  -> 检查 Skills 与学习推荐
-  -> 配置风险模式与 RoE
-  -> 新建 Conversation
-  -> 输入授权目标
-  -> 确认 Scope
-  -> Stage 1 资产发现/Web Surface
-  -> 批准资产（默认自动批准；关闭自动批准时逐个审核）
-  -> 创建 Host Handoff
-  -> 批准 Host Start Gate
-  -> Host 通道验证与 L1-L5/Evidence Judge
-  -> 在深测看板查看通道状态、Canary 与运行统计
-  -> 报告草稿/审核/最终版
-  -> 审核 Experience Skill 与学习推荐
-  -> 验证 pause/continue/fork/checkpoint/restart
-```
-
-## 22. 常见问题
-
-| 现象 | 检查 |
-| --- | --- |
-| 模型一直等待 | 默认/角色路由、API Key、Base URL、真实模型 ID 和 live probe |
-| LiteLLM 显示 fallback | 当前 Python 环境是否安装完整 requirements，服务是否用正确 venv 启动 |
-| Knowledge 只有关键词结果 | Ollama/bge-m3 是否启用、维度是否为 1024、是否完成 reindex |
-| OpenSearch 或 Neo4j 无数据 | 文档版本和 projection 状态、维护任务、连接测试和审核状态 |
-| MCP 已启用但模型看不到 | 服务器是否已批准、probe 是否成功、工具目录是否非空 |
-| 工具数量很少 | 区分 Kali 二进制、原生 adapter、内置工具和 MCP；重新运行工具探测 |
-| Human Gate 不出现 | 当前是否为 `manual_review`、动作动态风险是否命中、RoE 是否允许、是否查看正确 Conversation |
-| RoE 拒绝动作 | 检查范围根、方法、破坏性上限、认证/canary/OOB 许可 |
-| 通道状态不更新 | 确认工具执行已落库（replay/intruder/browser 会自动投影） |
-| Canary 一直不确认 | 是否 ≥2 个独立通道命中或 OOB 回调命中、canary 是否过期/撤销 |
-| 新任务直接跳到“证据摘要/选择 Host” | 正确顺序应先出现 `passive_recon`/`dns_ownership`，再出现 Web 评估 worker，最后才是摘要 |
-| Fork 没有新会话 | 是否从持久 Checkpoint fork，检查 parent/source checkpoint |
-| 报告只有摘要 | Mission 是否已创建草稿并进入审核生命周期 |
-| Knowledge 被写成漏洞证据 | 检查来源标记，Knowledge 必须是 `evidence_eligible=false` |
-| 页面语言混杂 | 刷新 i18n 资源；协议、工具和模型名可保留英文，产品文案不应混杂 |
-
-## 23. 数据与安全
-
-- 不把客户目标、凭据、API Key、Evidence、`runtime/` 或 `knowledge/objects/` 提交到 Git。
-- 不在 Skill 中保存真实目标和旧任务证据。
-- 不在未经授权的目标上使用系统；真实目标必须配置 RoE。
-- 首次 Kali 使用保持所有服务监听回环地址。
-- 执行 `open_mode` 前确认目标隔离、快照和恢复条件。
-- 定期备份 PostgreSQL、Knowledge 原始对象、Evidence、最终报告、已发布 Experience Skills、运行时状态与本地配置密钥。
+- Q：为什么缓存命中率显示 N/A？ 该任务运行于缓存统计启用前，无测量数据；近期任务显示真实命中率。
+- Q：Agent 停在 waiting_user？ 有动作等待人工确认（模式切换/高风险门/报告审批），在对应位置处理。
+- Q：如何清理测试数据？ 删除旧任务（任务中心）可释放存储；知识库索引运行可在 Knowledge 页管理。

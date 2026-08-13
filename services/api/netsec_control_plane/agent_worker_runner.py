@@ -6339,6 +6339,23 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
     return base
 
 
+# Host common tools ordered identically across every node so the model
+# tool catalog has a stable prefix from claim to claim. Provider prefix
+# caching then survives node switches (L3 -> PoC -> Command -> ...) instead of
+# invalidating the whole catalog on every phase change.
+_HOST_COMMON_TOOL_ORDER = (
+    "curl_http_probe",
+    "kali_bash_exec",
+    "local_file_read",
+    "local_file_write_artifact",
+    "file_edit_patch",
+    "cve_lookup",
+    "test_identity_read",
+    "nmap_scan",
+    "whatweb_fingerprint",
+)
+
+
 def _role_required_tool_ids(envelope: dict[str, Any]) -> frozenset[str]:
     role = str(envelope.get("agent_role") or "").strip()
     phase = str(envelope.get("node_phase") or "").strip().lower()
@@ -6453,14 +6470,19 @@ def _direct_model_tools(
         key=lambda row: (DIRECT_TOOL_PREFERRED.index(str(row.get("tool_id") or "")), str(row.get("tool_id") or "")),
     )
     role_required = _role_required_tool_ids(envelope)
+
+    def _required_order(row: dict[str, Any]) -> tuple[int, int, int, str]:
+        tool_id = str(row.get("tool_id") or "")
+        if tool_id in _HOST_COMMON_TOOL_ORDER:
+            return (0, _HOST_COMMON_TOOL_ORDER.index(tool_id), 0, tool_id)
+        preferred_index = (
+            DIRECT_TOOL_PREFERRED.index(tool_id) if tool_id in DIRECT_TOOL_PREFERRED else 999
+        )
+        return (1, preferred_index, 999, tool_id)
+
     required_rows = sorted(
         (rows[tool_id] for tool_id in role_required if tool_id in rows),
-        key=lambda row: (
-            DIRECT_TOOL_PREFERRED.index(str(row.get("tool_id") or ""))
-            if str(row.get("tool_id") or "") in DIRECT_TOOL_PREFERRED
-            else 999,
-            str(row.get("tool_id") or ""),
-        ),
+        key=_required_order,
     )
     mcp_rows = sorted(
         (row for row in rows.values() if str(row.get("source") or "") == "external_mcp"),
