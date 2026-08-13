@@ -984,6 +984,9 @@ def claimable_task_from_snapshot(
         if not _task_dependencies_satisfied(task, task_by_id):
             skipped.append(task.task_id)
             continue
+        if _host_stage_node_of(task) in _HOST_PROBE_NODES and _web_branch_pending(snapshot):
+            skipped.append(task.task_id)
+            continue
         if task.lease is not None and task.lease.status == "active":
             skipped.append(task.task_id)
             continue
@@ -1059,6 +1062,9 @@ def claimable_task_for_scheduler_tick(
         if not _task_dependencies_satisfied(task, task_by_id):
             skipped.append(task.task_id)
             continue
+        if _host_stage_node_of(task) in _HOST_PROBE_NODES and _web_branch_pending(snapshot):
+            skipped.append(task.task_id)
+            continue
         if task.lease is not None and task.lease.status == "active":
             skipped.append(task.task_id)
             continue
@@ -1086,6 +1092,48 @@ def claimable_task_for_scheduler_tick(
             continue
         return task, tuple(dict.fromkeys(skipped)), "scheduler selected highest-priority matching runtime task"
     return None, tuple(dict.fromkeys(skipped)), "no claimable runtime task matched scheduler policy"
+
+
+_WEB_BRANCH_NODES = frozenset(
+    {
+        "web_attack_channel_review",
+        "web_existence_validation",
+        "web_access_validation",
+    }
+)
+_HOST_PROBE_NODES = frozenset(
+    {
+        "l1_service_recheck",
+        "l2_hypothesis_generation",
+        "l3_safe_validation",
+    }
+)
+
+
+def _host_stage_node_of(task: AgentRuntimeTask) -> str:
+    metadata = task.metadata if isinstance(task.metadata, dict) else {}
+    return str(metadata.get("host_stage_node") or "")
+
+
+def _web_branch_pending(snapshot: AgentRuntimeSnapshot) -> bool:
+    """True when any Web-branch node is still uncompleted.
+
+    When a Web-branch node (channel review / existence / access) is ready or
+    running, Host-branch probe tasks must not claim the remaining worker
+    slots: otherwise the port-scan path starves the web-channel path and the
+    Web branch stalls for minutes.
+    """
+
+    for task in snapshot.tasks:
+        if _host_stage_node_of(task) in _WEB_BRANCH_NODES and task.status in {
+            "ready",
+            "running",
+            "waiting_agent",
+            "queued",
+            "leased",
+        }:
+            return True
+    return False
 
 
 def _task_dependencies_satisfied(

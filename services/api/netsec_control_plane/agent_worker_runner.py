@@ -845,6 +845,9 @@ def _run_claimed_task_impl(
     task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     repair_only_claim = _repair_only_claim(task_metadata)
     per_claim_turn_cap = _bounded_stage1_turn_cap(claim_worker_kind, config.max_turns_per_task)
+    claim_host_node = str(task_metadata.get("host_stage_node") or "")
+    if claim_host_node:
+        per_claim_turn_cap = _host_stage_turn_cap(claim_host_node, per_claim_turn_cap)
     repair_turns = 0
     if repair_only_claim:
         messages.append(
@@ -6740,6 +6743,44 @@ def _direct_tool_names(
     )
 
 
+def _node_tool_discipline(task: dict[str, Any]) -> str:
+    """Per-node tool discipline directive for Host Stage workers.
+
+    Coordination/synthesis nodes should bind or judge, not probe.  The
+    directive is visible to the model in the user envelope and keeps these
+    nodes to a handful of turns instead of long tool loops.
+    """
+
+    node_id = str((task.get("metadata") or {}).get("host_stage_node") or "")
+    disciplines = {
+        "host_context_bootstrap": (
+            "This node only loads context and confirms the handoff. Do not run probes; "
+            "emit the bootstrap contract immediately."
+        ),
+        "web_attack_channel_review": (
+            "This node ONLY binds every handed-off attack channel into concrete validation "
+            "work orders. Do not run probes. Finish in at most 2 model turns with the "
+            "work_order JSON; missing information goes into repair_actions, not into probes."
+        ),
+        "l1_service_recheck": (
+            "Reconfirm only what the handoff lacks. Run at most 1-2 bounded probes (nmap/curl) "
+            "when a port/service fact is genuinely missing, then emit the contract."
+        ),
+        "l2_hypothesis_generation": (
+            "Generate hypotheses from existing observations, Knowledge and Skills. Do not "
+            "re-enumerate the target; at most one focused knowledge/skill read, then emit work orders."
+        ),
+        "host_evidence_judge": (
+            "Judge the provided evidence refs only. Do not probe. Missing judgements default "
+            "to needs_evidence and do not promote anything."
+        ),
+        "host_report_recovery": (
+            "Summarize the run from persisted state and evidence. Do not probe; emit the summary contract."
+        ),
+    }
+    return disciplines.get(node_id, "")
+
+
 def _initial_messages(
     *,
     envelope: dict[str, Any],
@@ -6881,6 +6922,7 @@ def _initial_messages(
             ),
             "tool_intent_explicit": True,
         },
+        "node_tool_discipline": _node_tool_discipline(task),
         "instruction_hierarchy": INSTRUCTION_HIERARCHY,
         "execution_policy": {
             "read_tool_detail_once": (
@@ -9157,6 +9199,33 @@ def _bounded_stage1_turn_cap(worker_kind: str, default_cap: int) -> int:
     if worker_kind in _BOUNDED_STAGE1_WORKER_KINDS:
         return min(default_cap, 10)
     return default_cap
+
+
+def _host_stage_turn_cap(host_stage_node: str, default_cap: int) -> int:
+    """Per-node turn caps for Host Stage workers.
+
+    Coordination/synthesis nodes (channel review, hypothesis generation,
+    evidence judge) should finish in a handful of turns instead of running
+    long probe loops; only validation nodes need more room.
+    """
+
+    caps = {
+        "host_context_bootstrap": 4,
+        "web_attack_channel_review": 4,
+        "l1_service_recheck": 6,
+        "l2_hypothesis_generation": 8,
+        "web_existence_validation": 8,
+        "l3_safe_validation": 10,
+        "web_access_validation": 10,
+        "host_evidence_judge": 6,
+        "host_repair_reflection": 6,
+        "host_report_recovery": 6,
+        "poc_strategy_selection": 10,
+        "command_primitive_verification": 12,
+        "l4_control_validation": 12,
+        "l5_impact_validation": 12,
+    }
+    return min(default_cap, caps.get(host_stage_node, default_cap))
 
 
 def _bounded_text(value: Any, limit: int) -> str:
