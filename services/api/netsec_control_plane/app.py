@@ -24028,21 +24028,7 @@ def create_app(
             status=status,
             risk_mode=host_run.handoff.risk_mode.value,
             autonomy_mode=_host_stage_autonomy_mode(host_run),
-            attack_channels=tuple(
-                {
-                    "finding_id": finding.finding_id,
-                    "title": finding.title,
-                    "category": finding.category,
-                    "severity_signal": finding.severity_signal,
-                    "stage_cap": finding.stage_cap,
-                    "channel_type": finding.channel_type,
-                    "url": finding.url,
-                    "param": finding.param,
-                    "method": finding.method,
-                }
-                for finding in host_run.handoff.hypotheses
-                if finding.channel_type or finding.url
-            ),
+            attack_channels=_host_stage_attack_channels(host_run, events),
             service_finding_refs=service_finding_refs,
             hypothesis_refs=hypothesis_refs,
             work_order_refs=work_order_refs,
@@ -31767,6 +31753,104 @@ def _host_stage_evidence_refs(host_run: HostRunRecord, events: tuple[AgentEvent,
         for ref in _evidence_refs_from_payload(payload):
             refs[ref.evidence_id] = ref
     return tuple(sorted(refs.values(), key=lambda ref: (ref.observed_at, ref.evidence_id)))
+
+
+def _host_stage_work_orders_from_events(events: tuple[AgentEvent, ...]) -> tuple[dict[str, Any], ...]:
+    """Collect L2-authored attack work orders persisted in tool-loop turns."""
+
+    orders: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for event in events:
+        if event.event_type != "agent_runtime.tool_loop_turn_recorded":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        raw = metadata.get("agent_work_orders")
+        if not isinstance(raw, list):
+            continue
+        for order in raw:
+            if not isinstance(order, dict):
+                continue
+            order_id = str(order.get("id") or order.get("work_order_id") or "").strip()
+            if not order_id:
+                continue
+            if order_id in seen:
+                continue
+            seen.add(order_id)
+            orders.append(order)
+    return tuple(orders)
+
+
+def _host_stage_attack_channels(host_run: HostRunRecord, events: tuple[AgentEvent, ...]) -> tuple[dict[str, Any], ...]:
+    """Merge Stage 1 handed-off channels with L2-authored attack work orders.
+
+    L2 may generate SQLi/XSS/upload/LFI work orders even when Stage 1 produced
+    no candidate findings (e.g. a URL ingested manually). Those orders must
+    reach L3 as concrete validation channels, otherwise the validation node
+    only sees an empty attack_channels list and tests whatever it guesses.
+    """
+
+    channels: list[dict[str, Any]] = [
+        {
+            "finding_id": finding.finding_id,
+            "title": finding.title,
+            "category": finding.category,
+            "severity_signal": finding.severity_signal,
+            "stage_cap": finding.stage_cap,
+            "channel_type": finding.channel_type,
+            "url": finding.url,
+            "param": finding.param,
+            "method": finding.method,
+            "source": "stage1_handoff",
+        }
+        for finding in host_run.handoff.hypotheses
+        if finding.channel_type or finding.url
+    ]
+    seen_urls = {
+        str(channel.get("url") or "").strip().lower()
+        for channel in channels
+        if str(channel.get("url") or "").strip()
+    }
+    for order in _host_stage_work_orders_from_events(events):
+        url = str(order.get("channel_url") or order.get("url") or "").strip()
+        strategy = str(order.get("validation_strategy") or "").strip().lower()
+        category = "other"
+        if "sqlmap" in strategy or "sqli" in strategy or "sql injection" in strategy:
+            category = "sqli"
+        elif "upload" in strategy or "file upload" in strategy:
+            category = "file_upload"
+        elif "xss" in strategy:
+            category = "xss"
+        elif "lfi" in strategy or "file inclusion" in strategy or "path traversal" in strategy:
+            category = "path_traversal"
+        elif "command" in strategy or "cmdi" in strategy:
+            category = "command_injection"
+        elif "auth" in strategy or "credential" in strategy or "brute" in strategy:
+            category = "auth"
+        elif "content" in strategy or "ffuf" in strategy or "discovery" in strategy:
+            category = "content_discovery"
+        if not url and not strategy:
+            continue
+        if url and url.strip().lower() in seen_urls:
+            continue
+        if url:
+            seen_urls.add(url.strip().lower())
+        channels.append(
+            {
+                "finding_id": str(order.get("id") or order.get("work_order_id") or f"work_order:{len(channels)}"),
+                "title": str(order.get("objective") or order.get("id") or "L2 attack work order"),
+                "category": category,
+                "severity_signal": "unknown",
+                "stage_cap": "l3_candidate",
+                "channel_type": category,
+                "url": url,
+                "param": str(order.get("param") or order.get("channel_param") or ""),
+                "method": str(order.get("method") or "GET"),
+                "validation_strategy": str(order.get("validation_strategy") or ""),
+                "source": "l2_work_order",
+            }
+        )
+    return tuple(channels)
 
 
 def _evidence_refs_from_payload(payload: dict[str, Any]) -> tuple[EvidenceReference, ...]:

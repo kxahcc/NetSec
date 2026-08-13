@@ -455,7 +455,7 @@ def _host_nodes() -> tuple[AgentGraphNode, ...]:
             agent_role="host_pentest",
             owns_tools=True,
             owns_attack_tools=True,
-            state_reads=("hypothesis_refs", "tool_manifest_hashes", "tool_result_envelope_refs"),
+            state_reads=("hypothesis_refs", "work_order_refs", "attack_channels", "tool_manifest_hashes", "tool_result_envelope_refs"),
             state_writes=("l3_candidate_refs", "evidence_refs", "repair_actions", "next_action"),
             netsec_service="agent.core.tool_output_analyst",
         ),
