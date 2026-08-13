@@ -7076,7 +7076,7 @@ def test_agent_worker_rejects_oversized_tool_batch_without_partial_execution(tmp
     assert not any(path.endswith("/resources:read") for path, _payload in http.posted)
 
 
-def test_web_worker_report_without_structured_contract_is_deferred() -> None:
+def test_web_worker_report_without_structured_contract_degrades_gracefully() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(create_app(store=store, settings=ServerSettings(host="127.0.0.1", port=8000)))
     engagement_id = "eng-web-worker-contract-missing-1"
@@ -7087,11 +7087,9 @@ def test_web_worker_report_without_structured_contract_is_deferred() -> None:
             "agent_role": "web_asset_intelligence",
             "worker_kind": "web_surface",
             "title": "Web surface contract validation",
-            "objective": "Reject completed reports that omit the structured domain output.",
+            "objective": "Close completed reports that omit the structured domain output.",
             "actor_id": "operator",
             "metadata": {
-                # Exhausted contract budget makes the report terminal instead
-                # of platform-auto-retried.
                 "contract_failure_count": 3,
             },
         },
@@ -7107,15 +7105,17 @@ def test_web_worker_report_without_structured_contract_is_deferred() -> None:
         },
     )
 
+    # web_assessment is optional enrichment: missing it must close the worker
+    # with a degradation warning instead of deferring/retrying the whole node.
     assert reported.status_code == 200
-    assert reported.json()["task"]["status"] == "deferred"
-    assert "web_output_contract_rejected" in reported.json()["task"]["blockers"]
-    rejection = next(
+    assert reported.json()["task"]["status"] == "completed"
+    assert "web_output_contract_rejected" not in reported.json()["task"]["blockers"]
+    degradation = next(
         event
         for event in reported.json()["events"]
-        if event["event_type"] == "agent_runtime.web_output_rejected"
+        if event["event_type"] == "agent_runtime.web_output_degraded"
     )
-    assert rejection["payload"]["reason"] == "web_assessment_contract_missing"
+    assert degradation["payload"]["reason"] == "web_assessment_contract_missing_degraded"
 
 
 def test_web_worker_report_binds_committed_evidence_to_mission_lineage() -> None:
