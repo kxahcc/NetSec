@@ -134,7 +134,13 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
       width: 120,
       render: (_value, row) => {
         const rate = hitRate(row);
-        return rate === null ? "?" : `${Math.round(rate * 100)}%`;
+        return rate === null ? (
+          <Tooltip title="No cache measurements for this row (runs predate cache accounting)">
+            <span>N/A</span>
+          </Tooltip>
+        ) : (
+          `${Math.round(rate * 100)}%`
+        );
       },
     },
     {
@@ -181,7 +187,13 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
       width: 110,
       render: (_value, row) => {
         const rate = hitRate(row);
-        return rate === null ? "?" : `${Math.round(rate * 100)}%`;
+        return rate === null ? (
+          <Tooltip title="No cache measurements for this period (runs predate cache accounting)">
+            <span>N/A</span>
+          </Tooltip>
+        ) : (
+          `${Math.round(rate * 100)}%`
+        );
       },
     },
     { title: L("generated.deepTestMetricCost"), width: 110, render: (_value, row) => `$${Number(row.estimated_cost_usd || 0).toFixed(4)}` },
@@ -214,7 +226,7 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
     { title: L("generated.deepTestToolCallsTotal"), value: toolCallsTotal },
     {
       title: L("generated.deepTestCacheHitRate"),
-      value: cacheRate === null ? "?" : Math.round(cacheRate * 100),
+      value: cacheRate === null ? "N/A" : Math.round(cacheRate * 100),
       suffix: cacheRate === null ? "" : "%",
     },
     {

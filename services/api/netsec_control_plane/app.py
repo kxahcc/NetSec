@@ -16082,15 +16082,26 @@ def create_app(
 
     @app.get("/engagements/{engagement_id}/channel-graph")
     def channel_graph_snapshot(engagement_id: str) -> dict[str, Any]:
+        global _channel_graph_view_cache
         active_store.get_engagement(engagement_id)
+        with _channel_graph_view_cache_lock:
+            cached = _channel_graph_view_cache.get(engagement_id)
+            if cached is not None and time.monotonic() - cached[0] <= _channel_graph_view_cache_max_age_seconds:
+                return cached[1]
         chains = build_attack_chains_from_events(
             engagement_id=engagement_id,
-            events=active_store.list_events(engagement_id),
+            events=active_store.list_recent_events(engagement_id, limit=3000),
         )
-        return build_channel_graph(
+        result = build_channel_graph(
             channel_entries=active_channel_journal_store.list(engagement_id),
             attack_chains=chains,
         )
+        with _channel_graph_view_cache_lock:
+            _channel_graph_view_cache[engagement_id] = (time.monotonic(), result)
+            if len(_channel_graph_view_cache) > 64:
+                for key in list(_channel_graph_view_cache)[:32]:
+                    _channel_graph_view_cache.pop(key, None)
+        return result
 
     @app.post("/engagements/{engagement_id}/evidence-diff:compare")
     def compare_evidence_diff(
@@ -16146,8 +16157,21 @@ def create_app(
 
     @app.get("/engagements/{engagement_id}/analytics")
     def engagement_run_analytics(engagement_id: str) -> dict[str, Any]:
+        global _analytics_view_cache
         active_store.get_engagement(engagement_id)
-        return _engagement_run_analytics_payload(active_store.list_events(engagement_id))
+        with _analytics_view_cache_lock:
+            cached = _analytics_view_cache.get(engagement_id)
+            if cached is not None and time.monotonic() - cached[0] <= _analytics_view_cache_max_age_seconds:
+                return cached[1]
+        payload = _engagement_run_analytics_payload(
+            active_store.list_recent_events(engagement_id, limit=5000)
+        )
+        with _analytics_view_cache_lock:
+            _analytics_view_cache[engagement_id] = (time.monotonic(), payload)
+            if len(_analytics_view_cache) > 64:
+                for key in list(_analytics_view_cache)[:32]:
+                    _analytics_view_cache.pop(key, None)
+        return payload
 
     @app.get("/engagements/{engagement_id}/spans")
     def engagement_span_tree(
@@ -16155,13 +16179,25 @@ def create_app(
         run_id: str | None = None,
         execution_id: str | None = None,
     ) -> dict[str, Any]:
+        global _spans_view_cache
         active_store.get_engagement(engagement_id)
-        tree = build_span_tree(active_store.list_events(engagement_id))
-        return filter_span_tree(
+        cache_key = f"{engagement_id}:{run_id or ''}:{execution_id or ''}"
+        with _spans_view_cache_lock:
+            cached = _spans_view_cache.get(cache_key)
+            if cached is not None and time.monotonic() - cached[0] <= _spans_view_cache_max_age_seconds:
+                return cached[1]
+        tree = build_span_tree(active_store.list_recent_events(engagement_id, limit=3000))
+        result = filter_span_tree(
             tree,
             run_id=run_id or "",
             execution_id=execution_id or "",
         )
+        with _spans_view_cache_lock:
+            _spans_view_cache[cache_key] = (time.monotonic(), result)
+            if len(_spans_view_cache) > 128:
+                for key in list(_spans_view_cache)[:64]:
+                    _spans_view_cache.pop(key, None)
+        return result
 
     @app.post(
         "/engagements/{engagement_id}/agent-proposals:evaluate",
@@ -19704,7 +19740,14 @@ def create_app(
                 and projected_report["status"] == "completed"
             ):
                 try:
-                    live_report = current_engagement_report(engagement_id)
+                    if task.mission_id:
+                        live_report = current_mission_report(
+                            task.mission_id,
+                            conversation_id=task.conversation_id or "",
+                            response_language="en-US",
+                        )
+                    else:
+                        live_report = current_engagement_report(engagement_id)
                     persisted_report = _create_persisted_report_draft(
                         live_report,
                         actor_id=request.actor_id,
@@ -26060,8 +26103,16 @@ def create_app(
             events=active_store.list_events(engagement_id),
         )
         try:
+            if host_run.mission_id:
+                live_report = current_mission_report(
+                    host_run.mission_id,
+                    conversation_id=host_run.conversation_id or "",
+                    response_language="en-US",
+                )
+            else:
+                live_report = report
             persisted_report = _create_persisted_report_draft(
-                report,
+                live_report,
                 actor_id=actor_id,
                 note="Automatic draft created when the Host run reached report recovery.",
             )
@@ -34720,6 +34771,15 @@ _conversations_list_cache_max_age_seconds = 10.0
 _missions_list_cache: tuple[float, MissionListResponse] | None = None
 _missions_list_cache_lock = threading.Lock()
 _missions_list_cache_max_age_seconds = 10.0
+_analytics_view_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_analytics_view_cache_lock = threading.Lock()
+_analytics_view_cache_max_age_seconds = 10.0
+_spans_view_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_spans_view_cache_lock = threading.Lock()
+_spans_view_cache_max_age_seconds = 10.0
+_channel_graph_view_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_channel_graph_view_cache_lock = threading.Lock()
+_channel_graph_view_cache_max_age_seconds = 10.0
 _mission_projection_cache: dict[str, tuple[float, str, Any, tuple[AgentEvent, ...]]] = {}
 _mission_projection_cache_lock = threading.Lock()
 _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS = 60.0
