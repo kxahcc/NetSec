@@ -4500,6 +4500,15 @@ def create_app(
     def list_agent_conversations(
         include_archived: bool = Query(default=False),
     ) -> AgentConversationListResponse:
+        global _conversations_list_cache
+        with _conversations_list_cache_lock:
+            cached = _conversations_list_cache
+            if (
+                cached is not None
+                and not include_archived
+                and time.monotonic() - cached[0] <= _conversations_list_cache_max_age_seconds
+            ):
+                return cached[1]
         records = active_store.list_engagements()
 
         def _conversation_summaries(record: Any) -> tuple[Any, ...]:
@@ -4511,7 +4520,7 @@ def create_app(
         with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
             per_engagement = tuple(pool.map(_conversation_summaries, records))
         conversations = [item for group in per_engagement for item in group]
-        return AgentConversationListResponse(
+        result = AgentConversationListResponse(
             conversations=tuple(
                 sorted(
                     conversations,
@@ -4520,9 +4529,18 @@ def create_app(
                 )
             )
         )
+        if not include_archived:
+            with _conversations_list_cache_lock:
+                _conversations_list_cache = (time.monotonic(), result)
+        return result
 
     @app.get("/missions", response_model=MissionListResponse)
     def list_missions() -> MissionListResponse:
+        global _missions_list_cache
+        with _missions_list_cache_lock:
+            cached = _missions_list_cache
+            if cached is not None and time.monotonic() - cached[0] <= _missions_list_cache_max_age_seconds:
+                return cached[1]
         records = active_store.list_engagements()
 
         def _visible_missions(record: Any) -> tuple[Any, ...]:
@@ -4531,9 +4549,12 @@ def create_app(
         with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
             per_engagement = tuple(pool.map(_visible_missions, records))
         missions = tuple(mission for group in per_engagement for mission in group)
-        return MissionListResponse(
+        result = MissionListResponse(
             missions=tuple(sorted(missions, key=lambda item: (item.updated_at, item.created_at), reverse=True))
         )
+        with _missions_list_cache_lock:
+            _missions_list_cache = (time.monotonic(), result)
+        return result
 
     @app.get("/engagements/{engagement_id}/missions", response_model=MissionListResponse)
     def list_engagement_missions(engagement_id: str) -> MissionListResponse:
@@ -34624,6 +34645,12 @@ def _engagement_claim_lock(engagement_id: str) -> threading.Lock:
     with _ENGAGEMENT_CLAIM_LOCKS_GUARD:
         return _ENGAGEMENT_CLAIM_LOCKS.setdefault(engagement_id, threading.Lock())
 _ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS = 15.0
+_conversations_list_cache: tuple[float, AgentConversationListResponse] | None = None
+_conversations_list_cache_lock = threading.Lock()
+_conversations_list_cache_max_age_seconds = 10.0
+_missions_list_cache: tuple[float, MissionListResponse] | None = None
+_missions_list_cache_lock = threading.Lock()
+_missions_list_cache_max_age_seconds = 10.0
 _mission_projection_cache: dict[str, tuple[float, str, Any, tuple[AgentEvent, ...]]] = {}
 _mission_projection_cache_lock = threading.Lock()
 _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS = 60.0
