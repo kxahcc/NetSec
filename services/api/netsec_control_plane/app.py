@@ -4359,7 +4359,7 @@ def create_app(
         lightweight: bool = False,
     ) -> AgentRuntimeSnapshot:
         cache_key = f"{engagement_id}:{1 if lightweight else 0}"
-        events = active_store.list_recent_events(engagement_id, limit=1000)
+        events = active_store.list_recent_events(engagement_id, limit=600)
         signature = _stateful_event_signature(events)
         with _agent_runtime_cache_lock:
             cached = _agent_runtime_cache.get(cache_key)
