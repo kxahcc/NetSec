@@ -4431,9 +4431,9 @@ def create_app(
         assets = active_store.list_assets(engagement_id)
         assessment = active_store.get_web_assessment(engagement_id)
         host_runs = active_store.list_host_runs(engagement_id)
-        events = active_store.list_recent_events(engagement_id, limit=5000)
+        event_views = active_store.list_recent_event_views(engagement_id, limit=600)
         now = time.monotonic()
-        signature = _stateful_event_signature(events)
+        signature = _stateful_event_signature(event_views)
         with _mission_projection_cache_lock:
             cached = _mission_projection_cache.get(engagement_id)
             if (
@@ -4442,14 +4442,7 @@ def create_app(
                 and now - cached[0] <= _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS
             ):
                 return cached[2], cached[3]
-        import logging
-
-        logging.getLogger("netsec.cache").info(
-            "mission projection MISS engagement=%s cached=%s events=%d",
-            engagement_id,
-            bool(cached is not None and cached[1] == signature),
-            len(events),
-        )
+        events = active_store.list_recent_events(engagement_id, limit=1000)
         projection = build_mission_control_projection(
             engagement=engagement,
             snapshot=build_current_engagement_agent_runtime(
