@@ -25943,7 +25943,7 @@ def create_app(
             events=active_store.list_events(engagement_id),
         )
         try:
-            persisted_report = self._create_persisted_report_draft(
+            persisted_report = _create_persisted_report_draft(
                 report,
                 actor_id=actor_id,
                 note="Automatic draft created when the Host run reached report recovery.",
