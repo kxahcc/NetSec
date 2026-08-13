@@ -4499,14 +4499,17 @@ def create_app(
     def list_agent_conversations(
         include_archived: bool = Query(default=False),
     ) -> AgentConversationListResponse:
-        conversations = []
-        for engagement in active_store.list_engagements():
-            conversations.extend(
-                build_agent_conversation_summaries_from_projection(
-                    projection=current_mission_projection(engagement.engagement_id),
-                    include_archived=include_archived,
-                )
+        records = active_store.list_engagements()
+
+        def _conversation_summaries(record: Any) -> tuple[Any, ...]:
+            return build_agent_conversation_summaries_from_projection(
+                projection=current_mission_projection(record.engagement_id),
+                include_archived=include_archived,
             )
+
+        with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
+            per_engagement = tuple(pool.map(_conversation_summaries, records))
+        conversations = [item for group in per_engagement for item in group]
         return AgentConversationListResponse(
             conversations=tuple(
                 sorted(
@@ -4519,11 +4522,14 @@ def create_app(
 
     @app.get("/missions", response_model=MissionListResponse)
     def list_missions() -> MissionListResponse:
-        missions = tuple(
-            mission
-            for engagement in active_store.list_engagements()
-            for mission in _visible_mission_list(engagement.engagement_id)
-        )
+        records = active_store.list_engagements()
+
+        def _visible_missions(record: Any) -> tuple[Any, ...]:
+            return _visible_mission_list(record.engagement_id)
+
+        with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
+            per_engagement = tuple(pool.map(_visible_missions, records))
+        missions = tuple(mission for group in per_engagement for mission in group)
         return MissionListResponse(
             missions=tuple(sorted(missions, key=lambda item: (item.updated_at, item.created_at), reverse=True))
         )
@@ -11355,8 +11361,10 @@ def create_app(
             model_provider = active_model_config_store.get_role_status("host_pentest")
         except ValueError:
             model_provider = None
-        summaries = tuple(
-            _engagement_summary(
+        records = active_store.list_engagements()
+
+        def _build_engagement_summary(record: Any) -> EngagementSummary:
+            return _engagement_summary(
                 record,
                 assets=active_store.list_assets(record.engagement_id),
                 assessment=active_store.get_web_assessment(record.engagement_id),
@@ -11364,8 +11372,9 @@ def create_app(
                 model_provider=model_provider,
                 events=active_store.list_recent_events(record.engagement_id, limit=200),
             )
-            for record in active_store.list_engagements()
-        )
+
+        with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
+            summaries = tuple(pool.map(_build_engagement_summary, records))
         result = EngagementListResponse(engagements=summaries)
         with _engagements_list_cache_lock:
             _engagements_list_cache = (time.monotonic(), result)
