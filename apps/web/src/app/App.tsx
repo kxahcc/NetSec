@@ -165,9 +165,7 @@ export default function App() {
   // The shell describes the product default route. Role-specific routes are
   // shown in the active task/context rail; preferring the Host profile here
   // made every Stage 1 conversation look as if it used the Host model.
-  const shellModelLabel = modelProvider
-    ? `${modelProvider.provider}/${modelProvider.model}`
-    : "";
+  const shellModelLabel = modelProvider ? `${modelProvider.model}` : "";
   const shellEngagementLabel =
     currentEngagementId &&
     ((agentRuntime?.tasks?.length || 0) > 0 ||

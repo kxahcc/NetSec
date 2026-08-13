@@ -220,9 +220,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         notice={ctx.operatorIntakeNotice}
         modelConfigured={Boolean(ctx.modelProvider?.configured)}
         modelLabel={
-          ctx.modelProvider?.configured
-            ? `${ctx.modelProvider.provider}/${ctx.modelProvider.model}`
-            : L("generated.notConfigured")
+          ctx.modelProvider?.configured ? `${ctx.modelProvider.model}` : L("generated.notConfigured")
         }
         accessLabel={ctx.riskModeLabel(ctx.intakeForm.riskMode)}
         currentEngagementId={ctx.currentEngagementId}
