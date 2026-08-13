@@ -2610,26 +2610,28 @@ class _TaskToolRuntime:
                 {
                     "tool_id": tool_id,
                     "status": output.status,
-                    "summary": output.summary,
+                    # Bound the per-turn new content tightly: every new token
+                    # is a cache miss, and long summaries dominated the misses.
+                    "summary": _bounded_text(str(output.summary or ""), 1200),
                     "envelope_id": envelope.envelope_id,
                     "information_source": envelope.information_source,
                     "observation_evidence_refs": [
-                        ref.evidence_id for ref in envelope.evidence_refs[:8]
+                        ref.evidence_id for ref in envelope.evidence_refs[:6]
                     ],
                     "resource_hints": [
                         hint.model_dump(mode="json") if hasattr(hint, "model_dump") else hint
-                        for hint in envelope.resource_hints[:4]
+                        for hint in envelope.resource_hints[:2]
                     ],
                     "key_facts": [
                         fact.model_dump(mode="json") if hasattr(fact, "model_dump") else fact
-                        for fact in envelope.key_facts[:8]
+                        for fact in envelope.key_facts[:5]
                     ],
                     "parsed_findings_preview": [
                         finding.model_dump(mode="json") if hasattr(finding, "model_dump") else finding
-                        for finding in envelope.parsed_findings_preview[:6]
+                        for finding in envelope.parsed_findings_preview[:4]
                     ],
                     "failure_class": envelope.failure_class,
-                    "warnings": list(envelope.warnings),
+                    "warnings": list(envelope.warnings)[:3],
                 },
                 ensure_ascii=False,
                 default=str,
@@ -5186,6 +5188,26 @@ class _TaskToolRuntime:
             return None
         if not uri.startswith("netsec://") and _looks_like_local_artifact(uri):
             return None
+        # Reject evidence paths from OTHER host runs before calling the
+        # control plane. Models repeatedly mixed old run ids into resource
+        # reads (18+ not_found calls per run); a clear, early error beats a
+        # generic not_found and stops the retry churn.
+        current_run_id = str((self.task or {}).get("host_run_id") or self.config.host_run_id or "")
+        run_match = re.search(r"/runs/([^/]+)/", uri)
+        if run_match and current_run_id:
+            referenced_run = run_match.group(1)
+            referenced_is_host_run = referenced_run.startswith("host_")
+            if referenced_is_host_run and referenced_run != current_run_id:
+                return {
+                    "status": "failed",
+                    "summary": (
+                        f"resource_read referenced an artifact from another host run "
+                        f"({referenced_run}); the current run is {current_run_id}. Use only "
+                        "evidence/tool-envelope paths from the current run."
+                    ),
+                    "stdout": {"error": "cross_run_artifact_reference", "referenced_run": referenced_run},
+                    "stderr": "cross_run_artifact_reference",
+                }
         path = f"/engagements/{quote(self.config.engagement_id, safe='')}/resources:read"
         try:
             return self.client.post_json(
@@ -5735,7 +5757,9 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             "artifact_reads": (
                 "Do not re-read an artifact or tool envelope you have already read in this node; its content "
                 "is already in the observation context. A resource_read that returns 'already read multiple "
-                "times' means the content is available in your observations - move on instead of retrying."
+                "times' means the content is available in your observations - move on instead of retrying. "
+                "Only reference evidence/tool-envelope paths from the CURRENT run; paths under "
+                "runs/host_* belonging to other runs are invalid and will be rejected."
             ),
             "http_request_pairs": (
                 "Use curl_http_probe for simple request/response pairs (GET/POST with body, headers, cookie or "

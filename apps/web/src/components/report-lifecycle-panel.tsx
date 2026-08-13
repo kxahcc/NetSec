@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Popconfirm, Skeleton, Space, Typography } from "antd";
+import { Alert, Button, Popconfirm, Skeleton, Space, Tooltip, Typography } from "antd";
 import { CheckCircleOutlined, DeleteOutlined, FileAddOutlined, SendOutlined, UndoOutlined } from "@ant-design/icons";
 
 import { api } from "../api";
@@ -135,25 +135,38 @@ export function ReportLifecyclePanel({
   return (
     <Panel title={L("report.lifecycle.title")} eyebrow={L("report.lifecycle.eyebrow")} span="span-6">
       <Space wrap className="button-row">
-        <Button
-          type={!selectedReportId ? "primary" : "default"}
-          onClick={() => {
-            setSelectedReportId("");
-            onSelectReport(null);
-          }}
-          disabled={!liveReport}
-        >
-          {L("report.lifecycle.live")}
-        </Button>
-        <Button
-          icon={<FileAddOutlined />}
-          onClick={() => createDraft.mutate()}
-          loading={createDraft.isPending}
-          disabled={!scopeReady || !liveReport || busy}
-        >
-          {L("report.lifecycle.createDraft")}
-        </Button>
+        <Tooltip title={L("report.lifecycle.liveReadyTitle")}>
+          <Button
+            type={!selectedReportId ? "primary" : "default"}
+            onClick={() => {
+              setSelectedReportId("");
+              onSelectReport(null);
+            }}
+            disabled={!liveReport}
+          >
+            {L("report.lifecycle.live")}
+          </Button>
+        </Tooltip>
+        <Tooltip title={L("report.lifecycle.liveReadyDescription")}>
+          <Button
+            icon={<FileAddOutlined />}
+            onClick={() => createDraft.mutate()}
+            loading={createDraft.isPending}
+            disabled={!scopeReady || !liveReport || busy}
+          >
+            {L("report.lifecycle.createDraft")}
+          </Button>
+        </Tooltip>
       </Space>
+      {liveReport && !selectedReportId ? (
+        <Alert
+          type="info"
+          showIcon
+          className="report-lifecycle-live-hint"
+          title={L("report.lifecycle.liveReadyTitle")}
+          description={L("report.lifecycle.liveReadyDescription")}
+        />
+      ) : null}
       {error ? <Alert type="error" showIcon title={L("report.lifecycle.actionFailed")} description={error} /> : null}
       {lifecycle.isError ? (
         <Alert type="error" showIcon title={L("report.lifecycle.loadFailed")} description={(lifecycle.error as Error).message} />
