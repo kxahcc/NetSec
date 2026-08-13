@@ -5847,7 +5847,10 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
         }
     if worker_kind == "evidence_judge":
         metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-        input_evidence_refs = list(_strings(metadata.get("input_evidence_refs") or task.get("evidence_refs")))
+        # Judge only the focused proof/candidate evidence, never every raw
+        # observation. Real runs produced 60+ observation refs and the model
+        # could not emit one judgement per ref, deferring the node repeatedly.
+        input_evidence_refs = list(_strings(metadata.get("input_evidence_refs") or task.get("evidence_refs")))[:12]
         return {
             **base,
             "node_required_refs": ("evidence_judgements",),
@@ -8086,7 +8089,7 @@ def _normalize_final_agent_response(
         task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
         expected_refs = _dedupe_strings(
             task_metadata.get("input_evidence_refs") or task.get("evidence_refs") or ()
-        )
+        )[:12]
         returned_refs = _dedupe_strings(
             tuple(
                 judgement.get("evidence_id")

@@ -431,11 +431,18 @@ class AgentWorkerDaemon:
             failure_category = str(metadata.get("failure_category") or "").strip().lower()
             if operator_gated or failure_category in {"operator_gate", "human_gate"}:
                 continue
-            # Do not create another successor while one is ready/running.
+            # Never stack retry generations: a source task may have at most
+            # one non-terminal descendant. Counting only ready/running allowed
+            # a deferred descendant (which was not ready/running) to be
+            # ignored, so the daemon created a new successor every poll and a
+            # single failing node ballooned into 20+ retry tasks. Deferred and
+            # failed descendants also block a new creation; the worker's
+            # in-place contract retry handles recoverable failures, and this
+            # daemon retry is the one-shot fallback.
             active_successor = any(
                 isinstance(item, dict)
                 and str(item.get("source_task_id") or "") == task_id
-                and str(item.get("status") or "").strip().lower() in {"ready", "running"}
+                and str(item.get("status") or "").strip().lower() not in {"cancelled", "completed"}
                 for item in rows
             )
             if active_successor:
