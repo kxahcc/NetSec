@@ -15,9 +15,15 @@ export function useGlobalNotifications() {
     if (typeof window === "undefined" || !("Notification" in window)) {
       return;
     }
-    if (Notification.permission === "default") {
-      void Notification.requestPermission();
-    }
+    // Browsers may ignore requestPermission() outside a user gesture; ask on
+    // the first real interaction instead of at mount (mature notification UX).
+    const requestOnGesture = () => {
+      if (Notification.permission === "default") {
+        void Notification.requestPermission();
+      }
+    };
+    window.addEventListener("pointerdown", requestOnGesture, { once: true });
+    window.addEventListener("keydown", requestOnGesture, { once: true });
     const source = new EventSource("/notifications/stream");
     source.onmessage = (event) => {
       try {
@@ -33,6 +39,10 @@ export function useGlobalNotifications() {
     source.onerror = () => {
       // EventSource reconnects automatically; nothing else to do here.
     };
-    return () => source.close();
+    return () => {
+      source.close();
+      window.removeEventListener("pointerdown", requestOnGesture);
+      window.removeEventListener("keydown", requestOnGesture);
+    };
   }, [queryClient]);
 }

@@ -197,7 +197,7 @@ sequenceDiagram
 
 | 组件 | 成熟基准要点 | 本系统实现 |
 | --- | --- | --- |
-| 上下文管理 | 分层上下文、预算分面、稳定前缀缓存、子任务隔离 | compact envelope + 上下文计划（query_focus / retrieval lanes / tool_preflight / llm_contract）；29 个公共工具稳定前缀；子 Agent 继承结构化 parent_context（任务书 / Scope / 父级已知 / 不要重复 / 结果去向 / 必要引用） |
+| 上下文管理 | 分层上下文、预算分面、稳定前缀缓存、子任务隔离 | compact envelope + 上下文计划（query_focus / retrieval lanes / tool_preflight / llm_contract）；固定公共工具稳定前缀；子 Agent 继承结构化 parent_context（任务书 / Scope / 父级已知 / 不要重复 / 结果去向 / 必要引用） |
 | 记忆 | 感知 / 短期 / 长期 / 实体 / 程序性五类记忆 | ToolResultEnvelope（感知）；claim 内消息序列（短期）；conversation_memory 事件型 + channel_journal（长期事件）；Knowledge 向量检索（长期语义）；资产图 / 知识图谱 / test_identities（实体）；Skills 与经验蒸馏（程序性）；阶段结束 LLM 沉淀语义记忆、运行期实体自动建档、经验语义向量召回、记忆运维（merge/delete/correct） |
 | 工具调用 | schema 完整、观察协议、失败反射、只读并行、权限门控 | 解析 → 指纹去重 → 读取预算 → 门禁 → 策略 → 执行 → envelope → 事件 → 反射的完整链路；`tool_search / tool_detail` 发现长尾工具；工具结果链式压缩；认领级墙钟预算与后台任务系统级取消；结构化文件编辑原语 `file_edit_patch` |
 | 压缩与预算 | 接近窗口自动压缩、保留最近 N 轮 | 跨 claim 不携带历史消息，按事件记忆 + envelope + checkpoint 重建；降级链（超预算 → deferred）；ASCII token 估算误差 <15% |
@@ -516,7 +516,7 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 
 ### 8.2 工具注册表与执行治理
 
-`configs/tool-registry.yaml` 声明经过审核的 adapter contract：语义参数、目标类型、阶段、风险、超时、parser、重试与动态策略。工具执行分两条治理路径：确定性 bootstrap 通道（无 LLM 判断的自动通道，声明式命令策略，失败输出 `failure_class` 与 `repair_hint`）；LLM 驱动通道（模型通过原生适配器与通用 shell 执行，由 PolicyEngine、RoE 与一次性 Gate 决定放行）。只读工具同轮以有界线程池并行执行并保持顺序与事件语义；写/门禁工具保持串行。核心编排/skill/交互/攻击链/身份工具在模型可见目录中强制保留，不受工具上限截断；Host 阶段所有节点共享 29 个公共工具稳定前缀（harness、Knowledge、Skills、Interaction、cve_lookup），阶段专用工具按序追加，确保 Provider 前缀缓存不因节点切换失效，把缓存命中率维持在 90% 左右。
+`configs/tool-registry.yaml` 声明经过审核的 adapter contract：语义参数、目标类型、阶段、风险、超时、parser、重试与动态策略。工具执行分两条治理路径：确定性 bootstrap 通道（无 LLM 判断的自动通道，声明式命令策略，失败输出 `failure_class` 与 `repair_hint`）；LLM 驱动通道（模型通过原生适配器与通用 shell 执行，由 PolicyEngine、RoE 与一次性 Gate 决定放行）。只读工具同轮以有界线程池并行执行并保持顺序与事件语义；写/门禁工具保持串行。核心编排/skill/交互/攻击链/身份工具在模型可见目录中强制保留，不受工具上限截断；Host 阶段所有节点共享 固定公共工具稳定前缀（harness、Knowledge、Skills、Interaction、cve_lookup），阶段专用工具按序追加，确保 Provider 前缀缓存不因节点切换失效，把缓存命中率维持在 90% 左右。
 
 ### 工具总表
 

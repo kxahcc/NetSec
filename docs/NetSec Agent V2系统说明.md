@@ -288,7 +288,7 @@ Rules of Engagement（RoE）为真实目标绑定持久授权：范围根与拒�
 
 系统把工具分为四层：内置 Agent 工具（Knowledge、Skill、资源读取、联网访问、工具发现、通道状态、PoC、治理与情报工具）；原生适配器（`configs/tool-registry.yaml` 中的结构化 Tool contract，当前 130+ 契约）；Kali 二进制（nmap、nuclei、rustscan、fscan、Metasploit、ZAP 等）；外部 MCP（独立服务器发现的工具，服务器级批准后整体可用）。
 
-工具结果统一进入 ToolResultEnvelope：摘要、关键事实、结构化字段、Evidence 引用与 artifact URI 进入上下文，长输出保存为 artifact 按需读取。工具执行前由 PolicyEngine 与 RoE 双重校验；只读工具同轮可并行执行，写/门禁工具保持串行。Host 阶段所有节点共享 29 个公共工具稳定前缀（harness、Knowledge、Skills、Interaction、CVE 情报），阶段专用工具按序追加，保证 Provider 前缀缓存不因节点切换失效；核心编排/skill/交互/攻击链/身份工具在模型可见目录中强制保留，不受工具上限截断。
+工具结果统一进入 ToolResultEnvelope：摘要、关键事实、结构化字段、Evidence 引用与 artifact URI 进入上下文，长输出保存为 artifact 按需读取。工具执行前由 PolicyEngine 与 RoE 双重校验；只读工具同轮可并行执行，写/门禁工具保持串行。Host 阶段所有节点共享 固定公共工具稳定前缀（harness、Knowledge、Skills、Interaction、CVE 情报），阶段专用工具按序追加，保证 Provider 前缀缓存不因节点切换失效；核心编排/skill/交互/攻击链/身份工具在模型可见目录中强制保留，不受工具上限截断。
 
 除扫描器外，系统还提供自建测试工具面：语义化流量 harness（Repeater 请求编辑重放、Intruder 差分模糊测试）、挑战感知浏览器会话与 SPA 快照、PoC 契约注册与验证、Canary 生命周期、时序盲注/布尔差分判据、OOB 回调验证、JWT/反序列化构造助手。
 
