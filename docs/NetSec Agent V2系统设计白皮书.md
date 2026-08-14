@@ -197,7 +197,7 @@ sequenceDiagram
 
 | 组件 | 成熟基准要点 | 本系统实现 |
 | --- | --- | --- |
-| 上下文管理 | 分层上下文、预算分面、稳定前缀缓存、子任务隔离 | compact envelope + 上下文计划（query_focus / retrieval lanes / tool_preflight / llm_contract）；29 个公共工具稳定前缀；子 Agent 只继承 scope + 摘要 + 必要证据 |
+| 上下文管理 | 分层上下文、预算分面、稳定前缀缓存、子任务隔离 | compact envelope + 上下文计划（query_focus / retrieval lanes / tool_preflight / llm_contract）；29 个公共工具稳定前缀；子 Agent 继承结构化 parent_context（任务书 / Scope / 父级已知 / 不要重复 / 结果去向 / 必要引用） |
 | 记忆 | 感知 / 短期 / 长期 / 实体 / 程序性五类记忆 | ToolResultEnvelope（感知）；claim 内消息序列（短期）；conversation_memory 事件型 + channel_journal（长期事件）；Knowledge 向量检索（长期语义）；资产图 / 知识图谱 / test_identities（实体）；Skills 与经验蒸馏（程序性）；阶段结束 LLM 沉淀语义记忆、运行期实体自动建档、经验语义向量召回、记忆运维（merge/delete/correct） |
 | 工具调用 | schema 完整、观察协议、失败反射、只读并行、权限门控 | 解析 → 指纹去重 → 读取预算 → 门禁 → 策略 → 执行 → envelope → 事件 → 反射的完整链路；`tool_search / tool_detail` 发现长尾工具；工具结果链式压缩；认领级墙钟预算与后台任务系统级取消；结构化文件编辑原语 `file_edit_patch` |
 | 压缩与预算 | 接近窗口自动压缩、保留最近 N 轮 | 跨 claim 不携带历史消息，按事件记忆 + envelope + checkpoint 重建；降级链（超预算 → deferred）；ASCII token 估算误差 <15% |
@@ -222,7 +222,7 @@ sequenceDiagram
 | Hooks | 可配置扩展点 | 治理面板 CRUD；before/after tool、pause、resume 等派发审计 |
 | 定时任务 | 计划任务、幂等触发 | rescan 实际创建 passive_recon、report 写报告请求；治理面板管理 + 立即检查 |
 | 部署拓扑 | 嵌入式 / 外部 worker 可选 | 嵌入式 Worker 默认；外部 worker 注册 / 发现 / leader |
-| 编排模式 | Supervisor、Evaluator-Optimizer、Parallel Join | 总 supervisor 监管全局 workflow；Evidence Judge / 停滞检测 / EvalReport 构成 evaluator-optimizer 回路驱动图路由；并行工具批与子 Agent 结果显式 join |
+| 编排模式 | Supervisor、Evaluator-Optimizer、Parallel Join | 确定性三层骨架 + 有界编排者：Stage 1 由 Supervisor 做阶段调度与汇总，Stage 2 每个 Host Run 由持久 Run Agent 串行推进，Evidence Judge 独立裁判；Evidence Judge / 停滞检测 / EvalReport 构成 evaluator-optimizer 回路驱动图路由；并行工具批与子 Agent 结果显式 join（证据验收） |
 
 #### 增强层 L2
 
@@ -231,7 +231,7 @@ sequenceDiagram
 | Skills | 元数据索引、按需加载、程序性记忆 | 目录 index.json 全量元数据；skill_search / skill_load / skill_unload / skill_chain；系统强制注入（waf_blocked → waf-challenge-bypass 等）；经验蒸馏 → 审核 → 发布；使用反馈与旧引用提示 |
 | MCP | 服务器级接入、密钥隔离、离线替代 | 只读 probe → 目录原子刷新 → 用户审核 → 服务器级启用；密钥白名单；离线时上下文提示原生替代 |
 | RAG 与知识图谱 | 多通道检索、重排、可失效投影 | BM25 + 向量 + 元数据 + 图谱；RRF 融合 + TEI 重排；摄取/投影幂等；运行期实体自动建档（候选审核门） |
-| 子 Agent 与多角色 | 继承授权、消息中断、并行、一致性 | agent_spawn / send_message / wait / finish / stop；专家 Profile；悬空 / 饿死 / 未知收件人一致性检查 |
+| 子 Agent 与多角色 | 继承授权、消息中断、并行、一致性 | agent_spawn / send_message / wait / finish / stop；专家 Profile（角色、工具集、轮次、完成契约 result_schema、独立预算）；每个子 Agent 独立证据命名空间 + 结构化 parent_context；agent_finish 契约校验与证据命名空间校验；父级验收账本 agent_child_evidence_refs + evidence_accepted 审计事件；预算耗尽 / watchdog → failed + 结构化失败报告；悬空 / 饿死 / 未知收件人一致性检查 |
 | 专项工具域 | 覆盖 Web / Host / PoC / OOB 全链路 | 语义化流量 harness、浏览器 / SPA、CVE、Interaction OOB、PoC 沙箱、代理修改重放、测试身份、攻击链 |
 | Playbook | 可复用工作流模板 | 一等 Playbook 库；成功率统计；运行面板 |
 | 评估与回归 | 基准、阈值、图路由 | EvalReport 统一评估契约；评估预算；评估结果驱动图路由；靶场回归集（期望发现 + 预算判定） |
@@ -637,22 +637,25 @@ Agent Worker 池默认启用：daemon 按 worker kind 轮询领取任务，认�
 
 ### 10.5 动态 Agent 协作与子 Agent
 
-固定的 LangGraph 节点定义“阶段必须做什么”，但模型可以在节点内部通过 `agent_spawn` 拆出继承父级授权范围、风险模式和预算的子 Agent；`agent_send_message` 投递结构化消息并可中断正在执行的模型调用，`agent_wait` 等待时释放租约且不消耗模型轮次，`agent_finish` 把结构化完成报告投递给父 Agent，`agent_stop` 支持级联停止。Agent 图是事件的投影，控制面重启后从事件流重建。系统级专家 Profile 决定“专家如何组装”，模型仍负责“是否拆、拆什么、具体任务”。
+固定的 LangGraph 节点定义“阶段必须做什么”，但模型可以在节点内部通过 `agent_spawn` 拆出子 Agent：每个子 Agent 在创建时获得独立的证据命名空间（`subagent:<agent_id>`）、结构化父上下文（任务书 / Scope / 风险模式 / 父级已知事实 / 不要重复事项 / 结果去向 / 必要引用）和独立预算（单次与总轮次、Token、墙钟、工具墙钟、TTL），并继承父级授权范围与风险模式。`agent_send_message` 投递结构化消息并可中断正在执行的模型调用，`agent_wait` 等待时释放租约且不消耗模型轮次，`agent_finish` 提交结构化完成报告（含完成契约校验：`result_summary` / `findings` / 建议 / 证据引用必须满足 Profile 的 `result_schema`），`agent_stop` 支持级联停止。Agent 图是事件的投影，控制面重启后从事件流重建。系统级专家 Profile 决定“专家如何组装”（角色、worker 契约、工具集、轮次上限、完成契约与预算），模型仍负责“是否拆、拆什么、具体任务”。
 
-子 Agent 并行状态一致性由确定性检查保证：已派生但从未终止的悬空 Agent、消息投递到未注册对象、长期无消息的“饿死”Agent 都会在一致性报告中暴露；报告持久化并可在结果被信任前检查。
+子 Agent 生命周期有平台兜底：显式预算耗尽或 watchdog 超时会把子 Agent 置为失败并生成结构化失败报告投递给父级，而不是静默重试或永久等待。子 Agent 并行状态一致性由确定性检查保证：已派生但从未终止的悬空 Agent、消息投递到未注册对象、长期无消息的“饿死”Agent 都会在一致性报告中暴露；报告持久化并可在结果被信任前检查。父级接受子 Agent 证据时产生 `agent_graph.evidence_accepted` 审计事件，按子 Agent id 记录验收账本，多个子 Agent 并发完成不会互相覆盖。
 
 ### 子 Agent 协作路线
 
 ```mermaid
 flowchart LR
     Parent[父 Agent] --> View[agent_view_graph 查看现有专家]
-    View --> Spawn[agent_spawn 创建子 Agent<br/>继承 Scope - 风险 - 预算]
-    Spawn --> Run[子 Agent 独立执行]
+    View --> Spawn[agent_spawn 创建子 Agent<br/>结构化 parent_context<br/>独立证据命名空间 - 独立预算]
+    Spawn --> Run[子 Agent 独立执行<br/>命名空间内产出证据]
     Run --> Wait[agent_wait 挂起等待<br/>释放租约不耗轮次]
     Wait --> Msg[agent_send_message 投递结构化消息<br/>可中断模型调用]
     Msg --> Run
-    Run --> Finish[agent_finish 结构化完成报告投递父级]
-    Finish --> Check[子 Agent 一致性检查<br/>悬空 - 未知收件人 - 饿死]
+    Run --> Finish[agent_finish 完成契约校验<br/>result_schema + 命名空间内证据引用]
+    Finish --> Accept[父级验收合并<br/>agent_child_evidence_refs 账本<br/>evidence_accepted 审计事件]
+    Run --> Fail[预算耗尽 / watchdog 超时<br/>failed + 结构化失败报告]
+    Fail --> Accept
+    Accept --> Check[子 Agent 一致性检查<br/>悬空 - 未知收件人 - 饿死]
     Parent --> Stop[agent_stop 级联停止]
 ```
 
@@ -676,7 +679,7 @@ flowchart LR
 
 ### 10.8 编排模式：Supervisor + Evaluator-Optimizer + Parallel Join
 
-整体系统是一个由总 Supervisor 监管的 Agentic Workflow：`operator_intake` 理解目标并进入 Stage 1 / Stage 2 子图，各节点由对应角色的 Agent Worker 承担，跨节点决策由 Supervisor 汇总。在每个节点内部，Worker 微循环就是标准 ReAct Loop。Evaluator-Optimizer 以正式形态内建：Evidence Judge、停滞检测与 EvalReport 共同构成评估器，输出反馈（repair_actions、偏差记录、评估驱动路由）作为优化器输入，驱动“换工具、换假设、修复或降级”的闭环。并行执行统一经过显式 Join：只读工具批并行后按原顺序合并，子 Agent 完成报告经 `agent_finish` 汇总，全部后代终态后才继续图推进。
+整体执行模型是“确定性三层骨架 + 有界编排者 Agent”，而不是一个全局总 Supervisor 替所有决策把关：`operator_intake` 理解目标并进入 Stage 1 / Stage 2 子图。Stage 1 的任务级并行由 Supervisor 负责阶段调度与结果汇总；Stage 2 的每个 Host Run 由持久 Run Agent 充当有界编排者——它持有该 Run 的 checkpoint、租约与滚动上下文，串行推进自己的节点，多个 Run 之间并行；Evidence Judge 是独立裁判，不并入 Run Agent 的自我汇总。在每个 Agent 内部，Worker 微循环就是标准 ReAct Loop。Evaluator-Optimizer 以正式形态内建：Evidence Judge、停滞检测与 EvalReport 共同构成评估器，输出反馈（repair_actions、偏差记录、评估驱动路由）作为优化器输入，驱动“换工具、换假设、修复或降级”的闭环。并行执行统一经过显式 Join：只读工具批并行后按原顺序合并，子 Agent 完成报告经 `agent_finish` 汇总并由父级验收证据，全部后代终态后才继续图推进。
 
 ## 11. 学习闭环与遥测
 

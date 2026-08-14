@@ -235,9 +235,9 @@ Host Mission 按单个批准目标隔离，使服务观察、漏洞假设、工�
 
 所有角色可以继承默认模型，也可以在 Web 中配置独立 provider、模型和高级参数。模型调用统一经过 LiteLLM 路由。
 
-在固定角色之上，系统提供动态子 Agent 协作：Supervisor 或其他 Agent 可以通过 `agent_spawn` 创建带父任务血缘的子 Agent（可引用系统级专家 Profile，如子域发现、Web 攻击面探测、SQLi/XSS 通道验证、访问控制验证、访问策略研究、证据复核、知识深挖），子 Agent 继承父级授权范围、风险模式和预算；`agent_send_message` 负责结构化消息投递并可中断正在执行的模型调用，`agent_wait` 在等待时释放租约且不消耗模型轮次，`agent_finish` 把结构化完成报告投递给父 Agent，`agent_stop` 支持级联停止。同一 Engagement 默认启用 4 个并行 Worker（可配置），LangGraph 图推进仍保持串行。
+在固定角色之上，系统提供动态子 Agent 协作：Supervisor 或其他 Agent 可以通过 `agent_spawn` 创建带父任务血缘的子 Agent（可引用系统级专家 Profile，如子域发现、Web 攻击面探测、SQLi/XSS 通道验证、访问控制验证、访问策略研究、证据复核、知识深挖）。每个子 Agent 创建时获得独立证据命名空间（`subagent:<agent_id>`）、结构化父上下文（任务书 / Scope / 风险模式 / 父级已知事实 / 不要重复事项 / 结果去向 / 必要引用）与独立预算（单次与总轮次、Token、墙钟、工具墙钟、TTL），同时继承父级授权范围与风险模式；`agent_send_message` 负责结构化消息投递并可中断正在执行的模型调用，`agent_wait` 在等待时释放租约且不消耗模型轮次，`agent_finish` 先通过 Profile 完成契约（`result_schema`）与证据命名空间校验，再把结构化完成报告投递给父 Agent，`agent_stop` 支持级联停止。同一 Engagement 默认启用 4 个并行 Worker（可配置），LangGraph 图推进仍保持串行。
 
-子 Agent 并行状态的一致性由平台自动检查：悬空 Agent、消息投递到未注册对象、长期无消息的“饿死”Agent 都会在一致性报告中暴露，帮助在结果被信任前发现协作缺陷。
+子 Agent 生命周期有平台兜底：预算耗尽或 watchdog 超时置为失败并生成结构化失败报告投递父级，而不是静默重试。父级验收证据时按子 Agent id 记账并产生 `agent_graph.evidence_accepted` 审计事件，多个子 Agent 并发完成不会互相覆盖。并行状态的一致性由平台自动检查：悬空 Agent、消息投递到未注册对象、长期无消息的“饿死”Agent 都会在一致性报告中暴露，帮助在结果被信任前发现协作缺陷。
 
 ## 7. 系统对象
 
