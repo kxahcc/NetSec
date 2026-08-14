@@ -1019,7 +1019,13 @@ def _runtime_native_intent(worker_kind: str, *, tool_id: str) -> str:
     if worker_kind == "dns_ownership":
         return "Resolve and correlate ownership, CNAME, CDN/WAF, cloud and third-party boundary signals."
     if worker_kind == "web_surface":
-        return "Probe Web/API/admin/login/path surface and screenshots inside approved scope."
+        return (
+            "Enumerate the Web surface before closing: root plus common paths (robots.txt, sitemap.xml, login, "
+            "admin, api, upload, config backups, .env), and any links/forms/endpoints visible in returned pages. "
+            "Record login/admin/upload/API endpoints as structured observations and produce candidate findings for "
+            "every real exposure (default credentials, login wall, sensitive path, version disclosure, missing "
+            "security headers)."
+        )
     if worker_kind == "technology_waf":
         return "Fingerprint technologies, WAF/CDN and framework signals for Knowledge/Skill selection."
     if worker_kind == "safe_validation":
@@ -1624,7 +1630,22 @@ def _evidence_requirements(node_id: str) -> tuple[str, ...]:
             "embedded secrets -> secret_scan_run; technology/fingerprint -> cve_lookup. Do not conclude a channel with curl-only evidence "
             "when the contract-required tool exists and is callable.",
         ),
-        "l1_service_recheck": ("Banner or open port is observation only; it is not vulnerability proof.",),
+        "web_surface": (
+            "Enumerate paths before closing: robots.txt, sitemap.xml, login, admin, api, upload, config backups and .env, "
+            "plus links/forms/endpoints visible in returned pages.",
+            "Record login/admin/upload/API endpoints as structured observations (login_interfaces, admin_interfaces, "
+            "upload_endpoints, api_endpoints, observed_paths).",
+            "Produce at least one candidate finding when a real exposure exists (default credentials, login wall, sensitive "
+            "path, version disclosure, missing security headers). A zero-candidate assessment is only valid with explicit "
+            "negative probes for each likely path.",
+        ),
+        "l1_service_recheck": (
+            "Banner or open port is observation only; it is not vulnerability proof.",
+            "Reachability: an open port is NOT reachability. Confirm with a target-facing request (curl/httpx) that "
+            "returns a valid server answer (2xx/3xx/4xx).",
+            "Only declare the target unreachable after at least two independent probes agree (e.g. nmap + curl/httpx + ping) "
+            "with exact evidence; otherwise treat it as unresolved and retry with another tool or network view.",
+        ),
         "l3_safe_validation": ("Positive L3 requires target-side output, matched template evidence, or explicit safe validation facts.",),
         "command_primitive_verification": ("Command Primitive requires callback, readback, session, or equivalent target-origin proof.",),
         "l4_control_validation": ("L4 requires feedback-capable control; blind attempted execution is insufficient.",),
