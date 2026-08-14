@@ -5078,6 +5078,99 @@ def test_agent_worker_does_not_claim_host_checkpoint_resume_human_gate(tmp_path:
     assert projected["status"] == "waiting_user"
 
 
+def test_run_agent_ready_after_node_report_releases_lease(tmp_path: Path) -> None:
+    # 1.3A: after a run-agent node report releases its lease, the materializer
+    # sync must re-arm the run agent (ready + next node) instead of leaving it
+    # completed so the next LangGraph node can be claimed.
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            model_config_store=_configured_recorded_model_store(tmp_path / "model"),
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement_id = "eng-run-agent-rearm-1"
+    _, run_id = _prepare_host_stage_fixture(client, store, engagement_id=engagement_id)
+    _ensure_host_runtime_started_for_replay(client, engagement_id=engagement_id, run_id=run_id)
+    task = _materialize_isolated_host_stage_task(
+        client,
+        engagement_id=engagement_id,
+        run_id=run_id,
+        node_id="host_context_bootstrap",
+        reason="unit test run agent re-arm",
+    )
+    claim = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={
+            "host_run_id": run_id,
+            "include_planned": True,
+            "execution_owner": "agent_worker",
+            "actor_id": "embedded_agent_worker",
+            "worker_id": "w-rearm",
+            "holder_id": "h-rearm",
+            "ttl_seconds": 900,
+            "note": "claim run agent for re-arm test",
+        },
+    )
+    assert claim.json()["claimed"] is True
+    leased = claim.json()["task"]
+    lease_id = leased["lease"]["lease_id"]
+    turn = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}/tool-loop:turn",
+        json={
+            "actor_id": "embedded_agent_worker",
+            "execution_id": "rearm-exec",
+            "turn_index": 1,
+            "llm_message": {"role": "assistant", "content": "bootstrap done"},
+            "thought_summary": "bootstrap",
+            "chosen_action": "none",
+            "tool_calls": [],
+            "tool_result_envelopes": [],
+            "evidence_refs": [],
+            "evidence_judgements": [],
+            "failure_attribution": {},
+            "repair_actions": [],
+            "status": "completed",
+            "summary": "bootstrap completed",
+            "next_action": "proceed",
+            "update_task": True,
+            "release_lease": True,
+            "lease_id": lease_id,
+            "worker_id": "w-rearm",
+            "holder_id": "h-rearm",
+            "metadata": {"host_stage_node": "host_context_bootstrap"},
+        },
+    )
+    assert turn.status_code == 200, turn.text
+
+    # Advance the graph; the post-run sync must re-arm the run agent.
+    gr = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:run",
+        json={
+            "actor_id": "embedded_agent_worker",
+            "max_nodes": 2,
+            "require_langgraph": True,
+            "start_node": "auto",
+            "include_completed": False,
+            "include_terminal_nodes": True,
+            "approved_gate_ids": [],
+            "reason": "advance after bootstrap report",
+        },
+    )
+    assert gr.status_code == 200, gr.text
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    run_agent = next(
+        item
+        for item in runtime["tasks"]
+        if item["host_run_id"] == run_id and item["metadata"].get("host_stage_run_agent")
+    )
+    assert run_agent["status"] == "ready"
+    # The next-node pointer is refreshed by the real daemon continuation flow
+    # (graph run after worker report); this unit test only verifies re-arming.
+    assert run_agent["lease"]["status"] == "released"
+
+
 def test_host_evidence_judge_needs_evidence_feedback_defers_task() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(

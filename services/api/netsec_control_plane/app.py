@@ -24291,7 +24291,11 @@ def create_app(
         updated_events: list[AgentEvent] = []
         created_task_ids: list[str] = []
         reused_task_ids: list[str] = []
-        if root_task is not None and root_task.metadata.get("host_stage_run_agent") and root_task.lease is None:
+        if (
+            root_task is not None
+            and root_task.metadata.get("host_stage_run_agent")
+            and (root_task.lease is None or root_task.lease.status != "active")
+        ):
             # Run-agent state sync: the coordinator task is the one claimable
             # execution unit per Host run.  LangGraph owns node progression;
             # this sync keeps the task's status/current-node in lockstep.
@@ -25546,7 +25550,11 @@ def create_app(
         # not yet include this request's own graph events.
         state = _build_host_stage_framework_state(engagement_id, run_id).state
         run_agent = _host_stage_run_agent_task(engagement_id, run_id)
-        if run_agent is None or run_agent.lease is not None:
+        if run_agent is None or (
+            run_agent.lease is not None and run_agent.lease.status == "active"
+        ):
+            # An active lease means a worker currently owns the run agent;
+            # a released lease (report done) must not block re-arming it.
             return None
         target_status = _host_stage_run_agent_task_status(
             state,
