@@ -229,6 +229,17 @@ def _subagent_budget(task: dict[str, Any]) -> dict[str, Any]:
     return budget if isinstance(budget, dict) else {}
 
 
+def _subagent_evidence_namespace(task: dict[str, Any]) -> str:
+    """Unique evidence namespace for a spawned subagent (2.4).
+
+    Every ref the child produces is scoped under ``subagent:<agent_id>`` so
+    concurrent children never collide in the shared evidence space, and the
+    parent can validate refs handed back at agent_finish before merging.
+    """
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    return str(metadata.get("evidence_namespace") or "").strip()
+
+
 def _subagent_budget_explicit(task: dict[str, Any]) -> bool:
     """True when the subagent carries an explicitly configured budget.
 
@@ -3584,6 +3595,15 @@ class _TaskToolRuntime:
                             for item in (arguments.get("final_recommendations") or arguments.get("recommendations") or ())
                             if str(item).strip()
                         ],
+                        # 2.4: pass the child's evidence namespace refs for
+                        # parent acceptance/merge (validated by the control
+                        # plane against the child's evidence_namespace).
+                        "evidence_refs": [
+                            str(item)
+                            for item in (arguments.get("evidence_refs") or ())
+                            if str(item).strip()
+                        ][:128],
+                        "accept_evidence": bool(arguments.get("accept_evidence", True)),
                         "actor_id": self.config.actor_id,
                     },
                 )
@@ -8196,6 +8216,7 @@ def _post_runner_heartbeat(
 def _build_envelope_for_result(output: ToolOutput, observation: ToolObservation, *, task: dict[str, Any]) -> Any:
     from agent.core.tool_result_envelope import build_tool_result_envelope
 
+    namespace = _subagent_evidence_namespace(task)
     return build_tool_result_envelope(
         output,
         observation,
@@ -8203,6 +8224,7 @@ def _build_envelope_for_result(output: ToolOutput, observation: ToolObservation,
         run_id=str(task.get("host_run_id") or ""),
         agent_role=str(task.get("agent_role") or "host_pentest"),
         worker_kind=str(task.get("worker_kind") or "agent_worker"),
+        namespace=namespace or None,
     )
 
 
@@ -9443,6 +9465,9 @@ def _stable_ref(prefix: str, envelope: dict[str, Any], task: dict[str, Any], nod
             sort_keys=True,
         ).encode("utf-8")
     ).hexdigest()[:16]
+    namespace = _subagent_evidence_namespace(task)
+    if namespace:
+        return f"{namespace}:{prefix}:{digest}"
     return f"{prefix}:{digest}"
 
 

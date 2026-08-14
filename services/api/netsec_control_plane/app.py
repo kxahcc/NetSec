@@ -7984,6 +7984,10 @@ def create_app(
                     "risk_mode": request.risk_mode,
                     "inherit_context": request.inherit_context,
                     "agent_spawned_by": parent_id or "operator",
+                    # 2.4: every spawned child gets its own evidence namespace so
+                    # concurrent subagents never collide and the parent can
+                    # validate the refs a child hands back at agent_finish.
+                    "evidence_namespace": f"subagent:{agent_id}",
                     **(
                         {"subagent_result_schema": profile_overrides["result_schema"]}
                         if profile_overrides.get("result_schema")
@@ -8329,6 +8333,34 @@ def create_app(
                         "message": "Subagent completion does not satisfy the profile result contract; fix the payload and retry.",
                     },
                 )
+        # 2.4: evidence refs handed back must live in the child's own evidence
+        # namespace (set at spawn), so one subagent can never inject another
+        # agent's refs into the parent's accepted evidence set.
+        evidence_namespace = str((agent_task.metadata or {}).get("evidence_namespace") or "") if agent_task is not None else ""
+        if request.evidence_refs:
+            if not evidence_namespace:
+                raise StarletteHTTPException(
+                    status_code=422,
+                    detail={
+                        "agent_id": agent.agent_id,
+                        "message": "This agent has no evidence namespace; agent_finish cannot hand over evidence_refs.",
+                    },
+                )
+            invalid_refs = [
+                ref
+                for ref in request.evidence_refs
+                if not str(ref).startswith(f"{evidence_namespace}:")
+            ]
+            if invalid_refs:
+                raise StarletteHTTPException(
+                    status_code=422,
+                    detail={
+                        "agent_id": agent.agent_id,
+                        "evidence_namespace": evidence_namespace,
+                        "invalid_refs": invalid_refs[:16],
+                        "message": "agent_finish evidence_refs must stay inside the child evidence namespace.",
+                    },
+                )
         completion_message_id = new_message_id()
         completion_event = active_store.append_event(
             engagement_id,
@@ -8347,6 +8379,8 @@ def create_app(
                 "findings": list(request.findings),
                 "final_recommendations": list(request.final_recommendations),
                 "report_to_parent": request.report_to_parent,
+                "evidence_refs": list(request.evidence_refs),
+                "accept_evidence": request.accept_evidence,
             },
         )
         events: list[AgentEvent] = [completion_event]
@@ -8368,6 +8402,16 @@ def create_app(
                     report_lines.append("")
                     report_lines.append("Recommendations:")
                     report_lines.extend(f"- {item}" for item in request.final_recommendations)
+                if request.evidence_refs:
+                    report_lines.append("")
+                    report_lines.append("Evidence refs (child namespace):")
+                    report_lines.extend(f"- {item}" for item in request.evidence_refs)
+                    if request.accept_evidence:
+                        report_lines.append("")
+                        report_lines.append(
+                            "These refs were accepted into the parent's agent_child_evidence_refs "
+                            "ledger under this child's id; cite them directly in your report."
+                        )
                 if not request.success:
                     report_lines.append("")
                     report_lines.append(
@@ -8405,6 +8449,43 @@ def create_app(
                         actor_id=request.actor_id,
                     )
                 )
+                # 2.4: accept the child's evidence into the parent's ledger.
+                # The projection merges agent_child_evidence_append against the
+                # latest parent task, so concurrent children never clobber each
+                # other's accepted refs.
+                if request.evidence_refs and request.accept_evidence:
+                    parent_task = next(
+                        (
+                            item
+                            for item in current_engagement_agent_runtime(engagement_id).tasks
+                            if item.task_id == (parent.task_id or parent.agent_id)
+                        ),
+                        None,
+                    )
+                    if parent_task is not None:
+                        events.append(
+                            active_store.append_event(
+                                engagement_id,
+                                event_type="agent_runtime.task_updated",
+                                actor=request.actor_id,
+                                run_id=parent_task.host_run_id,
+                                payload={
+                                    "task_id": parent_task.task_id,
+                                    "update": {
+                                        "status": parent_task.status,
+                                        "next_action": parent_task.next_action,
+                                        "blockers": list(parent_task.blockers),
+                                        "evidence_refs": list(parent_task.evidence_refs),
+                                        "summary": str(parent_task.metadata.get("summary") or ""),
+                                        "metadata": {
+                                            "agent_child_evidence_append": {
+                                                agent.agent_id: list(request.evidence_refs)
+                                            },
+                                        },
+                                    },
+                                },
+                            )
+                        )
         return AgentGraphMutationResponse(
             engagement_id=engagement_id,
             event_ids=tuple(event.event_id for event in events),
@@ -8414,6 +8495,11 @@ def create_app(
                 "parent_notified": request.report_to_parent and bool(agent.parent_id),
                 "summary": request.result_summary,
                 "findings_count": len(request.findings),
+                "evidence_accepted_count": (
+                    len(request.evidence_refs)
+                    if request.evidence_refs and request.accept_evidence
+                    else 0
+                ),
             },
             snapshot=build_agent_graph_snapshot(
                 engagement_id=engagement_id,
@@ -8720,9 +8806,10 @@ def create_app(
         task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
         if task is None:
             return ()
-        existing_inbox = list(task.metadata.get("agent_inbox_messages") or ())
-        if inbox_text:
-            existing_inbox.append(inbox_text)
+        # 2.4: deliveries are append operations.  The runtime projection merges
+        # them against the latest materialized task, so concurrent child
+        # finishes can never lose an inbox message by writing a stale full
+        # list over a newer one.
         if task.status in {"ready", "planned"}:
             # Queued/ready parents still receive messages: persist the inbox so
             # the next claim processes it instead of silently dropping it.
@@ -8741,8 +8828,8 @@ def create_app(
                             "evidence_refs": list(task.evidence_refs),
                             "metadata": {
                                 "agent_pending_messages": max(0, pending_messages),
-                                "agent_inbox_messages": existing_inbox,
-                                "agent_inbox_message_ids": list(message_ids),
+                                "agent_inbox_append": [inbox_text] if inbox_text else [],
+                                "agent_inbox_message_ids_append": list(message_ids),
                             },
                         },
                     },
@@ -8766,8 +8853,8 @@ def create_app(
                             "metadata": {
                                 "agent_wait_state": "woken",
                                 "agent_pending_messages": max(0, pending_messages),
-                                "agent_inbox_messages": existing_inbox,
-                                "agent_inbox_message_ids": list(message_ids),
+                                "agent_inbox_append": [inbox_text] if inbox_text else [],
+                                "agent_inbox_message_ids_append": list(message_ids),
                             },
                         },
                     },
@@ -8793,8 +8880,8 @@ def create_app(
                         "metadata": {
                             "agent_wait_state": "active",
                             "agent_pending_messages": max(0, pending_messages),
-                            "agent_inbox_messages": existing_inbox,
-                            "agent_inbox_message_ids": list(message_ids),
+                            "agent_inbox_append": [inbox_text] if inbox_text else [],
+                            "agent_inbox_message_ids_append": list(message_ids),
                         },
                     },
                 },

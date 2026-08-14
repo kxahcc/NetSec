@@ -1943,6 +1943,50 @@ def _apply_task_runtime_events(
         if event_type == "agent_runtime.task_updated":
             update = _dict(event.payload.get("update"))
             lease_value = update.get("lease", _MISSING)
+            # 2.4: concurrent writers (e.g. two subagents finishing to the same
+            # parent) must merge instead of replacing shared inbox/evidence
+            # state.  Callers send *append* markers; the projection applies
+            # them additively against the latest materialized task, so a stale
+            # snapshot can never silently drop a concurrent message/ref.
+            metadata_update = dict(_dict(update.get("metadata")))
+            inbox_append = metadata_update.pop("agent_inbox_append", _MISSING)
+            inbox_ids_append = metadata_update.pop("agent_inbox_message_ids_append", _MISSING)
+            child_evidence_append = metadata_update.pop("agent_child_evidence_append", _MISSING)
+            merged_metadata = {**current.metadata, **metadata_update, "last_summary": update.get("summary") or ""}
+            if inbox_append is not _MISSING:
+                existing_inbox = list(current.metadata.get("agent_inbox_messages") or ())
+                seen: set[str] = set(existing_inbox)
+                appended = [
+                    str(item)
+                    for item in inbox_append
+                    if str(item) not in seen and not seen.add(str(item))
+                ]
+                merged_metadata["agent_inbox_messages"] = [*existing_inbox, *appended]
+            if inbox_ids_append is not _MISSING:
+                existing_ids = list(current.metadata.get("agent_inbox_message_ids") or ())
+                seen_ids: set[str] = set(existing_ids)
+                appended_ids = [
+                    str(item)
+                    for item in inbox_ids_append
+                    if str(item) not in seen_ids and not seen_ids.add(str(item))
+                ]
+                merged_metadata["agent_inbox_message_ids"] = [*existing_ids, *appended_ids]
+            if child_evidence_append is not _MISSING and isinstance(child_evidence_append, dict):
+                child_evidence = dict(current.metadata.get("agent_child_evidence_refs") or {})
+                for child_id, refs in child_evidence_append.items():
+                    child_id = str(child_id or "")
+                    if not child_id:
+                        continue
+                    existing_refs = list(child_evidence.get(child_id) or ())
+                    seen_refs: set[str] = set(existing_refs)
+                    appended_refs = [
+                        str(item)
+                        for item in (refs or ())
+                        if str(item) not in seen_refs and not seen_refs.add(str(item))
+                    ]
+                    if appended_refs:
+                        child_evidence[child_id] = [*existing_refs, *appended_refs]
+                merged_metadata["agent_child_evidence_refs"] = child_evidence
             by_id[task_id] = current.model_copy(
                 update={
                     "status": update.get("status") or current.status,
@@ -1964,7 +2008,7 @@ def _apply_task_runtime_events(
                     "context_fingerprint": update.get("context_fingerprint") or current.context_fingerprint,
                     "lease": _lease_from_payload(lease_value) if lease_value is not _MISSING else current.lease,
                     "updated_at": event.created_at,
-                    "metadata": {**current.metadata, **_dict(update.get("metadata")), "last_summary": update.get("summary") or ""},
+                    "metadata": merged_metadata,
                 }
             )
         elif event_type == "agent_runtime.task_leased":

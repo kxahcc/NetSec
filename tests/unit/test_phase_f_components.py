@@ -20,6 +20,7 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _enforce_fingerprint_cve_step,
     _initial_messages,
     _normalize_final_agent_response,
+    _stable_ref,
     _subagent_budget_explicit,
 )
 from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore  # noqa: E402
@@ -598,6 +599,131 @@ def test_daemon_does_not_auto_retry_budget_failures() -> None:
     ]
     daemon._auto_retry_repairable_tasks(fake, engagement_id="eng", tasks=repairable)
     assert any(path.endswith(":retry") for path, _ in fake.posts)
+
+
+def test_subagent_evidence_namespace_scopes_refs() -> None:
+    envelope = {"engagement_id": "eng", "run_id": "run"}
+    task = {"task_id": "task.child", "metadata": {"evidence_namespace": "subagent:subagent_abc"}}
+    ref = _stable_ref("finding", envelope, task, "l3", "login page", "1")
+    assert ref.startswith("subagent:subagent_abc:finding:")
+    plain = _stable_ref("finding", envelope, {"task_id": "task.root", "metadata": {}}, "l3", "login page", "1")
+    assert not plain.startswith("subagent:")
+
+
+def test_subagent_evidence_namespace_on_spawn_and_finish_merge() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-evns-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    parent = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={"name": "parent", "task": "coordinate", "actor_id": "operator"},
+    ).json()
+    parent_id = parent["result"]["agent_id"]
+    parent_task_id = parent["result"]["task_id"]
+    child = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={
+            "name": "child",
+            "task": "probe",
+            "parent_agent_id": parent_id,
+            "actor_id": "operator",
+        },
+    ).json()
+    child_id = child["result"]["agent_id"]
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    child_task = next(item for item in runtime["tasks"] if item["task_id"] == child["result"]["task_id"])
+    namespace = child_task["metadata"]["evidence_namespace"]
+    assert namespace == f"subagent:{child_id}"
+
+    good_ref = f"{namespace}:finding:abc123"
+    accepted = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents/{child_id}:finish",
+        json={
+            "agent_id": child_id,
+            "success": True,
+            "result_summary": "child completed with scoped evidence",
+            "findings": ["evidence:probe confirmed"],
+            "evidence_refs": [good_ref],
+            "accept_evidence": True,
+            "report_to_parent": True,
+            "actor_id": "agent_worker",
+        },
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["result"]["evidence_accepted_count"] == 1
+
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    parent_task = next(item for item in runtime["tasks"] if item["task_id"] == parent_task_id)
+    ledger = parent_task["metadata"].get("agent_child_evidence_refs", {})
+    assert ledger.get(child_id) == [good_ref]
+    inbox = " ".join(str(item) for item in parent_task["metadata"].get("agent_inbox_messages", []))
+    assert "Evidence refs (child namespace)" in inbox
+    assert good_ref in inbox
+
+
+def test_subagent_finish_rejects_out_of_namespace_evidence() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-evns-reject-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    parent = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={"name": "parent", "task": "coordinate", "actor_id": "operator"},
+    ).json()
+    parent_id = parent["result"]["agent_id"]
+    child = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={
+            "name": "child",
+            "task": "probe",
+            "parent_agent_id": parent_id,
+            "actor_id": "operator",
+        },
+    ).json()
+    child_id = child["result"]["agent_id"]
+    rejected = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents/{child_id}:finish",
+        json={
+            "agent_id": child_id,
+            "success": True,
+            "result_summary": "child completed",
+            "evidence_refs": ["finding:foreign123"],
+            "report_to_parent": True,
+            "actor_id": "agent_worker",
+        },
+    )
+    assert rejected.status_code == 422
+    assert "must stay inside the child evidence namespace" in rejected.json()["detail"]["message"]
+
+
+def test_runtime_inbox_append_merge_persists_both_messages() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-inbox-append-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    parent = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={"name": "parent", "task": "coordinate", "actor_id": "operator"},
+    ).json()
+    task_id = parent["result"]["task_id"]
+    for index, text in enumerate(("first message", "second message"), start=1):
+        updated = client.post(
+            f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:update",
+            json={
+                "actor_id": "agent_worker",
+                "status": None,
+                "summary": "",
+                "metadata": {
+                    "agent_pending_messages": index,
+                    "agent_inbox_append": [text],
+                    "agent_inbox_message_ids_append": [f"msg-{index}"],
+                },
+            },
+        )
+        assert updated.status_code == 200
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    task = next(item for item in runtime["tasks"] if item["task_id"] == task_id)
+    inbox = [str(item) for item in task["metadata"].get("agent_inbox_messages", [])]
+    assert inbox == ["first message", "second message"]
+    assert [str(item) for item in task["metadata"].get("agent_inbox_message_ids", [])] == ["msg-1", "msg-2"]
 
 
 def test_g15_memory_delete_and_correct() -> None:

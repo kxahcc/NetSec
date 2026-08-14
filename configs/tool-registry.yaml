@@ -2316,8 +2316,10 @@ tools:
       success: optional_boolean
       report_to_parent: optional_boolean
       final_recommendations: optional_string_list
+      evidence_refs: optional_string_list
+      accept_evidence: optional_boolean
     output_parser: generic_command_summary
-    notes: Terminate a subagent and post a structured completion report to its parent inbox. Root Agents must not call this; they finish the task normally.
+    notes: Terminate a subagent and post a structured completion report to its parent inbox. Include evidence_refs only for refs you produced under your own evidence namespace (the control plane validates the prefix); the parent accepts and merges them keyed by your agent id. Root Agents must not call this; they finish the task normally.
 
   - id: agent_stop
     binary: internal

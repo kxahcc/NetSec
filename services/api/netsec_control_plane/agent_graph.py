@@ -139,6 +139,12 @@ class AgentGraphFinishRequest(BaseModel):
     success: bool = True
     report_to_parent: bool = True
     final_recommendations: tuple[str, ...] = Field(default_factory=tuple)
+    # 2.4: evidence refs produced under the child's evidence namespace are
+    # handed to the parent for acceptance/merge.  The control plane rejects
+    # refs outside the child namespace and records accepted refs on the
+    # parent keyed by the child id (race-free merge for concurrent children).
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple, max_length=128)
+    accept_evidence: bool = True
     actor_id: str = Field(default="agent_worker", min_length=1, max_length=120)
 
 
