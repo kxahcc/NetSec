@@ -21265,29 +21265,36 @@ def create_app(
             derived["l4_control_refs"] = list(l4_control_refs)
         if l5_impact_refs:
             derived["l5_impact_refs"] = list(l5_impact_refs)
-        if not any(
-            derived.get(key)
-            for key in (
-                "service_finding_refs",
-                "hypothesis_refs",
-                "work_order_refs",
-                "l3_candidate_refs",
-                "poc_strategy_refs",
-                "command_primitive_refs",
-                "l4_control_refs",
-                "l5_impact_refs",
-                "evidence_ref_ids",
-                "tool_result_envelope_refs",
-                "evidence_judgements",
-                "evidence_judge_feedback",
-                "blockers",
-                "repair_actions",
-                "failure_category",
-                "checkpoint_refs",
-                "resume_plan_refs",
-                "failure_attribution_refs",
+        if (
+            str(request.status or "").strip().lower() != "completed"
+            and not any(
+                derived.get(key)
+                for key in (
+                    "service_finding_refs",
+                    "hypothesis_refs",
+                    "work_order_refs",
+                    "l3_candidate_refs",
+                    "poc_strategy_refs",
+                    "command_primitive_refs",
+                    "l4_control_refs",
+                    "l5_impact_refs",
+                    "evidence_ref_ids",
+                    "tool_result_envelope_refs",
+                    "evidence_judgements",
+                    "evidence_judge_feedback",
+                    "blockers",
+                    "repair_actions",
+                    "failure_category",
+                    "checkpoint_refs",
+                    "resume_plan_refs",
+                    "failure_attribution_refs",
+                )
             )
         ):
+            # Non-completed turns with no structured facts carry no progress.
+            # A completed turn always carries progress (status/summary) so the
+            # graph can consume the node result and advance; context-only
+            # nodes like bootstrap have no refs but are still completed work.
             return {}
         return derived
 
@@ -25267,6 +25274,21 @@ def create_app(
             if run_agent.status in {"completed", "failed", "cancelled"}:
                 return False
             if run_agent.status in {"waiting_user", "blocked"}:
+                return False
+            # If this node already has a real worker report, the graph must
+            # consume it and advance instead of waiting for a second execution
+            # (which would loop the run agent on the same node forever).
+            if (
+                _latest_host_stage_tool_loop_progress_event(
+                    engagement_id=stage_state.engagement_id,
+                    run_id=stage_state.host_run_id,
+                    node_id=node_id,
+                    task_id=run_agent.task_id,
+                    final_only=True,
+                    production_only=True,
+                )
+                is not None
+            ):
                 return False
             return True
         if task is None:
