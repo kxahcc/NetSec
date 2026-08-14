@@ -483,6 +483,7 @@ def build_agent_runtime_snapshot(
     role_profiles: tuple[Any, ...] = (),
     latest_context: MappingLike | None = None,
     lightweight: bool = False,
+    prebuilt_explicit_tasks: tuple[AgentRuntimeTask, ...] | None = None,
 ) -> AgentRuntimeSnapshot:
     engagement_id = str(getattr(engagement, "engagement_id", ""))
     flow = _dump(flow_state)
@@ -535,13 +536,22 @@ def build_agent_runtime_snapshot(
         flow=flow,
         context_window=context_window,
     )
-    explicit_tasks = _explicit_tasks_from_events(
-        engagement_id=engagement_id,
-        events=events,
-        current_phase=current_phase,
-        context_window=context_window,
-    )
-    tasks = _apply_task_runtime_events((*derived_tasks, *explicit_tasks), events=events)
+    if prebuilt_explicit_tasks is not None:
+        # G28: the caller supplied an incrementally maintained projection;
+        # do not replay the event history to rebuild explicit tasks.  Derived
+        # projection tasks are still refreshed from the event stream because
+        # scheduler events (e.g. host_handoff cancel) deliberately patch their
+        # status; the full explicit replay is what we avoid here.
+        explicit_tasks = prebuilt_explicit_tasks
+        tasks = (*_apply_task_runtime_events(derived_tasks, events=events), *explicit_tasks)
+    else:
+        explicit_tasks = _explicit_tasks_from_events(
+            engagement_id=engagement_id,
+            events=events,
+            current_phase=current_phase,
+            context_window=context_window,
+        )
+        tasks = _apply_task_runtime_events((*derived_tasks, *explicit_tasks), events=events)
     tasks = _expire_stale_task_leases(tasks, now=datetime.now(timezone.utc))
     tasks = _link_child_tasks(tasks)
     sessions = _sessions_from_tasks(
@@ -2067,6 +2077,38 @@ def _apply_task_runtime_events(
                 }
             )
     return tuple(sorted(by_id.values(), key=lambda task: (-task.priority, task.created_at, task.task_id)))
+
+
+def build_runtime_explicit_tasks(
+    *,
+    engagement_id: str,
+    events: tuple[AgentEvent, ...],
+    current_phase: str,
+    context_window: AgentRuntimeContextWindow,
+    base_tasks: tuple[AgentRuntimeTask, ...] = (),
+) -> tuple[AgentRuntimeTask, ...]:
+    """G28: build explicit runtime tasks from events, incrementally when possible.
+
+    ``base_tasks`` is a previously materialized projection; only events not
+    yet reflected are applied, so snapshot rebuilds stop replaying the whole
+    event history once the projection is warm.  New ``task_created`` events
+    are materialized first, then every event in ``events`` is applied through
+    the same single-path state machine used by the full projection (no
+    behavior drift).
+    """
+    by_id = {task.task_id: task for task in base_tasks}
+    for event in events:
+        if str(event.event_type or "") == "agent_runtime.task_created":
+            task = _task_from_event_payload(
+                engagement_id,
+                event.payload.get("task") if isinstance(event.payload, dict) else None,
+                current_phase,
+                context_window,
+            )
+            if task is not None and task.task_id not in by_id:
+                by_id[task.task_id] = task
+    existing = tuple(by_id.values())
+    return _apply_task_runtime_events(existing, events=events)
 
 
 def _expire_stale_task_leases(

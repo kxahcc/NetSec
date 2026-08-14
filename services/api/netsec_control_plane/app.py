@@ -295,6 +295,7 @@ from .agent_runtime import (
     AgentRuntimeWorkerReportResponse,
     build_agent_runtime_context_from_payload,
     build_agent_runtime_snapshot,
+    build_runtime_explicit_tasks,
     claimable_task_for_scheduler_tick,
     claimable_task_from_snapshot,
     materializable_tasks_from_snapshot,
@@ -4557,15 +4558,60 @@ def create_app(
         assets = active_store.list_assets(engagement_id)
         assessment = active_store.get_web_assessment(engagement_id)
         host_runs = active_store.list_host_runs(engagement_id)
-        result = build_current_engagement_agent_runtime(
-            engagement_id=engagement_id,
-            engagement=engagement,
-            assets=assets,
-            assessment=assessment,
-            host_runs=host_runs,
-            events=events,
-            lightweight=lightweight,
+        prebuilt = _projected_runtime_explicit_tasks(
+            engagement_id,
+            events,
+            current_phase="unknown",
         )
+        if prebuilt is not None:
+            result = build_current_engagement_agent_runtime(
+                engagement_id=engagement_id,
+                engagement=engagement,
+                assets=assets,
+                assessment=assessment,
+                host_runs=host_runs,
+                events=events,
+                lightweight=lightweight,
+                prebuilt_explicit_tasks=prebuilt,
+            )
+        else:
+            result = build_current_engagement_agent_runtime(
+                engagement_id=engagement_id,
+                engagement=engagement,
+                assets=assets,
+                assessment=assessment,
+                host_runs=host_runs,
+                events=events,
+                lightweight=lightweight,
+            )
+            if events:
+                from .agent_runtime import AgentRuntimeContextWindow
+
+                explicit = build_runtime_explicit_tasks(
+                    engagement_id=engagement_id,
+                    events=events,
+                    current_phase=result.current_phase,
+                    context_window=AgentRuntimeContextWindow(
+                        schema_version="netsec.agent_context_window/1",
+                        strategy="lightweight",
+                        max_context_tokens=1,
+                        estimated_input_tokens=0,
+                        retained_tokens=0,
+                        compressed_tokens=0,
+                        raw_item_count=0,
+                        retained_item_count=0,
+                        compressed_item_count=0,
+                        overflow_state="ok",
+                        pinned_refs=(),
+                        sections=(),
+                    ),
+                )
+                _store_runtime_projection(
+                    engagement_id,
+                    explicit,
+                    watermark=str(getattr(events[-1], "event_id", "") or ""),
+                    current_phase=result.current_phase,
+                )
         with _agent_runtime_cache_lock:
             _agent_runtime_cache[cache_key] = (time.monotonic(), signature, result)
             if len(_agent_runtime_cache) > 64:
@@ -4582,6 +4628,7 @@ def create_app(
         host_runs: Any,
         events: Any,
         lightweight: bool = False,
+        prebuilt_explicit_tasks: tuple[AgentRuntimeTask, ...] | None = None,
     ) -> AgentRuntimeSnapshot:
         flow_state = _build_flow_state(
             engagement_id,
@@ -4604,6 +4651,7 @@ def create_app(
             flow_state=flow_state,
             role_profiles=role_profiles,
             lightweight=lightweight,
+            prebuilt_explicit_tasks=prebuilt_explicit_tasks,
         )
 
     def current_mission_projection(engagement_id: str):
@@ -35670,6 +35718,97 @@ _readiness_cache_lock = threading.Lock()
 _READINESS_CACHE_MAX_AGE_SECONDS = 5.0
 _agent_runtime_cache: dict[str, tuple[float, str, AgentRuntimeSnapshot]] = {}
 _agent_runtime_cache_lock = threading.Lock()
+# G28: incrementally maintained explicit-task projection (read-model).  Keyed
+# by engagement; the watermark is the last applied event id.  Snapshot
+# rebuilds replay only events after the watermark instead of the full history.
+_runtime_projection_lock = threading.RLock()
+_runtime_task_projection: dict[str, dict[str, Any]] = {}
+
+
+def _projected_runtime_explicit_tasks(
+    engagement_id: str,
+    events: tuple[Any, ...],
+    *,
+    current_phase: str,
+) -> tuple[AgentRuntimeTask, ...] | None:
+    """Return incrementally projected explicit tasks, or None to rebuild fully.
+
+    ``None`` (not empty) means "no usable projection"; callers fall back to
+    the full event replay path.  The projection is only valid when its
+    watermark is still present in the supplied event window.
+    """
+    if not events:
+        with _runtime_projection_lock:
+            _runtime_task_projection.pop(engagement_id, None)
+        return None
+    latest_id = str(getattr(events[-1], "event_id", "") or "")
+    if not latest_id:
+        return None
+    with _runtime_projection_lock:
+        entry = _runtime_task_projection.get(engagement_id)
+        if entry is not None and str(entry.get("watermark") or "") == latest_id:
+            return tuple(entry.get("tasks") or ())
+        watermark = str((entry or {}).get("watermark") or "")
+        base_tasks = tuple((entry or {}).get("tasks") or ()) if entry else ()
+        stored_phase = str((entry or {}).get("phase") or "")
+    if not base_tasks or not watermark:
+        return None
+    # Watermark must still be inside the event window; otherwise the history
+    # was truncated or reset and the projection must be rebuilt from scratch.
+    watermark_index = -1
+    for index, event in enumerate(events):
+        if str(getattr(event, "event_id", "") or "") == watermark:
+            watermark_index = index
+            break
+    if watermark_index < 0:
+        return None
+    incremental = events[watermark_index + 1 :]
+    if not incremental:
+        return None
+    from .agent_runtime import AgentRuntimeContextWindow
+
+    built = build_runtime_explicit_tasks(
+        engagement_id=engagement_id,
+        events=incremental,
+        current_phase=stored_phase or current_phase,
+        context_window=AgentRuntimeContextWindow(
+            schema_version="netsec.agent_context_window/1",
+            strategy="lightweight",
+            max_context_tokens=1,
+            estimated_input_tokens=0,
+            retained_tokens=0,
+            compressed_tokens=0,
+            raw_item_count=0,
+            retained_item_count=0,
+            compressed_item_count=0,
+            overflow_state="ok",
+            pinned_refs=(),
+            sections=(),
+        ),
+        base_tasks=base_tasks,
+    )
+    with _runtime_projection_lock:
+        _runtime_task_projection[engagement_id] = {
+            "watermark": latest_id,
+            "tasks": built,
+            "phase": stored_phase or current_phase,
+        }
+    return built
+
+
+def _store_runtime_projection(
+    engagement_id: str,
+    tasks: tuple[AgentRuntimeTask, ...],
+    *,
+    watermark: str,
+    current_phase: str,
+) -> None:
+    with _runtime_projection_lock:
+        _runtime_task_projection[engagement_id] = {
+            "watermark": watermark,
+            "tasks": tasks,
+            "phase": current_phase,
+        }
 _AGENT_RUNTIME_CACHE_MAX_AGE_SECONDS = 3.0
 # Claims are computed from an event-sourced snapshot and then committed by
 # appending a lease event.  Without serialization two concurrent claimers can

@@ -5915,6 +5915,49 @@ def _load_task_execution_envelope(
     }
 
 
+# Stage-2 run agent node -> model hint (成熟对照：评审用快模型、深测用强模型)。
+# 评审/收尾类节点偏向 fast（可降级到 fallback_chain[0]），执行/深测类节点
+# 偏向 strong（保持主模型或 fallback 强模型）；显式 model_hint 永远优先。
+_RUN_AGENT_FAST_NODES = frozenset(
+    {
+        "host_context_bootstrap",
+        "web_attack_channel_review",
+        "host_evidence_judge",
+        "host_repair_reflection",
+        "host_checkpoint_resume",
+        "host_report_recovery",
+    }
+)
+_RUN_AGENT_STRONG_NODES = frozenset(
+    {
+        "web_existence_validation",
+        "web_access_validation",
+        "l1_service_recheck",
+        "l2_hypothesis_generation",
+        "l3_safe_validation",
+        "poc_strategy_selection",
+        "host_high_risk_gate",
+        "command_primitive_verification",
+        "l4_control_validation",
+        "l5_impact_validation",
+    }
+)
+
+
+def _run_agent_node_model_hint(node_id: str) -> str:
+    """Deterministic per-node model hint for the persistent Run Agent.
+
+    Review/close-out nodes run on the fast route when a fallback chain is
+    configured; execution/deep-validation nodes stay on the strong route.
+    """
+    normalized = str(node_id or "").strip().lower()
+    if normalized in _RUN_AGENT_FAST_NODES:
+        return "fast"
+    if normalized in _RUN_AGENT_STRONG_NODES:
+        return "strong"
+    return ""
+
+
 def _build_task_provider(
     client: JsonHttpClient,
     config: AgentWorkerRunnerConfig,
@@ -5933,6 +5976,12 @@ def _build_task_provider(
         or envelope.get("model_hint")
         or ""
     ).strip()
+    if (
+        not model_hint
+        and bool((task.get("metadata") or {}).get("host_stage_run_agent"))
+        and str(envelope.get("node_id") or "")
+    ):
+        model_hint = _run_agent_node_model_hint(str(envelope.get("node_id") or ""))
     if model_hint in {"fast", "strong"}:
         fallback_chain = selected.get("fallback_chain") if isinstance(selected, dict) else None
         if model_hint == "fast" and isinstance(fallback_chain, list) and fallback_chain:

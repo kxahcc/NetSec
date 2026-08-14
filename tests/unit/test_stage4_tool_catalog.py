@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from agent.integrations.mcp import BOOTSTRAP_TOOL_IDS, NATIVE_KNOWLEDGE_TOOL_IDS  # noqa: E402
 from netsec_control_plane.agent_worker_runner import _direct_model_tools  # noqa: E402
+from netsec_control_plane.agent_worker_runner import _run_agent_node_model_hint  # noqa: E402
 from netsec_control_plane.context_planner import _required_tool_ids  # noqa: E402
 
 HOST_PHASES = (
@@ -109,6 +110,18 @@ def test_every_host_phase_keeps_required_tools_under_inflated_catalog() -> None:
         # The cap may be exceeded by required rows (bypass) but never by the
         # +32 safety margin.
         assert len(tools) <= 64 + 32, f"{phase}: catalog grew past the hard ceiling: {len(tools)}"
+
+
+def test_run_agent_node_model_hint_fast_vs_strong() -> None:
+    # 评审/收尾节点走快模型路线；深测/执行节点走强模型路线。
+    assert _run_agent_node_model_hint("host_evidence_judge") == "fast"
+    assert _run_agent_node_model_hint("host_report_recovery") == "fast"
+    assert _run_agent_node_model_hint("web_attack_channel_review") == "fast"
+    assert _run_agent_node_model_hint("l1_service_recheck") == "strong"
+    assert _run_agent_node_model_hint("l3_safe_validation") == "strong"
+    assert _run_agent_node_model_hint("command_primitive_verification") == "strong"
+    assert _run_agent_node_model_hint("unknown_node") == ""
+    assert _run_agent_node_model_hint("") == ""
 
 
 def test_required_tool_sets_are_known_to_planner() -> None:
