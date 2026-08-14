@@ -18,6 +18,47 @@ class _RecordingClient:
         return {"task": {"task_id": "retry-1"}, "event": {}, "snapshot": {}}
 
 
+def test_daemon_watchdog_releases_overdue_run_agent_lease() -> None:
+    # 1.3A watchdog: an overdue run agent is dropped from the active futures
+    # and its lease is released back to ready so the next poll re-claims it.
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    posts: list[tuple[str, dict[str, object]]] = []
+
+    class _WatchdogClient:
+        def get_json(self, path: str) -> dict[str, object]:
+            if path.endswith("/agent-runtime?lightweight=1"):
+                return {
+                    "tasks": [
+                        {
+                            "task_id": "run-agent-1",
+                            "host_run_id": "host-run-1",
+                            "status": "running",
+                            "metadata": {"host_stage_run_agent": True},
+                            "lease": {"lease_id": "lease-1", "status": "active"},
+                        }
+                    ]
+                }
+            raise AssertionError(path)
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            posts.append((path, payload))
+            return {"task": {"task_id": "run-agent-1"}, "event": {}, "snapshot": {}}
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(
+            control_plane_url="http://127.0.0.1:8000",
+        )
+    )
+    daemon._release_overdue_run_agent(_WatchdogClient(), engagement_id="eng-watchdog-1", run_id="host-run-1")
+    assert len(posts) == 1
+    path, payload = posts[0]
+    assert path.endswith("/agent-runtime/tasks/run-agent-1:release")
+    assert payload["lease_id"] == "lease-1"
+    assert payload["status"] == "ready"
+    assert payload["metadata"]["watchdog_reclaimed"] is True
+
+
 def test_daemon_auto_retries_repairable_deferred_task() -> None:
     from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 

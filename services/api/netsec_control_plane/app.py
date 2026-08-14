@@ -7252,36 +7252,86 @@ def create_app(
         except Exception:  # noqa: BLE001 - graph archival must never fail the report.
             pass
 
+    def _validate_worker_lease(
+        task: Any,
+        *,
+        lease_id: str,
+        metadata: dict[str, Any],
+    ) -> None:
+        """Enforce the lease contract for worker writes (reports and turns).
+
+        A worker write must carry the exact lease it claimed AND that lease
+        must still be active.  A released/expired lease (watchdog reclaim,
+        operator cancel, reap) makes any late write a 409 conflict, so a
+        superseded attempt can never contaminate the task history or drive
+        graph continuation.  Control-plane internal finalizers explicitly
+        mark themselves internal so they are not rejected when they finalize
+        tasks that never went through a claim.
+        """
+
+        if bool(metadata.get("internal_control_plane_report")):
+            return
+        if task.lease is not None:
+            if task.lease.status != "active":
+                raise StarletteHTTPException(
+                    status_code=409,
+                    detail=(
+                        f"task {task.task_id} lease {task.lease.lease_id} is "
+                        f"{task.lease.status}, not active; late writes are rejected"
+                    ),
+                )
+            if not lease_id or lease_id != task.lease.lease_id:
+                raise StarletteHTTPException(
+                    status_code=409,
+                    detail=(
+                        f"task {task.task_id} lease mismatch: write lease "
+                        f"{lease_id or '<empty>'} does not match active lease {task.lease.lease_id}"
+                    ),
+                )
+        elif lease_id:
+            raise StarletteHTTPException(
+                status_code=409,
+                detail=f"task {task.task_id} has no active lease but a lease id was supplied",
+            )
+
     def _validate_worker_report_lease(
         task: Any,
         request: AgentRuntimeWorkerReportRequest,
     ) -> None:
         """Enforce the lease contract for worker reports.
 
-        An Agent Worker report must carry the exact lease it claimed; a stale
-        or missing lease is a 409 conflict and must abort the round without
-        writing a failure.  Control-plane internal finalizers (host-stage
-        graph runs) explicitly mark themselves internal so they are not
-        rejected when they finalize tasks that never went through a claim.
+        A report is allowed as an idempotent replay when the same lease has
+        already reported (HTTP retry of the same attempt): the report handler
+        deduplicates side effects.  A released lease that has never reported
+        is a superseded attempt (watchdog reclaim) and is rejected.
         """
 
         metadata = request.metadata if isinstance(request.metadata, dict) else {}
         if bool(metadata.get("internal_control_plane_report")):
             return
-        if task.lease is not None:
-            if not request.lease_id or request.lease_id != task.lease.lease_id:
-                raise StarletteHTTPException(
-                    status_code=409,
-                    detail=(
-                        f"task {task.task_id} lease mismatch: report lease "
-                        f"{request.lease_id or '<empty>'} does not match active lease {task.lease.lease_id}"
-                    ),
+        if task.lease is not None and task.lease.status != "active":
+            if request.lease_id and request.lease_id == task.lease.lease_id:
+                # Idempotent replay of the same attempt: allow, but only if
+                # this lease already produced a report.
+                already_reported = any(
+                    event.event_type == "agent_runtime.worker_reported"
+                    and str(event.payload.get("lease_id") or "") == task.lease.lease_id
+                    for event in active_store.list_recent_events(task.engagement_id, limit=1500)
                 )
-        elif request.lease_id:
+                if already_reported:
+                    return
             raise StarletteHTTPException(
                 status_code=409,
-                detail=f"task {task.task_id} has no active lease but a lease id was supplied",
+                detail=(
+                    f"task {task.task_id} lease {task.lease.lease_id} is "
+                    f"{task.lease.status}; the attempt is superseded and cannot report"
+                ),
             )
+        _validate_worker_lease(
+            task,
+            lease_id=request.lease_id,
+            metadata=metadata,
+        )
 
     @app.post(
         "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
@@ -19731,7 +19781,19 @@ def create_app(
         task_id: str,
         request: AgentToolLoopTurnRequest,
     ) -> AgentToolLoopTurnResponse:
-        task = _runtime_task_light_by_id(engagement_id, task_id)
+        # Full projection (cached) so lease validation sees the claimed lease:
+        # the light resolver only rebuilds from task_created and would always
+        # report lease=None.  The claim event invalidates the projection
+        # cache once; subsequent turns within a claim hit the cache.
+        task = _runtime_task_by_id(engagement_id, task_id)
+        # A turn commit is a worker write: it must carry an active lease so a
+        # superseded attempt (watchdog reclaim, cancel, reap) cannot append
+        # stale observations or release state it no longer owns.
+        _validate_worker_lease(
+            task,
+            lease_id=request.lease_id,
+            metadata=request.metadata if isinstance(request.metadata, dict) else {},
+        )
         for envelope in request.tool_result_envelopes:
             exchange = exchange_from_envelope(
                 envelope,

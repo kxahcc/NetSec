@@ -473,20 +473,15 @@ class AgentWorkerDaemon:
                 result = _collect_done(future)
                 if result is not None:
                     completed.append(result)
-            active_run_ids = {
-                run_id
-                for (eng, run_id), future in self._run_futures.items()
-                if eng == engagement_id and not future.done()
-            }
-            active_lane_count = len(active)
-            has_ready = any(_is_real_ready_task(task) for task in tasks)
-            # Wall-clock observability: workers that have exceeded the
-            # runner ceiling are reported as overdue so a stuck worker is
-            # distinguishable from a slow one.  (Cancellation + re-submit is
-            # owned by the run-agent watchdog in Stage 1.)
+            # Wall-clock watchdog (1.3A): workers that exceeded the runner
+            # ceiling are treated as dead, not slow.  Their futures are dropped
+            # (a late result must not drive graph continuation) and their
+            # leases are released so the next poll re-claims the run agent.
             wall_ceiling = self.config.max_task_wall_clock_seconds
             now = time.monotonic()
             overdue: list[str] = []
+            overdue_run_keys: list[tuple[str, str]] = []
+            overdue_lane_futures: list[Any] = []
             for key, submitted_at in list(self._run_future_submitted_at.items()):
                 future = self._run_futures.get(key)
                 if (
@@ -496,9 +491,25 @@ class AgentWorkerDaemon:
                     and now - submitted_at > wall_ceiling
                 ):
                     overdue.append(str(key[1]))
+                    overdue_run_keys.append(key)
             for future, submitted_at in list(self._lane_future_submitted_at.items()):
                 if future in active and not future.done() and now - submitted_at > wall_ceiling:
                     overdue.append("lane")
+                    overdue_lane_futures.append(future)
+            for key in overdue_run_keys:
+                self._run_futures.pop(key, None)
+                self._run_future_submitted_at.pop(key, None)
+            for future in overdue_lane_futures:
+                if future in active:
+                    active.discard(future)
+                self._lane_future_submitted_at.pop(id(future), None)
+            active_run_ids = {
+                run_id
+                for (eng, run_id), future in self._run_futures.items()
+                if eng == engagement_id and not future.done()
+            }
+            active_lane_count = len(active)
+            has_ready = any(_is_real_ready_task(task) for task in tasks)
             # Same run stays serial (one run-worker per run); different runs
             # and stage-1 lanes share the remaining slots up to max_parallel.
             specs = plan_worker_submissions(
@@ -544,7 +555,56 @@ class AgentWorkerDaemon:
                 has_ready=has_ready,
                 overdue_worker_ids=tuple(dict.fromkeys(overdue)),
             )
+        for (_eng, run_id) in overdue_run_keys:
+            self._release_overdue_run_agent(client, engagement_id=engagement_id, run_id=run_id)
         return completed
+
+    def _release_overdue_run_agent(
+        self,
+        client: UrlLibJsonHttpClient,
+        *,
+        engagement_id: str,
+        run_id: str,
+    ) -> None:
+        # Watchdog reclaim: find the persistent run-agent task for this run
+        # and release its lease back to ready so the next poll re-claims it.
+        # The dropped future's late writes are rejected by the control plane
+        # because the lease is no longer active.
+        try:
+            snapshot = client.get_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
+            )
+        except Exception:  # noqa: BLE001 - watchdog release is best-effort.
+            return
+        rows = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
+        run_agent = next(
+            (
+                row
+                for row in rows
+                if isinstance(row, dict)
+                and str(row.get("host_run_id") or "") == run_id
+                and bool((row.get("metadata") or {}).get("host_stage_run_agent"))
+            ),
+            None,
+        )
+        if run_agent is None:
+            return
+        task_id = str(run_agent.get("task_id") or "")
+        lease = run_agent.get("lease") if isinstance(run_agent.get("lease"), dict) else {}
+        lease_id = str(lease.get("lease_id") or "")
+        try:
+            client.post_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/tasks/{quote(task_id, safe='')}:release",
+                {
+                    "lease_id": lease_id,
+                    "status": "ready",
+                    "actor_id": "embedded_agent_worker",
+                    "reason": "daemon watchdog reclaimed a run-agent lease that exceeded the wall-clock ceiling",
+                    "metadata": {"watchdog_reclaimed": True, "overdue_run_id": run_id},
+                },
+            )
+        except Exception:  # noqa: BLE001 - next poll's reap/sweep also handles stale leases.
+            return
 
     def _auto_retry_repairable_tasks(
         self,

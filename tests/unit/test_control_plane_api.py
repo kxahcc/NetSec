@@ -5549,6 +5549,82 @@ def test_agent_tool_gate_decision_supersedes_when_runtime_task_is_gone() -> None
     assert completed["payload"]["task_status"] == "superseded"
 
 
+def test_tool_loop_turn_rejects_stale_lease_after_release() -> None:
+    # Watchdog safety: after a lease is released, a late turn from the old
+    # attempt must be rejected (409) instead of contaminating task history.
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-lease-stale-1", root_domains=("example.test",))
+    )
+    created = client.post(
+        "/engagements/eng-lease-stale-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "Stale lease task",
+            "objective": "Verify late turns are rejected after release.",
+            "actor_id": "operator",
+        },
+    )
+    task = created.json()["task"]
+    claim = client.post(
+        "/engagements/eng-lease-stale-1/agent-runtime/tasks:claim-next",
+        json={
+            "execution_owner": "agent_worker",
+            "worker_id": "w-stale",
+            "holder_id": "h-stale",
+            "ttl_seconds": 900,
+            "actor_id": "agent_worker_test",
+            "note": "claim for stale lease test",
+        },
+    )
+    assert claim.json()["claimed"] is True
+    leased = claim.json()["task"]
+    lease_id = leased["lease"]["lease_id"]
+
+    released = client.post(
+        f"/engagements/eng-lease-stale-1/agent-runtime/tasks/{task['task_id']}:release",
+        json={
+            "lease_id": lease_id,
+            "status": "ready",
+            "actor_id": "embedded_agent_worker",
+            "reason": "watchdog reclaimed the lease",
+            "metadata": {"watchdog_reclaimed": True},
+        },
+    )
+    assert released.status_code == 200
+
+    late = client.post(
+        f"/engagements/eng-lease-stale-1/agent-runtime/tasks/{task['task_id']}/tool-loop:turn",
+        json={
+            "actor_id": "agent_worker_test",
+            "execution_id": "late-exec",
+            "turn_index": 1,
+            "llm_message": {"role": "assistant", "content": "late"},
+            "thought_summary": "late",
+            "chosen_action": "none",
+            "tool_calls": [],
+            "tool_result_envelopes": [],
+            "evidence_refs": [],
+            "evidence_judgements": [],
+            "failure_attribution": {},
+            "repair_actions": [],
+            "status": "completed",
+            "summary": "late turn from a reclaimed attempt",
+            "next_action": "none",
+            "update_task": True,
+            "release_lease": True,
+            "lease_id": lease_id,
+            "worker_id": "w-stale",
+            "holder_id": "h-stale",
+            "metadata": {},
+        },
+    )
+    assert late.status_code == 409
+    assert "not active" in late.json()["detail"]
+
+
 def test_control_plane_health_exposes_daemon_observability_fields() -> None:
     # 0.4: /health must expose poll_count/active/free/has_ready/claimed ids so
     # a stuck worker is distinguishable from a slow one, and the dedicated
