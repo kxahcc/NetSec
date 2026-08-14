@@ -1293,16 +1293,22 @@ def _task_specs_for_graph_node(
                         ),
                         target_asset_ids=selected_target_ids,
                         host_run_id=host_run_id,
-                        status="waiting_user" if requires_start else "completed",
+                        status="waiting_user" if requires_start else "ready",
                         priority=92,
                         next_action=(
                             "Approve the Host runtime start request, then resume the unified LangGraph Host proof-loop."
                             if requires_start
-                            else "Dispatch the next ready Host LangGraph node; only risk-dependent actions may interrupt for review."
+                            else "Drive the next ready Host LangGraph node as the persistent run agent; only risk-dependent actions may interrupt for review."
                         ),
                         blockers=("host_runtime_start_required",) if requires_start else (),
                         metadata={
+                            # 1.3A: this coordinator task IS the persistent run
+                            # agent.  The control plane refreshes its status and
+                            # current node on every graph advance; host-stage
+                            # node tasks are UI projections only.
                             "coordination_only": True,
+                            "host_stage_run_agent": True,
+                            "execution_owner": "agent_worker",
                             "requires_explicit_host_runtime_start": requires_start,
                             "tool_manifest_hashes": list(global_state.tool_manifest_hashes),
                         },

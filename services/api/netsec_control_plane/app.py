@@ -19161,6 +19161,28 @@ def create_app(
     ) -> tuple[dict[str, Any], str, tuple[str, ...]]:
         warnings: list[str] = []
         context = context or _build_runtime_task_agent_context(engagement_id, task)
+        if task.metadata.get("host_stage_run_agent") and task.host_run_id:
+            # Run-agent mode: one persistent task drives every Host stage node.
+            # The envelope is assembled for the current LangGraph node (from
+            # the authoritative framework state), so context is fresh per node
+            # while the task/checkpoint continuity stays with the run agent.
+            state = _build_host_stage_framework_state(engagement_id, task.host_run_id).state
+            node_id = str(task.metadata.get("host_stage_node") or state.phase or "").strip() or "host_context_bootstrap"
+            envelope = _host_stage_agent_execution_envelope(
+                node=_host_stage_graph_node(node_id),
+                state=state,
+                objective=_host_stage_node_objective(node_id, state),
+                agent_context=context,
+                task_metadata=task.metadata,
+            )
+            payload = envelope.model_dump(mode="json")
+            payload["conversation_memory"] = _compact_conversation_memory_for_prompt(
+                getattr(context, "conversation_memory", None)
+            )
+            payload["project_memory"] = compact_project_memory_for_prompt(
+                active_project_memory_store.response()
+            )
+            return payload, context.context_fingerprint, tuple(warnings)
         if task.metadata.get("source") == "host_stage_langgraph_materializer" and task.host_run_id:
             node_id = str(task.metadata.get("host_stage_node") or task.phase or "").strip()
             state = _build_host_stage_framework_state(engagement_id, task.host_run_id).state
@@ -20359,6 +20381,14 @@ def create_app(
             observation_ids.update(_strings_from_any(payload.get("observation_evidence_ref_ids")))
             observation_ids.update(_strings_from_any(metadata.get("observation_evidence_ref_ids")))
         valid_observation_ids = frozenset(item for item in observation_ids if item.strip())
+        progress_by_source: dict[str, dict[str, Any]] = {}
+        for event in events:
+            if event.event_type != "agent_runtime.host_stage_tool_loop_progress":
+                continue
+            progress_payload = event.payload if isinstance(event.payload, dict) else {}
+            source_id = str(progress_payload.get("source_event_id") or "")
+            if source_id:
+                progress_by_source[source_id] = progress_payload
         for event in events:
             if event.event_type != "agent_runtime.tool_loop_turn_recorded":
                 continue
@@ -20381,6 +20411,20 @@ def create_app(
                 "repair_actions",
                 "evidence_judgements",
                 "observation_evidence_ref_ids",
+                "service_finding_refs",
+                "hypothesis_refs",
+                "work_order_refs",
+                "web_existence_refs",
+                "web_access_refs",
+                "l3_candidate_refs",
+                "poc_strategy_refs",
+                "command_primitive_refs",
+                "l4_control_refs",
+                "l5_impact_refs",
+                "checkpoint_refs",
+                "resume_plan_refs",
+                "failure_attribution_refs",
+                "evidence_ref_ids",
                 "unresolved_evidence_ref_ids",
                 "token_budget",
                 "used_tokens",
@@ -20407,6 +20451,33 @@ def create_app(
             ):
                 if key in raw_metadata:
                     compact_metadata[key] = raw_metadata[key]
+            progress_payload = progress_by_source.get(event.event_id)
+            if progress_payload is not None:
+                # Real run-agent turns carry their derived structured refs in
+                # the host-stage progress event (written by the control plane);
+                # surface them on the turn itself so tool-loop history is
+                # inspectable without a second query.
+                for ref_key in (
+                    "service_finding_refs",
+                    "hypothesis_refs",
+                    "work_order_refs",
+                    "web_existence_refs",
+                    "web_access_refs",
+                    "l3_candidate_refs",
+                    "poc_strategy_refs",
+                    "command_primitive_refs",
+                    "l4_control_refs",
+                    "l5_impact_refs",
+                    "checkpoint_refs",
+                    "resume_plan_refs",
+                    "failure_attribution_refs",
+                    "evidence_ref_ids",
+                    "evidence_judgements",
+                    "repair_actions",
+                ):
+                    value = progress_payload.get(ref_key)
+                    if value not in (None, "", [], {}):
+                        compact_metadata.setdefault(ref_key, value)
             tool_result_envelope_refs = _dedupe_preserve_order(
                 (
                     *_strings_from_any(payload.get("tool_result_envelope_refs")),
@@ -20905,7 +20976,11 @@ def create_app(
         turn_id: str,
         source_event_id: str,
     ) -> AgentEvent | None:
-        if task.metadata.get("source") != "host_stage_langgraph_materializer" or not task.host_run_id:
+        is_host_stage_task = (
+            task.metadata.get("source") == "host_stage_langgraph_materializer"
+            or bool(task.metadata.get("host_stage_run_agent"))
+        )
+        if not is_host_stage_task or not task.host_run_id:
             return None
         node_id = str(task.metadata.get("host_stage_node") or task.phase or "").strip()
         if not node_id:
@@ -23250,7 +23325,10 @@ def create_app(
             if not (requires_start or has_start_blocker or is_planned_node):
                 continue
             is_coordination = bool(task.metadata.get("coordination_only"))
-            next_status = "completed" if is_coordination else ("ready" if is_planned_node or requires_start else "ready")
+            # 1.3A: the coordination task IS the persistent run agent.  After
+            # runtime start it stays ready (the materializer sync drives its
+            # status/current node), never "completed as a shell".
+            next_status = "ready"
             updated.append(
                 active_store.append_event(
                     record.engagement_id,
@@ -23265,7 +23343,7 @@ def create_app(
                         "update": {
                             "status": next_status,
                             "next_action": (
-                                "Host runtime is active. Follow the materialized LangGraph node tasks and "
+                                "Host runtime is active; drive the next LangGraph node as the persistent run agent and "
                                 "surface only evidence-dependent Human Gates."
                                 if is_coordination
                                 else "Host runtime started; execute this Stage 2 node against the approved target."
@@ -24129,6 +24207,45 @@ def create_app(
         updated_events: list[AgentEvent] = []
         created_task_ids: list[str] = []
         reused_task_ids: list[str] = []
+        if root_task is not None and root_task.metadata.get("host_stage_run_agent") and root_task.lease is None:
+            # Run-agent state sync: the coordinator task is the one claimable
+            # execution unit per Host run.  LangGraph owns node progression;
+            # this sync keeps the task's status/current-node in lockstep.
+            run_agent_status = _host_stage_run_agent_task_status(state.state)
+            current_node = state.state.phase or "host_context_bootstrap"
+            target_metadata = {
+                "host_stage_run_agent": True,
+                "execution_owner": "agent_worker",
+                "host_stage_node": current_node,
+                "graph_run_id": root_task.graph_run_id or state.state.graph_run_id,
+                "checkpoint_id": str(state.state.metadata.get("latest_checkpoint") or ""),
+            }
+            needs_sync = (
+                root_task.status != run_agent_status
+                or root_task.phase != current_node
+                or any(root_task.metadata.get(key) != value for key, value in target_metadata.items())
+            )
+            if needs_sync:
+                updated_events.append(
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="agent_runtime.task_updated",
+                        actor=actor_id,
+                        run_id=run_id,
+                        mission_id=root_task.mission_id,
+                        conversation_id=root_task.conversation_id,
+                        graph_run_id=root_task.graph_run_id,
+                        payload={
+                            "task_id": root_task.task_id,
+                            "update": {
+                                "status": run_agent_status,
+                                "phase": current_node,
+                                "next_action": state.state.next_action or root_task.next_action,
+                                "metadata": target_metadata,
+                            },
+                        },
+                    )
+                )
         for spec in _host_stage_runtime_task_specs(
             engagement_id=engagement_id,
             run_id=run_id,
@@ -24645,7 +24762,11 @@ def create_app(
                     evidence_refs=state.evidence_refs,
                     metadata={
                         "source": "host_stage_langgraph_materializer",
-                        "execution_owner": "agent_worker",
+                        # Stage 1.3A: host-stage node tasks are durable UI
+                        # projections only.  Execution is owned by the single
+                        # persistent run-agent task (host_stage_run_agent) so
+                        # context and checkpoints survive across nodes.
+                        "execution_owner": "projection_only",
                         # Pure Human Gate nodes are owned entirely by
                         # LangGraph. L4/L5 are different: LangGraph owns the
                         # approval, then the Agent Worker owns the actual tool
@@ -25024,6 +25145,20 @@ def create_app(
             return None
         return sorted(candidates, key=lambda task: (task.updated_at, task.created_at, task.task_id), reverse=True)[0]
 
+    def _host_stage_run_agent_task(engagement_id: str, run_id: str) -> AgentRuntimeTask | None:
+        try:
+            snapshot = current_engagement_agent_runtime(engagement_id)
+        except Exception:  # noqa: BLE001 - best-effort projection helper.
+            return None
+        candidates = [
+            task
+            for task in snapshot.tasks
+            if task.host_run_id == run_id and bool(task.metadata.get("host_stage_run_agent"))
+        ]
+        if not candidates:
+            return None
+        return sorted(candidates, key=lambda task: (task.updated_at, task.created_at, task.task_id), reverse=True)[0]
+
     def _host_stage_node_waits_for_agent_worker(
         *,
         node_id: str,
@@ -25031,11 +25166,31 @@ def create_app(
         stage_state: HostPentestStageState,
         approved_gate_ids: tuple[str, ...],
     ) -> bool:
+        # 1.3A: with a persistent run agent, worker ownership lives on the run
+        # agent task.  Node projections are UI-only and must not decide
+        # whether the graph waits for the worker.
+        run_agent = _host_stage_run_agent_task(stage_state.engagement_id, stage_state.host_run_id)
+        if run_agent is not None:
+            # Human-gate nodes are owned by LangGraph interrupts, never by the
+            # run agent's worker loop (even when the run agent is ready for the
+            # next worker-owned node).
+            if node_id in {"host_high_risk_gate", "host_checkpoint_resume"}:
+                return False
+            if run_agent.status in {"completed", "failed", "cancelled"}:
+                return False
+            if run_agent.status in {"waiting_user", "blocked"}:
+                return False
+            return True
         if task is None:
+            return False
+        if node_id in {"host_high_risk_gate", "host_checkpoint_resume"}:
+            # Human gates are owned by LangGraph interrupts in every mode.
             return False
         metadata = task.metadata if isinstance(task.metadata, dict) else {}
         if str(metadata.get("execution_owner") or "agent_worker") != "agent_worker":
-            return False
+            # Projection-only nodes have no executor of their own; they wait
+            # for the run agent (or a legacy worker) to execute this node.
+            return task.status in {"planned", "ready", "running", "waiting_user"}
         approved = set(_strings_from_any(approved_gate_ids))
         aliases = {node_id, f"{stage_state.host_run_id}:{node_id}"}
         gate_approved = bool(aliases.intersection(approved))
@@ -25067,6 +25222,10 @@ def create_app(
         """
 
         if task is None:
+            return None
+        # 1.3A: with a persistent run agent the materializer sync owns the
+        # run agent's ready state; releasing a node projection is a no-op.
+        if _host_stage_run_agent_task(stage_state.engagement_id, stage_state.host_run_id) is not None:
             return None
         task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
         approved = set(_strings_from_any(approved_gate_ids))
@@ -25288,6 +25447,16 @@ def create_app(
             )
         return metadata
 
+    def _host_stage_run_agent_present(engagement_id: str, run_id: str) -> bool:
+        try:
+            snapshot = current_engagement_agent_runtime(engagement_id)
+        except Exception:  # noqa: BLE001 - best-effort projection guard.
+            return False
+        return any(
+            task.host_run_id == run_id and bool(task.metadata.get("host_stage_run_agent"))
+            for task in snapshot.tasks
+        )
+
     def _evaluate_host_stage_node(
         *,
         engagement_id: str,
@@ -25450,7 +25619,7 @@ def create_app(
                     evidence_ref_ids=tuple(_strings_from_any(kwargs.get("evidence_refs"))),
                     metadata=metadata,
                 )
-                if project_tool_loop
+                if project_tool_loop and not _host_stage_run_agent_present(engagement_id, run_id)
                 else ()
             )
             return _host_stage_node_execution(
@@ -33660,6 +33829,29 @@ def _host_stage_requires_explicit_runtime_start(state: HostPentestStageState) ->
     if bool(state.metadata.get("execution_requested")):
         return False
     return "host_runtime_start" in set(state.pending_gate_ids)
+
+
+def _host_stage_run_agent_task_status(
+    state: HostPentestStageState,
+) -> Literal["ready", "waiting_user", "blocked", "completed", "running"]:
+    # Claimability of the persistent per-run run agent.  The run agent is
+    # ready only when LangGraph has released a worker-owned node; human-gate
+    # nodes and pending gates park it in waiting_user, and a terminal run
+    # completes it.  One task per run makes same-run serialization structural
+    # instead of scheduler policy.
+    if state.status == "completed":
+        return "completed"
+    if state.status == "blocked":
+        return "blocked"
+    if state.status == "waiting_user":
+        return "waiting_user"
+    phase = state.phase or "host_context_bootstrap"
+    pending = set(state.pending_gate_ids)
+    if phase in {"host_high_risk_gate", "host_checkpoint_resume"} or any(
+        marker in pending for marker in ("host_high_risk_action", "resume_or_fork")
+    ):
+        return "waiting_user"
+    return "ready"
 
 
 def _host_stage_node_waits_for_runtime_start(state: HostPentestStageState, node_id: str) -> bool:

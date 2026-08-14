@@ -989,7 +989,14 @@ def claimable_task_from_snapshot(
         if not _task_dependencies_satisfied(task, task_by_id):
             skipped.append(task.task_id)
             continue
-        if _host_stage_node_of(task) in _HOST_PROBE_NODES and _web_branch_pending(snapshot):
+        if (
+            _host_stage_node_of(task) in _HOST_PROBE_NODES
+            and _web_branch_pending(snapshot)
+            and not bool(task.metadata.get("host_stage_run_agent"))
+        ):
+            # The web-branch ordering guard applies to individual node
+            # projections; the persistent run agent follows the LangGraph
+            # checkpoint, which already owns cross-branch ordering.
             skipped.append(task.task_id)
             continue
         if task.lease is not None and task.lease.status == "active":
@@ -1067,7 +1074,14 @@ def claimable_task_for_scheduler_tick(
         if not _task_dependencies_satisfied(task, task_by_id):
             skipped.append(task.task_id)
             continue
-        if _host_stage_node_of(task) in _HOST_PROBE_NODES and _web_branch_pending(snapshot):
+        if (
+            _host_stage_node_of(task) in _HOST_PROBE_NODES
+            and _web_branch_pending(snapshot)
+            and not bool(task.metadata.get("host_stage_run_agent"))
+        ):
+            # The web-branch ordering guard applies to individual node
+            # projections; the persistent run agent follows the LangGraph
+            # checkpoint, which already owns cross-branch ordering.
             skipped.append(task.task_id)
             continue
         if task.lease is not None and task.lease.status == "active":
@@ -1205,12 +1219,19 @@ def _task_has_unresolved_langgraph_gate(task: AgentRuntimeTask) -> bool:
     node_id = str(task.metadata.get("host_stage_node") or "").strip()
     gate_owned = bool(task.metadata.get("langgraph_gate_owned")) or bool(
         task.metadata.get("langgraph_gate_required")
-    ) or node_id in {
-        "host_high_risk_gate",
-        "l4_control_validation",
-        "l5_impact_validation",
-        "host_checkpoint_resume",
-    }
+    )
+    if not bool(task.metadata.get("host_stage_run_agent")):
+        # Node projections: gate nodes are owned by LangGraph unless the
+        # decision has already been consumed.
+        gate_owned = gate_owned or node_id in {
+            "host_high_risk_gate",
+            "l4_control_validation",
+            "l5_impact_validation",
+            "host_checkpoint_resume",
+        }
+    # The persistent run agent's gate state is driven by the materializer
+    # sync (waiting_user while a gate is pending, ready after approval), so a
+    # node-name heuristic must not re-block it here.
     if not gate_owned:
         return False
     return not bool(

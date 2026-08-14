@@ -88,7 +88,13 @@ def plan_worker_submissions(
             continue
         metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
         run_id = str(task.get("host_run_id") or "")
-        if metadata.get("host_stage_node") and run_id:
+        if metadata.get("host_stage_run_agent") and run_id:
+            # 1.3A: the persistent run-agent task is the only executable Host
+            # stage unit; node tasks are UI projections and create no demand.
+            run_demand.add(run_id)
+        elif metadata.get("host_stage_node") and run_id:
+            # Legacy node tasks still create demand while a run agent does not
+            # exist yet (migration safety), but never in parallel with one.
             run_demand.add(run_id)
         elif not metadata.get("host_stage_node"):
             lane_demand = True
@@ -816,7 +822,12 @@ def _runtime_task_metadata(task: dict[str, Any]) -> dict[str, Any]:
 
 def _is_host_graph_runtime_task(task: dict[str, Any]) -> bool:
     metadata = _runtime_task_metadata(task)
-    return bool(str(metadata.get("host_stage_node") or "").strip())
+    if bool(str(metadata.get("host_stage_node") or "").strip()):
+        return True
+    # 1.3A: the run-agent task reports with host_stage_node mirroring the
+    # current node, but recognize the task kind itself so graph continuation
+    # survives even if a report lost the node mirror.
+    return bool(metadata.get("host_stage_run_agent") and str(task.get("host_run_id") or "").strip())
 
 
 def _is_global_graph_runtime_task(task: dict[str, Any]) -> bool:

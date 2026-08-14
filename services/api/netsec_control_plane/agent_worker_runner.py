@@ -7572,6 +7572,13 @@ def _post_tool_loop_turn(
                 "task_agent_role": task.get("agent_role"),
                 "task_worker_kind": task.get("worker_kind"),
                 "host_run_id": task.get("host_run_id"),
+                # The run-agent task carries the current Host stage node in its
+                # own metadata (refreshed by the control plane on each graph
+                # advance); mirror it on every committed turn so the daemon can
+                # continue the authoritative graph after the worker reports.
+                "host_stage_node": str(
+                    (task.get("metadata") or {}).get("host_stage_node") or ""
+                ),
                 "worker_runner": "agent_worker_runner",
                 "worker_lease_id": lease_id,
                 "task_metadata_slice": {
