@@ -164,6 +164,7 @@ class SqlControlPlaneStore:
         if not database_url.strip():
             raise ValueError("database_url must not be empty")
         self.database_url = database_url
+        self._mutation_version = 0
         connect_args: dict[str, Any] = {}
         poolclass: Any = None
         if database_url.startswith("sqlite"):
@@ -832,6 +833,10 @@ class SqlControlPlaneStore:
                 updated_at=_coerce_datetime(row["updated_at"]),
             )
 
+    @property
+    def mutation_version(self) -> int:
+        return self._mutation_version
+
     def append_event(
         self,
         engagement_id: str,
@@ -845,6 +850,10 @@ class SqlControlPlaneStore:
         graph_run_id: str | None = None,
         evidence_refs: tuple[EvidenceReference, ...] = (),
     ) -> AgentEvent:
+        from netsec_control_plane.store import _VIEW_CACHE_INVALIDATING_EVENT_PREFIXES
+
+        if event_type.startswith(_VIEW_CACHE_INVALIDATING_EVENT_PREFIXES):
+            self._mutation_version += 1
         with self.engine.begin() as conn:
             self._get_engagement(conn, engagement_id)
             return self._append_event(

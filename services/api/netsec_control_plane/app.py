@@ -4615,6 +4615,12 @@ def create_app(
                 and now - cached[0] <= _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS
             ):
                 return cached[2], cached[3]
+        # A projection recompute means the event signature changed (or the
+        # cache aged out).  Drop the product list caches so archived/restored
+        # conversations, new missions and phase transitions become visible
+        # immediately instead of lingering behind their TTL.
+        conversations_view_cache.invalidate()
+        missions_view_cache.invalidate()
         events = active_store.list_recent_events(engagement_id, limit=1000)
         projection = build_mission_control_projection(
             engagement=engagement,
@@ -4674,7 +4680,7 @@ def create_app(
         include_archived: bool = Query(default=False),
     ) -> AgentConversationListResponse:
         if not include_archived:
-            cached = conversations_view_cache.get_single()
+            cached = conversations_view_cache.get_single(active_store.mutation_version)
             if cached is not None:
                 return cached
         records = active_store.list_engagements()
@@ -4698,12 +4704,12 @@ def create_app(
             )
         )
         if not include_archived:
-            conversations_view_cache.set_single(result)
+            conversations_view_cache.set_single(result, active_store.mutation_version)
         return result
 
     @app.get("/missions", response_model=MissionListResponse)
     def list_missions() -> MissionListResponse:
-        cached = missions_view_cache.get_single()
+        cached = missions_view_cache.get_single(active_store.mutation_version)
         if cached is not None:
             return cached
         records = active_store.list_engagements()
@@ -4717,7 +4723,7 @@ def create_app(
         result = MissionListResponse(
             missions=tuple(sorted(missions, key=lambda item: (item.updated_at, item.created_at), reverse=True))
         )
-        missions_view_cache.set_single(result)
+        missions_view_cache.set_single(result, active_store.mutation_version)
         return result
 
     @app.get("/engagements/{engagement_id}/missions", response_model=MissionListResponse)
@@ -4846,6 +4852,8 @@ def create_app(
             ),
             None,
         )
+        conversations_view_cache.invalidate()
+        missions_view_cache.invalidate()
         event = active_store.append_event(
             engagement_id,
             event_type="conversation.archived",
@@ -4887,6 +4895,8 @@ def create_app(
             ),
             None,
         )
+        conversations_view_cache.invalidate()
+        missions_view_cache.invalidate()
         active_store.append_event(
             engagement_id,
             event_type="conversation.restored",
@@ -11604,7 +11614,7 @@ def create_app(
 
     @app.get("/engagements", response_model=EngagementListResponse)
     def list_engagements() -> EngagementListResponse:
-        cached = engagements_view_cache.get_single()
+        cached = engagements_view_cache.get_single(active_store.mutation_version)
         if cached is not None:
             return cached
         try:
@@ -11626,7 +11636,7 @@ def create_app(
         with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
             summaries = tuple(pool.map(_build_engagement_summary, records))
         result = EngagementListResponse(engagements=summaries)
-        engagements_view_cache.set_single(result)
+        engagements_view_cache.set_single(result, active_store.mutation_version)
         return result
 
     @app.post("/engagements", response_model=EngagementResponse)
@@ -34932,17 +34942,21 @@ class _AppScopedViewCache:
         self._keyed: dict[str, tuple[float, Any]] = {}
         self._lock = threading.Lock()
 
-    def get_single(self) -> Any | None:
+    def get_single(self, version: int) -> Any | None:
         with self._lock:
             cached = self._single
-            if cached is not None and time.monotonic() - cached[0] <= self._max_age_seconds:
+            if (
+                cached is not None
+                and cached[0] == version
+                and time.monotonic() - cached[2] <= self._max_age_seconds
+            ):
                 return cached[1]
             self._single = None
             return None
 
-    def set_single(self, value: Any) -> None:
+    def set_single(self, value: Any, version: int) -> None:
         with self._lock:
-            self._single = (time.monotonic(), value)
+            self._single = (version, value, time.monotonic())
 
     def get(self, key: str) -> Any | None:
         with self._lock:

@@ -149,6 +149,33 @@ class EngagementDeleteResult:
     cancelled_task_ids: tuple[str, ...] = field(default_factory=tuple)
 
 
+# Event prefixes whose append changes the product conversations/missions
+# view.  A store-level mutation counter keyed on these lets app list caches
+# invalidate automatically on any relevant write, without enumerating every
+# mutation handler.
+_VIEW_CACHE_INVALIDATING_EVENT_PREFIXES = (
+    "assets.",
+    "web_surface.",
+    "passive_discovery.",
+    "host_run.",
+    "web_assessment",
+    "engagement.",
+    "scope.",
+    "operator_intake",
+    "stage1",
+    "flow_state",
+    "report.",
+    "conversation.",
+    "agent_runtime.task_created",
+    "agent_runtime.task_leased",
+    "agent_runtime.task_updated",
+    "agent_runtime.task_released",
+    "agent_runtime.session_",
+    "action_request.",
+    "agent_framework.graph_run",
+)
+
+
 class ControlPlaneStore(Protocol):
     def create_engagement(self, request: EngagementCreateRequest) -> EngagementRecord: ...
 
@@ -279,6 +306,9 @@ class ControlPlaneStore(Protocol):
 
     def get_web_assessment(self, engagement_id: str) -> WebAssessmentRecord | None: ...
 
+    @property
+    def mutation_version(self) -> int: ...
+
     def append_event(
         self,
         engagement_id: str,
@@ -313,6 +343,7 @@ class InMemoryControlPlaneStore:
     """Append-only control-plane state store used before PostgreSQL persistence lands."""
 
     def __init__(self) -> None:
+        self._mutation_version = 0
         self._engagements: dict[str, EngagementRecord] = {}
         self._assets: dict[str, dict[str, Asset]] = {}
         self._events: dict[str, list[AgentEvent]] = {}
@@ -741,6 +772,10 @@ class InMemoryControlPlaneStore:
         self.get_engagement(engagement_id)
         return self._web_assessments.get(engagement_id)
 
+    @property
+    def mutation_version(self) -> int:
+        return self._mutation_version
+
     def append_event(
         self,
         engagement_id: str,
@@ -756,6 +791,8 @@ class InMemoryControlPlaneStore:
     ) -> AgentEvent:
         if engagement_id not in self._events:
             raise ContractViolation(f"unknown engagement {engagement_id}")
+        if event_type.startswith(_VIEW_CACHE_INVALIDATING_EVENT_PREFIXES):
+            self._mutation_version += 1
         event = AgentEvent(
             event_id=f"evt_{uuid4().hex}",
             engagement_id=engagement_id,

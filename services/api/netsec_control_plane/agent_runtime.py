@@ -2242,12 +2242,12 @@ def _session_is_explicitly_paused(events: tuple[AgentEvent, ...], session_id: st
 def _archived_session_ids(events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
     archived: dict[str, bool] = {}
     for event in events:
-        if event.event_type == "agent_runtime.session_archived":
-            session_id = str(event.payload.get("session_id") or "").strip()
+        if event.event_type in {"agent_runtime.session_archived", "conversation.archived"}:
+            session_id = str(event.payload.get("session_id") or "").strip() or str(event.conversation_id or "").strip()
             if session_id:
                 archived[session_id] = True
-        elif event.event_type == "agent_runtime.session_restored":
-            session_id = str(event.payload.get("session_id") or "").strip()
+        elif event.event_type in {"agent_runtime.session_restored", "conversation.restored"}:
+            session_id = str(event.payload.get("session_id") or "").strip() or str(event.conversation_id or "").strip()
             if session_id:
                 archived[session_id] = False
     return tuple(sorted(session_id for session_id, value in archived.items() if value))
