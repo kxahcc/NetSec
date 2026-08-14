@@ -5313,6 +5313,60 @@ def test_agent_runtime_reaps_expired_leases_into_release_events() -> None:
     assert events[0].payload["metadata"]["reaped_by_scheduler"] is True
 
 
+def test_agent_runtime_reap_endpoint_accepts_embedded_daemon_payload() -> None:
+    # AgentRuntimeLeaseSweepRequest is extra=forbid; a historical
+    # ``sweep_expired`` key made every daemon reap 422 and stale leases parked
+    # host runs as running forever.
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-reap-http-1", root_domains=("example.test",))
+    )
+    now = datetime(2026, 7, 23, 9, 0, tzinfo=timezone.utc)
+    expired = AgentRuntimeTask(
+        task_id="task.reap.http.1",
+        engagement_id="eng-reap-http-1",
+        agent_role="web_asset_intelligence",
+        title="Expired HTTP reap task",
+        objective="Verify the embedded daemon reap payload is schema-valid.",
+        status="running",
+        phase="web_surface",
+        worker_kind="web_surface",
+        priority=80,
+        lease=AgentRuntimeTaskLease(
+            lease_id="lease.reap.http.1",
+            task_id="task.reap.http.1",
+            worker_id="embedded_agent_worker",
+            holder_id="embedded_agent_worker",
+            status="expired",
+            acquired_at=now,
+            heartbeat_at=now,
+            expires_at=now,
+        ),
+        context_fingerprint="ctx-reap-http-1",
+        session_id="session.reap.http.1",
+        next_action="resume after reap",
+        created_at=now,
+        updated_at=now,
+    )
+    store.append_event(
+        "eng-reap-http-1",
+        event_type="agent_runtime.task_created",
+        actor="test",
+        payload={"task": expired.model_dump(mode="json")},
+    )
+    response = client.post(
+        "/engagements/eng-reap-http-1/agent-runtime:reap-expired-leases",
+        json={
+            "actor_id": "embedded_agent_worker",
+            "reason": "daemon poll reaps stale leases before the next claim",
+            "task_ids": [],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["expired_task_ids"] == ["task.reap.http.1"]
+
+
 def test_control_plane_api_evaluates_agent_proposals_against_autonomy_envelope() -> None:
     client = TestClient(create_app())
     client.post(

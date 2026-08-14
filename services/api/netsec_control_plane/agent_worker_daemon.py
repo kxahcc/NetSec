@@ -390,7 +390,10 @@ class AgentWorkerDaemon:
                 {
                     "actor_id": "embedded_agent_worker",
                     "reason": "daemon poll reaps stale leases before the next claim",
-                    "sweep_expired": True,
+                    # AgentRuntimeLeaseSweepRequest is extra=forbid: sending
+                    # unknown keys made every reap 422 and stale leases were
+                    # never released, parking runs as "running" forever.
+                    "task_ids": [],
                 },
             )
         except Exception:  # noqa: BLE001 - reap is best-effort per poll.
