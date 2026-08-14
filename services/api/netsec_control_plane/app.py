@@ -4578,21 +4578,28 @@ def create_app(
                 prebuilt_explicit_tasks=prebuilt,
             )
         else:
+            # No warm incremental projection (e.g. process restart): the
+            # 600-event recent window is NOT enough to rebuild explicit
+            # tasks -- early task_created events for persistent run agents
+            # fall outside it and the run agent vanishes from the snapshot,
+            # so the daemon can never claim the node (deadlock).  Rebuild
+            # from the full event ledger once, then keep the projection warm.
+            rebuild_events = active_store.list_events(engagement_id) or events
             result = build_current_engagement_agent_runtime(
                 engagement_id=engagement_id,
                 engagement=engagement,
                 assets=assets,
                 assessment=assessment,
                 host_runs=host_runs,
-                events=events,
+                events=rebuild_events,
                 lightweight=lightweight,
             )
-            if events:
+            if rebuild_events:
                 from .agent_runtime import AgentRuntimeContextWindow
 
                 explicit = build_runtime_explicit_tasks(
                     engagement_id=engagement_id,
-                    events=events,
+                    events=rebuild_events,
                     current_phase=result.current_phase,
                     context_window=AgentRuntimeContextWindow(
                         schema_version="netsec.agent_context_window/1",
@@ -4612,7 +4619,7 @@ def create_app(
                 _store_runtime_projection(
                     engagement_id,
                     explicit,
-                    watermark=str(getattr(events[-1], "event_id", "") or ""),
+                    watermark=str(getattr(rebuild_events[-1], "event_id", "") or ""),
                     current_phase=result.current_phase,
                 )
         with _agent_runtime_cache_lock:

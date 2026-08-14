@@ -87,6 +87,73 @@ def _events(store, engagement_id: str, count: int):
     return tuple(events)
 
 
+def test_cold_projection_rebuilds_from_full_events_beyond_600_window() -> None:
+    """A process restart loses the in-memory projection; the rebuild must NOT
+    use only the 600-event recent window, or early task_created events for
+    persistent run agents fall outside it and the daemon deadlocks."""
+    from netsec_control_plane import InMemoryControlPlaneStore
+    from netsec_control_plane.engagements import EngagementCreateRequest
+
+    store = InMemoryControlPlaneStore()
+    engagement_id = "eng-proj-cold-1"
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id=engagement_id, root_domains=("example.test",))
+    )
+    # A run-agent style task created FIRST, well outside any 600-event window.
+    run_agent = task_from_create_request(
+        engagement_id=engagement_id,
+        current_phase="host_context_bootstrap",
+        request=AgentRuntimeTaskCreateRequest(
+            agent_role="host_pentest",
+            status="ready",
+            mission_id="mission-1",
+            conversation_id="conv-run-agent",
+            graph_run_id="graph-1",
+            parent_mission_id="",
+            title="Coordinate Host Pentest proof-loop",
+            objective="Drive Stage 2",
+            phase="host_context_bootstrap",
+            worker_kind="host_pentest",
+            parent_task_id=None,
+            target_asset_ids=("asset-1",),
+            host_run_id="host-run-1",
+            context_fingerprint="",
+            priority=92,
+            actor_id="agent_worker",
+            metadata={
+                "host_stage_run_agent": True,
+                "execution_owner": "agent_worker",
+                "source": "agent_framework_service_handler",
+            },
+        ),
+    )
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.task_created",
+        actor="agent_worker",
+        payload={"task": run_agent.model_dump(mode="json"), "source": "agent_framework_service_handler"},
+    )
+    # 700 filler task events push the run-agent creation far outside a
+    # 600-event window.
+    _events(store, engagement_id, 700)
+    from fastapi.testclient import TestClient
+
+    from netsec_control_plane import create_app
+
+    client = TestClient(create_app(store=store))
+    resp = client.get(f"/engagements/{engagement_id}/agent-runtime")
+    assert resp.status_code == 200
+    tasks = resp.json()["tasks"]
+    run_agents = [
+        task
+        for task in tasks
+        if (task.get("metadata") or {}).get("host_stage_run_agent") is True
+    ]
+    assert len(run_agents) == 1, [t.get("task_id") for t in tasks if t.get("metadata", {}).get("execution_owner") == "agent_worker"]
+    assert run_agents[0]["task_id"] == run_agent.task_id
+    assert run_agents[0]["status"] == "ready"
+
+
 def test_incremental_projection_matches_full_replay() -> None:
     from netsec_control_plane import InMemoryControlPlaneStore
     from netsec_control_plane.engagements import EngagementCreateRequest
