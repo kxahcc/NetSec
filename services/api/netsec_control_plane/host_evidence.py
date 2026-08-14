@@ -123,11 +123,19 @@ def build_host_run_evidence_sync_record(
     evidence_refs = _sort_evidence_refs(
         ref for event in scoped_events for ref in event.evidence_refs
     )
+    # Strix parity: every Tool-Runtime-signed observation is durable attempt
+    # evidence, independent of model-authored acceptance.  The model can
+    # never claim a tool ran if the tool adapter did not sign an envelope;
+    # keeping those refs in the Host proof package makes tool attempts
+    # auditable even when the final response omits evidence_ref_ids.
+    envelope_evidence_refs = _sort_evidence_refs(
+        ref for envelope in envelopes for ref in envelope.evidence_refs
+    )
     envelope_artifacts = _artifact_summaries(envelopes)
     filesystem_artifacts = _filesystem_artifact_summaries(host_run, recovery)
     artifacts = _merge_artifact_summaries(envelope_artifacts, filesystem_artifacts)
     filesystem_refs = _filesystem_evidence_refs(host_run, filesystem_artifacts)
-    evidence_refs = _sort_evidence_refs((*evidence_refs, *filesystem_refs))
+    evidence_refs = _sort_evidence_refs((*evidence_refs, *envelope_evidence_refs, *filesystem_refs))
     snapshot_check = recovery.snapshot_check or HostRunSnapshotCheck()
     warnings: list[str] = []
     if not scoped_events:

@@ -6953,6 +6953,105 @@ def test_control_plane_api_syncs_host_evidence_into_evidence_and_report() -> Non
         assert "host_pentest" in report.json()["markdown"]
 
 
+def test_host_evidence_sync_collects_observation_evidence_without_accepted_claim() -> None:
+    """Tool-Runtime-signed observations are durable attempt evidence.
+
+    Strix parity: even when the model never cites evidence_ref_ids in its
+    final response, every tool envelope signed by an adapter must land in
+    the Host proof package so attempts are auditable and reports can cite
+    them. Accepted (finding-level) proof remains a separate path.
+    """
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-host-ev-obs-1", root_domains=("example.test",))
+    )
+    discovered = store.ingest_discovered_assets(
+        engagement.engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value="www.example.test",
+                source_id="manual-obs-1",
+                source_type="operator_manual",
+            ),
+        ),
+    )
+    asset_id = discovered.assets[0].asset_id
+    store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+    record = store.get_engagement(engagement.engagement_id)
+    handoff = PentestHandoff(
+        handoff_id="handoff-host-ev-obs-1",
+        source_package_id="pkg-host-ev-obs-1",
+        target=PentestTarget(asset_id=asset_id, host="www.example.test"),
+        approved_asset_ids=(asset_id,),
+        scope_snapshot=record.scope_snapshot,
+        run_isolation=RunIsolation(
+            run_namespace="host-ev-obs-1",
+            evidence_namespace="evidence-host-ev-obs-1",
+            approval_queue_id="approval-host-ev-obs-1",
+        ),
+    )
+    host_run = HostRunRecord(
+        run_id="host-ev-obs-1",
+        engagement_id=engagement.engagement_id,
+        handoff=handoff,
+    )
+    store.create_host_run(host_run, actor="operator")
+    observation = EvidenceReference(
+        evidence_id="ev-obs-tool-1",
+        stage=EvidenceStage.HOST_PENTEST,
+        target_binding=TargetBinding(
+            asset_id=asset_id,
+            domain="www.example.test",
+            service="https",
+            port=443,
+            run_id="host-ev-obs-1",
+        ),
+        artifact_uri="runtime/evidence/host-ev-obs-1/curl.json",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+    envelope = ToolResultEnvelope(
+        envelope_id="toolenv-obs-1",
+        engagement_id=engagement.engagement_id,
+        run_id="host-ev-obs-1",
+        agent_role="host_pentest",
+        worker_kind="host_pentest",
+        tool_id="curl_http_probe",
+        tool_family="http",
+        status="success",
+        summary="Observation signed by the tool adapter; the model never claimed it.",
+        target_binding=observation.target_binding,
+        evidence_level="observation",
+        evidence_refs=(observation,),
+    )
+    store.append_event(
+        engagement.engagement_id,
+        event_type="agent_runtime.tool_loop_turn_recorded",
+        actor="host_worker",
+        run_id="host-ev-obs-1",
+        mission_id="mission-host-ev-obs-1",
+        payload={
+            "schema_version": "netsec.agent_tool_loop_turn/1",
+            "turn_id": "tool_loop_turn.eng-host-ev-obs-1.obs",
+            "task_id": "task.host.obs",
+            "host_run_id": "host-ev-obs-1",
+            "turn_index": 1,
+            "status": "running",
+            "tool_result_envelopes": [envelope.model_dump(mode="json")],
+            "evidence_refs": [],
+            "observation_evidence_ref_ids": ["ev-obs-tool-1"],
+        },
+    )
+    client = TestClient(create_app(store=store))
+    sync = client.post(
+        f"/engagements/{engagement.engagement_id}/host-runs/host-ev-obs-1:sync-evidence",
+        json={"actor_id": "operator"},
+    )
+    assert sync.status_code == 200, sync.text
+    ref_ids = [ref["evidence_id"] for ref in sync.json()["sync"]["evidence_refs"]]
+    assert "ev-obs-tool-1" in ref_ids
+
+
 def test_control_plane_api_returns_latest_web_assessment_status() -> None:
     store = InMemoryControlPlaneStore()
     engagement = store.create_engagement(
