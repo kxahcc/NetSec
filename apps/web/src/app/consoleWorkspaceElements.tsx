@@ -517,6 +517,11 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         }
         hostEvidenceProps={{
           hostModelReady: ctx.hostModelReady,
+          runAgentTask: ctx.agentRuntime?.tasks?.find(
+            (task) =>
+              Boolean(task.metadata?.host_stage_run_agent) &&
+              task.host_run_id === ctx.selectedHostRunId,
+          ) || null,
           selectedSkillRefs: ctx.selectedSkillRefs,
           selectedHostRun: ctx.selectedHostRun,
           hostRunTargetLabel,

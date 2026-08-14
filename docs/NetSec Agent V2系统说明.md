@@ -239,6 +239,19 @@ Host Mission 按单个批准目标隔离，使服务观察、漏洞假设、工�
 
 子 Agent 生命周期有平台兜底：预算耗尽或 watchdog 超时置为失败并生成结构化失败报告投递父级，而不是静默重试。父级验收证据时按子 Agent id 记账并产生 `agent_graph.evidence_accepted` 审计事件，多个子 Agent 并发完成不会互相覆盖。并行状态的一致性由平台自动检查：悬空 Agent、消息投递到未注册对象、长期无消息的“饿死”Agent 都会在一致性报告中暴露，帮助在结果被信任前发现协作缺陷。
 
+### 6.1 有界编排者：Run Agent（Stage 2）
+
+“有界编排者 = Run Agent”不是把 Supervisor 合并掉，而是把 Stage 2 的执行权从“全局调度”拆到“每个 Host Run 一个持久推进者”：
+
+- **Supervisor** 仍是可配置的模型角色，负责 Stage 1 的任务调度与汇总、跨阶段决策；它不直接推进 Stage 2 节点。
+- **Run Agent** 是 Stage 2 的执行编排机制（不是可配置的模型角色）：每个 Host Run 有一个持久 Run Agent 任务（`host_stage_run_agent`），持有该 Run 的 checkpoint、租约与滚动上下文，串行推进自己的节点（bootstrap → Web 分支/端口主线 → PoC → 证据评审 → 报告恢复）；不同 Run 之间并行，同一 Run 内严格串行。节点任务只是 UI 投影，不再参与 claim。
+- **Evidence Judge** 保持独立裁判，不并入 Run Agent 的自我汇总。
+- 前端 Host 页在运行阶段展示 Run Agent 状态卡（当前节点 / 状态 / 租约 / 心跳 / 轮次 / 证据数）；设置→模型的角色列表不包含 Run Agent，因为它不是模型角色。
+
+### 6.2 预置子 Agent Profile
+
+`agent_spawn(profile=...)` 可引用 8 个内置专家 Profile：subdomain_recon（被动子域发现）、web_surface_prober（Web 攻击面探测）、sql_injection_validator（SQLi 通道验证）、xss_validator（XSS 验证）、evidence_reviewer（证据复核）、knowledge_deep_dive（知识深挖）、access_strategy_researcher（登录墙/验证墙访问策略）、web_access_control_validator（IDOR/越权/敏感数据验证）。每个 Profile 绑定模型角色、worker 契约、工具集、轮次上限，并可选绑定完成契约（`result_schema`，agent_finish 时强制校验）与独立预算（轮次/Token/墙钟/TTL）；子 Agent 证据写入自己的命名空间，父级按子 Agent id 验收合并并产生 `agent_graph.evidence_accepted` 审计事件。可在“设置 > 子 Agent”停用、调整或恢复默认。
+
 ## 7. 系统对象
 
 | 对象 | 说明 |

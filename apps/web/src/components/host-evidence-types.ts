@@ -1,6 +1,7 @@
 import type { Dispatch, SetStateAction } from "react";
 
 import type {
+  AgentRuntimeTask,
   AgentRuntimeTaskExecutionEnvelopeResponse,
   EvidenceReference,
   HostEvidenceArtifactSummary,
@@ -18,6 +19,8 @@ export type ProductActionRunner = RunAction;
 
 export interface HostEvidencePanelProps {
   hostModelReady: boolean;
+  /** Persistent Stage-2 run agent task (metadata.host_stage_run_agent). */
+  runAgentTask: AgentRuntimeTask | null;
   selectedSkillRefs: string[];
   selectedHostRun: HostRunRecord | null;
   hostRunTargetLabel: (run: HostRunRecord) => string;

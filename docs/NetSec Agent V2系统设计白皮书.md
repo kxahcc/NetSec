@@ -681,6 +681,35 @@ flowchart LR
 
 整体执行模型是“确定性三层骨架 + 有界编排者 Agent”，而不是一个全局总 Supervisor 替所有决策把关：`operator_intake` 理解目标并进入 Stage 1 / Stage 2 子图。Stage 1 的任务级并行由 Supervisor 负责阶段调度与结果汇总；Stage 2 的每个 Host Run 由持久 Run Agent 充当有界编排者——它持有该 Run 的 checkpoint、租约与滚动上下文，串行推进自己的节点，多个 Run 之间并行；Evidence Judge 是独立裁判，不并入 Run Agent 的自我汇总。在每个 Agent 内部，Worker 微循环就是标准 ReAct Loop。Evaluator-Optimizer 以正式形态内建：Evidence Judge、停滞检测与 EvalReport 共同构成评估器，输出反馈（repair_actions、偏差记录、评估驱动路由）作为优化器输入，驱动“换工具、换假设、修复或降级”的闭环。并行执行统一经过显式 Join：只读工具批并行后按原顺序合并，子 Agent 完成报告经 `agent_finish` 汇总并由父级验收证据，全部后代终态后才继续图推进。
 
+### 10.9 多角色参与矩阵与预置子 Agent Profile
+
+多角色不是把同一模型复制多份，而是按“阶段职责 × 执行边界”分工。下表说明每个角色/执行体在哪个阶段参与、做什么，以及与 Stage 2 有界编排者（Run Agent）的关系：
+
+| 角色 / 执行体 | 参与阶段 | 职责 | 与 Run Agent 的关系 |
+| --- | --- | --- | --- |
+| Supervisor | Stage 1 全程、Stage 2 门与报告边界 | 理解用户目标、阶段调度、跨阶段决策与结果汇总 | 不直接推进 Stage 2 节点；Stage 2 的推进者是 Run Agent |
+| Web Asset Intelligence | Stage 1 资产发现、Web Surface、安全验证 | 资产/边界判断、攻击面与候选发现 | 可作为子 Agent Profile 的模型角色（如 web_surface_prober、access_strategy_researcher） |
+| Host Pentest | Stage 2 主模型角色 | 主机服务验证、漏洞假设、L1–L5 proof-loop 的模型决策 | Run Agent 按该角色配置 provider/模型并串行推进节点 |
+| Knowledge | 任意阶段的检索增强 | Query Rewrite、知识检索、图谱候选提取 | 子 Agent Profile knowledge_deep_dive 使用该角色 |
+| Evidence Judge | 节点边界 | 证据等级判定、降级、修复路由、独立复核 | 独立裁判，不并入 Run Agent 的自我汇总 |
+| Skill Distiller / Reviewer | 经验沉淀 | 从成功任务提取、审核测试经验 | 独立 worker，不占 Run Agent 槽位 |
+| **Run Agent（有界编排者）** | Stage 2 每个 Host Run | 持有一个 Run 的 checkpoint、租约与滚动上下文，串行推进该 Run 的节点，多 Run 并行 | **不是可配置的模型角色**：它是 Stage 2 的执行编排机制；设置→模型中的角色列表不需要、也不应该出现它 |
+
+系统内置 8 个可被 `agent_spawn(profile=...)` 引用的专家 Profile；Profile 决定“专家如何组装”（角色、worker 契约、工具集、轮次上限、完成契约与独立预算），模型仍负责“是否拆、拆什么、具体任务”：
+
+| Profile | 名称 | 角色 / worker | 关键工具 | 轮次上限 | 完成契约 / 预算 |
+| --- | --- | --- | --- | --- | --- |
+| `subdomain_recon` | Subdomain Recon Specialist | web_asset_intelligence / passive_recon | subfinder、amass_passive、httpx_probe | 8 | 无额外契约 |
+| `web_surface_prober` | Web Surface Prober | web_asset_intelligence / web_surface | httpx_probe、whatweb_fingerprint、curl_http_probe、wafw00f | 8 | 无额外契约 |
+| `sql_injection_validator` | SQLi Channel Validator | web_asset_intelligence / safe_validation | sqlmap_safe_probe、curl_http_probe、httpx_probe | 8 | result_schema：require_findings、min_summary_chars=20、finding_prefix=evidence: |
+| `xss_validator` | XSS Channel Validator | web_asset_intelligence / safe_validation | browser_verify、curl_http_probe、httpx_probe | 8 | 无额外契约 |
+| `evidence_reviewer` | Evidence Reviewer | evidence_judge / evidence_judge | resource_read、knowledge_search | 6 | 无额外契约 |
+| `knowledge_deep_dive` | Knowledge Deep-Dive Specialist | knowledge / knowledge_retriever | knowledge_search、knowledge_get_chunk、knowledge_graph_expand | 6 | 无额外契约 |
+| `access_strategy_researcher` | Access Strategy Researcher | web_asset_intelligence / web_surface | online_search、resource_read、curl_http_probe、browser_challenge_solve | 10 | 无额外契约 |
+| `web_access_control_validator` | Web Access-Control Validator | web_asset_intelligence / safe_validation | curl_http_probe、httpx_probe、browser_verify、resource_read | 10 | 无额外契约 |
+
+每个 Profile 的独立预算（单次/总轮次、Token、墙钟、工具墙钟、TTL）可在“设置 > 子 Agent”查看与调整；0 表示继承角色默认。完成契约在 `agent_finish` 时由控制面强制校验，证据引用必须落在子 Agent 自己的命名空间内。
+
 ## 11. 学习闭环与遥测
 
 ### 11.1 学习闭环
