@@ -2273,7 +2273,7 @@ tools:
       inherit_context: optional_boolean
       reason: optional_text
     output_parser: generic_command_summary
-    notes: "Spawn a specialist child Agent for a focused subtask. Optionally reference a system profile (subdomain_recon, web_surface_prober, access_strategy_researcher, sql_injection_validator, xss_validator, web_access_control_validator, evidence_reviewer, knowledge_deep_dive) to get a certified role, worker contract and tool hints; the model still supplies the concrete task. The child inherits the parent's scope snapshot, risk mode, budget and evidence namespace; out-of-scope tool calls remain blocked by policy. Call agent_view_graph first to avoid duplicates, and use 1-3 related skills (max 5)."
+    notes: "Spawn a specialist child Agent for a focused subtask. Optionally reference a system profile (subdomain_recon, web_surface_prober, access_strategy_researcher, sql_injection_validator, xss_validator, web_access_control_validator, evidence_reviewer, knowledge_deep_dive) to get a certified role, worker contract and tool hints; the model still supplies the concrete task. The child receives a structured parent_context (task book, scope/risk, parent_known facts, do_not_repeat, result_where, references) instead of a truncated transcript; pass inherit_context:true only when the child genuinely needs more parent memory rows. The child also gets its own evidence namespace, budget and risk mode; out-of-scope tool calls remain blocked by policy. Call agent_view_graph first to avoid duplicates, and use 1-3 related skills (max 5)."
 
   - id: agent_send_message
     binary: internal

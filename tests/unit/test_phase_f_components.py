@@ -17,6 +17,7 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     AgentWorkerRunnerConfig,
     _apply_subagent_budget_to_config,
     _apply_subagent_token_budget,
+    _build_parent_context,
     _enforce_fingerprint_cve_step,
     _initial_messages,
     _normalize_final_agent_response,
@@ -724,6 +725,91 @@ def test_runtime_inbox_append_merge_persists_both_messages() -> None:
     inbox = [str(item) for item in task["metadata"].get("agent_inbox_messages", [])]
     assert inbox == ["first message", "second message"]
     assert [str(item) for item in task["metadata"].get("agent_inbox_message_ids", [])] == ["msg-1", "msg-2"]
+
+
+def test_parent_context_is_structured_and_injected_into_child() -> None:
+    envelope = {
+        "agent_role": "web_asset_intelligence",
+        "node_id": "subagent",
+        "node_phase": "subagent",
+        "system_prompt": "worker",
+        "task_prompt": "",
+        "response_contract": {},
+        "objective": "validate the login channel",
+        "scope_snapshot_id": "scope-123",
+        "risk_mode": "safe_mode",
+        "autonomy_mode": "bounded_exploration",
+        "conversation_memory": [
+            {"kind": "conclusion", "summary": "login wall detected at /login"},
+            {"kind": "conclusion", "summary": "credentials not found in public sources"},
+            {"kind": "conclusion", "summary": "third memory row"},
+        ],
+        "project_memory": [{"content": "project fact"}],
+    }
+    task = {"task_id": "task.parent", "objective": "validate the login channel", "metadata": {}}
+    context = _build_parent_context(envelope, task, inherit_context=False)
+    assert context["task_book"] == "validate the login channel"
+    assert context["scope"]["scope_snapshot_id"] == "scope-123"
+    assert context["scope"]["risk_mode"] == "safe_mode"
+    assert context["parent_known"][0]["summary"] == "login wall detected at /login"
+    assert "do_not_repeat" in context
+    assert "result_where" in context and "agent_finish" in context["result_where"]
+    assert "references" in context
+
+    task_with_context = {
+        "task_id": "task.child",
+        "metadata": {"parent_context": context},
+    }
+    messages = _initial_messages(
+        envelope={"agent_role": "subagent", "node_id": "subagent", "node_phase": "subagent", "system_prompt": "worker", "task_prompt": "", "response_contract": {}},
+        task=task_with_context,
+    )
+    user = json.loads(messages[1]["content"])
+    assert user["parent_context"]["task_book"] == "validate the login channel"
+    assert user["parent_context"]["parent_known"][0]["summary"] == "login wall detected at /login"
+
+
+def test_parent_context_inherit_true_includes_more_memory() -> None:
+    envelope = {
+        "agent_role": "web_asset_intelligence",
+        "node_id": "subagent",
+        "node_phase": "subagent",
+        "system_prompt": "worker",
+        "task_prompt": "",
+        "response_contract": {},
+        "conversation_memory": [
+            {"kind": "conclusion", "summary": f"row {index}"}
+            for index in range(20)
+        ],
+    }
+    task = {"task_id": "task.parent", "metadata": {}}
+    compact = _build_parent_context(envelope, task, inherit_context=False)
+    full = _build_parent_context(envelope, task, inherit_context=True)
+    assert len(compact["parent_known"]) == 4
+    assert len(full["parent_known"]) == 12
+    assert full["inherit_context"] is True
+
+
+def test_spawn_preserves_subagent_role_semantics() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-subrole-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    spawned = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={
+            "name": "child",
+            "task": "probe the login page",
+            "agent_role": "subagent",
+            "worker_kind": "subagent",
+            "actor_id": "operator",
+        },
+    )
+    assert spawned.status_code == 200
+    task_id = spawned.json()["result"]["task_id"]
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    child = next(item for item in runtime["tasks"] if item["task_id"] == task_id)
+    assert child["agent_role"] == "subagent"
+    assert child["worker_kind"] == "subagent"
 
 
 def test_g15_memory_delete_and_correct() -> None:

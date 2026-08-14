@@ -3448,14 +3448,16 @@ class _TaskToolRuntime:
                     request_arguments=arguments,
                 )
             if tool_id == "agent_spawn":
-                memory_rows = envelope.get("conversation_memory") or []
-                parent_context_summary = " | ".join(
-                    str(row.get("summary") or "")[:300] for row in memory_rows[:4]
+                # 2.5: structured parent context instead of a truncated text
+                # blob.  The child inherits scope/risk/task book, a compact
+                # list of facts the parent already established, what not to
+                # repeat, where results go, and the necessary refs.  With
+                # inherit_context=true more parent memory rows are included.
+                parent_context = _build_parent_context(
+                    envelope,
+                    task,
+                    inherit_context=bool(arguments.get("inherit_context", False)),
                 )
-                if not parent_context_summary:
-                    project_rows = envelope.get("project_memory") or []
-                    if project_rows:
-                        parent_context_summary = str(project_rows[0].get("content") or "")[:600]
                 response = self.client.post_json(
                     f"{base}/agents",
                     {
@@ -3489,7 +3491,7 @@ class _TaskToolRuntime:
                         "metadata": {
                             "spawned_by": current_agent_id,
                             "spawn_reason": str(arguments.get("reason") or ""),
-                            "parent_context_summary": parent_context_summary[:1200],
+                            "parent_context": parent_context,
                         },
                     },
                 )
@@ -7162,6 +7164,7 @@ def _initial_messages(
         ),
         "direct_tool_names": list(direct_tool_names),
         "subagent_completion_contract": _subagent_completion_contract(task),
+        "parent_context": _parent_context_from_task(task),
         **(
             {
                 "tool_catalog_refresh_note": (
@@ -7411,6 +7414,71 @@ def _initial_messages(
             }
         )
     return messages
+
+
+def _build_parent_context(
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    *,
+    inherit_context: bool = False,
+) -> dict[str, Any]:
+    """Structured parent context inherited by a spawned subagent (2.5).
+
+    Replaces the old 300-char text truncation with explicit fields the child
+    can reason about: what the parent already knows (dedupe), what must not
+    be repeated, where results go, and the references that stay valid.
+    """
+    memory_rows = envelope.get("conversation_memory") or []
+    if isinstance(memory_rows, (list, tuple)):
+        memory_rows = [
+            row for row in memory_rows if isinstance(row, dict) and str(row.get("summary") or "").strip()
+        ][: (12 if inherit_context else 4)]
+    parent_known = [
+        {
+            "kind": str(row.get("kind") or row.get("memory_type") or "memory"),
+            "summary": str(row.get("summary") or "")[:600],
+        }
+        for row in memory_rows
+    ]
+    project_rows = envelope.get("project_memory") or []
+    if isinstance(project_rows, (list, tuple)) and not parent_known:
+        parent_known = [
+            {"kind": "project", "summary": str(row.get("content") or "")[:600]}
+            for row in project_rows[:2]
+            if isinstance(row, dict)
+        ]
+    scope_snapshot_id = str(envelope.get("scope_snapshot_id") or "")
+    return {
+        "task_book": str(envelope.get("objective") or task.get("objective") or task.get("title") or ""),
+        "scope": {
+            "scope_snapshot_id": scope_snapshot_id,
+            "risk_mode": str(envelope.get("risk_mode") or ""),
+            "autonomy_mode": str(envelope.get("autonomy_mode") or ""),
+        },
+        "parent_known": parent_known[:12],
+        "do_not_repeat": [
+            "Re-discover the target/scope already bound by the parent.",
+            "Re-run probes whose evidence already exists in parent memory or the channel journal.",
+            "Repeat instructions the parent already established; focus only on your subtask.",
+        ],
+        "result_where": (
+            "Report results back to the parent with agent_finish: a structured result_summary, "
+            "findings, final_recommendations, and evidence_refs scoped under your own evidence "
+            "namespace (subagent:<agent_id>). The parent accepts and merges those refs."
+        ),
+        "references": [
+            f"parent_task_id={task.get('task_id') or ''}",
+            *(f"scope_snapshot_id={scope_snapshot_id}" if scope_snapshot_id else ()),
+        ],
+        "inherit_context": bool(inherit_context),
+    }
+
+
+def _parent_context_from_task(task: dict[str, Any]) -> dict[str, Any] | None:
+    """Structured parent context injected into a subagent's own context."""
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    context = metadata.get("parent_context")
+    return context if isinstance(context, dict) and context else None
 
 
 def _subagent_completion_contract(task: dict[str, Any]) -> dict[str, Any] | None:
