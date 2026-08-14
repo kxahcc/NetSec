@@ -9,6 +9,7 @@ import { useConsoleDataRefresh } from "./useConsoleDataRefresh";
 import { useConsoleActionBundles } from "./useConsoleActionBundles";
 import { useConsoleLifecycleEffects } from "./useConsoleLifecycleEffects";
 import { useRunAction } from "./useRunAction";
+import { useGlobalNotifications } from "./useGlobalNotifications";
 import { AppLayout } from "./layout";
 import { useActionFeedback } from "../product/feedback";
 import { useWorkspaceNavigation } from "../product/workspace-navigation";
@@ -18,6 +19,7 @@ import { WORKSPACE_ITEMS } from "../app-support";
 
 export default function App() {
   const { locale, responseLanguage, t, L } = useI18n();
+  useGlobalNotifications();
   const feedback = useActionFeedback();
   const queryClient = useQueryClient();
   const { activeWorkspace, activeWorkspaceItem, setActiveWorkspace } = useWorkspaceNavigation();

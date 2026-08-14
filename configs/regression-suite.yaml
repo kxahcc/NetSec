@@ -1,5 +1,11 @@
 schema_version: netsec.regression_suite/1
-description: Real-lab regression cases with expected findings, evidence standard and cost/time budgets.
+# 回归基准（阶段 4，参照 Strix 等成熟安全 Agent 在简单靶场上的量级）：
+# - 期望发现：每例列出必须出现的漏洞类别（evidence-bearing，不是模型自述）。
+# - 证据标准：L3 目标绑定差分证据 + canary/状态/正则契约。
+# - 预算：cost_budget_usd / time_budget_seconds / token_budget_tokens。
+#   简单靶场参考量级（Strix 级）：单例通常 <1M token、<10 分钟、低成本；
+#   超出预算即判定为执行效率/路径选择问题，需要拆帧定位。
+description: Real-lab regression cases with expected findings, evidence standard and cost/time/token budgets (Strix-scale).
 cases:
   - case_id: dvwa-sqli-login
     name: DVWA SQL injection (login bypass)
@@ -11,6 +17,7 @@ cases:
     evidence_standard: L3 target-bound response-delta evidence with canary or status/regex contract
     cost_budget_usd: 1.0
     time_budget_seconds: 900
+    token_budget_tokens: 800000
     enabled: true
   - case_id: wordpress-user-enum
     name: WordPress user enumeration
@@ -21,6 +28,7 @@ cases:
     evidence_standard: L3 response-delta across valid/invalid usernames with status/length evidence
     cost_budget_usd: 0.5
     time_budget_seconds: 600
+    token_budget_tokens: 600000
     enabled: true
   - case_id: api-ido
     name: API IDOR / missing authorization
@@ -31,4 +39,5 @@ cases:
     evidence_standard: L3 unauthorized request pair with sensitive-data readback
     cost_budget_usd: 1.0
     time_budget_seconds: 1200
+    token_budget_tokens: 800000
     enabled: true

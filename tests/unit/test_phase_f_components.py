@@ -823,6 +823,28 @@ def test_spawn_preserves_subagent_role_semantics() -> None:
     assert child["worker_kind"] == "subagent"
 
 
+def test_run_agent_system_prompt_includes_orchestrator_contract() -> None:
+    envelope = {
+        "agent_role": "host_pentest",
+        "node_id": "l1_service_recheck",
+        "node_phase": "l1_service_recheck",
+        "system_prompt": "base worker prompt",
+        "task_prompt": "",
+        "response_contract": {},
+    }
+    plain = _initial_messages(envelope=envelope, task={"worker_kind": "host_pentest", "metadata": {}})
+    assert "bounded orchestrator" not in plain[0]["content"]
+
+    run_agent = _initial_messages(
+        envelope=envelope,
+        task={"worker_kind": "host_pentest", "metadata": {"host_stage_run_agent": True}},
+    )
+    content = run_agent[0]["content"]
+    assert "persistent Run Agent (bounded orchestrator)" in content
+    assert "UI projections" in content
+    assert "never duplicate nodes" in content
+
+
 def test_g15_memory_delete_and_correct() -> None:
     from netsec_control_plane import InMemoryControlPlaneStore
 

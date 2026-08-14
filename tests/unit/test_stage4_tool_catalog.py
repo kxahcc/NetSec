@@ -1,0 +1,122 @@
+"""Stage-4 deterministic check: every Host node keeps its required tools.
+
+The direct tool catalog is capped (64 for host_pentest) but role-required
+tools must bypass the cap.  This test re-checks every Host phase with a
+deliberately inflated catalog so a future catalog growth can never silently
+drop a node's core toolkit.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from agent.integrations.mcp import BOOTSTRAP_TOOL_IDS, NATIVE_KNOWLEDGE_TOOL_IDS  # noqa: E402
+from netsec_control_plane.agent_worker_runner import _direct_model_tools  # noqa: E402
+from netsec_control_plane.context_planner import _required_tool_ids  # noqa: E402
+
+HOST_PHASES = (
+    "host_context_bootstrap",
+    "l1_service_recheck",
+    "web_attack_channel_review",
+    "web_existence_validation",
+    "web_access_validation",
+    "l2_hypothesis_generation",
+    "l3_safe_validation",
+    "poc_strategy_selection",
+    "command_primitive_verification",
+    "l4_control_validation",
+    "l5_impact_validation",
+    "host_evidence_judge",
+    "host_repair_reflection",
+    "host_checkpoint_resume",
+    "host_report_recovery",
+)
+
+# Placeholder ids that are not registered anywhere; they exist only to inflate
+# the catalog well past the cap and prove required tools are not truncated.
+EXTRA_TOOLS = tuple(f"distractor_tool_{index:03d}" for index in range(80))
+
+_HARDCODED = frozenset(
+    {
+        "tool_search",
+        "tool_detail",
+        "resource_read",
+        "prompt_get",
+        "online_search",
+        "tool_call",
+        "skill_search",
+        "skill_load",
+        "skill_unload",
+        "skill_suggest",
+        "skill_chain",
+        "knowledge_search",
+        "knowledge_get_chunk",
+        "knowledge_get_section",
+        "knowledge_graph_expand",
+        "knowledge_verify_citation",
+        "knowledge_get_document_metadata",
+        "cve_lookup",
+    }
+)
+
+
+def _build_envelope(phase: str, tool_ids: tuple[str, ...]) -> dict:
+    catalog = [
+        {
+            "tool_id": tool_id,
+            "title": tool_id,
+            "callable": True,
+            "visible_to_llm": True,
+            "phases": (phase,),
+            "source": "native_adapter",
+            "input_schema": {},
+        }
+        for tool_id in tool_ids
+    ]
+    return {
+        "agent_role": "host_pentest",
+        "node_phase": phase,
+        "tool_catalog": {"callable_tools": catalog},
+    }
+
+
+def _required_direct_ids(phase: str) -> tuple[str, ...]:
+    return tuple(
+        tool_id
+        for tool_id in _required_tool_ids("host_pentest", phase)
+        if tool_id not in BOOTSTRAP_TOOL_IDS
+        and tool_id not in NATIVE_KNOWLEDGE_TOOL_IDS
+        and tool_id not in _HARDCODED
+    )
+
+
+def test_every_host_phase_keeps_required_tools_under_inflated_catalog() -> None:
+    for phase in HOST_PHASES:
+        required = _required_direct_ids(phase)
+        assert required, phase
+        envelope = _build_envelope(phase, (*required, *EXTRA_TOOLS))
+        tools = _direct_model_tools(envelope=envelope, registry=None, cap=64)
+        names = {
+            str((tool.get("function") or {}).get("name") or tool.get("tool_id") or "")
+            for tool in tools
+        }
+        missing = [tool_id for tool_id in required if tool_id not in names]
+        assert not missing, f"{phase}: required tools missing from direct catalog: {missing}"
+        # The cap may be exceeded by required rows (bypass) but never by the
+        # +32 safety margin.
+        assert len(tools) <= 64 + 32, f"{phase}: catalog grew past the hard ceiling: {len(tools)}"
+
+
+def test_required_tool_sets_are_known_to_planner() -> None:
+    for phase in HOST_PHASES:
+        required = set(_required_tool_ids("host_pentest", phase))
+        assert "curl_http_probe" in required or phase in {
+            "host_evidence_judge",
+            "host_repair_reflection",
+            "host_checkpoint_resume",
+            "host_report_recovery",
+        }

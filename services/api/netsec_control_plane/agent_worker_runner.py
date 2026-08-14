@@ -7097,6 +7097,35 @@ def _initial_messages(
             "outside the direct set. "
             "Keep claims separated from evidence and stay within the approved target boundary."
         )
+
+    # 阶段 4：持久 Run Agent 是有界编排者，不是普通节点 worker。它持有本
+    # Host Run 的 checkpoint/租约/滚动上下文，串行推进节点；节点任务只是
+    # UI 投影。提示词必须把“编排者职责”显式交给模型，否则模型会把自己
+    # 当成一次性节点执行者，遇到跨节点状态时过早收尾。
+    if bool((task.get("metadata") or {}).get("host_stage_run_agent")):
+        system = (
+            system
+            + "\n\n"
+            + (
+                "你是本 Host Run 的持久 Run Agent（有界编排者）。你拥有该 Run 的 checkpoint、租约与滚动上下文，"
+                "负责串行推进当前节点并准备下一个节点；节点任务只是投影，不要等待其他 worker 领取它们。"
+                "每一轮都要基于已积累的观察与证据推进：先确认当前节点目标与已完成证据，再决定下一步工具或收尾；"
+                "收尾必须产出当前节点的结构化契约（含 evidence_judgements/repair_actions），不得因为单次工具"
+                "失败或一次 404/超时就把通道判死，登录墙/API/盲注类通道必须走登录处理链或替代工具后再下结论。"
+                "你与其他 Run 并行运行，但同一 Run 内不要并发重复节点。"
+            )
+            + "\n\n"
+            + (
+                "You are the persistent Run Agent (bounded orchestrator) for this Host Run. You own its checkpoint, "
+                "lease and rolling context and advance nodes serially; node tasks are UI projections, never wait for "
+                "another worker to claim them. Each turn advances the current node from accumulated observations and "
+                "evidence: confirm the node goal and completed evidence before choosing the next tool or concluding. "
+                "Finish only by emitting the node's structured contract (including evidence_judgements/repair_actions); "
+                "do not refute a channel on a single 404/timeout - login walls, APIs and blind-injection channels "
+                "must go through the login-handling chain or alternative tools first. You run in parallel with other "
+                "runs, but never duplicate nodes within this run."
+            )
+        )
     response_contract = envelope.get("response_contract") if isinstance(envelope.get("response_contract"), dict) else {}
     contract_keys = response_contract.get("required_top_level_keys") or (
         "status",

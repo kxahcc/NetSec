@@ -27855,6 +27855,7 @@ def create_app(
                         "case_id": case.case_id,
                         "cost_usd": evaluation["cost_usd"],
                         "duration_ms": evaluation["duration_ms"],
+                        "total_tokens": evaluation["total_tokens"],
                     },
                 )
             else:
@@ -27866,6 +27867,7 @@ def create_app(
                         "case_id": case.case_id,
                         "missing": evaluation["missing"],
                         "cost_usd": evaluation["cost_usd"],
+                        "total_tokens": evaluation["total_tokens"],
                     },
                 )
         return {

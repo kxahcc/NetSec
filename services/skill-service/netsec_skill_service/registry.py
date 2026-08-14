@@ -209,13 +209,17 @@ class SkillRegistry:
     def _full_library(self) -> tuple[NetSecSkill, ...]:
         """Load metadata for every Skill in the library (not just curated).
 
-        The first call reads frontmatter for all SKILL.md files (parallelized,
-        per-file cached); subsequent calls reuse the cache until the tree
-        changes.  Curated default loading remains fast because ``list_skills``
-        never calls this.
+        The walk is index-aware: any directory carrying ``index.json`` loads
+        its lightweight metadata from the index and does not recurse, so a
+        large vendor collection (e.g. CyberStrike's thousands of SKILL.md
+        files) costs one index read instead of thousands of frontmatter
+        parses.  Plain SKILL.md directories keep the per-file frontmatter
+        path (parallelized, per-file cached); subsequent calls reuse the
+        cached tree until the signature changes.
         """
 
         signature: list[tuple[str, int, int]] = []
+        indexed_paths: set[str] = set()
         for root in self.roots:
             if not root.exists():
                 continue
@@ -226,6 +230,26 @@ class SkillRegistry:
                     for name in dir_names
                     if not name.startswith(".") and name not in SKILL_RESOURCE_IGNORED_PARTS
                 )
+                if SKILL_INDEX_FILENAME in file_names:
+                    index_path = current / SKILL_INDEX_FILENAME
+                    try:
+                        index_stat = index_path.stat()
+                    except OSError:
+                        continue
+                    # Only a non-empty index is authoritative for its subtree.
+                    # An empty vendor placeholder must not hide nested skills
+                    # that still need to be discoverable through the full
+                    # library walk.
+                    try:
+                        indexed_count = len(self._load_skill_index(index_path))
+                    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                        indexed_count = 0
+                    if not indexed_count:
+                        continue
+                    signature.append((str(index_path.resolve()), index_stat.st_mtime_ns, index_stat.st_size))
+                    indexed_paths.add(str(index_path.resolve()))
+                    dir_names[:] = []
+                    continue
                 if "SKILL.md" not in file_names:
                     continue
                 skill_path = current / "SKILL.md"
@@ -299,19 +323,31 @@ class SkillRegistry:
                 return None
 
         loaded: list[NetSecSkill] = []
-        workers = min(16, max(1, len(paths)))
-        if not paths:
-            result: tuple[NetSecSkill, ...] = ()
-        elif workers <= 1:
-            result = tuple(item for item in (_load(path) for path in paths) if item is not None)
-        else:
-            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="skill-library") as pool:
-                futures = [pool.submit(_load, path) for path in paths]
-                for future in as_completed(futures):
-                    skill = future.result()
-                    if skill is not None:
-                        loaded.append(skill)
-            result = tuple(loaded)
+        # Index files expand to their lightweight entries without reading
+        # SKILL.md bodies; plain SKILL.md paths load frontmatter in parallel.
+        for path in paths:
+            if path.name == SKILL_INDEX_FILENAME:
+                try:
+                    loaded.extend(self._load_skill_index(path))
+                except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                    continue
+        skill_paths = [path for path in paths if path.name != SKILL_INDEX_FILENAME]
+        workers = min(16, max(1, len(skill_paths)))
+        if skill_paths:
+            if workers <= 1:
+                loaded.extend(
+                    item
+                    for item in (_load(path) for path in skill_paths)
+                    if item is not None
+                )
+            else:
+                with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="skill-library") as pool:
+                    futures = [pool.submit(_load, path) for path in skill_paths]
+                    for future in as_completed(futures):
+                        skill = future.result()
+                        if skill is not None:
+                            loaded.append(skill)
+        result = tuple(loaded)
         seen: set[tuple[str, str]] = set()
         deduped: list[NetSecSkill] = []
         for skill in result:
@@ -488,9 +524,26 @@ class SkillRegistry:
         indexed: list[NetSecSkill] = []
         index_root = index_path.parent.resolve()
         skill_paths_by_name: dict[str, Path] = {}
-        for candidate in index_root.rglob("SKILL.md"):
-            if candidate.is_file():
-                skill_paths_by_name.setdefault(candidate.parent.name.lower(), candidate)
+        # Prefer the conventional <index_root>/<name>/SKILL.md layout so large
+        # collections never trigger a full rglob over thousands of files.
+        missing_names: list[str] = []
+        for item in payload.get("skills", ()):
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip().lower()
+            if not name:
+                continue
+            direct = index_root / name / "SKILL.md"
+            if direct.is_file():
+                skill_paths_by_name[name] = direct
+            else:
+                missing_names.append(name)
+        if missing_names:
+            # Only entries whose directory name differs from their indexed
+            # name pay for one directory walk.
+            for candidate in index_root.rglob("SKILL.md"):
+                if candidate.is_file():
+                    skill_paths_by_name.setdefault(candidate.parent.name.lower(), candidate)
         for item in payload.get("skills", ()):
             if not isinstance(item, dict):
                 continue
