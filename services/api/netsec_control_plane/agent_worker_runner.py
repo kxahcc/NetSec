@@ -8721,37 +8721,42 @@ def _normalize_final_agent_response(
                 }
                 blocker = blocker or judge_feedback["blockers"][0]
 
-    if worker_kind in _EVAL_REPORT_WORKER_KINDS:
-        eval_report = parsed.get("eval_report") if isinstance(parsed.get("eval_report"), dict) else None
-        if eval_report is not None:
-            verdict = str(eval_report.get("verdict") or "").strip().lower()
-            if verdict not in {"accepted", "needs_evidence", "rejected", "unproven"} or not isinstance(
-                eval_report.get("evidence_refs"), list
-            ):
-                eval_report = None
-        if eval_report is not None:
-            metadata["eval_report"] = redact_secrets(eval_report)
-        elif status == "completed":
-            status = "deferred"
-            summary = _localized(
-                envelope,
-                "结论节点未返回统一评估报告 eval_report。",
-                "Conclusion node did not return the required eval_report.",
-            )
-            next_action = _localized(
-                envelope,
-                "重新生成并输出 eval_report（verdict/evidence_refs/threshold_met/repair_hint）。",
-                "Regenerate and emit eval_report (verdict/evidence_refs/threshold_met/repair_hint).",
-            )
-            blocker = blocker or "eval_report_contract_missing"
-            failure_attribution = {
-                **failure_attribution,
-                "category": failure_attribution.get("category") or "structured_output_invalid",
-                "blockers": _dedupe_strings(
-                    (*_strings(failure_attribution.get("blockers")), "eval_report_contract_missing")
-                ),
-            }
-            repair_actions = list(_dedupe_strings((*repair_actions, "emit_eval_report")))
+    # Preserve any valid eval_report a worker returns (the control plane
+    # records it as agent_runtime.eval_report_recorded), but only force it on
+    # worker kinds that own it.  Today no conclusion kind owns it: they
+    # already have their own output contracts (evidence_judgements,
+    # validation_results, attack_paths, skill_draft), and requiring
+    # eval_report on top made every one of those workers defer forever.
+    eval_report = parsed.get("eval_report") if isinstance(parsed.get("eval_report"), dict) else None
+    if eval_report is not None:
+        verdict = str(eval_report.get("verdict") or "").strip().lower()
+        if verdict not in {"accepted", "needs_evidence", "rejected", "unproven"} or not isinstance(
+            eval_report.get("evidence_refs"), list
+        ):
+            eval_report = None
+    if eval_report is not None:
+        metadata["eval_report"] = redact_secrets(eval_report)
+    elif status == "completed" and worker_kind in _EVAL_REPORT_WORKER_KINDS:
+        status = "deferred"
+        summary = _localized(
+            envelope,
+            "结论节点未返回统一评估报告 eval_report。",
+            "Conclusion node did not return the required eval_report.",
+        )
+        next_action = _localized(
+            envelope,
+            "重新生成并输出 eval_report（verdict/evidence_refs/threshold_met/repair_hint）。",
+            "Regenerate and emit eval_report (verdict/evidence_refs/threshold_met/repair_hint).",
+        )
+        blocker = blocker or "eval_report_contract_missing"
+        failure_attribution = {
+            **failure_attribution,
+            "category": failure_attribution.get("category") or "structured_output_invalid",
+            "blockers": _dedupe_strings(
+                (*_strings(failure_attribution.get("blockers")), "eval_report_contract_missing")
+            ),
+        }
+        repair_actions = list(_dedupe_strings((*repair_actions, "emit_eval_report")))
 
     if status in {"blocked", "deferred", "failed"} and not failure_attribution.get("category"):
         failure_attribution["category"] = "no_progress"

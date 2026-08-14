@@ -329,11 +329,18 @@ class AgentWorkerDaemon:
                 active_engagement_id="",
             )
         else:
+            prior = self.snapshot()
+            # A worker-future failure is recorded (and isolated) without
+            # degrading the daemon, but it must stay visible in the state so
+            # the operator can see which engagement failed last.
+            had_worker_error = bool(prior.get("last_error") or "")
             self._set_state(
                 status="running",
                 last_success_at=_utc_now(),
-                last_error="",
-                last_failed_engagement_id="",
+                last_error=prior.get("last_error", "") if had_worker_error else "",
+                last_failed_engagement_id=(
+                    prior.get("last_failed_engagement_id", "") if had_worker_error else ""
+                ),
                 active_engagement_id="",
             )
 

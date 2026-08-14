@@ -47,7 +47,11 @@ def _eval_envelope(worker_kind: str) -> dict[str, object]:
     }
 
 
-def test_g60_eval_report_required_for_conclusion_workers() -> None:
+def test_g60_eval_report_is_not_forced_on_contract_owning_workers() -> None:
+    # Conclusion workers already own their specific output contract
+    # (evidence_judgements for the evidence judge).  Requiring a separate
+    # eval_report on top made every such worker defer forever, so it is only
+    # preserved when the model returns one; missing eval_report never blocks.
     parsed = {
         "status": "completed",
         "summary": "validation done",
@@ -62,9 +66,9 @@ def test_g60_eval_report_required_for_conclusion_workers() -> None:
         envelope=_eval_envelope("evidence_judge"),
         task={"worker_kind": "evidence_judge", "metadata": {"input_evidence_refs": ["ev:obs-1"]}},
     )
-    assert normalized["status"] == "deferred"
-    assert "eval_report_contract_missing" in normalized["failure_attribution"]["blockers"]
-    assert "emit_eval_report" in normalized["repair_actions"]
+    assert normalized["status"] == "completed"
+    assert "eval_report" not in normalized["metadata"]
+    assert "emit_eval_report" not in normalized["repair_actions"]
 
 
 def test_g60_valid_eval_report_is_preserved() -> None:
