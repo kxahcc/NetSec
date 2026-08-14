@@ -3657,6 +3657,16 @@ def create_app(
     active_settings = resolve_server_settings_paths(settings or ServerSettings())
     require_safe_bind(active_settings)
     active_store = store or create_control_plane_store(active_settings.database_url)
+    # Per-app-instance view caches: module-level caches leak responses between
+    # independently constructed apps (unit tests, embedded daemons, workers).
+    conversations_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
+    missions_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
+    engagements_view_cache = _AppScopedViewCache(
+        max_age_seconds=_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS
+    )
+    channel_graph_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
+    analytics_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
+    spans_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
     active_skill_learning_store = skill_learning_store or SkillLearningStore()
     active_skill_registry = skill_registry or SkillRegistry()
     active_skill_draft_store = skill_draft_store or SkillDraftStore()
@@ -4663,15 +4673,10 @@ def create_app(
     def list_agent_conversations(
         include_archived: bool = Query(default=False),
     ) -> AgentConversationListResponse:
-        global _conversations_list_cache
-        with _conversations_list_cache_lock:
-            cached = _conversations_list_cache
-            if (
-                cached is not None
-                and not include_archived
-                and time.monotonic() - cached[0] <= _conversations_list_cache_max_age_seconds
-            ):
-                return cached[1]
+        if not include_archived:
+            cached = conversations_view_cache.get_single()
+            if cached is not None:
+                return cached
         records = active_store.list_engagements()
 
         def _conversation_summaries(record: Any) -> tuple[Any, ...]:
@@ -4693,17 +4698,14 @@ def create_app(
             )
         )
         if not include_archived:
-            with _conversations_list_cache_lock:
-                _conversations_list_cache = (time.monotonic(), result)
+            conversations_view_cache.set_single(result)
         return result
 
     @app.get("/missions", response_model=MissionListResponse)
     def list_missions() -> MissionListResponse:
-        global _missions_list_cache
-        with _missions_list_cache_lock:
-            cached = _missions_list_cache
-            if cached is not None and time.monotonic() - cached[0] <= _missions_list_cache_max_age_seconds:
-                return cached[1]
+        cached = missions_view_cache.get_single()
+        if cached is not None:
+            return cached
         records = active_store.list_engagements()
 
         def _visible_missions(record: Any) -> tuple[Any, ...]:
@@ -4715,8 +4717,7 @@ def create_app(
         result = MissionListResponse(
             missions=tuple(sorted(missions, key=lambda item: (item.updated_at, item.created_at), reverse=True))
         )
-        with _missions_list_cache_lock:
-            _missions_list_cache = (time.monotonic(), result)
+        missions_view_cache.set_single(result)
         return result
 
     @app.get("/engagements/{engagement_id}/missions", response_model=MissionListResponse)
@@ -11603,11 +11604,9 @@ def create_app(
 
     @app.get("/engagements", response_model=EngagementListResponse)
     def list_engagements() -> EngagementListResponse:
-        global _engagements_list_cache
-        with _engagements_list_cache_lock:
-            cached = _engagements_list_cache
-            if cached is not None and time.monotonic() - cached[0] <= _ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS:
-                return cached[1]
+        cached = engagements_view_cache.get_single()
+        if cached is not None:
+            return cached
         try:
             model_provider = active_model_config_store.get_role_status("host_pentest")
         except ValueError:
@@ -11627,15 +11626,14 @@ def create_app(
         with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
             summaries = tuple(pool.map(_build_engagement_summary, records))
         result = EngagementListResponse(engagements=summaries)
-        with _engagements_list_cache_lock:
-            _engagements_list_cache = (time.monotonic(), result)
+        engagements_view_cache.set_single(result)
         return result
 
     @app.post("/engagements", response_model=EngagementResponse)
     def create_engagement(request: EngagementCreateRequest) -> EngagementResponse:
-        global _engagements_list_cache
-        with _engagements_list_cache_lock:
-            _engagements_list_cache = None
+        engagements_view_cache.invalidate()
+        conversations_view_cache.invalidate()
+        missions_view_cache.invalidate()
         record = active_store.create_engagement(request)
         if not record.demo_mode:
             # Production engagements run automatically: the embedded daemon
@@ -11676,9 +11674,9 @@ def create_app(
         actor_id: str = Query(default="operator", min_length=1, max_length=120),
         reason: str = Query(default="delete engagement from Web UI", max_length=800),
     ) -> EngagementDeleteResponse:
-        global _engagements_list_cache
-        with _engagements_list_cache_lock:
-            _engagements_list_cache = None
+        engagements_view_cache.invalidate()
+        conversations_view_cache.invalidate()
+        missions_view_cache.invalidate()
         active_store.get_engagement(engagement_id)
         cancelled_task_ids: list[str] = []
         try:
@@ -16242,12 +16240,10 @@ def create_app(
 
     @app.get("/engagements/{engagement_id}/channel-graph")
     def channel_graph_snapshot(engagement_id: str) -> dict[str, Any]:
-        global _channel_graph_view_cache
         active_store.get_engagement(engagement_id)
-        with _channel_graph_view_cache_lock:
-            cached = _channel_graph_view_cache.get(engagement_id)
-            if cached is not None and time.monotonic() - cached[0] <= _channel_graph_view_cache_max_age_seconds:
-                return cached[1]
+        cached = channel_graph_view_cache.get(engagement_id)
+        if cached is not None:
+            return cached
         chains = build_attack_chains_from_events(
             engagement_id=engagement_id,
             events=active_store.list_recent_events(engagement_id, limit=3000),
@@ -16256,11 +16252,7 @@ def create_app(
             channel_entries=active_channel_journal_store.list(engagement_id),
             attack_chains=chains,
         )
-        with _channel_graph_view_cache_lock:
-            _channel_graph_view_cache[engagement_id] = (time.monotonic(), result)
-            if len(_channel_graph_view_cache) > 64:
-                for key in list(_channel_graph_view_cache)[:32]:
-                    _channel_graph_view_cache.pop(key, None)
+        channel_graph_view_cache.set(engagement_id, result)
         return result
 
     @app.post("/engagements/{engagement_id}/evidence-diff:compare")
@@ -16317,20 +16309,14 @@ def create_app(
 
     @app.get("/engagements/{engagement_id}/analytics")
     def engagement_run_analytics(engagement_id: str) -> dict[str, Any]:
-        global _analytics_view_cache
         active_store.get_engagement(engagement_id)
-        with _analytics_view_cache_lock:
-            cached = _analytics_view_cache.get(engagement_id)
-            if cached is not None and time.monotonic() - cached[0] <= _analytics_view_cache_max_age_seconds:
-                return cached[1]
+        cached = analytics_view_cache.get(engagement_id)
+        if cached is not None:
+            return cached
         payload = _engagement_run_analytics_payload(
             active_store.list_recent_events(engagement_id, limit=5000)
         )
-        with _analytics_view_cache_lock:
-            _analytics_view_cache[engagement_id] = (time.monotonic(), payload)
-            if len(_analytics_view_cache) > 64:
-                for key in list(_analytics_view_cache)[:32]:
-                    _analytics_view_cache.pop(key, None)
+        analytics_view_cache.set(engagement_id, payload)
         return payload
 
     @app.get("/engagements/{engagement_id}/spans")
@@ -16339,24 +16325,18 @@ def create_app(
         run_id: str | None = None,
         execution_id: str | None = None,
     ) -> dict[str, Any]:
-        global _spans_view_cache
         active_store.get_engagement(engagement_id)
         cache_key = f"{engagement_id}:{run_id or ''}:{execution_id or ''}"
-        with _spans_view_cache_lock:
-            cached = _spans_view_cache.get(cache_key)
-            if cached is not None and time.monotonic() - cached[0] <= _spans_view_cache_max_age_seconds:
-                return cached[1]
+        cached = spans_view_cache.get(cache_key)
+        if cached is not None:
+            return cached
         tree = build_span_tree(active_store.list_recent_events(engagement_id, limit=3000))
         result = filter_span_tree(
             tree,
             run_id=run_id or "",
             execution_id=execution_id or "",
         )
-        with _spans_view_cache_lock:
-            _spans_view_cache[cache_key] = (time.monotonic(), result)
-            if len(_spans_view_cache) > 128:
-                for key in list(_spans_view_cache)[:64]:
-                    _spans_view_cache.pop(key, None)
+        spans_view_cache.set(cache_key, result, prune_to=64)
         return result
 
     @app.post(
@@ -20337,6 +20317,17 @@ def create_app(
                 "remaining_tool_calls",
                 "tool_batch_executed",
                 "worker_lease_id",
+                "execute_tools",
+                "dry_run_llm",
+                "provider",
+                "route",
+                "usage",
+                "auto_continue_reason",
+                "contract_repair_only",
+                "tool_budget_exhausted_force_final",
+                "contract_failure_count",
+                "contract_retry_summary",
+                "contract_context_refresh_requested",
             ):
                 if key in raw_metadata:
                     compact_metadata[key] = raw_metadata[key]
@@ -34909,9 +34900,6 @@ _READINESS_CACHE_MAX_AGE_SECONDS = 5.0
 _agent_runtime_cache: dict[str, tuple[float, str, AgentRuntimeSnapshot]] = {}
 _agent_runtime_cache_lock = threading.Lock()
 _AGENT_RUNTIME_CACHE_MAX_AGE_SECONDS = 3.0
-_engagements_list_cache: tuple[float, EngagementListResponse] | None = None
-_engagements_list_cache_lock = threading.Lock()
-
 # Claims are computed from an event-sourced snapshot and then committed by
 # appending a lease event.  Without serialization two concurrent claimers can
 # select the same task from the same snapshot.  A per-engagement process lock
@@ -34925,21 +34913,57 @@ def _engagement_claim_lock(engagement_id: str) -> threading.Lock:
     with _ENGAGEMENT_CLAIM_LOCKS_GUARD:
         return _ENGAGEMENT_CLAIM_LOCKS.setdefault(engagement_id, threading.Lock())
 _ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS = 15.0
-_conversations_list_cache: tuple[float, AgentConversationListResponse] | None = None
-_conversations_list_cache_lock = threading.Lock()
-_conversations_list_cache_max_age_seconds = 10.0
-_missions_list_cache: tuple[float, MissionListResponse] | None = None
-_missions_list_cache_lock = threading.Lock()
-_missions_list_cache_max_age_seconds = 10.0
-_analytics_view_cache: dict[str, tuple[float, dict[str, Any]]] = {}
-_analytics_view_cache_lock = threading.Lock()
-_analytics_view_cache_max_age_seconds = 10.0
-_spans_view_cache: dict[str, tuple[float, dict[str, Any]]] = {}
-_spans_view_cache_lock = threading.Lock()
-_spans_view_cache_max_age_seconds = 10.0
-_channel_graph_view_cache: dict[str, tuple[float, dict[str, Any]]] = {}
-_channel_graph_view_cache_lock = threading.Lock()
-_channel_graph_view_cache_max_age_seconds = 10.0
+
+
+class _AppScopedViewCache:
+    """TTL cache owned by one app instance.
+
+    Module-level caches leak responses between independently constructed app
+    instances (unit tests, embedded daemons, multi-worker deployments).  Each
+    ``create_app`` gets its own instance so a cache hit is always scoped to
+    the same store/model stack it was built from.
+    """
+
+    __slots__ = ("_max_age_seconds", "_single", "_keyed", "_lock")
+
+    def __init__(self, max_age_seconds: float) -> None:
+        self._max_age_seconds = max_age_seconds
+        self._single: tuple[float, Any] | None = None
+        self._keyed: dict[str, tuple[float, Any]] = {}
+        self._lock = threading.Lock()
+
+    def get_single(self) -> Any | None:
+        with self._lock:
+            cached = self._single
+            if cached is not None and time.monotonic() - cached[0] <= self._max_age_seconds:
+                return cached[1]
+            self._single = None
+            return None
+
+    def set_single(self, value: Any) -> None:
+        with self._lock:
+            self._single = (time.monotonic(), value)
+
+    def get(self, key: str) -> Any | None:
+        with self._lock:
+            cached = self._keyed.get(key)
+            if cached is not None and time.monotonic() - cached[0] <= self._max_age_seconds:
+                return cached[1]
+            if cached is not None:
+                self._keyed.pop(key, None)
+            return None
+
+    def set(self, key: str, value: Any, *, prune_to: int = 32) -> None:
+        with self._lock:
+            self._keyed[key] = (time.monotonic(), value)
+            if len(self._keyed) > 64:
+                for stale in list(self._keyed)[:prune_to]:
+                    self._keyed.pop(stale, None)
+
+    def invalidate(self) -> None:
+        with self._lock:
+            self._single = None
+            self._keyed.clear()
 _mission_projection_cache: dict[str, tuple[float, str, Any, tuple[AgentEvent, ...]]] = {}
 _mission_projection_cache_lock = threading.Lock()
 _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS = 60.0

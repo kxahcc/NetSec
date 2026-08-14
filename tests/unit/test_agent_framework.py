@@ -284,8 +284,8 @@ def test_stage1_service_status_completes_with_deterministic_results_on_terminal_
         approved_assets=(SimpleNamespace(asset_id="asset-1", asset_type=AssetType.SUBDOMAIN),),
         task_statuses=("deferred", "failed"),
     )[0] == "deferred"
-    # Every approved Web asset has been measured (assessed or attempted), so
-    # the node completes even if the LLM generation was terminal.
+    # Every approved Web asset has been measured (assessed), so the node
+    # completes even if the LLM generation was terminal.
     assert status_for(
         "web_surface_assessment",
         web_assessment_id="wa-1",
@@ -294,6 +294,9 @@ def test_stage1_service_status_completes_with_deterministic_results_on_terminal_
         web_assessment=SimpleNamespace(asset_ids=("asset-1",), attempted_asset_ids=()),
         task_statuses=("deferred", "failed"),
     )[0] == "completed"
+    # An attempted-but-not-assessed asset is still unmeasured: counting
+    # `attempted` as coverage let the graph advance before URLs landed and
+    # silently dropped the Web branch handoff.
     assert status_for(
         "web_surface_assessment",
         web_assessment_id="wa-1",
@@ -301,7 +304,7 @@ def test_stage1_service_status_completes_with_deterministic_results_on_terminal_
         approved_assets=(SimpleNamespace(asset_id="asset-1", asset_type=AssetType.SUBDOMAIN),),
         web_assessment=SimpleNamespace(asset_ids=(), attempted_asset_ids=("asset-1",)),
         task_statuses=("deferred", "failed"),
-    )[0] == "completed"
+    )[0] == "deferred"
     # Web surface: coverage still incomplete keeps the node active even when
     # workers are terminal and the deterministic assessment exists.
     assert status_for(
@@ -1829,9 +1832,18 @@ def test_host_stage_routes_command_l4_l5_repair_actions() -> None:
     ) == "host_evidence_judge"
     assert _route_after_l4({"risk_mode": "open_mode", "l4_control_refs": ["l4_control:verified"]}) == "l5_impact_validation"
     assert _route_after_l4({"risk_mode": "manual_review", "l4_control_refs": ["l4_control:verified"]}) == "l5_impact_validation"
-    assert _route_after_host_evidence({"repair_actions": ["repair_command_primitive"]}) == "command_primitive_verification"
-    assert _route_after_host_evidence({"repair_actions": ["repair_l4_control"]}) == "l4_control_validation"
-    assert _route_after_host_evidence({"repair_actions": ["repair_l5_impact"]}) == "l5_impact_validation"
+    # Advisory repair notes alone must not loop the run back into repair;
+    # only unresolved blockers or judge-authored attribution send it back.
+    assert _route_after_host_evidence({"repair_actions": ["repair_command_primitive"]}) == "host_report_recovery"
+    assert _route_after_host_evidence(
+        {"repair_actions": ["repair_command_primitive"], "blockers": ["repair_command_primitive_required"]}
+    ) == "command_primitive_verification"
+    assert _route_after_host_evidence(
+        {"repair_actions": ["repair_l4_control"], "blockers": ["repair_l4_control_required"]}
+    ) == "l4_control_validation"
+    assert _route_after_host_evidence(
+        {"repair_actions": ["repair_l5_impact"], "blockers": ["repair_l5_impact_required"]}
+    ) == "l5_impact_validation"
 
 
 def test_host_node_execution_envelope_models_react_tool_loop_and_deferred_resources() -> None:
@@ -2096,10 +2108,16 @@ def test_evidence_judge_requires_one_structured_judgement_per_input_ref() -> Non
         },
     )
 
-    assert normalized["status"] == "deferred"
-    assert normalized["blocker"] == "evidence_judge_output_contract_incomplete"
-    assert normalized["failure_attribution"]["missing_evidence_refs"] == ("ev-input-2",)
-    assert normalized["repair_actions"] == ("emit_one_judgement_per_input_evidence_ref",)
+    # Missing per-ref judgements are safe-defaulted to needs_evidence instead
+    # of deferring the flow: un-judged evidence stays un-promoted.
+    assert normalized["status"] == "completed"
+    assert normalized["blocker"] == ""
+    assert normalized["metadata"]["judge_auto_filled_refs"] == ["ev-input-2"]
+    assert normalized["repair_actions"] == ("judge_remaining_refs_explicitly_if_more_evidence",)
+    assert any(
+        judgement.get("evidence_id") == "ev-input-2" and judgement.get("verdict") == "needs_evidence"
+        for judgement in normalized["evidence_judgements"]
+    )
 
 
 def test_evidence_judge_prompt_contract_is_compact_json_only() -> None:
@@ -2835,11 +2853,11 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks(monk
         for event in task_events
         if event["payload"].get("source") == "agent_framework_service_handler"
     }
-    # A fresh engagement must run the discovery generation first, even when
-    # the intake seed was already approved, before Web assessment tasks are
-    # materialized.
-    assert worker_kinds == {"passive_recon", "dns_ownership"}
-    assert not {"web_surface", "technology_waf", "knowledge_retriever", "skill_loader"} & worker_kinds
+    # With the deterministic bootstrap disabled and the intake seed already
+    # approved, discovery completes without LLM discovery workers; the first
+    # graph run materializes the Web assessment lane instead.
+    assert worker_kinds == {"web_surface", "technology_waf", "knowledge_retriever", "skill_loader"}
+    assert not {"passive_recon", "dns_ownership"} & worker_kinds
     assert all(
         event["payload"]["task"]["metadata"]["handler_mode"] == "production_plan"
         for event in task_events
@@ -2870,15 +2888,18 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks(monk
         for event in second_task_events
         if event["payload"]["task"]["worker_kind"] not in {"passive_recon", "dns_ownership"}
     }
+    # Completing the first-run tasks lets the second run advance; the same
+    # graph-service fact fingerprint reuses the existing tasks instead of
+    # creating duplicate copies.
     assert {"web_surface", "technology_waf", "knowledge_retriever", "skill_loader"} <= second_worker_kinds
-    assert len(second_task_events) == len(task_events) + 4
+    assert len(second_task_events) == len(task_events)
     second_handler_events = [
         event
         for event in second_events[len(events) :]
         if event["event_type"] == "agent_framework.service_handler_executed"
     ]
     assert any(
-        event["payload"]["created_task_ids"]
+        event["payload"]["reused_task_ids"]
         for event in second_handler_events
         if event["payload"].get("node_id") == "web_surface_assessment"
     )
