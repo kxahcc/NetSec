@@ -8785,7 +8785,12 @@ def _normalize_final_agent_response(
                 )
             failure_attribution = {
                 **failure_attribution,
-                "category": failure_attribution.get("category") or "structured_output_invalid",
+                # A verdict contract violation is always a structured-output
+                # failure: _contract_retry_plan must own the bounded re-claim
+                # with corrective instructions. Preserving a pre-existing
+                # category here previously let the deferral mapper close the
+                # node as unresolved-with-repair and skip web_access deep tests.
+                "category": "structured_output_invalid",
                 "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
             }
             repair_actions = list(
