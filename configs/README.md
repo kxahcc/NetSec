@@ -6,6 +6,10 @@
 | --- | --- | --- |
 | `runtime.defaults.yaml` | Bootstrap defaults, runtime store locations, Agent budgets, risk defaults, Knowledge defaults, MCP policy, and integration defaults. | Read-only product default |
 | `tool-registry.yaml` | Reviewed native Tool Runtime manifest: tool IDs, input contracts, phases, risk metadata, parsers, retries, and local binary dependencies. | Read-only product manifest |
+| `passive-commands.yaml` | Declarative allowlist for the deterministic passive-discovery bootstrap channel (subfinder/amass/dns_resolver command shapes, timeouts, fallback hints). | Read-only product default |
+| `regression-suite.yaml` | Real-lab regression manifest: expected finding categories, evidence standard, cost/time/token budgets per case (DVWA/WordPress/API). | Read-only product default |
+| `playbooks.json` | Seed playbook library (parameterized step templates with tool ids, argument templates, evidence/gate flags) merged with operator playbooks in `runtime/state/playbooks.json`. | Read-only seed |
+| `replay/*.json` | Recorded LLM replay fixtures for demo/dry-run mode: `demo-full-flow.json` includes `stage1-flow.json` + `host-proof-loop.json`, each with per-worker/node recorded JSON responses. | Read-only test fixture |
 
 Both documents are versioned contracts:
 
