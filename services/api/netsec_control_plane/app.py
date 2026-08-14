@@ -7695,13 +7695,13 @@ def create_app(
                 report_id=report_id,
             )
         )
-        graph_sync_event = _sync_subagent_graph_status_from_task(
-            engagement_id=engagement_id,
-            task=final_task,
-            actor_id=request.actor_id,
+        events.extend(
+            _sync_subagent_graph_status_from_task(
+                engagement_id=engagement_id,
+                task=final_task,
+                actor_id=request.actor_id,
+            )
         )
-        if graph_sync_event is not None:
-            events.append(graph_sync_event)
         step_metadata = request.metadata if isinstance(request.metadata, dict) else {}
         chain_id = str(step_metadata.get("chain_id") or "")
         chain_step_id = str(step_metadata.get("chain_step_id") or "")
@@ -7887,6 +7887,12 @@ def create_app(
                 objective_template=effective_profile.objective_template,
                 phases=effective_profile.phases,
                 result_schema=effective_profile.result_schema,
+                max_turns=_safe_int(effective_profile.budget.get("max_turns"), default=0),
+                max_total_turns=_safe_int(effective_profile.budget.get("max_total_turns"), default=0),
+                max_tokens=_safe_int(effective_profile.budget.get("max_tokens"), default=0),
+                max_wall_clock_seconds=_safe_float(effective_profile.budget.get("max_wall_clock_seconds")),
+                max_tool_wall_clock_seconds=_safe_float(effective_profile.budget.get("max_tool_wall_clock_seconds")),
+                ttl_seconds=_safe_int(effective_profile.budget.get("ttl_seconds"), default=0),
             )
         profile_overrides: dict[str, Any] = {}
         if profile is not None:
@@ -8802,34 +8808,140 @@ def create_app(
         engagement_id: str,
         task: AgentRuntimeTask,
         actor_id: str,
-    ) -> AgentEvent | None:
-        """Keep the agent-graph node consistent with the runtime task terminal state."""
+    ) -> tuple[AgentEvent, ...]:
+        """Keep the agent-graph node consistent with the runtime task terminal state.
+
+        2.3: when a subagent ends in failed/cancelled without having called
+        agent_finish (budget exhaustion, watchdog reclaim, operator stop), the
+        control plane synthesizes a structured failure completion report to
+        the parent exactly like a normal agent_finish(success=False), so the
+        parent never silently loses a child.
+        """
 
         metadata = task.metadata if isinstance(task.metadata, dict) else {}
         agent_id = str(metadata.get("agent_graph_agent_id") or "")
         if not agent_id:
-            return None
+            return ()
         status = {
             "completed": "completed",
             "failed": "failed",
             "cancelled": "stopped",
         }.get(str(task.status or ""))
         if status is None:
-            return None
-        return active_store.append_event(
-            engagement_id,
-            event_type="agent_graph.status_changed",
-            actor=actor_id,
-            run_id=task.host_run_id,
-            mission_id=task.mission_id or None,
-            conversation_id=task.conversation_id or None,
-            graph_run_id=task.graph_run_id or None,
-            payload={
-                "agent_id": agent_id,
-                "status": status,
-                "reason": f"runtime task terminal state {task.status}",
-            },
+            return ()
+        events: list[AgentEvent] = []
+        parent_id = str(metadata.get("agent_graph_parent") or "")
+        if task.status in {"failed", "cancelled"} and parent_id:
+            already_reported = any(
+                str(event.event_type or "") == "agent_graph.completed"
+                and isinstance(event.payload, dict)
+                and str(event.payload.get("agent_id") or "") == agent_id
+                for event in active_store.list_events(engagement_id)
+            )
+            if not already_reported:
+                blockers = ", ".join(str(item) for item in task.blockers[:5])
+                failure_attribution = (
+                    metadata.get("failure_attribution")
+                    if isinstance(metadata.get("failure_attribution"), dict)
+                    else {}
+                )
+                failure_category = str(
+                    metadata.get("failure_category") or failure_attribution.get("category") or ""
+                ).strip()
+                budget_exceeded = bool(metadata.get("subagent_budget_exceeded"))
+                summary_text = str(metadata.get("summary") or task.title or "")
+                reason = (
+                    "subagent budget exhausted"
+                    if budget_exceeded
+                    else f"runtime task ended with status {task.status}"
+                )
+                result_summary = (
+                    f"子 Agent 未完成即终止：{reason}；blockers={blockers or '-'}；"
+                    f"failure_category={failure_category or '-'}；summary={summary_text}"
+                ) + (
+                    f" | Subagent terminated without completing: {reason}; blockers={blockers or '-'}; "
+                    f"failure_category={failure_category or '-'}; summary={summary_text}"
+                )
+                completion_message_id = new_message_id()
+                events.append(
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="agent_graph.completed",
+                        actor=actor_id,
+                        run_id=task.host_run_id,
+                        mission_id=task.mission_id or None,
+                        conversation_id=task.conversation_id or None,
+                        graph_run_id=task.graph_run_id or None,
+                        payload={
+                            "agent_id": agent_id,
+                            "task_id": task.task_id,
+                            "message_id": completion_message_id,
+                            "success": False,
+                            "result_summary": result_summary[:6000],
+                            "findings": [],
+                            "final_recommendations": [],
+                            "report_to_parent": True,
+                            "failure_meta": {
+                                "status": task.status,
+                                "blockers": list(task.blockers[:10]),
+                                "failure_category": failure_category,
+                                "subagent_budget_exceeded": budget_exceeded,
+                                "runtime_summary": summary_text[:2000],
+                            },
+                        },
+                    )
+                )
+                # Deliver the failure report into the parent's runtime inbox
+                # exactly like a normal agent_finish(success=False), so the
+                # parent model receives it on the next claim/wake.
+                graph = build_agent_graph_snapshot(
+                    engagement_id=engagement_id,
+                    events=active_store.list_events(engagement_id),
+                )
+                parent = next((item for item in graph.agents if item.agent_id == parent_id), None)
+                if parent is not None:
+                    report_lines = [
+                        f"== Failure report from {task.title or agent_id} ({agent_id}) ==",
+                        "Status: FAILED",
+                        "",
+                        "Summary:",
+                        result_summary,
+                    ]
+                    events.extend(
+                        _deliver_agent_inbox(
+                            engagement_id=engagement_id,
+                            agent_id=parent.agent_id,
+                            task_id=parent.task_id or parent.agent_id,
+                            pending_messages=parent.pending_message_count + 1,
+                            inbox_text=_agent_inbox_text(
+                                graph,
+                                parent.agent_id,
+                                completion_message_id,
+                                agent_id,
+                                "completion",
+                                "\n".join(report_lines),
+                            ),
+                            message_ids=(completion_message_id,),
+                            actor_id=actor_id,
+                        )
+                    )
+        events.append(
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_graph.status_changed",
+                actor=actor_id,
+                run_id=task.host_run_id,
+                mission_id=task.mission_id or None,
+                conversation_id=task.conversation_id or None,
+                graph_run_id=task.graph_run_id or None,
+                payload={
+                    "agent_id": agent_id,
+                    "status": status,
+                    "reason": f"runtime task terminal state {task.status}",
+                },
+            )
         )
+        return tuple(events)
 
     def _agent_inbox_text(
         graph: AgentGraphSnapshot,
@@ -34033,6 +34145,20 @@ def _host_stage_requires_explicit_runtime_start(state: HostPentestStageState) ->
     if bool(state.metadata.get("execution_requested")):
         return False
     return "host_runtime_start" in set(state.pending_gate_ids)
+
+
+def _safe_int(value: Any, *, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(value: Any, *, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
 
 
 def _validate_subagent_result_contract(

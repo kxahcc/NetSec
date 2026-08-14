@@ -12,9 +12,16 @@ from fastapi.testclient import TestClient
 
 from netsec_control_plane import create_app  # noqa: E402
 from netsec_control_plane.agent_graph import AgentGraphAgentCreateRequest  # noqa: E402
-from netsec_control_plane.agent_worker_runner import _enforce_fingerprint_cve_step  # noqa: E402
-from netsec_control_plane.agent_worker_runner import _initial_messages  # noqa: E402
-from netsec_control_plane.agent_worker_runner import _normalize_final_agent_response  # noqa: E402
+from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig  # noqa: E402
+from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+    AgentWorkerRunnerConfig,
+    _apply_subagent_budget_to_config,
+    _apply_subagent_token_budget,
+    _enforce_fingerprint_cve_step,
+    _initial_messages,
+    _normalize_final_agent_response,
+    _subagent_budget_explicit,
+)
 from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore  # noqa: E402
 
 
@@ -403,6 +410,194 @@ def test_subagent_without_contract_skips_validation() -> None:
         },
     )
     assert finished.status_code == 200
+
+
+def test_subagent_budget_materializes_runner_caps() -> None:
+    base = AgentWorkerRunnerConfig(control_plane_url="http://cp", engagement_id="eng")
+    task = {
+        "metadata": {
+            "subagent_budget": {
+                "max_turns": 4,
+                "max_total_turns": 20,
+                "max_tokens": 5000,
+                "max_wall_clock_seconds": 120.0,
+                "max_tool_wall_clock_seconds": 60.0,
+                "ttl_seconds": 300,
+            }
+        }
+    }
+    effective = _apply_subagent_budget_to_config(base, task)
+    assert effective.max_turns_per_task == 4
+    assert effective.max_total_turns_per_task == 20
+    assert effective.max_task_wall_clock_seconds == 120.0
+    assert effective.max_tool_wall_clock_seconds == 60.0
+    assert effective.ttl_seconds == 300
+    assert _subagent_budget_explicit(task) is True
+
+    provider = _apply_subagent_token_budget({"per_run_token_budget": 8000, "model": "x"}, task)
+    assert provider["per_run_token_budget"] == 5000
+    # Existing budget wins when it is smaller than the profile cap.
+    tighter = _apply_subagent_token_budget({"per_run_token_budget": 2000}, task)
+    assert tighter["per_run_token_budget"] == 2000
+
+    plain = _apply_subagent_budget_to_config(base, {"metadata": {}})
+    assert plain.max_turns_per_task == base.max_turns_per_task
+    assert _subagent_budget_explicit({"metadata": {}}) is False
+
+
+def test_subagent_profile_budget_surfaces_in_spawn_and_settings() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-subbudget-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    spawned = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={
+            "name": "sql-validator",
+            "profile": "sql_injection_validator",
+            "task": "validate SQLi on the login parameter",
+            "actor_id": "operator",
+        },
+    )
+    assert spawned.status_code == 200
+    task_id = spawned.json()["result"]["task_id"]
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    child_task = next(task for task in runtime["tasks"] if task["task_id"] == task_id)
+    budget = child_task["metadata"].get("subagent_budget", {})
+    assert isinstance(budget, dict)
+    assert set(budget) >= {
+        "max_turns",
+        "max_total_turns",
+        "max_tokens",
+        "max_wall_clock_seconds",
+        "max_tool_wall_clock_seconds",
+        "ttl_seconds",
+    }
+    profiles = client.get("/subagent-profiles").json()
+    sql = next(item for item in profiles["profiles"] if item["profile_id"] == "sql_injection_validator")
+    assert sql["budget"]["max_turns"] == 0
+    assert "max_total_turns" in sql["budget"]
+
+
+def test_subagent_runtime_failure_reports_to_parent() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-subfail-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    parent = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={"name": "parent", "task": "coordinate", "actor_id": "operator"},
+    ).json()
+    parent_id = parent["result"]["agent_id"]
+    child = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={
+            "name": "child",
+            "task": "explore",
+            "parent_agent_id": parent_id,
+            "actor_id": "operator",
+        },
+    ).json()
+    child_id = child["result"]["agent_id"]
+    task_id = child["result"]["task_id"]
+
+    leased = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:lease",
+        json={"worker_id": "worker-sub", "holder_id": "worker-sub", "actor_id": "agent_worker"},
+    )
+    assert leased.status_code == 200
+    lease_id = leased.json()["task"]["lease"]["lease_id"]
+
+    turn = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-loop:turn",
+        json={
+            "actor_id": "agent_worker",
+            "execution_id": "exec-subfail-1",
+            "turn_index": 1,
+            "llm_message": {"role": "assistant", "content": "failed"},
+            "status": "failed",
+            "summary": "subagent budget exhausted",
+            "next_action": "respawn focused child",
+            "failure_attribution": {
+                "category": "subagent_budget_exhausted",
+                "blockers": ["subagent_ttl_exceeded"],
+            },
+            "update_task": True,
+            "release_lease": True,
+            "lease_id": lease_id,
+            "worker_id": "worker-sub",
+            "holder_id": "worker-sub",
+            "metadata": {"subagent_budget_exceeded": True},
+        },
+    )
+    assert turn.status_code == 200, turn.text
+
+    graph = client.get(f"/engagements/{engagement_id}/agent-graph").json()
+    child_node = next(item for item in graph["agents"] if item["agent_id"] == child_id)
+    assert child_node["status"] == "failed"
+    parent_node = next(item for item in graph["agents"] if item["agent_id"] == parent_id)
+    assert parent_node["pending_message_count"] >= 1
+
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    parent_task = next(item for item in runtime["tasks"] if item["task_id"] == parent_node["task_id"])
+    inbox = " ".join(str(item) for item in parent_task["metadata"].get("agent_inbox_messages", []))
+    assert "Subagent terminated without completing" in inbox
+    assert "subagent_budget_exhausted" in inbox
+
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    completed_events = [
+        event
+        for event in events
+        if event["event_type"] == "agent_graph.completed" and event["payload"].get("agent_id") == child_id
+    ]
+    assert len(completed_events) == 1
+    assert completed_events[0]["payload"]["success"] is False
+    assert completed_events[0]["payload"]["failure_meta"]["subagent_budget_exceeded"] is True
+
+
+def test_daemon_does_not_auto_retry_budget_failures() -> None:
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://cp"))
+
+    class FakeClient:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict]] = []
+
+        def post_json(self, path: str, payload: dict) -> dict:
+            self.posts.append((path, payload))
+            return {"result": {"ok": True}}
+
+        def get_json(self, path: str) -> dict:
+            return {}
+
+    fake = FakeClient()
+    budget_failed = [
+        {
+            "task_id": "t-budget",
+            "status": "failed",
+            "attempt": 1,
+            "blockers": ["subagent_ttl_exceeded"],
+            "metadata": {"failure_category": "subagent_budget_exhausted", "repair_actions": []},
+        },
+        {
+            "task_id": "t-token",
+            "status": "deferred",
+            "attempt": 1,
+            "blockers": ["llm_token_budget_exhausted"],
+            "metadata": {"failure_category": "token_budget_exhausted", "repair_actions": []},
+        },
+    ]
+    daemon._auto_retry_repairable_tasks(fake, engagement_id="eng", tasks=budget_failed)
+    assert fake.posts == []
+
+    repairable = [
+        {
+            "task_id": "t-repairable",
+            "status": "failed",
+            "attempt": 1,
+            "blockers": [],
+            "metadata": {"failure_category": "evidence_gap", "repair_actions": ["rebind_evidence"]},
+        }
+    ]
+    daemon._auto_retry_repairable_tasks(fake, engagement_id="eng", tasks=repairable)
+    assert any(path.endswith(":retry") for path, _ in fake.posts)
 
 
 def test_g15_memory_delete_and_correct() -> None:

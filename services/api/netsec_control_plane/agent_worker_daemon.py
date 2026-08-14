@@ -662,7 +662,35 @@ class AgentWorkerDaemon:
                 )
             )
             failure_category = str(metadata.get("failure_category") or "").strip().lower()
-            if operator_gated or failure_category in {"operator_gate", "human_gate"}:
+            # 2.3: budget exhaustion is a hard stop, never an auto-retry.  A
+            # subagent that spent its turn/token/wall-clock/TTL budget must
+            # fail with a structured report to the parent; re-running it would
+            # only burn more budget and hide the resource problem.  Blockers
+            # are checked in addition to failure_category because several
+            # budget branches carry the blocker without a category field.
+            non_retryable_blocker = any(
+                marker in blockers
+                for marker in (
+                    "llm_token_budget_exhausted",
+                    "tool_wall_clock_exceeded",
+                    "tool_call_budget_exceeded",
+                    "subagent_ttl_exceeded",
+                    "max_turns_reached",
+                    "task_wall_clock",
+                )
+            )
+            non_retryable_failure = failure_category in {
+                "operator_gate",
+                "human_gate",
+                "max_turns_reached",
+                "task_wall_clock",
+                "tool_wall_clock_exceeded",
+                "token_budget_exhausted",
+                "tool_budget_exhausted",
+                "tool_call_budget_exceeded",
+                "subagent_budget_exhausted",
+            }
+            if operator_gated or non_retryable_failure or non_retryable_blocker:
                 continue
             # Never stack retry generations: a source task may have at most
             # one non-terminal descendant. Counting only ready/running allowed

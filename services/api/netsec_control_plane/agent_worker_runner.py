@@ -8,7 +8,7 @@ import threading
 import time
 import hashlib
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -220,6 +220,93 @@ class _AgentWorkerStreamInterrupted(Exception):
 
 def _task_wall_clock_exceeded(*, config: AgentWorkerRunnerConfig, claim_started_at: float) -> bool:
     return time.monotonic() - claim_started_at > config.max_task_wall_clock_seconds
+
+
+def _subagent_budget(task: dict[str, Any]) -> dict[str, Any]:
+    """Per-subagent budget carried by the spawn profile, if any."""
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    budget = metadata.get("subagent_budget")
+    return budget if isinstance(budget, dict) else {}
+
+
+def _subagent_budget_explicit(task: dict[str, Any]) -> bool:
+    """True when the subagent carries an explicitly configured budget.
+
+    Only explicit budgets convert budget exhaustion into a hard failure with
+    a structured report to the parent; tasks without one keep the historical
+    re-queue / operator-review semantics.
+    """
+    budget = _subagent_budget(task)
+    if any(
+        _safe_int(budget.get(key), default=0) > 0
+        for key in ("max_turns", "max_total_turns", "max_tokens", "ttl_seconds")
+    ):
+        return True
+    return any(
+        _safe_float(budget.get(key), default=0.0) > 0
+        for key in ("max_wall_clock_seconds", "max_tool_wall_clock_seconds")
+    )
+
+
+def _apply_subagent_budget_to_config(
+    config: AgentWorkerRunnerConfig,
+    task: dict[str, Any],
+) -> AgentWorkerRunnerConfig:
+    """Materialize an explicit subagent budget as per-claim execution caps.
+
+    The returned config carries the *minimum* of the inherited role defaults
+    and the profile caps, so a subagent can never exceed its own budget even
+    when the role profile is more generous.
+    """
+    budget = _subagent_budget(task)
+    if not budget:
+        return config
+    max_turns = _safe_int(budget.get("max_turns"), default=0)
+    max_total_turns = _safe_int(budget.get("max_total_turns"), default=0)
+    max_tokens = _safe_int(budget.get("max_tokens"), default=0)
+    max_wall_clock = _safe_float(budget.get("max_wall_clock_seconds"), default=0.0)
+    max_tool_wall_clock = _safe_float(budget.get("max_tool_wall_clock_seconds"), default=0.0)
+    ttl_seconds = _safe_int(budget.get("ttl_seconds"), default=0)
+    if not any((max_turns, max_total_turns, max_tokens, max_wall_clock, max_tool_wall_clock, ttl_seconds)):
+        return config
+    effective_wall_clock = config.max_task_wall_clock_seconds
+    if max_wall_clock > 0:
+        effective_wall_clock = min(effective_wall_clock, max_wall_clock)
+    if ttl_seconds > 0:
+        effective_wall_clock = min(effective_wall_clock, ttl_seconds)
+    return replace(
+        config,
+        max_turns_per_task=(
+            min(config.max_turns_per_task, max_turns) if max_turns > 0 else config.max_turns_per_task
+        ),
+        max_total_turns_per_task=(
+            min(config.max_total_turns_per_task, max_total_turns)
+            if max_total_turns > 0
+            else config.max_total_turns_per_task
+        ),
+        max_task_wall_clock_seconds=effective_wall_clock,
+        max_tool_wall_clock_seconds=(
+            min(config.max_tool_wall_clock_seconds, max_tool_wall_clock)
+            if max_tool_wall_clock > 0
+            else config.max_tool_wall_clock_seconds
+        ),
+        ttl_seconds=(
+            min(config.ttl_seconds, ttl_seconds) if ttl_seconds > 0 else config.ttl_seconds
+        ),
+    )
+
+
+def _apply_subagent_token_budget(provider_meta: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
+    """Merge the profile token cap into the provider's per-run budget."""
+    budget = _subagent_budget(task)
+    max_tokens = _safe_int(budget.get("max_tokens"), default=0)
+    if max_tokens <= 0:
+        return provider_meta
+    existing = _safe_int(provider_meta.get("per_run_token_budget"), default=0)
+    return {
+        **provider_meta,
+        "per_run_token_budget": min(existing, max_tokens) if existing > 0 else max_tokens,
+    }
 
 
 class AgentWorkerExecutionError(RuntimeError):
@@ -693,6 +780,10 @@ def _run_claimed_task_impl(
         claimed_metadata.get("profile_max_tool_calls"),
         default=0,
     )
+    # 2.3: an explicit subagent budget materializes as per-claim caps for the
+    # rest of this claim (turn / total-turn / wall-clock / tool wall-clock /
+    # lease TTL).  The profile values are authoritative minimums.
+    config = _apply_subagent_budget_to_config(config, task)
     lease = task.get("lease") if isinstance(task.get("lease"), dict) else {}
     lease_id = str(lease.get("lease_id") or task.get("lease_id") or "")
     worker_id = str(lease.get("worker_id") or task.get("worker_kind") or runner_id)
@@ -707,9 +798,94 @@ def _run_claimed_task_impl(
     trace.stage = "model_provider_resolution"
     runtime = _TaskToolRuntime(client=client, config=config, task=task, envelope=envelope)
     provider, provider_meta = _build_task_provider(client, config, task=task, envelope=envelope)
+    provider_meta = _apply_subagent_token_budget(provider_meta, task)
     trace.provider = str(provider_meta.get("provider") or "")
     trace.model = str(provider_meta.get("model") or "")
     trace.route = str(provider_meta.get("selected_route") or "")
+    # 2.3 durable TTL: the first claim stamps an absolute deadline; a later
+    # claim that starts after it fails the subagent with a structured report
+    # to the parent instead of re-claiming forever.
+    subagent_budget_ttl = _safe_int(_subagent_budget(task).get("ttl_seconds"), default=0)
+    if subagent_budget_ttl > 0:
+        deadline_epoch = _safe_float(claimed_metadata.get("subagent_budget_deadline_epoch"), default=0.0)
+        if not deadline_epoch:
+            deadline_epoch = time.time() + subagent_budget_ttl
+            try:
+                client.post_json(
+                    f"{task_path}:update",
+                    {
+                        "actor_id": config.actor_id,
+                        "status": None,
+                        "summary": "",
+                        "next_action": "",
+                        "metadata": {"subagent_budget_deadline_epoch": deadline_epoch},
+                    },
+                )
+            except Exception:  # noqa: BLE001 - best effort; the next claim re-stamps.
+                pass
+        elif time.time() > deadline_epoch:
+            ttl_summary = _localized(
+                envelope,
+                "? Agent ????? TTL ??????????????",
+                "The subagent reached its independent TTL budget; the task failed and reported to the parent.",
+            )
+            ttl_next_action = _localized(
+                envelope,
+                "?????????????????? Agent ???? TTL ???",
+                "Respawn a more focused subagent or raise its TTL budget to continue.",
+            )
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=0,
+                llm_message={"role": "assistant", "content": ttl_summary},
+                status="failed",
+                summary=ttl_summary,
+                next_action=ttl_next_action,
+                failure_attribution={
+                    "category": "subagent_budget_exhausted",
+                    "blockers": ("subagent_ttl_exceeded",),
+                },
+                repair_actions=("raise_subagent_ttl_or_spawn_focused_retry",),
+                update_task=True,
+                release_lease=True,
+                metadata={
+                    "provider": provider_meta,
+                    "runner_id": runner_id,
+                    "subagent_budget_exceeded": True,
+                    "subagent_budget_exceeded_kind": "ttl_seconds",
+                    "subagent_budget_deadline_epoch": deadline_epoch,
+                    "subagent_budget": _subagent_budget(task),
+                },
+            )
+            return AgentWorkerTaskSummary(
+                task_id=task_id,
+                agent_role=str(task.get("agent_role") or ""),
+                worker_kind=str(task.get("worker_kind") or ""),
+                host_run_id=str(task.get("host_run_id") or ""),
+                lease_id=lease_id,
+                status="failed",
+                turn_count=0,
+                tool_call_count=0,
+                envelope_count=0,
+                summary=ttl_summary,
+                next_action=ttl_next_action,
+                blocker="subagent_ttl_exceeded",
+                execution_id=execution_id,
+                llm_provider=str(provider_meta.get("provider") or ""),
+                llm_model=str(provider_meta.get("model") or ""),
+                dry_run_llm=_effective_dry_run_llm(config),
+                execute_tools=config.execute_tools,
+                mission_id=str(task.get("mission_id") or ""),
+                conversation_id=str(task.get("conversation_id") or ""),
+                graph_run_id=str(task.get("graph_run_id") or ""),
+            )
     trace.stage = "prompt_assembly"
     direct_tool_names = _direct_tool_names(envelope=envelope, registry=runtime.registry, cap=64)
     test_identity_summaries = runtime.fetch_test_identity_summaries()
@@ -926,7 +1102,7 @@ def _run_claimed_task_impl(
             and total_tool_seconds >= config.max_tool_wall_clock_seconds
         ):
             cancelled_jobs = runtime.cancel_background_jobs()
-            final_status = "deferred"
+            final_status = "failed" if _subagent_budget_explicit(task) else "deferred"
             final_summary = _localized(
                 envelope,
                 "Agent worker 工具累计执行时间已达本次认领预算上限，已取消后台任务并释放任务。",
@@ -980,7 +1156,7 @@ def _run_claimed_task_impl(
             max_output_tokens=max_output_tokens,
         )
         if messages is None:
-            final_status = "deferred"
+            final_status = "failed" if _subagent_budget_explicit(task) else "deferred"
             final_summary = _localized(
                 envelope,
                 "Agent worker 在发起下一次模型请求前停止，因为剩余 token 预算不足。",
@@ -1259,7 +1435,13 @@ def _run_claimed_task_impl(
             final_status = (
                 "cancelled"
                 if agent_stop_interrupt
-                else "ready" if (agent_message_interrupt or task_wall_clock_interrupt) else "deferred"
+                else "ready"
+                if agent_message_interrupt
+                else "failed"
+                if (task_wall_clock_interrupt and _subagent_budget_explicit(task))
+                else "ready"
+                if task_wall_clock_interrupt
+                else "deferred"
             )
             final_summary = _localized(
                 envelope,
@@ -1270,6 +1452,8 @@ def _run_claimed_task_impl(
                     if agent_message_interrupt
                     else "Agent 已被停止，模型调用已安全中断，任务保持取消状态。"
                     if agent_stop_interrupt
+                    else "子 Agent 已达到独立墙钟预算，任务已失败并回报父级。"
+                    if (task_wall_clock_interrupt and _subagent_budget_explicit(task))
                     else "任务达到单次认领的墙钟上限，已放回可认领队列，保留已积累的观测与证据。"
                     if task_wall_clock_interrupt
                     else "Agent Worker 正在停止，模型调用已安全中断，任务保留待恢复。"
@@ -1281,6 +1465,8 @@ def _run_claimed_task_impl(
                     if agent_message_interrupt
                     else "The Agent was stopped; the model call was interrupted safely and the task stays cancelled."
                     if agent_stop_interrupt
+                    else "The subagent reached its independent wall-clock budget; the task failed and reported to the parent."
+                    if (task_wall_clock_interrupt and _subagent_budget_explicit(task))
                     else "The task reached the claim wall-clock ceiling; it was released back to the claimable queue with its accumulated observations and evidence."
                     if task_wall_clock_interrupt
                     else "The Agent Worker is stopping; the model call was interrupted safely and the task is retained for recovery."
@@ -1295,6 +1481,8 @@ def _run_claimed_task_impl(
                     if agent_message_interrupt
                     else "任务已取消；如需继续请创建新的任务分支。"
                     if agent_stop_interrupt
+                    else "任务已失败；如需继续请以更聚焦的目标重新派生子 Agent 或提高其预算。"
+                    if (task_wall_clock_interrupt and _subagent_budget_explicit(task))
                     else "下一轮认领将继续该任务，从已保留的观测继续推进。"
                     if task_wall_clock_interrupt
                     else "Worker 停止；任务保留待恢复。"
@@ -1306,6 +1494,8 @@ def _run_claimed_task_impl(
                     if agent_message_interrupt
                     else "The task is cancelled; create a new task/branch to continue."
                     if agent_stop_interrupt
+                    else "The task failed; respawn a more focused subagent or raise its budget to continue."
+                    if (task_wall_clock_interrupt and _subagent_budget_explicit(task))
                     else "The next claim continues this task from the retained observations."
                     if task_wall_clock_interrupt
                     else "Worker stopped; the task is retained for recovery."
@@ -1337,7 +1527,11 @@ def _run_claimed_task_impl(
                         if task_wall_clock_interrupt
                         else "worker_stop"
                     ),
-                    "blockers": () if task_wall_clock_interrupt else (interrupt_blocker,),
+                    "blockers": (
+                        ()
+                        if (task_wall_clock_interrupt and not _subagent_budget_explicit(task))
+                        else (interrupt_blocker,)
+                    ),
                     "failure_stage": "model_call",
                 },
                 update_task=True,
@@ -1347,6 +1541,14 @@ def _run_claimed_task_impl(
                     "runner_id": runner_id,
                     "interrupt_reason": interrupt_blocker,
                     **({"task_wall_clock_exceeded": True} if task_wall_clock_interrupt else {}),
+                    **(
+                        {
+                            "subagent_budget_exceeded": True,
+                            "subagent_budget_exceeded_kind": "max_wall_clock_seconds",
+                        }
+                        if (task_wall_clock_interrupt and _subagent_budget_explicit(task))
+                        else {}
+                    ),
                     **({"agent_wait_state": "active"} if agent_message_interrupt else {}),
                 },
             )
@@ -1562,7 +1764,7 @@ def _run_claimed_task_impl(
                 turn_index=turn_index,
                 llm_message=message,
                 tool_calls=skipped_tool_records,
-                status="deferred",
+                status="failed" if _subagent_budget_explicit(task) else "deferred",
                 summary=overrun_summary,
                 next_action=overrun_next_action,
                 failure_attribution={
@@ -1583,9 +1785,10 @@ def _run_claimed_task_impl(
                     "requested_tool_calls": len(tool_calls),
                     "skipped_tool_call_count": len(skipped_tool_records),
                     "tool_batch_executed": False,
+                    **({"subagent_budget_exceeded": True} if _subagent_budget_explicit(task) else {}),
                 },
             )
-            final_status = "deferred"
+            final_status = "failed" if _subagent_budget_explicit(task) else "deferred"
             final_summary = overrun_summary
             final_next_action = overrun_next_action
             final_blocker = "llm_token_budget_exhausted"
@@ -1770,7 +1973,7 @@ def _run_claimed_task_impl(
                 )
                 for raw_call in tool_calls
             )
-            final_status = "deferred"
+            final_status = "failed" if _subagent_budget_explicit(task) else "deferred"
             final_summary = _localized(
                 envelope,
                 "模型返回的工具批次超过了该角色的单任务工具调用预算。",
@@ -2317,7 +2520,7 @@ def _run_claimed_task_impl(
                 },
             )
         else:
-            final_status = "deferred"
+            final_status = "failed" if _subagent_budget_explicit(task) else "deferred"
             final_summary = _localized(
                 envelope,
                 f"Agent 已完成 {total_turns_consumed} 轮模型调用仍未产出最终响应，达到任务总轮次预算（{config.max_total_turns_per_task}）后暂停等待人工决策。{progress_note}",
@@ -2359,6 +2562,7 @@ def _run_claimed_task_impl(
                     "auto_continue_count": auto_continue_count,
                     "total_turns_consumed": total_turns_consumed,
                     "max_total_turns_per_task": config.max_total_turns_per_task,
+                    **({"subagent_budget_exceeded": True} if _subagent_budget_explicit(task) else {}),
                 },
             )
 
@@ -10118,6 +10322,13 @@ def _recorded_replay_context(
 def _safe_int(value: Any, *, default: int) -> int:
     try:
         return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(value: Any, *, default: float = 0.0) -> float:
+    try:
+        return float(value)
     except (TypeError, ValueError):
         return default
 

@@ -89,6 +89,9 @@ class EffectiveSubagentProfile(BaseModel):
     # operator overrides do not edit it, but the frontend/settings and spawn
     # path need it to display and enforce the contract.
     result_schema: dict[str, Any] = Field(default_factory=dict)
+    # Independent subagent budget (2.3) materialized by the runner; surfaced
+    # so the settings page and API can display the effective per-profile caps.
+    budget: dict[str, Any] = Field(default_factory=dict)
     enabled: bool = True
     overridden: tuple[str, ...] = Field(default_factory=tuple)
 
@@ -110,6 +113,7 @@ def merge_profile_override(
             objective_template=profile.objective_template,
             phases=profile.phases,
             result_schema=profile.result_schema,
+            budget=profile.budget_dict(),
             enabled=True,
             overridden=(),
         )
@@ -134,6 +138,7 @@ def merge_profile_override(
         ),
         phases=profile.phases,
         result_schema=profile.result_schema,
+        budget=profile.budget_dict(),
         enabled=True if override.enabled is None else override.enabled,
         overridden=overridden,
     )
