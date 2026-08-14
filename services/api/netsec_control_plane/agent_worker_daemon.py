@@ -155,8 +155,11 @@ class AgentWorkerDaemonConfig:
     # How many independent worker threads may claim tasks for one engagement
     # in a single poll.  Each thread uses its own HTTP client and its own
     # claim lease, so concurrent subagents/workers are safe; the authoritative
-    # LangGraph advance stays serialized by a daemon-level lock.
-    max_parallel_tasks_per_engagement: int = 1
+    # LangGraph advance stays serialized by a daemon-level lock.  Different
+    # host runs / stage-1 lanes fill these slots; one run stays strictly
+    # serial (one run-agent lease at a time).  Default 4 matches the product
+    # ServerSettings default and the Web worker-pool max_active_leases.
+    max_parallel_tasks_per_engagement: int = 4
     max_turns_per_task: int = 16
     max_total_turns_per_task: int = 120
     agent_runtime_config_path: str = "runtime/config/agent-runtime.json"

@@ -270,7 +270,9 @@ def test_embedded_worker_defaults_to_single_released_task_and_consumes_then_rele
         )
     )
     assert daemon.config.max_tasks_per_engagement == 1
-    assert daemon.config.max_parallel_tasks_per_engagement == 1
+    # Default parallel slots are 4 (product default); the explicit runtime
+    # config file below overrides the effective snapshot back to 1.
+    assert daemon.config.max_parallel_tasks_per_engagement == 4
     assert daemon.snapshot()["max_parallel_tasks_per_engagement"] == 1
 
     calls: list[tuple[str, dict[str, object]]] = []
