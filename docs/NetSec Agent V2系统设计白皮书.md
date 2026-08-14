@@ -185,9 +185,9 @@ sequenceDiagram
 | 发送前预检 | steering → token 估算 → 心跳 → queued/started | 每次调用 token 预算 |
 | 模型调用 | chat_stream，周期性中断/暂停/墙钟检查，流式推送 | 墙钟上限 |
 | 结果归一 | chunk → tool_calls/message/usage/route；completed 事件 | — |
-| 后置校验 | 超预算 → 跳过工具批 + deferred；steering 再检查 | token 预算 |
+| 后置校验 | 超预算 → 跳过工具批并暂停任务（系统级 budget_pause，不属于模型收尾状态）；steering 再检查 | token 预算 |
 | 工具批处理 | 解析 → 指纹去重 → 读取预算 → 门禁 → 策略 → 执行 → envelope → 事件 → 反射 | 只读并行、写串行、失败抑制 |
-| 契约解析 | 最终 JSON 缺失 → 自动重试（≤3 次，原因注入下一次上下文）→ deferred | 重试上限 |
+| 契约解析 | 最终 JSON 缺失 → 自动重试（≤3 次，原因注入下一次上下文）→ 仍失败则 blocked（等人工）或 failed（带原因）；模型不得以 deferred 收尾 | 重试上限 |
 | 提交一轮 | tool-loop:turn：交换/证据/canary/journal/遥测/worker report/释放 lease | 幂等 turn_id、lease 校验 |
 | 图推进 | 终态 → host/global graph:run → 下一批 ready | 一代全终态才推进 |
 
@@ -200,7 +200,7 @@ sequenceDiagram
 | 上下文管理 | 分层上下文、预算分面、稳定前缀缓存、子任务隔离 | compact envelope + 上下文计划（query_focus / retrieval lanes / tool_preflight / llm_contract）；固定公共工具稳定前缀；子 Agent 继承结构化 parent_context（任务书 / Scope / 父级已知 / 不要重复 / 结果去向 / 必要引用） |
 | 记忆 | 感知 / 短期 / 长期 / 实体 / 程序性五类记忆 | ToolResultEnvelope（感知）；claim 内消息序列（短期）；conversation_memory 事件型 + channel_journal（长期事件）；Knowledge 向量检索（长期语义）；资产图 / 知识图谱 / test_identities（实体）；Skills 与经验蒸馏（程序性）；阶段结束 LLM 沉淀语义记忆、运行期实体自动建档、经验语义向量召回、记忆运维（merge/delete/correct） |
 | 工具调用 | schema 完整、观察协议、失败反射、只读并行、权限门控 | 解析 → 指纹去重 → 读取预算 → 门禁 → 策略 → 执行 → envelope → 事件 → 反射的完整链路；`tool_search / tool_detail` 发现长尾工具；工具结果链式压缩；认领级墙钟预算与后台任务系统级取消；结构化文件编辑原语 `file_edit_patch` |
-| 压缩与预算 | 接近窗口自动压缩、保留最近 N 轮 | 跨 claim 不携带历史消息，按事件记忆 + envelope + checkpoint 重建；降级链（超预算 → deferred）；ASCII token 估算误差 <15% |
+| 压缩与预算 | 接近窗口自动压缩、保留最近 N 轮 | 跨 claim 不携带历史消息，按事件记忆 + envelope + checkpoint 重建；降级链（超预算 → 先压缩，仍不足则系统级暂停并等待人工提额/继续）；ASCII token 估算误差 <15% |
 | 提示词体系 | 指令分层、防注入、稳定前缀 | system+user JSON 契约；显式指令层级与提示注入检测；强制指令段字节稳定前置 |
 | 推理与规划 | 计划-执行分离、偏差自动 replan | Plan-then-Execute；计划账本；偏差记录自动 replan；停滞检测 |
 | 护栏与沙箱 | 读/写分离、破坏性门控、OS 级兜底 | Scope / RoE / PolicyEngine / 人工门；破坏性指数 0–4；Docker 沙箱包装模型写代码的 shell 原语（local_shell_command / target_shell_command / python_probe_runner）；kali_bash_exec 保留为宿主机持久 Kali shell（工具链依赖宿主机），以 Scope/RoE/Policy、有界超时、后台任务管理与全量审计兜底，需要 OS 级隔离时关闭 Docker 沙箱模式并使用 local/target shell |
@@ -398,7 +398,7 @@ stateDiagram-v2
 
 长周期测试的可靠性不取决于模型上下文能装多少，而取决于状态能否在模型上下文之外稳定持久化：事件回放昂贵，模型记忆不可靠，Agent 必须能随时回答“这个通道试过什么、卡在哪、证据是什么、下一步做什么”。为此，系统把通道级测试状态设计为一等持久对象。
 
-每个攻击通道（Stage 1 交接的 URL/finding，或 Host 服务）在 `channel_journal` 中拥有一份持久条目：通道身份（channel_id、类型、目标、finding_id、归属 engagement）；尝试历史（每次工具执行投影为一条 attempt：工具、状态、失败分类、envelope、证据引用、耗时）；结论状态（verdict：confirmed/refuted/deferred/unresolved，以及 next_action）；失败归因（`failure_modes` 聚类与 `dominant_failure_mode`）；相关性分组（`correlation_group`，同 host/WAF/登录边界共享状态）；难度信号（FADE 四维评估）。
+每个攻击通道（Stage 1 交接的 URL/finding，或 Host 服务）在 `channel_journal` 中拥有一份持久条目：通道身份（channel_id、类型、目标、finding_id、归属 engagement）；尝试历史（每次工具执行投影为一条 attempt：工具、状态、失败分类、envelope、证据引用、耗时）；结论状态（verdict：confirmed/refuted/unresolved，以及 next_action）；失败归因（`failure_modes` 聚类与 `dominant_failure_mode`）；相关性分组（`correlation_group`，同 host/WAF/登录边界共享状态）；难度信号（FADE 四维评估）。
 
 投影是幂等的：同一 tool-loop turn 重放不会产生重复 attempt；终态轮次的 `channel_verdicts` 自动更新 verdict、证据引用与 next_action。每次 replay/intruder/browser 执行也会按 URL 自动投影为通道 attempt，使“流量 → 通道状态 → 难度信号”闭环。Worker 每一轮通过提示词获得紧凑摘要（shared blockers、优先级通道、难度、推荐 Skill），不把完整历史塞进上下文。
 
@@ -623,7 +623,7 @@ MCP 是外部能力边界，接入与治理路线：
 
 ### 10.2 调度、租约与 Worker 池
 
-Agent Worker 池默认启用：daemon 按 worker kind 轮询领取任务，认领通过 dedupe_key 与 lease 校验保持原子；lease 带 TTL 与心跳，过期任务可被重新认领，owner 校验防止并发执行同一任务。Worker-pool 策略采用 fail-closed：策略文件不可读时直接跳过整个 engagement，避免控制面繁忙时恢复已暂停/归档项目造成 CPU 空转与模型 token 浪费。daemon 把任何非终态后代（含 deferred/failed）都视为阻塞新重试的来源，一个失败节点最多产生一个后继，从根本上防止重试风暴。在 `manual_review` / `open_mode` 下，Host Start 门按风险模式自动批准并启动 Stage 2，不需要额外人工点击；`safe_mode` 下仍要求先显式切换风险模式。
+Agent Worker 池默认启用：daemon 按 worker kind 轮询领取任务，认领通过 dedupe_key 与 lease 校验保持原子；lease 带 TTL 与心跳，过期任务可被重新认领，owner 校验防止并发执行同一任务。Worker-pool 策略采用 fail-closed：策略文件不可读时直接跳过整个 engagement，避免控制面繁忙时恢复已暂停/归档项目造成 CPU 空转与模型 token 浪费。daemon 把任何非终态后代（failed/blocked/暂停）都视为阻塞新重试的来源；模型输出 deferred 不是合法状态，运行时按内容映射为 blocked（需人工）、completed（带 unresolved+repair）或 failed（无修复计划），一个失败节点最多产生一个后继，从根本上防止重试风暴。在 `manual_review` / `open_mode` 下，Host Start 门按风险模式自动批准并启动 Stage 2，不需要额外人工点击；`safe_mode` 下仍要求先显式切换风险模式。
 
 ### 10.3 Hooks、定时任务与通知
 
@@ -767,7 +767,7 @@ LiteLLM 是统一模型后端依赖。模型配置维度：
 - **路由维度**：默认模型与角色覆盖（Supervisor/Web/Host/Knowledge/Judge/Distiller/Reviewer）；支持按节点/任务动态选模型；主 / fallback / replay / dry-run 四条通道。
 - **健康与降权**：provider 能力探测（含文本工具协议兼容性）、健康/延迟驱动降权、本地 OpenAI 兼容端点自动发现，失败时自动切换 fallback。
 - **上下文稳定前缀**：system 指令 + 29 个 Host 公共工具 schema 按字节稳定顺序前置，阶段专用工具按序追加，充分利用 Provider 前缀缓存；tool 消息有界压缩（summary、facts、findings、hints 各自设限），降低每轮未缓存 token。
-- **预算分面**：per_run_token_budget / max_output_tokens / 检索预算 / 知识熔断；ASCII token 估算误差 <15%（单测覆盖），超预算时跳过工具批并 deferred。
+- **预算分面**：per_run_token_budget / max_output_tokens / 检索预算 / 知识熔断；ASCII token 估算误差 <15%（单测覆盖），超预算时跳过工具批并暂停任务（系统级 budget_pause）。
 
 每个 Agent 节点在调用模型前经过同一条上下文装配链（见下表），长输出不会完整塞入模型上下文：系统保留摘要、关键事实、结构化字段、Evidence 引用和 `artifact_uri`，模型需要细节时通过资源读取工具执行 head、tail、range、grep 或 JSONPath。Context Assembly 刻意保留四种来源（Knowledge、Skills、Tool/MCP Catalog、Observation/Evidence），不合并成一段“增强 Prompt”。
 
