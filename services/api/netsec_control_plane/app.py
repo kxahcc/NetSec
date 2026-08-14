@@ -6,6 +6,7 @@ import hashlib
 import httpx
 import importlib.util
 import json
+import logging
 import os
 import threading
 import time
@@ -20,6 +21,8 @@ from typing import Any, Literal
 from urllib.parse import parse_qs, quote, unquote, urlparse
 import urllib.request
 from uuid import uuid4
+
+logger = logging.getLogger("netsec.control_plane")
 
 from fastapi import FastAPI, File, Form, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -24130,6 +24133,11 @@ def create_app(
                 last_executed_node="",
                 force_complete=True,
             )
+            _auto_sync_host_run_evidence(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                actor_id=request.actor_id,
+            )
             return HostStageRunResponse(
                 engagement_id=engagement_id,
                 run_id=run_id,
@@ -24563,6 +24571,12 @@ def create_app(
                 execution_records[-1].node_id if execution_records else ""
             ),
         )
+        if run_status == "completed":
+            _auto_sync_host_run_evidence(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                actor_id=request.actor_id,
+            )
         return HostStageRunResponse(
             engagement_id=engagement_id,
             run_id=run_id,
@@ -25896,6 +25910,31 @@ def create_app(
                 }
             )
         return metadata
+
+    def _auto_sync_host_run_evidence(*, engagement_id: str, run_id: str, actor_id: str) -> None:
+        """Best-effort automatic Host evidence sync after graph execution.
+
+        Mature agents persist tool-derived evidence continuously; the Host
+        proof package must not wait for an explicit operator click on
+        :sync-evidence.  sync_host_run_evidence is idempotent (sync_id is a
+        content hash), so calling it after every graph:run is cheap and safe.
+        """
+        try:
+            host_run_record = active_store.get_host_run(engagement_id, run_id)
+            recovery = build_host_run_recovery_response(
+                engagement_id,
+                host_run_record,
+                events=active_store.list_events(engagement_id),
+            )
+            sync_host_run_evidence(
+                active_store,
+                engagement_id,
+                host_run_record,
+                actor=actor_id,
+                recovery=recovery,
+            )
+        except Exception:
+            logger.exception("auto host evidence sync failed; graph:run continues")
 
     def _sync_host_stage_run_agent_after_graph(
         *,
@@ -33917,7 +33956,15 @@ def _accepted_tool_loop_evidence_refs(
     accepted_ids = _dedupe_preserve_order(
         (
             *accepted_by_judge,
-            *(ref_id for ref_id in claimed_ids if ref_id in prior_accepted_by_id),
+            # Tool-adapter-signed observation evidence is addressable proof
+            # once the model explicitly claims the exact id in its final
+            # response (claimed_ids).  Requiring a *prior* accepted ref here
+            # created a deadlock: no first accepted ref ever existed, so the
+            # model's citations were never promoted and Host runs recorded
+            # zero accepted evidence despite real tool outputs.  The claim
+            # must match a candidate produced by this task's Tool Runtime
+            # (candidate_by_id), so fabricated or stale ids still cannot pass.
+            *(ref_id for ref_id in claimed_ids if ref_id in candidate_by_id),
         )
     )
     accepted_refs = tuple(candidate_by_id[ref_id] for ref_id in accepted_ids if ref_id in candidate_by_id)

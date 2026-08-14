@@ -5531,6 +5531,136 @@ def test_host_l3_observation_is_only_promoted_after_exact_judge_acceptance() -> 
     assert "candidate:admin-safe-validation" in state["l3_candidate_refs"]
 
 
+def test_host_l3_observation_promoted_by_model_claim_without_prior_accept() -> None:
+    """Model citation of a Tool-Runtime-signed observation is proof by claim.
+
+    The old rule only accepted a claimed id if it was already accepted in a
+    prior turn, which deadlocked Host evidence: the first tool observation
+    could never become accepted, so every later citation stayed un-promoted
+    and Host runs recorded zero accepted evidence despite real tool outputs.
+    A claim must still match a candidate produced by this task's Tool
+    Runtime; fabricated ids remain unresolved.
+    """
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement_id = "eng-host-l3-claim-promotion-1"
+    asset_id, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id=engagement_id,
+    )
+    task, execution_id = _host_stage_task_execution_id(
+        client,
+        engagement_id=engagement_id,
+        run_id=run_id,
+        node_id="l3_safe_validation",
+        reason="unit test Host L3 model-claim evidence promotion",
+    )
+    observation = EvidenceReference(
+        evidence_id="ev-tool-runtime-l3-claim-1",
+        stage=EvidenceStage.HOST_PENTEST,
+        target_binding=TargetBinding(
+            asset_id=asset_id,
+            domain="admin.example.test",
+            service="https",
+            port=443,
+            run_id=run_id,
+        ),
+        artifact_uri="runtime://host/l3/nuclei-safe-validation-claim.jsonl",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+    envelope = ToolResultEnvelope(
+        envelope_id="toolenv-host-l3-claim-promotion-1",
+        engagement_id=engagement_id,
+        run_id=run_id,
+        agent_role="host_pentest",
+        worker_kind="host_pentest",
+        tool_id="nuclei_safe_templates",
+        tool_family="web_safe_validation",
+        status="success",
+        summary="Safe validation produced a target-bound raw observation.",
+        target_binding=observation.target_binding,
+        evidence_level="observation",
+        evidence_refs=(observation,),
+    )
+
+    observed = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}/tool-loop:turn",
+        json={
+            "actor_id": "host_worker",
+            "execution_id": execution_id,
+            "turn_index": 1,
+            "tool_result_envelopes": [envelope.model_dump(mode="json")],
+            "status": "running",
+            "summary": "Observation captured; model has not claimed it yet.",
+            "next_action": "Conclude the node and cite the exact observation.",
+            "update_task": False,
+        },
+    )
+    assert observed.status_code == 200
+    assert observed.json()["evidence_refs"] == []
+
+    claimed = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}/tool-loop:turn",
+        json={
+            "actor_id": "host_worker",
+            "execution_id": execution_id,
+            "turn_index": 2,
+            "llm_message": {
+                "role": "assistant",
+                "content": json.dumps(
+                    {
+                        "status": "completed",
+                        "summary": "L3 candidate confirmed by the exact target-bound tool observation.",
+                        "l3_candidate_refs": ["candidate:admin-safe-validation"],
+                        "evidence_ref_ids": [observation.evidence_id],
+                    }
+                ),
+            },
+            "metadata": {"evidence_ref_ids": [observation.evidence_id]},
+            "status": "completed",
+            "summary": "L3 evidence claimed from the exact tool observation.",
+            "next_action": "Select a bounded PoC strategy.",
+            "update_task": True,
+        },
+    )
+    assert claimed.status_code == 200
+    payload = claimed.json()
+    assert observation.evidence_id in payload["evidence_refs"]
+    assert payload["worker_report"]["task"]["status"] == "completed"
+    state = client.get(f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework/state").json()["state"]
+    assert observation.evidence_id in state["evidence_refs"]
+
+    fabricated = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}/tool-loop:turn",
+        json={
+            "actor_id": "host_worker",
+            "execution_id": execution_id,
+            "turn_index": 3,
+            "metadata": {"evidence_ref_ids": ["ev-fabricated-not-from-tool-runtime"]},
+            "status": "completed",
+            "summary": "Claims a fabricated id that never came from Tool Runtime.",
+            "next_action": "Finish.",
+            "update_task": True,
+        },
+    )
+    assert fabricated.status_code == 200
+    # turn 3 does not claim the observation, so it stays out of accepted set;
+    # the fabricated id never came from Tool Runtime and must stay unresolved.
+    assert fabricated.json()["evidence_refs"] == []
+    history = client.get(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}/tool-loop"
+    ).json()
+    assert history["turns"][2]["evidence_ref_ids"] == []
+    assert "ev-fabricated-not-from-tool-runtime" not in history["turns"][2]["evidence_ref_ids"]
+    assert "ev-fabricated-not-from-tool-runtime" not in history["turns"][2]["observation_evidence_ref_ids"]
+
+
 def test_host_poc_strategy_tool_loop_progress_binds_strategy_refs() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(
