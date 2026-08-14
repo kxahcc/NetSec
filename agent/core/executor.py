@@ -2744,19 +2744,47 @@ def _build_evil_winrm_noninteractive_command(tool: ToolSpec, args: dict[str, Any
 
 
 def _build_ffuf_content_discovery(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    import tempfile
+
     args = _apply_tool_defaults(tool, args)
+    wordlist_value = args.get("wordlist")
+    if isinstance(wordlist_value, (list, tuple)):
+        entries = [str(item).strip() for item in wordlist_value if str(item).strip()]
+        wordlist_path = _write_inline_wordlist(entries)
+        args["wordlist_was_inline"] = True
+    elif isinstance(wordlist_value, str) and "," in wordlist_value and not Path(wordlist_value).exists():
+        entries = [str(item).strip() for item in wordlist_value.split(",") if str(item).strip()]
+        wordlist_path = _write_inline_wordlist(entries)
+        args["wordlist_was_inline"] = True
+    else:
+        wordlist_path = _required(args, "wordlist")
     command = [
         "ffuf",
         "-u",
         _required(args, "url_template"),
         "-w",
-        _required(args, "wordlist"),
+        wordlist_path,
         "-of",
         "json",
     ]
     if args.get("rate_limit"):
         command.extend(["-rate", str(args["rate_limit"])])
     return command
+
+
+def _write_inline_wordlist(entries: list[str]) -> str:
+    """Materialize a model-provided inline wordlist as a temp file.
+
+    Models frequently pass ``wordlist`` as a Python-style list or a
+    comma-separated string; str() of a list used to be passed to ffuf -w and
+    failed with file_not_found, which made the model distrust deep-test tools.
+    """
+    import tempfile
+
+    fd, path = tempfile.mkstemp(prefix="netsec-ffuf-wordlist-", suffix=".txt")
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(entries))
+    return path
 
 
 def _build_gobuster_content_discovery(tool: ToolSpec, args: dict[str, Any]) -> list[str]:

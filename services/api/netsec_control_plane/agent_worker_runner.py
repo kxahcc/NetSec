@@ -1047,16 +1047,30 @@ def _run_claimed_task_impl(
         per_claim_turn_cap = _host_stage_turn_cap(claim_host_node, per_claim_turn_cap)
     repair_turns = 0
     if repair_only_claim:
-        messages.append(
-            {
-                "role": "user",
-                "content": (
-                    "Contract repair mode: tool calls are disabled. The previous final response was missing the "
-                    "required output contract. Emit the complete final JSON contract now using the observations "
-                    "already recorded; do not call tools."
-                ),
-            }
-        )
+        if bool(task_metadata.get("contract_repair_allow_tools")):
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "Contract repair mode: the previous final response was missing evidence-backed contract "
+                        "fields (channel verdicts / evidence refs / coverage). Tool calls ARE enabled in this "
+                        "segment: execute the missing bounded probes now (e.g. sqlmap_safe_probe for sqli "
+                        "channels, ffuf/curl for discovery, browser_verify for rendered pages), record the "
+                        "target-bound evidence refs, then emit the complete final JSON contract."
+                    ),
+                }
+            )
+        else:
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "Contract repair mode: tool calls are disabled. The previous final response was missing the "
+                        "required output contract. Emit the complete final JSON contract now using the observations "
+                        "already recorded; do not call tools."
+                    ),
+                }
+            )
 
     for turn_index in range(first_llm_turn, per_claim_turn_cap + 1):
         runtime.turn_index = turn_index
@@ -1928,7 +1942,8 @@ def _run_claimed_task_impl(
                         "contract_retry_summary": contract_retry["missing_contract_hint"],
                         "total_turns_consumed": contract_retry["total_turns_consumed"],
                         "contract_context_refresh_requested": bool(contract_retry.get("refresh_context")),
-                        "contract_repair_only": True,
+                        "contract_repair_only": bool(contract_retry.get("repair_only", True)),
+                        "contract_repair_allow_tools": not bool(contract_retry.get("repair_only", True)),
                         **({"reflection_outcome": reflection_outcome} if reflection_outcome else {}),
                     },
                 )
@@ -2039,7 +2054,7 @@ def _run_claimed_task_impl(
             )
             break
 
-        if repair_only_claim and tool_calls:
+        if repair_only_claim and not bool(task_metadata.get("contract_repair_allow_tools")) and tool_calls:
             repair_turns += 1
             if repair_turns >= 3:
                 final_status = "deferred"
@@ -8543,12 +8558,31 @@ def _contract_retry_plan(
     missing_hint = ", ".join(blockers) if blockers else str(
         failure_attribution.get("category") or "the required output contract"
     )
+    # A retry that needs NEW target-facing observations (missing channel
+    # verdicts, evidence refs, coverage) must allow tool calls: repair-only
+    # mode disables tools, so the model can never produce the missing proof
+    # and the node closes unresolved. Pure shape/format failures can stay
+    # repair-only (the model already has the observations).
+    needs_evidence = any(
+        marker in missing_hint
+        for marker in (
+            "verdicts",
+            "evidence",
+            "coverage",
+            "candidate_without",
+            "refs_missing",
+            "missing_refs",
+            "work_order",
+            "channel",
+        )
+    )
     return {
         "retry": True,
         "attempt": attempt,
         "total_turns_consumed": total_turns_consumed,
         "missing_contract_hint": missing_hint,
         "refresh_context": attempt >= 2,
+        "repair_only": not needs_evidence,
         "summary": _localized(
             envelope,
             (
@@ -9858,7 +9892,11 @@ def _host_stage_turn_cap(host_stage_node: str, default_cap: int) -> int:
         "l2_hypothesis_generation": 8,
         "web_existence_validation": 8,
         "l3_safe_validation": 10,
-        "web_access_validation": 10,
+        # web_access must fit: login-handling chain + per-channel deep probes
+        # (sqlmap/ffuf/browser) + verdicts. 10 was exhausted by the auth chain
+        # alone, leaving injection channels unprobed before the contract was
+        # emitted.
+        "web_access_validation": 16,
         "host_evidence_judge": 6,
         "host_repair_reflection": 6,
         "host_report_recovery": 6,

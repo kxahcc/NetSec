@@ -875,6 +875,40 @@ def test_adapter_argument_normalization_handles_common_llm_variants(
             assert "/usr/share/wordlists/dirb/common.txt" in output.command
 
 
+def test_ffuf_inline_wordlist_is_materialized_to_temp_file() -> None:
+    """A model-provided inline list must not become a literal file path."""
+    from agent.core.executor import _build_ffuf_content_discovery
+    from agent.core.tool_registry import ToolRegistry
+
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    tool = registry.get("ffuf_content_discovery")
+    command = _build_ffuf_content_discovery(
+        tool,
+        {"url_template": "http://192.168.78.130/FUZZ", "wordlist": ["admin", "config", "backup"]},
+    )
+    assert command[0] == "ffuf"
+    wordlist_path = command[command.index("-w") + 1]
+    assert Path(wordlist_path).name.startswith("netsec-ffuf-wordlist-")
+    assert "['" not in wordlist_path
+    assert Path(wordlist_path).read_text(encoding="utf-8").splitlines() == ["admin", "config", "backup"]
+
+    # comma-separated string also materialized
+    command2 = _build_ffuf_content_discovery(
+        tool,
+        {"url_template": "http://192.168.78.130/FUZZ", "wordlist": "admin,config,backup"},
+    )
+    wordlist_path2 = command2[command2.index("-w") + 1]
+    assert Path(wordlist_path2).name.startswith("netsec-ffuf-wordlist-")
+    assert Path(wordlist_path2).read_text(encoding="utf-8").splitlines() == ["admin", "config", "backup"]
+
+    # a real path stays a path
+    command3 = _build_ffuf_content_discovery(
+        tool,
+        {"url_template": "http://192.168.78.130/FUZZ", "wordlist": "/usr/share/wordlists/dirb/common.txt"},
+    )
+    assert command3[command3.index("-w") + 1] == "/usr/share/wordlists/dirb/common.txt"
+
+
 def test_httpx_tech_detect_falls_back_offline_with_note(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

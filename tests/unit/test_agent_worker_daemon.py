@@ -167,6 +167,49 @@ def test_contract_retry_plan_applies_to_structured_output_failures() -> None:
     assert plan["attempt"] <= MAX_CONTRACT_AUTO_RETRIES
 
 
+def test_contract_retry_evidence_missing_allows_tools_but_shape_failure_stays_repair_only() -> None:
+    from netsec_control_plane.agent_worker_runner import _contract_retry_plan
+
+    cfg = type("Cfg", (), {"max_total_turns_per_task": 120})()
+
+    evidence_missing = _contract_retry_plan(
+        {
+            "status": "deferred",
+            "summary": "web verdicts missing",
+            "failure_attribution": {
+                "category": "structured_output_invalid",
+                "blockers": ("channel_verdicts_missing",),
+            },
+            "repair_actions": ("emit_channel_verdicts",),
+        },
+        {},
+        envelope={"node_id": "web_access_validation", "response_language": "en-US", "node_phase": "web_access_validation"},
+        turn_index=3,
+        config=cfg,
+    )
+    assert evidence_missing is not None
+    assert evidence_missing["repair_only"] is False
+    assert "channel_verdicts_missing" in evidence_missing["missing_contract_hint"]
+
+    shape_failure = _contract_retry_plan(
+        {
+            "status": "deferred",
+            "summary": "json shape invalid",
+            "failure_attribution": {
+                "category": "structured_output_invalid",
+                "blockers": ("json_object_shape_invalid",),
+            },
+            "repair_actions": ("emit_compact_json_object",),
+        },
+        {},
+        envelope={"node_id": "web_access_validation", "response_language": "en-US", "node_phase": "web_access_validation"},
+        turn_index=3,
+        config=cfg,
+    )
+    assert shape_failure is not None
+    assert shape_failure["repair_only"] is True
+
+
 def test_direct_model_tools_do_not_shadow_builtin_harness_tools() -> None:
     from collections import Counter
 
