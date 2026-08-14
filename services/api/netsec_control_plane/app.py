@@ -3985,6 +3985,17 @@ def create_app(
                     else ("not_started" if active_settings.agent_worker_mode == "embedded" else "disabled")
                 ),
                 "online": active_settings.agent_worker_mode == "external",
+                # Stable observability contract even when the embedded daemon
+                # is not running: consumers can rely on these keys existing.
+                "poll_count": 0,
+                "active_run_count": 0,
+                "active_lane_count": 0,
+                "free_slots": 0,
+                "has_ready": False,
+                "claimed_task_ids": (),
+                "overdue_worker_ids": (),
+                "last_error": "",
+                "last_poll_at": "",
             }
         )
         parsed_model_secrets = active_model_config_store.secret_environment()
@@ -9567,6 +9578,7 @@ def create_app(
     @app.get("/health")
     def health() -> dict[str, Any]:
         contract = control_plane_contract()
+        daemon_snapshot = _agent_worker_status_snapshot()
         return {
             "schema_version": "netsec.control_plane_health/2",
             **contract.model_dump(mode="json"),
@@ -9577,7 +9589,25 @@ def create_app(
             "websocket_supported": _websocket_transport_supported(),
             "sse_supported": True,
             "agent_worker_mode": active_settings.agent_worker_mode,
+            "agent_worker": {
+                "mode": active_settings.agent_worker_mode,
+                "status": daemon_snapshot.get("status"),
+                "online": bool(daemon_snapshot.get("online")),
+                "poll_count": int(daemon_snapshot.get("poll_count") or 0),
+                "active_run_count": int(daemon_snapshot.get("active_run_count") or 0),
+                "active_lane_count": int(daemon_snapshot.get("active_lane_count") or 0),
+                "free_slots": int(daemon_snapshot.get("free_slots") or 0),
+                "has_ready": bool(daemon_snapshot.get("has_ready")),
+                "claimed_task_ids": list(daemon_snapshot.get("claimed_task_ids") or ()),
+                "overdue_worker_ids": list(daemon_snapshot.get("overdue_worker_ids") or ()),
+                "last_error": str(daemon_snapshot.get("last_error") or ""),
+                "last_poll_at": str(daemon_snapshot.get("last_poll_at") or ""),
+            },
         }
+
+    @app.get("/agent-runtime/daemon")
+    def get_agent_worker_daemon_status() -> dict[str, Any]:
+        return _agent_worker_status_snapshot()
 
     def runtime_config_snapshot() -> dict[str, Any]:
         saved_document = active_system_config_store.get_document()

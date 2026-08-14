@@ -202,6 +202,8 @@ class _FakeControlPlaneClient:
             return {"policy": {"enabled": True, "paused": False}}
         if path.endswith("/agent-runtime?lightweight=1"):
             return {"tasks": [{"task_id": "ready-task", "status": "ready"}]}
+        if path.endswith("/agent-runtime"):
+            return {"tasks": [{"task_id": "ready-task", "status": "ready"}]}
         raise AssertionError(path)
 
     def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
@@ -525,7 +527,12 @@ def test_embedded_agent_worker_isolates_engagement_failures(monkeypatch) -> None
         heartbeat_modes.append(config.heartbeat_enabled)
         if config.engagement_id == "eng-broken":
             raise ValueError("malformed stale task")
-        return SimpleNamespace(claimed_count=0, completed_count=0, failed_count=0, tasks=())
+        return SimpleNamespace(
+            claimed_count=0,
+            completed_count=0,
+            failed_count=0,
+            tasks=(SimpleNamespace(task_id=f"task-{config.engagement_id}"),),
+        )
 
     monkeypatch.setattr("netsec_control_plane.agent_worker_daemon.run_agent_worker_runner", fake_runner)
     daemon = AgentWorkerDaemon(
@@ -563,6 +570,10 @@ def test_embedded_agent_worker_isolates_engagement_failures(monkeypatch) -> None
     assert "worker future" in state["last_error"]
     assert "malformed stale task" in state["last_error"]
     assert state["last_success_at"]
+    # 0.4 observability: the poll records which task ids its workers handled
+    # so operators can see what the daemon actually worked on.
+    assert "task-eng-healthy" in state["claimed_task_ids"]
+    assert "overdue_worker_ids" in state
 
 
 def test_embedded_worker_parallel_mode_runs_workers_concurrently(monkeypatch) -> None:

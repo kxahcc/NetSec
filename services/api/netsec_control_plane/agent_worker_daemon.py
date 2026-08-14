@@ -3,6 +3,7 @@ from __future__ import annotations
 import socket
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -127,6 +128,11 @@ class AgentWorkerDaemonState:
     active_lane_count: int = 0
     free_slots: int = 0
     has_ready: bool = False
+    # Observability for one poll: which task ids this poll's workers handled,
+    # and which run/lane workers have exceeded the wall-clock ceiling (still
+    # running) so operators can tell "slow" from "dead".
+    claimed_task_ids: tuple[str, ...] = ()
+    overdue_worker_ids: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return dict(self.__dict__)
@@ -177,6 +183,8 @@ class AgentWorkerDaemon:
         self._pool: ThreadPoolExecutor | None = None
         self._engagement_futures: dict[str, set[Any]] = {}
         self._run_futures: dict[tuple[str, str], Any] = {}
+        self._lane_future_submitted_at: dict[int, float] = {}
+        self._run_future_submitted_at: dict[tuple[str, str], float] = {}
         self._state = AgentWorkerDaemonState()
 
     def start(self) -> None:
@@ -290,6 +298,7 @@ class AgentWorkerDaemon:
 
         successful_engagement_count = 0
         engagement_errors: list[str] = []
+        claimed_ids: list[str] = []
         for row in rows:
             if self._stop.is_set():
                 return
@@ -311,6 +320,11 @@ class AgentWorkerDaemon:
                 with self._graph_advance_lock:
                     for summary in summaries:
                         self._continue_authoritative_graphs(client, engagement_id=engagement_id, tasks=summary.tasks)
+                for summary in summaries:
+                    for task in getattr(summary, "tasks", ()) or ():
+                        task_id = str(getattr(task, "task_id", "") or "")
+                        if task_id:
+                            claimed_ids.append(task_id)
                 successful_engagement_count += 1
             except Exception as exc:  # noqa: BLE001 - isolate one broken engagement from the global daemon.
                 detail = f"{engagement_id}: {type(exc).__name__}: {exc}"[:1200]
@@ -321,6 +335,7 @@ class AgentWorkerDaemon:
                     last_error_at=_utc_now(),
                     last_error=detail,
                 )
+        self._set_state(claimed_task_ids=tuple(dict.fromkeys(claimed_ids)))
         if engagement_errors:
             self._set_state(
                 status="degraded",
@@ -436,6 +451,7 @@ class AgentWorkerDaemon:
             done = {future for future in active if future.done()}
             for future in done:
                 active.discard(future)
+                self._lane_future_submitted_at.pop(id(future), None)
                 result = _collect_done(future)
                 if result is not None:
                     completed.append(result)
@@ -447,6 +463,7 @@ class AgentWorkerDaemon:
             ]
             for key in stale_runs:
                 future = self._run_futures.pop(key)
+                self._run_future_submitted_at.pop(key, None)
                 result = _collect_done(future)
                 if result is not None:
                     completed.append(result)
@@ -457,6 +474,25 @@ class AgentWorkerDaemon:
             }
             active_lane_count = len(active)
             has_ready = any(_is_real_ready_task(task) for task in tasks)
+            # Wall-clock observability: workers that have exceeded the
+            # runner ceiling are reported as overdue so a stuck worker is
+            # distinguishable from a slow one.  (Cancellation + re-submit is
+            # owned by the run-agent watchdog in Stage 1.)
+            wall_ceiling = self.config.max_task_wall_clock_seconds
+            now = time.monotonic()
+            overdue: list[str] = []
+            for key, submitted_at in list(self._run_future_submitted_at.items()):
+                future = self._run_futures.get(key)
+                if (
+                    key[0] == engagement_id
+                    and future is not None
+                    and not future.done()
+                    and now - submitted_at > wall_ceiling
+                ):
+                    overdue.append(str(key[1]))
+            for future, submitted_at in list(self._lane_future_submitted_at.items()):
+                if future in active and not future.done() and now - submitted_at > wall_ceiling:
+                    overdue.append("lane")
             # Same run stays serial (one run-worker per run); different runs
             # and stage-1 lanes share the remaining slots up to max_parallel.
             specs = plan_worker_submissions(
@@ -489,14 +525,18 @@ class AgentWorkerDaemon:
                     demo_mode=demo_mode,
                 )
                 if spec.kind == "run":
-                    self._run_futures[(engagement_id, spec.host_run_id)] = future
+                    key = (engagement_id, spec.host_run_id)
+                    self._run_futures[key] = future
+                    self._run_future_submitted_at[key] = now
                 else:
                     active.add(future)
+                    self._lane_future_submitted_at[id(future)] = now
             self._set_state(
                 active_run_count=len(active_run_ids),
                 active_lane_count=active_lane_count,
                 free_slots=max(0, max_parallel - len(active_run_ids) - active_lane_count),
                 has_ready=has_ready,
+                overdue_worker_ids=tuple(dict.fromkeys(overdue)),
             )
         return completed
 

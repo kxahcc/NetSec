@@ -5538,7 +5538,36 @@ def test_agent_tool_gate_decision_supersedes_when_runtime_task_is_gone() -> None
     assert completed["payload"]["task_status"] == "superseded"
 
 
-def test_control_plane_api_evaluates_agent_proposals_against_autonomy_envelope() -> None:
+def test_control_plane_health_exposes_daemon_observability_fields() -> None:
+    # 0.4: /health must expose poll_count/active/free/has_ready/claimed ids so
+    # a stuck worker is distinguishable from a slow one, and the dedicated
+    # daemon endpoint returns the full snapshot.
+    client = TestClient(create_app())
+    health = client.get("/health")
+    assert health.status_code == 200
+    payload = health.json()
+    assert "agent_worker" in payload
+    for field in (
+        "mode",
+        "status",
+        "online",
+        "poll_count",
+        "active_run_count",
+        "active_lane_count",
+        "free_slots",
+        "has_ready",
+        "claimed_task_ids",
+        "overdue_worker_ids",
+        "last_error",
+    ):
+        assert field in payload["agent_worker"], field
+
+    daemon_status = client.get("/agent-runtime/daemon")
+    assert daemon_status.status_code == 200
+    assert "poll_count" in daemon_status.json()
+    assert "claimed_task_ids" in daemon_status.json()
+
+
     client = TestClient(create_app())
     client.post(
         "/engagements",
