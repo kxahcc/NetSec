@@ -283,6 +283,128 @@ def test_g39_failed_child_completion_suggests_retry_options() -> None:
     assert "System suggestion" in inbox
 
 
+def test_subagent_completion_contract_injected_into_context() -> None:
+    envelope = {
+        "agent_role": "web_asset_intelligence",
+        "node_id": "subagent",
+        "node_phase": "subagent",
+        "system_prompt": "worker",
+        "task_prompt": "",
+        "response_contract": {},
+    }
+    schema = {"require_findings": True, "min_summary_chars": 20, "finding_prefix": "evidence:"}
+    task = {
+        "worker_kind": "subagent",
+        "metadata": {"subagent_result_schema": schema},
+    }
+    messages = _initial_messages(envelope=envelope, task=task)
+    user = json.loads(messages[1]["content"])
+    contract = user["subagent_completion_contract"]
+    assert contract["schema"] == schema
+    assert "agent_finish" in contract["instruction"]
+    assert "control plane validates" in contract["instruction"]
+
+    plain = _initial_messages(envelope=envelope, task={"worker_kind": "subagent"})
+    assert json.loads(plain[1]["content"])["subagent_completion_contract"] is None
+
+
+def test_subagent_completion_contract_rejects_nonconforming_finish() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-contract-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    parent = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={"name": "parent", "task": "coordinate validation", "actor_id": "operator"},
+    ).json()
+    parent_id = parent["result"]["agent_id"]
+    child = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={
+            "name": "sql-validator",
+            "profile": "sql_injection_validator",
+            "task": "validate SQLi on the login parameter",
+            "parent_agent_id": parent_id,
+            "actor_id": "operator",
+        },
+    )
+    assert child.status_code == 200
+    child_id = child.json()["result"]["agent_id"]
+    child_task_id = child.json()["result"]["task_id"]
+
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    child_task = next(task for task in runtime["tasks"] if task["task_id"] == child_task_id)
+    assert child_task["metadata"].get("subagent_result_schema") == {
+        "require_findings": True,
+        "min_summary_chars": 20,
+        "finding_prefix": "evidence:",
+    }
+
+    rejected = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents/{child_id}:finish",
+        json={
+            "agent_id": child_id,
+            "success": True,
+            "result_summary": "short",
+            "findings": [],
+            "report_to_parent": True,
+            "actor_id": "agent_worker",
+        },
+    )
+    assert rejected.status_code == 422
+    detail = rejected.json()["detail"]
+    assert detail["agent_id"] == child_id
+    assert any("findings is required" in error for error in detail["contract_errors"])
+    assert any("at least 20 characters" in error for error in detail["contract_errors"])
+
+    accepted = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents/{child_id}:finish",
+        json={
+            "agent_id": child_id,
+            "success": True,
+            "result_summary": "login parameter reflects single-quote error; safe payload confirmed the injection point.",
+            "findings": ["evidence:login.php?username=1%27 -- - causes SQL syntax error"],
+            "report_to_parent": True,
+            "actor_id": "agent_worker",
+        },
+    )
+    assert accepted.status_code == 200
+    graph = client.get(f"/engagements/{engagement_id}/agent-graph").json()
+    parent_node = next(agent for agent in graph["agents"] if agent["agent_id"] == parent_id)
+    assert parent_node["pending_message_count"] >= 1
+
+
+def test_subagent_without_contract_skips_validation() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-nocontract-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    parent = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={"name": "parent", "task": "coordinate", "actor_id": "operator"},
+    ).json()
+    parent_id = parent["result"]["agent_id"]
+    child = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={
+            "name": "generic-child",
+            "task": "explore",
+            "parent_agent_id": parent_id,
+            "actor_id": "operator",
+        },
+    ).json()
+    child_id = child["result"]["agent_id"]
+    finished = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents/{child_id}:finish",
+        json={
+            "agent_id": child_id,
+            "success": True,
+            "result_summary": "ok",
+            "report_to_parent": True,
+            "actor_id": "agent_worker",
+        },
+    )
+    assert finished.status_code == 200
+
+
 def test_g15_memory_delete_and_correct() -> None:
     from netsec_control_plane import InMemoryControlPlaneStore
 

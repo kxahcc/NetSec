@@ -6937,6 +6937,7 @@ def _initial_messages(
             else None
         ),
         "direct_tool_names": list(direct_tool_names),
+        "subagent_completion_contract": _subagent_completion_contract(task),
         **(
             {
                 "tool_catalog_refresh_note": (
@@ -7186,6 +7187,29 @@ def _initial_messages(
             }
         )
     return messages
+
+
+def _subagent_completion_contract(task: dict[str, Any]) -> dict[str, Any] | None:
+    """Completion contract for a spawned subagent, injected into its context.
+
+    The spawning profile may define ``result_schema`` (2.2).  The control plane
+    validates the agent_finish payload against it; surfacing the contract in
+    the subagent's own context makes the requirement part of the model's
+    decision surface instead of a surprise rejection at finish time.
+    """
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    schema = metadata.get("subagent_result_schema")
+    if not isinstance(schema, dict) or not schema:
+        return None
+    return {
+        "schema": schema,
+        "instruction": (
+            "Your agent_finish payload must satisfy this completion contract; "
+            "the control plane validates it before the result is delivered to "
+            "the parent. If agent_finish is rejected, correct the payload "
+            "fields and retry the call instead of finishing without a report."
+        ),
+    }
 
 
 def _agent_inbox_messages_from_task(task: dict[str, Any]) -> tuple[str, ...]:

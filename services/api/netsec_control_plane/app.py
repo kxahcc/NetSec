@@ -7886,6 +7886,7 @@ def create_app(
                 max_tool_calls=effective_profile.max_tool_calls,
                 objective_template=effective_profile.objective_template,
                 phases=effective_profile.phases,
+                result_schema=effective_profile.result_schema,
             )
         profile_overrides: dict[str, Any] = {}
         if profile is not None:
@@ -7977,6 +7978,11 @@ def create_app(
                     "risk_mode": request.risk_mode,
                     "inherit_context": request.inherit_context,
                     "agent_spawned_by": parent_id or "operator",
+                    **(
+                        {"subagent_result_schema": profile_overrides["result_schema"]}
+                        if profile_overrides.get("result_schema")
+                        else {}
+                    ),
                 },
             ),
         )
@@ -8290,6 +8296,33 @@ def create_app(
             raise ContractViolation(f"unknown agent {agent_id}")
         if agent.parent_id is None and request.report_to_parent:
             raise ContractViolation("root agents cannot report to a parent; finish the task normally")
+        # 2.2 structured completion contract: if the spawning profile defined a
+        # result_schema, validate the finish payload before accepting it.
+        agent_task = next(
+            (
+                item
+                for item in current_engagement_agent_runtime(engagement_id).tasks
+                if item.task_id == agent.task_id
+            ),
+            None,
+        )
+        result_schema = (agent_task.metadata or {}).get("subagent_result_schema") if agent_task is not None else None
+        if isinstance(result_schema, dict) and result_schema:
+            contract_errors = _validate_subagent_result_contract(
+                result_schema,
+                result_summary=request.result_summary,
+                findings=request.findings,
+                final_recommendations=request.final_recommendations,
+            )
+            if contract_errors:
+                raise StarletteHTTPException(
+                    status_code=422,
+                    detail={
+                        "contract_errors": contract_errors,
+                        "agent_id": agent.agent_id,
+                        "message": "Subagent completion does not satisfy the profile result contract; fix the payload and retry.",
+                    },
+                )
         completion_message_id = new_message_id()
         completion_event = active_store.append_event(
             engagement_id,
@@ -34000,6 +34033,33 @@ def _host_stage_requires_explicit_runtime_start(state: HostPentestStageState) ->
     if bool(state.metadata.get("execution_requested")):
         return False
     return "host_runtime_start" in set(state.pending_gate_ids)
+
+
+def _validate_subagent_result_contract(
+    schema: dict[str, Any],
+    *,
+    result_summary: str,
+    findings: tuple[str, ...],
+    final_recommendations: tuple[str, ...],
+) -> list[str]:
+    # 2.2: lightweight, explicit completion contract validated by the control
+    # plane (mirrors structured-output contracts elsewhere in the product).
+    errors: list[str] = []
+    if schema.get("require_findings") and not findings:
+        errors.append("findings is required by the profile completion contract")
+    if schema.get("require_recommendations") and not final_recommendations:
+        errors.append("final_recommendations is required by the profile completion contract")
+    min_chars = int(schema.get("min_summary_chars") or 0)
+    if min_chars and len(str(result_summary or "").strip()) < min_chars:
+        errors.append(f"result_summary must be at least {min_chars} characters")
+    prefix = str(schema.get("finding_prefix") or "")
+    if prefix:
+        missing = [item for item in findings if prefix not in str(item)]
+        if missing:
+            errors.append(
+                f"every finding must include prefix {prefix!r}; {len(missing)} finding(s) lack it"
+            )
+    return errors
 
 
 def _host_stage_run_agent_task_status(

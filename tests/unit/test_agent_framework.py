@@ -5166,9 +5166,10 @@ def test_run_agent_ready_after_node_report_releases_lease(tmp_path: Path) -> Non
         if item["host_run_id"] == run_id and item["metadata"].get("host_stage_run_agent")
     )
     assert run_agent["status"] == "ready"
-    # The next-node pointer is refreshed by the real daemon continuation flow
-    # (graph run after worker report); this unit test only verifies re-arming.
     assert run_agent["lease"]["status"] == "released"
+    # The graph consumed the bootstrap report and advanced: the run agent is
+    # re-armed on the successor node, never re-executing bootstrap forever.
+    assert run_agent["metadata"]["host_stage_node"] != "host_context_bootstrap"
 
 
 def test_host_evidence_judge_needs_evidence_feedback_defers_task() -> None:

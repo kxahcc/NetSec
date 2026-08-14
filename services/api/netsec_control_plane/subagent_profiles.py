@@ -28,6 +28,11 @@ class SubagentProfile(BaseModel):
     max_tool_calls: int = Field(default=6, ge=1, le=32)
     objective_template: str = ""
     phases: tuple[str, ...] = ("subagent",)
+    # Structured completion contract (2.2): the control plane validates the
+    # subagent's agent_finish payload against this schema before the result is
+    # reported to the parent.  Empty dict means no extra contract beyond the
+    # base request validation.
+    result_schema: dict[str, Any] = Field(default_factory=dict)
 
 
 class SubagentProfileRegistry:
@@ -77,6 +82,7 @@ def apply_profile_to_spawn(
         "skills": tuple(dict.fromkeys((*profile.skills, *requested_skills)))[:5],
         "agent_role": requested_agent_role if requested_agent_role not in {"", "subagent"} else profile.agent_role,
         "worker_kind": requested_worker_kind if requested_worker_kind not in {"", "subagent"} else profile.worker_kind,
+        "result_schema": profile.result_schema,
         "priority": 55,
         "metadata": {
             "subagent_profile": profile.profile_id,
