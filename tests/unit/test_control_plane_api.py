@@ -113,6 +113,18 @@ def _close_test_clients_after_each_test(monkeypatch: pytest.MonkeyPatch) -> Iter
             pass
 
 
+def _isolated_model_store(tmp_path: Path) -> LocalModelConfigStore:
+    # Never read the developer machine's real runtime/config secrets: tests
+    # must stay hermetic (no accidental real-model calls or file coupling).
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    return LocalModelConfigStore(
+        ModelProviderDefaults(),
+        config_path=tmp_path / "config" / "model-provider.json",
+        secret_path=tmp_path / "secrets" / "model-provider.env",
+        environ={},
+    )
+
+
 class FakeHostRunExecutor:
     def __init__(self) -> None:
         self.started: list[HostRunRecord] = []
@@ -600,8 +612,8 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
     assert closed["type"] == "stream_closed"
 
 
-def test_control_plane_api_plans_operator_intake_from_natural_language() -> None:
-    model_store = LocalModelConfigStore(ModelProviderDefaults(), environ={})
+def test_control_plane_api_plans_operator_intake_from_natural_language(tmp_path: Path) -> None:
+    model_store = _isolated_model_store(tmp_path)
     client = TestClient(create_app(model_config_store=model_store))
 
     planned = client.post(
@@ -839,6 +851,7 @@ def test_control_plane_api_propagates_response_language_to_intake_and_agent_cont
 
 def test_control_plane_api_web_commit_queues_graph_without_blocking(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     app_module = importlib.import_module("netsec_control_plane.app")
     graph_started = threading.Event()
@@ -850,9 +863,7 @@ def test_control_plane_api_web_commit_queues_graph_without_blocking(
         raise RuntimeError("recorded background graph failure")
 
     monkeypatch.setattr(app_module, "run_engagement_agent_graph", blocked_graph)
-    client = TestClient(
-        create_app(model_config_store=LocalModelConfigStore(ModelProviderDefaults(), environ={}))
-    )
+    client = TestClient(create_app(model_config_store=_isolated_model_store(tmp_path)))
     engagement_id = "eng-intake-async-web"
 
     committed = client.post(
@@ -881,8 +892,8 @@ def test_control_plane_api_web_commit_queues_graph_without_blocking(
     assert any(event["event_type"] == "agent_framework.graph_start_failed" for event in events)
 
 
-def test_control_plane_api_confirms_direct_ip_intake_as_exact_stage2_targets() -> None:
-    model_store = LocalModelConfigStore(ModelProviderDefaults(), environ={})
+def test_control_plane_api_confirms_direct_ip_intake_as_exact_stage2_targets(tmp_path: Path) -> None:
+    model_store = _isolated_model_store(tmp_path)
     client = TestClient(create_app(model_config_store=model_store))
 
     committed = client.post(
@@ -1357,8 +1368,8 @@ def test_control_plane_api_adjusts_active_runtime_quotas_and_applies_gates() -> 
     assert any(event["event_type"] == "quotas.adjusted" for event in events)
 
 
-def test_control_plane_api_persists_operator_intake_memory_in_agent_context() -> None:
-    model_store = LocalModelConfigStore(ModelProviderDefaults(), environ={})
+def test_control_plane_api_persists_operator_intake_memory_in_agent_context(tmp_path: Path) -> None:
+    model_store = _isolated_model_store(tmp_path)
     client = TestClient(create_app(model_config_store=model_store))
 
     committed = client.post(
@@ -3308,8 +3319,8 @@ def test_control_plane_api_operator_pause_does_not_create_repair_gate() -> None:
     assert not any(event["event_type"] == "agent_action.candidates_created" for event in events)
 
 
-def test_control_plane_api_archive_restore_syncs_mission_and_conversation_lists() -> None:
-    model_store = LocalModelConfigStore(ModelProviderDefaults(), environ={})
+def test_control_plane_api_archive_restore_syncs_mission_and_conversation_lists(tmp_path: Path) -> None:
+    model_store = _isolated_model_store(tmp_path)
     client = TestClient(create_app(model_config_store=model_store))
     committed = client.post(
         "/operator-intake:commit",
@@ -3343,8 +3354,8 @@ def test_control_plane_api_archive_restore_syncs_mission_and_conversation_lists(
     assert len(client.get("/missions").json()["missions"]) == 1
 
 
-def test_control_plane_api_intake_plan_stream_tail_endpoint() -> None:
-    model_store = LocalModelConfigStore(ModelProviderDefaults(), environ={})
+def test_control_plane_api_intake_plan_stream_tail_endpoint(tmp_path: Path) -> None:
+    model_store = _isolated_model_store(tmp_path)
     client = TestClient(create_app(model_config_store=model_store))
     planned = client.post(
         "/operator-intake:plan",

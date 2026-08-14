@@ -8830,6 +8830,8 @@ def _structured_refs_from_response(
     refs: dict[str, list[str]] = {
         "hypothesis_refs": [],
         "work_order_refs": [],
+        "web_existence_refs": [],
+        "web_access_refs": [],
         "l3_candidate_refs": [],
         "candidate_finding_refs": [],
         "poc_strategy_refs": [],
@@ -8844,6 +8846,38 @@ def _structured_refs_from_response(
         refs["hypothesis_refs"].extend(_strings(parsed.get(key)))
     for key in ("work_order_refs", "attack_work_order_refs"):
         refs["work_order_refs"].extend(_strings(parsed.get(key)))
+    for key in ("web_existence_refs", "web_existence"):
+        refs["web_existence_refs"].extend(_strings(parsed.get(key)))
+    refs["web_existence_refs"].extend(
+        _refs_from_object_list(
+            parsed.get("web_existence") or parsed.get("web_existence_results"),
+            prefix="web_existence",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+    )
+    for key in ("web_access_refs", "web_access_validations", "web_access_results"):
+        refs["web_access_refs"].extend(_strings(parsed.get(key)))
+    refs["web_access_refs"].extend(
+        _refs_from_object_list(
+            parsed.get("web_access_validations") or parsed.get("web_access_results"),
+            prefix="web_access",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+    )
+    # Confirmed channel verdicts carry target-bound evidence refs; fold them
+    # into the node refs so a verdict-only model response still routes the
+    # run forward instead of silently dropping the validated channels.
+    for verdict in _dict_tuple(parsed.get("channel_verdicts")):
+        if str(verdict.get("verdict") or "").strip().lower() != "confirmed":
+            continue
+        confirmed_ref = str(verdict.get("evidence_ref") or verdict.get("evidence_id") or "").strip()
+        if confirmed_ref:
+            refs["web_access_refs"].append(confirmed_ref)
+            refs["web_existence_refs"].append(confirmed_ref)
     for key in ("l3_candidate_refs", "validation_refs"):
         values = _strings(parsed.get(key))
         refs["l3_candidate_refs"].extend(values)
@@ -8851,6 +8885,8 @@ def _structured_refs_from_response(
     observation_updates = parsed.get("observation_updates")
     if isinstance(observation_updates, dict):
         nested_refs = {
+            "web_existence_refs": ("web_existence", "web_existence_results"),
+            "web_access_refs": ("web_access_validations", "web_access_results"),
             "l3_candidate_refs": (
                 "l3_candidates",
                 "candidates",
@@ -8881,6 +8917,8 @@ def _structured_refs_from_response(
         }
         for ref_key, list_keys in nested_refs.items():
             prefix = {
+                "web_existence_refs": "web_existence",
+                "web_access_refs": "web_access",
                 "l3_candidate_refs": "candidate",
                 "candidate_finding_refs": "candidate",
                 "command_primitive_refs": "command_primitive",

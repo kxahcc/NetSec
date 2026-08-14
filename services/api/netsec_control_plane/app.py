@@ -24403,6 +24403,8 @@ def create_app(
         service_finding_refs = _host_stage_service_refs(host_run, events)
         hypothesis_refs = _host_stage_hypothesis_refs(host_run, events)
         work_order_refs = _host_stage_refs_from_events(events, run_id, ("work_order_refs", "attack_work_order_refs"))
+        web_existence_refs = _host_stage_refs_from_events(events, run_id, ("web_existence_refs",))
+        web_access_refs = _host_stage_refs_from_events(events, run_id, ("web_access_refs",))
         l3_candidate_refs = _host_stage_l3_candidate_refs(events, run_id)
         poc_strategy_refs = _host_stage_refs_from_events(events, run_id, ("poc_strategy_refs", "poc_refs"))
         tool_manifest_hashes = tuple(
@@ -24433,6 +24435,8 @@ def create_app(
             service_finding_refs=service_finding_refs,
             hypothesis_refs=hypothesis_refs,
             work_order_refs=work_order_refs,
+            web_existence_refs=web_existence_refs,
+            web_access_refs=web_access_refs,
             l3_candidate_refs=l3_candidate_refs,
             poc_strategy_refs=poc_strategy_refs,
             command_primitive_refs=command_refs,
@@ -24473,6 +24477,8 @@ def create_app(
                 "resume_plan_ref_count": len(resume_plan_refs),
                 "failure_attribution_ref_count": len(failure_attribution_refs),
                 "l3_candidate_ref_count": len(l3_candidate_refs),
+                "web_existence_ref_count": len(web_existence_refs),
+                "web_access_ref_count": len(web_access_refs),
                 "command_primitive_ref_count": len(command_refs),
                 "l4_ref_count": len(l4_refs),
                 "l5_ref_count": len(l5_refs),
@@ -24804,6 +24810,8 @@ def create_app(
             "service_finding_refs",
             "hypothesis_refs",
             "work_order_refs",
+            "web_existence_refs",
+            "web_access_refs",
             "attack_path_refs",
             "l3_candidate_refs",
             "poc_strategy_refs",
@@ -24900,6 +24908,16 @@ def create_app(
             ),
             "work_order_refs": list(
                 _dedupe_preserve_order((*state.work_order_refs, *_strings_from_any(execution.metadata.get("work_order_refs"))))
+            ),
+            "web_existence_refs": list(
+                _dedupe_preserve_order(
+                    (*state.web_existence_refs, *_strings_from_any(execution.metadata.get("web_existence_refs")))
+                )
+            ),
+            "web_access_refs": list(
+                _dedupe_preserve_order(
+                    (*state.web_access_refs, *_strings_from_any(execution.metadata.get("web_access_refs")))
+                )
             ),
             "l3_candidate_refs": list(
                 _dedupe_preserve_order(

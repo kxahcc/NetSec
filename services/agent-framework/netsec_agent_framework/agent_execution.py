@@ -1606,10 +1606,23 @@ def _evidence_requirements(node_id: str) -> tuple[str, ...]:
         "web_existence_validation": (
             "Existence proof requires a target-facing request pair: baseline vs probe with status/body delta, not a tool banner.",
             "A probe that returns the same response as baseline is negative evidence for that channel, not a finding.",
+            "A 302/401/403 redirect to a login page is NOT refuted evidence: the channel exists but sits behind an authentication wall. "
+            "A reachable channel MUST still emit a web_existence_ref (request pair proving the application answers at that URL/method, "
+            "including the 302/401/403 response); verdict it unresolved and carry repair_actions for the access stage "
+            "(credential-leak-search, test_identity_read, bounded hydra, browser challenge handling). Only a bounded probe that proves "
+            "the URL/path does not exist (e.g. consistent 404/410 across methods and a matched negative baseline) may be refuted without "
+            "a web_existence_ref, and it must include tool evidence + attempted_alternatives.",
         ),
         "web_access_validation": (
             "Access validation requires request pairs (unauthenticated vs authenticated, object A vs object B) with exact URL/method/params.",
             "Client-side hints are hypotheses; only target-side response deltas or browser-observed behavior upgrade evidence.",
+            "Authentication wall first: establish a session before validating protected channels. Follow the chain "
+            "credential-leak-search -> test_identity_read -> bounded hydra -> browser challenge handling; default/lab credentials are a "
+            "valid bounded first attempt on an authorized lab target.",
+            "Channel-type tool mapping: injection -> sqlmap_safe_probe (authenticated session when required); content/paths -> ffuf_content_discovery; "
+            "API -> api_contract_import/plan then endpoint matrix; interactive/JS-rendered pages -> browser_verify; "
+            "embedded secrets -> secret_scan_run; technology/fingerprint -> cve_lookup. Do not conclude a channel with curl-only evidence "
+            "when the contract-required tool exists and is callable.",
         ),
         "l1_service_recheck": ("Banner or open port is observation only; it is not vulnerability proof.",),
         "l3_safe_validation": ("Positive L3 requires target-side output, matched template evidence, or explicit safe validation facts.",),
@@ -1762,9 +1775,16 @@ def _native_intent(node_id: str) -> str:
     if node_id == "web_attack_channel_review":
         return "Inspect registered adapters and schemas only; no target-facing execution until work orders are bound."
     if node_id == "web_existence_validation":
-        return "Run bounded existence probes (nuclei-safe, ffuf, curl request pairs) and record response-delta evidence per channel."
+        return (
+            "Run bounded existence probes (nuclei-safe, ffuf, curl request pairs) and record response-delta evidence per channel. "
+            "A redirect to a login wall is not refutation; mark the channel unresolved for access-stage authentication handling."
+        )
     if node_id == "web_access_validation":
-        return "Run access/authorization/sensitive-data/injection request pairs; use browser-backed proof when response deltas are ambiguous."
+        return (
+            "Resolve authentication first (credential-leak-search, test_identity_read, bounded hydra, browser challenge), then run "
+            "access/authorization/sensitive-data/injection request pairs with the channel-type tool mapping (sqlmap/ffuf/api-contract/"
+            "browser/secret-scan); use browser-backed proof when response deltas are ambiguous."
+        )
     if node_id == "l1_service_recheck":
         return "Collect service/fingerprint observations inside the approved target boundary."
     if node_id == "l2_hypothesis_generation":

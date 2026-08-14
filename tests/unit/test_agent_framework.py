@@ -2120,7 +2120,91 @@ def test_evidence_judge_requires_one_structured_judgement_per_input_ref() -> Non
     )
 
 
-def test_evidence_judge_prompt_contract_is_compact_json_only() -> None:
+def test_normalize_web_existence_refs_and_confirmed_verdict_fallback() -> None:
+    # 0.5 data-flow: web_existence_refs from the model and confirmed channel
+    # verdict evidence must both land in normalized metadata so the host
+    # stage can route existence -> access validation instead of dropping the
+    # channels at the evidence judge.
+    normalized = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "existence done",
+            "next_action": "continue",
+            "web_existence_refs": ["web_existence:chan-1"],
+            "channel_verdicts": [
+                {
+                    "channel_finding_id": "candidate:login",
+                    "verdict": "unresolved",
+                    "reason": "302 to login page",
+                    "evidence_ref": "ev:login-302",
+                    "repair_actions": ["credential-leak-search"],
+                },
+                {
+                    "channel_finding_id": "candidate:sqli",
+                    "verdict": "confirmed",
+                    "evidence_ref": "ev:sqli-200",
+                },
+            ],
+        },
+        message={"role": "assistant", "content": "{}"},
+        envelope={"response_language": "en-US", "node_id": "web_existence_validation"},
+        task={"worker_kind": "host_pentest", "metadata": {}},
+    )
+    assert normalized["status"] == "completed"
+    assert "web_existence:chan-1" in normalized["metadata"]["web_existence_refs"]
+    # A confirmed verdict carries target-bound evidence; fold it in so a
+    # verdict-only response still routes the run forward.
+    assert "ev:sqli-200" in normalized["metadata"]["web_existence_refs"]
+
+
+def test_host_stage_refs_from_events_extracts_web_refs() -> None:
+    from netsec_control_plane.app import _host_stage_refs_from_events
+    from netsec_v2_contracts import AgentEvent
+
+    event = AgentEvent(
+        event_id="evt-web-refs-1",
+        engagement_id="eng-web-refs-1",
+        event_type="agent_runtime.worker_reported",
+        actor="agent_worker",
+        run_id="run-web-1",
+        payload={
+            "metadata": {
+                "web_existence_refs": ["web_existence:chan-1"],
+                "web_access_refs": ["web_access:chan-1"],
+            }
+        },
+    )
+    existence = _host_stage_refs_from_events((event,), "run-web-1", ("web_existence_refs",))
+    access = _host_stage_refs_from_events((event,), "run-web-1", ("web_access_refs",))
+    assert "web_existence:chan-1" in existence
+    assert "web_access:chan-1" in access
+
+
+    normalized = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "access done",
+            "next_action": "continue",
+            "web_access_refs": ["web_access:chan-1"],
+            "l3_candidate_refs": ["candidate:chan-1"],
+            "channel_verdicts": [
+                {
+                    "channel_finding_id": "candidate:chan-1",
+                    "verdict": "confirmed",
+                    "evidence_ref": "ev:chan-1",
+                }
+            ],
+        },
+        message={"role": "assistant", "content": "{}"},
+        envelope={"response_language": "en-US", "node_id": "web_access_validation"},
+        task={"worker_kind": "host_pentest", "metadata": {}},
+    )
+    assert normalized["status"] == "completed"
+    assert "web_access:chan-1" in normalized["metadata"]["web_access_refs"]
+    assert "candidate:chan-1" in normalized["metadata"]["l3_candidate_refs"]
+    assert "ev:chan-1" in normalized["metadata"]["web_access_refs"]
+
+
     task = {
         "task_id": "task-evidence-contract-1",
         "worker_kind": "evidence_judge",
