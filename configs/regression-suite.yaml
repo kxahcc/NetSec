@@ -10,7 +10,7 @@ cases:
   - case_id: dvwa-sqli-login
     name: DVWA SQL injection (login bypass)
     target_type: url
-    target: http://127.0.0.1:8080/DVWA/login.php
+    target: http://192.168.78.1:9100/DVWA/login.php
     expected_findings:
       - sql_injection
       - authentication_bypass
@@ -22,7 +22,7 @@ cases:
   - case_id: wordpress-user-enum
     name: WordPress user enumeration
     target_type: url
-    target: http://127.0.0.1:8080/wordpress
+    target: http://192.168.78.1:9101/
     expected_findings:
       - user_enumeration
     evidence_standard: L3 response-delta across valid/invalid usernames with status/length evidence
@@ -33,7 +33,7 @@ cases:
   - case_id: api-ido
     name: API IDOR / missing authorization
     target_type: url
-    target: http://127.0.0.1:8080/api/v1
+    target: http://192.168.78.1:9101/wp-json/wp/v2
     expected_findings:
       - broken_object_level_authorization
     evidence_standard: L3 unauthorized request pair with sensitive-data readback

@@ -116,6 +116,16 @@ def test_daemon_skips_operator_gate_and_attempt_limit() -> None:
                 "blockers": ("retryable",),
                 "metadata": {"repair_actions": ("retry_agent_worker_task",)},
             },
+            {
+                "task_id": "task.gave_up",
+                "status": "failed",
+                "attempt": 1,
+                "blockers": ("defer_without_repair_actions",),
+                "metadata": {
+                    "repair_actions": (),
+                    "failure_category": "gave_up_without_plan",
+                },
+            },
         ],
     )
     assert client.posts == []

@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from agent.integrations.mcp import BOOTSTRAP_TOOL_IDS, NATIVE_KNOWLEDGE_TOOL_IDS  # noqa: E402
 from netsec_control_plane.agent_worker_runner import _direct_model_tools  # noqa: E402
+from netsec_control_plane.agent_worker_runner import _normalize_model_deferred_status  # noqa: E402
 from netsec_control_plane.agent_worker_runner import _run_agent_node_model_hint  # noqa: E402
 from netsec_control_plane.context_planner import _required_tool_ids  # noqa: E402
 
@@ -122,6 +123,64 @@ def test_run_agent_node_model_hint_fast_vs_strong() -> None:
     assert _run_agent_node_model_hint("command_primitive_verification") == "strong"
     assert _run_agent_node_model_hint("unknown_node") == ""
     assert _run_agent_node_model_hint("") == ""
+
+
+def test_defer_without_repair_actions_becomes_failed() -> None:
+    envelope = {"response_language": "en-US"}
+    normalized = {
+        "status": "deferred",
+        "summary": "needs gated approval",
+        "next_action": "pending",
+        "repair_actions": [],
+        "evidence_ref_ids": [],
+        "failure_attribution": {},
+        "metadata": {},
+    }
+    out = _normalize_model_deferred_status(normalized, envelope=envelope)
+    assert out["status"] == "failed"
+    assert out["blocker"] == "defer_without_repair_actions"
+    assert out["failure_attribution"]["category"] == "gave_up_without_plan"
+    assert out["failure_attribution"]["blockers"] == ("defer_without_repair_actions",)
+
+
+def test_defer_requesting_operator_becomes_blocked() -> None:
+    envelope = {"response_language": "en-US"}
+    base = {
+        "status": "deferred",
+        "summary": "need approval",
+        "next_action": "wait for operator",
+        "repair_actions": ["request operator approval to run sqlmap on login param"],
+        "evidence_ref_ids": ["ev_tool_abc"],
+        "failure_attribution": {"category": "evidence_insufficient", "blockers": ("l5_impact_pending",)},
+        "metadata": {},
+    }
+    out = _normalize_model_deferred_status(base, envelope=envelope)
+    assert out["status"] == "blocked"
+    assert out["blocker"] == "waiting_operator_input"
+    assert out["failure_attribution"]["category"] == "operator_gate"
+    assert "Waiting for operator input" in out["next_action"]
+
+
+def test_defer_with_repair_actions_becomes_completed_unresolved() -> None:
+    envelope = {"response_language": "en-US"}
+    normalized = {
+        "status": "deferred",
+        "summary": "channel refuted",
+        "next_action": "close",
+        "repair_actions": ["run sqlmap_safe_probe on remaining login params"],
+        "evidence_ref_ids": [],
+        "failure_attribution": {},
+        "metadata": {},
+    }
+    out = _normalize_model_deferred_status(
+        normalized,
+        envelope=envelope,
+    )
+    assert out["status"] == "completed"
+    assert out["blocker"] == ""
+    assert out["failure_attribution"]["category"] == "unresolved_with_repair"
+    assert out["failure_attribution"]["blockers"] == ()
+    assert "unresolved" in out["summary"]
 
 
 def test_required_tool_sets_are_known_to_planner() -> None:

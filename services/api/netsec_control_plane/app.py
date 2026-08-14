@@ -24117,6 +24117,37 @@ def create_app(
         current_state = _build_host_stage_framework_state(engagement_id, run_id).state
         graph_state: dict[str, Any] = dict(host_stage_state_to_langgraph_state(current_state))
         entrypoint = _host_stage_run_entrypoint(graph, current_state, requested=request.start_node)
+        if not entrypoint:
+            # Terminal node already completed and no successor remains: the
+            # run is finished.  Do not compile/execute the graph again (that
+            # would replay the terminal node and re-arm the run agent to it).
+            final_state = _build_host_stage_framework_state(engagement_id, run_id)
+            _sync_host_stage_run_agent_after_graph(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                actor_id=request.actor_id,
+                approved_gate_ids=request.approved_gate_ids,
+                last_executed_node="",
+                force_complete=True,
+            )
+            return HostStageRunResponse(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                backend="langgraph",
+                status="completed",
+                graph_thread_id=graph_thread_id_for(current_state.conversation_id),
+                materialization=materialization,
+                node_executions=(),
+                state=final_state,
+                snapshot=current_engagement_agent_runtime(engagement_id),
+                events=pre_events,
+                metrics={
+                    "executed_node_count": 0,
+                    "materialized_task_count": len(final_state.node_tasks),
+                    "terminal_completed": True,
+                },
+                notes=("Host graph terminal node already completed; no further work.",),
+            )
         graph_thread_id = graph_thread_id_for(current_state.conversation_id)
         checkpoint_id = ""
         graph_state["metadata"] = {
@@ -24567,6 +24598,14 @@ def create_app(
             return requested_node if requested_node in node_ids else graph.entrypoint
         latest_node = str(state.metadata.get("latest_host_stage_node") or "").strip()
         latest_status = str(state.metadata.get("latest_host_stage_node_status") or "").strip()
+        terminal_nodes = set(graph.terminal_nodes or ())
+        # 阶段 4 real-lab finding: after the run agent finished the terminal
+        # node (host_report_recovery), the framework state phase stays on that
+        # node, so every subsequent graph:run re-entered it, re-armed the run
+        # agent to the same node and replayed it forever (280 checkpoints).
+        # A completed terminal node means the run is done: no entry point.
+        if latest_node in node_ids and latest_status == "completed" and latest_node in terminal_nodes:
+            return ""
         if latest_node in node_ids and latest_status in {
             "waiting_user",
             "waiting_worker",
@@ -25865,6 +25904,7 @@ def create_app(
         actor_id: str,
         approved_gate_ids: tuple[str, ...] = (),
         last_executed_node: str = "",
+        force_complete: bool = False,
     ) -> AgentEvent | None:
         # Direct, cache-independent run-agent sync after a graph execution:
         # computes status/current node from the freshly built framework state
@@ -25879,9 +25919,13 @@ def create_app(
             # An active lease means a worker currently owns the run agent;
             # a released lease (report done) must not block re-arming it.
             return None
-        target_status = _host_stage_run_agent_task_status(
-            state,
-            approved_gate_ids=approved_gate_ids,
+        target_status = (
+            "completed"
+            if force_complete
+            else _host_stage_run_agent_task_status(
+                state,
+                approved_gate_ids=approved_gate_ids,
+            )
         )
         # Use the node the graph actually executed last (a consumed gate's
         # successor), not the in-request framework phase, which can lag while

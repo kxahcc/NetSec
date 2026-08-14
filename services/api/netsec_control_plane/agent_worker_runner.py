@@ -1872,6 +1872,13 @@ def _run_claimed_task_impl(
                 envelope=envelope,
             )
             task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            # Strix/LangGraph 对齐：模型不允许以 deferred 收尾。需要人工 →
+            # blocked（interrupt 语义）；否则给结论推进（completed unresolved）
+            # 或失败（failed）；系统结构性 defer（契约纠正）仍由 harness 控制。
+            normalized = _normalize_model_deferred_status(
+                normalized,
+                envelope=envelope,
+            )
             contract_retry = _contract_retry_plan(
                 normalized,
                 task_metadata,
@@ -7282,7 +7289,16 @@ def _initial_messages(
         "response_format": {
             "type": "json_object",
             "required_keys": required_keys,
-            "status_values": ["running", "waiting_user", "blocked", "deferred", "completed", "failed"],
+            "status_values": ["running", "waiting_user", "blocked", "completed", "failed"],
+            "defer_policy": (
+                "deferred is NOT a valid model status in this system. You must keep working: "
+                "change tool or hypothesis (prefer unused sqlmap/zap/browser/ffuf/nuclei), use "
+                "the login-handling chain for login walls, or conclude. If you genuinely need "
+                "operator input or permission, emit blocked with a concrete request (resume when "
+                "the operator responds). Otherwise conclude: completed with confirmed/refuted/"
+                "unresolved channel verdicts and evidence, or failed with the exact reason. "
+                "Repeating the same blocked/deferred state is not allowed."
+            ),
             "json_only": True,
             "markdown_fences": False,
             "narrative_outside_json": False,
@@ -8546,6 +8562,83 @@ def _contract_retry_plan(
             ),
         ),
     }
+
+
+def _normalize_model_deferred_status(
+    normalized: dict[str, Any],
+    *,
+    envelope: dict[str, Any],
+) -> dict[str, Any]:
+    """Model-authored ``deferred`` is not a legal terminal state (Strix/LangGraph parity).
+
+    Mature agents (Strix statuses: running/waiting/completed/stopped/crashed/
+    failed/budget_paused; LangGraph/OpenAI: interrupt/approval) never let the
+    model park a task with ``deferred`` and then replay it.  The model must
+    either keep working, ask for the operator (blocked), or conclude
+    (completed/failed).  This rewrite gives the model's deferral a concrete
+    meaning:
+
+    - repair_actions explicitly request operator input/approval -> blocked
+      (waiting operator; durable interrupt semantics, no auto replay).
+    - otherwise -> completed, carrying unresolved verdicts + repair_actions +
+      evidence, so the graph advances to Evidence Judge/report instead of
+      replaying the same node forever.
+    - no repair_actions at all -> failed (the model gave up without a plan).
+    """
+    if str(normalized.get("status") or "") != "deferred":
+        return normalized
+    repair_actions = tuple(_strings(normalized.get("repair_actions")))
+    wants_operator = any(
+        marker in " ".join(repair_actions).lower()
+        for marker in (
+            "approval",
+            "operator",
+            "gate",
+            "human",
+            "permission",
+            "authorization",
+            "user input",
+            "ask the user",
+        )
+    )
+    if wants_operator:
+        normalized["status"] = "blocked"
+        normalized["blocker"] = "waiting_operator_input"
+        normalized["failure_attribution"] = {
+            **dict(normalized.get("failure_attribution") or {}),
+            "category": "operator_gate",
+            "blockers": ("waiting_operator_input",),
+        }
+        normalized["next_action"] = str(normalized.get("next_action") or "") + (
+            " | Waiting for operator input; resume when the operator responds."
+        )
+        return normalized
+    if not repair_actions:
+        normalized["status"] = "failed"
+        normalized["blocker"] = "defer_without_repair_actions"
+        normalized["failure_attribution"] = {
+            **dict(normalized.get("failure_attribution") or {}),
+            "category": "gave_up_without_plan",
+            "blockers": ("defer_without_repair_actions",),
+        }
+        normalized["summary"] = str(normalized.get("summary") or "") + (
+            " | 系统判定：模型以延后收尾但未给出修复计划，转为失败。"
+            " | The model ended with deferral but no repair plan; converted to failed."
+        )
+        return normalized
+    # Otherwise: conclude with unresolved verdicts so the graph advances.
+    normalized["status"] = "completed"
+    normalized["blocker"] = ""
+    normalized["failure_attribution"] = {
+        **dict(normalized.get("failure_attribution") or {}),
+        "category": "unresolved_with_repair",
+        "blockers": (),
+    }
+    normalized["summary"] = str(normalized.get("summary") or "") + (
+        " [通道以 unresolved 结论收口并携带修复计划；由证据评审决定后续处理，不再重放本节点。]"
+        " [Channels closed as unresolved with a repair plan; Evidence Judge decides next steps, node is not replayed.]"
+    )
+    return normalized
 
 
 def _normalize_final_agent_response(

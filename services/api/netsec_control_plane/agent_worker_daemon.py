@@ -689,6 +689,7 @@ class AgentWorkerDaemon:
             non_retryable_failure = failure_category in {
                 "operator_gate",
                 "human_gate",
+                "gave_up_without_plan",
                 "max_turns_reached",
                 "task_wall_clock",
                 "tool_wall_clock_exceeded",
