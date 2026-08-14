@@ -4690,7 +4690,13 @@ def create_app(
         # immediately instead of lingering behind their TTL.
         conversations_view_cache.invalidate()
         missions_view_cache.invalidate()
-        events = active_store.list_recent_events(engagement_id, limit=1000)
+        # Full ledger, not a fixed window: action requests, host-run gates and
+        # missions created earlier than the last ~1000 events otherwise
+        # silently vanish from the projection and cannot be decided/resumed
+        # (observed: host_runtime_start gate of an attack-chain successor was
+        # unreachable after the ledger passed 1000 events).  The projection
+        # cache keeps repeated reads cheap.
+        events = active_store.list_events(engagement_id) or active_store.list_recent_events(engagement_id, limit=1000)
         projection = build_mission_control_projection(
             engagement=engagement,
             snapshot=build_current_engagement_agent_runtime(
@@ -12054,7 +12060,7 @@ def create_app(
                 assessment=active_store.get_web_assessment(record.engagement_id),
                 host_runs=active_store.list_host_runs(record.engagement_id),
                 model_provider=model_provider,
-                events=active_store.list_recent_events(record.engagement_id, limit=200),
+                events=active_store.list_recent_events(record.engagement_id, limit=200),  # summary-only window
             )
 
         with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
@@ -12895,7 +12901,7 @@ def create_app(
         return _web_assessment_response(
             engagement_id,
             active_store.get_web_assessment(engagement_id),
-            events=active_store.list_recent_events(engagement_id, limit=500),
+            events=active_store.list_recent_events(engagement_id, limit=5000),
         )
 
     @app.get("/engagements/{engagement_id}/flow-state", response_model=FlowStateResponse)
@@ -20117,7 +20123,7 @@ def create_app(
         turn_id = _stable_task_id("tool_loop_turn", engagement_id, task_id, request.execution_id, request.turn_index)
         tool_result_refs = tuple(envelope.envelope_id for envelope in request.tool_result_envelopes)
         request_metadata = request.metadata if isinstance(request.metadata, dict) else {}
-        prior_events = active_store.list_recent_events(engagement_id, limit=500)
+        prior_events = active_store.list_recent_events(engagement_id, limit=5000)
         combined_evidence_refs, observation_evidence_refs, unresolved_evidence_refs = _accepted_tool_loop_evidence_refs(
             task=task,
             events=prior_events,

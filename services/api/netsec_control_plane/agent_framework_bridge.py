@@ -1392,7 +1392,7 @@ _EVAL_ROUTING_NODES = frozenset(
 
 def _latest_eval_report(store: ControlPlaneStore, engagement_id: str, node_id: str) -> dict[str, Any] | None:
     try:
-        events = store.list_recent_events(engagement_id, limit=500)
+        events = store.list_recent_events(engagement_id, limit=5000)
     except Exception:  # noqa: BLE001 - eval routing is best-effort.
         return None
     for event in reversed(events):
