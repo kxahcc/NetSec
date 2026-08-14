@@ -24145,6 +24145,23 @@ def create_app(
                 run_id=run_id,
                 actor_id=request.actor_id,
             )
+            # Terminal short-circuit must also close the durable Host run:
+            # a run whose terminal node was consumed by an earlier graph pass
+            # (e.g. worker report landed while the daemon advanced through the
+            # global graph) otherwise stays RUNNING forever, which blocks
+            # attack-chain successors and any downstream completion.
+            try:
+                active_host_scheduler.complete_host_run(
+                    engagement_id,
+                    run_id,
+                    actor=request.actor_id,
+                    message="Host Mission completed its LangGraph proof loop and report recovery.",
+                    metadata={"terminal_completed_short_circuit": True},
+                )
+            except Exception:
+                # The run may already be terminal or not yet execution-requested;
+                # the normal completed branch remains authoritative.
+                pass
             return HostStageRunResponse(
                 engagement_id=engagement_id,
                 run_id=run_id,
