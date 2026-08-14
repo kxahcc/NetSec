@@ -316,6 +316,11 @@ class AgentRuntimeSchedulerTickRequest(BaseModel):
 
     actor_id: str = Field(default="runtime_scheduler", min_length=1, max_length=120)
     ensure_plan_materialized: bool = True
+    # Single-scheduler contract: production task claiming is owned by
+    # claim-next (the embedded Agent Worker).  scheduler-tick is a
+    # maintenance/observability surface and must not sign leases unless an
+    # explicit maintenance dispatcher opts in with allow_claims=True.
+    allow_claims: bool = False
     include_supervisor: bool = False
     include_completed: bool = False
     include_planned: bool = True

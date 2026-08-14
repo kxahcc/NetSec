@@ -6584,65 +6584,68 @@ def create_app(
                         },
                     )
                 )
-        with _engagement_claim_lock(engagement_id):
-            assignments: list[AgentRuntimeSchedulerAssignment] = []
-            claim_reason = "scheduler tick completed"
-            for index in range(request.max_claims):
-                snapshot = current_engagement_agent_runtime(engagement_id)
-                task, claim_skipped, claim_reason = claimable_task_for_scheduler_tick(snapshot, request)
-                skipped_task_ids.extend(claim_skipped)
-                if task is None:
-                    break
-                worker_id = f"{request.worker_id_prefix}-{task.worker_kind}-{index + 1}"
-                holder_id = f"{request.holder_prefix}-{task.worker_kind}-{index + 1}"
-                leased_task = task_with_lease(
-                    task,
-                    AgentRuntimeTaskLeaseRequest(
-                        worker_id=worker_id,
-                        holder_id=holder_id,
-                        ttl_seconds=request.ttl_seconds,
-                        actor_id=request.actor_id,
-                        note=request.reason,
-                    ),
-                )
-                event = active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.task_leased",
-                    actor=request.actor_id,
-                    run_id=leased_task.host_run_id,
-                    payload={
-                        "task_id": task.task_id,
-                        "lease": leased_task.lease.model_dump(mode="json") if leased_task.lease else None,
-                        "worker_id": worker_id,
-                        "holder_id": holder_id,
-                        "note": request.reason,
-                        "claim_next": True,
-                        "scheduler_tick_id": tick_id,
-                        "claim_criteria": {
-                            "agent_roles": list(request.agent_roles),
-                            "worker_kinds": list(request.worker_kinds),
-                            "target_asset_ids": list(request.target_asset_ids),
-                            "host_run_id": request.host_run_id,
-                            "include_planned": request.include_planned,
-                            "include_waiting_user": request.include_waiting_user,
-                            "max_active_leases": request.max_active_leases,
-                            "per_role_limit": request.per_role_limit,
-                        },
-                    },
-                )
-                events.append(event)
-                assignments.append(
-                    AgentRuntimeSchedulerAssignment(
-                        task_id=leased_task.task_id,
-                        agent_role=leased_task.agent_role,
-                        worker_kind=leased_task.worker_kind,
-                        holder_id=holder_id,
-                        worker_id=worker_id,
-                        lease_id=leased_task.lease.lease_id if leased_task.lease else "",
-                        target_asset_ids=leased_task.target_asset_ids,
-                        host_run_id=leased_task.host_run_id,
+        assignments: list[AgentRuntimeSchedulerAssignment] = []
+        claim_reason = "scheduler tick completed"
+        if request.allow_claims:
+            with _engagement_claim_lock(engagement_id):
+                for index in range(request.max_claims):
+                    snapshot = current_engagement_agent_runtime(engagement_id)
+                    task, claim_skipped, claim_reason = claimable_task_for_scheduler_tick(snapshot, request)
+                    skipped_task_ids.extend(claim_skipped)
+                    if task is None:
+                        break
+                    worker_id = f"{request.worker_id_prefix}-{task.worker_kind}-{index + 1}"
+                    holder_id = f"{request.holder_prefix}-{task.worker_kind}-{index + 1}"
+                    leased_task = task_with_lease(
+                        task,
+                        AgentRuntimeTaskLeaseRequest(
+                            worker_id=worker_id,
+                            holder_id=holder_id,
+                            ttl_seconds=request.ttl_seconds,
+                            actor_id=request.actor_id,
+                            note=request.reason,
+                        ),
                     )
-                )
+                    event = active_store.append_event(
+                        engagement_id,
+                        event_type="agent_runtime.task_leased",
+                        actor=request.actor_id,
+                        run_id=leased_task.host_run_id,
+                        payload={
+                            "task_id": task.task_id,
+                            "lease": leased_task.lease.model_dump(mode="json") if leased_task.lease else None,
+                            "worker_id": worker_id,
+                            "holder_id": holder_id,
+                            "note": request.reason,
+                            "claim_next": True,
+                            "scheduler_tick_id": tick_id,
+                            "claim_criteria": {
+                                "agent_roles": list(request.agent_roles),
+                                "worker_kinds": list(request.worker_kinds),
+                                "target_asset_ids": list(request.target_asset_ids),
+                                "host_run_id": request.host_run_id,
+                                "include_planned": request.include_planned,
+                                "include_waiting_user": request.include_waiting_user,
+                                "max_active_leases": request.max_active_leases,
+                                "per_role_limit": request.per_role_limit,
+                            },
+                        },
+                    )
+                    events.append(event)
+                    assignments.append(
+                        AgentRuntimeSchedulerAssignment(
+                            task_id=leased_task.task_id,
+                            agent_role=leased_task.agent_role,
+                            worker_kind=leased_task.worker_kind,
+                            holder_id=holder_id,
+                            worker_id=worker_id,
+                            lease_id=leased_task.lease.lease_id if leased_task.lease else "",
+                            target_asset_ids=leased_task.target_asset_ids,
+                            host_run_id=leased_task.host_run_id,
+                        )
+                    )
+        if not request.allow_claims:
+            claim_reason = "maintenance-only tick; claim-next owns production task claiming"
         if assignments:
             events.append(
                 active_store.append_event(
@@ -6652,6 +6655,7 @@ def create_app(
                     payload={
                         "tick_id": tick_id,
                         "reason": request.reason,
+                        "claim_owned_by": "claim-next" if not request.allow_claims else "scheduler_tick_explicit_maintenance",
                         "materialized_task_ids": materialized_task_ids,
                         "claimed_task_ids": [assignment.task_id for assignment in assignments],
                         "skipped_task_ids": list(dict.fromkeys(skipped_task_ids)),
@@ -17472,6 +17476,9 @@ def create_app(
                 holder_prefix=request.holder_prefix,
                 worker_id_prefix=request.worker_id_prefix,
                 reason=f"{request.reason}; dispatch_id={dispatch_id}",
+                # Explicit maintenance dispatcher: it only claims deterministic
+                # maintenance worker kinds (never production LLM tasks).
+                allow_claims=True,
             ),
         )
         events: list[AgentEvent] = list(tick.events)

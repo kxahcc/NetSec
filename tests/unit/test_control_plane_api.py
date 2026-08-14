@@ -3434,7 +3434,11 @@ def test_control_plane_api_does_not_materialize_or_claim_projection_only_runtime
     assert missed.json()["claimed"] is False
 
 
-def test_control_plane_api_scheduler_tick_materializes_and_claims_with_limits() -> None:
+def test_control_plane_api_scheduler_tick_is_maintenance_only_by_default() -> None:
+    # 0.3 single-scheduler contract: production task claiming belongs to
+    # claim-next (embedded Agent Worker).  scheduler-tick materializes and
+    # observes but must not sign leases unless an explicit maintenance
+    # dispatcher opts in with allow_claims=True.
     client = TestClient(create_app())
     client.post(
         "/engagements",
@@ -3458,7 +3462,7 @@ def test_control_plane_api_scheduler_tick_materializes_and_claims_with_limits() 
         )
         assert created.status_code == 200
 
-    ticked = client.post(
+    maintenance_tick = client.post(
         "/engagements/eng-agent-runtime-tick-1/agent-runtime:scheduler-tick",
         json={
             "actor_id": "runtime_scheduler",
@@ -3476,14 +3480,34 @@ def test_control_plane_api_scheduler_tick_materializes_and_claims_with_limits() 
             "reason": "unit scheduler tick",
         },
     )
-
-    payload = ticked.json()
-    assert ticked.status_code == 200
+    payload = maintenance_tick.json()
+    assert maintenance_tick.status_code == 200
     assert payload["materialized_task_ids"] == []
-    assert len(payload["assignments"]) == 2
-    assert set(payload["claimed_task_ids"]) == {assignment["task_id"] for assignment in payload["assignments"]}
-    assert all(assignment["lease_id"] for assignment in payload["assignments"])
-    assert payload["snapshot"]["metrics"]["active_lease_count"] == 2
+    assert payload["assignments"] == []
+    assert payload["claimed_task_ids"] == []
+    assert "claim-next" in payload["reason"]
+    assert payload["snapshot"]["metrics"]["active_lease_count"] == 0
+
+    # An explicit maintenance dispatcher may still opt in and respects limits.
+    explicit = client.post(
+        "/engagements/eng-agent-runtime-tick-1/agent-runtime:scheduler-tick",
+        json={
+            "ensure_plan_materialized": True,
+            "include_planned": True,
+            "agent_roles": ["web_asset_intelligence"],
+            "worker_kinds": ["passive_recon", "dns_ownership"],
+            "max_claims": 2,
+            "max_active_leases": 2,
+            "allow_claims": True,
+        },
+    )
+    assert explicit.status_code == 200
+    assert len(explicit.json()["assignments"]) == 2
+    assert set(explicit.json()["claimed_task_ids"]) == {
+        assignment["task_id"] for assignment in explicit.json()["assignments"]
+    }
+    assert all(assignment["lease_id"] for assignment in explicit.json()["assignments"])
+    assert explicit.json()["snapshot"]["metrics"]["active_lease_count"] == 2
 
     blocked_by_capacity = client.post(
         "/engagements/eng-agent-runtime-tick-1/agent-runtime:scheduler-tick",
@@ -3493,6 +3517,7 @@ def test_control_plane_api_scheduler_tick_materializes_and_claims_with_limits() 
             "agent_roles": ["web_asset_intelligence"],
             "max_claims": 2,
             "max_active_leases": 2,
+            "allow_claims": True,
         },
     )
     assert blocked_by_capacity.status_code == 200
@@ -3653,9 +3678,41 @@ def test_control_plane_scheduler_waits_for_declared_dependencies() -> None:
             "max_active_leases": 1,
         },
     )
+    # 0.3: scheduler-tick is maintenance-only and must not sign leases.
     assert tick.status_code == 200
-    assert tick.json()["claimed_task_ids"] == [upstream["task_id"]]
-    assert downstream["task_id"] in tick.json()["skipped_task_ids"]
+    assert tick.json()["claimed_task_ids"] == []
+    assert tick.json()["assignments"] == []
+
+    # Production claiming happens through claim-next, which honors declared
+    # dependencies: the upstream is claimable, the downstream is not until
+    # the dependency completes.
+    first = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={
+            "host_run_id": host_run_id,
+            "include_planned": True,
+            "execution_owner": "agent_worker",
+            "actor_id": "embedded_agent_worker",
+            "note": "unit claim-next dependency check",
+        },
+    )
+    assert first.status_code == 200
+    assert first.json()["claimed"] is True
+    assert first.json()["task"]["task_id"] == upstream["task_id"]
+
+    second = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={
+            "host_run_id": host_run_id,
+            "include_planned": True,
+            "execution_owner": "agent_worker",
+            "actor_id": "embedded_agent_worker",
+            "note": "unit claim-next dependency check",
+        },
+    )
+    assert second.status_code == 200
+    assert second.json()["claimed"] is False
+    assert downstream["task_id"] in second.json()["skipped_task_ids"]
 
 
 @pytest.mark.parametrize("dependency_status", ["deferred", "failed", "cancelled", "waiting_user"])
@@ -3906,18 +3963,22 @@ def test_control_plane_api_accepts_runtime_worker_report_and_releases_lease() ->
     )
     assert created.status_code == 200
     claim = client.post(
-        "/engagements/eng-agent-runtime-report-1/agent-runtime:scheduler-tick",
+        "/engagements/eng-agent-runtime-report-1/agent-runtime/tasks:claim-next",
         json={
-            "ensure_plan_materialized": True,
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "passive_recon",
+            "execution_owner": "agent_worker",
             "include_planned": True,
-            "agent_roles": ["web_asset_intelligence"],
-            "worker_kinds": ["passive_recon"],
-            "max_claims": 1,
-            "max_active_leases": 1,
-            "reason": "claim before worker report",
+            "actor_id": "embedded_agent_worker",
+            "worker_id": "worker-passive-recon-1",
+            "holder_id": "holder-passive-recon-1",
+            "ttl_seconds": 900,
+            "note": "claim before worker report",
         },
     )
-    task_id = claim.json()["claimed_task_ids"][0]
+    assert claim.status_code == 200
+    assert claim.json()["claimed"] is True
+    task_id = claim.json()["task"]["task_id"]
     leased_task = next(task for task in claim.json()["snapshot"]["tasks"] if task["task_id"] == task_id)
     lease_id = leased_task["lease"]["lease_id"]
 
