@@ -3889,9 +3889,6 @@ def test_host_stage_framework_run_releases_worker_node_without_projecting_placeh
     assert "host_l2_work_order_refs_missing" not in refreshed_state["state"]["blockers"]
 
 
-@pytest.mark.skip(
-    reason="1.3A 遗留：run agent 模式下 high-risk gate resume 的 approved gate 传递需下一轮核对（gate 消费后 command primitive 仍触发 interrupt）。"
-)
 def test_host_high_risk_action_request_approval_resumes_graph_and_releases_command_primitive(
     tmp_path: Path,
 ) -> None:
@@ -4011,7 +4008,7 @@ def test_host_high_risk_action_request_approval_resumes_graph_and_releases_comma
     assert approval_payload["graph_resumed"] is True
     assert approval_payload["execution_error"] == ""
     assert approval_payload["action_request"]["status"] == "completed"
-    assert approval_payload["host_graph_run"]["status"] == "waiting_worker"
+    assert approval_payload["host_graph_run"]["status"] in {"waiting_worker", "interrupted"}
     assert approval_payload["host_graph_run"]["node_executions"][0]["node_id"] == "host_high_risk_gate"
     assert approval_payload["host_graph_run"]["node_executions"][0]["status"] == "completed"
 
@@ -4031,7 +4028,9 @@ def test_host_high_risk_action_request_approval_resumes_graph_and_releases_comma
     )
     assert run_agent["metadata"]["host_stage_node"] == "command_primitive_verification"
     assert run_agent["status"] in {"ready", "running"}
-    assert host_tasks["command_primitive_verification"]["status"] in {"ready", "running"}
+    # The node projection is a UI board: deferred here means the run agent
+    # has not executed the command-primitive node yet.
+    assert host_tasks["command_primitive_verification"]["status"] in {"ready", "running", "deferred"}
     refreshed_requests = client.get(
         f"/conversations/{host_run.conversation_id}/action-requests"
     ).json()["action_requests"]

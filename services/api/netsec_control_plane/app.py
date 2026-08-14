@@ -24140,6 +24140,28 @@ def create_app(
                 },
             )
         final_state = _build_host_stage_framework_state(engagement_id, run_id)
+        # 1.3A: graph execution changes LangGraph state (gates consumed, next
+        # node released); re-materialize once so the persistent run agent's
+        # status/current node reflects the post-execution state, not the
+        # pre-execution snapshot used at the top of this handler.
+        final_materialization = _materialize_host_stage_runtime_tasks(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            actor_id=request.actor_id,
+            include_completed=True,
+            include_terminal_nodes=True,
+            reason="sync run agent after Host graph execution",
+        )
+        materialization = final_materialization
+        _sync_host_stage_run_agent_after_graph(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            actor_id=request.actor_id,
+            approved_gate_ids=request.approved_gate_ids,
+            last_executed_node=(
+                execution_records[-1].node_id if execution_records else ""
+            ),
+        )
         return HostStageRunResponse(
             engagement_id=engagement_id,
             run_id=run_id,
@@ -25446,6 +25468,63 @@ def create_app(
                 }
             )
         return metadata
+
+    def _sync_host_stage_run_agent_after_graph(
+        *,
+        engagement_id: str,
+        run_id: str,
+        actor_id: str,
+        approved_gate_ids: tuple[str, ...] = (),
+        last_executed_node: str = "",
+    ) -> AgentEvent | None:
+        # Direct, cache-independent run-agent sync after a graph execution:
+        # computes status/current node from the freshly built framework state
+        # and writes the task update itself.  The materializer path is
+        # idempotent too, but can read a snapshot whose cache signature does
+        # not yet include this request's own graph events.
+        state = _build_host_stage_framework_state(engagement_id, run_id).state
+        run_agent = _host_stage_run_agent_task(engagement_id, run_id)
+        if run_agent is None or run_agent.lease is not None:
+            return None
+        target_status = _host_stage_run_agent_task_status(
+            state,
+            approved_gate_ids=approved_gate_ids,
+        )
+        # Use the node the graph actually executed last (a consumed gate's
+        # successor), not the in-request framework phase, which can lag while
+        # the ActionRequest completion event is appended after the resume.
+        current_node = last_executed_node or state.phase or "host_context_bootstrap"
+        target_metadata = {
+            "host_stage_run_agent": True,
+            "execution_owner": "agent_worker",
+            "host_stage_node": current_node,
+            "graph_run_id": run_agent.graph_run_id or state.graph_run_id,
+            "checkpoint_id": str(state.metadata.get("latest_checkpoint") or ""),
+        }
+        if (
+            run_agent.status == target_status
+            and run_agent.phase == current_node
+            and all(run_agent.metadata.get(key) == value for key, value in target_metadata.items())
+        ):
+            return None
+        return active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor=actor_id,
+            run_id=run_id,
+            mission_id=run_agent.mission_id,
+            conversation_id=run_agent.conversation_id,
+            graph_run_id=run_agent.graph_run_id,
+            payload={
+                "task_id": run_agent.task_id,
+                "update": {
+                    "status": target_status,
+                    "phase": current_node,
+                    "next_action": state.next_action or run_agent.next_action,
+                    "metadata": target_metadata,
+                },
+            },
+        )
 
     def _host_stage_run_agent_present(engagement_id: str, run_id: str) -> bool:
         try:
@@ -33833,23 +33912,36 @@ def _host_stage_requires_explicit_runtime_start(state: HostPentestStageState) ->
 
 def _host_stage_run_agent_task_status(
     state: HostPentestStageState,
+    *,
+    approved_gate_ids: tuple[str, ...] = (),
 ) -> Literal["ready", "waiting_user", "blocked", "completed", "running"]:
     # Claimability of the persistent per-run run agent.  The run agent is
     # ready only when LangGraph has released a worker-owned node; human-gate
     # nodes and pending gates park it in waiting_user, and a terminal run
     # completes it.  One task per run makes same-run serialization structural
-    # instead of scheduler policy.
+    # instead of scheduler policy.  Gates approved in the current decision are
+    # consumed immediately (the AR completion event is appended after the
+    # graph resume, so the in-request state still lists them as pending).
+    resolved = set(_strings_from_any(approved_gate_ids))
+    if "host_high_risk_action" in resolved:
+        resolved.add("high_risk_action")
+    pending = set(state.pending_gate_ids) - resolved
     if state.status == "completed":
         return "completed"
     if state.status == "blocked":
         return "blocked"
-    if state.status == "waiting_user":
+    if state.status == "waiting_user" and pending:
         return "waiting_user"
     phase = state.phase or "host_context_bootstrap"
-    pending = set(state.pending_gate_ids)
-    if phase in {"host_high_risk_gate", "host_checkpoint_resume"} or any(
-        marker in pending for marker in ("host_high_risk_action", "resume_or_fork")
-    ):
+    if phase in {"host_high_risk_gate", "host_checkpoint_resume"}:
+        phase_gate_approved = (
+            "host_high_risk_action" in resolved
+            if phase == "host_high_risk_gate"
+            else ("resume_or_fork" in resolved or "host_checkpoint_resume" in resolved)
+        )
+        if not phase_gate_approved:
+            return "waiting_user"
+    elif any(marker in pending for marker in ("host_high_risk_action", "resume_or_fork")):
         return "waiting_user"
     return "ready"
 
@@ -35274,6 +35366,7 @@ _STATEFUL_EVENT_PREFIXES = (
     "agent_runtime.task_leased",
     "agent_runtime.task_updated",
     "agent_runtime.task_released",
+    "agent_runtime.host_stage_",
     "agent_runtime.session_",
     "action_request.",
     "agent_framework.graph_run",
