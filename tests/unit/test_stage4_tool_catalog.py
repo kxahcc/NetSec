@@ -183,6 +183,31 @@ def test_defer_with_repair_actions_becomes_completed_unresolved() -> None:
     assert "unresolved" in out["summary"]
 
 
+def test_defer_with_structured_output_invalid_stays_deferred_for_contract_retry() -> None:
+    """Contract-invalid deferrals must NOT be mapped to terminal states.
+
+    If _normalize_model_deferred_status rewrote them, _contract_retry_plan
+    would no longer see structured_output_invalid and the node would close as
+    unresolved-with-repair, silently skipping downstream deep-test nodes.
+    """
+    envelope = {"response_language": "en-US"}
+    normalized = {
+        "status": "deferred",
+        "summary": "missing channel verdicts",
+        "next_action": "retry with complete verdicts",
+        "repair_actions": ["emit channel_verdicts for every channel"],
+        "evidence_ref_ids": [],
+        "failure_attribution": {
+            "category": "structured_output_invalid",
+            "blockers": ("channel_verdicts_missing",),
+        },
+        "metadata": {},
+    }
+    out = _normalize_model_deferred_status(normalized, envelope=envelope)
+    assert out["status"] == "deferred"
+    assert out["failure_attribution"]["category"] == "structured_output_invalid"
+
+
 def test_required_tool_sets_are_known_to_planner() -> None:
     for phase in HOST_PHASES:
         required = set(_required_tool_ids("host_pentest", phase))

@@ -2849,10 +2849,22 @@ class _TaskToolRuntime:
                 summary=_localized(
                     self.envelope,
                     f"无法解析工具调用参数：{type(exc).__name__}: {exc}",
-                    f"Tool call arguments could not be decoded: {type(exc).__name__}: {exc}",
+                    f"Tool call arguments could not be decoded: {type(exc).__name__}: {_bounded_text(str(exc), 1000)}",
                 ),
-                stdout={"raw_tool_call": redact_secrets(raw_call), "error": str(exc)},
-                stderr=str(exc),
+                # A model-authored tool call may contain a huge invalid JSON
+                # payload (e.g. a long bash command with broken quoting). The
+                # full exception text embeds that payload; when it flows into
+                # output_summary it exceeds the control-plane contract (422
+                # string_too_long) and kills the whole node commit. Keep the
+                # diagnostic bounded: exact error type + truncated excerpt,
+                # never echo the full raw arguments back into summary/stderr.
+                bounded_error=_bounded_text(str(exc), 1000),
+                stdout={
+                    "raw_tool_call": redact_secrets(raw_call),
+                    "error": _bounded_text(str(exc), 1000),
+                    "raw_tool_call_truncated": len(str(exc)) > 1000,
+                },
+                stderr=_bounded_text(str(exc), 1000),
                 command=("tool-runtime", "invalid_tool_call", tool_id),
             )
         else:
@@ -8586,6 +8598,15 @@ def _normalize_model_deferred_status(
     - no repair_actions at all -> failed (the model gave up without a plan).
     """
     if str(normalized.get("status") or "") != "deferred":
+        return normalized
+    # Contract-invalid deferred responses are model-recoverable: the missing
+    # fields are known and _contract_retry_plan re-queues the task with a
+    # corrective instruction (bounded).  Mapping them to completed/failed here
+    # would bypass that retry, silently close the node as unresolved and skip
+    # downstream deep-test nodes.  Keep the deferred status so the contract
+    # retry owns it; only genuine non-contract deferrals get the terminal
+    # mapping below.
+    if str((normalized.get("failure_attribution") or {}).get("category") or "") == "structured_output_invalid":
         return normalized
     repair_actions = tuple(_strings(normalized.get("repair_actions")))
     wants_operator = any(
