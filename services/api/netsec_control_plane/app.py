@@ -8035,6 +8035,7 @@ def create_app(
                     "inherit_context": request.inherit_context,
                     "priority": request.priority,
                     "actor_id": request.actor_id,
+                    "evidence_namespace": f"subagent:{agent_id}",
                     **spawn_metadata,
                     **({"suggested_profiles": suggested_profiles} if suggested_profiles else {}),
                 },
@@ -8483,6 +8484,26 @@ def create_app(
                                             },
                                         },
                                     },
+                                },
+                            )
+                        )
+                        # 2.6: first-class result acceptance audit event so the
+                        # Agent timeline and consistency checks can observe
+                        # which child evidence the parent accepted/merged.
+                        events.append(
+                            active_store.append_event(
+                                engagement_id,
+                                event_type="agent_graph.evidence_accepted",
+                                actor=request.actor_id,
+                                run_id=parent_task.host_run_id,
+                                conversation_id=parent_task.conversation_id or None,
+                                payload={
+                                    "parent_agent_id": parent.agent_id,
+                                    "parent_task_id": parent_task.task_id,
+                                    "child_agent_id": agent.agent_id,
+                                    "child_task_id": agent.task_id or agent.agent_id,
+                                    "evidence_refs": list(request.evidence_refs),
+                                    "accepted": True,
                                 },
                             )
                         )
@@ -30171,6 +30192,11 @@ def _operator_event_summary(event: AgentEvent) -> str:
         )
     if event_type == "agent_graph.stopped":
         return f"Agent 已停止: {payload.get('agent_id')} cascade={payload.get('cascade')}; reason={_compact_event_text(payload.get('reason'), 140)}."
+    if event_type == "agent_graph.evidence_accepted":
+        return (
+            f"Agent 瀛愪唬鐞嗙粨鏋滃凡鎺ュ彈: parent={payload.get('parent_agent_id')}; "
+            f"child={payload.get('child_agent_id')}; refs={len(_payload_list(payload, 'evidence_refs'))}."
+        )
     if event_type.startswith("agent_action."):
         action_id = _payload_str(payload, "action_id") or _payload_str(payload, "candidate_id") or "unknown"
         return f"Agent action update: {event_type}; action={action_id}."

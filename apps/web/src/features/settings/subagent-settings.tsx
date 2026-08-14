@@ -147,7 +147,41 @@ export function SubagentSettings() {
           }}
         />
       ),
+    },    {
+      title: "预算 / 完成契约",
+      key: "budget_contract",
+      width: 260,
+      render: (_, profile) => {
+        const budget = profile.budget || {};
+        const parts: string[] = [];
+        if (budget.max_turns) parts.push(`单次轮次 ${budget.max_turns}`);
+        if (budget.max_total_turns) parts.push(`总轮次 ${budget.max_total_turns}`);
+        if (budget.max_tokens) parts.push(`Token ${budget.max_tokens}`);
+        if (budget.max_wall_clock_seconds) parts.push(`墙钟 ${budget.max_wall_clock_seconds}s`);
+        if (budget.max_tool_wall_clock_seconds) parts.push(`工具 ${budget.max_tool_wall_clock_seconds}s`);
+        if (budget.ttl_seconds) parts.push(`TTL ${budget.ttl_seconds}s`);
+        const schemaKeys = Object.keys(profile.result_schema || {});
+        return (
+          <Space direction="vertical" size={2}>
+            {parts.length ? (
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                {parts.join(" · ")}
+              </Text>
+            ) : (
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                继承角色默认
+              </Text>
+            )}
+            {schemaKeys.length ? (
+              <Tag style={{ fontSize: 11 }}>完成契约: {schemaKeys.join(", ")}</Tag>
+            ) : (
+              <Tag style={{ fontSize: 11 }}>无额外完成契约</Tag>
+            )}
+          </Space>
+        );
+      },
     },
+
     {
       title: "启用",
       key: "enabled",

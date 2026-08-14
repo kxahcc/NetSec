@@ -109,6 +109,16 @@ export function AgentGraphPanel({
                 </Tag>
               ))
             : null}
+          {agent.metadata.subagent_profile ? (
+            <Tag color="blue" style={{ fontSize: 11 }}>
+              profile: {String(agent.metadata.subagent_profile)}
+            </Tag>
+          ) : null}
+          {agent.metadata.evidence_namespace ? (
+            <Tag style={{ fontSize: 11 }}>
+              evidence: {String(agent.metadata.evidence_namespace)}
+            </Tag>
+          ) : null}
           <Typography.Link
             onClick={() => setSelectedAgentId(selectedAgentId === agent.agent_id ? null : agent.agent_id)}
             style={{ fontSize: 11, marginLeft: 4 }}

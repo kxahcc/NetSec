@@ -661,6 +661,17 @@ def test_subagent_evidence_namespace_on_spawn_and_finish_merge() -> None:
     assert "Evidence refs (child namespace)" in inbox
     assert good_ref in inbox
 
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    accepted_events = [
+        event
+        for event in events
+        if event["event_type"] == "agent_graph.evidence_accepted"
+        and event["payload"].get("child_agent_id") == child_id
+    ]
+    assert len(accepted_events) == 1
+    assert accepted_events[0]["payload"]["parent_agent_id"] == parent_id
+    assert accepted_events[0]["payload"]["evidence_refs"] == [good_ref]
+
 
 def test_subagent_finish_rejects_out_of_namespace_evidence() -> None:
     client = TestClient(create_app())
