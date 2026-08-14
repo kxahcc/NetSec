@@ -203,7 +203,7 @@ sequenceDiagram
 | 压缩与预算 | 接近窗口自动压缩、保留最近 N 轮 | 跨 claim 不携带历史消息，按事件记忆 + envelope + checkpoint 重建；降级链（超预算 → deferred）；ASCII token 估算误差 <15% |
 | 提示词体系 | 指令分层、防注入、稳定前缀 | system+user JSON 契约；显式指令层级与提示注入检测；强制指令段字节稳定前置 |
 | 推理与规划 | 计划-执行分离、偏差自动 replan | Plan-then-Execute；计划账本；偏差记录自动 replan；停滞检测 |
-| 护栏与沙箱 | 读/写分离、破坏性门控、OS 级兜底 | Scope / RoE / PolicyEngine / 人工门；破坏性指数 0–4；Docker 沙箱包装高危 shell 原语（local_shell / target_shell / python_probe / kali_bash） |
+| 护栏与沙箱 | 读/写分离、破坏性门控、OS 级兜底 | Scope / RoE / PolicyEngine / 人工门；破坏性指数 0–4；Docker 沙箱包装模型写代码的 shell 原语（local_shell_command / target_shell_command / python_probe_runner）；kali_bash_exec 保留为宿主机持久 Kali shell（工具链依赖宿主机），以 Scope/RoE/Policy、有界超时、后台任务管理与全量审计兜底，需要 OS 级隔离时关闭 Docker 沙箱模式并使用 local/target shell |
 | 可观测性与成本 | span 树、成本归因、缓存统计 | 端到端 span（run/execution/turn/tool）；工具 / 节点成本归因；缓存命中统计（无测量显示占位符）；KPI + 图表看板 |
 | 错误处理与恢复 | 有界重试、失败归因、防风暴 | 输出契约自动重试 ≤3、知识/证据缺口重试 ≤2、预算耗尽暴露 ready_for_retry；连续失败自动降级；控制面 HTTP 重试退避；daemon 以非终态后代阻塞新重试，单节点至多一个后继 |
 | LLM Provider 与路由 | 统一路由、能力探测、健康降权 | LiteLLM 统一后端；角色路由 + 按节点/任务动态选模型；provider 能力探测与文本工具协议；健康 / 延迟驱动降权；本地 OpenAI 兼容端点自动发现；主 / fallback / replay / dry-run |
