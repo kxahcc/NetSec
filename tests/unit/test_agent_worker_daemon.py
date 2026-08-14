@@ -648,3 +648,57 @@ def test_embedded_worker_parallel_mode_runs_workers_concurrently(monkeypatch) ->
     # 2 worker threads x 2 engagements, executed on pool threads (not serial).
     assert len(threads) >= 4
     assert len(set(threads)) >= 2
+
+
+def test_daemon_idle_global_graph_advance_closes_stalled_generation() -> None:
+    """Stage-4 real-lab finding: when the last worker of a generation finishes
+    while siblings are still running, the normal advance path (triggered only
+    by freshly finished workers) never fires again.  The idle advance must
+    close that window and debounce no-op runs.
+    """
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    posts: list[tuple[str, dict[str, object]]] = []
+
+    class _Client:
+        def __init__(self, statuses: list[str]) -> None:
+            self.statuses = statuses
+
+        def get_json(self, path: str) -> dict[str, object]:
+            if path.endswith("/agent-runtime?lightweight=1"):
+                return {
+                    "tasks": [
+                        {
+                            "task_id": f"task.{index}",
+                            "status": status,
+                            "metadata": {
+                                "source": "agent_framework_service_handler",
+                                "graph_node_id": "web_surface_assessment",
+                            },
+                        }
+                        for index, status in enumerate(self.statuses)
+                    ]
+                }
+            raise AssertionError(path)
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            posts.append((path, payload))
+            return {
+                "metrics": {"executed_node_count": 0},
+                "host_stage_materializations": [],
+            }
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
+    # All terminal: the idle advance should fire.
+    daemon._continue_idle_global_graph(_Client(["completed", "completed"]), engagement_id="eng-idle-1")
+    assert len(posts) == 1
+    path, payload = posts[0]
+    assert path.endswith("/agent-framework/graph:run")
+    assert payload["reason"] == "continue authoritative LangGraph after idle generation close"
+    # No-op result -> cooldown: a second immediate call must not fire again.
+    daemon._continue_idle_global_graph(_Client(["completed", "completed"]), engagement_id="eng-idle-1")
+    assert len(posts) == 1
+    # A non-terminal sibling keeps the graph parked (nothing to close yet).
+    daemon._last_idle_graph_advance_at = 0.0
+    daemon._continue_idle_global_graph(_Client(["completed", "running"]), engagement_id="eng-idle-1")
+    assert len(posts) == 1

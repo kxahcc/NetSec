@@ -192,6 +192,12 @@ class AgentWorkerDaemon:
         self._lane_future_submitted_at: dict[int, float] = {}
         self._run_future_submitted_at: dict[tuple[str, str], float] = {}
         self._state = AgentWorkerDaemonState()
+        # 阶段 4 真实测试暴露：一代全局任务全部终态后，若该轮没有新的
+        # worker 完成报告，daemon 永远不会再推进 LangGraph（推进只在
+        # summary.tasks 非空时触发）。 用幂等 + 防抖的收口推进补上这个
+        # 窗口。
+        self._last_idle_graph_advance_at = 0.0
+        self._last_idle_graph_advance_noop = True
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -326,6 +332,7 @@ class AgentWorkerDaemon:
                 with self._graph_advance_lock:
                     for summary in summaries:
                         self._continue_authoritative_graphs(client, engagement_id=engagement_id, tasks=summary.tasks)
+                    self._continue_idle_global_graph(client, engagement_id=engagement_id)
                 for summary in summaries:
                     for task in getattr(summary, "tasks", ()) or ():
                         task_id = str(getattr(task, "task_id", "") or "")
@@ -891,6 +898,66 @@ class AgentWorkerDaemon:
                     "reason": "continue authoritative LangGraph after production LLM tool-loop result",
                 },
             )
+
+    def _continue_idle_global_graph(self, client: UrlLibJsonHttpClient, *, engagement_id: str) -> None:
+        """Advance a stalled global generation (stage-4 real-test finding).
+
+        The normal advance path runs only when a worker finished during this
+        poll.  If the last worker of a generation completes in one poll while
+        siblings are still running, the graph is not advanced in that poll
+        (sibling pending), and no later poll has a finished worker, so the
+        generation stays parked forever.  This method closes that window:
+        when every global graph task is terminal and none is ready/running,
+        ask LangGraph to materialize the next generation.  Debounced so a
+        no-op graph run (no next generation yet) is not retried every poll.
+        """
+        try:
+            snapshot = client.get_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
+            )
+        except Exception:  # noqa: BLE001 - best-effort
+            return
+        rows = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
+        if not isinstance(rows, list):
+            return
+        global_rows = [row for row in rows if isinstance(row, dict) and _is_global_graph_runtime_task(row)]
+        if not global_rows:
+            return
+        statuses = {str(row.get("status") or "").strip().lower() for row in global_rows}
+        terminal = {"completed", "failed", "cancelled", "blocked"}
+        if not statuses <= terminal:
+            return
+        now = time.monotonic()
+        cooldown = 120.0 if self._last_idle_graph_advance_noop else 15.0
+        if now - self._last_idle_graph_advance_at < cooldown:
+            return
+        try:
+            response = client.post_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-framework/graph:run",
+                {
+                    "actor_id": "embedded_agent_worker",
+                    "max_nodes": 24,
+                    "require_langgraph": True,
+                    "handler_mode": "production_plan",
+                    "reason": "continue authoritative LangGraph after idle generation close",
+                },
+            )
+        except Exception:  # noqa: BLE001 - one advance failure must not break the poll
+            return
+        self._last_idle_graph_advance_at = now
+        executed = 0
+        metrics = response.get("metrics") if isinstance(response, dict) else None
+        if isinstance(metrics, dict):
+            executed = int(metrics.get("executed_node_count") or 0)
+        materializations = response.get("host_stage_materializations") if isinstance(response, dict) else ()
+        created = 0
+        if isinstance(materializations, list):
+            created = sum(
+                len(item.get("created_task_ids") or ())
+                for item in materializations
+                if isinstance(item, dict)
+            )
+        self._last_idle_graph_advance_noop = executed <= 0 and created <= 0
 
     def _set_state(self, **changes: Any) -> None:
         with self._lock:
