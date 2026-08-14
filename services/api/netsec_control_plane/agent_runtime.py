@@ -2055,9 +2055,23 @@ def sweep_expired_task_leases(
         and task.lease.status == "expired"
         and (not target_ids or task.task_id in target_ids)
     ]
+    # A task that claims to be running/claimed but carries no lease at all is
+    # a zombie: the worker that set it never attached a durable lease (or the
+    # lease was lost), so reap cannot see it and the daemon never reclaims it.
+    # Release it back to ready once it has been stale long enough that no
+    # live worker can still be making progress on it.
+    stale_unleased = [
+        task
+        for task in snapshot.tasks
+        if task.lease is None
+        and task.status in {"running", "claimed", "leased", "waiting_agent"}
+        and not _task_is_projection_only(task)
+        and (timestamp - (task.updated_at or task.created_at)).total_seconds() > 300
+        and (not target_ids or task.task_id in target_ids)
+    ]
     expired_task_ids: list[str] = []
     events: list[AgentEvent] = []
-    for task in expired_tasks:
+    for task in (*expired_tasks, *stale_unleased):
         expired_task_ids.append(task.task_id)
         released_task = task_with_release(
             task,

@@ -5367,6 +5367,116 @@ def test_agent_runtime_reap_endpoint_accepts_embedded_daemon_payload() -> None:
     assert response.json()["expired_task_ids"] == ["task.reap.http.1"]
 
 
+def test_agent_runtime_sweep_releases_stale_running_task_without_lease() -> None:
+    # A running task with no lease at all must be reclaimed by the sweep.
+    from netsec_control_plane.agent_runtime import sweep_expired_task_leases
+
+    now = datetime(2026, 7, 23, 9, 0, tzinfo=timezone.utc)
+    stale = datetime(2026, 7, 23, 7, 0, tzinfo=timezone.utc)
+    zombie = AgentRuntimeTask(
+        task_id="task.zombie.1",
+        engagement_id="eng-zombie-1",
+        agent_role="host_pentest",
+        title="Zombie coordinator",
+        objective="Task stuck running without a lease.",
+        status="running",
+        phase="host_pentest_running",
+        worker_kind="host_pentest",
+        priority=100,
+        host_run_id="host-zombie-1",
+        context_fingerprint="ctx-zombie-1",
+        session_id="session.zombie.1",
+        next_action="resume",
+        created_at=stale,
+        updated_at=stale,
+        metadata={},
+    )
+    snapshot = AgentRuntimeSnapshot(
+        engagement_id="eng-zombie-1",
+        current_phase="host_pentest_running",
+        current_task_id=zombie.task_id,
+        sessions=(),
+        tasks=(zombie,),
+        workers=(),
+        context_window=AgentRuntimeContextWindow(
+            strategy="pinned_hot_retrieved_deferred_window",
+            max_context_tokens=4096,
+            estimated_input_tokens=128,
+            retained_tokens=64,
+            compressed_tokens=64,
+            raw_item_count=4,
+            retained_item_count=3,
+            compressed_item_count=1,
+            overflow_state="watch",
+        ),
+        metrics={},
+        warnings=(),
+        recommended_actions=(),
+    )
+    expired_ids, events = sweep_expired_task_leases(
+        engagement_id="eng-zombie-1",
+        snapshot=snapshot,
+        actor_id="operator",
+        reason="zombie task without lease",
+        now=now,
+    )
+    assert expired_ids == ("task.zombie.1",)
+    assert events
+    assert events[0].payload["status"] == "ready"
+    assert events[0].payload["metadata"]["reaped_by_scheduler"] is True
+
+
+def test_agent_tool_gate_decision_supersedes_when_runtime_task_is_gone() -> None:
+    from netsec_v2_contracts import ActionRequest
+
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-gate-supersede-1", root_domains=("example.test",))
+    )
+    action_request = ActionRequest(
+        action_request_id="ar-superseded-1",
+        engagement_id="eng-gate-supersede-1",
+        mission_id="mission-gate-supersede-1",
+        conversation_id="conv-gate-supersede-1",
+        graph_run_id="graph-gate-supersede-1",
+        gate_type="tool_execution",
+        risk="operator_gate",
+        title="Review tool action: kali_bash_exec",
+        proposed_action="Blocked tool call",
+        resume_payload={
+            "graph_kind": "agent_tool",
+            "runtime_task_id": "task.gone.after.gate",
+            "tool_call_fingerprint": "fingerprint-1",
+            "tool_id": "kali_bash_exec",
+            "arguments_preview": {"command": "curl http://192.168.78.1:4280/"},
+        },
+    )
+    store.append_event(
+        "eng-gate-supersede-1",
+        event_type="action_request.created",
+        actor="agent_worker",
+        mission_id=action_request.mission_id,
+        conversation_id=action_request.conversation_id,
+        graph_run_id=action_request.graph_run_id,
+        payload={"action_request": action_request.model_dump(mode="json")},
+    )
+    response = client.post(
+        "/action-requests/ar-superseded-1:decide",
+        json={
+            "decision": "approve",
+            "actor_id": "operator",
+            "reason": "Approve the tool action.",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["execution_error"] == ""
+    events = client.get("/engagements/eng-gate-supersede-1/events").json()["events"]
+    completed = next(event for event in events if event["event_type"] == "action_request.completed")
+    assert completed["payload"]["superseded"] is True
+    assert completed["payload"]["task_status"] == "superseded"
+
+
 def test_control_plane_api_evaluates_agent_proposals_against_autonomy_envelope() -> None:
     client = TestClient(create_app())
     client.post(

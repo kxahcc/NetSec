@@ -5266,75 +5266,104 @@ def create_app(
                 snapshot = current_engagement_agent_runtime(selected_engagement_id)
                 runtime_task = next((item for item in snapshot.tasks if item.task_id == runtime_task_id), None)
                 if runtime_task is None:
-                    raise ContractViolation(f"tool gate references unknown runtime task {runtime_task_id}")
-                approved_tool_gates = [
-                    item
-                    for item in runtime_task.metadata.get("approved_tool_gates", [])
-                    if isinstance(item, dict)
-                    and not (
-                        str(item.get("action_request_id") or "") == selected.action_request_id
-                        or (
-                            str(item.get("tool_id") or "") == str(selected.resume_payload.get("tool_id") or "")
-                            and str(item.get("tool_call_fingerprint") or "") == fingerprint
-                        )
-                    )
-                ]
-                if request.decision.value == "approve":
-                    approved_arguments = (
-                        dict(selected.resume_payload.get("arguments_preview"))
-                        if isinstance(selected.resume_payload.get("arguments_preview"), dict)
-                        else {}
-                    )
-                    approved_tool_gates.append(
-                        {
+                    # The node task was superseded while the gate waited (the
+                    # daemon advanced the run after the blocked tool call).
+                    # Replaying the tool into a different node would be wrong;
+                    # complete the gate as superseded so the operator decision
+                    # is audited and the gate does not linger as failed.
+                    completion_payload = {
+                        "action_request_id": selected.action_request_id,
+                        "runtime_task_id": runtime_task_id,
+                        "tool_call_fingerprint": fingerprint,
+                        "task_status": "superseded",
+                        "superseded": True,
+                        "note": "Originating runtime task was superseded while the tool gate waited; the tool action was not replayed.",
+                    }
+                    resumed = False
+                    active_store.append_event(
+                        selected_engagement_id,
+                        event_type="action_request.superseded",
+                        actor=request.actor_id,
+                        run_id=selected.host_run_id,
+                        mission_id=selected.mission_id,
+                        conversation_id=selected.conversation_id,
+                        graph_run_id=selected.graph_run_id,
+                        payload={
                             "action_request_id": selected.action_request_id,
-                            "tool_id": str(selected.resume_payload.get("tool_id") or ""),
+                            "runtime_task_id": runtime_task_id,
                             "tool_call_fingerprint": fingerprint,
-                            "arguments": approved_arguments,
-                            "reason": request.reason or "Operator approved the exact proposed tool action.",
-                            "source_execution_id": str(selected.resume_payload.get("execution_id") or ""),
-                            "source_turn_index": int(selected.resume_payload.get("turn_index") or 0),
-                            "approved_by": request.actor_id,
-                            "approved_at": datetime.now(timezone.utc).isoformat(),
-                            "single_use": True,
-                            "continuation_kind": "execute_approved_tool_then_resume_llm",
-                        }
+                            "reason": request.reason or "Tool gate superseded because the originating task advanced.",
+                        },
                     )
-                active_store.append_event(
-                    selected_engagement_id,
-                    event_type="agent_runtime.task_updated",
-                    actor=request.actor_id,
-                    run_id=runtime_task.host_run_id,
-                    mission_id=runtime_task.mission_id,
-                    conversation_id=runtime_task.conversation_id,
-                    graph_run_id=runtime_task.graph_run_id,
-                    payload={
-                        "task_id": runtime_task.task_id,
-                        "update": {
-                            "status": "ready" if request.decision.value == "approve" else "blocked",
-                            "next_action": (
-                                "Resume the Agent tool loop with the approved single-use tool gate."
-                                if request.decision.value == "approve"
-                                else "Replan without the rejected tool action or ask the operator for a different path."
-                            ),
-                            "blockers": [] if request.decision.value == "approve" else ["operator_rejected_tool_action"],
-                            "metadata": {
-                                "approved_tool_gates": approved_tool_gates,
-                                "pending_tool_gate_id": "",
-                                "pending_tool_call_fingerprint": "",
-                                "last_tool_gate_decision": request.decision.value,
-                                "last_tool_gate_action_request_id": selected.action_request_id,
+                else:
+                    approved_tool_gates = [
+                        item
+                        for item in runtime_task.metadata.get("approved_tool_gates", [])
+                        if isinstance(item, dict)
+                        and not (
+                            str(item.get("action_request_id") or "") == selected.action_request_id
+                            or (
+                                str(item.get("tool_id") or "") == str(selected.resume_payload.get("tool_id") or "")
+                                and str(item.get("tool_call_fingerprint") or "") == fingerprint
+                            )
+                        )
+                    ]
+                    if request.decision.value == "approve":
+                        approved_arguments = (
+                            dict(selected.resume_payload.get("arguments_preview"))
+                            if isinstance(selected.resume_payload.get("arguments_preview"), dict)
+                            else {}
+                        )
+                        approved_tool_gates.append(
+                            {
+                                "action_request_id": selected.action_request_id,
+                                "tool_id": str(selected.resume_payload.get("tool_id") or ""),
+                                "tool_call_fingerprint": fingerprint,
+                                "arguments": approved_arguments,
+                                "reason": request.reason or "Operator approved the exact proposed tool action.",
+                                "source_execution_id": str(selected.resume_payload.get("execution_id") or ""),
+                                "source_turn_index": int(selected.resume_payload.get("turn_index") or 0),
+                                "approved_by": request.actor_id,
+                                "approved_at": datetime.now(timezone.utc).isoformat(),
+                                "single_use": True,
+                                "continuation_kind": "execute_approved_tool_then_resume_llm",
+                            }
+                        )
+                    active_store.append_event(
+                        selected_engagement_id,
+                        event_type="agent_runtime.task_updated",
+                        actor=request.actor_id,
+                        run_id=runtime_task.host_run_id,
+                        mission_id=runtime_task.mission_id,
+                        conversation_id=runtime_task.conversation_id,
+                        graph_run_id=runtime_task.graph_run_id,
+                        payload={
+                            "task_id": runtime_task.task_id,
+                            "update": {
+                                "status": "ready" if request.decision.value == "approve" else "blocked",
+                                "next_action": (
+                                    "Resume the Agent tool loop with the approved single-use tool gate."
+                                    if request.decision.value == "approve"
+                                    else "Replan without the rejected tool action or ask the operator for a different path."
+                                ),
+                                "blockers": [] if request.decision.value == "approve" else ["operator_rejected_tool_action"],
+                                "metadata": {
+                                    "approved_tool_gates": approved_tool_gates,
+                                    "pending_tool_gate_id": "",
+                                    "pending_tool_call_fingerprint": "",
+                                    "last_tool_gate_decision": request.decision.value,
+                                    "last_tool_gate_action_request_id": selected.action_request_id,
+                                },
                             },
                         },
-                    },
-                )
-                completion_payload = {
-                    "action_request_id": selected.action_request_id,
-                    "runtime_task_id": runtime_task.task_id,
-                    "tool_call_fingerprint": fingerprint,
-                    "task_status": "ready" if request.decision.value == "approve" else "blocked",
-                }
-                resumed = request.decision.value == "approve"
+                    )
+                    completion_payload = {
+                        "action_request_id": selected.action_request_id,
+                        "runtime_task_id": runtime_task.task_id,
+                        "tool_call_fingerprint": fingerprint,
+                        "task_status": "ready" if request.decision.value == "approve" else "blocked",
+                    }
+                    resumed = request.decision.value == "approve"
             else:
                 control_effects = _apply_action_request_control_plane_effects(
                     store=active_store,
