@@ -202,6 +202,10 @@ class AgentWorkerDaemon:
         # 窗口。
         self._last_idle_graph_advance_at = 0.0
         self._last_idle_graph_advance_noop = True
+        # Paused/disabled worker pools are short-circuited for a full TTL so
+        # the daemon does not hammer archived engagements every poll cycle.
+        self._last_pool_policy: dict[str, tuple[bool, bool, float]] = {}
+        self._POOL_POLICY_TTL = 60.0
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -324,7 +328,7 @@ class AgentWorkerDaemon:
                 continue
             self._set_state(active_engagement_id=engagement_id)
             try:
-                summaries = self._run_engagement_workers(
+                summaries, poll_tasks = self._run_engagement_workers(
                     client,
                     engagement_id=engagement_id,
                     demo_mode=bool(row.get("demo_mode")),
@@ -337,7 +341,9 @@ class AgentWorkerDaemon:
                 with self._graph_advance_lock:
                     for summary in summaries:
                         self._continue_authoritative_graphs(client, engagement_id=engagement_id, tasks=summary.tasks)
-                    self._continue_idle_global_graph(client, engagement_id=engagement_id)
+                    self._continue_idle_global_graph(
+                        client, engagement_id=engagement_id, tasks=poll_tasks
+                    )
                 for summary in summaries:
                     for task in getattr(summary, "tasks", ()) or ():
                         task_id = str(getattr(task, "task_id", "") or "")
@@ -403,13 +409,19 @@ class AgentWorkerDaemon:
             # "enabled". A paused engagement must never be resumed by a failed
             # preflight; doing so caused runaway retry loops that pegged CPU
             # and burned model tokens on archived lab runs.
-            return []
+            return [], ()
         policy = pool_status.get("policy") if isinstance(pool_status, dict) else {}
+        now = time.monotonic()
+        self._last_pool_policy[engagement_id] = (
+            bool(policy.get("enabled", True)),
+            bool(policy.get("paused", False)),
+            now,
+        )
         if not bool(policy.get("enabled", True)) or bool(policy.get("paused", False)):
             # Operator paused/disabled the runtime worker pool (e.g. from the
             # cockpit pause control). The embedded daemon must honor it too:
             # paused sessions/tasks stay queued until explicitly resumed.
-            return []
+            return [], ()
         try:
             snapshot = client.get_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
@@ -570,7 +582,10 @@ class AgentWorkerDaemon:
             )
         for (_eng, run_id) in overdue_run_keys:
             self._release_overdue_run_agent(client, engagement_id=engagement_id, run_id=run_id)
-        return completed
+        # Return the poll snapshot tasks alongside worker summaries so the
+        # caller can reuse them for idle graph advance without a second HTTP
+        # round-trip (and without cross-poll stale-cache bugs).
+        return completed, tasks
 
     def _release_overdue_run_agent(
         self,
@@ -906,7 +921,13 @@ class AgentWorkerDaemon:
                 },
             )
 
-    def _continue_idle_global_graph(self, client: UrlLibJsonHttpClient, *, engagement_id: str) -> None:
+    def _continue_idle_global_graph(
+        self,
+        client: UrlLibJsonHttpClient,
+        *,
+        engagement_id: str,
+        tasks: Any = None,
+    ) -> None:
         """Advance a stalled global generation (stage-4 real-test finding).
 
         The normal advance path runs only when a worker finished during this
@@ -918,13 +939,21 @@ class AgentWorkerDaemon:
         ask LangGraph to materialize the next generation.  Debounced so a
         no-op graph run (no next generation yet) is not retried every poll.
         """
-        try:
-            snapshot = client.get_json(
-                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
-            )
-        except Exception:  # noqa: BLE001 - best-effort
-            return
-        rows = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
+        now = time.monotonic()
+        cached_policy = self._last_pool_policy.get(engagement_id)
+        if cached_policy is not None and now - cached_policy[2] < self._POOL_POLICY_TTL:
+            enabled, paused, _ = cached_policy
+            if not enabled or paused:
+                return
+        rows = tasks
+        if rows is None:
+            try:
+                snapshot = client.get_json(
+                    f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
+                )
+            except Exception:  # noqa: BLE001 - best-effort
+                return
+            rows = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
         if not isinstance(rows, list):
             return
         global_rows = [row for row in rows if isinstance(row, dict) and _is_global_graph_runtime_task(row)]
