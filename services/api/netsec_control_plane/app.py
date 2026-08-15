@@ -24,7 +24,7 @@ from uuid import uuid4
 
 logger = logging.getLogger("netsec.control_plane")
 
-from fastapi import FastAPI, File, Form, Query, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.responses import PlainTextResponse
@@ -4127,6 +4127,27 @@ def create_app(
     # confirmation card briefly so commit does not spend a second model call
     # for the same request. The cache is intentionally process-local and
     # bounded; a restart simply falls back to a fresh, deterministic replan.
+    def _tenant_owner_from_request(request: Request) -> tuple[str | None, bool]:
+        """Resolve the acting tenant from the request.
+
+        auth_enabled=False (legacy/tests) -> system mode, no filtering.
+        auth_enabled=True -> admin sees everything (None filter); regular
+        users only see engagements they own (owner_user_id filter).
+        """
+        if not active_settings.auth_enabled:
+            return None, True
+        try:
+            current = active_auth_backend.resolve_bearer(request.headers.get("authorization"))
+        except Exception:
+            current = None
+        if current is None:
+            return None, False
+        is_admin = str(getattr(current, "role", "") or "") == "admin"
+        if is_admin:
+            return None, True
+        return str(getattr(current, "user_id", "") or ""), False
+
+
     operator_intake_plan_cache: dict[str, tuple[float, OperatorIntakePlan, dict[str, Any]]] = {}
     operator_intake_plan_cache_lock = threading.RLock()
     task_execution_envelope_cache: dict[
@@ -12113,15 +12134,17 @@ def create_app(
         return _operator_intake_history_response(engagement_id, active_store.list_events(engagement_id))
 
     @app.get("/engagements", response_model=EngagementListResponse)
-    def list_engagements() -> EngagementListResponse:
-        cached = engagements_view_cache.get_single(active_store.mutation_version)
+    def list_engagements(request: Request) -> EngagementListResponse:
+        owner, _is_admin = _tenant_owner_from_request(request)
+        cache_key = f"{owner or 'system'}:{active_store.mutation_version}"
+        cached = engagements_view_cache.get(cache_key)
         if cached is not None:
             return cached
         try:
             model_provider = active_model_config_store.get_role_status("host_pentest")
         except ValueError:
             model_provider = None
-        records = active_store.list_engagements()
+        records = active_store.list_engagements(owner_user_id=owner)
 
         def _build_engagement_summary(record: Any) -> EngagementSummary:
             return _engagement_summary(
@@ -12136,15 +12159,16 @@ def create_app(
         with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
             summaries = tuple(pool.map(_build_engagement_summary, records))
         result = EngagementListResponse(engagements=summaries)
-        engagements_view_cache.set_single(result, active_store.mutation_version)
+        engagements_view_cache.set(cache_key, result)
         return result
 
     @app.post("/engagements", response_model=EngagementResponse)
-    def create_engagement(request: EngagementCreateRequest) -> EngagementResponse:
+    def create_engagement(request: Request, body: EngagementCreateRequest) -> EngagementResponse:
+        owner, _is_admin = _tenant_owner_from_request(request)
         engagements_view_cache.invalidate()
         conversations_view_cache.invalidate()
         missions_view_cache.invalidate()
-        record = active_store.create_engagement(request)
+        record = active_store.create_engagement(body, owner_user_id=owner)
         if not record.demo_mode:
             # Production engagements run automatically: the embedded daemon
             # polls this policy and would otherwise stay disabled forever.

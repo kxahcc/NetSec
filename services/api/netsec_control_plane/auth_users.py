@@ -53,6 +53,8 @@ class UserPublic(BaseModel):
     username: str
     role: UserRole
     email: str = ""
+    is_active: bool = True
+    last_login_at: datetime | None = None
     created_at: datetime
 
 
@@ -64,6 +66,7 @@ class UserStore(Protocol):
     def list_users(self) -> tuple[UserRecord, ...]: ...
     def delete_user(self, user_id: str) -> bool: ...
     def revoke_refresh_token(self, token_hash: str) -> None: ...
+    def revoke_user_tokens(self, user_id: str) -> None: ...
     def refresh_token_valid(self, token_hash: str) -> bool: ...
     def record_refresh_token(self, token_hash: str, *, user_id: str, expires_at: datetime) -> None: ...
     def count_users(self) -> int: ...
@@ -172,5 +175,7 @@ def public_user(user: UserRecord) -> UserPublic:
         username=user.username,
         role=user.role,
         email=user.email,
+        is_active=user.is_active,
+        last_login_at=user.last_login_at,
         created_at=user.created_at,
     )

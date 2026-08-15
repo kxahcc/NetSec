@@ -6,9 +6,11 @@ import {
   DashboardOutlined,
   DeploymentUnitOutlined,
   FileTextOutlined,
-  MessageOutlined,
+  LogoutOutlined,
   MenuOutlined,
+  MessageOutlined,
   SettingOutlined,
+  TeamOutlined,
   ThunderboltOutlined,
   UserOutlined,
 } from "@ant-design/icons";
@@ -171,22 +173,38 @@ export function ProductAppShell({
 
 function UserStatusChip() {
   const { user, authRequired, onLogout, openUserManagement } = useAuth();
+  const { L } = useI18n();
   if (!authRequired || !user) return null;
   const role = user.role || "user";
+  const roleLabel = role === "admin" ? L("auth.roleAdmin") : role === "viewer" ? L("auth.roleViewer") : L("auth.roleUser");
   const items = [
-    { key: "who", label: `${user.username} (${role})`, disabled: true },
+    {
+      key: "who",
+      label: (
+        <Space size={8}>
+          <UserOutlined />
+          <Space direction="vertical" size={0}>
+            <Typography.Text strong>{user.username}</Typography.Text>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {roleLabel}
+            </Typography.Text>
+          </Space>
+        </Space>
+      ),
+      disabled: true,
+    },
     { type: "divider" as const },
     ...(role === "admin"
-      ? [{ key: "users", label: "User management", onClick: openUserManagement }]
+      ? [{ key: "users", icon: <TeamOutlined />, label: L("auth.userManagement"), onClick: openUserManagement }]
       : []),
-    { key: "logout", label: "Sign out", onClick: onLogout },
+    { key: "logout", icon: <LogoutOutlined />, label: L("auth.signOut"), onClick: onLogout },
   ];
   return (
-    <Dropdown menu={{ items }}>
-      <Button type="text" className="header-status-chip" title={user.username}>
+    <Dropdown menu={{ items }} placement="bottomRight">
+      <Button type="text" className="header-status-chip user-status-chip" title={`${user.username} (${roleLabel})`}>
         <span className="status-dot ok" />
         <UserOutlined />
-        {compact(user.username, 18)}
+        <span className="user-status-name">{compact(user.username, 16)}</span>
       </Button>
     </Dropdown>
   );

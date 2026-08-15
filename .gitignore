@@ -26,6 +26,7 @@ __pycache__/
 # NetSec Agent V2 runtime/generated state
 /data/
 /runtime/
+/services/api/runtime/
 /evidence/
 /logs/
 /model-cache/

@@ -177,6 +177,14 @@ class SqlUserStore:
                 )
             )
 
+    def revoke_user_tokens(self, user_id: str) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(
+                delete(self.metadata.tables["auth_refresh_tokens"]).where(
+                    self.metadata.tables["auth_refresh_tokens"].c.user_id == user_id
+                )
+            )
+
 
 class InMemoryUserStore:
     """Thread-safe in-memory user store for tests and demo mode."""
@@ -242,6 +250,11 @@ class InMemoryUserStore:
     def revoke_refresh_token(self, token_hash: str) -> None:
         with self._lock:
             self._refresh.pop(token_hash, None)
+
+    def revoke_user_tokens(self, user_id: str) -> None:
+        with self._lock:
+            for token_hash in [k for k, v in self._refresh.items() if v["user_id"] == user_id]:
+                self._refresh.pop(token_hash, None)
 
 
 from typing import Any  # noqa: E402

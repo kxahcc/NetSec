@@ -42,6 +42,14 @@ class UserCreateRequest(BaseModel):
     email: str = Field(default="", max_length=200)
 
 
+class UserUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: str | None = Field(default=None, pattern="^(admin|user|viewer)$")
+    email: str | None = Field(default=None, max_length=200)
+    is_active: bool | None = None
+    password: str | None = Field(default=None, min_length=8, max_length=200)
+
+
 class AuthStatusResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     auth_enabled: bool
@@ -131,6 +139,54 @@ def create_auth_router(backend: AuthBackend, *, auth_enabled: bool, allow_self_r
             email=request.email,
         )
         return {"user": public_user(user).model_dump(mode="json")}
+
+    @router.patch("/users/{user_id}")
+    def update_user(
+        user_id: str,
+        request: UserUpdateRequest,
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        current = backend.resolve_bearer(authorization)
+        require_admin(backend, current)
+        target = backend.store.get_user_by_id(user_id)
+        if target is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="user not found")
+        if target.user_id == current.user_id:
+            if request.role is not None and request.role != "admin":
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="cannot change your own admin role")
+            if request.is_active is False:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="cannot deactivate your own account")
+        if request.role is not None and request.role != "admin" and target.role == "admin":
+            admin_count = sum(1 for u in backend.store.list_users() if u.role == "admin")
+            if admin_count <= 1:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="cannot demote the last admin")
+        user = backend.update_user_admin(
+            user_id,
+            role=request.role,
+            email=request.email,
+            is_active=request.is_active,
+            password=request.password,
+        )
+        return {"user": public_user(user).model_dump(mode="json")}
+
+    @router.delete("/users/{user_id}")
+    def delete_user(
+        user_id: str,
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        current = backend.resolve_bearer(authorization)
+        require_admin(backend, current)
+        target = backend.store.get_user_by_id(user_id)
+        if target is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="user not found")
+        if target.user_id == current.user_id:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="cannot delete your own account")
+        if target.role == "admin":
+            admin_count = sum(1 for u in backend.store.list_users() if u.role == "admin")
+            if admin_count <= 1:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="cannot delete the last admin")
+        backend.delete_user_admin(user_id)
+        return {"ok": True}
 
     return router
 

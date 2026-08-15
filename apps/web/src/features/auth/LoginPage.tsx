@@ -3,6 +3,7 @@ import { Alert, Button, Card, Form, Input, Space, Typography } from "antd";
 import { LockOutlined, UserOutlined } from "@ant-design/icons";
 
 import { login, register } from "../../auth";
+import { useI18n } from "../../i18n";
 
 export function LoginPage({
   allowSelfRegistration,
@@ -11,6 +12,7 @@ export function LoginPage({
   allowSelfRegistration: boolean;
   onSuccess: () => void;
 }) {
+  const { L } = useI18n();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -26,7 +28,7 @@ export function LoginPage({
       }
       onSuccess();
     } catch (exc) {
-      setError(exc instanceof Error ? exc.message : "Authentication failed");
+      setError(exc instanceof Error ? exc.message : L("auth.authFailed"));
     } finally {
       setSubmitting(false);
     }
@@ -40,28 +42,28 @@ export function LoginPage({
             NetSec Agent V2
           </Typography.Title>
           <Typography.Text type="secondary" style={{ display: "block", textAlign: "center" }}>
-            {mode === "login" ? "Sign in to your workspace" : "Create a new account"}
+            {mode === "login" ? L("auth.signInSubtitle") : L("auth.createAccountSubtitle")}
           </Typography.Text>
           {error ? <Alert type="error" message={error} showIcon /> : null}
           <Form layout="vertical" onFinish={submit} disabled={submitting}>
-            <Form.Item name="username" rules={[{ required: true, min: 2, message: "Username is required" }]}>
-              <Input prefix={<UserOutlined />} placeholder="Username" autoComplete="username" />
+            <Form.Item name="username" rules={[{ required: true, min: 2, max: 64, message: L("auth.usernameRequired") }]}>
+              <Input prefix={<UserOutlined />} placeholder={L("auth.username")} autoComplete="username" />
             </Form.Item>
             {mode === "register" ? (
-              <Form.Item name="email" rules={[{ type: "email", message: "Invalid email" }]}>
-                <Input placeholder="Email (optional)" autoComplete="email" />
+              <Form.Item name="email" rules={[{ type: "email", message: L("auth.invalidEmail") }]}>
+                <Input placeholder={L("auth.emailOptional")} autoComplete="email" />
               </Form.Item>
             ) : null}
-            <Form.Item name="password" rules={[{ required: true, min: 8, message: "Password (8+ characters)" }]}>
-              <Input.Password prefix={<LockOutlined />} placeholder="Password" autoComplete={mode === "login" ? "current-password" : "new-password"} />
+            <Form.Item name="password" rules={[{ required: true, min: 8, max: 200, message: L("auth.passwordRule") }]}>
+              <Input.Password prefix={<LockOutlined />} placeholder={L("auth.password")} autoComplete={mode === "login" ? "current-password" : "new-password"} />
             </Form.Item>
             <Button type="primary" htmlType="submit" block loading={submitting}>
-              {mode === "login" ? "Sign in" : "Create account"}
+              {mode === "login" ? L("auth.signIn") : L("auth.createAccount")}
             </Button>
           </Form>
           {allowSelfRegistration ? (
             <Button type="link" block onClick={() => setMode(mode === "login" ? "register" : "login")}>
-              {mode === "login" ? "Need an account? Register" : "Already have an account? Sign in"}
+              {mode === "login" ? L("auth.needAccount") : L("auth.haveAccount")}
             </Button>
           ) : null}
         </Space>

@@ -12,8 +12,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     fetchAuthStatus().then((s) => {
       setStatus(s);
-      if (s.current_user) setUser(s.current_user);
-      else setUser(getStoredUser());
+      if (s.current_user) {
+        setUser(s.current_user);
+      } else {
+        // Server reports no valid session: drop any stale local session.
+        clearSession();
+        setUser(null);
+      }
     });
   }, []);
 

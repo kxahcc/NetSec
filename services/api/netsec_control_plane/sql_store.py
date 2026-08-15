@@ -86,6 +86,7 @@ engagements = Table(
     Column("scope_snapshot", JSON, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("demo_mode", Boolean, nullable=False, server_default="false"),
+    Column("owner_user_id", String(120), nullable=True),
 )
 
 assets = Table(
@@ -254,12 +255,13 @@ class SqlControlPlaneStore:
                     f"unsupported control-plane schema version {current_version!r}; expected {SCHEMA_VERSION!r}"
                 )
 
-    def create_engagement(self, request: EngagementCreateRequest) -> EngagementRecord:
+    def create_engagement(self, request: EngagementCreateRequest, *, owner_user_id: str | None = None) -> EngagementRecord:
         scope_snapshot = create_scope_policy_snapshot(request)
         record = EngagementRecord(
             engagement_id=request.engagement_id,
             scope_snapshot=scope_snapshot,
             demo_mode=request.demo_mode,
+            owner_user_id=owner_user_id,
         )
         with self.engine.begin() as conn:
             if self._engagement_exists(conn, request.engagement_id):
@@ -270,6 +272,7 @@ class SqlControlPlaneStore:
                     scope_snapshot=scope_snapshot.model_dump(mode="json"),
                     created_at=record.created_at,
                     demo_mode=record.demo_mode,
+                    owner_user_id=owner_user_id,
                 )
             )
             self._append_event(
@@ -281,15 +284,22 @@ class SqlControlPlaneStore:
             )
         return record
 
-    def list_engagements(self) -> tuple[EngagementRecord, ...]:
+    def list_engagements(self, *, owner_user_id: str | None = None) -> tuple[EngagementRecord, ...]:
         with self.engine.begin() as conn:
-            rows = conn.execute(select(engagements).order_by(engagements.c.created_at, engagements.c.engagement_id)).mappings()
+            stmt = select(engagements).order_by(engagements.c.created_at, engagements.c.engagement_id)
+            if owner_user_id is not None:
+                stmt = stmt.where(
+                    (engagements.c.owner_user_id == owner_user_id)
+                    | (engagements.c.owner_user_id.is_(None))
+                )
+            rows = conn.execute(stmt).mappings()
             return tuple(
                 EngagementRecord(
                     engagement_id=row["engagement_id"],
                     scope_snapshot=ScopePolicySnapshot.model_validate(row["scope_snapshot"]),
                     created_at=_coerce_datetime(row["created_at"]),
                     demo_mode=bool(row["demo_mode"]),
+                    owner_user_id=row.get("owner_user_id"),
                 )
                 for row in rows
             )
@@ -984,6 +994,7 @@ class SqlControlPlaneStore:
             scope_snapshot=ScopePolicySnapshot.model_validate(row["scope_snapshot"]),
             created_at=_coerce_datetime(row["created_at"]),
             demo_mode=bool(row["demo_mode"]),
+            owner_user_id=row.get("owner_user_id"),
         )
 
     def _list_assets(self, conn: Connection, engagement_id: str) -> tuple[Asset, ...]:

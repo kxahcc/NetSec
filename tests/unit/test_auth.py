@@ -93,3 +93,107 @@ def test_refresh_rotation() -> None:
     # old refresh token revoked
     replay = client.post("/auth/refresh", json={"refresh_token": refresh})
     assert replay.status_code == 401
+
+
+def _admin_client() -> tuple[TestClient, str]:
+    client = _client(auth_enabled=True)
+    login = client.post("/auth/login", json={"username": "admin", "password": "AdminPass123!"})
+    assert login.status_code == 200, login.text
+    return client, login.json()["tokens"]["access_token"]
+
+
+def test_admin_can_update_user_role_status_and_password() -> None:
+    client, token = _admin_client()
+    headers = {"Authorization": f"Bearer {token}"}
+    created = client.post("/auth/users", json={"username": "carol", "password": "CarolPass123!", "role": "user"}, headers=headers)
+    assert created.status_code == 201, created.text
+    uid = created.json()["user"]["user_id"]
+
+    updated = client.patch(
+        f"/auth/users/{uid}",
+        json={"role": "viewer", "email": "carol@example.com"},
+        headers=headers,
+    )
+    assert updated.status_code == 200, updated.text
+    user = updated.json()["user"]
+    assert user["role"] == "viewer"
+    assert user["email"] == "carol@example.com"
+    assert user["is_active"] is True
+
+    deactivated = client.patch(f"/auth/users/{uid}", json={"is_active": False}, headers=headers)
+    assert deactivated.status_code == 200, deactivated.text
+    assert deactivated.json()["user"]["is_active"] is False
+    # deactivated user can no longer log in
+    denied = client.post("/auth/login", json={"username": "carol", "password": "CarolPass123!"})
+    assert denied.status_code == 401
+
+    reactivated = client.patch(f"/auth/users/{uid}", json={"is_active": True}, headers=headers)
+    assert reactivated.status_code == 200
+    # password reset works
+    reset = client.patch(f"/auth/users/{uid}", json={"password": "NewCarolPass456!"}, headers=headers)
+    assert reset.status_code == 200
+    login = client.post("/auth/login", json={"username": "carol", "password": "NewCarolPass456!"})
+    assert login.status_code == 200, login.text
+
+
+def test_admin_cannot_demote_deactivate_or_delete_self() -> None:
+    client, token = _admin_client()
+    headers = {"Authorization": f"Bearer {token}"}
+    me = client.get("/auth/me", headers=headers).json()["user"]
+    uid = me["user_id"]
+
+    demote = client.patch(f"/auth/users/{uid}", json={"role": "user"}, headers=headers)
+    assert demote.status_code == 400
+    deactivate = client.patch(f"/auth/users/{uid}", json={"is_active": False}, headers=headers)
+    assert deactivate.status_code == 400
+    delete = client.delete(f"/auth/users/{uid}", headers=headers)
+    assert delete.status_code == 400
+
+
+def test_admin_cannot_remove_last_admin() -> None:
+    client, token = _admin_client()
+    headers = {"Authorization": f"Bearer {token}"}
+    me = client.get("/auth/me", headers=headers).json()["user"]
+    # only admin exists -> cannot delete or demote it
+    delete = client.delete(f"/auth/users/{me['user_id']}", headers=headers)
+    assert delete.status_code == 400
+    demote = client.patch(f"/auth/users/{me['user_id']}", json={"role": "user"}, headers=headers)
+    assert demote.status_code == 400
+
+    # create a second admin, then the original can be deleted
+    created = client.post("/auth/users", json={"username": "root2", "password": "Root2Pass123!", "role": "admin"}, headers=headers)
+    assert created.status_code == 201, created.text
+    other = created.json()["user"]
+    delete = client.delete(f"/auth/users/{other['user_id']}", headers=headers)
+    assert delete.status_code == 200, delete.text
+
+
+def test_admin_can_delete_regular_user_and_revoke_tokens() -> None:
+    client, token = _admin_client()
+    headers = {"Authorization": f"Bearer {token}"}
+    created = client.post("/auth/users", json={"username": "dave", "password": "DavePass123!", "role": "user"}, headers=headers)
+    assert created.status_code == 201, created.text
+    uid = created.json()["user"]["user_id"]
+    dave_login = client.post("/auth/login", json={"username": "dave", "password": "DavePass123!"})
+    assert dave_login.status_code == 200
+    dave_refresh = dave_login.json()["tokens"]["refresh_token"]
+
+    deleted = client.delete(f"/auth/users/{uid}", headers=headers)
+    assert deleted.status_code == 200, deleted.text
+    assert not any(u["user_id"] == uid for u in client.get("/auth/users", headers=headers).json()["users"])
+    # old refresh token is now invalid
+    replay = client.post("/auth/refresh", json={"refresh_token": dave_refresh})
+    assert replay.status_code == 401
+
+
+def test_non_admin_cannot_update_or_delete_users() -> None:
+    client, token = _admin_client()
+    headers = {"Authorization": f"Bearer {token}"}
+    created = client.post("/auth/users", json={"username": "erin", "password": "ErinPass123!", "role": "user"}, headers=headers)
+    assert created.status_code == 201, created.text
+    uid = created.json()["user"]["user_id"]
+
+    erin_login = client.post("/auth/login", json={"username": "erin", "password": "ErinPass123!"})
+    erin_headers = {"Authorization": f"Bearer {erin_login.json()['tokens']['access_token']}"}
+    assert client.patch(f"/auth/users/{uid}", json={"role": "admin"}, headers=erin_headers).status_code == 403
+    assert client.delete(f"/auth/users/{uid}", headers=erin_headers).status_code == 403

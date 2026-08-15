@@ -139,6 +139,39 @@ class AuthBackend:
         )
         return self.store.create_user(user)
 
+    # ---- admin user management ----
+    def update_user_admin(
+        self,
+        user_id: str,
+        *,
+        role: str | None = None,
+        email: str | None = None,
+        is_active: bool | None = None,
+        password: str | None = None,
+    ) -> UserRecord:
+        user = self.store.get_user_by_id(user_id)
+        if user is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="user not found")
+        if role is not None:
+            if role not in {"admin", "user", "viewer"}:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="invalid role")
+            user.role = role  # type: ignore[assignment]
+        if email is not None:
+            if len(email) > 200:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="email too long")
+            user.email = email
+        if is_active is not None:
+            user.is_active = is_active
+        if password:
+            validate_password(password)
+            user.password_hash = hash_password(password)
+        return self.store.update_user(user)
+
+    def delete_user_admin(self, user_id: str) -> None:
+        if not self.store.delete_user(user_id):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="user not found")
+        self.store.revoke_user_tokens(user_id)
+
     # ---- current-user resolution ----
     def resolve_bearer(self, authorization: str | None) -> UserRecord:
         if not authorization or not authorization.lower().startswith("bearer "):

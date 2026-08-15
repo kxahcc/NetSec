@@ -89,6 +89,7 @@ class EngagementRecord:
     scope_snapshot: ScopePolicySnapshot
     created_at: datetime = field(default_factory=_utc_now)
     demo_mode: bool = False
+    owner_user_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -373,10 +374,13 @@ class InMemoryControlPlaneStore:
         )
         return record
 
-    def list_engagements(self) -> tuple[EngagementRecord, ...]:
+    def list_engagements(self, *, owner_user_id: str | None = None) -> tuple[EngagementRecord, ...]:
+        rows = list(self._engagements.values())
+        if owner_user_id is not None:
+            rows = [r for r in rows if r.owner_user_id == owner_user_id or r.owner_user_id is None]
         return tuple(
             sorted(
-                self._engagements.values(),
+                rows,
                 key=lambda record: (record.created_at, record.engagement_id),
             )
         )
