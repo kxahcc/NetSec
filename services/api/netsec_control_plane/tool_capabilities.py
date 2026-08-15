@@ -68,6 +68,55 @@ _DEFAULT_REQUIRED_CATALOG_IDS = frozenset(
     }
 )
 
+# Role-scoped core toolset that must survive the catalog cap so the model
+# sees the tools it actually needs for the current role up front instead of
+# having to discover them behind tool_search.  The generic default set above
+# is coordination/skill/intelligence; host and web validation add their
+# scenario tools here (this is the root fix for "sqlmap/zap/ffuf/nuclei/
+# browser/payload were never visible in the initial catalog").
+_HOST_PENTEST_REQUIRED_CATALOG_IDS = frozenset(
+    {
+        "curl_http_probe",
+        "httpx_probe",
+        "whatweb_fingerprint",
+        "kali_bash_exec",
+        "kali_bash_status",
+        "sqlmap_safe_probe",
+        "ffuf_content_discovery",
+        "gobuster_content_discovery",
+        "nuclei_fingerprint",
+        "nuclei_safe_templates",
+        "zap_status",
+        "zap_spider",
+        "zap_active_scan",
+        "zap_findings",
+        "browser_verify",
+        "browser_session_observe",
+        "payload_generate",
+        "secret_scan_run",
+        "hydra_configured_credential_check",
+        "hydra_wordlist_brute",
+        "knowledge_search",
+    }
+)
+
+_WEB_ASSET_REQUIRED_CATALOG_IDS = frozenset(
+    {
+        "curl_http_probe",
+        "httpx_probe",
+        "whatweb_fingerprint",
+        "kali_bash_exec",
+        "ffuf_content_discovery",
+        "gobuster_content_discovery",
+        "nuclei_fingerprint",
+        "nuclei_safe_templates",
+        "browser_verify",
+        "payload_generate",
+        "secret_scan_run",
+        "knowledge_search",
+    }
+)
+
 
 def _display_path(value: str | os.PathLike[str]) -> str:
     return str(value).replace("\\", "/")
@@ -330,7 +379,14 @@ def build_agent_tool_catalog(
     # Required ids must survive the per-list cap so the model always sees the
     # tools the role actually needs (and preflight never reports them as
     # "missing" merely because the cap truncated the catalog).
-    required = set(required_tool_ids or ()) | _DEFAULT_REQUIRED_CATALOG_IDS
+    role_required = (
+        _HOST_PENTEST_REQUIRED_CATALOG_IDS
+        if agent_role == "host_pentest"
+        else _WEB_ASSET_REQUIRED_CATALOG_IDS
+        if agent_role == "web_asset_intelligence"
+        else frozenset()
+    )
+    required = set(required_tool_ids or ()) | _DEFAULT_REQUIRED_CATALOG_IDS | role_required
 
     def _prioritized(rows: Iterable[AgentToolCapability]) -> tuple[AgentToolCapability, ...]:
         return tuple(sorted(rows, key=lambda tool: tool.tool_id not in required))

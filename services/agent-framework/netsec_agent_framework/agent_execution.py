@@ -1482,6 +1482,45 @@ def _resource_read_reason(node_id: str) -> str:
     return "Load only the relevant slice of deferred tool output when compact facts are insufficient."
 
 
+_HOST_VALIDATION_REQUIRED_TOOLS = frozenset(
+    {
+        "curl_http_probe",
+        "httpx_probe",
+        "whatweb_fingerprint",
+        "kali_bash_exec",
+        "sqlmap_safe_probe",
+        "ffuf_content_discovery",
+        "gobuster_content_discovery",
+        "nuclei_fingerprint",
+        "nuclei_safe_templates",
+        "zap_status",
+        "zap_spider",
+        "zap_active_scan",
+        "zap_findings",
+        "browser_verify",
+        "browser_session_observe",
+        "payload_generate",
+        "secret_scan_run",
+        "hydra_configured_credential_check",
+        "hydra_wordlist_brute",
+    }
+)
+
+# Nodes where the proof-loop must actively validate channels with the
+# specialized toolset, not just probe with curl/bash.
+_HOST_VALIDATION_TOOL_NODES = frozenset(
+    {
+        "web_existence_validation",
+        "web_access_validation",
+        "l2_hypothesis_generation",
+        "l3_safe_validation",
+        "command_primitive_verification",
+        "l4_control_validation",
+        "l5_impact_validation",
+    }
+)
+
+
 def _tool_intents(
     *,
     node_id: str,
@@ -1520,7 +1559,8 @@ def _tool_intents(
                 requires_human_gate=False,
             )
         )
-    for tool_id in native[:14]:
+    native_window = native[:24]
+    for tool_id in native_window:
         intents.append(
             AgentExecutionToolIntent(
                 tool_id=tool_id,
@@ -1529,7 +1569,12 @@ def _tool_intents(
                 risk_level="node_scoped",
                 phase=node_id,
                 intent=_native_intent(node_id),
-                required=False,
+                # Validation nodes must actively use the specialized toolset;
+                # "required" means address the tool (use it, or explicitly
+                # justify why a channel does not warrant it) instead of
+                # silently falling back to curl/bash probing.
+                required=node_id in _HOST_VALIDATION_TOOL_NODES
+                and tool_id in _HOST_VALIDATION_REQUIRED_TOOLS,
                 requires_human_gate=tool_id in gated or node_id in {"host_high_risk_gate", "command_primitive_verification", "l4_control_validation", "l5_impact_validation"},
                 argument_hints={"target": "use approved handoff target only", "phase": node_id},
             )
