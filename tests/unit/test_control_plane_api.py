@@ -2292,6 +2292,35 @@ def test_stage1_web_asset_catalog_excludes_host_enumeration_tools() -> None:
     assert "nmap_scan" in generalist_ids
 
 
+def test_web_asset_required_tools_include_enumeration_scenario_tools() -> None:
+    """The Stage1 web_surface worker's DIRECT function list must include the
+    enumeration/validation scenario tools, not only the catalog: the 20-tool
+    direct cap for non-host roles otherwise truncates ffuf/nuclei/browser and
+    the model silently falls back to curl/httpx path checks."""
+    from netsec_control_plane.context_planner import _required_tool_ids
+
+    for phase in ("web_surface_assessment", "web_surface_coverage"):
+        required = set(_required_tool_ids("web_asset_intelligence", phase))
+        for tool_id in (
+            "ffuf_content_discovery",
+            "gobuster_content_discovery",
+            "feroxbuster_content_discovery",
+            "arjun_parameter_discovery",
+            "wfuzz_parameter_fuzz",
+            "nuclei_fingerprint",
+            "nuclei_safe_templates",
+            "browser_verify",
+            "payload_generate",
+            "secret_scan_run",
+            "api_contract_plan",
+            "test_identity_read",
+            "httpx_probe",
+            "whatweb_fingerprint",
+            "curl_http_probe",
+        ):
+            assert tool_id in required, (phase, tool_id)
+
+
 def test_host_pentest_validation_catalog_keeps_web_enumeration_required_tools() -> None:
     """Validation nodes must still see ffuf/gobuster/arjun even though their
     registry phases are web_enumeration: a Web channel needs path/parameter

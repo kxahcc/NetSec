@@ -557,11 +557,28 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
             # advertising phantom v2_* ids made the model call unknown tools
             # and burn turns on tool_detail failures.
             return (*bootstrap, *knowledge_tools, *skill_tools, "subfinder_passive", "amass_passive")
+        # Web surface assessment must keep the enumeration/validation
+        # scenario tools in the DIRECT function list (not only the catalog):
+        # the 20-tool direct cap for non-host roles otherwise truncates them
+        # and the model silently falls back to curl/httpx path checks.
         return (
             *bootstrap,
             "httpx_probe",
             "whatweb_fingerprint",
             "curl_http_probe",
+            "ffuf_content_discovery",
+            "gobuster_content_discovery",
+            "feroxbuster_content_discovery",
+            "arjun_parameter_discovery",
+            "wfuzz_parameter_fuzz",
+            "nuclei_fingerprint",
+            "nuclei_safe_templates",
+            "browser_verify",
+            "browser_session_observe",
+            "payload_generate",
+            "secret_scan_run",
+            "api_contract_plan",
+            "test_identity_read",
             "file_edit_patch",
             "http_replay_workflow",
             "poc_sandbox_run",
