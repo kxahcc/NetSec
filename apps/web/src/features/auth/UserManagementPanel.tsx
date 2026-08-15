@@ -30,7 +30,7 @@ import {
   UserOutlined,
 } from "@ant-design/icons";
 
-import { getAccessToken, type AuthUser } from "../../auth";
+import { getAccessToken, localizedAuthError, type AuthUser } from "../../auth";
 import { useI18n } from "../../i18n";
 import { useAuth } from "./auth-context";
 
@@ -91,6 +91,11 @@ function deleteUser(userId: string) {
   return apiFetch<{ ok: boolean }>(`/auth/users/${userId}`, { method: "DELETE" });
 }
 
+function localizeError(exc: unknown, L: (key: string, vars?: Record<string, string | number | boolean>) => string, fallback: string): string {
+  const raw = exc instanceof Error ? exc.message : fallback;
+  return localizedAuthError(raw, (key) => L(key));
+}
+
 function formatDateTime(value: string | null, L: (key: string, vars?: Record<string, string | number | boolean>) => string): string {
   if (!value) return L("auth.never");
   const date = new Date(value);
@@ -116,7 +121,7 @@ export function UserManagementPanel() {
       const data = await listUsers();
       setRows(data.users);
     } catch (exc) {
-      message.error(exc instanceof Error ? exc.message : L("auth.failedLoadUsers"));
+      message.error(localizeError(exc, L, L("auth.failedLoadUsers")));
     } finally {
       setLoading(false);
     }
@@ -197,7 +202,7 @@ export function UserManagementPanel() {
       form.resetFields();
       await refresh();
     } catch (exc) {
-      message.error(exc instanceof Error ? exc.message : L("auth.failedUpdateUser"));
+      message.error(localizeError(exc, L, L("auth.failedUpdateUser")));
     } finally {
       setSaving(false);
     }
@@ -209,7 +214,7 @@ export function UserManagementPanel() {
       message.success(L("auth.userDeleted"));
       await refresh();
     } catch (exc) {
-      message.error(exc instanceof Error ? exc.message : L("auth.failedDeleteUser"));
+      message.error(localizeError(exc, L, L("auth.failedDeleteUser")));
     }
   }
 
@@ -218,7 +223,7 @@ export function UserManagementPanel() {
       const updated = await updateUser(record.user_id, { is_active: active });
       setRows((prev) => prev.map((row) => (row.user_id === updated.user.user_id ? updated.user : row)));
     } catch (exc) {
-      message.error(exc instanceof Error ? exc.message : L("auth.failedUpdateUser"));
+      message.error(localizeError(exc, L, L("auth.failedUpdateUser")));
       void refresh();
     }
   }

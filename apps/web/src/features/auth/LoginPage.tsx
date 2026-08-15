@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Alert, Button, Card, Form, Input, Space, Typography } from "antd";
 import { LockOutlined, UserOutlined } from "@ant-design/icons";
 
-import { login, register } from "../../auth";
+import { localizedAuthError, login, register } from "../../auth";
 import { useI18n } from "../../i18n";
 
 export function LoginPage({
@@ -28,7 +28,8 @@ export function LoginPage({
       }
       onSuccess();
     } catch (exc) {
-      setError(exc instanceof Error ? exc.message : L("auth.authFailed"));
+      const raw = exc instanceof Error ? exc.message : L("auth.authFailed");
+      setError(localizedAuthError(raw, L));
     } finally {
       setSubmitting(false);
     }

@@ -31,6 +31,23 @@ export function apiUrl(path: string): string {
   return path;
 }
 
+export type AuthErrorLocalizer = (key: string) => string;
+
+/** Map backend auth error strings to localized UI messages. */
+export function localizedAuthError(message: string, L: AuthErrorLocalizer): string {
+  const lower = message.toLowerCase();
+  if (lower.includes("invalid credentials")) return L("auth.invalidCredentials");
+  if (lower.includes("too many login attempts")) return L("auth.rateLimited");
+  if (lower.includes("self-registration is disabled")) return L("auth.selfRegistrationDisabled");
+  if (lower.includes("username already exists")) return L("auth.usernameTaken");
+  if (lower.includes("account is disabled") || lower.includes("user unavailable")) return L("auth.accountDisabled");
+  if (lower.includes("authentication required") || lower.includes("invalid or expired token")) {
+    return L("auth.sessionInvalid");
+  }
+  if (lower.includes("user not found")) return L("auth.userNotFound");
+  return message;
+}
+
 export function getAccessToken(): string | null {
   return localStorage.getItem(ACCESS_KEY);
 }
