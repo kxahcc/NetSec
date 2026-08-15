@@ -6600,11 +6600,15 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "Stage 1 is observation-only in safe_mode: no payload delivery, no sqlmap/nuclei execution, no "
                 "authentication bypass attempts. These channels feed Stage 2 validation where sqlmap/nuclei/Burp run "
                 "under the appropriate mode. "
-                "web_assessment is OPTIONAL enrichment: the deterministic bootstrap already records urls, services, "
-                "technologies and coverage.  Emit a web_assessment object only when you have additional structured "
-                "facts or channel hypotheses; otherwise reply with a compact summary plus candidate_findings. "
-                "Never re-probe the same URLs just to fill the contract, and never loop tools to satisfy a schema: "
-                "the control plane closes the assessment from recorded observations even when web_assessment is absent."
+                "web_assessment is OPTIONAL as a JSON shape: the deterministic bootstrap already records urls, "
+                "services, technologies and coverage. But the content-discovery ACTION is mandatory whenever a live "
+                "HTTP(S) service was observed: run at least one bounded ffuf_content_discovery pass (common "
+                "wordlist) or curl path checks to enumerate robots.txt, sitemap, admin/login, API endpoints, "
+                "backups and app-specific paths BEFORE finishing, and record the discovered endpoints in "
+                "web_assessment.web_surface.observed_paths/api_endpoints/admin_interfaces/login_interfaces/upload_endpoints "
+                "or as candidate_findings with exact url/param/method/channel_type. Do not re-probe URLs already "
+                "covered, and do not loop tools to satisfy a schema; but do not close the node with zero "
+                "content-discovery coverage on a live web service - that is a coverage failure."
             ),
             "commit_boundary": (
                 "Only approved task target_asset_ids are committed. Candidate findings stay capped below verified Host proof "
@@ -6804,6 +6808,24 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "negative evidence AND at least one bounded probe tool evidence ref plus the attempted_alternatives "
                 "list; unresolved MUST carry repair_actions (change tool, params, session, or method) instead of a "
                 "finding. Client-side hints alone are hypotheses. A verdict without these fields will not finish the node."
+            ),
+            "channel_coverage_requirement": (
+                "Do NOT finish this node with only auth-wall or content-discovery evidence. Validate EVERY "
+                "attack_channel listed in context_refs AND every injection-relevant endpoint you discover or "
+                "confirm during this node (parameterized GET/POST endpoints, input forms, upload endpoints, API "
+                "endpoints). Bind each newly discovered injection-relevant endpoint as a work_order/channel first, "
+                "then run the matching validation: "
+                "(1) sqli channels -> sqlmap_safe_probe with the authenticated cookie jar and the exact "
+                "url/param/method (include CSRF form data when required), or a bounded manual request pair that "
+                "produces a SQL error/behavior delta; "
+                "(2) xss/upload/path_traversal -> bounded request pairs or browser_verify with payload/upload "
+                "controls; "
+                "(3) auth/access-control -> credential/session request pairs; "
+                "(4) content_discovery -> ffuf_content_discovery with a bounded wordlist or curl path checks. "
+                "Every validated channel needs a web_access/l3_candidate ref with a target-bound evidence_ref; "
+                "channels that stay unvalidated (no confirmed/refuted/unresolved verdict) are a coverage failure "
+                "and the node must retry. A 'no injection present' conclusion for a channel is only valid after "
+                "the dedicated tool or bounded request pair returned explicit negative evidence."
             ),
         }
     if node_id == "l3_safe_validation":
