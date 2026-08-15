@@ -14163,23 +14163,30 @@ def create_app(
 
     @app.get("/knowledge/catalog", response_model=KnowledgeCatalogResponse)
     def list_knowledge_catalog(
+        request: Request,
         include_non_production: bool = True,
         include_expired: bool = True,
     ) -> KnowledgeCatalogResponse:
+        owner, _is_admin = _tenant_owner_from_request(request)
         statuses = tuple(KnowledgeStatus) if include_non_production else (KnowledgeStatus.ACTIVE,)
         return KnowledgeCatalogResponse(
             entries=active_knowledge_catalog_store.list_catalog(
                 statuses=statuses,
                 include_expired=include_expired,
+                owner=owner,
             )
         )
 
     @app.get("/knowledge/sources/{source_id}", response_model=KnowledgeSourceDocumentResponse)
-    def load_knowledge_source_document(source_id: str) -> KnowledgeSourceDocumentResponse:
+    def load_knowledge_source_document(request: Request, source_id: str) -> KnowledgeSourceDocumentResponse:
+        owner, _is_admin = _tenant_owner_from_request(request)
         try:
-            return active_knowledge_catalog_store.load_source(source_id)
+            loaded = active_knowledge_catalog_store.load_source(source_id)
         except FileNotFoundError as exc:
             raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
+        if owner and str(loaded.source.owner or "global") not in {"global", owner}:
+            raise StarletteHTTPException(status_code=404, detail="knowledge source not found")
+        return loaded
 
     @app.get("/knowledge/index-runs", response_model=KnowledgeIndexRunListResponse)
     def list_knowledge_index_runs() -> KnowledgeIndexRunListResponse:
@@ -14444,6 +14451,7 @@ def create_app(
 
     @app.post("/knowledge/documents:upload", response_model=KnowledgeDocumentMutationResponse)
     def upload_knowledge_document(
+        http_request: Request,
         file: UploadFile = File(...),
         actor_id: str = Form("operator"),
         document_id: str | None = Form(None),
@@ -14458,6 +14466,7 @@ def create_app(
         data = file.file.read()
         if len(data) > 100 * 1024 * 1024:
             raise ContractViolation("knowledge document exceeds the 100 MiB upload limit")
+        owner, _is_admin = _tenant_owner_from_request(http_request)
         try:
             result = service.enqueue(
                 KnowledgeDocumentUpload(
@@ -14465,6 +14474,7 @@ def create_app(
                     filename=file.filename or "knowledge-document",
                     content_type=file.content_type or "application/octet-stream",
                     actor_id=actor_id,
+                    owner=owner or "global",
                     document_id=document_id,
                     source_id=source_id,
                     title=title,
@@ -14482,8 +14492,12 @@ def create_app(
             raise ContractViolation(str(exc)) from exc
 
     @app.post("/knowledge/documents:url", response_model=KnowledgeDocumentMutationResponse)
-    def ingest_knowledge_url(request: KnowledgeUrlIngestRequest) -> KnowledgeDocumentMutationResponse:
+    def ingest_knowledge_url(
+        request: KnowledgeUrlIngestRequest,
+        http_request: Request,
+    ) -> KnowledgeDocumentMutationResponse:
         service = _require_knowledge_document_service(active_knowledge_document_service)
+        owner, _is_admin = _tenant_owner_from_request(http_request)
         try:
             fetched = KnowledgeConditionalHttpFetcher().fetch(
                 request.url,
@@ -14500,6 +14514,7 @@ def create_app(
                     filename=filename,
                     content_type=content_type,
                     actor_id=request.actor_id,
+                    owner=owner or "global",
                     document_id=request.document_id,
                     source_id=request.source_id,
                     title=request.title or final_url,
@@ -14698,8 +14713,9 @@ def create_app(
         )
 
     @app.post("/knowledge:search", response_model=KnowledgeSearchResponse)
-    def search_knowledge(request: KnowledgeQuery) -> KnowledgeSearchResponse:
-        return active_knowledge_catalog_store.search(request)
+    def search_knowledge(request: Request, query: KnowledgeQuery) -> KnowledgeSearchResponse:
+        owner, _is_admin = _tenant_owner_from_request(request)
+        return active_knowledge_catalog_store.search(query.model_copy(update={"owner": owner or "global"}))
 
     @app.post("/knowledge/evaluations:run", response_model=KnowledgeRetrievalEvaluationRecord)
     def run_knowledge_retrieval_evaluation(
@@ -17121,8 +17137,9 @@ def create_app(
         return KnowledgeCatalogMutationResponse(entry=entry)
 
     @app.post("/knowledge:reindex", response_model=KnowledgeReindexResponse)
-    def reindex_knowledge(request: KnowledgeReindexRequest) -> KnowledgeReindexResponse:
-        response = active_knowledge_catalog_store.reindex()
+    def reindex_knowledge(request: KnowledgeReindexRequest, http_request: Request) -> KnowledgeReindexResponse:
+        owner, _is_admin = _tenant_owner_from_request(http_request)
+        response = active_knowledge_catalog_store.reindex(owner=owner)
         if active_knowledge_sql_store is not None and active_knowledge_document_service is not None:
             run = next(
                 (item for item in active_knowledge_sql_store.list_index_runs() if item.index_id == response.index_id),
