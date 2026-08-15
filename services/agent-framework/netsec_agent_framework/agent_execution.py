@@ -662,10 +662,22 @@ def _runtime_context_refs(
                 }
                 for item in available_skill_catalog
             ],
-            "forced_skill_contents": [dict(item) for item in forced_skill_contents],
+            "forced_skill_contents": [
+                {
+                    **dict(item),
+                    # Skill bodies are large (SKILL.md can be 10k+ chars); the
+                    # envelope only carries the core-steps preview. The full
+                    # body stays addressable via skill_load (resource_uri), so
+                    # the model never loses access - it just does not pay the
+                    # full-body token cost on every single call.
+                    "body": _compact_text(item.get("body") or "", 2500),
+                }
+                for item in forced_skill_contents
+            ],
             "policy": (
                 "Use the plugin catalog for optional discovery through skill_search/skill_suggest/skill_chain, then skill_load only selected bodies and unload them after use. "
-                "Read and apply every forced Skill body before planning or calling tools. Load referenced bundled "
+                "Read the forced Skill previews (core steps) before planning or calling tools; if a preview lacks a "
+                "detail you need, skill_load the full body by name or read its resource_uri. Load referenced bundled "
                 "resources through resource_read only when they are relevant."
             ),
         },

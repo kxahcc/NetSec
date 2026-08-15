@@ -30603,9 +30603,13 @@ def _build_agent_context_response(
         model_provider = model_config_store.get_role_status(agent_role)
     except ValueError:
         model_provider = None
+    # Memory is a compact cross-node digest, not a transcript: 40 items x
+    # several KB each pushed agent-context to ~60k tokens per call.  Cap at
+    # 8k tokens (with compact refs) so the model still sees pinned/hot
+    # history without paying full-event cost on every call.
     max_memory_tokens = 6000
     if model_provider and model_provider.max_context_tokens:
-        max_memory_tokens = max(1024, min(8000, model_provider.max_context_tokens // 5))
+        max_memory_tokens = max(2048, min(8000, model_provider.max_context_tokens // 12))
     conversation_memory = build_conversation_memory_snapshot(
         engagement_id=engagement_id,
         events=events,
