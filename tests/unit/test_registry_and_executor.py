@@ -2524,6 +2524,37 @@ def test_sqlmap_adapter_accepts_authenticated_request_context() -> None:
     assert "PHPSESSID=deadbeef" not in display
 
 
+def test_sqlmap_adapter_accepts_headers_as_object() -> None:
+    """Schema generators describe headers as an object; the template adapter
+    must render it as sqlmap-compatible "Key: Value" newline-separated lines."""
+    import sys
+    from pathlib import Path as P
+    sys.path.insert(0, str(P(__file__).resolve().parents[2] / "agent"))
+    from core.executor import _build_command_template
+    from core.tool_discovery import REGISTRATION_TEMPLATES
+
+    tool = REGISTRATION_TEMPLATES["sqlmap"]
+    plan = _build_command_template(
+        type("ToolSpec", (), {"id": "sqlmap_safe_probe", "binary": "sqlmap", "policy": tool["policy"]})(),
+        {
+            "url": "http://target/login.php",
+            "method": "POST",
+            "data": "username=admin&password=pass&user_token=abc",
+            "cookie": "PHPSESSID=deadbeef; security=low",
+            "headers": {"X-Requested-With": "XMLHttpRequest", "Referer": "http://target/"},
+            "level": 1,
+            "risk": 1,
+        },
+    )
+    argv = plan.argv
+    header_idx = argv.index("--headers")
+    header_value = argv[header_idx + 1]
+    assert "X-Requested-With: XMLHttpRequest" in header_value
+    assert "Referer: http://target/" in header_value
+    display = " ".join(plan.display_argv)
+    assert "PHPSESSID=deadbeef" not in display
+
+
 def test_ffuf_and_nuclei_adapters_accept_headers_and_cookie() -> None:
     import sys
     from pathlib import Path as P

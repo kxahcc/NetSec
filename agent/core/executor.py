@@ -2723,7 +2723,7 @@ def _build_command_template(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan
     if optional_args and not isinstance(optional_args, dict):
         raise ToolExecutionError("policy.optional_args must be a mapping")
     for key, parts in optional_args.items():
-        if key not in args or args.get(key) in (None, ""):
+        if key not in args or args.get(key) in (None, "", {}):
             continue
         if not isinstance(parts, list):
             raise ToolExecutionError(f"policy.optional_args.{key} must be a list")
@@ -2906,6 +2906,12 @@ def _template_values(
             value = _resolve_secret_value(str(raw_value))
         elif key in path_fields:
             value = _resolve_template_path(key, str(raw_value))
+        elif isinstance(raw_value, dict):
+            # Schema generators describe headers/options/filters as objects;
+            # template adapters consume them as "Key: Value" lines.
+            value = "\n".join(
+                f"{k}: {v}" for k, v in raw_value.items() if v is not None
+            )
         else:
             value = str(raw_value)
         values[key] = _safe_template_value(key, value, shell_metachar_exempt=shell_metachar_exempt)
