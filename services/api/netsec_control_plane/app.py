@@ -24960,6 +24960,81 @@ def create_app(
         updated_events: list[AgentEvent] = []
         created_task_ids: list[str] = []
         reused_task_ids: list[str] = []
+        if root_task is None or not root_task.metadata.get("host_stage_run_agent"):
+            # 1.3A invariant: the persistent run-agent task is the only
+            # claimable execution unit per Host run.  It must be created as a
+            # durable task_created event (not only a projection) so restarts
+            # and cached snapshots cannot lose it; without it the embedded
+            # daemon has no claimable host_pentest task and the run parks as
+            # "running" forever.
+            run_agent_task_id = _stable_task_id("host_stage", engagement_id, run_id, "run_agent")
+            root_phase = str(state.state.phase or "host_context_bootstrap")
+            root_task = AgentRuntimeTask(
+                task_id=run_agent_task_id,
+                engagement_id=engagement_id,
+                mission_id=state.state.mission_id,
+                conversation_id=state.state.conversation_id,
+                graph_run_id=state.state.graph_run_id,
+                parent_mission_id=state.state.parent_mission_id,
+                agent_role="host_pentest",
+                title="Host Stage Run Agent",
+                objective=(
+                    str(getattr(state.state, "objective", "") or "")
+                    or "Execute the current Host proof-loop node with the Agent Worker."
+                ),
+                status="ready",
+                phase=root_phase,
+                worker_kind="host_pentest",
+                parent_task_id=None,
+                depends_on_task_ids=(),
+                target_asset_ids=(state.state.target_asset_id,) if state.state.target_asset_id else (),
+                host_run_id=run_id,
+                context_fingerprint=str(getattr(state.state, "context_fingerprint", "") or ""),
+                session_id=state.state.conversation_id,
+                priority=100,
+                next_action=_host_stage_node_next_action(root_phase, state.state, "ready"),
+                blockers=(),
+                evidence_refs=state.state.evidence_refs,
+                metadata={
+                    "source": "host_stage_run_agent_bootstrap",
+                    "execution_owner": "agent_worker",
+                    "host_stage_run_agent": True,
+                    "host_stage_node": root_phase,
+                    "host_stage_node_title": "Host stage run agent",
+                    "host_graph_id": build_host_pentest_graph_spec().graph_id,
+                    "checkpoint_id": str(state.state.metadata.get("latest_checkpoint") or ""),
+                    "handoff_id": state.state.handoff_id,
+                    "risk_mode": state.state.risk_mode,
+                    "autonomy_mode": state.state.autonomy_mode,
+                    "knowledge_refs": list(state.state.knowledge_refs),
+                    "skill_refs": list(state.state.skill_refs),
+                    "tool_result_envelope_refs": list(state.state.tool_result_envelope_refs[:24]),
+                    "checkpoint_refs": list(state.state.checkpoint_refs[:12]),
+                    "resume_plan_refs": list(state.state.resume_plan_refs[:12]),
+                    "failure_attribution_refs": list(state.state.failure_attribution_refs[:12]),
+                },
+            )
+            created_task_ids.append(run_agent_task_id)
+            created_events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.task_created",
+                    actor=actor_id,
+                    run_id=run_id,
+                    mission_id=state.state.mission_id,
+                    conversation_id=state.state.conversation_id,
+                    graph_run_id=state.state.graph_run_id,
+                    payload={
+                        "schema_version": "netsec.agent_runtime_task_created/1",
+                        "task": root_task.model_dump(mode="json"),
+                        "source": "host_stage_run_agent_bootstrap",
+                        "reason": reason,
+                    },
+                )
+            )
+        # The created run-agent task is now the authoritative root for the
+        # sync block below (the previous root candidate may be a derived
+        # handoff projection that lacks the run-agent flag).
         if (
             root_task is not None
             and root_task.metadata.get("host_stage_run_agent")

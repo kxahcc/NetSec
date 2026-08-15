@@ -10123,3 +10123,55 @@ def test_control_plane_api_open_mode_auto_approves_human_gates(tmp_path: Path) -
     assert not any(item["interrupt_id"].startswith("approve_assets") for item in pending)
 
 
+
+def test_control_plane_api_host_run_agent_task_is_durable(tmp_path: Path) -> None:
+    """Preparing a Host run must persist the run-agent task (1.3A invariant).
+
+    The run-agent task is the only claimable host_pentest unit; it must exist
+    as a durable task_created event so restarts cannot strand a Host run.
+    """
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store, settings=ServerSettings()))
+    engagement_id = "eng-run-agent-durable-1"
+    client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["example.test"], "risk_mode": "open_mode"},
+    )
+    ingested = client.post(
+        f"/engagements/{engagement_id}/assets:ingest",
+        json={
+            "discoveries": [
+                {"asset_type": "subdomain", "value": "www.example.test", "source_id": "manual-1", "source_type": "operator_manual"}
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    client.post(f"/engagements/{engagement_id}/assets:approve", json={"asset_ids": [asset_id], "actor_id": "operator"})
+    client.post(
+        f"/engagements/{engagement_id}/web-surface:probe",
+        json={"asset_ids": [asset_id], "actor_id": "operator", "profile": {"dry_run": True}},
+    )
+    prepared = client.post(
+        f"/engagements/{engagement_id}/host-runs:prepare",
+        json={"asset_ids": [asset_id], "actor_id": "operator", "max_steps": 3},
+    )
+    assert prepared.status_code == 200, prepared.text
+    run_id = prepared.json()["host_runs"][0]["run_id"]
+
+    run_agent_events = [
+        event
+        for event in store.list_events(engagement_id)
+        if event.event_type == "agent_runtime.task_created"
+        and bool(((event.payload or {}).get("task") or {}).get("metadata", {}).get("host_stage_run_agent"))
+    ]
+    assert run_agent_events
+    task = run_agent_events[0].payload["task"]
+    assert task["metadata"]["execution_owner"] == "agent_worker"
+    assert task["status"] == "ready"
+    assert task["host_run_id"] == run_id
+    assert task["worker_kind"] == "host_pentest"
+
+    snapshot = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    assert any(
+        bool((task_row.get("metadata") or {}).get("host_stage_run_agent")) for task_row in snapshot["tasks"]
+    )
