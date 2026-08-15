@@ -32713,9 +32713,10 @@ def _build_agent_prompt_brief(
         request.explicit_goal or "",
         f"Current phase: {flow_state.current_phase}.",
         f"Target assets: {target_summary}.",
-        f"Skill library: {skill_catalog_total} approved Skills; the curated metadata index below lists {len(available_skill_catalog)} entries. "
-        "Unlisted Skills are found only through skill_search/skill_suggest (fuzzy metadata search across the whole library), "
-        "then skill_load loads any Skill by exact name.",
+        f"Skill library: {skill_catalog_total} approved Skills. The context envelope carries a curated "
+        "metadata subset; the preview below shows only the first few entries. Any Skill - listed or not - "
+        "is found through skill_search/skill_suggest (fuzzy metadata search across the whole library), "
+        "then skill_load loads it by exact name.",
         f"Enabled Skill catalog: {catalog_preview}.",
         f"External MCP servers (approved+enabled): {_external_mcp_server_index(mcp_servers_path)}. "
         "Call their tools directly by external_mcp:<server>:<tool> when the task needs that external "
