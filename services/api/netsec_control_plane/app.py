@@ -30940,6 +30940,7 @@ def _build_agent_context_response(
         conversation_memory=conversation_memory,
         tool_catalog=tool_catalog,
         context_plan=context_plan,
+        mcp_servers_path=mcp_servers_path,
     )
     runtime_context_payload = {
         "engagement_id": engagement_id,
@@ -32643,6 +32644,7 @@ def _build_agent_prompt_brief(
     conversation_memory: ConversationMemorySnapshot | None = None,
     tool_catalog: AgentToolCapabilityCatalog | None = None,
     context_plan: AgentContextPackPlan | None = None,
+    mcp_servers_path: str = "configs/runtime.defaults.yaml",
 ) -> AgentPromptBrief:
     language_instruction = response_language_instruction(request.response_language)
     language_label = response_language_label(request.response_language)
