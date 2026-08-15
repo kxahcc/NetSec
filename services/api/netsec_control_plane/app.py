@@ -24485,6 +24485,35 @@ def create_app(
                     state=projected,
                     approved_gate_ids=effective_gate_ids,
                 )
+                if interrupt_spec is not None and projected.risk_mode == "open_mode":
+                    # Fully-open mode: Host Human Gates are auto-approved with an
+                    # audited decision, matching the global graph semantics.
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="agent_framework.gate_auto_approved",
+                        actor=request.actor_id,
+                        run_id=run_id,
+                        mission_id=projected.mission_id,
+                        conversation_id=projected.conversation_id,
+                        graph_run_id=projected.graph_run_id,
+                        payload={
+                            "schema_version": "netsec.agent_framework_gate_approval/1",
+                            "decision": "approve",
+                            "reason": "open_mode autonomous Host gate approval",
+                            "interrupt_ids": [str(interrupt_spec.get("interrupt_id") or "")],
+                            "node_id": node_id,
+                            "checkpoint_id": "",
+                            "actor_id": request.actor_id,
+                        },
+                    )
+                    effective_gate_ids.update(
+                        {
+                            str(interrupt_spec.get("gate_type") or ""),
+                            str(interrupt_spec.get("interrupt_id") or ""),
+                            node_id,
+                        }
+                    )
+                    interrupt_spec = None
                 if interrupt_spec is not None:
                     from langgraph.types import interrupt
 
