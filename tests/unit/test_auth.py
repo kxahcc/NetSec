@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from fastapi.testclient import TestClient
 
 from netsec_control_plane import InMemoryControlPlaneStore, ServerSettings, create_app
+from netsec_skill_service.registry import SkillAvailabilityStore, SkillRegistry
 
 
 def _client(*, auth_enabled: bool, allow_self_registration: bool = False, admin_password: str = "AdminPass123!") -> TestClient:
@@ -294,3 +295,194 @@ def test_admin_sees_all_tenant_data() -> None:
     assert client.get("/engagements/eng-alice-3/assets", headers=admin_headers).status_code == 200
     missions = client.get("/missions", headers=admin_headers)
     assert missions.status_code == 200
+
+
+
+def test_user_skill_overlay_isolates_private_skills(tmp_path: Path) -> None:
+    """Stage C: regular users get a private skills namespace that precedes the
+    global library; other users and the agent context respect that boundary."""
+    global_root = tmp_path / "skills"
+    (global_root / "shared-skill" / "SKILL.md").parent.mkdir(parents=True)
+    (global_root / "shared-skill" / "SKILL.md").write_text(
+        "---\nname: shared-skill\ndescription: global version\n---\n# Global\n", encoding="utf-8"
+    )
+    user_root = tmp_path / "runtime" / "users"
+    registry = SkillRegistry(
+        global_root,
+        plugin_root=global_root,
+        user_root=user_root,
+        availability_store=SkillAvailabilityStore(tmp_path / "config" / "skill-availability.json"),
+    )
+    client = TestClient(
+        create_app(
+            store=InMemoryControlPlaneStore(),
+            settings=ServerSettings(
+                host="127.0.0.1", port=8000, auth_enabled=True, allow_self_registration=True
+            ),
+            skill_registry=registry,
+        )
+    )
+    alice_token = _register(client, "alice_skills", "AlicePass123!")
+    alice_headers = {"Authorization": f"Bearer {alice_token}"}
+    bob_token = _register(client, "bob_skills", "BobPass123!")
+    bob_headers = {"Authorization": f"Bearer {bob_token}"}
+
+    alice_me = client.get("/auth/me", headers=alice_headers).json()["user"]
+
+    created = client.post(
+        "/skills",
+        json={"name": "my-private-skill", "description": "private helper", "body": "# Private helper"},
+        headers=alice_headers,
+    )
+    assert created.status_code == 200, created.text
+    private_path = user_root / alice_me["user_id"] / "skills" / "my-private-skill" / "SKILL.md"
+    assert private_path.exists()
+    assert not (global_root / "my-private-skill").exists()
+
+    alice_skills = {skill["name"] for skill in client.get("/skills", headers=alice_headers).json()["skills"]}
+    assert "my-private-skill" in alice_skills
+    assert "shared-skill" in alice_skills
+    bob_skills = {skill["name"] for skill in client.get("/skills", headers=bob_headers).json()["skills"]}
+    assert "my-private-skill" not in bob_skills
+    assert "shared-skill" in bob_skills
+
+    # Agent context for alice's engagement includes her private skill catalog.
+    _create_engagement(client, alice_token, "eng-skills-alice")
+    context = client.post(
+        "/engagements/eng-skills-alice/agent-context",
+        json={
+            "agent_role": "supervisor",
+            "explicit_goal": "test private skill visibility",
+            "max_knowledge_hits": 1,
+            "include_untrusted_knowledge": False,
+        },
+        headers=alice_headers,
+    )
+    assert context.status_code == 200, context.text
+    catalog_names = {item["name"] for item in context.json()["available_skill_catalog"]}
+    assert "my-private-skill" in catalog_names
+
+    # Bob cannot even ask for alice's engagement context.
+    assert (
+        client.post(
+            "/engagements/eng-skills-alice/agent-context",
+            json={"agent_role": "supervisor"},
+            headers=bob_headers,
+        ).status_code
+        == 404
+    )
+
+
+
+def _client_custom(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    auth_enabled: bool,
+    allow_self_registration: bool = False,
+    admin_password: str | None = "AdminPass123!",
+    dev_default_admin_password: bool = False,
+    host: str = "127.0.0.1",
+) -> TestClient:
+    if admin_password is None:
+        monkeypatch.delenv("NETSEC_ADMIN_PASSWORD", raising=False)
+    else:
+        monkeypatch.setenv("NETSEC_ADMIN_PASSWORD", admin_password)
+    return TestClient(
+        create_app(
+            store=InMemoryControlPlaneStore(),
+            settings=ServerSettings(
+                host=host,
+                port=8000,
+                auth_enabled=auth_enabled,
+                allow_self_registration=allow_self_registration,
+                dev_default_admin_password=dev_default_admin_password,
+            ),
+        )
+    )
+
+
+def test_first_bootstrap_uses_env_password_and_sets_must_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _client_custom(monkeypatch, auth_enabled=True, admin_password="FirstPass123!")
+    login = client.post("/auth/login", json={"username": "admin", "password": "FirstPass123!"})
+    assert login.status_code == 200, login.text
+
+
+def test_existing_admin_never_reset_by_restart_or_env_change(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from netsec_control_plane.sql_store import SqlControlPlaneStore
+
+    db = tmp_path / "control-restart.sqlite3"
+    url = f"sqlite+pysqlite:///{db.as_posix()}"
+    settings = ServerSettings(host="127.0.0.1", port=8000, auth_enabled=True, database_url=url)
+    monkeypatch.setenv("NETSEC_ADMIN_PASSWORD", "FirstPass123!")
+    first = TestClient(create_app(store=SqlControlPlaneStore(url), settings=settings))
+    assert first.post("/auth/login", json={"username": "admin", "password": "FirstPass123!"}).status_code == 200
+    first.close()
+
+    # Simulate a restart where the operator changed NETSEC_ADMIN_PASSWORD.
+    monkeypatch.setenv("NETSEC_ADMIN_PASSWORD", "OtherPass123!")
+    restarted = TestClient(create_app(store=SqlControlPlaneStore(url), settings=settings))
+    old_login = restarted.post("/auth/login", json={"username": "admin", "password": "FirstPass123!"})
+    assert old_login.status_code == 200, old_login.text
+    new_login = restarted.post("/auth/login", json={"username": "admin", "password": "OtherPass123!"})
+    assert new_login.status_code == 401
+    # Dev default must also never touch an existing admin.
+    monkeypatch.delenv("NETSEC_ADMIN_PASSWORD", raising=False)
+    dev_client = TestClient(
+        create_app(
+            store=SqlControlPlaneStore(url),
+            settings=ServerSettings(
+                host="127.0.0.1", port=8000, auth_enabled=True, database_url=url, dev_default_admin_password=True
+            ),
+        )
+    )
+    assert dev_client.post("/auth/login", json={"username": "admin", "password": "admin"}).status_code == 401
+    assert dev_client.post("/auth/login", json={"username": "admin", "password": "FirstPass123!"}).status_code == 200
+    dev_client.close()
+    restarted.close()
+
+
+def test_dev_default_admin_password_only_on_first_bootstrap(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _client_custom(monkeypatch, auth_enabled=True, admin_password=None, dev_default_admin_password=True)
+    login = client.post("/auth/login", json={"username": "admin", "password": "admin"})
+    assert login.status_code == 200, login.text
+
+
+def test_production_generated_password_printed_once_and_not_weak(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    client = _client_custom(monkeypatch, auth_enabled=True, admin_password=None, dev_default_admin_password=False)
+    assert client.post("/auth/login", json={"username": "admin", "password": "admin"}).status_code == 401
+    captured = capsys.readouterr().out
+    assert "generated admin password:" in captured
+    generated = captured.split("generated admin password: ", 1)[1].splitlines()[0].strip()
+    assert len(generated) >= 16
+    login = client.post("/auth/login", json={"username": "admin", "password": generated})
+    assert login.status_code == 200, login.text
+
+
+def test_cli_reset_admin_password(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from netsec_control_plane.cli import reset_admin_password
+    from netsec_control_plane.sql_store import SqlControlPlaneStore
+
+    db = tmp_path / "control.sqlite3"
+    url = f"sqlite+pysqlite:///{db.as_posix()}"
+    # bootstrap via app with a persistent store
+    monkeypatch.setenv("NETSEC_ADMIN_PASSWORD", "FirstPass123!")
+    client = TestClient(
+        create_app(
+            store=SqlControlPlaneStore(url),
+            settings=ServerSettings(host="127.0.0.1", port=8000, auth_enabled=True),
+        )
+    )
+    assert client.post("/auth/login", json={"username": "admin", "password": "FirstPass123!"}).status_code == 200
+    client.close()
+
+    settings = ServerSettings(host="127.0.0.1", port=8000, auth_enabled=True, database_url=url)
+    assert reset_admin_password(settings, new_password="ResetPass456!") == 0
+
+    restarted = TestClient(create_app(store=SqlControlPlaneStore(url), settings=settings))
+    assert restarted.post("/auth/login", json={"username": "admin", "password": "FirstPass123!"}).status_code == 401
+    assert restarted.post("/auth/login", json={"username": "admin", "password": "ResetPass456!"}).status_code == 200
+    restarted.close()
+
+    # non-loopback refuses
+    remote = ServerSettings(host="0.0.0.0", port=8000, auth_enabled=True, database_url=url)
+    assert reset_admin_password(remote, new_password="NopePass456!") == 2

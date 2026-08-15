@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import hashlib
 import httpx
 import importlib.util
@@ -85,6 +86,7 @@ from netsec_agent_framework import (
 from netsec_agent_framework.langgraph_backend import AgentFrameworkDependencyError
 from netsec_agent_framework.langchain_adapters import AgentFrameworkDependencyError as AgentFrameworkAdapterDependencyError
 from netsec_skill_service import NetSecSkill, SkillRegistry, SkillStatus
+from netsec_skill_service.registry import reset_skill_user_overlay, set_skill_user_overlay
 from netsec_skill_service import (
     SkillEvaluationListResponse,
     SkillEvaluationRequest,
@@ -4092,9 +4094,15 @@ def create_app(
     active_auth_backend = AuthBackend(active_user_store, active_auth_config)
     if active_settings.auth_enabled and active_user_store.count_users() == 0:
         admin_password = os.environ.get(active_settings.admin_password_env) or None
+        dev_default_allowed = (
+            active_settings.dev_default_admin_password
+            and active_settings.host in {"127.0.0.1", "localhost", "::1"}
+        )
         active_auth_backend.ensure_admin(
             username=active_settings.admin_username,
             password=admin_password,
+            dev_default_allowed=dev_default_allowed,
+            admin_password_env=active_settings.admin_password_env,
         )
     app.include_router(
         create_auth_router(
@@ -4127,47 +4135,55 @@ def create_app(
                     status_code=401,
                     content={"detail": "authentication required"},
                 )
-            if str(getattr(current, "role", "") or "") != "admin":
-                from fastapi.responses import JSONResponse
+            if str(getattr(current, "role", "") or "") == "admin":
+                return await call_next(request)
 
-                owner = str(getattr(current, "user_id", "") or "")
-                denied = JSONResponse(status_code=404, content={"detail": "resource not found"})
+            from fastapi.responses import JSONResponse
 
-                def _engagement_owner_ok(engagement_id: str) -> bool:
-                    try:
-                        record = active_store.get_engagement(engagement_id)
-                    except Exception:
-                        return False
-                    return record.owner_user_id == owner
+            owner = str(getattr(current, "user_id", "") or "")
+            denied = JSONResponse(status_code=404, content={"detail": "resource not found"})
 
-                match = _engagement_path_re.match(path)
-                if match is not None and not _engagement_owner_ok(unquote(match.group(1))):
+            def _engagement_owner_ok(engagement_id: str) -> bool:
+                try:
+                    record = active_store.get_engagement(engagement_id)
+                except Exception:
+                    return False
+                return record.owner_user_id == owner
+
+            match = _engagement_path_re.match(path)
+            if match is not None and not _engagement_owner_ok(unquote(match.group(1))):
+                return denied
+            match = _mission_path_re.match(path)
+            if match is not None:
+                try:
+                    engagement_id, _, _ = locate_mission(unquote(match.group(1)))
+                except Exception:
                     return denied
-                match = _mission_path_re.match(path)
-                if match is not None:
-                    try:
-                        engagement_id, _, _ = locate_mission(unquote(match.group(1)))
-                    except Exception:
-                        return denied
-                    if not _engagement_owner_ok(engagement_id):
-                        return denied
-                match = _conversation_path_re.match(path)
-                if match is not None:
-                    try:
-                        engagement_id, _, _ = locate_conversation(unquote(match.group(1)))
-                    except Exception:
-                        return denied
-                    if not _engagement_owner_ok(engagement_id):
-                        return denied
-                match = _report_path_re.match(path)
-                if match is not None:
-                    try:
-                        report = _report_snapshot_by_id(unquote(match.group(1)))
-                    except Exception:
-                        return denied
-                    if not _engagement_owner_ok(report.engagement_id):
-                        return denied
-            return await call_next(request)
+                if not _engagement_owner_ok(engagement_id):
+                    return denied
+            match = _conversation_path_re.match(path)
+            if match is not None:
+                try:
+                    engagement_id, _, _ = locate_conversation(unquote(match.group(1)))
+                except Exception:
+                    return denied
+                if not _engagement_owner_ok(engagement_id):
+                    return denied
+            match = _report_path_re.match(path)
+            if match is not None:
+                try:
+                    report = _report_snapshot_by_id(unquote(match.group(1)))
+                except Exception:
+                    return denied
+                if not _engagement_owner_ok(report.engagement_id):
+                    return denied
+            # Stage C: non-admin requests see their private skills first, while
+            # the global library stays read-only and admin manages the global set.
+            overlay_token = set_skill_user_overlay(owner)
+            try:
+                return await call_next(request)
+            finally:
+                reset_skill_user_overlay(overlay_token)
 
     # Internal services (embedded worker daemon, maintenance loops) call the
     # control plane over HTTP and therefore need a long-lived system principal.
@@ -4180,6 +4196,11 @@ def create_app(
             system_principal = active_auth_backend.ensure_admin(
                 username=active_settings.admin_username,
                 password=None,
+                dev_default_allowed=(
+                    active_settings.dev_default_admin_password
+                    and active_settings.host in {"127.0.0.1", "localhost", "::1"}
+                ),
+                admin_password_env=active_settings.admin_password_env,
             )
         system_bearer_token = "Bearer " + AuthTokenService(
             auth_secret,
@@ -30783,7 +30804,45 @@ def _external_mcp_server_index(mcp_servers_path: str) -> str:
         return "none"
 
 
+_KNOWLEDGE_OWNER_CTX: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "netsec_knowledge_owner",
+    default="global",
+)
+
+
 def _build_agent_context_response(
+    engagement_id: str,
+    request: AgentContextRequest,
+    *args: object,
+    **kwargs: object,
+) -> "AgentContextResponse":
+    """Build agent context with the engagement owner's private-skill overlay.
+
+    Stage C: a regular user's engagement must see that user's private Skills
+    in addition to the global library (user wins on name collisions), while an
+    admin/system engagement sees the global library unchanged. The registry
+    overlay is context-local, so parallel workers keep isolated views.
+    """
+
+    store = kwargs.get("store")
+    owner: str | None = None
+    if store is not None:
+        try:
+            owner = store.get_engagement(engagement_id).owner_user_id
+        except Exception:
+            owner = None
+    if not owner:
+        return _build_agent_context_response_impl(engagement_id, request, *args, **kwargs)
+    overlay_token = set_skill_user_overlay(owner)
+    knowledge_token = _KNOWLEDGE_OWNER_CTX.set(owner)
+    try:
+        return _build_agent_context_response_impl(engagement_id, request, *args, **kwargs)
+    finally:
+        reset_skill_user_overlay(overlay_token)
+        _KNOWLEDGE_OWNER_CTX.reset(knowledge_token)
+
+
+def _build_agent_context_response_impl(
     engagement_id: str,
     request: AgentContextRequest,
     *,
@@ -32077,6 +32136,7 @@ def _build_agent_knowledge_query(
         include_untrusted=request.include_untrusted_knowledge,
         include_expired=request.include_expired_knowledge,
         max_results=request.max_knowledge_hits,
+        owner=_KNOWLEDGE_OWNER_CTX.get(),
     )
 
 

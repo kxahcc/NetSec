@@ -18,6 +18,7 @@ from .models import (
     KnowledgeSourceType,
     KnowledgeStatus,
     KnowledgeTrustLevel,
+    source_owner_allowed,
 )
 from .chunking import chunk_knowledge_markdown
 from .retrieval import (
@@ -81,6 +82,8 @@ class KnowledgeRegistry:
         now = _utc_now()
         for source, chunks in self.iter_documents():
             if source.status is not KnowledgeStatus.ACTIVE:
+                continue
+            if not source_owner_allowed(source.owner, query.owner):
                 continue
             if query.source_types and source.source_type not in query.source_types:
                 continue

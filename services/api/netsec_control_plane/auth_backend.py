@@ -43,16 +43,62 @@ class AuthBackend:
         username: str,
         password: str | None,
         role: str = "admin",
+        dev_default_allowed: bool = False,
+        admin_password_env: str = "NETSEC_ADMIN_PASSWORD",
     ) -> UserRecord:
-        existing = self.store.get_user_by_username(username)
-        if existing is not None:
-            return existing
+        """Bootstrap the admin account on first startup only.
+
+        Mature bootstrap semantics:
+        - An existing admin is NEVER modified implicitly.  Neither
+          ``NETSEC_ADMIN_PASSWORD`` nor the development default may change an
+          existing password; a differing value is ignored with a warning.
+        - ``NETSEC_ADMIN_PASSWORD`` is first-bootstrap only: it creates the
+          admin when the user table is empty and is ignored afterwards.
+        - First-creation priority:
+            1. explicit ``NETSEC_ADMIN_PASSWORD`` (validated, 8+ chars);
+            2. explicit local development default ``admin``/``admin`` (only
+               when the operator opted in via the dev-default flag and the
+               bind address is loopback; bypasses the 8-char rule);
+            3. production: a strong random password printed once to the
+               console and never persisted to disk or written to logs.
+        """
+
         normalized = validate_username(username)
-        password = password or os.environ.get("NETSEC_ADMIN_PASSWORD") or ""
-        if not password:
+        existing = self.store.get_user_by_username(normalized)
+        if existing is not None:
+            if password or os.environ.get(admin_password_env):
+                print(
+                    "[auth] admin user '%s' already exists; ignoring bootstrap password "
+                    "(change it explicitly with --reset-admin-password)" % normalized,
+                    flush=True,
+                )
+            return existing
+
+        env_password = password or os.environ.get(admin_password_env) or ""
+        if env_password:
+            validate_password(env_password)
+            password = env_password
+            source = "NETSEC_ADMIN_PASSWORD"
+        elif dev_default_allowed:
+            # Explicit local-development default, bypasses the 8-char rule.
+            password = "admin"
+            source = "local development default (admin/admin)"
+        else:
+            # Production fallback: strong random password printed once.
             password = _generate_admin_password()
-            print(f"[auth] created default admin user '{normalized}' with generated password: {password}", flush=True)
-        validate_password(password)
+            source = "generated strong random password"
+            print(
+                "[auth] created admin user '%s' with %s; capture it now - it is "
+                "not persisted to disk or written to logs." % (normalized, source),
+                flush=True,
+            )
+            print(f"[auth] generated admin password: {password}", flush=True)
+
+        if source != "generated strong random password":
+            print(
+                "[auth] created admin user '%s' with %s" % (normalized, source),
+                flush=True,
+            )
         user = UserRecord(
             user_id=make_user_id(),
             username=normalized,
@@ -62,6 +108,24 @@ class AuthBackend:
             updated_at=_now(),
         )
         return self.store.create_user(user)
+
+    def reset_password_admin(self, *, user_id: str, new_password: str) -> UserRecord:
+        """Operator-initiated password reset (CLI, loopback only).
+
+        No current-password proof is needed because the operator already has
+        console access; the mutation is explicit and revokes every refresh
+        token so other sessions must re-authenticate.
+        """
+
+        user = self.store.get_user_by_id(user_id)
+        if user is None or not user.is_active:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="user not found")
+        validate_password(new_password)
+        user.password_hash = hash_password(new_password)
+        user.updated_at = _now()
+        updated = self.store.update_user(user)
+        self.store.revoke_user_tokens(user_id)
+        return updated
 
     # ---- login / register / refresh ----
     def authenticate(self, username: str, password: str) -> UserRecord:

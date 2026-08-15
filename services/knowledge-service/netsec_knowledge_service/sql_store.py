@@ -48,6 +48,7 @@ from .models import (
     KnowledgeSource,
     KnowledgeStatus,
     KnowledgeTrustLevel,
+    source_owner_allowed,
 )
 from .registry import KnowledgeRegistry, _utc_now
 from .retrieval import (
@@ -1649,6 +1650,8 @@ class KnowledgeSqlCatalogStore:
             for row in source_rows:
                 source = KnowledgeSource.model_validate(row["source_json"])
                 if source.status is not KnowledgeStatus.ACTIVE:
+                    continue
+                if not source_owner_allowed(source.owner, query.owner):
                     continue
                 if query.source_types and source.source_type not in query.source_types:
                     continue

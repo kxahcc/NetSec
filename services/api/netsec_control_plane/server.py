@@ -31,6 +31,7 @@ class ServerSettings(BaseModel):
     port: int = Field(default=8000, ge=1, le=65535)
     auth_enabled: bool = False
     allow_self_registration: bool = False
+    dev_default_admin_password: bool = False
     auth_secret_path: str = "runtime/secrets/auth-secret.key"
     auth_access_ttl_seconds: int = Field(default=3600, ge=300, le=86400)
     auth_refresh_ttl_days: int = Field(default=7, ge=1, le=30)

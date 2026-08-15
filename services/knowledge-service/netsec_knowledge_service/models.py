@@ -159,6 +159,7 @@ class KnowledgeSource(BaseModel):
     schema_version: Literal["v2.knowledge/1"] = KNOWLEDGE_SCHEMA_VERSION
     source_id: str = Field(min_length=2, max_length=160)
     title: str = Field(min_length=1)
+    owner: str = "global"
     source_type: KnowledgeSourceType = KnowledgeSourceType.BUILTIN
     status: KnowledgeStatus = KnowledgeStatus.DRAFT
     trust_level: KnowledgeTrustLevel = KnowledgeTrustLevel.NETWORK_UNTRUSTED
@@ -228,6 +229,7 @@ class KnowledgeChunk(BaseModel):
 
 
 class KnowledgeQuery(BaseModel):
+    owner: str = "global"
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     query: str = Field(default="", max_length=2000)
@@ -1054,3 +1056,15 @@ class KnowledgeIndexRunRecord(BaseModel):
     embedding_count: int = Field(ge=0)
     metadata: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
+
+def source_owner_allowed(source_owner: str, query_owner: str) -> bool:
+    """Multi-tenant knowledge visibility.
+
+    ``global`` (admin/system) may see every source; a regular user only sees
+    the global library plus their own private sources.
+    """
+
+    query_owner = query_owner or "global"
+    if query_owner == "global":
+        return True
+    return source_owner in {"global", query_owner}

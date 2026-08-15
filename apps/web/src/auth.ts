@@ -5,6 +5,7 @@ export interface AuthUser {
   username: string;
   role: string;
   email: string;
+  is_active?: boolean;
 }
 
 export interface AuthTokens {

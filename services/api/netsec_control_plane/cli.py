@@ -14,7 +14,45 @@ from netsec_knowledge_service import KnowledgeEmbeddingConfig
 from .app import create_app
 from .flow_eval import FlowEvalRequest, run_flow_eval_scenario
 from .model_config import LocalModelConfigStore, ModelProviderDefaults, model_defaults_from_env
-from .server import ServerSettings, require_safe_bind
+from .server import ServerSettings, LOOPBACK_HOSTS, require_safe_bind
+from .auth_backend import AuthBackend
+from .auth_users import AuthConfig, validate_password
+from .auth_store import SqlUserStore
+from .sql_store import SqlControlPlaneStore as _ResetSqlStore
+
+
+def reset_admin_password(settings: ServerSettings, *, new_password: str | None = None) -> int:
+    """Explicit admin password reset for local loopback operation.
+
+    Unlike the bootstrap path this never creates a user and never touches an
+    existing password implicitly: the operator asked for this exact mutation.
+    """
+
+    if str(settings.host) not in LOOPBACK_HOSTS:
+        print("Refusing to reset admin password: --reset-admin-password requires a loopback bind.", file=sys.stderr)
+        return 2
+    if not settings.database_url:
+        print("Refusing to reset admin password: no persistent user store (database_url) is configured.", file=sys.stderr)
+        return 2
+    store = _ResetSqlStore(settings.database_url)
+    user_store = SqlUserStore(store.engine)
+    if new_password is None:
+        import getpass
+
+        new_password = getpass.getpass("New admin password: ")
+    try:
+        validate_password(new_password)
+    except ValueError as exc:
+        print(f"Refusing to reset admin password: {exc}", file=sys.stderr)
+        return 1
+    user = user_store.get_user_by_username(settings.admin_username)
+    if user is None:
+        print(f"No admin user '{settings.admin_username}' exists yet; nothing to reset.", file=sys.stderr)
+        return 1
+    backend = AuthBackend(user_store, AuthConfig(secret="reset-only", allow_self_registration=False))
+    backend.reset_password_admin(user_id=user.user_id, new_password=new_password)
+    print(f"Admin password for '{settings.admin_username}' reset successfully.")
+    return 0
 from .system_config import LocalSystemConfigStore
 from .agent_worker_runner import AgentWorkerRunnerConfig, run_agent_worker_runner
 from .worker_pool_runner import WorkerPoolRunnerConfig, run_worker_pool_runner
@@ -30,6 +68,24 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-self-registration",
         action="store_true",
         help="Allow visitors to self-register accounts (default: admin creates users)",
+    )
+    parser.add_argument(
+        "--dev-default-admin-password",
+        action="store_true",
+        default=os.getenv("NETSEC_DEV_ADMIN_DEFAULT") in {"1", "true", "yes", "on"},
+        help=(
+            "Bootstrap the first admin with the local development password "
+            "admin/admin (loopback bind only; ignored once the user exists). "
+            "Equivalent env: NETSEC_DEV_ADMIN_DEFAULT=1"
+        ),
+    )
+    parser.add_argument(
+        "--reset-admin-password",
+        nargs="?",
+        const="__prompt__",
+        default=None,
+        metavar="NEW_PASSWORD",
+        help="Reset the existing admin password explicitly (loopback bind only) and exit.",
     )
     parser.add_argument(
         "--database-url",
@@ -419,6 +475,7 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         port=args.port,
         auth_enabled=args.auth_enabled,
         allow_self_registration=args.allow_self_registration,
+        dev_default_admin_password=args.dev_default_admin_password,
         database_url=args.database_url or system_config_store.effective_database_url(saved_system_config),
         langgraph_checkpoint_uri=args.langgraph_checkpoint_uri,
         runtime_config_path=args.runtime_config,
@@ -558,6 +615,10 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"Refusing to start NetSec V2 control plane: {exc}", file=sys.stderr)
         return 2
+
+    if args.reset_admin_password is not None:
+        new_password: str | None = None if args.reset_admin_password == "__prompt__" else args.reset_admin_password
+        return reset_admin_password(settings, new_password=new_password)
 
     try:
         import uvicorn

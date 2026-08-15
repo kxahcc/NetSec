@@ -32,6 +32,7 @@ from .models import (
     KnowledgeSourceVersionRecord,
     KnowledgeStatus,
     KnowledgeTrustLevel,
+    source_owner_allowed,
 )
 from .embeddings import KnowledgeEmbeddingProvider, batched_embeddings
 from .external_backends import Neo4jKnowledgeGraph, OpenSearchKnowledgeIndex
@@ -91,12 +92,15 @@ class KnowledgeCatalogStore:
         *,
         statuses: tuple[KnowledgeStatus, ...] = (KnowledgeStatus.ACTIVE,),
         include_expired: bool = False,
+        owner: str | None = None,
     ) -> tuple[KnowledgeCatalogEntry, ...]:
         reindexed_at = self._last_reindexed_at()
         entries: list[KnowledgeCatalogEntry] = []
         now = _utc_now()
         for source, chunks in self.registry.iter_documents():
             if source.status not in statuses:
+                continue
+            if owner and not source_owner_allowed(source.owner, owner):
                 continue
             if not include_expired and source.ttl_state(as_of=now) == "expired":
                 continue
@@ -466,9 +470,13 @@ class KnowledgeCatalogStore:
             self.reindex()
         return self._entry_for_path(runtime_path)
 
-    def reindex(self) -> KnowledgeReindexResponse:
+    def reindex(self, *, owner: str | None = None) -> KnowledgeReindexResponse:
         generated_at = _utc_now()
-        documents = self.registry.iter_documents()
+        documents = (
+            tuple(item for item in self.registry.iter_documents() if source_owner_allowed(item[0].owner, owner))
+            if owner
+            else self.registry.iter_documents()
+        )
         source_count = len(documents)
         chunk_count = sum(len(chunks) for _, chunks in documents)
         embeddings: dict[tuple[str, str, str], list[float]] = {}

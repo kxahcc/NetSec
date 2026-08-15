@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextvars
 import json
 import mimetypes
 import os
@@ -73,17 +74,9 @@ class SkillAvailabilityStore:
             else:
                 disabled.add(normalized)
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            next_payload = {
-                "schema_version": "netsec.skill_availability/1",
-                "disabled_skills": sorted(disabled),
-            }
-            temporary = self.path.with_suffix(f"{self.path.suffix}.tmp")
-            temporary.write_text(json.dumps(next_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            os.replace(temporary, self.path)
-            try:
-                self._cache = (self.path.stat().st_mtime_ns, next_payload)
-            except OSError:
-                self._cache = None
+            next_payload = {**payload, "disabled_skills": sorted(disabled)}
+            self.path.write_text(json.dumps(next_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            self._cache = (self.path.stat().st_mtime_ns, next_payload)
 
     def _read(self) -> dict[str, Any]:
         if not self.path.exists():
@@ -103,6 +96,28 @@ class SkillAvailabilityStore:
         return normalized
 
 
+_ACTIVE_USER_OVERLAY: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "netsec_skill_user_overlay",
+    default=None,
+)
+
+
+def set_skill_user_overlay(user_id: str) -> contextvars.Token:
+    """Scope the next SkillRegistry reads/writes to one user's private skills.
+
+    The overlay is context-local: the control plane applies it around a request
+    or context-assembly call, and the registry prepends
+    ``runtime/users/{user_id}/skills`` to its roots so user skills take
+    precedence over the global library without copying or mutating it.
+    """
+
+    return _ACTIVE_USER_OVERLAY.set(str(user_id).strip())
+
+
+def reset_skill_user_overlay(token: contextvars.Token) -> None:
+    _ACTIVE_USER_OVERLAY.reset(token)
+
+
 class SkillRegistry:
     def __init__(
         self,
@@ -111,6 +126,7 @@ class SkillRegistry:
         extra_roots: tuple[str | Path, ...] = (),
         availability_store: SkillAvailabilityStore | None = None,
         plugin_root: str | Path | None = None,
+        user_root: str | Path | None = None,
     ) -> None:
         if root is None:
             roots = (default_runtime_approved_skills_root(), default_skills_root(), *tuple(Path(item) for item in extra_roots))
@@ -119,6 +135,7 @@ class SkillRegistry:
         self.roots = tuple(dict.fromkeys(roots))
         self.root = self.roots[0]
         self.availability_store = availability_store or SkillAvailabilityStore()
+        self.user_root = Path(user_root) if user_root is not None else Path("runtime/users")
         self.plugin_root = Path(plugin_root) if plugin_root is not None else (Path(root) if root is not None else default_skills_root())
         # The checked-in ``skills/`` directory is the operator's plugin
         # directory. A package copied there must not gain the stronger
@@ -131,8 +148,31 @@ class SkillRegistry:
         self._full_library_cache: tuple[NetSecSkill, ...] | None = None
         self._full_library_signature: tuple[tuple[str, int, int], ...] | None = None
         self._full_library_total: int | None = None
+        self._overlay_total_cache: dict[str, int] = {}
         self._full_library_build_lock = threading.Lock()
         self._full_library_cache_path = Path("runtime/state/skill-library-cache.json")
+
+    def _overlay_root(self) -> Path | None:
+        user_id = _ACTIVE_USER_OVERLAY.get()
+        if not user_id:
+            return None
+        return self.user_root / user_id / "skills"
+
+    def _effective_roots(self) -> tuple[Path, ...]:
+        overlay = self._overlay_root()
+        if overlay is None:
+            return self.roots
+        return (overlay, *self.roots)
+
+    def _effective_plugin_root(self) -> Path:
+        overlay = self._overlay_root()
+        return overlay if overlay is not None else self.plugin_root
+
+    def _effective_availability_store(self) -> SkillAvailabilityStore:
+        overlay = self._overlay_root()
+        if overlay is None:
+            return self.availability_store
+        return SkillAvailabilityStore(overlay.parent / "skill-availability.json")
 
     def list_skills(
         self,
@@ -142,17 +182,27 @@ class SkillRegistry:
     ) -> tuple[NetSecSkill, ...]:
         loaded: list[NetSecSkill] = []
         seen: set[tuple[str, str]] = set()
-        for root in self.roots:
+        overlay = self._overlay_root()
+        availability = self._effective_availability_store()
+        for root in self._effective_roots():
             if not root.exists():
                 continue
             for skill in self._catalog_skills(root):
-                if self._enforce_plugin_directory_kind and skill.path and _is_within(Path(skill.path), self.plugin_root):
+                is_plugin = (
+                    self._enforce_plugin_directory_kind
+                    and skill.path
+                    and (
+                        _is_within(Path(skill.path), self.plugin_root)
+                        or (overlay is not None and _is_within(Path(skill.path), overlay))
+                    )
+                )
+                if is_plugin:
                     skill = skill.model_copy(update={"kind": SkillKind.PLUGIN})
                 key = (skill.name, skill.version)
                 if (
                     skill.status in statuses
                     and key not in seen
-                    and (include_disabled or self.availability_store.is_enabled(skill.name))
+                    and (include_disabled or availability.is_enabled(skill.name))
                 ):
                     loaded.append(skill)
                     seen.add(key)
@@ -189,10 +239,15 @@ class SkillRegistry:
         lightweight for context assembly.
         """
 
-        if self._full_library_total is not None:
+        overlay_key = str(self._overlay_root() or "")
+        if overlay_key:
+            cached = self._overlay_total_cache.get(overlay_key)
+            if cached is not None:
+                return cached
+        elif self._full_library_total is not None:
             return self._full_library_total
         total = 0
-        for root in self.roots:
+        for root in self._effective_roots():
             if not root.exists():
                 continue
             for _current_dir, dir_names, file_names in os.walk(root):
@@ -203,7 +258,10 @@ class SkillRegistry:
                 )
                 if "SKILL.md" in file_names:
                     total += 1
-        self._full_library_total = total
+        if overlay_key:
+            self._overlay_total_cache[overlay_key] = total
+        else:
+            self._full_library_total = total
         return total
 
     def _full_library(self) -> tuple[NetSecSkill, ...]:
@@ -220,7 +278,7 @@ class SkillRegistry:
 
         signature: list[tuple[str, int, int]] = []
         indexed_paths: set[str] = set()
-        for root in self.roots:
+        for root in self._effective_roots():
             if not root.exists():
                 continue
             for current_dir, dir_names, file_names in os.walk(root):
@@ -563,11 +621,11 @@ class SkillRegistry:
         return result
 
     def is_enabled(self, name: str) -> bool:
-        return self.availability_store.is_enabled(name)
+        return self._effective_availability_store().is_enabled(name)
 
     def set_enabled(self, name: str, enabled: bool) -> NetSecSkill:
         skill = self.get_skill(name, include_disabled=True)
-        self.availability_store.set_enabled(skill.name, enabled)
+        self._effective_availability_store().set_enabled(skill.name, enabled)
         return skill
 
     def create_plugin(
@@ -589,7 +647,7 @@ class SkillRegistry:
         }
         markdown = f"---\n{yaml.safe_dump(payload, sort_keys=False, allow_unicode=True).strip()}\n---\n{body.strip()}\n"
         skill = load_skill_markdown(markdown)
-        path = self.plugin_root / skill.name / "SKILL.md"
+        path = self._effective_plugin_root() / skill.name / "SKILL.md"
         if path.exists() and not replace_existing:
             raise FileExistsError(f"Skill already exists: {skill.name}")
         path.parent.mkdir(parents=True, exist_ok=True)
