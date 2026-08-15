@@ -2299,16 +2299,24 @@ def test_host_pentest_validation_catalog_keeps_web_enumeration_required_tools() 
     from netsec_control_plane.tool_capabilities import build_agent_tool_catalog
 
     for phase in ("web_access_validation", "web_existence_validation", "host_run_review"):
+        # max_tools=32 mirrors the API inspect default: required scenario
+        # tools must survive even a tight cap, not only the host 64-tool run.
         catalog = build_agent_tool_catalog(
             agent_role="host_pentest",
             current_phase=phase,
-            max_tools=80,
+            max_tools=32,
         )
         visible = {item.tool_id for item in (*catalog.callable_tools, *catalog.gated_tools, *catalog.unavailable_tools)}
-        assert "ffuf_content_discovery" in visible, phase
-        assert "gobuster_content_discovery" in visible, phase
-        assert "arjun_parameter_discovery" in visible, phase
-        assert "sqlmap_safe_probe" in visible, phase
+        for tool_id in (
+            "ffuf_content_discovery",
+            "gobuster_content_discovery",
+            "feroxbuster_content_discovery",
+            "arjun_parameter_discovery",
+            "wfuzz_parameter_fuzz",
+            "sqlmap_safe_probe",
+            "nuclei_safe_templates",
+        ):
+            assert tool_id in visible, (phase, tool_id)
 
 
 def test_control_plane_api_builds_host_agent_context_pack_for_prepared_run() -> None:
