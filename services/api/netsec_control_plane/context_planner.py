@@ -636,13 +636,20 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
                 "external_mcp:cve:circl_cve",
             )
         if current_phase == "poc_strategy_selection":
+            # Strategy selection is a planning node: the model must choose a
+            # tool/module/strategy from recorded evidence, not execute new
+            # probes. Excluding execution tools (curl/kali_bash/sqlmap/ffuf/
+            # zap/nuclei/hydra/browser) keeps it from burning turns probing
+            # inside the strategy node (intake8/9: 9-13 turns of resource_read
+            # and tool_call there).
             return (
                 *bootstrap,
-                *common_web,
-                *common_intel,
+                *knowledge_tools,
+                *skill_tools,
+                "cve_lookup",
                 "metasploit_module_search",
                 "msfrpcd_status_check",
-                "sqlmap_safe_probe",
+                "resource_read",
                 "test_identity_read",
             )
         if current_phase in {

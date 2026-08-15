@@ -241,4 +241,7 @@ def test_required_tool_sets_are_known_to_planner() -> None:
             "host_repair_reflection",
             "host_checkpoint_resume",
             "host_report_recovery",
+            # poc_strategy_selection is a pure planning node: it selects a
+            # strategy from recorded evidence and must not execute probes.
+            "poc_strategy_selection",
         }
