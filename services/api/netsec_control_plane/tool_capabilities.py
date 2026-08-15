@@ -358,6 +358,14 @@ def build_agent_tool_catalog(
     # v2_amass_passive.  Registry-backed adapters (httpx_probe, nmap_*,
     # nuclei_safe_templates, ...) are already exposed by _registry_capabilities.
     native_tools: tuple[AgentToolCapability, ...] = ()
+    role_required = (
+        _HOST_PENTEST_REQUIRED_CATALOG_IDS
+        if agent_role == "host_pentest"
+        else _WEB_ASSET_REQUIRED_CATALOG_IDS
+        if agent_role == "web_asset_intelligence"
+        else frozenset()
+    )
+    required = set(required_tool_ids or ()) | _DEFAULT_REQUIRED_CATALOG_IDS | role_required
     registered_tools = _registry_capabilities(
         registry,
         agent_role=agent_role,
@@ -366,6 +374,7 @@ def build_agent_tool_catalog(
         allowed_tool_groups=allowed_tool_groups,
         blocked_tool_groups=blocked_tool_groups,
         include_hidden=include_hidden,
+        required_tool_ids=frozenset(required),
     )
     registered_tools = tuple(_enrich_schema(tool) for tool in registered_tools)
     external_mcp_tools = tuple(_enrich_schema(tool) for tool in external_mcp_tools)
@@ -376,17 +385,6 @@ def build_agent_tool_catalog(
     )
     all_target_tools = (*native_tools, *registered_tools)
     deduped_target_tools = _dedupe_capabilities(all_target_tools)
-    # Required ids must survive the per-list cap so the model always sees the
-    # tools the role actually needs (and preflight never reports them as
-    # "missing" merely because the cap truncated the catalog).
-    role_required = (
-        _HOST_PENTEST_REQUIRED_CATALOG_IDS
-        if agent_role == "host_pentest"
-        else _WEB_ASSET_REQUIRED_CATALOG_IDS
-        if agent_role == "web_asset_intelligence"
-        else frozenset()
-    )
-    required = set(required_tool_ids or ()) | _DEFAULT_REQUIRED_CATALOG_IDS | role_required
 
     def _prioritized(rows: Iterable[AgentToolCapability]) -> tuple[AgentToolCapability, ...]:
         # Role-scoped scenario tools (sqlmap/ffuf/zap/browser/payload/curl)
@@ -1054,12 +1052,17 @@ def _registry_capabilities(
     allowed_tool_groups: tuple[str, ...],
     blocked_tool_groups: tuple[str, ...],
     include_hidden: bool,
+    required_tool_ids: frozenset[str] = frozenset(),
 ) -> tuple[AgentToolCapability, ...]:
     rows: list[AgentToolCapability] = []
     for tool in registry.list(include_hidden=include_hidden):
         if agent_role == "web_asset_intelligence" and tool.id in _STAGE1_HOST_TOOL_DENYLIST:
             continue
-        if not _phase_matches(tool.phases, phase_filters):
+        # Role-required scenario tools must stay visible in every node phase
+        # (ffuf/gobuster are web_enumeration-phase yet validation nodes must
+        # be able to enumerate paths/params on web channels).  Phase filters
+        # only narrow the long tail, never the required core set.
+        if tool.id not in required_tool_ids and not _phase_matches(tool.phases, phase_filters):
             continue
         tool_group = _tool_group_for_registry_tool(tool.id, tool.category)
         availability_state, resolved_path = _availability(tool.binary, availability)

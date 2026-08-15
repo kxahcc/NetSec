@@ -2292,6 +2292,25 @@ def test_stage1_web_asset_catalog_excludes_host_enumeration_tools() -> None:
     assert "nmap_scan" in generalist_ids
 
 
+def test_host_pentest_validation_catalog_keeps_web_enumeration_required_tools() -> None:
+    """Validation nodes must still see ffuf/gobuster/arjun even though their
+    registry phases are web_enumeration: a Web channel needs path/parameter
+    enumeration during access validation, not only after discovery."""
+    from netsec_control_plane.tool_capabilities import build_agent_tool_catalog
+
+    for phase in ("web_access_validation", "web_existence_validation", "host_run_review"):
+        catalog = build_agent_tool_catalog(
+            agent_role="host_pentest",
+            current_phase=phase,
+            max_tools=80,
+        )
+        visible = {item.tool_id for item in (*catalog.callable_tools, *catalog.gated_tools, *catalog.unavailable_tools)}
+        assert "ffuf_content_discovery" in visible, phase
+        assert "gobuster_content_discovery" in visible, phase
+        assert "arjun_parameter_discovery" in visible, phase
+        assert "sqlmap_safe_probe" in visible, phase
+
+
 def test_control_plane_api_builds_host_agent_context_pack_for_prepared_run() -> None:
     with workspace_temp_dir("api-agent-context-host") as temp_dir:
         runtime_root = temp_dir / "runtime-knowledge"
