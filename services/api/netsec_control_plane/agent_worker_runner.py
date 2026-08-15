@@ -6356,7 +6356,15 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
         "retrieval_decision": {
             "must_retrieve": (
                 "After fingerprinting versioned components: run cve_lookup and knowledge_search for the "
-                "observed stack before concluding the node."
+                "observed stack before concluding the node. Also call knowledge_graph_expand on the "
+                "observed technology/product/CVE entities (e.g. dvwa, apache, php) to surface related "
+                "attack techniques, associated vulnerabilities and tool mappings from the reviewed "
+                "knowledge graph - cve_lookup covers curated CVE rows, while graph expansion covers "
+                "entity-to-technique relationships. When cve_lookup returns no candidates or an error, "
+                "do not conclude 'no known CVE': search the external MCP catalog with "
+                "tool_search(query='cve attackerkb circl mitre', phase='vulnerability_hypothesis') and "
+                "call the discovered external_mcp:cve:* tools (e.g. attackerkb_assess, circl_cve) for "
+                "community assessments and CAPEC patterns before recording a negative result."
             ),
             "optional": (
                 "Generic probes: retrieve knowledge only when the current evidence is insufficient."

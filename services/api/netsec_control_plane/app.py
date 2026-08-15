@@ -30799,6 +30799,12 @@ def _build_agent_context_response(
         selected_knowledge_refs,
         knowledge_registry=knowledge_registry,
     )
+    if not enable_knowledge:
+        # The operator-level knowledge switch must be authoritative: when it
+        # is off, neither bootstrap retrieval nor mission-selected knowledge
+        # may enter the context. Skills/MCP/native tools remain available.
+        selected_knowledge_hits = ()
+        knowledge_hits = ()
     knowledge_hits = tuple(
         {
             (hit.source.source_id, hit.chunk.chunk_id): hit
@@ -32649,7 +32655,7 @@ def _build_agent_prompt_brief(
         "attack and post-exploitation playbooks) are NOT listed but are searchable. When the current task involves a "
         "technology, CWE, framework or technique not clearly covered by the catalog, call skill_search FIRST to find the "
         "right Skill before improvising or writing custom tool calls. "
-        "Skills explicitly attached to the current Mission are mandatory context: read their complete forced_skill_contents before planning or calling tools, "
+        "Skills explicitly attached to the current Mission are mandatory context: read their forced_skill_contents core-step previews before planning or calling tools, "
         "and state why a forced Skill is inapplicable if you intentionally do not follow it. Read bundled Skill resources only when SKILL.md references them "
         "and the current decision needs them. "
         f"Response language: {language_label}. {language_instruction} "
@@ -32663,7 +32669,7 @@ def _build_agent_prompt_brief(
         "Unlisted Skills are found only through skill_search/skill_suggest (fuzzy metadata search across the whole library), "
         "then skill_load loads any Skill by exact name.",
         f"Enabled Skill catalog: {catalog_preview}.",
-        f"Forced Mission Skills: {forced_skill_names}; their complete bodies are attached in forced_skill_contents.",
+        f"Forced Mission Skills: {forced_skill_names}; core-step previews are attached in forced_skill_contents - skill_load the exact name if a preview lacks a step you need.",
         access_strategy_guidance,
         parallel_validation_guidance,
         f"Relevant knowledge: {top_knowledge_sources}.",

@@ -703,6 +703,10 @@ def test_runtime_task_knowledge_enabled_resolves_intent_and_explicit_override() 
     assert explicit_on.metadata.get("knowledge_enabled") is True
     assert _runtime_task_knowledge_enabled(store, explicit_on, default=True) is True
 
+    explicit_off = make_task(enable_knowledge=False)
+    assert explicit_off.metadata.get("knowledge_enabled") is False
+    assert _runtime_task_knowledge_enabled(store, explicit_off, default=True) is False
+
 
 def test_control_plane_api_replans_with_explicit_operator_targets() -> None:
     client = TestClient(create_app())

@@ -602,6 +602,11 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
                 "secret_scan_run",
                 "api_contract_plan",
                 "test_identity_read",
+                # Core approved MCP CVE-intel tools stay visible even when the
+                # 64-tool cap would otherwise push the 117-tool external MCP
+                # catalog out of the initial directory.
+                "external_mcp:cve:attackerkb_assess",
+                "external_mcp:cve:circl_cve",
             )
         if current_phase == "l2_hypothesis_generation":
             return (
