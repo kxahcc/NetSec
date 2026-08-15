@@ -2941,7 +2941,6 @@ class _TaskToolRuntime:
                 # string_too_long) and kills the whole node commit. Keep the
                 # diagnostic bounded: exact error type + truncated excerpt,
                 # never echo the full raw arguments back into summary/stderr.
-                bounded_error=_bounded_text(str(exc), 1000),
                 stdout={
                     "raw_tool_call": redact_secrets(raw_call),
                     "error": _bounded_text(str(exc), 1000),
