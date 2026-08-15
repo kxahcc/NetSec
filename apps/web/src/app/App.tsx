@@ -14,6 +14,7 @@ import { AppLayout } from "./layout";
 import { useActionFeedback } from "../product/feedback";
 import { useWorkspaceNavigation } from "../product/workspace-navigation";
 import { AppWorkspaceRouter } from "./routes";
+import { AuthGate } from "../features/auth/AuthGate";
 import { createConsoleWorkspaceElements } from "./consoleWorkspaceElements";
 import { WORKSPACE_ITEMS } from "../app-support";
 
@@ -178,6 +179,7 @@ export default function App() {
       : "";
 
   return (
+    <AuthGate>
     <AppLayout
       locale={locale}
       t={t}
@@ -221,5 +223,6 @@ export default function App() {
         <AppWorkspaceRouter elements={workspaceElements} />
       </Suspense>
     </AppLayout>
-  );
+    </AuthGate>
+    );
 }

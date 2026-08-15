@@ -4053,6 +4053,76 @@ def create_app(
                 agent_worker_daemon.stop()
 
     app = FastAPI(title="NetSec Control Plane", version="2.0.0", lifespan=lifespan)
+    # ------------------------------------------------------------------
+    # Authentication & multi-tenant isolation (stage A: auth foundation).
+    # auth_enabled=True enforces bearer auth on every non-/auth endpoint;
+    # auth_enabled=False keeps the legacy single-admin mode (tests, dev).
+    # The admin user is bootstrapped on first startup.
+    # ------------------------------------------------------------------
+    from .auth_users import AuthConfig
+    from .auth_backend import AuthBackend, SystemAdminUser, auth_exempt_path
+    from .auth_router import create_auth_router
+    from .auth_store import InMemoryUserStore, SqlUserStore, generate_auth_secret
+    from .sql_store import SqlControlPlaneStore as _SqlControlPlaneStore
+
+    auth_secret_path = Path(active_settings.auth_secret_path)
+    if active_settings.auth_enabled and not auth_secret_path.exists():
+        auth_secret_path.parent.mkdir(parents=True, exist_ok=True)
+        auth_secret_path.write_text(generate_auth_secret(), encoding="utf-8")
+        try:
+            auth_secret_path.chmod(0o600)
+        except OSError:
+            pass
+    auth_secret = (
+        auth_secret_path.read_text(encoding="utf-8").strip()
+        if auth_secret_path.exists() and auth_secret_path.read_text(encoding="utf-8").strip()
+        else generate_auth_secret()
+    )
+    active_user_store = (
+        SqlUserStore(active_store.engine)
+        if isinstance(active_store, _SqlControlPlaneStore)
+        else InMemoryUserStore()
+    )
+    active_auth_config = AuthConfig(
+        secret=auth_secret,
+        allow_self_registration=active_settings.allow_self_registration,
+        access_ttl_seconds=active_settings.auth_access_ttl_seconds,
+        refresh_ttl_days=active_settings.auth_refresh_ttl_days,
+    )
+    active_auth_backend = AuthBackend(active_user_store, active_auth_config)
+    if active_settings.auth_enabled and active_user_store.count_users() == 0:
+        admin_password = os.environ.get(active_settings.admin_password_env) or None
+        active_auth_backend.ensure_admin(
+            username=active_settings.admin_username,
+            password=admin_password,
+        )
+    app.include_router(
+        create_auth_router(
+            active_auth_backend,
+            auth_enabled=active_settings.auth_enabled,
+            allow_self_registration=active_settings.allow_self_registration,
+        )
+    )
+
+    if active_settings.auth_enabled:
+
+        @app.middleware("http")
+        async def _auth_guard(request: Request, call_next):
+            path = request.url.path
+            if auth_exempt_path(path):
+                return await call_next(request)
+            authorization = request.headers.get("authorization")
+            try:
+                active_auth_backend.resolve_bearer(authorization)
+            except Exception as exc:
+                from fastapi.responses import JSONResponse
+
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "authentication required"},
+                )
+            return await call_next(request)
+
     # Planning may involve an LLM call. Keep the exact plan shown in the Web
     # confirmation card briefly so commit does not spend a second model call
     # for the same request. The cache is intentionally process-local and

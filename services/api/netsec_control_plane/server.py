@@ -30,6 +30,12 @@ class ServerSettings(BaseModel):
     host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
     auth_enabled: bool = False
+    allow_self_registration: bool = False
+    auth_secret_path: str = "runtime/secrets/auth-secret.key"
+    auth_access_ttl_seconds: int = Field(default=3600, ge=300, le=86400)
+    auth_refresh_ttl_days: int = Field(default=7, ge=1, le=30)
+    admin_username: str = "admin"
+    admin_password_env: str = "NETSEC_ADMIN_PASSWORD"
     database_url: str | None = None
     langgraph_checkpoint_uri: str | None = None
     runtime_config_path: str = "configs/runtime.defaults.yaml"

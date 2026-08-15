@@ -1,0 +1,175 @@
+"""AuthBackend: user store + token service + current-user resolution."""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import Depends, HTTPException, Request, status
+
+from .auth_users import (
+    AuthConfig,
+    AuthTokenPair,
+    UserRecord,
+    UserStore,
+    hash_password,
+    make_user_id,
+    public_user,
+    sha256_token,
+    validate_password,
+    validate_username,
+    verify_password,
+)
+
+AUTH_EXEMPT_PREFIXES = ("/auth/", "/health", "/app", "/assets/", "/openapi.json", "/docs", "/redoc")
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class AuthBackend:
+    """Owns users, token issuance/validation and the current-user dependency."""
+
+    def __init__(self, user_store: UserStore, config: AuthConfig) -> None:
+        self.store = user_store
+        self.config = config
+
+    # ---- admin bootstrap ----
+    def ensure_admin(
+        self,
+        *,
+        username: str,
+        password: str | None,
+        role: str = "admin",
+    ) -> UserRecord:
+        existing = self.store.get_user_by_username(username)
+        if existing is not None:
+            return existing
+        normalized = validate_username(username)
+        password = password or os.environ.get("NETSEC_ADMIN_PASSWORD") or ""
+        if not password:
+            password = _generate_admin_password()
+            print(f"[auth] created default admin user '{normalized}' with generated password: {password}", flush=True)
+        validate_password(password)
+        user = UserRecord(
+            user_id=make_user_id(),
+            username=normalized,
+            password_hash=hash_password(password),
+            role=role,
+            created_at=_now(),
+            updated_at=_now(),
+        )
+        return self.store.create_user(user)
+
+    # ---- login / register / refresh ----
+    def authenticate(self, username: str, password: str) -> UserRecord:
+        user = self.store.get_user_by_username(username)
+        if user is None or not user.is_active:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="invalid credentials")
+        if not verify_password(password, user.password_hash):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="invalid credentials")
+        user.last_login_at = _now()
+        self.store.update_user(user)
+        return user
+
+    def issue_tokens(self, user: UserRecord) -> AuthTokenPair:
+        access = self.config.tokens.issue_access(user)
+        refresh = self.config.tokens.issue_refresh(user)
+        self.store.record_refresh_token(
+            sha256_token(refresh),
+            user_id=user.user_id,
+            expires_at=self.config.tokens.refresh_expires_at(refresh),
+        )
+        return AuthTokenPair(access_token=access, refresh_token=refresh)
+
+    def register_user(self, username: str, password: str, *, role: str = "user", email: str = "") -> UserRecord:
+        if not self.config.allow_self_registration:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, detail="self-registration is disabled")
+        normalized = validate_username(username)
+        validate_password(password)
+        if self.store.get_user_by_username(normalized) is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, detail="username already exists")
+        user = UserRecord(
+            user_id=make_user_id(),
+            username=normalized,
+            password_hash=hash_password(password),
+            role=role,
+            email=email,
+            created_at=_now(),
+            updated_at=_now(),
+        )
+        return self.store.create_user(user)
+
+    def refresh_access(self, refresh_token: str) -> AuthTokenPair:
+        token_hash = sha256_token(refresh_token)
+        if not self.store.refresh_token_valid(token_hash):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="invalid refresh token")
+        try:
+            payload = self.config.tokens.decode(refresh_token, expected_type="refresh")
+        except Exception as exc:
+            self.store.revoke_refresh_token(token_hash)
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="invalid refresh token") from exc
+        user = self.store.get_user_by_id(str(payload.get("sub") or ""))
+        if user is None or not user.is_active:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="user unavailable")
+        # rotate: revoke the presented token, issue a new pair
+        self.store.revoke_refresh_token(token_hash)
+        return self.issue_tokens(user)
+
+    def logout(self, refresh_token: str) -> None:
+        self.store.revoke_refresh_token(sha256_token(refresh_token))
+
+    def create_user_admin(self, *, username: str, password: str, role: str = "user", email: str = "") -> UserRecord:
+        normalized = validate_username(username)
+        validate_password(password)
+        if role not in {"admin", "user", "viewer"}:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="invalid role")
+        if self.store.get_user_by_username(normalized) is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, detail="username already exists")
+        user = UserRecord(
+            user_id=make_user_id(),
+            username=normalized,
+            password_hash=hash_password(password),
+            role=role,
+            email=email,
+            created_at=_now(),
+            updated_at=_now(),
+        )
+        return self.store.create_user(user)
+
+    # ---- current-user resolution ----
+    def resolve_bearer(self, authorization: str | None) -> UserRecord:
+        if not authorization or not authorization.lower().startswith("bearer "):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="missing bearer token")
+        token = authorization.split(" ", 1)[1].strip()
+        try:
+            payload = self.config.tokens.decode(token, expected_type="access")
+        except Exception as exc:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="invalid or expired token") from exc
+        user = self.store.get_user_by_id(str(payload.get("sub") or ""))
+        if user is None or not user.is_active:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="user unavailable")
+        return user
+
+
+class SystemAdminUser:
+    """Legacy no-auth mode: every request acts as the system admin."""
+
+    def __init__(self, username: str = "admin") -> None:
+        self.user_id = "system-admin"
+        self.username = username
+        self.role = "admin"
+        self.email = ""
+        self.is_active = True
+
+
+def auth_exempt_path(path: str) -> bool:
+    return any(path.startswith(prefix) for prefix in AUTH_EXEMPT_PREFIXES)
+
+
+def _generate_admin_password() -> str:
+    import secrets
+
+    return secrets.token_urlsafe(18)

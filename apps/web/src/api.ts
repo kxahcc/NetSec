@@ -1,3 +1,4 @@
+import { getAccessToken, refreshSession } from "./auth";
 const API_BASE_STORAGE_KEY = "netsec.v2.apiBase";
 const API_BASE_MIGRATION_KEY = "netsec.v2.apiBase.default-port-migrated";
 export const API_BASE_CHANGED_EVENT = "netsec:v2-api-base-changed";
@@ -120,13 +121,23 @@ function errorMessage(payload: unknown, fallback: string): string {
 }
 
 export async function requestJson<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(apiUrl(path), {
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers || {}),
-    },
-    ...options,
-  });
+  const headers = new Headers(options.headers || {});
+  if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const token = getAccessToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(apiUrl(path), { ...options, headers });
+  if (response.status === 401 && !path.startsWith("/auth/")) {
+    // Session expired: try a refresh once, then surface an auth-required error.
+    if (await refreshSession()) {
+      const retryHeaders = new Headers(headers);
+      const retryToken = getAccessToken();
+      if (retryToken) retryHeaders.set("Authorization", `Bearer ${retryToken}`);
+      const retry = await fetch(apiUrl(path), { ...options, headers: retryHeaders });
+      if (retry.ok) return (await retry.json()) as T;
+      throw new Error("Session expired. Please sign in again.");
+    }
+    throw new Error("Session expired. Please sign in again.");
+  }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(errorMessage(payload, `HTTP ${response.status}`));
