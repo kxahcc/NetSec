@@ -2078,6 +2078,18 @@ def _build_nuclei_safe_templates(tool: ToolSpec, args: dict[str, Any]) -> list[s
     tags = args.get("tags")
     if tags:
         command.extend(["-tags", _csv(tags)])
+    headers = args.get("headers")
+    if headers:
+        if isinstance(headers, dict):
+            for header_key, header_value in headers.items():
+                command.extend(["-H", f"{header_key}: {header_value}"])
+        elif isinstance(headers, str):
+            for line in str(headers).splitlines():
+                if ":" in line:
+                    command.extend(["-H", line.strip()])
+    cookie = args.get("cookie")
+    if cookie:
+        command.extend(["-H", f"Cookie: {cookie}"])
     return command
 
 
@@ -2697,7 +2709,8 @@ def _build_command_template(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan
     if binary != tool.binary:
         raise ToolExecutionError(f"Template binary {binary} does not match registered binary {tool.binary}")
 
-    values = _template_values(tool, args, parts=template)
+    shell_metachar_exempt = frozenset(str(item) for item in (tool.policy.get("shell_metachar_exempt") or ()))
+    values = _template_values(tool, args, parts=template, shell_metachar_exempt=shell_metachar_exempt)
     argv = [_render_template_arg(part, values, secret_fields=set()) for part in template]
     display_values = dict(values)
     secret_fields = {str(field) for field in tool.policy.get("secret_fields") or []}
@@ -2715,7 +2728,9 @@ def _build_command_template(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan
         if not isinstance(parts, list):
             raise ToolExecutionError(f"policy.optional_args.{key} must be a list")
         optional_values = dict(values)
-        optional_values.update(_template_values(tool, args, parts=parts))
+        optional_values.update(
+            _template_values(tool, args, parts=parts, shell_metachar_exempt=shell_metachar_exempt)
+        )
         optional_display_values = dict(display_values)
         optional_display_values.update(
             {
@@ -2724,7 +2739,9 @@ def _build_command_template(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan
             }
         )
         argv.extend(_render_template_arg(part, optional_values, secret_fields=set()) for part in parts)
-        display_argv.extend(_render_template_arg(part, optional_display_values, secret_fields=secret_fields) for part in parts)
+        display_argv.extend(
+            _render_template_arg(part, optional_display_values, secret_fields=secret_fields) for part in parts
+        )
 
     return CommandPlan(argv=argv, display_argv=display_argv)
 
@@ -2769,6 +2786,19 @@ def _build_ffuf_content_discovery(tool: ToolSpec, args: dict[str, Any]) -> list[
     ]
     if args.get("rate_limit"):
         command.extend(["-rate", str(args["rate_limit"])])
+    if args.get("method"):
+        command.extend(["-X", str(args["method"])])
+    headers = args.get("headers")
+    if headers:
+        if isinstance(headers, dict):
+            for header_key, header_value in headers.items():
+                command.extend(["-H", f"{header_key}: {header_value}"])
+        elif isinstance(headers, str):
+            for line in str(headers).splitlines():
+                if ":" in line:
+                    command.extend(["-H", line.strip()])
+    if args.get("cookie"):
+        command.extend(["-b", str(args["cookie"])])
     return command
 
 
@@ -2849,7 +2879,13 @@ def _registration_template_for_request(*, binary: str, tool_id: str) -> dict[str
     return None
 
 
-def _template_values(tool: ToolSpec, args: dict[str, Any], *, parts: list[Any]) -> dict[str, str]:
+def _template_values(
+    tool: ToolSpec,
+    args: dict[str, Any],
+    *,
+    parts: list[Any],
+    shell_metachar_exempt: frozenset[str] = frozenset(),
+) -> dict[str, str]:
     defaults = tool.policy.get("defaults") or {}
     if defaults and not isinstance(defaults, dict):
         raise ToolExecutionError("policy.defaults must be a mapping")
@@ -2872,7 +2908,7 @@ def _template_values(tool: ToolSpec, args: dict[str, Any], *, parts: list[Any]) 
             value = _resolve_template_path(key, str(raw_value))
         else:
             value = str(raw_value)
-        values[key] = _safe_template_value(key, value)
+        values[key] = _safe_template_value(key, value, shell_metachar_exempt=shell_metachar_exempt)
     return values
 
 
@@ -2940,8 +2976,14 @@ def _looks_like_approved_kali_wordlist(value: str) -> bool:
     return any(normalized.startswith(prefix) for prefix in approved_prefixes)
 
 
-def _safe_template_value(key: str, value: str) -> str:
-    if any(token in value for token in ("\x00", "\n", "\r", ";", "&", "|", "`", "$(", ">", "<")):
+def _safe_template_value(key: str, value: str, *, shell_metachar_exempt: frozenset[str] = frozenset()) -> str:
+    # argv is passed directly to the tool (no shell), so request-body style
+    # fields such as sqlmap --data legitimately contain '&'. Only keys the
+    # tool policy explicitly exempts may carry those characters; everything
+    # else keeps the strict shell-metacharacter guard.
+    if key not in shell_metachar_exempt and any(
+        token in value for token in ("\x00", "\n", "\r", ";", "&", "|", "`", "$(", ">", "<")
+    ):
         raise ToolExecutionError(f"Unsafe template value for {key}")
     if key in {"level", "risk", "depth", "rate_limit", "hash_mode"}:
         try:

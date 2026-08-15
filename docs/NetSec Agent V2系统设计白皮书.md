@@ -1033,7 +1033,7 @@ Windows 验证可以证明工程结构和理论流程收口，但不能替代 Ka
 | `--auth-enabled` | 开启用户认证：除 `/auth/*`、`/health`、静态资源外，所有 API 要求 Bearer token | 关（开发/测试） |
 | `--allow-self-registration` | 允许访客自助注册；关闭时仅 admin 创建用户 | 关 |
 | `NETSEC_ADMIN_PASSWORD` | 仅首次引导使用：用户表为空时用它创建 admin；用户已存在时忽略（即使值与当前密码不同，也绝不隐式改密） | 无 |
-| `--dev-default-admin-password`（或 `NETSEC_DEV_ADMIN_DEFAULT=1`） | 显式本地开发默认：首次引导创建 `admin`/`admin123123`（仅回环绑定，可绕过 8 位规则）；已有用户时忽略 | 关 |
+| `--dev-default-admin-password`（或 `NETSEC_DEV_ADMIN_DEFAULT=1`） | 显式本地开发默认：首次引导创建 `admin`/`admin123`（仅回环绑定，可绕过 8 位规则）；已有用户时忽略 | 关 |
 | `--reset-admin-password [新密码]` | 显式重置已有 admin 密码（仅回环绑定，最少 8 位），执行后退出，不启动服务 | 无 |
 | `--host` | 绑定地址；非回环地址（0.0.0.0 等）必须配合 `--auth-enabled` | 127.0.0.1 |
 | `runtime/secrets/auth-secret.key` | JWT 签名密钥，首次启动自动生成，权限 0600 | 自动生成 |
@@ -1083,12 +1083,3 @@ Knowledge：上传/URL 导入的文档按请求用户绑定 owner（`global` / `
 - 密码强度：8–200 位校验；注册开关默认关闭。
 - CSRF：JWT 走 `Authorization: Bearer`，不依赖 Cookie，天然免疫 CSRF。
 - 审计与限速：登录失败按用户名+IP 滑动窗口限速（默认 10 次/15 分钟，可配置）；`auth.*` 事件（登录/失败/登出/注册/用户创建/更新/删除/会话吊销）写入 append-only `runtime/state/auth-audit.jsonl`，admin 通过 `GET /auth/audit` 查询；admin 可吊销任意用户全部会话。
-
-### 23.7 实施状态
-
-| 阶段 | 内容 | 状态 |
-| --- | --- | --- |
-| 阶段 A | 认证基础设施（用户表、JWT+刷新、argon2、admin 引导、前端登录门、用户管理 CRUD） | 已实施 |
-| 阶段 B | 数据隔离（owner 字段、属主过滤、中间件校验、系统主体 token、缓存分区） | 已实施 |
-| 阶段 C | 共享资源命名空间（Skills 用户覆盖层、Knowledge owner 分区与检索过滤） | 已实施 |
-| 阶段 D | 权限治理增强（auth.* 审计、登录限速、会话吊销） | 已实施 |

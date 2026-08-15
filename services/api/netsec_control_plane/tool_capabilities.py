@@ -389,7 +389,19 @@ def build_agent_tool_catalog(
     required = set(required_tool_ids or ()) | _DEFAULT_REQUIRED_CATALOG_IDS | role_required
 
     def _prioritized(rows: Iterable[AgentToolCapability]) -> tuple[AgentToolCapability, ...]:
-        return tuple(sorted(rows, key=lambda tool: tool.tool_id not in required))
+        # Role-scoped scenario tools (sqlmap/ffuf/zap/browser/payload/curl)
+        # sort ahead of the generic coordination set so validation nodes see
+        # them in the first catalog slots and summary/intent windows.
+        return tuple(
+            sorted(
+                rows,
+                key=lambda tool: (
+                    tool.tool_id not in role_required,
+                    tool.tool_id not in required,
+                    tool.tool_id,
+                ),
+            )
+        )
 
     callable_tools = _prioritized(tool for tool in deduped_target_tools if tool.callable)[:max_tools]
     gated_tools = _prioritized(

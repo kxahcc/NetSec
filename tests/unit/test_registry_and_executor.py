@@ -2489,3 +2489,67 @@ def test_chain_validation_tools_registered_and_built() -> None:
     assert hydra_plan.argv[0] == "hydra"
     assert "-L" in hydra_plan.argv
     assert "/tmp/users.txt" in hydra_plan.argv
+
+
+def test_sqlmap_adapter_accepts_authenticated_request_context() -> None:
+    """The sqlmap adapter must express method/data/cookie/headers so the model
+    can validate CSRF-protected authenticated forms instead of falling back to
+    hand-written curl/bash."""
+    import sys
+    from pathlib import Path as P
+    sys.path.insert(0, str(P(__file__).resolve().parents[2] / "agent"))
+    from core.executor import _build_command_template
+    from core.tool_discovery import REGISTRATION_TEMPLATES
+
+    tool = REGISTRATION_TEMPLATES["sqlmap"]
+    plan = _build_command_template(
+        type("ToolSpec", (), {"id": "sqlmap_safe_probe", "binary": "sqlmap", "policy": tool["policy"]})(),
+        {
+            "url": "http://target/login.php",
+            "method": "POST",
+            "data": "username=admin&password=pass&user_token=abc",
+            "cookie": "PHPSESSID=deadbeef; security=low",
+            "headers": "X-Requested-With: XMLHttpRequest",
+            "level": 1,
+            "risk": 1,
+        },
+    )
+    argv = plan.argv
+    assert "--method" in argv and "POST" in argv
+    assert "--data" in argv and "username=admin" in argv[argv.index("--data") + 1]
+    assert "--cookie" in argv and "PHPSESSID=deadbeef" in argv[argv.index("--cookie") + 1]
+    assert "--headers" in argv
+    # cookie is redacted from display
+    display = " ".join(plan.display_argv)
+    assert "PHPSESSID=deadbeef" not in display
+
+
+def test_ffuf_and_nuclei_adapters_accept_headers_and_cookie() -> None:
+    import sys
+    from pathlib import Path as P
+    sys.path.insert(0, str(P(__file__).resolve().parents[2] / "agent"))
+    from core.executor import _build_ffuf_content_discovery, _build_nuclei_safe_templates
+    from core.tool_discovery import REGISTRATION_TEMPLATES
+
+    ffuf = type("ToolSpec", (), {"id": "ffuf_content_discovery", "binary": "ffuf", "policy": {}})()
+    ffuf_cmd = _build_ffuf_content_discovery(
+        ffuf,
+        {
+            "url_template": "http://target/config/FUZZ",
+            "wordlist": ["admin", "backup"],
+            "method": "GET",
+            "headers": "Authorization: Bearer x",
+            "cookie": "session=abc",
+        },
+    )
+    assert "-X" in ffuf_cmd and "GET" in ffuf_cmd
+    assert "-H" in ffuf_cmd and "Authorization: Bearer x" in ffuf_cmd
+    assert "-b" in ffuf_cmd and "session=abc" in ffuf_cmd
+
+    nuclei = type("ToolSpec", (), {"id": "nuclei_safe_templates", "binary": "nuclei", "policy": {}})()
+    nuclei_cmd = _build_nuclei_safe_templates(
+        nuclei,
+        {"target": "http://target", "headers": "X-Test: 1", "cookie": "session=abc"},
+    )
+    assert "-H" in nuclei_cmd and "X-Test: 1" in nuclei_cmd
+    assert "Cookie: session=abc" in nuclei_cmd

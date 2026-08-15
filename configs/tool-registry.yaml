@@ -1221,9 +1221,12 @@ tools:
     input_schema:
       url_template: url_with_fuzz_marker
       wordlist: path_to_wordlist_file_or_inline_list (e.g. ["admin","config","backup"] or "admin,config,backup"; omit to use the default common.txt)
+      method: optional_enum_GET_POST_PUT
+      headers: optional_string
+      cookie: optional_string
       rate_limit: optional_integer
       timeout_seconds: optional_integer
-      description: Fuzz paths/params with the target URL containing a FUZZ marker; inline lists are written to a temp wordlist automatically.
+      description: Fuzz paths/params with the target URL containing a FUZZ marker; inline lists are written to a temp wordlist automatically. Pass method/headers/cookie when the endpoint requires an authenticated session.
     output_parser: ffuf_json_parser
     policy:
       defaults:
@@ -1311,6 +1314,8 @@ tools:
       target: url_or_host
       severity_allowlist: severity_list
       tags: optional_tag_list
+      headers: optional_string
+      cookie: optional_string
     output_parser: nuclei_jsonl_parser
     notes: Nuclei validation profile. In safe_mode use fingerprint/info/low templates; in manual_review higher-risk templates require a human gate; in open_mode the model may choose scoped templates while evidence and audit remain strict.
     policy:
@@ -1871,15 +1876,28 @@ tools:
     requires_policy_decision: true
     input_schema:
       url: url
+      method: optional_enum_GET_POST_PUT
+      data: optional_string
+      cookie: optional_string
+      headers: optional_string
       level: optional_integer
       risk: optional_integer
+      timeout_seconds: optional_integer
     output_parser: generic_command_summary
-    notes: SQL injection validation adapter. High-risk options should be explicit in arguments or extra_args so PolicyEngine can classify them; safe_mode blocks target control, manual_review gates, open_mode allows scoped execution with evidence/audit.
+    notes: SQL injection validation adapter. Pass method/data/cookie/headers so authenticated and CSRF-protected forms can be expressed; high-risk options should be explicit so PolicyEngine can classify them; safe_mode blocks target control, manual_review gates, open_mode allows scoped execution with evidence/audit.
     policy:
       command_template: [sqlmap, "-u", "{url}", "--batch", "--smart", "--level", "{level}", "--risk", "{risk}"]
       defaults:
         level: "1"
         risk: "1"
+      optional_args:
+        method: ["--method", "{method}"]
+        data: ["--data", "{data}"]
+        cookie: ["--cookie", "{cookie}"]
+        headers: ["--headers", "{headers}"]
+        timeout_seconds: ["--timeout", "{timeout_seconds}"]
+      secret_fields: [cookie]
+      shell_metachar_exempt: [data, cookie, headers]
 
   - id: wpscan_fingerprint
     binary: wpscan
