@@ -1074,10 +1074,12 @@ def _run_claimed_task_impl(
                     "role": "user",
                     "content": (
                         "Contract repair mode: the previous final response was missing evidence-backed contract "
-                        "fields (channel verdicts / evidence refs / coverage). Tool calls ARE enabled in this "
-                        "segment: execute the missing bounded probes now (e.g. sqlmap_safe_probe for sqli "
-                        "channels, ffuf/curl for discovery, browser_verify for rendered pages), record the "
-                        "target-bound evidence refs, then emit the complete final JSON contract."
+                        "fields. FIRST re-emit the contract from observations already recorded, generating the "
+                        "required stable ids (e.g. command_primitive:<id>, l5_impact:<id>) and citing the "
+                        "tool-envelope evidence_ref_ids you already have - do not re-run completed probes. "
+                        "Only execute a NEW bounded probe if you genuinely lack the evidence (e.g. sqlmap_safe_probe "
+                        "for sqli, ffuf/curl for discovery, browser_verify for rendered pages); then record its "
+                        "target-bound evidence refs and emit the complete final JSON contract."
                     ),
                 }
             )
@@ -6853,6 +6855,13 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "poc_strategy_refs": ["poc_strategy:<stable-id>"],
                 "poc_strategies": [{"id": "poc_strategy:<id>", "tool": "...", "safety_gate": "..."}],
             },
+            "node_scope": (
+                "Strategy selection ONLY: do not execute target probes here. Use the L3/access evidence "
+                "already in your observations. Do not call curl/nmap/sqlmap/ffuf/kali_bash/tool_call or "
+                "re-read artifacts you have already seen (they are in the observation context). If you "
+                "need one tool's exact parameters, call tool_detail once. Emit poc_strategies with tool, "
+                "safety_gate and explicit evidence requirements, then finish."
+            ),
         }
     if node_id == "command_primitive_verification":
         return {
