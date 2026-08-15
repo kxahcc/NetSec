@@ -615,6 +615,8 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
                 *common_intel,
                 "nmap_scan",
                 "test_identity_read",
+                "external_mcp:cve:attackerkb_assess",
+                "external_mcp:cve:circl_cve",
             )
         if current_phase == "l3_safe_validation":
             return (
@@ -630,6 +632,8 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
                 "secret_scan_run",
                 "api_contract_plan",
                 "test_identity_read",
+                "external_mcp:cve:attackerkb_assess",
+                "external_mcp:cve:circl_cve",
             )
         if current_phase == "poc_strategy_selection":
             return (
