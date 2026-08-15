@@ -31,7 +31,7 @@ NetSec Agent V2 只用于明确授权的域名、IP、CIDR、服务、靶场或�
 当控制面以 `--auth-enabled` 启动（多人使用或对外部署）：
 
 1. 打开 `http://127.0.0.1:8000/app/`，未登录会显示登录页。
-2. 使用 admin 账户登录。admin 只在首次启动（用户表为空）时引导：部署者可设置 `NETSEC_ADMIN_PASSWORD`，或本地开发以 `--dev-default-admin-password` 启动得到 `admin`/`admin`；生产未设置环境变量时生成强随机密码并在控制台打印一次。
+2. 使用 admin 账户登录。admin 只在首次启动（用户表为空）时引导：部署者可设置 `NETSEC_ADMIN_PASSWORD`，或本地开发以 `--dev-default-admin-password` 启动得到 `admin`/`admin123123`；生产未设置环境变量时生成强随机密码并在控制台打印一次。
 3. 已有 admin 的密码不会被重启、环境变量或开发默认值隐式重置；忘记密码时由部署者在回环环境执行 `--reset-admin-password <新密码>` 显式重置。
 4. admin 登录后，在“设置 > 用户管理”创建其他用户（用户名、初始密码、角色、邮箱）。
 5. 若部署开启 `--allow-self-registration`，登录页会出现“注册”入口，访客可自助创建账号。

@@ -75,7 +75,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.getenv("NETSEC_DEV_ADMIN_DEFAULT") in {"1", "true", "yes", "on"},
         help=(
             "Bootstrap the first admin with the local development password "
-            "admin/admin (loopback bind only; ignored once the user exists). "
+            "admin/admin123 (loopback bind only; ignored once the user exists). "
             "Equivalent env: NETSEC_DEV_ADMIN_DEFAULT=1"
         ),
     )

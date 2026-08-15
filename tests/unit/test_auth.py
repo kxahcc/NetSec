@@ -439,7 +439,7 @@ def test_existing_admin_never_reset_by_restart_or_env_change(monkeypatch: pytest
             ),
         )
     )
-    assert dev_client.post("/auth/login", json={"username": "admin", "password": "admin"}).status_code == 401
+    assert dev_client.post("/auth/login", json={"username": "admin", "password": "admin123"}).status_code == 401
     assert dev_client.post("/auth/login", json={"username": "admin", "password": "FirstPass123!"}).status_code == 200
     dev_client.close()
     restarted.close()
@@ -447,7 +447,7 @@ def test_existing_admin_never_reset_by_restart_or_env_change(monkeypatch: pytest
 
 def test_dev_default_admin_password_only_on_first_bootstrap(monkeypatch: pytest.MonkeyPatch) -> None:
     client = _client_custom(monkeypatch, auth_enabled=True, admin_password=None, dev_default_admin_password=True)
-    login = client.post("/auth/login", json={"username": "admin", "password": "admin"})
+    login = client.post("/auth/login", json={"username": "admin", "password": "admin123"})
     assert login.status_code == 200, login.text
 
 

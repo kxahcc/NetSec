@@ -80,9 +80,10 @@ class AuthBackend:
             password = env_password
             source = "NETSEC_ADMIN_PASSWORD"
         elif dev_default_allowed:
-            # Explicit local-development default, bypasses the 8-char rule.
-            password = "admin"
-            source = "local development default (admin/admin)"
+            # Explicit local-development default; satisfies the 8-char rule so
+            # the Web login form accepts it unchanged.
+            password = "admin123"
+            source = "local development default (admin/admin123)"
         else:
             # Production fallback: strong random password printed once.
             password = _generate_admin_password()

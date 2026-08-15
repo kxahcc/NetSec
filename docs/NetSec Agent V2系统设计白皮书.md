@@ -1033,7 +1033,7 @@ Windows 验证可以证明工程结构和理论流程收口，但不能替代 Ka
 | `--auth-enabled` | 开启用户认证：除 `/auth/*`、`/health`、静态资源外，所有 API 要求 Bearer token | 关（开发/测试） |
 | `--allow-self-registration` | 允许访客自助注册；关闭时仅 admin 创建用户 | 关 |
 | `NETSEC_ADMIN_PASSWORD` | 仅首次引导使用：用户表为空时用它创建 admin；用户已存在时忽略（即使值与当前密码不同，也绝不隐式改密） | 无 |
-| `--dev-default-admin-password`（或 `NETSEC_DEV_ADMIN_DEFAULT=1`） | 显式本地开发默认：首次引导创建 `admin`/`admin`（仅回环绑定，可绕过 8 位规则）；已有用户时忽略 | 关 |
+| `--dev-default-admin-password`（或 `NETSEC_DEV_ADMIN_DEFAULT=1`） | 显式本地开发默认：首次引导创建 `admin`/`admin123123`（仅回环绑定，可绕过 8 位规则）；已有用户时忽略 | 关 |
 | `--reset-admin-password [新密码]` | 显式重置已有 admin 密码（仅回环绑定，最少 8 位），执行后退出，不启动服务 | 无 |
 | `--host` | 绑定地址；非回环地址（0.0.0.0 等）必须配合 `--auth-enabled` | 127.0.0.1 |
 | `runtime/secrets/auth-secret.key` | JWT 签名密钥，首次启动自动生成，权限 0600 | 自动生成 |
@@ -1045,7 +1045,7 @@ Windows 验证可以证明工程结构和理论流程收口，但不能替代 Ka
 - 密码使用 argon2id 哈希存储，不保存明文。
 - 登录签发短期 Access Token（JWT，默认 1 小时）+ 长期 Refresh Token（默认 7 天，服务端哈希存储）。
 - 刷新令牌每次使用都轮换：旧令牌吊销、签发新对；登出与删除用户都会吊销对应令牌。
-- 首次启动（认证模式下用户表为空）自动引导 `admin` 账户，密码优先级：`NETSEC_ADMIN_PASSWORD`（校验 8 位以上）> 显式开发默认 `admin`/`admin`（需 `--dev-default-admin-password` 且回环绑定）> 生产模式强随机密码（仅在控制台打印一次，不落盘、不进日志，且登录后不设弱默认）。
+- 首次启动（认证模式下用户表为空）自动引导 `admin` 账户，密码优先级：`NETSEC_ADMIN_PASSWORD`（校验 8 位以上）> 显式开发默认 `admin`/`admin123123`（需 `--dev-default-admin-password` 且回环绑定）> 生产模式强随机密码（仅在控制台打印一次，不落盘、不进日志，且登录后不设弱默认）。
 - 已有 admin 账户绝不被隐式重置：重启、改变 `NETSEC_ADMIN_PASSWORD` 或开启开发默认都不会触碰已存在用户，只会打印“忽略”警告；忘记密码必须显式执行 `--reset-admin-password`。
 - 前端 AuthGate 在加载任何产品页面前检查 `/auth/status`；服务器判定会话无效时清理本地会话并回到登录页。
 - 内部服务（嵌入式 Worker daemon）使用长期系统主体 token 调用控制面，避免自调用被认证中间件拦截。
