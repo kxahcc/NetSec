@@ -228,7 +228,25 @@ TEI 容器加载 `BAAI/bge-reranker-v2-m3`，监听 `127.0.0.1:8081`。首次启
 
 ### 17.1 启动控制面和 Web
 
-激活虚拟环境后运行 `python -m netsec_control_plane --host 127.0.0.1 --port 8000`。控制面启动时自动拉起嵌入式 Worker 与维护任务。Web 访问 `http://127.0.0.1:8000/app/`。
+激活虚拟环境后运行控制面。控制面启动时自动拉起嵌入式 Worker 与维护任务。Web 访问 `http://127.0.0.1:8000/app/`。
+
+开发/单机模式（无登录，默认）：
+
+```bash
+python -m netsec_control_plane --host 127.0.0.1 --port 8000
+```
+
+多人使用或对外部署（强制登录）：
+
+```bash
+NETSEC_ADMIN_PASSWORD='<强密码>' \
+  python -m netsec_control_plane --host 127.0.0.1 --port 8000 --auth-enabled
+```
+
+- `--auth-enabled`：开启用户认证，未登录不可访问任何页面/API；admin 账户首次启动自动引导，密码来自 `NETSEC_ADMIN_PASSWORD`（未设置则自动生成并打印一次到启动日志）。
+- `--allow-self-registration`：可选追加，开放访客自助注册；默认关闭，由 admin 在 Web“设置 > 用户管理”创建用户。
+- 对外绑定非回环地址（如 `--host 0.0.0.0`）时 `--auth-enabled` 为强制要求，未开启会拒绝启动（fail-closed）。
+- 认证模式下内部 Worker daemon 使用系统主体令牌自调用，无需额外配置。
 
 ### 17.2 Kali 关机重启后的恢复
 
@@ -250,7 +268,7 @@ Kali 控制面默认监听回环。Windows 浏览器通过 SSH tunnel 访问：`
 
 ### 19.1 语言和基本状态
 
-选择中文或 English；确认顶部状态无连接失败。
+若以 `--auth-enabled` 启动，先使用 admin 账户登录（或由部署者创建账号），再开始配置。选择中文或 English；确认顶部状态无连接失败。
 
 ### 19.2 风险模式
 

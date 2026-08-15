@@ -78,12 +78,22 @@ class UrlLibJsonHttpClient:
         max_retries: int = 3,
         backoff_base_seconds: float = 0.5,
         backoff_max_seconds: float = 8.0,
+        bearer_token: str | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
         self.max_retries = max(0, int(max_retries))
         self.backoff_base_seconds = backoff_base_seconds
         self.backoff_max_seconds = backoff_max_seconds
+        self.bearer_token = bearer_token
+
+    def _headers(self) -> dict[str, str]:
+        headers = {}
+        if self.bearer_token:
+            headers["Authorization"] = (
+                self.bearer_token if self.bearer_token.lower().startswith("bearer ") else f"Bearer {self.bearer_token}"
+            )
+        return headers
 
     def _raise_with_body(self, exc: HTTPError, url: str) -> None:
         """Re-raise an HTTP error carrying the server response body.
@@ -107,13 +117,13 @@ class UrlLibJsonHttpClient:
         req = urllib_request.Request(
             f"{self.base_url}{path}",
             data=body,
-            headers={"Content-Type": "application/json"},
+            headers={**{"Content-Type": "application/json"}, **self._headers()},
             method="POST",
         )
         return self._request_with_retry(req)
 
     def get_json(self, path: str) -> dict[str, Any]:
-        req = urllib_request.Request(f"{self.base_url}{path}", method="GET")
+        req = urllib_request.Request(f"{self.base_url}{path}", headers=self._headers(), method="GET")
         return self._request_with_retry(req)
 
     def _request_with_retry(self, req: urllib_request.Request) -> dict[str, Any]:

@@ -230,6 +230,7 @@ class SqlControlPlaneStore:
             )
             _reconcile_web_assessment_columns(conn)
             _reconcile_engagement_demo_column(conn)
+            _reconcile_engagement_owner_column(conn)
             current_version = conn.execute(
                 select(control_plane_metadata.c.value).where(control_plane_metadata.c.key == "schema_version")
             ).scalar_one_or_none()
@@ -288,10 +289,9 @@ class SqlControlPlaneStore:
         with self.engine.begin() as conn:
             stmt = select(engagements).order_by(engagements.c.created_at, engagements.c.engagement_id)
             if owner_user_id is not None:
-                stmt = stmt.where(
-                    (engagements.c.owner_user_id == owner_user_id)
-                    | (engagements.c.owner_user_id.is_(None))
-                )
+                # NULL owner means system/admin-owned (legacy data and
+                # admin-created engagements); regular users only see their own.
+                stmt = stmt.where(engagements.c.owner_user_id == owner_user_id)
             rows = conn.execute(stmt).mappings()
             return tuple(
                 EngagementRecord(
@@ -1180,6 +1180,22 @@ def _reconcile_engagement_demo_column(conn: Connection) -> None:
         )
         return
     conn.execute(text("ALTER TABLE control_plane_engagements ADD COLUMN demo_mode BOOLEAN NOT NULL DEFAULT 0"))
+
+
+def _reconcile_engagement_owner_column(conn: Connection) -> None:
+    """Idempotently add the multi-tenant owner column to legacy engagement tables.
+
+    Fresh databases get the column from the table definition; existing
+    SQLite/PostgreSQL databases created before multi-tenant isolation need an
+    ALTER TABLE so ``create_engagement(..., owner_user_id=...)`` does not fail.
+    Existing rows keep NULL owner, which the platform treats as system/admin
+    owned data.
+    """
+
+    columns = {column["name"] for column in inspect(conn).get_columns("control_plane_engagements")}
+    if "owner_user_id" in columns:
+        return
+    conn.execute(text("ALTER TABLE control_plane_engagements ADD COLUMN owner_user_id VARCHAR(120)"))
 
 
 def _add_json_column_if_missing(conn: Connection, columns: set[str], column_name: str) -> None:

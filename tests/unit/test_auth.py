@@ -197,3 +197,100 @@ def test_non_admin_cannot_update_or_delete_users() -> None:
     erin_headers = {"Authorization": f"Bearer {erin_login.json()['tokens']['access_token']}"}
     assert client.patch(f"/auth/users/{uid}", json={"role": "admin"}, headers=erin_headers).status_code == 403
     assert client.delete(f"/auth/users/{uid}", headers=erin_headers).status_code == 403
+
+
+
+def _register(client: TestClient, username: str, password: str) -> str:
+    resp = client.post("/auth/register", json={"username": username, "password": password})
+    assert resp.status_code == 200, resp.text
+    return resp.json()["tokens"]["access_token"]
+
+
+def _create_engagement(client: TestClient, token: str, engagement_id: str) -> None:
+    resp = client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def test_regular_user_only_sees_own_engagements_and_legacy_null_owner_is_admin_only() -> None:
+    client = _client(auth_enabled=True, allow_self_registration=True)
+    admin_login = client.post("/auth/login", json={"username": "admin", "password": "AdminPass123!"})
+    admin_token = admin_login.json()["tokens"]["access_token"]
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+    alice_token = _register(client, "alice", "AlicePass123!")
+    alice_headers = {"Authorization": f"Bearer {alice_token}"}
+
+    # admin-created engagement carries NULL owner (system/admin-owned)
+    _create_engagement(client, admin_token, "eng-admin-null")
+    # alice-created engagement carries alice as owner
+    _create_engagement(client, alice_token, "eng-alice-1")
+
+    alice_list = client.get("/engagements", headers=alice_headers)
+    assert alice_list.status_code == 200
+    assert [e["engagement_id"] for e in alice_list.json()["engagements"]] == ["eng-alice-1"]
+
+    admin_list = client.get("/engagements", headers=admin_headers)
+    assert {e["engagement_id"] for e in admin_list.json()["engagements"]} == {"eng-admin-null", "eng-alice-1"}
+
+    # detail/events/quotas of admin-owned engagement are invisible to alice
+    assert client.get("/engagements/eng-admin-null/events", headers=alice_headers).status_code == 404
+    assert client.get("/engagements/eng-admin-null/quotas", headers=alice_headers).status_code == 404
+    # alice can read her own engagement chain
+    assert client.get("/engagements/eng-alice-1/events", headers=alice_headers).status_code == 200
+    assert client.get("/engagements/eng-alice-1/quotas", headers=alice_headers).status_code == 200
+
+
+def test_regular_user_cannot_access_another_users_engagement_chain() -> None:
+    client = _client(auth_enabled=True, allow_self_registration=True)
+    alice_token = _register(client, "alice2", "AlicePass123!")
+    bob_token = _register(client, "bob2", "BobPass123!")
+    _create_engagement(client, alice_token, "eng-alice-2")
+    _create_engagement(client, bob_token, "eng-bob-2")
+
+    alice_headers = {"Authorization": f"Bearer {alice_token}"}
+    bob_headers = {"Authorization": f"Bearer {bob_token}"}
+
+    # bob cannot read alice's assets, missions, agent runtime or reports chain
+    for path in (
+        "/engagements/eng-alice-2/assets",
+        "/engagements/eng-alice-2/events",
+        "/engagements/eng-alice-2/host-runs",
+        "/engagements/eng-alice-2/agent-runtime",
+        "/engagements/eng-alice-2/missions",
+        "/engagements/eng-alice-2/evidence",
+        "/engagements/eng-alice-2/agent-conversations",
+        "/engagements/eng-alice-2/analytics",
+    ):
+        assert client.get(path, headers=bob_headers).status_code == 404, path
+
+    # bob can access his own chains
+    assert client.get("/engagements/eng-bob-2/assets", headers=bob_headers).status_code == 200
+    assert client.get("/engagements/eng-bob-2/events", headers=bob_headers).status_code == 200
+
+    # global conversation list is owner-scoped
+    bob_conv = client.get("/agent-conversations", headers=bob_headers)
+    assert bob_conv.status_code == 200
+    for conversation in bob_conv.json()["conversations"]:
+        assert "eng-bob-2" in conversation.get("conversation_id", "")
+    alice_conv = client.get("/agent-conversations", headers=alice_headers)
+    for conversation in alice_conv.json()["conversations"]:
+        assert "eng-alice-2" in conversation.get("conversation_id", "")
+
+
+def test_admin_sees_all_tenant_data() -> None:
+    client = _client(auth_enabled=True, allow_self_registration=True)
+    admin_login = client.post("/auth/login", json={"username": "admin", "password": "AdminPass123!"})
+    admin_token = admin_login.json()["tokens"]["access_token"]
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+    alice_token = _register(client, "alice3", "AlicePass123!")
+    _create_engagement(client, alice_token, "eng-alice-3")
+
+    assert client.get("/engagements/eng-alice-3/events", headers=admin_headers).status_code == 200
+    assert client.get("/engagements/eng-alice-3/assets", headers=admin_headers).status_code == 200
+    missions = client.get("/missions", headers=admin_headers)
+    assert missions.status_code == 200

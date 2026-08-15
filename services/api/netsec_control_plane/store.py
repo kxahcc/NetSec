@@ -178,7 +178,12 @@ _VIEW_CACHE_INVALIDATING_EVENT_PREFIXES = (
 
 
 class ControlPlaneStore(Protocol):
-    def create_engagement(self, request: EngagementCreateRequest) -> EngagementRecord: ...
+    def create_engagement(
+        self,
+        request: EngagementCreateRequest,
+        *,
+        owner_user_id: str | None = None,
+    ) -> EngagementRecord: ...
 
     def list_engagements(self) -> tuple[EngagementRecord, ...]: ...
 
@@ -352,7 +357,12 @@ class InMemoryControlPlaneStore:
         self._host_runs: dict[str, dict[str, HostRunRecord]] = {}
         self._web_assessments: dict[str, WebAssessmentRecord] = {}
 
-    def create_engagement(self, request: EngagementCreateRequest) -> EngagementRecord:
+    def create_engagement(
+        self,
+        request: EngagementCreateRequest,
+        *,
+        owner_user_id: str | None = None,
+    ) -> EngagementRecord:
         if request.engagement_id in self._engagements:
             raise ContractViolation(f"engagement {request.engagement_id} already exists")
         scope_snapshot = create_scope_policy_snapshot(request)
@@ -360,6 +370,7 @@ class InMemoryControlPlaneStore:
             engagement_id=request.engagement_id,
             scope_snapshot=scope_snapshot,
             demo_mode=request.demo_mode,
+            owner_user_id=owner_user_id,
         )
         self._engagements[record.engagement_id] = record
         self._assets[record.engagement_id] = {}
@@ -377,7 +388,9 @@ class InMemoryControlPlaneStore:
     def list_engagements(self, *, owner_user_id: str | None = None) -> tuple[EngagementRecord, ...]:
         rows = list(self._engagements.values())
         if owner_user_id is not None:
-            rows = [r for r in rows if r.owner_user_id == owner_user_id or r.owner_user_id is None]
+            # NULL owner means system/admin-owned (legacy data and admin-created
+            # engagements); regular users only see their own rows.
+            rows = [r for r in rows if r.owner_user_id == owner_user_id]
         return tuple(
             sorted(
                 rows,

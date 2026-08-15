@@ -814,6 +814,10 @@ export const api = {
     } = {},
   ) => {
     const params = new URLSearchParams();
+    const token = getAccessToken();
+    if (token) {
+      params.set("access_token", token);
+    }
     if (options.afterEventId) {
       params.set("after_event_id", options.afterEventId);
     }

@@ -169,6 +169,7 @@ class AgentWorkerDaemonConfig:
     execute_tools: bool = True
     http_timeout_seconds: float = 180.0
     max_task_wall_clock_seconds: float = 1500.0
+    auth_bearer_token: str | None = None
     runner_id: str = field(default_factory=lambda: f"embedded-agent-worker:{socket.gethostname()}")
     recorded_llm_path: str = "configs/replay/demo-full-flow.json"
 
@@ -269,6 +270,7 @@ class AgentWorkerDaemon:
         client = UrlLibJsonHttpClient(
             self.config.control_plane_url,
             timeout_seconds=self.config.http_timeout_seconds,
+            bearer_token=self.config.auth_bearer_token,
         )
         # One persistent pool bounds the total thread count.  A stuck claim
         # occupies a slot only until the runner's wall-clock ceiling fires,
@@ -539,6 +541,7 @@ class AgentWorkerDaemon:
                     UrlLibJsonHttpClient(
                         self.config.control_plane_url,
                         timeout_seconds=self.config.http_timeout_seconds,
+                        bearer_token=self.config.auth_bearer_token,
                     ),
                     engagement_id=engagement_id,
                     runner_index=spec.runner_index,

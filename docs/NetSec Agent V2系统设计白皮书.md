@@ -43,6 +43,8 @@ NetSec Agent V2 是面向授权安全测试的长任务 Agent 平台。核心目
 | 多角色、子 Agent、并行与看板如何协作 | 第 10 章 编排与协作 |
 | 风险、RoE 与人工门禁如何约束动作 | 第 9 章、第 13 章 |
 | 长任务如何恢复、分支与备份 | 第 17 章 持久化、恢复与分支 |
+| 开发层技术栈、部署形态与数据存储 | 第 22 章 开发层架构与部署形态 |
+| 登录、用户管理与多租户隔离 | 第 23 章 用户认证与多租户隔离 |
 
 ## 2. 总体架构
 
@@ -977,3 +979,109 @@ Web 不改写仓库内默认配置。数据库、Embedding、搜索、图谱和�
 除测试层外，产品内提供独立的演示/回放通道：以 `demo_mode=true` 创建的 Engagement 是演示项目（默认 `example.test`），嵌入式 Worker 对该项目强制使用录制模型回复并禁用真实工具执行，因此不产生任何真实流量、不依赖模型密钥与外部工具；时间线、任务与证据展示和真实项目一致，演示证据不进入正式报告。
 
 Windows 验证可以证明工程结构和理论流程收口，但不能替代 Kali 工具版本、外部服务、真实模型和真实授权目标验证。完整步骤见 [Kali 部署与人工验证指南](./Kali部署与人工验证指南.md)。
+
+
+## 22. 开发层架构与部署形态
+
+前文从 Agent 产品语义描述系统；本章从工程实现视角补充开发层架构：Web 前端、控制面服务分层、数据存储方案与部署形态，并给出技术栈总表。
+
+### 22.1 前端架构
+
+| 组成 | 技术 | 职责 |
+| --- | --- | --- |
+| 应用框架 | React 19 + Vite 8 + TypeScript | 组件化单页应用，构建产物由控制面静态托管 |
+| UI 组件 | Ant Design 6（卡片/表格/表单/菜单/弹窗/Statistic 等） | 管理台风格统一，不手写重复控件 |
+| 数据获取 | TanStack Query + 统一 API 客户端 | 按工作区缓存、窗口聚焦刷新、请求/错误统一封装 |
+| 状态与路由 | React Context + react-router 7 + workspace 导航 | 会话/任务/资产/Host/报告/设置/深测看板等产品工作区 |
+| 认证门 | AuthGate + LoginPage + 路由守卫 | 未登录只允许访问登录页；服务器判定会话失效时清理本地会话并回到登录页 |
+| 实时事件 | SSE / WebSocket / 轮询可切换 | 事件账本、任务状态、模型流式输出 |
+| 图谱与文档 | cytoscape、react-markdown | 资产图、攻击链、ChannelGraph、Markdown 报告 |
+| 本地化 | i18n 字典（zh-CN / en-US） | 界面语言即时切换 |
+
+### 22.2 后端服务分层
+
+| 层 | 组成 | 职责 |
+| --- | --- | --- |
+| 接口层 | FastAPI + Pydantic v2 | 契约校验、OpenAPI、事件流、静态资源；认证中间件与租户属主校验 |
+| 控制面领域层 | Store 接口（InMemory / SQL 可切换）+ 事件溯源 | engagement/资产/审批/事件账本/Host run 的权威状态 |
+| 编排层 | LangGraph 全局图 + Stage2 子图 + 嵌入式 daemon | 节点物化、调度认领、租约、图推进 |
+| 执行层 | Agent Worker（LiteLLM + Tool Runtime + MCP） | 上下文装配、模型调用、工具执行、证据封装 |
+| 辅助服务 | knowledge-service、skill-service、web-intel-agent | RAG/图谱、技能目录与蒸馏、资产攻击面探测 |
+| 认证模块 | auth_users / auth_store / auth_backend / auth_router | 用户、令牌、角色、用户管理 API（见第 23 章） |
+
+### 22.3 数据存储
+
+| 数据 | 方案 | 说明 |
+| --- | --- | --- |
+| 控制面权威状态 | SQLite（默认，WAL）/ PostgreSQL（生产） | `runtime/state/netsec-control-plane.sqlite3`；覆盖 engagement、资产、审批、事件账本、Host run、Web 评估 |
+| 运行时状态 | JSON 文件 | `runtime/config`、`runtime/state`、`runtime/secrets`；按 engagement 键组织 |
+| 知识文档/向量 | PostgreSQL + pgvector（生产）/ SQLite 降级 | 文档→切片→embedding→重排；OpenSearch 提供 BM25（可选） |
+| 知识图谱 | Neo4j（可选）/ SQL 权威图谱（默认降级） | LLM 抽取实体/关系，候选审核后入库 |
+| 对象存储 | 本地 `knowledge/objects` 或 S3 兼容 | 原始文档与二进制 |
+| 认证数据 | 同一控制面数据库 | `auth_users`、`auth_refresh_tokens`；`runtime/secrets/auth-secret.key` 为签名密钥 |
+
+### 22.4 部署形态
+
+单机 Kali 是目标部署形态：控制面（FastAPI + 嵌入式 Agent Worker）承担 API、静态资源、调度与维护任务；知识栈（PostgreSQL/pgvector、OpenSearch、Neo4j、TEI、Ollama）以 Docker Compose 运行；Web 通过控制面 `/app/` 提供。默认只监听回环地址，Windows 浏览器经 SSH tunnel 访问；对外绑定非回环地址时必须开启 `--auth-enabled`（fail-closed）。外部 Agent Worker 为可选部署模式，与嵌入式 worker 复用同一套 HTTP 认领/心跳/上报契约。
+
+## 23. 用户认证与多租户隔离
+
+### 23.1 模式开关与启动参数
+
+| 参数/环境 | 含义 | 默认 |
+| --- | --- | --- |
+| `--auth-enabled` | 开启用户认证：除 `/auth/*`、`/health`、静态资源外，所有 API 要求 Bearer token | 关（开发/测试） |
+| `--allow-self-registration` | 允许访客自助注册；关闭时仅 admin 创建用户 | 关 |
+| `NETSEC_ADMIN_PASSWORD` | 首次启动引导 admin 账户的密码；未设置时自动生成并在启动日志打印一次 | 自动生成 |
+| `--host` | 绑定地址；非回环地址（0.0.0.0 等）必须配合 `--auth-enabled` | 127.0.0.1 |
+| `runtime/secrets/auth-secret.key` | JWT 签名密钥，首次启动自动生成，权限 0600 | 自动生成 |
+
+无认证模式（`auth_enabled=false`，默认开发）保留单管理员行为，不要求登录；认证模式开启后未登录不可进入任何页面/API。
+
+### 23.2 认证机制
+
+- 密码使用 argon2id 哈希存储，不保存明文。
+- 登录签发短期 Access Token（JWT，默认 1 小时）+ 长期 Refresh Token（默认 7 天，服务端哈希存储）。
+- 刷新令牌每次使用都轮换：旧令牌吊销、签发新对；登出与删除用户都会吊销对应令牌。
+- 首次启动（认证模式下用户表为空）自动引导 `admin` 账户。
+- 前端 AuthGate 在加载任何产品页面前检查 `/auth/status`；服务器判定会话无效时清理本地会话并回到登录页。
+- 内部服务（嵌入式 Worker daemon）使用长期系统主体 token 调用控制面，避免自调用被认证中间件拦截。
+
+### 23.3 角色与权限
+
+| 角色 | 权限 |
+| --- | --- |
+| admin | 用户管理（创建/编辑/启停/重置密码/删除）、查看全局数据、管理系统配置 |
+| user | 自己的任务/资产/运行/报告/证据；共享资源（Knowledge/Skills）只读使用 |
+| viewer | 只读视角（预留） |
+
+权限在后端强制校验：用户管理 API 仅 admin；非 admin 的 engagement 链（engagement/mission/conversation/report 路径）由认证中间件做属主校验，不存在的资源按 404 返回，避免枚举。
+
+### 23.4 多租户数据隔离
+
+- `control_plane_engagements.owner_user_id`：admin 创建的数据 owner 为空（系统级），普通用户创建的数据 owner 为其 user_id。
+- 列表查询按属主过滤：普通用户只看到自己的 engagement；admin 看到全部（含系统级）。
+- 详情/子资源（资产、事件、Host run、Web 评估、Missions、Conversations、Reports、Analytics 等）统一继承父 engagement 的属主判定，认证中间件在进入 handler 前校验。
+- 列表级缓存按属主分区（`owner:version` 缓存键），避免跨用户缓存串扰。
+- 事件账本按 engagement 组织，不逐事件打 owner；删除用户时吊销其全部刷新令牌，其私有数据保留给 admin 审计。
+- 运行时 JSON 状态（channel journal、canary、web traffic 等）按 engagement 键组织，随父资源隔离。
+
+### 23.5 共享资源命名空间（设计目标）
+
+全局 Knowledge 与 Skills 采用“全局只读 + 用户覆盖层”模型：全局库对所有人只读，用户可在自己的命名空间新增/扩展（Skills：`runtime/users/{user_id}/skills/`；Knowledge：文档 owner 分区 + 按 owner 过滤检索 + 索引分区重建），同名用户技能优先于全局。v1 不提供用户间分享；admin 管理全局库。
+
+### 23.6 安全设计
+
+- 未登录拦截：认证中间件 + 前端 AuthGate 双重保障。
+- 密码强度：8–200 位校验；注册开关默认关闭。
+- CSRF：JWT 走 `Authorization: Bearer`，不依赖 Cookie，天然免疫 CSRF。
+- 审计与限速：刷新轮换、令牌吊销、删除用户吊销全部令牌已实现；`auth.*` 审计事件与登录失败限速为后续演进项。
+
+### 23.7 实施状态
+
+| 阶段 | 内容 | 状态 |
+| --- | --- | --- |
+| 阶段 A | 认证基础设施（用户表、JWT+刷新、argon2、admin 引导、前端登录门、用户管理 CRUD） | 已实施 |
+| 阶段 B | 数据隔离（owner 字段、属主过滤、中间件校验、系统主体 token、缓存分区） | 已实施 |
+| 阶段 C | 共享资源命名空间（Skills 用户覆盖层、Knowledge owner 分区与检索过滤） | 设计中，待实施 |
+| 阶段 D | 权限治理增强（auth.* 审计、登录限速） | 设计中，待实施 |

@@ -1896,15 +1896,33 @@ def test_control_plane_api_recommends_skills_via_llm(tmp_path: Path, monkeypatch
     )
     skill_root = tmp_path / "skills"
     write_recommendable_test_skill(skill_root)
+    model_store = LocalModelConfigStore(
+        ModelProviderDefaults(),
+        config_path=tmp_path / "config" / "model-provider.json",
+        secret_path=tmp_path / "secrets" / "model-provider.env",
+        environ={},
+    )
     client = TestClient(
         create_app(
             skill_registry=SkillRegistry(
                 skill_root,
                 plugin_root=skill_root,
                 availability_store=SkillAvailabilityStore(tmp_path / "config" / "skill-availability.json"),
-            )
+            ),
+            model_config_store=model_store,
         )
     )
+    configured = client.put(
+        "/model-provider",
+        json={
+            "provider": "deepseek_official",
+            "model": "deepseek-chat",
+            "auth_env": "DEEPSEEK_API_KEY",
+            "api_key": "test-key",
+            "actor_id": "operator",
+        },
+    )
+    assert configured.status_code == 200, configured.text
 
     class FakeProvider:
         def chat(self, messages, temperature=0.0):

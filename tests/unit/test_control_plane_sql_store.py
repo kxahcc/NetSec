@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from sqlalchemy import text
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
@@ -662,3 +663,21 @@ def test_control_plane_api_persists_host_evidence_sync_events_with_sql_store() -
         assert "## Host evidence sync" in report.json()["markdown"]
         restarted_client.app.state.store.engine.dispose()
         client.app.state.store.engine.dispose()
+
+
+
+def test_sql_store_reconciles_owner_column_on_legacy_database() -> None:
+    """A database created before multi-tenant isolation must get owner_user_id."""
+    with disposable_sqlite_path() as database_path:
+        url = sqlite_url(database_path)
+        store = SqlControlPlaneStore(url)
+        with store.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE control_plane_engagements DROP COLUMN owner_user_id"))
+        # A fresh store runs initialize_schema again and must re-add the column.
+        upgraded = SqlControlPlaneStore(url)
+        record = upgraded.create_engagement(
+            EngagementCreateRequest(engagement_id="legacy-owner-1", root_domains=("example.test",)),
+            owner_user_id="user_tenant_1",
+        )
+        assert record.owner_user_id == "user_tenant_1"
+        assert upgraded.get_engagement("legacy-owner-1").owner_user_id == "user_tenant_1"

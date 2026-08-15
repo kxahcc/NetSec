@@ -4059,7 +4059,7 @@ def create_app(
     # auth_enabled=False keeps the legacy single-admin mode (tests, dev).
     # The admin user is bootstrapped on first startup.
     # ------------------------------------------------------------------
-    from .auth_users import AuthConfig
+    from .auth_users import AuthConfig, AuthTokenService
     from .auth_backend import AuthBackend, SystemAdminUser, auth_exempt_path
     from .auth_router import create_auth_router
     from .auth_store import InMemoryUserStore, SqlUserStore, generate_auth_secret
@@ -4105,6 +4105,12 @@ def create_app(
     )
 
     if active_settings.auth_enabled:
+        import re as _re
+
+        _engagement_path_re = _re.compile(r"^/engagements/([^/]+)(?:/|$)")
+        _mission_path_re = _re.compile(r"^/missions/([^/]+)(?:/|$)")
+        _conversation_path_re = _re.compile(r"^/conversations/([^/]+)(?:/|$)")
+        _report_path_re = _re.compile(r"^/reports/([^/]+)(?:/|$)")
 
         @app.middleware("http")
         async def _auth_guard(request: Request, call_next):
@@ -4113,15 +4119,79 @@ def create_app(
                 return await call_next(request)
             authorization = request.headers.get("authorization")
             try:
-                active_auth_backend.resolve_bearer(authorization)
-            except Exception as exc:
+                current = active_auth_backend.resolve_bearer(authorization)
+            except Exception:
                 from fastapi.responses import JSONResponse
 
                 return JSONResponse(
                     status_code=401,
                     content={"detail": "authentication required"},
                 )
+            if str(getattr(current, "role", "") or "") != "admin":
+                from fastapi.responses import JSONResponse
+
+                owner = str(getattr(current, "user_id", "") or "")
+                denied = JSONResponse(status_code=404, content={"detail": "resource not found"})
+
+                def _engagement_owner_ok(engagement_id: str) -> bool:
+                    try:
+                        record = active_store.get_engagement(engagement_id)
+                    except Exception:
+                        return False
+                    return record.owner_user_id == owner
+
+                match = _engagement_path_re.match(path)
+                if match is not None and not _engagement_owner_ok(unquote(match.group(1))):
+                    return denied
+                match = _mission_path_re.match(path)
+                if match is not None:
+                    try:
+                        engagement_id, _, _ = locate_mission(unquote(match.group(1)))
+                    except Exception:
+                        return denied
+                    if not _engagement_owner_ok(engagement_id):
+                        return denied
+                match = _conversation_path_re.match(path)
+                if match is not None:
+                    try:
+                        engagement_id, _, _ = locate_conversation(unquote(match.group(1)))
+                    except Exception:
+                        return denied
+                    if not _engagement_owner_ok(engagement_id):
+                        return denied
+                match = _report_path_re.match(path)
+                if match is not None:
+                    try:
+                        report = _report_snapshot_by_id(unquote(match.group(1)))
+                    except Exception:
+                        return denied
+                    if not _engagement_owner_ok(report.engagement_id):
+                        return denied
             return await call_next(request)
+
+    # Internal services (embedded worker daemon, maintenance loops) call the
+    # control plane over HTTP and therefore need a long-lived system principal.
+    # A JWT for the bootstrap admin keeps a single audit identity and avoids a
+    # second user row; the 30-day TTL is intentionally longer than access TTL.
+    system_bearer_token: str | None = None
+    if active_settings.auth_enabled:
+        system_principal = active_auth_backend.store.get_user_by_username(active_settings.admin_username)
+        if system_principal is None:
+            system_principal = active_auth_backend.ensure_admin(
+                username=active_settings.admin_username,
+                password=None,
+            )
+        system_bearer_token = "Bearer " + AuthTokenService(
+            auth_secret,
+            access_ttl_seconds=30 * 24 * 3600,
+        ).issue_access(system_principal)
+    if system_bearer_token is not None and agent_worker_daemon is not None:
+        from dataclasses import replace as _dc_replace
+
+        agent_worker_daemon.config = _dc_replace(
+            agent_worker_daemon.config,
+            auth_bearer_token=system_bearer_token,
+        )
 
     # Planning may involve an LLM call. Keep the exact plan shown in the Web
     # confirmation card briefly so commit does not spend a second model call
@@ -4843,13 +4913,16 @@ def create_app(
 
     @app.get("/agent-conversations", response_model=AgentConversationListResponse)
     def list_agent_conversations(
+        request: Request,
         include_archived: bool = Query(default=False),
     ) -> AgentConversationListResponse:
+        owner, _is_admin = _tenant_owner_from_request(request)
+        cache_key = f"{owner or 'system'}:{active_store.mutation_version}"
         if not include_archived:
-            cached = conversations_view_cache.get_single(active_store.mutation_version)
+            cached = conversations_view_cache.get(cache_key)
             if cached is not None:
                 return cached
-        records = active_store.list_engagements()
+        records = active_store.list_engagements(owner_user_id=owner)
 
         def _conversation_summaries(record: Any) -> tuple[Any, ...]:
             return build_agent_conversation_summaries_from_projection(
@@ -4870,15 +4943,17 @@ def create_app(
             )
         )
         if not include_archived:
-            conversations_view_cache.set_single(result, active_store.mutation_version)
+            conversations_view_cache.set(cache_key, result)
         return result
 
     @app.get("/missions", response_model=MissionListResponse)
-    def list_missions() -> MissionListResponse:
-        cached = missions_view_cache.get_single(active_store.mutation_version)
+    def list_missions(request: Request) -> MissionListResponse:
+        owner, _is_admin = _tenant_owner_from_request(request)
+        cache_key = f"{owner or 'system'}:{active_store.mutation_version}"
+        cached = missions_view_cache.get(cache_key)
         if cached is not None:
             return cached
-        records = active_store.list_engagements()
+        records = active_store.list_engagements(owner_user_id=owner)
 
         def _visible_missions(record: Any) -> tuple[Any, ...]:
             return _visible_mission_list(record.engagement_id)
@@ -4889,7 +4964,7 @@ def create_app(
         result = MissionListResponse(
             missions=tuple(sorted(missions, key=lambda item: (item.updated_at, item.created_at), reverse=True))
         )
-        missions_view_cache.set_single(result, active_store.mutation_version)
+        missions_view_cache.set(cache_key, result)
         return result
 
     @app.get("/engagements/{engagement_id}/missions", response_model=MissionListResponse)
@@ -11869,7 +11944,10 @@ def create_app(
         return response
 
     @app.post("/operator-intake:commit", response_model=OperatorIntakeCommitResponse)
-    def commit_operator_intake(request: OperatorIntakeCommitRequest) -> OperatorIntakeCommitResponse:
+    def commit_operator_intake(
+        request: OperatorIntakeCommitRequest,
+        http_request: Request,
+    ) -> OperatorIntakeCommitResponse:
         plan = cached_operator_intake_plan(request.plan_id, request)
         if plan is None:
             plan = _build_operator_intake_plan_for_control_plane(
@@ -11889,7 +11967,8 @@ def create_app(
             raise ContractViolation(
                 "Only enabled approved Skills can be attached before task start: " + ", ".join(unknown_skill_refs)
             )
-        record = active_store.create_engagement(plan.engagement_request)
+        owner, _is_admin = _tenant_owner_from_request(http_request)
+        record = active_store.create_engagement(plan.engagement_request, owner_user_id=owner)
         ingestion_response: AssetIngestionResponse | None = None
         if request.seed_candidate_assets and plan.initial_discoveries:
             ingestion = active_store.ingest_discovered_assets(
@@ -12633,6 +12712,36 @@ def create_app(
         poll_interval_seconds: float = Query(default=3.0, ge=2.0, le=15.0),
     ) -> None:
         await websocket.accept()
+        if active_settings.auth_enabled:
+            token = websocket.query_params.get("access_token") or ""
+            try:
+                current = active_auth_backend.resolve_bearer(f"Bearer {token}")
+            except Exception:
+                await websocket.send_json(
+                    {
+                        "type": "stream_error",
+                        "engagement_id": engagement_id,
+                        "error": "authentication required",
+                    }
+                )
+                await websocket.close(code=4401)
+                return
+            if str(getattr(current, "role", "") or "") != "admin":
+                try:
+                    record = active_store.get_engagement(engagement_id)
+                    allowed = record.owner_user_id == str(getattr(current, "user_id", "") or "")
+                except Exception:
+                    allowed = False
+                if not allowed:
+                    await websocket.send_json(
+                        {
+                            "type": "stream_error",
+                            "engagement_id": engagement_id,
+                            "error": "engagement not found",
+                        }
+                    )
+                    await websocket.close(code=4403)
+                    return
         try:
             active_store.get_engagement(engagement_id)
         except Exception as exc:  # noqa: BLE001 - websocket clients need structured close feedback.
