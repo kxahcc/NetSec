@@ -1069,16 +1069,20 @@ Windows 验证可以证明工程结构和理论流程收口，但不能替代 Ka
 - 事件账本按 engagement 组织，不逐事件打 owner；删除用户时吊销其全部刷新令牌，其私有数据保留给 admin 审计。
 - 运行时 JSON 状态（channel journal、canary、web traffic 等）按 engagement 键组织，随父资源隔离。
 
-### 23.5 共享资源命名空间（设计目标）
+### 23.5 共享资源命名空间
 
 全局 Knowledge 与 Skills 采用“全局只读 + 用户覆盖层”模型：全局库对所有人只读，用户可在自己的命名空间新增/扩展（Skills：`runtime/users/{user_id}/skills/`；Knowledge：文档 owner 分区 + 按 owner 过滤检索 + 索引分区重建），同名用户技能优先于全局。v1 不提供用户间分享；admin 管理全局库。
+
+Skills：普通用户通过技能 API 创建/管理自己的技能，写入 `runtime/users/{user_id}/skills/`，同名覆盖全局（仅对该用户可见）；全局 `skills/` 目录对普通用户只读；Agent 上下文装配按 engagement 属主自动合并用户技能目录。
+
+Knowledge：上传/URL 导入的文档按请求用户绑定 owner（`global` / `user:<id>`）；检索、目录列表、文档详情统一按“全局 + 自己的”过滤，admin（`global`）可见全部；索引重建可按 owner 分区；刷新保留原属主。
 
 ### 23.6 安全设计
 
 - 未登录拦截：认证中间件 + 前端 AuthGate 双重保障。
 - 密码强度：8–200 位校验；注册开关默认关闭。
 - CSRF：JWT 走 `Authorization: Bearer`，不依赖 Cookie，天然免疫 CSRF。
-- 审计与限速：刷新轮换、令牌吊销、删除用户吊销全部令牌已实现；`auth.*` 审计事件与登录失败限速为后续演进项。
+- 审计与限速：登录失败按用户名+IP 滑动窗口限速（默认 10 次/15 分钟，可配置）；`auth.*` 事件（登录/失败/登出/注册/用户创建/更新/删除/会话吊销）写入 append-only `runtime/state/auth-audit.jsonl`，admin 通过 `GET /auth/audit` 查询；admin 可吊销任意用户全部会话。
 
 ### 23.7 实施状态
 
@@ -1086,5 +1090,5 @@ Windows 验证可以证明工程结构和理论流程收口，但不能替代 Ka
 | --- | --- | --- |
 | 阶段 A | 认证基础设施（用户表、JWT+刷新、argon2、admin 引导、前端登录门、用户管理 CRUD） | 已实施 |
 | 阶段 B | 数据隔离（owner 字段、属主过滤、中间件校验、系统主体 token、缓存分区） | 已实施 |
-| 阶段 C | 共享资源命名空间（Skills 用户覆盖层、Knowledge owner 分区与检索过滤） | 设计中，待实施 |
-| 阶段 D | 权限治理增强（auth.* 审计、登录限速） | 设计中，待实施 |
+| 阶段 C | 共享资源命名空间（Skills 用户覆盖层、Knowledge owner 分区与检索过滤） | 已实施 |
+| 阶段 D | 权限治理增强（auth.* 审计、登录限速、会话吊销） | 已实施 |

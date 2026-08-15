@@ -382,6 +382,8 @@ def _client_custom(
     admin_password: str | None = "AdminPass123!",
     dev_default_admin_password: bool = False,
     host: str = "127.0.0.1",
+    login_rate_limit: int = 10,
+    login_rate_window_seconds: int = 900,
 ) -> TestClient:
     if admin_password is None:
         monkeypatch.delenv("NETSEC_ADMIN_PASSWORD", raising=False)
@@ -396,6 +398,8 @@ def _client_custom(
                 auth_enabled=auth_enabled,
                 allow_self_registration=allow_self_registration,
                 dev_default_admin_password=dev_default_admin_password,
+                auth_login_rate_limit=login_rate_limit,
+                auth_login_rate_window_seconds=login_rate_window_seconds,
             ),
         )
     )
@@ -486,3 +490,78 @@ def test_cli_reset_admin_password(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     # non-loopback refuses
     remote = ServerSettings(host="0.0.0.0", port=8000, auth_enabled=True, database_url=url)
     assert reset_admin_password(remote, new_password="NopePass456!") == 2
+
+
+def test_login_rate_limiting_blocks_repeated_failures(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _client_custom(monkeypatch, auth_enabled=True, login_rate_limit=3, login_rate_window_seconds=900)
+    for _ in range(3):
+        assert client.post("/auth/login", json={"username": "admin", "password": "wrong"}).status_code == 401
+    blocked = client.post("/auth/login", json={"username": "admin", "password": "wrong"})
+    assert blocked.status_code == 429
+    # correct password is also blocked while the window is saturated
+    assert client.post("/auth/login", json={"username": "admin", "password": "AdminPass123!"}).status_code == 429
+
+
+def test_admin_can_revoke_user_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _client_custom(monkeypatch, auth_enabled=True, allow_self_registration=True)
+    admin_login = client.post("/auth/login", json={"username": "admin", "password": "AdminPass123!"})
+    admin_token = admin_login.json()["tokens"]["access_token"]
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+    created = client.post(
+        "/auth/users",
+        json={"username": "session_user", "password": "SessionPass123!", "role": "user"},
+        headers=admin_headers,
+    )
+    assert created.status_code == 201, created.text
+    uid = created.json()["user"]["user_id"]
+
+    user_login = client.post("/auth/login", json={"username": "session_user", "password": "SessionPass123!"})
+    assert user_login.status_code == 200
+    refresh = user_login.json()["tokens"]["refresh_token"]
+
+    revoked = client.post(f"/auth/users/{uid}:revoke-sessions", headers=admin_headers)
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json()["ok"] is True
+    assert client.post("/auth/refresh", json={"refresh_token": refresh}).status_code == 401
+    # regular user cannot revoke anyone's sessions
+    user_headers = {"Authorization": f"Bearer {user_login.json()['tokens']['access_token']}"}
+    assert client.post(f"/auth/users/{uid}:revoke-sessions", headers=user_headers).status_code == 403
+
+
+def test_admin_audit_log_records_auth_events(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("NETSEC_ADMIN_PASSWORD", "AdminPass123!")
+    monkeypatch.setenv("NETSEC_AUTH_AUDIT_PATH", str(tmp_path / "auth-audit.jsonl"))
+    client = TestClient(
+        create_app(
+            store=InMemoryControlPlaneStore(),
+            settings=ServerSettings(
+                host="127.0.0.1",
+                port=8000,
+                auth_enabled=True,
+                auth_audit_path=str(tmp_path / "auth-audit.jsonl"),
+            ),
+        )
+    )
+    # failed + successful login
+    assert client.post("/auth/login", json={"username": "admin", "password": "wrong"}).status_code == 401
+    login = client.post("/auth/login", json={"username": "admin", "password": "AdminPass123!"})
+    assert login.status_code == 200
+    admin_token = login.json()["tokens"]["access_token"]
+    headers = {"Authorization": f"Bearer {admin_token}"}
+
+    created = client.post(
+        "/auth/users", json={"username": "audit_user", "password": "AuditPass123!", "role": "user"}, headers=headers
+    )
+    assert created.status_code == 201
+    audit = client.get("/auth/audit?limit=20", headers=headers)
+    assert audit.status_code == 200, audit.text
+    events = [entry["event"] for entry in audit.json()["entries"]]
+    assert "auth.login_failed" in events
+    assert "auth.login" in events
+    assert "auth.user_created" in events
+
+    # regular users cannot read the audit trail
+    user_login = client.post("/auth/login", json={"username": "audit_user", "password": "AuditPass123!"})
+    user_headers = {"Authorization": f"Bearer {user_login.json()['tokens']['access_token']}"}
+    assert client.get("/auth/audit", headers=user_headers).status_code == 403

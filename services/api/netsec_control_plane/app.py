@@ -4109,6 +4109,9 @@ def create_app(
             active_auth_backend,
             auth_enabled=active_settings.auth_enabled,
             allow_self_registration=active_settings.allow_self_registration,
+            login_rate_limit=active_settings.auth_login_rate_limit,
+            login_rate_window_seconds=active_settings.auth_login_rate_window_seconds,
+            audit_path=active_settings.auth_audit_path,
         )
     )
 
@@ -4119,6 +4122,8 @@ def create_app(
         _mission_path_re = _re.compile(r"^/missions/([^/]+)(?:/|$)")
         _conversation_path_re = _re.compile(r"^/conversations/([^/]+)(?:/|$)")
         _report_path_re = _re.compile(r"^/reports/([^/]+)(?:/|$)")
+        _knowledge_document_path_re = _re.compile(r"^/knowledge/documents/([^/]+)(?:/|$)")
+        _knowledge_source_path_re = _re.compile(r"^/knowledge/sources/([^/]+)(?:/|$)")
 
         @app.middleware("http")
         async def _auth_guard(request: Request, call_next):
@@ -4177,6 +4182,29 @@ def create_app(
                     return denied
                 if not _engagement_owner_ok(report.engagement_id):
                     return denied
+            def _knowledge_owner_ok(source_owner: str) -> bool:
+                return source_owner in {"global", owner}
+
+            match = _knowledge_document_path_re.match(path)
+            if match is not None:
+                try:
+                    doc = _require_knowledge_document_service(
+                        active_knowledge_document_service
+                    ).detail(unquote(match.group(1)))
+                except Exception:
+                    return denied
+                doc_owner = str((doc.document.metadata or {}).get("owner") or "global")
+                if not _knowledge_owner_ok(doc_owner):
+                    return denied
+            match = _knowledge_source_path_re.match(path)
+            if match is not None:
+                try:
+                    loaded = active_knowledge_catalog_store.load_source(unquote(match.group(1)))
+                except Exception:
+                    return denied
+                if not _knowledge_owner_ok(str(loaded.source.owner or "global")):
+                    return denied
+
             # Stage C: non-admin requests see their private skills first, while
             # the global library stays read-only and admin manages the global set.
             overlay_token = set_skill_user_overlay(owner)
@@ -14313,8 +14341,17 @@ def create_app(
             )
 
     @app.get("/knowledge/documents", response_model=KnowledgeDocumentListResponse)
-    def list_knowledge_documents() -> KnowledgeDocumentListResponse:
-        return _require_knowledge_document_service(active_knowledge_document_service).list_documents()
+    def list_knowledge_documents(request: Request) -> KnowledgeDocumentListResponse:
+        owner, _is_admin = _tenant_owner_from_request(request)
+        response = _require_knowledge_document_service(active_knowledge_document_service).list_documents()
+        documents = response.documents
+        if owner:
+            documents = tuple(
+                document
+                for document in documents
+                if str((document.metadata or {}).get("owner") or "global") in {"global", owner}
+            )
+        return KnowledgeDocumentListResponse(documents=documents)
 
     @app.get("/knowledge/reconciliation", response_model=KnowledgeCatalogReconciliationResponse)
     def reconcile_knowledge_catalog() -> KnowledgeCatalogReconciliationResponse:
