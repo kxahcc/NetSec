@@ -6301,6 +6301,21 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             "must remain separate so the platform can route state without treating attempted actions as success."
         ),
         "tool_selection_hints": {
+            "batch_independent_probes": (
+                "Execute independent probes in the SAME tool batch (3-8 calls per model turn): all curl "
+                "request pairs, all resource_reads, all cve_lookup/knowledge checks you can decide now. "
+                "Do not serialize one tool per turn - each extra turn costs a full model round-trip."
+            ),
+            "conclude_from_accumulated_observations": (
+                "If the observations already answer every channel/verdict, do NOT keep probing: emit the "
+                "complete final contract immediately, including channel_verdicts for EVERY channel "
+                "(confirmed/refuted/unresolved with evidence_ref / attempted_alternatives / repair_actions). "
+                "A contract retry means you missed fields, not that you must run more tools."
+            ),
+            "compact_output": (
+                "Keep thought_summary and reasoning compact (a few sentences per node). Never echo tool "
+                "outputs or raw responses into the contract; cite evidence_ref ids instead."
+            ),
             "artifact_reads": (
                 "Do not re-read an artifact or tool envelope you have already read in this node; its content "
                 "is already in the observation context. A resource_read that returns 'already read multiple "
