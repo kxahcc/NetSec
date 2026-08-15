@@ -208,6 +208,31 @@ def test_defer_with_structured_output_invalid_stays_deferred_for_contract_retry(
     assert out["failure_attribution"]["category"] == "structured_output_invalid"
 
 
+def test_run_agent_budget_blocker_enforces_run_level_token_budget() -> None:
+    from netsec_control_plane.agent_worker_runner import _run_agent_budget_blocker
+
+    base_meta = {"per_run_token_budget": 1_500_000}
+    run_agent = {
+        "metadata": {
+            "host_stage_run_agent": True,
+            "run_cumulative_llm_tokens": 5_000_000,
+        }
+    }
+    assert _run_agent_budget_blocker(run_agent, base_meta) == "run_token_budget_exhausted"
+
+    under = {
+        "metadata": {
+            "host_stage_run_agent": True,
+            "run_cumulative_llm_tokens": 2_000_000,
+        }
+    }
+    assert _run_agent_budget_blocker(under, base_meta) == ""
+
+    # non-run-agent tasks are not gated by run-level accounting
+    plain = {"metadata": {"execution_owner": "agent_worker", "run_cumulative_llm_tokens": 99_000_000}}
+    assert _run_agent_budget_blocker(plain, base_meta) == ""
+
+
 def test_required_tool_sets_are_known_to_planner() -> None:
     for phase in HOST_PHASES:
         required = set(_required_tool_ids("host_pentest", phase))

@@ -307,6 +307,27 @@ def _apply_subagent_budget_to_config(
     )
 
 
+def _run_agent_budget_blocker(task: dict[str, Any], provider_meta: dict[str, Any]) -> str:
+    """Return a blocker when the persistent run agent exceeded its run budget.
+
+    The provider ``per_run_token_budget`` is per-claim only; a Host run is a
+    sequence of claims, so without run-level accounting a run can burn many
+    claims' worth of tokens uncontrolled.  Run budget defaults to 3x the
+    per-claim budget (Strix-style budget_pause), applied only to the
+    host_stage_run_agent task whose metadata persists across claims.
+    """
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    if not metadata.get("host_stage_run_agent"):
+        return ""
+    per_claim = _safe_int(provider_meta.get("per_run_token_budget"), default=0)
+    if per_claim <= 0:
+        return ""
+    used = _safe_int(metadata.get("run_cumulative_llm_tokens"), default=0)
+    if used >= per_claim * 3:
+        return "run_token_budget_exhausted"
+    return ""
+
+
 def _apply_subagent_token_budget(provider_meta: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
     """Merge the profile token cap into the provider's per-run budget."""
     budget = _subagent_budget(task)
@@ -1076,6 +1097,53 @@ def _run_claimed_task_impl(
         runtime.turn_index = turn_index
         trace.turn_index = turn_index
         trace.stage = "model_call_preflight"
+        run_budget_blocker = _run_agent_budget_blocker(task, provider_meta)
+        if run_budget_blocker:
+            final_status = "blocked"
+            final_summary = _localized(
+                envelope,
+                f"Host run ???? run ? token ???{_safe_int((task.get('metadata') or {}).get('run_cumulative_llm_tokens'), default=0)} tokens????????????????",
+                f"Host run exhausted its run-level token budget "
+                f"({_safe_int((task.get('metadata') or {}).get('run_cumulative_llm_tokens'), default=0)} tokens); paused for operator review.",
+            )
+            final_next_action = _localized(
+                envelope,
+                "????????? run ???????????????????",
+                "Approve a higher run budget in the conversation, or close the run with a report from current findings.",
+            )
+            final_blocker = run_budget_blocker
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                llm_message={"role": "assistant", "content": final_summary},
+                status=final_status,
+                summary=final_summary,
+                next_action=final_next_action,
+                failure_attribution={
+                    "category": "token_budget_exhausted",
+                    "blockers": (run_budget_blocker,),
+                },
+                repair_actions=("raise_run_token_budget_or_finalize_report",),
+                update_task=True,
+                release_lease=True,
+                metadata={
+                    "provider": provider_meta,
+                    "route": route_meta,
+                    "runner_id": runner_id,
+                    "run_budget_exhausted": True,
+                    "run_cumulative_llm_tokens": _safe_int(
+                        (task.get("metadata") or {}).get("run_cumulative_llm_tokens"), default=0
+                    ),
+                },
+            )
+            break
         steering_messages, steering_cursor, pause_requested = _poll_operator_steering_messages(
             client,
             engagement_id=config.engagement_id,
@@ -7982,6 +8050,17 @@ def _post_tool_loop_turn(
     metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     bounded_tool_calls = tuple(_bounded_model_tool_call(item) for item in tool_calls)
+    task_metadata_for_meta = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    if bool(task_metadata_for_meta.get("host_stage_run_agent")):
+        # Run-level cumulative token accounting lives on the persistent
+        # run-agent task so it survives across claims.  The provider
+        # per_run_token_budget is per-claim only; without this accumulator a
+        # long Host run can burn tens of millions of tokens uncontrolled.
+        usage_meta = (metadata or {}).get("usage")
+        usage_tokens = _usage_total_tokens(usage_meta if isinstance(usage_meta, dict) else {})
+        if usage_tokens > 0:
+            prev_used = _safe_int(task_metadata_for_meta.get("run_cumulative_llm_tokens"), default=0)
+            metadata = {**(metadata or {}), "run_cumulative_llm_tokens": prev_used + usage_tokens}
     return client.post_json(
         f"{task_path}/tool-loop:turn",
         {
