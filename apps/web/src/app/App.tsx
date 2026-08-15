@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Suspense } from "react";
+import { Suspense, useEffect } from "react";
 
 import { useI18n } from "../i18n";
 import { useConsoleStateGraph } from "./useConsoleStateGraph";
@@ -24,6 +24,11 @@ export default function App() {
   const feedback = useActionFeedback();
   const queryClient = useQueryClient();
   const { activeWorkspace, activeWorkspaceItem, setActiveWorkspace } = useWorkspaceNavigation();
+  useEffect(() => {
+    const handler = () => setActiveWorkspace("settings");
+    window.addEventListener("netsec:open-user-management", handler);
+    return () => window.removeEventListener("netsec:open-user-management", handler);
+  }, [setActiveWorkspace]);
   const labels = useConsoleLabels(t);
   const { localState, remoteState, derivedState } = useConsoleStateGraph({ locale, t, activeWorkspace });
   const {

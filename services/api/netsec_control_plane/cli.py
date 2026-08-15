@@ -27,6 +27,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--port", type=int, default=8000, help="Bind port")
     parser.add_argument("--auth-enabled", action="store_true", help="Declare that external access is protected by auth")
     parser.add_argument(
+        "--allow-self-registration",
+        action="store_true",
+        help="Allow visitors to self-register accounts (default: admin creates users)",
+    )
+    parser.add_argument(
         "--database-url",
         default=os.getenv("NETSEC_V2_DATABASE_URL"),
         help="Explicit SQLAlchemy database URL override. Normally configure storage from the Web settings page.",
@@ -413,6 +418,7 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         host=args.host,
         port=args.port,
         auth_enabled=args.auth_enabled,
+        allow_self_registration=args.allow_self_registration,
         database_url=args.database_url or system_config_store.effective_database_url(saved_system_config),
         langgraph_checkpoint_uri=args.langgraph_checkpoint_uri,
         runtime_config_path=args.runtime_config,

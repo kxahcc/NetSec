@@ -1,3 +1,4 @@
+import { useAuth } from "../features/auth/auth-context";
 import {
   ApartmentOutlined,
   AppstoreOutlined,
@@ -9,8 +10,9 @@ import {
   MenuOutlined,
   SettingOutlined,
   ThunderboltOutlined,
+  UserOutlined,
 } from "@ant-design/icons";
-import { Button, Drawer, Grid, Layout, Menu, Space, Spin, Tooltip, Typography } from "antd";
+import { Button, Drawer, Dropdown, Grid, Layout, Menu, Space, Spin, Tooltip, Typography } from "antd";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { LanguageSelector } from "../components/ui";
@@ -167,6 +169,29 @@ export function ProductAppShell({
     </div>
   );
 
+function UserStatusChip() {
+  const { user, authRequired, onLogout, openUserManagement } = useAuth();
+  if (!authRequired || !user) return null;
+  const role = user.role || "user";
+  const items = [
+    { key: "who", label: `${user.username} (${role})`, disabled: true },
+    { type: "divider" as const },
+    ...(role === "admin"
+      ? [{ key: "users", label: "User management", onClick: openUserManagement }]
+      : []),
+    { key: "logout", label: "Sign out", onClick: onLogout },
+  ];
+  return (
+    <Dropdown menu={{ items }}>
+      <Button type="text" className="header-status-chip" title={user.username}>
+        <span className="status-dot ok" />
+        <UserOutlined />
+        {compact(user.username, 18)}
+      </Button>
+    </Dropdown>
+  );
+}
+
   return (
     <Layout className="app-shell product-shell framework-shell">
       <Header className="app-header product-header framework-header">
@@ -206,6 +231,7 @@ export function ProductAppShell({
             <span className={`status-dot ${modelReady ? "ok" : "warn"}`} />
             {modelReady ? compact(modelLabel, 30) : L("generated.configureModel.728a0390")}
           </Button>
+          <UserStatusChip />
         </Space>
       </Header>
 

@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Dropdown, Spin, Typography } from "antd";
-import { UserOutlined } from "@ant-design/icons";
+import { Spin } from "antd";
 
 import { AuthStatus, clearSession, fetchAuthStatus, getStoredUser, logout } from "../../auth";
+import { AuthContext } from "./auth-context";
 import { LoginPage } from "./LoginPage";
 
 export function AuthGate({ children }: { children: ReactNode }) {
@@ -28,39 +28,29 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const authRequired = Boolean(status.auth_enabled);
 
   if (authRequired && !user) {
-    return <LoginPage allowSelfRegistration={Boolean(status.allow_self_registration)} onSuccess={() => setUser(getStoredUser())} />;
+    return (
+      <LoginPage
+        allowSelfRegistration={Boolean(status.allow_self_registration)}
+        onSuccess={() => setUser(getStoredUser())}
+      />
+    );
   }
 
-  const displayName = user?.username || "admin";
-  const role = user?.role || "system";
+  async function handleLogout() {
+    await logout();
+    setUser(null);
+  }
 
   return (
-    <>
-      {authRequired ? (
-        <div style={{ position: "fixed", top: 8, right: 16, zIndex: 2000 }}>
-          <Dropdown
-            menu={{
-              items: [
-                { key: "user", label: `${displayName} (${role})`, disabled: true },
-                { type: "divider" },
-                {
-                  key: "logout",
-                  label: "Sign out",
-                  onClick: async () => {
-                    await logout();
-                    setUser(null);
-                  },
-                },
-              ],
-            }}
-          >
-            <Typography.Link style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#fff", padding: "4px 10px", borderRadius: 6, border: "1px solid #e8e8e8" }}>
-              <UserOutlined /> {displayName}
-            </Typography.Link>
-          </Dropdown>
-        </div>
-      ) : null}
+    <AuthContext.Provider
+      value={{
+        user,
+        authRequired,
+        onLogout: handleLogout,
+        openUserManagement: () => window.dispatchEvent(new CustomEvent("netsec:open-user-management")),
+      }}
+    >
       {children}
-    </>
+    </AuthContext.Provider>
   );
 }

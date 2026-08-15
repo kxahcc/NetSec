@@ -1,3 +1,4 @@
+import { UserManagementPanel } from "../auth/UserManagementPanel";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Card, Menu, Space } from "antd";
@@ -284,6 +285,7 @@ export function SettingsPage(props: SettingsPageProps) {
           </main>
         </div>
       </Card>
+      <UserManagementPanel />
     </>
   );
 }
