@@ -929,15 +929,24 @@ class AgentWorkerDaemon:
             return
         global_rows = [row for row in rows if isinstance(row, dict) and _is_global_graph_runtime_task(row)]
         if not global_rows:
+            print(f"[daemon] idle-advance {engagement_id}: no global graph tasks", flush=True)
             return
         statuses = {str(row.get("status") or "").strip().lower() for row in global_rows}
         terminal = {"completed", "failed", "cancelled", "blocked"}
         if not statuses <= terminal:
+            print(f"[daemon] idle-advance {engagement_id}: non-terminal {sorted(statuses)}", flush=True)
             return
         now = time.monotonic()
         cooldown = 120.0 if self._last_idle_graph_advance_noop else 15.0
-        if now - self._last_idle_graph_advance_at < cooldown:
+        elapsed = now - self._last_idle_graph_advance_at
+        if elapsed < cooldown:
+            print(
+                f"[daemon] idle-advance {engagement_id}: cooldown {elapsed:.1f}/{cooldown:.0f}s "
+                f"noop={self._last_idle_graph_advance_noop}",
+                flush=True,
+            )
             return
+        print(f"[daemon] idle-advance {engagement_id}: advancing (statuses={sorted(statuses)})", flush=True)
         try:
             response = client.post_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-framework/graph:run",
@@ -949,7 +958,8 @@ class AgentWorkerDaemon:
                     "reason": "continue authoritative LangGraph after idle generation close",
                 },
             )
-        except Exception:  # noqa: BLE001 - one advance failure must not break the poll
+        except Exception as exc:  # noqa: BLE001 - one advance failure must not break the poll
+            print(f"[daemon] idle-advance {engagement_id}: graph:run failed: {type(exc).__name__}: {exc}", flush=True)
             return
         self._last_idle_graph_advance_at = now
         executed = 0
