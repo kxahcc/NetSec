@@ -48,3 +48,4 @@ __pycache__/
 # Frontend build artifacts
 apps/web/node_modules/
 apps/web/dist/
+requirements-dev.txt
