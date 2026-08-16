@@ -148,3 +148,36 @@ def test_interaction_store_matches_token_in_text():
     token, _url, _expires = store.start(purpose="ldap test", ttl_seconds=300)
     assert store.match_token_in_text(f"ldap://x/{token}/cn=anything") == token
     assert store.match_token_in_text("no token here") == ""
+
+
+def _catalog_with_agent_lifecycle_tools():
+    return {
+        "callable_tools": [
+            {"tool_id": "agent_finish", "callable": True, "visible_to_llm": True, "availability": "available", "input_schema": {"type": "object", "properties": {}}, "source": "builtin", "phases": (), "risk_level": "low", "notes": "finish"},
+            {"tool_id": "agent_stop", "callable": True, "visible_to_llm": True, "availability": "available", "input_schema": {"type": "object", "properties": {}}, "source": "builtin", "phases": (), "risk_level": "low", "notes": "stop"},
+        ],
+        "gated_tools": [],
+        "external_mcp_tools": [],
+    }
+
+
+def test_root_agent_direct_tools_exclude_finish_and_stop():
+    from netsec_control_plane.agent_worker_runner import _direct_tool_names
+
+    root_names = _direct_tool_names(
+        envelope={"agent_role": "host_pentest", "node_phase": "validation", "is_subagent": False, "tool_catalog": _catalog_with_agent_lifecycle_tools()},
+        cap=64,
+    )
+    assert "agent_finish" not in root_names
+    assert "agent_stop" not in root_names
+
+
+def test_subagent_direct_tools_keep_finish_and_stop():
+    from netsec_control_plane.agent_worker_runner import _direct_tool_names
+
+    sub_names = _direct_tool_names(
+        envelope={"agent_role": "subagent", "node_phase": "validation", "is_subagent": True, "tool_catalog": _catalog_with_agent_lifecycle_tools()},
+        cap=64,
+    )
+    assert "agent_finish" in sub_names
+    assert "agent_stop" in sub_names

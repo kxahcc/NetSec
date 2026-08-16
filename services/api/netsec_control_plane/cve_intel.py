@@ -340,6 +340,44 @@ _CURATED_CVE_TABLE: tuple[dict[str, Any], ...] = (
             {"id": "CVE-2019-15846", "severity": "critical", "summary": "Exim string_vformat RCE"},
         ),
     },
+    {
+        "component": "solr",
+        "versions": ("8.11", "8.10", "8.9", "8.8", "8.7"),
+        "cves": (
+            {"id": "CVE-2021-44228", "severity": "critical", "summary": "Log4Shell JNDI RCE via bundled log4j 2.x"},
+            {"id": "CVE-2019-17558", "severity": "critical", "summary": "Apache Solr Velocity template RCE"},
+        ),
+    },
+    {
+        "component": "bash",
+        "versions": ("4.3", "4.2", "4.1", "4.0", "3.2", "3.1", "3.0"),
+        "cves": (
+            {"id": "CVE-2014-6271", "severity": "critical", "summary": "Shellshock environment variable function RCE"},
+            {"id": "CVE-2014-7169", "severity": "high", "summary": "Shellshock bash parser memory corruption"},
+        ),
+    },
+    {
+        "component": "struts2",
+        "versions": ("2.3.30", "2.3.31", "2.5"),
+        "cves": (
+            {"id": "CVE-2017-5638", "severity": "critical", "summary": "Apache Struts2 Content-Type OGNL RCE (S2-045)"},
+        ),
+    },
+    {
+        "component": "phpunit",
+        "versions": ("5.6", "6.0", "6.5", "7.0", "7.5"),
+        "cves": (
+            {"id": "CVE-2018-1000001", "severity": "critical", "summary": "PHPUnit eval-stdin.php arbitrary code execution"},
+        ),
+    },
+    {
+        "component": "weblogic",
+        "versions": ("10.3.6", "12.1.3", "12.2.1"),
+        "cves": (
+            {"id": "CVE-2017-10271", "severity": "critical", "summary": "Oracle WebLogic XMLDecoder RCE"},
+            {"id": "CVE-2020-14882", "severity": "critical", "summary": "Oracle WebLogic Console unauth RCE"},
+        ),
+    },
 )
 
 

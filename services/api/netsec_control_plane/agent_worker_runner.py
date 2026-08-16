@@ -5953,6 +5953,8 @@ def _load_task_execution_envelope(
         # instead of pausing the whole task on a human gate; their needs are
         # recorded as Stage 2 candidates.
         risk_mode = "safe_mode"
+    task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    is_subagent = bool(task_metadata.get("parent_context") or task_metadata.get("spawned_by"))
     return {
         "schema_version": "netsec.agent_node_execution_envelope/1",
         "execution_id": _stable_execution_id(config.engagement_id, str(task.get("task_id") or ""), str(context.get("context_fingerprint") or "")),
@@ -5964,6 +5966,7 @@ def _load_task_execution_envelope(
         "node_title": str(task.get("title") or "Agent runtime task"),
         "agent_role": role,
         "node_phase": str(task.get("phase") or context.get("current_phase") or ""),
+        "is_subagent": is_subagent,
         "risk_mode": risk_mode,
         "autonomy_mode": _autonomy_mode_from_context(context),
         "response_language": "zh-CN" if prompt_brief.get("response_language") == "zh-CN" else "en-US",
@@ -7036,12 +7039,18 @@ def _direct_model_tools(
             "skill_chain",
         )
     }
+    # agent_finish/agent_stop are child-only lifecycle tools; exposing them to
+    # a root Agent made it call agent_finish repeatedly (wasted turns, confusing
+    # report traces). They are dropped from rows above for root agents.
+    is_subagent = bool(envelope.get("is_subagent"))
     for key in ("callable_tools", "gated_tools", "external_mcp_tools"):
         for item in catalog.get(key) or ():
             if not isinstance(item, dict):
                 continue
             tool_id = str(item.get("tool_id") or "").strip()
             if not tool_id or tool_id in BOOTSTRAP_TOOL_IDS or tool_id in NATIVE_KNOWLEDGE_TOOL_IDS:
+                continue
+            if not is_subagent and tool_id in {"agent_finish", "agent_stop"}:
                 continue
             if not bool(item.get("callable", True)) and key != "gated_tools":
                 continue
