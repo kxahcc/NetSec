@@ -7,19 +7,49 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          if (!id.includes("node_modules")) return undefined;
-          if (/[\\/]node_modules[\\/](react|react-dom|react-router-dom)[\\/]/.test(id)) return "react";
-          if (/[\\/]node_modules[\\/]@ant-design[\\/]icons[\\/]/.test(id)) return "antd-icons";
-          if (/[\\/]node_modules[\\/]@ant-design[\\/]x[\\/]/.test(id)) return "antd-x";
-          if (/[\\/]node_modules[\\/](@ant-design|antd|@rc-component|rc-)[\\/]/.test(id)) return "antd";
-          if (/[\\/]node_modules[\\/]@tanstack[\\/]react-query[\\/]/.test(id)) return "query";
-          if (/[\\/]node_modules[\\/](react-markdown|remark-gfm|remark-|rehype-|unified|micromark|mdast-|hast-)[\\/]/.test(id)) {
-            return "markdown";
-          }
-          return "vendor";
+        // Vite 8（Rolldown）：manualChunks 只是软分组兼容层，多组并存时会把 React
+        // 拆散进 antd/vendor，造成生产环境 React 双实例（Minified React #321）。
+        // 改用原生 codeSplitting.groups，用 priority 保证 React 单例 chunk。
+        codeSplitting: {
+          groups: [
+            {
+              name: "react",
+              test: /[\\/]node_modules[\\/](react|react-dom|react-router-dom)[\\/]/,
+              priority: 100,
+            },
+            {
+              name: "antd-icons",
+              test: /[\\/]node_modules[\\/]@ant-design[\\/]icons[\\/]/,
+              priority: 90,
+            },
+            {
+              name: "antd-x",
+              test: /[\\/]node_modules[\\/]@ant-design[\\/]x[\\/]/,
+              priority: 90,
+            },
+            {
+              name: "antd",
+              test: /[\\/]node_modules[\\/](@ant-design|antd|@rc-component|rc-)[\\/]/,
+              priority: 80,
+            },
+            {
+              name: "query",
+              test: /[\\/]node_modules[\\/]@tanstack[\\/]react-query[\\/]/,
+              priority: 70,
+            },
+            {
+              name: "markdown",
+              test: /[\\/]node_modules[\\/](react-markdown|remark-gfm|remark-|rehype-|unified|micromark|mdast-|hast-)[\\/]/,
+              priority: 60,
+            },
+            {
+              name: "vendor",
+              test: /[\\/]node_modules[\\/]/,
+              priority: 10,
+            },
+          ],
         },
       },
     },

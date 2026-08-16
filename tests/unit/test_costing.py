@@ -8,10 +8,102 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 import pytest
 
 
-def test_estimate_llm_cost_uses_litellm_rates_with_cache_discount(monkeypatch) -> None:
+def _write_pricing(path, models, family=None, default=None):
+    import json as _json
+
+    path.write_text(
+        _json.dumps(
+            {
+                "schema_version": "netsec.model_pricing/1",
+                "default": default or {"input": 1.0, "output": 3.0, "cache_hit": 0.1},
+                "provider_family": family or {},
+                "models": models,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_estimate_llm_cost_explicit_catalog_price_overrides_litellm(monkeypatch, tmp_path) -> None:
+    """An operator-reviewed catalog price is authoritative even when the
+    bundled LiteLLM map knows the model with an older snapshot price."""
     import litellm
 
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+    pricing = tmp_path / "model-pricing.json"
+    _write_pricing(
+        pricing,
+        {
+            "deepseek-v4-flash": {"input": 0.44, "output": 1.32, "cache_hit": 0.014, "status": "current"},
+        },
+        family={"deepseek": {"input": 0.44, "output": 1.32, "cache_hit": 0.014}},
+    )
+    monkeypatch.setenv("NETSEC_MODEL_PRICING_PATH", str(pricing))
+    from netsec_control_plane.costing import estimate_llm_cost
+
+    entry = litellm.model_cost["deepseek-v4-flash"]
+    litellm_input = float(entry["input_cost_per_token"]) * 1_000_000
+    assert abs(litellm_input - 0.14) < 1e-9  # snapshot is the old price
+
+    cost = estimate_llm_cost(
+        "deepseek_official",
+        "deepseek-v4-flash",
+        prompt_tokens=1_000_000,
+        completion_tokens=1_000_000,
+        cached_tokens=0,
+    )
+    assert cost == round(0.44 + 1.32, 6)
+
+    cost_cached = estimate_llm_cost(
+        "deepseek_official",
+        "deepseek-v4-flash",
+        prompt_tokens=1_000_000,
+        completion_tokens=0,
+        cached_tokens=1_000_000,
+    )
+    assert cost_cached == round(0.014, 6)
+
+    cost_partial = estimate_llm_cost(
+        "deepseek_official",
+        "deepseek-v4-flash",
+        prompt_tokens=1_000_000,
+        completion_tokens=1_000_000,
+        cached_tokens=400_000,
+    )
+    assert cost_partial == round(0.6 * 0.44 + 0.4 * 0.014 + 1.32, 6)
+
+
+def test_bare_route_entry_does_not_shadow_explicit_model_price(monkeypatch, tmp_path) -> None:
+    """A bare picker entry with a route-prefixed key must not override an
+    operator-reviewed explicit price under the bare model key."""
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+    pricing = tmp_path / "model-pricing.json"
+    _write_pricing(
+        pricing,
+        {
+            "gpt-5.6-terra": {"input": 2.0, "output": 12.0, "cache_hit": 0.2, "status": "current"},
+            "openai/gpt-5.6-terra": {"family": "openrouter", "status": "current"},
+        },
+        family={"openrouter": {"input": 1.0, "output": 3.0, "cache_hit": 0.1}},
+    )
+    monkeypatch.setenv("NETSEC_MODEL_PRICING_PATH", str(pricing))
+    from netsec_control_plane.costing import estimate_llm_cost
+
+    cost = estimate_llm_cost("openai", "gpt-5.6-terra", 1_000_000, 1_000_000, 0)
+    assert cost == round(2.0 + 12.0, 6)
+
+    cost_route = estimate_llm_cost("openrouter", "openai/gpt-5.6-terra", 1_000_000, 1_000_000, 0)
+    assert cost_route == round(1.0 + 3.0, 6)
+
+
+def test_estimate_llm_cost_uses_litellm_rates_with_cache_discount(monkeypatch, tmp_path) -> None:
+    """Models without an explicit catalog price fall back to LiteLLM's map."""
+    import litellm
+
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+    pricing = tmp_path / "model-pricing.json"
+    _write_pricing(pricing, {}, family={"deepseek": {"input": 0.44, "output": 1.32, "cache_hit": 0.014}})
+    monkeypatch.setenv("NETSEC_MODEL_PRICING_PATH", str(pricing))
     from netsec_control_plane.costing import estimate_llm_cost
 
     entry = litellm.model_cost["deepseek-v4-flash"]

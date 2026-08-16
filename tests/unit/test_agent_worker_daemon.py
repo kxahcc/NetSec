@@ -131,6 +131,113 @@ def test_daemon_skips_operator_gate_and_attempt_limit() -> None:
     assert client.posts == []
 
 
+def test_daemon_promotes_worker_stopped_deferral_to_ready() -> None:
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(
+            control_plane_url="http://127.0.0.1:8000",
+        )
+    )
+    client = _RecordingClient()
+    daemon._auto_retry_repairable_tasks(
+        client,
+        engagement_id="eng-lab",
+        tasks=[
+            {
+                "task_id": "task.stopped",
+                "status": "deferred",
+                "attempt": 4,
+                "blockers": ("worker_stopped",),
+                "metadata": {"interrupt_reason": "worker_stopped"},
+            }
+        ],
+    )
+    assert len(client.posts) == 1
+    path, payload = client.posts[0]
+    assert path.endswith("/agent-runtime/tasks/task.stopped:update")
+    assert payload["status"] == "ready"
+    assert payload["metadata"]["worker_stopped_promoted_to_ready"] is True
+
+
+def test_daemon_finalizes_deferred_chain_when_attempt_cap_reached() -> None:
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(
+            control_plane_url="http://127.0.0.1:8000",
+        )
+    )
+    client = _RecordingClient()
+    daemon._auto_retry_repairable_tasks(
+        client,
+        engagement_id="eng-lab",
+        tasks=[
+            {
+                "task_id": "task.source",
+                "status": "deferred",
+                "attempt": 3,
+                "blockers": (),
+                "metadata": {"repair_actions": ("retry_agent_worker_task",)},
+            },
+            {
+                "task_id": "task.leaf",
+                "status": "deferred",
+                "attempt": 4,
+                "source_task_id": "task.source",
+                "blockers": (),
+                "metadata": {},
+            },
+        ],
+    )
+    # The chain reached the retry cap: the daemon must terminate the parked
+    # source instead of spawning an unbounded sequence of attempt-4 retries.
+    assert len(client.posts) == 2
+    paths = {path for path, _ in client.posts}
+    assert all(path.endswith(":update") for path in paths)
+    for _, payload in client.posts:
+        assert payload["status"] == "failed"
+        assert "automatic_retries_exhausted" in payload["blockers"]
+
+
+def test_daemon_stops_retrying_after_a_successor_completed_at_cap() -> None:
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(
+            control_plane_url="http://127.0.0.1:8000",
+        )
+    )
+    client = _RecordingClient()
+    daemon._auto_retry_repairable_tasks(
+        client,
+        engagement_id="eng-lab",
+        tasks=[
+            {
+                "task_id": "task.source",
+                "status": "deferred",
+                "attempt": 3,
+                "blockers": (),
+                "metadata": {"repair_actions": ("retry_agent_worker_task",)},
+            },
+            {
+                "task_id": "task.leaf",
+                "status": "completed",
+                "attempt": 4,
+                "source_task_id": "task.source",
+                "blockers": (),
+                "metadata": {},
+            },
+        ],
+    )
+    # A completed attempt-4 successor means the chain already resolved; the
+    # daemon must not create another retry, and the parked source is finalized.
+    assert len(client.posts) == 1
+    path, payload = client.posts[0]
+    assert path.endswith("/agent-runtime/tasks/task.source:update")
+    assert payload["status"] == "failed"
+
+
 def test_contract_retry_plan_applies_to_structured_output_failures() -> None:
     from netsec_control_plane.agent_worker_runner import (
         MAX_CONTRACT_AUTO_RETRIES,

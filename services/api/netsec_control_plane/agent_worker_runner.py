@@ -4,6 +4,7 @@ import json
 import os
 import re
 import socket
+import traceback
 import threading
 import time
 import hashlib
@@ -8205,6 +8206,7 @@ def _report_task_failure(
         retryable = _worker_error_is_retryable(exc, stage=failure_stage)
         context_retry_count = 0
     summary = f"Agent worker failed during {failure_stage}: {error_type}: {error_message}"
+    debug_traceback = traceback.format_exc(limit=25)
     next_action, repair_actions = _worker_failure_recovery(failure_stage, retryable=retryable)
     if failure_stage == "context_assembly" and retryable:
         retry_note = (
@@ -8252,6 +8254,7 @@ def _report_task_failure(
                 "retryable": retryable,
                 "context_retry_count": context_retry_count,
                 "provider": {"provider": provider, "model": model, "selected_route": route},
+                "debug_traceback": debug_traceback[-4000:] if debug_traceback else "",
             },
         )
     except Exception as report_exc:
@@ -9489,12 +9492,18 @@ def _structured_refs_from_response(
     # Auto-learn validated payloads: any confirmed web access validation that
     # records the actual payload it used becomes a learned candidate so the
     # system grows with real use (admin approval persists into the baseline).
+    observation_updates = parsed.get("observation_updates")
+    if not isinstance(observation_updates, dict):
+        # The model may emit observation_updates as a list of objects instead
+        # of a mapping; treat any non-dict shape as empty so a final-response
+        # parse failure cannot sink the whole worker (was AttributeError).
+        observation_updates = {}
     learned_payloads: list[dict[str, Any]] = []
     for item in (
         *_dict_tuple(parsed.get("web_access_validations")),
         *_dict_tuple(parsed.get("web_access_results")),
-        *_dict_tuple((parsed.get("observation_updates") or {}).get("web_access_validations")),
-        *_dict_tuple((parsed.get("observation_updates") or {}).get("validation_results")),
+        *_dict_tuple(observation_updates.get("web_access_validations")),
+        *_dict_tuple(observation_updates.get("validation_results")),
     ):
         if str(item.get("verdict") or item.get("status") or "").strip().lower() != "confirmed":
             continue
@@ -9509,7 +9518,6 @@ def _structured_refs_from_response(
             }
         )
     refs["learned_payloads"] = tuple(learned_payloads)
-    observation_updates = parsed.get("observation_updates")
     if isinstance(observation_updates, dict):
         nested_refs = {
             "web_existence_refs": ("web_existence", "web_existence_results"),

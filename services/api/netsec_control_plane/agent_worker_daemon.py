@@ -64,6 +64,90 @@ def _is_real_ready_task(task: Any) -> bool:
     return True
 
 
+def _retry_chain_rows(rows: list[dict[str, Any]], task_id: str) -> tuple[dict[str, Any], ...]:
+    """Return the full retry family for a task (ancestors, self, descendants).
+
+    The retry endpoint keeps the source parked as ``deferred`` and links every
+    successor through ``source_task_id``.  Reasoning only about the source's
+    own ``attempt`` field lets a source with attempt=3 spawn an unbounded
+    sequence of attempt=4 successors, so the cap must be computed across the
+    whole family: ancestors, the task itself and every descendant.
+    """
+
+    by_id = {str(item.get("task_id") or ""): item for item in rows if isinstance(item, dict)}
+    family: dict[str, dict[str, Any]] = {}
+
+    # Ancestors (walk up source_task_id links).
+    current = str(task_id or "").strip()
+    while current:
+        row = by_id.get(current)
+        if row is None:
+            break
+        family[current] = row
+        current = str(row.get("source_task_id") or "").strip()
+        if current in family:
+            break
+
+    # Descendants (walk down source_task_id links, breadth-first).
+    frontier = [str(task_id or "").strip()]
+    while frontier:
+        next_frontier: list[str] = []
+        for current_id in frontier:
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                if str(row.get("source_task_id") or "") != current_id:
+                    continue
+                child_id = str(row.get("task_id") or "")
+                if child_id and child_id not in family:
+                    family[child_id] = row
+                    next_frontier.append(child_id)
+        frontier = next_frontier
+
+    return tuple(family.values())
+
+
+def _worker_stopped_deferral(task: dict[str, Any]) -> bool:
+    """A deferred task interrupted by a worker/daemon stop is a crash artifact.
+
+    The task itself did not fail: a restart killed the model stream mid-turn.
+    Leaving it deferred parks the node forever; promoting it back to ready
+    lets a fresh worker claim it without consuming an extra retry slot.
+    """
+
+    if str(task.get("status") or "").strip().lower() != "deferred":
+        return False
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    blockers = tuple(
+        str(item).strip().lower()
+        for item in (*task.get("blockers", ()), *metadata.get("blockers", ()))
+        if str(item).strip()
+    )
+    return "worker_stopped" in blockers or "worker_stopped" == str(
+        metadata.get("interrupt_reason") or ""
+    ).strip().lower()
+
+
+def _chain_has_active_member(chain: tuple[dict[str, Any], ...]) -> bool:
+    active_statuses = {"ready", "running", "leased", "claimed", "queued", "started"}
+    return any(
+        str(item.get("status") or "").strip().lower() in active_statuses
+        for item in chain
+    )
+
+
+def _retry_root_id(rows: list[dict[str, Any]], task_id: str) -> str:
+    by_id = {str(item.get("task_id") or ""): item for item in rows if isinstance(item, dict)}
+    root = str(task_id or "")
+    seen: set[str] = set()
+    current = root
+    while current and current in by_id and current not in seen:
+        seen.add(current)
+        root = current
+        current = str(by_id[current].get("source_task_id") or "").strip()
+    return root
+
+
 def plan_worker_submissions(
     *,
     tasks: tuple[dict[str, Any], ...],
@@ -681,6 +765,7 @@ class AgentWorkerDaemon:
             "deferred",
             "failed",
         )
+        finalized_roots: set[str] = set()
         for task in rows:
             status = str(task.get("status") or "").strip().lower()
             if status not in retry_eligible:
@@ -688,15 +773,67 @@ class AgentWorkerDaemon:
             task_id = str(task.get("task_id") or "").strip()
             if not task_id:
                 continue
-            attempt = _safe_int(task.get("attempt"), default=1)
-            if attempt >= 4:
-                continue
             metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
             blockers = tuple(
                 str(item).strip().lower()
                 for item in (*task.get("blockers", ()), *metadata.get("blockers", ()))
                 if str(item).strip()
             )
+            # A worker_stopped deferral is a restart artifact, not a task
+            # failure.  Promote it back to ready so the next poll claims it
+            # again; this does not consume a retry slot.
+            if _worker_stopped_deferral(task):
+                try:
+                    client.post_json(
+                        f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/tasks/{quote(task_id, safe='')}:update",
+                        {
+                            "actor_id": "embedded_agent_worker",
+                            "status": "ready",
+                            "summary": "Worker stopped while the task was leased; promoting the deferred task back to ready for a fresh claim.",
+                            "clear_blockers": True,
+                            "metadata": {"worker_stopped_promoted_to_ready": True},
+                        },
+                    )
+                except Exception:  # noqa: BLE001 - one promotion failure must not break the poll.
+                    pass
+                continue
+            attempt = _safe_int(task.get("attempt"), default=1)
+            chain = _retry_chain_rows(rows, task_id)
+            chain_max_attempt = max(
+                (_safe_int(item.get("attempt"), default=1) for item in chain),
+                default=attempt,
+            )
+            if chain_max_attempt >= 4:
+                # The retry budget is exhausted for the whole chain.  Marking
+                # every deferred/failed member as failed (terminal) stops the
+                # daemon from spawning an unbounded successor loop and lets
+                # the graph handler advance with the terminal outcome.
+                if not _chain_has_active_member(chain):
+                    root_id = _retry_root_id(rows, task_id)
+                    if root_id in finalized_roots:
+                        continue
+                    finalized_roots.add(root_id)
+                    for item in chain:
+                        item_status = str(item.get("status") or "").strip().lower()
+                        # Only parked (deferred) members need a terminal write;
+                        # already-failed members are terminal and would only
+                        # create noisy no-op updates on every poll.
+                        if item_status != "deferred":
+                            continue
+                        try:
+                            client.post_json(
+                                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/tasks/{quote(str(item.get('task_id') or ''), safe='')}:update",
+                                {
+                                    "actor_id": "embedded_agent_worker",
+                                    "status": "failed",
+                                    "summary": "Automatic retry budget exhausted; task finalized as failed so the graph can proceed.",
+                                    "blockers": ["automatic_retries_exhausted"],
+                                    "metadata": {"automatic_retries_exhausted": True},
+                                },
+                            )
+                        except Exception:  # noqa: BLE001 - one finalization failure must not break the poll.
+                            continue
+                continue
             repair_actions = tuple(
                 str(item).strip()
                 for item in metadata.get("repair_actions", ())

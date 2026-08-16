@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 import ipaddress
 import json
 from collections import Counter
@@ -1763,6 +1764,27 @@ def _ensure_graph_runtime_task(
     actor: str,
     reason: str,
 ) -> tuple[AgentRuntimeTask, AgentEvent | None, bool]:
+    # Graph advances can run concurrently (embedded daemon idle-advance and
+    # worker-completion driven resumes).  Check-then-create without a lock
+    # materialized duplicate web_surface/technology_waf tasks with the same
+    # dedupe key, doubling or tripling Stage 1 token burn.  All graph handlers
+    # execute inside the control-plane process, so a process lock is enough.
+    with _GRAPH_TASK_CREATION_LOCK:
+        return _ensure_graph_runtime_task_locked(
+            store, engagement_id, call=call, global_state=global_state, spec=spec, actor=actor, reason=reason
+        )
+
+
+def _ensure_graph_runtime_task_locked(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    *,
+    call: AgentGraphServiceCall,
+    global_state: NetSecAgentGlobalState,
+    spec: _RuntimeTaskSpec,
+    actor: str,
+    reason: str,
+) -> tuple[AgentRuntimeTask, AgentEvent | None, bool]:
     dedupe_key = _graph_runtime_task_dedupe_key(call, global_state, spec)
     existing = _existing_graph_runtime_task(store.list_events(engagement_id), dedupe_key)
     if existing is not None:
@@ -2212,11 +2234,21 @@ def _production_service_status(
     if call.node_id == "asset_review":
         return ("completed" if not global_state.candidate_asset_ids else "deferred"), ()
     if call.node_id == "web_surface_assessment":
-        status, failures = _runtime_generation_status(task_records)
+        # Knowledge retrieval, skill loading and attack correlation are
+        # best-effort context enrichment for the Web generation.  After their
+        # own retry budget is exhausted they must not keep the node deferred
+        # forever: the Web worker still has forced skills and its own
+        # observations.  Only the actual assessment lanes gate completion.
+        gating_records = tuple(
+            record
+            for record in task_records
+            if record.get("worker_kind") not in {"knowledge_retriever", "skill_loader", "attack_correlator"}
+        )
+        status, failures = _runtime_generation_status(gating_records)
         if global_state.web_assessment_id:
             # An active LLM generation still owns the node; never complete
             # past running workers just because deterministic coverage exists.
-            if _generation_has_active_tasks(task_records):
+            if _generation_has_active_tasks(gating_records):
                 return (status if status in {"failed", "blocked"} else "deferred"), failures
             # A deterministic probe may already have recorded a target-bound
             # assessment (the safety net behind this node).  The node is only
@@ -2250,6 +2282,24 @@ def _production_service_status(
         return "completed", ()
     if call.node_id == "target_selection":
         if global_state.selected_target_ids and not global_state.host_run_ids:
+            # A terminal host_handoff failure must surface as a blocked/failed
+            # node instead of a forever-deferred one.  The operator can retry
+            # the handoff task from the task center once the cause is fixed.
+            handoff_records = tuple(
+                record
+                for record in task_records
+                if record.get("worker_kind") == "host_handoff"
+            )
+            if any(
+                str(record.get("status") or "").strip().lower() in {"failed", "blocked", "cancelled"}
+                for record in handoff_records
+            ):
+                failed_ids = tuple(
+                    str(record.get("task_id") or "")
+                    for record in handoff_records
+                    if str(record.get("status") or "").strip().lower() in {"failed", "blocked", "cancelled"}
+                )
+                return "failed", tuple(f"stage2_handoff_failed:{task_id}" for task_id in failed_ids)
             return "deferred", ("host_runs_not_prepared_for_selected_targets",)
         return "completed", ()
     if call.node_id == "host_pentest":
@@ -3276,6 +3326,9 @@ def _dicts(value: Any) -> tuple[dict[str, Any], ...]:
     if not isinstance(value, (list, tuple)):
         return ()
     return tuple(item for item in value if isinstance(item, dict))
+
+
+_GRAPH_TASK_CREATION_LOCK = threading.Lock()
 
 
 def _sha256(value: Any) -> str:

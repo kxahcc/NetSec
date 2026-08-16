@@ -542,7 +542,7 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 ### 8.2 工具注册表与执行治理
 
 **注册表契约**：`configs/tool-registry.yaml` 声明经过审核的 adapter contract——语义参数、目标类型、阶段、风险、超时、parser、重试与动态策略；未注册二进制不会成为结构化 Tool，避免模型调用幻影工具。
-- 模型计价：以 LiteLLM 随包价目表为主（`LITELLM_LOCAL_MODEL_COST_MAP=true` 离线使用，升级 litellm 即随包更新价格）；`configs/model-pricing.json` 兜底未收录模型，`runtime/config/model-pricing.json` 支持深合并覆盖。Web 模型选择器与计价目录同步（仅暴露在售模型，常见模型可选手填兼容）；已退役/遗留模型移入 configs/model-pricing-archive.json 归档，仅用于历史运行成本归因，不进入选择器。
+- 模型计价：`configs/model-pricing.json` 中显式给出的价格是权威值（运营者审定、优先于任何兜底）；LiteLLM 随包价目表（`LITELLM_LOCAL_MODEL_COST_MAP=true` 离线使用，升级 litellm 可同步内置价目）仅为未显式定价的模型提供兜底；`runtime/config/model-pricing.json` 支持深合并覆盖。Web 模型选择器与计价目录同步（仅暴露在售模型，常见模型可选手填兼容）。
 - 策略数据外化：`configs/tool-policy.yaml`（工具优先序/节点禁用前缀/工具提示）、`configs/model-hints.yaml`（节点 fast/strong 模型提示）、`configs/skill-family-rules.yaml`（Skill 推荐规则）、`configs/stage-gates.yaml`（阶段质量门）均为数据文件，代码不再携带内嵌副本，环境变量可覆盖路径。
 
 **双通道治理**：工具执行分两条路径——确定性 bootstrap 通道（无 LLM 判断的自动通道，声明式命令策略，失败输出 `failure_class` 与 `repair_hint`）；LLM 驱动通道（模型通过原生适配器与通用 shell 执行，由 PolicyEngine、RoE 与一次性 Gate 决定放行）。只读工具同轮以有界线程池并行执行并保持顺序与事件语义；写/门禁工具保持串行。

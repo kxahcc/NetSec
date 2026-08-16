@@ -54,9 +54,6 @@ interface TaskCenterPageProps {
   sessionCockpitProps: SessionCockpitCardProps;
 }
 
-  const { user: currentUser } = useAuth();
-  const isAdmin = !currentUser || currentUser.role === "admin";
-
 export function TaskCenterPage({
   L,
   t,
@@ -81,6 +78,8 @@ export function TaskCenterPage({
   shortStatusLabel,
   sessionCockpitProps,
 }: TaskCenterPageProps) {
+  const { user: currentUser } = useAuth();
+  const isAdmin = !currentUser || currentUser.role === "admin";
   const selectedMission = missions.find((item) => item.mission_id === selectedMissionId) || null;
   const selectedMissionPendingRequests = (missionDetail?.action_requests || actionRequests).filter((item) =>
     ["proposed", "waiting_user", "failed"].includes(item.status),

@@ -94,6 +94,22 @@ def _layered_rates(default: dict[str, Any], family: dict[str, Any], model: dict[
     return merged
 
 
+def _has_explicit_pricing(entry: dict[str, Any]) -> bool:
+    """True when the catalog entry carries its own reviewed price.
+
+    A bare picker entry (``{"family": ..., "status": "current"}``) has no
+    operator-reviewed rate, so LiteLLM's bundled map should stay authoritative
+    for it.  Only entries that explicitly set input/output/cache_hit override
+    the bundled map.
+    """
+    if not isinstance(entry, dict):
+        return False
+    return any(
+        entry.get(key) is not None
+        for key in ("input", "output", "cache_hit")
+    )
+
+
 def _config_rates(
     pricing: dict[str, Any],
     provider: str,
@@ -117,13 +133,27 @@ def _config_rates(
             family = candidate
             break
 
-    if route_key in models_lower:
-        return _layered_rates(default, family, models_lower[route_key]), True
-    if model_key in models_lower:
-        return _layered_rates(default, family, models_lower[model_key]), True
+    # An explicit price in any matching catalog entry wins over a bare
+    # picker entry, even when the bare entry has the longer route-prefixed
+    # key.  Otherwise openai/gpt-5.6-terra (an OpenRouter picker entry)
+    # would shadow the operator-reviewed gpt-5.6-terra price and fall back
+    # to LiteLLM's stale snapshot.
+    best_entry: dict[str, Any] | None = None
+    best_explicit = False
     for key, candidate in models_lower.items():
-        if key.startswith(route_key + ":") or key.startswith(model_key + ":"):
-            return _layered_rates(default, family, candidate), True
+        if not isinstance(candidate, dict):
+            continue
+        exact = key == route_key or key == model_key
+        prefix = key.startswith(route_key + ":") or key.startswith(model_key + ":")
+        if not (exact or prefix):
+            continue
+        explicit = _has_explicit_pricing(candidate)
+        if explicit and not best_explicit:
+            best_entry, best_explicit = candidate, True
+        elif best_entry is None:
+            best_entry = candidate
+    if best_entry is not None:
+        return _layered_rates(default, family, best_entry), best_explicit
     if family:
         return _layered_rates(default, family), False
     return default, False
@@ -143,10 +173,15 @@ def estimate_llm_cost(
     and uncached parts when usage reports a cache hit.
     """
     pricing = load_model_pricing()
+    config_rates, explicit = _config_rates(pricing, provider, model)
     litellm_rates = _litellm_rates(provider, model)
-    config_rates, _exact = _config_rates(pricing, provider, model)
 
-    if litellm_rates is not None:
+    if explicit:
+        # An operator-reviewed price in the catalog is authoritative; the
+        # bundled LiteLLM map is only a fallback for models we do not
+        # explicitly price (its snapshot can lag vendor price changes).
+        rates = config_rates
+    elif litellm_rates is not None:
         if litellm_rates.get("cache_hit") is None:
             litellm_rates["cache_hit"] = _rate(config_rates, "cache_hit", _rate(pricing.get("default") or {}, "cache_hit", 0.0))
         rates = litellm_rates

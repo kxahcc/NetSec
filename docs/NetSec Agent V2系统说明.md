@@ -422,7 +422,7 @@ MCP 用于接入系统外部的工具服务。默认 Kali 配置准备 GitHub Se
 
 - 一键 URL 摄入：创建 Engagement 时 `root_urls` 直接给出授权 URL，系统归一化入范围、ingest 并批准为 URL 资产，后台自动启动 Stage1 Web 评估（无需手动 ingest+approve+probe）。
 - CVE 基线：`configs/cve-curated.json`（确定性基线）+ `runtime/state/cve-learned.json`（自动学习候选）；admin 通过 `GET /cve-intel/learned` 与 `:approve` / `:reject` 审核。
-- 模型计价：以 LiteLLM 随包价目表为主（`LITELLM_LOCAL_MODEL_COST_MAP=true` 离线使用，升级 litellm 即随包更新价格）；`configs/model-pricing.json` 兜底未收录模型，`runtime/config/model-pricing.json` 支持深合并覆盖。Web 模型选择器与计价目录同步（仅暴露在售模型，常见模型可选手填兼容）；已退役/遗留模型移入 configs/model-pricing-archive.json 归档，仅用于历史运行成本归因，不进入选择器。
+- 模型计价：`configs/model-pricing.json` 中显式给出的价格是权威值（运营者审定、优先于任何兜底）；LiteLLM 随包价目表（`LITELLM_LOCAL_MODEL_COST_MAP=true` 离线使用，升级 litellm 可同步内置价目）仅为未显式定价的模型提供兜底；`runtime/config/model-pricing.json` 支持深合并覆盖。Web 模型选择器与计价目录同步（仅暴露在售模型，常见模型可选手填兼容）。
 - 策略数据外化：`configs/tool-policy.yaml`（工具优先序/节点禁用前缀/工具提示）、`configs/model-hints.yaml`（节点 fast/strong 模型提示）、`configs/skill-family-rules.yaml`（Skill 推荐规则）、`configs/stage-gates.yaml`（阶段质量门）均为数据文件，代码不再携带内嵌副本，环境变量可覆盖路径。
 - OOB 回调服务部署参数：`--interaction-callback-host`（默认 127.0.0.1，跨主机设 0.0.0.0）、`--interaction-callback-public-url`（目标可达地址）、`--interaction-callback-ldap-port`（默认 1389）；生产模板 `deploy/scripts/kali/start-control-plane.sh`。
 - 其余模型路由、MCP、认证、运行时状态等见部署指南。
