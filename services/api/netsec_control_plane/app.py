@@ -4041,6 +4041,8 @@ def create_app(
             agent_worker_daemon.start()
         if interaction_server is not None:
             interaction_server.start()
+        if ldap_interaction_server is not None:
+            ldap_interaction_server.start()
         if dns_interaction_server is not None:
             dns_interaction_server.start()
         if knowledge_maintenance_daemon is not None:
@@ -4057,6 +4059,8 @@ def create_app(
             knowledge_reindex_pending.set()
             if dns_interaction_server is not None:
                 dns_interaction_server.stop()
+            if ldap_interaction_server is not None:
+                ldap_interaction_server.stop()
             if interaction_server is not None:
                 interaction_server.stop()
             if knowledge_maintenance_daemon is not None:
@@ -8983,6 +8987,7 @@ def create_app(
                 "port": active_settings.interaction_callback_ldap_port,
             }
         )
+        snapshot_error = str(snapshot.pop("error", "") or "")
         return InteractionStatusResponse(
             **snapshot,
             ldap_enabled=bool(ldap_snapshot.get("enabled")),
@@ -8991,7 +8996,7 @@ def create_app(
             dns_enabled=bool(dns_snapshot.get("enabled")),
             dns_domain=active_settings.interaction_callback_dns_domain,
             dns_port=int(dns_snapshot.get("port") or active_settings.interaction_callback_dns_port),
-            error=str(snapshot.get("error") or ""),
+            error=snapshot_error,
             dns_error=str(dns_snapshot.get("error") or ""),
         )
 
