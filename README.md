@@ -15,7 +15,7 @@
 
 **验证可信**
 
-- 双通道 Canary：≥2 个独立通道或 OOB 回调命中才确认，模型自述不作为证据。
+- 双通道 Canary：≥2 个独立通道或 OOB 回调命中才确认，模型自述不作为证据；内置 HTTP/LDAP/DNS 三协议 OOB 回调服务（SSRF/XXE/盲 XSS 用 HTTP，JNDI/Log4Shell/Fastjson 用 LDAP），Agent 按漏洞类自主构造回调验证。
 - Evidence Judge 独立复核：artifact 哈希复核、canary confirmed 校验、结构化差分；单次聚焦最多 12 个证据引用，跨 Host Run 证据隔离守卫。
 - PoC 契约：每个证据升级绑定显式输入与成功判据，判据命中才升级。
 - 报告按 Mission 落库：实时摘要与持久化草稿/版本分离，过程视图不会误当最终报告。
@@ -23,7 +23,8 @@
 **工具与情报**
 
 - Web 测试工具面：Repeater/Intruder（差分模糊测试）、挑战感知浏览器、SPA 快照、OOB 回调、ZAP、API 契约测试、代理会话与源码密钥扫描。
-- 指纹 → CVE 情报闭环；Knowledge 混合检索（BM25 + 向量 + 图谱 + 重排）；Skills 按需加载与强制注入。
+- 指纹 → CVE 情报闭环：确定性基线（数据文件 + 自动学习沉淀 + admin 审核，系统自维护）+ 外部 CVE MCP 兜底；基线只是本地缓存/加速，能力靠 Agent 通用探索与 `payload_generate`（按漏洞类生成 payload 集）+ 工具面。
+- 一键 URL 摄入：创建任务直接给 URL，自动授权/批准/启动 Stage1。
 - MCP 服务器级审批接入外部能力。
 - 稳定工具前缀与模型路由：Host 节点共享 29 个公共工具稳定前缀，Provider 前缀缓存不因节点切换失效；按角色/节点动态选模型，健康/延迟驱动降权与 fallback。
 
@@ -118,3 +119,12 @@ python -m netsec_control_plane --host 127.0.0.1 --port 8000
 ## 安全声明
 
 本系统是安全测试工具，使用前必须确认目标已获得明确授权。系统内置 Scope、风险模式、Rules of Engagement、破坏性分级与人工门禁，但工具的最终使用者仍应对其行为负全部责任。不得在未经授权的目标上使用本系统，也不得把 Knowledge 检索结果当作漏洞成立的现场证据。
+
+## 能力验证（黑盒 Benchmark）
+
+| 用例 | 状态 |
+| --- | --- |
+| Shellshock（CVE-2014-6271） | 完整确认 RCE（命令回显 + 独立 OOB 回调双重证据，报告 CONFIRMED） |
+| Log4Shell（Solr 8.11.0） | 识别与注入面验证成功；模型准确判别 Solr 属性替换未触发 Log4j lookup（不误报） |
+
+规划与记录：`docs/v2/黑盒Benchmark规划.md`、`docs/v2/benchmark-runs/`。判定口径为目标端响应证据，非模型自述。

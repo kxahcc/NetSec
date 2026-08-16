@@ -30,6 +30,9 @@ NetSec Agent V2 是一个面向授权安全测试的 Web Agent 平台。它把�
 
 ### 2.1 Knowledge、Skills、MCP 和工具的分工
 
+- **确定性基线（CVE 等本地表）**：本质是本地缓存/加速器——覆盖常见高频组件，保证离线、零成本、可审计；它不构成能力上限，全量与未知覆盖由外部情报源（MCP CVE）与 Agent 通用验证原语承担。
+- **通用漏洞验证原语**：工具（curl/sqlmap/ffuf/nuclei/浏览器）、`payload_generate`（按漏洞类生成 SQLi/XSS/命令注入/SSTI/路径穿越/XXE/SSRF/上传/IDOR/JWT payload 集）、OOB 回调服务（HTTP/LDAP/DNS）与交互通道。这些原语与漏洞种类解耦，使系统能对未知/未收录漏洞自行探索、构造 payload 并验证，而不是依赖预置清单。
+
 | 能力 | 回答的问题 | 典型内容 | 是否直接产生目标证据 |
 | --- | --- | --- | --- |
 | Knowledge | “关于这个技术或现象，已有事实是什么？” | 文档、标准、CVE 背景、历史研究、实体关系 | 否 |
@@ -311,6 +314,12 @@ Rules of Engagement（RoE）为真实目标绑定持久授权：范围根与拒�
 | ZAP / API 契约 | `zap_*`、`api_contract_import/list/plan` |
 | 自建工具面 | `payload_generate`、`secret_scan_run`、`proxy_session_*`（mitmdump 抓包 / socat 转发） |
 
+## 9.1 OOB 回调服务与通用 payload
+
+- 内置 OOB 回调服务随控制面启动：HTTP（19090）用于 SSRF/XXE/盲 XSS/命令注入出网，LDAP（1389）用于 JNDI/Log4Shell/Fastjson/WebLogic JNDI 回调，DNS（53，可选）用于 DNS-only 回连；`interaction_start` 返回 `callback_url` / `ldap_callback_url` / DNS 域，Agent 按漏洞类自主选择并构造 payload，`interaction_poll` 以 token 匹配取回回调证据。
+- `payload_generate` 按漏洞类（SQLi/XSS/command/SSTI/traversal/XXE/SSRF/redirect/upload/IDOR/JWT）生成有界、带编码的 payload 集，供 Agent 在攻击通道上组合测试，不依赖具体 CVE 条目。
+- 指纹→CVE 闭环中的本地基线（`configs/cve-curated.json`）是缓存/加速层：外部查询命中的新映射自动沉淀为学习候选（`runtime/state/cve-learned.json`），admin 审核后并入基线，系统随使用自维护。
+
 ## 10. Knowledge 与知识图谱
 
 推荐的 Kali 数据栈为：PostgreSQL（权威数据）、pgvector（`bge-m3` 1024 维向量）、OpenSearch（BM25 文本检索）、Neo4j（审核通过的实体关系图投影）、对象存储（原始文件）、Hugging Face TEI（`BAAI/bge-reranker-v2-m3` 重排）。
@@ -370,6 +379,11 @@ MCP 用于接入系统外部的工具服务。默认 Kali 配置准备 GitHub Se
 Checkpoint 用于恢复同一个任务，Skill 用于在新任务中复用经验，两者语义不同。
 
 ## 15. 配置与部署
+
+- 一键 URL 摄入：创建 Engagement 时 `root_urls` 直接给出授权 URL，系统归一化入范围、ingest 并批准为 URL 资产，后台自动启动 Stage1 Web 评估（无需手动 ingest+approve+probe）。
+- CVE 基线：`configs/cve-curated.json`（确定性基线）+ `runtime/state/cve-learned.json`（自动学习候选）；admin 通过 `GET /cve-intel/learned` 与 `:approve` / `:reject` 审核。
+- OOB 回调服务部署参数：`--interaction-callback-host`（默认 127.0.0.1，跨主机设 0.0.0.0）、`--interaction-callback-public-url`（目标可达地址）、`--interaction-callback-ldap-port`（默认 1389）；生产模板 `deploy/scripts/kali/start-control-plane.sh`。
+- 其余模型路由、MCP、认证、运行时状态等见部署指南。
 
 产品默认值位于 `configs/runtime.defaults.yaml`，工具契约位于 `configs/tool-registry.yaml`。Web 保存的非秘密配置进入 `runtime/config`，密钥进入 `runtime/secrets`，运行时状态（通道状态、Canary、流量、浏览器会话、PoC 契约、动作治理、CVE 情报、阶段门、RoE、遥测、学习推荐、子 Agent 一致性、SPA 快照）进入 `runtime/state`。
 
