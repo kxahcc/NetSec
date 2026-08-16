@@ -481,3 +481,25 @@ def test_g15_semantic_recall_caches_item_embeddings() -> None:
     assert len(provider.calls) == 2
     assert len(provider.calls[0]) == 2  # query + one item
     assert len(provider.calls[1]) == 1  # only the query; item embedding reused
+
+
+def test_g47_kali_bash_rejected_under_docker_sandbox(tmp_path, monkeypatch) -> None:
+    """The persistent Kali shell is intentionally not one-shot docker-wrapped:
+    docker mode must reject it with an actionable message instead of silently
+    losing session semantics (G47 design decision)."""
+    import os
+    from agent.core.executor import ToolExecutionError, ToolExecutor
+    from agent.core.models import Decision, PolicyDecision, ToolCall
+    from agent.core.tool_registry import ToolRegistry
+    from agent.storage.evidence import EvidenceStore
+
+    monkeypatch.setenv("NETSEC_TOOL_SANDBOX", "docker")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    tool = registry.get("kali_bash_exec")
+    call = ToolCall(tool_id=tool.id, arguments={"command": "id"})
+    decision = PolicyDecision(Decision.ALLOW, ("test",), call)
+    executor = ToolExecutor(EvidenceStore(tmp_path), dry_run=False)
+    output = executor.execute(tool, decision)
+    assert output.status == "failed", output.status
+    assert "cannot run inside the Docker sandbox" in output.stderr
+    assert "target_shell_command" in output.stderr

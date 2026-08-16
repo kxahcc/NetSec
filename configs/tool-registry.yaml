@@ -1615,7 +1615,7 @@ tools:
     timeout_seconds: 900
     max_timeout_seconds: 3600
     requires_policy_decision: true
-    notes: Persistent Kali operator shell modeled after mature Agent bash tools. It preserves session cwd/env, supports stdin and background jobs, can write/run helper scripts or payload wrappers under artifacts, and is intended for LLM-driven setup, listeners, dependency installs, PoC iteration, and target-facing proof commands. Scope, mode, gates, audit, timeout, and redaction still apply.
+    notes: "Persistent Kali operator shell modeled after mature Agent bash tools. It preserves session cwd/env, supports stdin and background jobs, can write/run helper scripts or payload wrappers under artifacts, and is intended for LLM-driven setup, listeners, dependency installs, PoC iteration, and target-facing proof commands. Scope, mode, gates, audit, timeout, and redaction still apply. Sandbox note: the persistent shell is NOT a one-shot Docker sandbox target - when NETSEC_TOOL_SANDBOX=docker|auto is active this adapter is rejected and you must use target_shell_command/local_shell_command (docker-wrapped) for one-shot commands, or run with NETSEC_TOOL_SANDBOX=off."
     input_schema:
       command: local_command_string
       session_id: optional_string
