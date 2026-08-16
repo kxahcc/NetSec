@@ -209,6 +209,26 @@ export type ModelAgentRole =
   | "skill_reviewer"
   | "evidence_judge";
 
+
+export interface ModelPricingEntry {
+  model: string;
+  input: number;
+  output: number;
+  cache_hit: number;
+  status?: string;
+  family?: string;
+  note?: string;
+}
+
+export interface ModelPricingResponse {
+  schema_version: string;
+  currency: string;
+  unit: string;
+  default: { input: number; output: number; cache_hit: number };
+  provider_family: Record<string, { input: number; output: number; cache_hit: number }>;
+  models: ModelPricingEntry[];
+}
+
 export interface ModelProviderRoute {
   provider: string;
   backend?: string | null;

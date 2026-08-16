@@ -150,3 +150,34 @@ def test_cve_learning_rejects_malformed_ids(tmp_path, monkeypatch) -> None:
     ids = [c["id"] for e in learned for c in e.get("cves", ())]
     assert "CVE-2024-1234" in ids
     assert "not-a-cve" not in ids
+
+
+def test_cve_baseline_is_external_only_and_missing_file_fails_fast(tmp_path, monkeypatch) -> None:
+    import pytest
+    from netsec_control_plane import cve_intel
+
+    assert not hasattr(cve_intel, "_CURATED_CVE_TABLE"), "embedded CVE baseline must not exist in code"
+    missing = tmp_path / "missing-cve-curated.json"
+    monkeypatch.setenv("NETSEC_CVE_CURATED_PATH", str(missing))
+    with pytest.raises(FileNotFoundError):
+        cve_intel.lookup_cve_candidates("jquery", "1.11.3")
+
+
+def test_cve_curated_cache_is_path_keyed(tmp_path, monkeypatch) -> None:
+    import json as _json
+    from netsec_control_plane.cve_intel import lookup_cve_candidates
+
+    a = tmp_path / "a.json"
+    b = tmp_path / "b.json"
+    a.write_text(
+        _json.dumps({"schema_version": "netsec.cve_curated/1", "entries": [{"component": "alpha", "versions": ["1"], "cves": [{"id": "CVE-2099-0101", "severity": "high", "summary": "a"}]}]}),
+        encoding="utf-8",
+    )
+    b.write_text(
+        _json.dumps({"schema_version": "netsec.cve_curated/1", "entries": [{"component": "beta", "versions": ["1"], "cves": [{"id": "CVE-2099-0102", "severity": "high", "summary": "b"}]}]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("NETSEC_CVE_CURATED_PATH", str(a))
+    assert {item["cve_id"] for item in lookup_cve_candidates("alpha", "1")} == {"CVE-2099-0101"}
+    monkeypatch.setenv("NETSEC_CVE_CURATED_PATH", str(b))
+    assert {item["cve_id"] for item in lookup_cve_candidates("beta", "1")} == {"CVE-2099-0102"}

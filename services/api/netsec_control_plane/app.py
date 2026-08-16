@@ -355,6 +355,7 @@ from .attack_chains import (
 from .subagent_profiles import SubagentProfile, SubagentProfileRegistry, apply_profile_to_spawn
 from .conformance import ConformanceReportResponse, build_conformance_report
 from .costing import estimate_llm_cost
+from .external_policy import load_model_pricing, load_skill_family_rules
 from .conversation_memory import (
     ConversationMemoryAnnotateRequest,
     ConversationMemoryMutationResponse,
@@ -650,6 +651,7 @@ from .payload_generator import (
     _merge_into_payload_library,
     _read_learned_payloads,
     _write_learned_payloads,
+    auto_learn_payload_candidates,
     generate_payloads,
 )
 from .secret_scan import (
@@ -1133,7 +1135,7 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
                 "estimated_cost_usd": 0.0,
             },
         )
-        cost_usd = estimate_llm_cost(provider, model, prompt, completion)
+        cost_usd = estimate_llm_cost(provider, model, prompt, completion, cached_tokens=cached)
         for bucket in (provider_bucket, kind_bucket):
             bucket["model_call_count"] += 1
             bucket[f"{status}_calls"] += 1
@@ -11158,6 +11160,51 @@ def create_app(
             "endpoints": list(endpoints),
         }
 
+    @app.get("/model-pricing")
+    def model_pricing_catalog() -> dict[str, Any]:
+        """Expose the reviewed LLM pricing baseline so the Web model picker
+        stays in sync with the attribution rates used by the dashboards.
+
+        Each entry is normalized for consumers: ``status`` defaults to
+        ``current`` and missing input/output/cache_hit rates are completed
+        with provider family then document defaults, so the picker can rely
+        on a single effective catalog without duplicating fallback logic.
+        """
+        pricing = load_model_pricing()
+        models = pricing.get("models") if isinstance(pricing.get("models"), dict) else {}
+        families = pricing.get("provider_family") if isinstance(pricing.get("provider_family"), dict) else {}
+        default = pricing.get("default") if isinstance(pricing.get("default"), dict) else {}
+
+        def _normalized(name: str, entry: dict[str, Any]) -> dict[str, Any]:
+            out = {"model": name, **entry}
+            out.setdefault("status", "current")
+            family = families.get(str(out.get("family") or "")) or {}
+            for key in ("input", "output", "cache_hit"):
+                value = out.get(key)
+                if value is None:
+                    value = family.get(key)
+                if value is None:
+                    value = default.get(key)
+                if value is not None:
+                    out[key] = value
+            return out
+
+        return {
+            "schema_version": "netsec.model_pricing/1",
+            "currency": str(pricing.get("currency") or "USD"),
+            "unit": str(pricing.get("unit") or "per_1m_tokens"),
+            "default": pricing.get("default") or {},
+            "provider_family": pricing.get("provider_family") or {},
+            # Only the active catalog is exposed; retired/legacy entries stay
+            # in the archive for historical cost attribution and never reach
+            # the Web picker.
+            "models": [
+                _normalized(name, dict(entry))
+                for name, entry in sorted(models.items())
+                if isinstance(entry, dict) and entry.get("status", "current") == "current"
+            ],
+        }
+
     @app.get("/model-provider/routes:health")
     def model_route_health() -> dict[str, Any]:
         return {
@@ -16303,6 +16350,8 @@ def create_app(
     def reject_learned_cve_entry(entry_id: str) -> dict[str, Any]:
         _require_admin()
         entries = _read_learned_entries()
+        if not any(e.get("entry_id") == entry_id for e in entries):
+            raise ContractViolation(f"unknown learned CVE entry {entry_id}")
         entries = [e for e in entries if e.get("entry_id") != entry_id]
         _write_learned_entries(entries)
         return {"entry_id": entry_id, "status": "rejected"}
@@ -17024,7 +17073,10 @@ def create_app(
     @app.post("/payloads:learned/{entry_id}:reject")
     def reject_learned_payload(entry_id: str) -> dict[str, Any]:
         _require_admin()
-        entries = [e for e in _read_learned_payloads() if e.get("entry_id") != entry_id]
+        entries = _read_learned_payloads()
+        if not any(e.get("entry_id") == entry_id for e in entries):
+            raise ContractViolation(f"unknown learned payload {entry_id}")
+        entries = [e for e in entries if e.get("entry_id") != entry_id]
         _write_learned_payloads(entries)
         return {"entry_id": entry_id, "status": "rejected"}
 
@@ -20593,6 +20645,10 @@ def create_app(
         turn_id = _stable_task_id("tool_loop_turn", engagement_id, task_id, request.execution_id, request.turn_index)
         tool_result_refs = tuple(envelope.envelope_id for envelope in request.tool_result_envelopes)
         request_metadata = request.metadata if isinstance(request.metadata, dict) else {}
+        try:
+            auto_learn_payload_candidates(request_metadata.get("learned_payloads"))
+        except Exception:  # noqa: BLE001 - learning must never fail a turn commit
+            pass
         prior_events = active_store.list_recent_events(engagement_id, limit=5000)
         combined_evidence_refs, observation_evidence_refs, unresolved_evidence_refs = _accepted_tool_loop_evidence_refs(
             task=task,
@@ -25203,7 +25259,7 @@ def create_app(
                     str(getattr(state.state, "objective", "") or "")
                     or "Execute the current Host proof-loop node with the Agent Worker."
                 ),
-                status="ready",
+                status=_host_stage_run_agent_task_status(state.state),
                 phase=root_phase,
                 worker_kind="host_pentest",
                 parent_task_id=None,
@@ -25214,7 +25270,11 @@ def create_app(
                 session_id=state.state.conversation_id,
                 priority=100,
                 next_action=_host_stage_node_next_action(root_phase, state.state, "ready"),
-                blockers=(),
+                blockers=_host_stage_run_agent_blockers(
+                    state.state,
+                    _host_stage_run_agent_task_status(state.state),
+                    root_phase,
+                ),
                 evidence_refs=state.state.evidence_refs,
                 metadata={
                     "source": "host_stage_run_agent_bootstrap",
@@ -25222,6 +25282,7 @@ def create_app(
                     "host_stage_run_agent": True,
                     "host_stage_node": root_phase,
                     "host_stage_node_title": "Host stage run agent",
+                    "requires_explicit_host_runtime_start": _host_stage_requires_explicit_runtime_start(state.state),
                     "host_graph_id": build_host_pentest_graph_spec().graph_id,
                     "checkpoint_id": str(state.state.metadata.get("latest_checkpoint") or ""),
                     "handoff_id": state.state.handoff_id,
@@ -25270,6 +25331,7 @@ def create_app(
                 "host_stage_run_agent": True,
                 "execution_owner": "agent_worker",
                 "host_stage_node": current_node,
+                "requires_explicit_host_runtime_start": _host_stage_requires_explicit_runtime_start(state.state),
                 "graph_run_id": root_task.graph_run_id or state.state.graph_run_id,
                 "checkpoint_id": str(state.state.metadata.get("latest_checkpoint") or ""),
             }
@@ -25294,6 +25356,9 @@ def create_app(
                                 "status": run_agent_status,
                                 "phase": current_node,
                                 "next_action": state.state.next_action or root_task.next_action,
+                                "blockers": list(
+                                    _host_stage_run_agent_blockers(state.state, run_agent_status, current_node)
+                                ),
                                 "metadata": target_metadata,
                             },
                         },
@@ -26231,7 +26296,29 @@ def create_app(
                 return False
             if run_agent.status in {"completed", "failed", "cancelled"}:
                 return False
-            if run_agent.status in {"waiting_user", "blocked"}:
+            approved_now = set(_strings_from_any(approved_gate_ids))
+            gate_aliases = {node_id, f"{stage_state.host_run_id}:{node_id}"}
+            gate_approved_now = bool(approved_now.intersection(gate_aliases))
+            if run_agent.status in {"waiting_user", "blocked"} and not gate_approved_now:
+                # A gate approved by the current decision is consumed
+                # immediately: the run agent may still be parked from the
+                # interrupt, but the resumed node must release to the worker
+                # instead of re-deferring inline.
+                return False
+            # Conditional worker gates (L4/L5) stay owned by LangGraph in
+            # manual-review mode until the current decision approves them,
+            # even when the run agent is otherwise ready.
+            node_task = _host_stage_runtime_task_for_node(
+                engagement_id=stage_state.engagement_id,
+                run_id=stage_state.host_run_id,
+                node_id=node_id,
+            )
+            node_metadata = node_task.metadata if node_task is not None and isinstance(node_task.metadata, dict) else {}
+            if (
+                bool(node_metadata.get("langgraph_gate_required"))
+                and stage_state.risk_mode == "manual_review"
+                and not gate_approved_now
+            ):
                 return False
             # If this node already has a real worker report, the graph must
             # consume it and advance instead of waiting for a second execution
@@ -26574,10 +26661,17 @@ def create_app(
         # successor), not the in-request framework phase, which can lag while
         # the ActionRequest completion event is appended after the resume.
         current_node = last_executed_node or state.phase or "host_context_bootstrap"
+        target_blockers: list[str] = []
+        if target_status == "waiting_user" and (
+            _host_stage_node_waits_for_runtime_start(state, current_node)
+            or "host_runtime_start_required" in {str(item) for item in state.blockers}
+        ):
+            target_blockers = ["host_runtime_start_required"]
         target_metadata = {
             "host_stage_run_agent": True,
             "execution_owner": "agent_worker",
             "host_stage_node": current_node,
+            "requires_explicit_host_runtime_start": _host_stage_requires_explicit_runtime_start(state),
             "graph_run_id": run_agent.graph_run_id or state.graph_run_id,
             "checkpoint_id": str(state.metadata.get("latest_checkpoint") or ""),
         }
@@ -26601,6 +26695,7 @@ def create_app(
                     "status": target_status,
                     "phase": current_node,
                     "next_action": state.next_action or run_agent.next_action,
+                    "blockers": target_blockers,
                     "metadata": target_metadata,
                 },
             },
@@ -32299,82 +32394,10 @@ def _recommend_skills_with_llm(
     )
 
 
-_SKILL_FAMILY_RULES: tuple[tuple[str, str], ...] = (
-    ("sql injection", "wstg-inpv-05"),
-    ("sqli", "wstg-inpv-05"),
-    ("login", "wstg-athn-01"),
-    ("login interface", "wstg-athn-01"),
-    ("sso", "attack-jwt"),
-    ("cross-site scripting", "wstg-clnt-01"),
-    ("xss", "wstg-clnt-01"),
-    ("server-side request forgery", "attack-ssrf"),
-    ("ssrf", "attack-ssrf"),
-    ("template injection", "attack-ssti"),
-    ("ssti", "attack-ssti"),
-    ("xml external entity", "attack-xxe"),
-    ("xxe", "attack-xxe"),
-    ("jwt", "attack-jwt"),
-    ("idor", "attack-idor-automation"),
-    ("cors", "attack-cors"),
-    ("graphql", "attack-graphql"),
-    ("websocket", "attack-websocket"),
-    ("open redirect", "attack-open-redirect"),
-    ("host header", "attack-host-header"),
-    ("cache poisoning", "attack-cache-poison"),
-    ("request smuggling", "attack-request-smuggling"),
-    ("prototype pollution", "attack-prototype-pollution"),
-    ("race condition", "attack-race-condition"),
-    ("rate limit", "attack-rate-limit-bypass"),
-    ("subdomain takeover", "attack-subdomain-takeover"),
-    ("river security", "waf-challenge-bypass"),
-    ("ruishu", "waf-challenge-bypass"),
-    ("瑞数", "waf-challenge-bypass"),
-    ("cloudflare", "waf-challenge-bypass"),
-    ("akamai", "waf-challenge-bypass"),
-    ("incapsula", "waf-challenge-bypass"),
-    ("aws waf", "waf-challenge-bypass"),
-    ("waf", "waf-challenge-bypass"),
-    ("challenge", "waf-challenge-bypass"),
-    ("captcha", "captcha-challenge-handling"),
-    ("2fa", "captcha-challenge-handling"),
-    ("otp", "captcha-challenge-handling"),
-    ("verification code", "captcha-challenge-handling"),
-    ("verification", "captcha-challenge-handling"),
-    ("credential leak", "credential-leak-search"),
-    ("leaked credential", "credential-leak-search"),
-    ("credential", "credential-leak-search"),
-    ("github dork", "credential-leak-search"),
-    ("github", "credential-leak-search"),
-    ("secret leak", "credential-leak-search"),
-    ("osint", "credential-leak-search"),
-    ("spa", "spa-js-surface-mapping"),
-    ("single page application", "spa-js-surface-mapping"),
-    ("source map", "spa-js-surface-mapping"),
-    ("javascript bundle", "spa-js-surface-mapping"),
-    ("js bundle", "spa-js-surface-mapping"),
-    ("client side rendered", "spa-js-surface-mapping"),
-    ("request crafting", "web-request-crafting"),
-    ("scripted probe", "web-request-crafting"),
-    ("response diff", "web-request-crafting"),
-    ("http script", "web-request-crafting"),
-    ("git exposure", "exposed-source-and-config-discovery"),
-    ("git repository", "exposed-source-and-config-discovery"),
-    (".git", "exposed-source-and-config-discovery"),
-    ("env file", "exposed-source-and-config-discovery"),
-    ("backup file", "exposed-source-and-config-discovery"),
-    ("swagger", "exposed-source-and-config-discovery"),
-    ("actuator", "exposed-source-and-config-discovery"),
-    ("source code disclosure", "exposed-source-and-config-discovery"),
-    ("config exposure", "exposed-source-and-config-discovery"),
-    ("file upload", "file-upload-validation"),
-    ("upload", "file-upload-validation"),
-    ("access control", "wstg-authz-01"),
-    ("authorization", "wstg-authz-01"),
-    ("sensitive data", "wstg-authz-01"),
-    ("api", "wstg-apit-01"),
-    ("api endpoint", "wstg-apit-01"),
+_SKILL_FAMILY_RULES = tuple(
+    (str(item["keyword"]), str(item["skill_ref"]))
+    for item in load_skill_family_rules()["rules"]
 )
-
 
 def _auto_forced_skill_refs(
     *,
@@ -35171,6 +35194,25 @@ def _validate_subagent_result_contract(
                 f"every finding must include prefix {prefix!r}; {len(missing)} finding(s) lack it"
             )
     return errors
+
+
+def _host_stage_run_agent_blockers(
+    state: HostPentestStageState,
+    status: str,
+    current_node: str,
+) -> tuple[str, ...]:
+    """Blockers for the persistent run-agent task.
+
+    A parked run agent that is waiting for the explicit Host runtime start
+    must carry ``host_runtime_start_required`` so operators and the daemon can
+    see why it is not claimable yet.
+    """
+    if status == "waiting_user" and (
+        _host_stage_node_waits_for_runtime_start(state, current_node)
+        or "host_runtime_start_required" in {str(item) for item in state.blockers}
+    ):
+        return ("host_runtime_start_required",)
+    return ()
 
 
 def _host_stage_run_agent_task_status(

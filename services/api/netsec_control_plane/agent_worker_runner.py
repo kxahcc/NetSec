@@ -44,6 +44,7 @@ from agent.storage.session import SessionStore
 from netsec_v2_contracts import ToolResourceReadResponse
 
 from .agent_graph import AgentGraphSnapshot, render_graph_text
+from .external_policy import load_tool_policy
 from .agent_interrupts import agent_task_interrupt_requested, clear_agent_task_interrupt
 from .context_planner import _required_tool_ids
 from .degradation import degradation_strategy_for
@@ -121,83 +122,8 @@ SELF_BUILT_TOOL_IDS = frozenset(
         "api_contract_plan",
     }
 )
-DIRECT_TOOL_PREFERRED = (
-    # Agent/product orchestration tools are always exposed so multi-agent and
-    # Skill flows are first-class function calls instead of hidden wrappers.
-    "agent_view_graph",
-    "agent_spawn",
-    "agent_send_message",
-    "agent_wait",
-    "agent_finish",
-    "agent_stop",
-    "interaction_start",
-    "interaction_poll",
-    "attack_chain_view",
-    "attack_chain_advance",
-    "attack_chain_rollback",
-    "http_replay",
-    "http_intruder",
-    "http_replay_workflow",
-    "browser_session_create",
-    "browser_session_observe",
-    "browser_session_mark_solved",
-    "browser_session_list",
-    "poc_contract_create",
-    "poc_contract_verify",
-    "poc_contract_list",
-    "poc_sandbox_run",
-    "cve_lookup",
-    "action_classify",
-    "action_register",
-    "action_mark_executed",
-    "action_rollback",
-    "roe_check",
-    "spa_snapshot_record",
-    "spa_snapshot_list",
-    "zap_status",
-    "zap_spider",
-    "zap_active_scan",
-    "zap_scan_status",
-    "zap_findings",
-    "api_contract_import",
-    "api_contract_list",
-    "payload_generate",
-    "secret_scan_run",
-    "proxy_session_start",
-    "proxy_session_status",
-    "proxy_session_stop",
-    "api_contract_plan",
-    "skill_search",
-    "skill_load",
-    "skill_unload",
-    "skill_suggest",
-    "skill_chain",
-    "test_identity_read",
-    "test_identity_register",
-    # Passive/Web surface and validation workhorses.
-    "subfinder",
-    "amass_passive",
-    "dns_resolver",
-    "httpx_probe",
-    "whatweb_fingerprint",
-    "curl_http_probe",
-    "file_edit_patch",
-    "wafw00f",
-    "cdncheck",
-    "nuclei_safe_templates",
-    "ffuf",
-    "sqlmap_safe_probe",
-    "browser_challenge_solve",
-    "browser_verify",
-    "katana",
-    # Host stage workhorses.
-    "nmap_scan",
-    "nmap_service_scan",
-    "naabu",
-    "rustscan_fast_ports",
-    "fscan",
-)
-
+_TOOL_POLICY = load_tool_policy()
+DIRECT_TOOL_PREFERRED = tuple(_TOOL_POLICY["direct_tool_preferred"])
 
 @dataclass
 class _TaskExecutionTrace:
@@ -6800,6 +6726,8 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                         "channel_finding_id": "candidate:<id>",
                         "url": "exact URL",
                         "method": "GET|POST|...",
+                        "payload": "exact payload value you actually used (optional, recommended on confirmed verdicts so the system can learn it)",
+                        "payload_class": "sqli|xss|command_injection|ssti|path_traversal|xxe|ssrf|open_redirect|file_upload|idor|jwt_none|custom (optional)",
                         "request_pairs": [
                             {
                                 "label": "unauthenticated vs authenticated | objectA vs objectB | baseline vs payload",
@@ -6977,18 +6905,7 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
 # tool catalog has a stable prefix from claim to claim. Provider prefix
 # caching then survives node switches (L3 -> PoC -> Command -> ...) instead of
 # invalidating the whole catalog on every phase change.
-_HOST_COMMON_TOOL_ORDER = (
-    "curl_http_probe",
-    "kali_bash_exec",
-    "local_file_read",
-    "local_file_write_artifact",
-    "file_edit_patch",
-    "cve_lookup",
-    "test_identity_read",
-    "nmap_scan",
-    "whatweb_fingerprint",
-)
-
+_HOST_COMMON_TOOL_ORDER = tuple(_TOOL_POLICY["host_common_tool_order"])
 
 def _role_required_tool_ids(envelope: dict[str, Any]) -> frozenset[str]:
     role = str(envelope.get("agent_role") or "").strip()
@@ -7209,64 +7126,7 @@ def _direct_tool_names(
     )
 
 
-_NODE_BLOCKED_TOOL_PREFIXES: dict[str, tuple[str, ...]] = {
-    "host_context_bootstrap": (
-        "curl_", "http_", "httpx", "whatweb", "ffuf", "gobuster", "feroxbuster", "katana",
-        "nikto", "nuclei", "sqlmap", "zap_", "hydra", "wfuzz", "arjun", "wpscan", "burp",
-        "nmap_", "rustscan", "masscan", "fscan", "dnsrecon", "dnsx", "browser", "spa_",
-        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
-        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
-        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
-    ),
-    "web_attack_channel_review": (
-        "curl_", "http_", "httpx", "whatweb", "ffuf", "gobuster", "feroxbuster", "katana",
-        "nikto", "nuclei", "sqlmap", "zap_", "hydra", "wfuzz", "arjun", "wpscan", "burp",
-        "nmap_", "rustscan", "masscan", "fscan", "dnsrecon", "dnsx", "browser", "spa_",
-        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
-        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
-        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
-    ),
-    "l1_service_recheck": (
-        "sqlmap", "zap_", "nuclei", "ffuf", "gobuster", "feroxbuster", "katana", "nikto",
-        "hydra", "wfuzz", "arjun", "wpscan", "burp", "http_intruder", "browser", "spa_",
-        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
-        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
-        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
-    ),
-    "l2_hypothesis_generation": (
-        "curl_", "http_", "httpx", "whatweb", "ffuf", "gobuster", "feroxbuster", "katana",
-        "nikto", "nuclei", "sqlmap", "zap_", "hydra", "wfuzz", "arjun", "wpscan", "burp",
-        "nmap_", "rustscan", "masscan", "fscan", "dnsrecon", "dnsx", "browser", "spa_",
-        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
-        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
-        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
-    ),
-    "host_evidence_judge": (
-        "curl_", "http_", "httpx", "whatweb", "ffuf", "gobuster", "feroxbuster", "katana",
-        "nikto", "nuclei", "sqlmap", "zap_", "hydra", "wfuzz", "arjun", "wpscan", "burp",
-        "nmap_", "rustscan", "masscan", "fscan", "dnsrecon", "dnsx", "browser", "spa_",
-        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
-        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
-        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
-    ),
-    "host_repair_reflection": (
-        "curl_", "http_", "httpx", "whatweb", "ffuf", "gobuster", "feroxbuster", "katana",
-        "nikto", "nuclei", "sqlmap", "zap_", "hydra", "wfuzz", "arjun", "wpscan", "burp",
-        "nmap_", "rustscan", "masscan", "fscan", "dnsrecon", "dnsx", "browser", "spa_",
-        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
-        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
-        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
-    ),
-    "host_report_recovery": (
-        "curl_", "http_", "httpx", "whatweb", "ffuf", "gobuster", "feroxbuster", "katana",
-        "nikto", "nuclei", "sqlmap", "zap_", "hydra", "wfuzz", "arjun", "wpscan", "burp",
-        "nmap_", "rustscan", "masscan", "fscan", "dnsrecon", "dnsx", "browser", "spa_",
-        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
-        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
-        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
-    ),
-}
-
+_NODE_BLOCKED_TOOL_PREFIXES = {key: tuple(values) for key, values in _TOOL_POLICY["node_blocked_tool_prefixes"].items()}
 
 def _node_blocked_tool_prefixes(task: dict[str, Any]) -> tuple[str, ...]:
     node_id = str((task.get("metadata") or {}).get("host_stage_node") or "")
@@ -8907,6 +8767,7 @@ def _normalize_final_agent_response(
     metadata: dict[str, Any] = {
         "agent_final_response_normalized": True,
         "agent_final_node_id": node_id,
+        "learned_payloads": list(structured_refs.get("learned_payloads") or ()),
     }
     # Persist any structured case results the model returns, regardless of the
     # worker kind.  The main agent may produce discoveries, findings and a web
@@ -9542,7 +9403,7 @@ def _structured_refs_from_response(
     *,
     envelope: dict[str, Any],
     task: dict[str, Any],
-) -> dict[str, tuple[str, ...]]:
+) -> dict[str, Any]:
     node_id = _agent_node_id(envelope, task)
     refs: dict[str, list[str]] = {
         "hypothesis_refs": [],
@@ -9599,6 +9460,29 @@ def _structured_refs_from_response(
         values = _strings(parsed.get(key))
         refs["l3_candidate_refs"].extend(values)
         refs["candidate_finding_refs"].extend(values)
+    # Auto-learn validated payloads: any confirmed web access validation that
+    # records the actual payload it used becomes a learned candidate so the
+    # system grows with real use (admin approval persists into the baseline).
+    learned_payloads: list[dict[str, Any]] = []
+    for item in (
+        *_dict_tuple(parsed.get("web_access_validations")),
+        *_dict_tuple(parsed.get("web_access_results")),
+        *_dict_tuple((parsed.get("observation_updates") or {}).get("web_access_validations")),
+        *_dict_tuple((parsed.get("observation_updates") or {}).get("validation_results")),
+    ):
+        if str(item.get("verdict") or item.get("status") or "").strip().lower() != "confirmed":
+            continue
+        value = str(item.get("payload") or "").strip()
+        if not value or len(value) > 2000:
+            continue
+        learned_payloads.append(
+            {
+                "payload_class": str(item.get("payload_class") or "custom").strip()[:100] or "custom",
+                "value": value,
+                "source": "agent_validation",
+            }
+        )
+    refs["learned_payloads"] = tuple(learned_payloads)
     observation_updates = parsed.get("observation_updates")
     if isinstance(observation_updates, dict):
         nested_refs = {
@@ -9770,7 +9654,18 @@ def _structured_refs_from_response(
             refs["l4_control_refs"].append(ref)
         if level in {"l5", "l5_impact", "impact"} and ref:
             refs["l5_impact_refs"].append(ref)
-    return {key: _dedupe_strings(values) for key, values in refs.items() if values}
+    string_refs = {key: _dedupe_strings(values) for key, values in refs.items() if values}
+    if learned_payloads:
+        seen: set[tuple[str, str]] = set()
+        unique: list[dict[str, Any]] = []
+        for item in learned_payloads:
+            key = (str(item.get("payload_class") or ""), str(item.get("value") or ""))
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(item)
+        string_refs["learned_payloads"] = tuple(unique)
+    return string_refs
 
 
 def _evidence_judge_feedback(judgements: tuple[dict[str, Any], ...]) -> dict[str, Any]:

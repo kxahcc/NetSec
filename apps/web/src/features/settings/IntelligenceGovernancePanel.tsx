@@ -1,4 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
+
+import { useI18n } from "../../i18n";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -8,7 +10,7 @@ import {
   Input,
   message,
   Popconfirm,
-  Select,
+  AutoComplete,
   Space,
   Table,
   Tag,
@@ -44,20 +46,21 @@ function actionButtons(
   status: string | undefined,
   onApprove: (id: string) => void,
   onReject: (id: string) => void,
+  L: (key: string, params?: Record<string, string | number | boolean>) => string,
 ) {
   if (status === "approved") {
-    return <Tag color="green">已批准</Tag>;
+    return <Tag color="green">{L("intel.approved")}</Tag>;
   }
   return (
     <Space>
-      <Popconfirm title="批准后写入基线，确定？" onConfirm={() => onApprove(entryId)}>
+      <Popconfirm title={L("intel.approveConfirm")} onConfirm={() => onApprove(entryId)}>
         <Button size="small" type="primary" icon={<CheckOutlined />}>
-          批准
+          {L("intel.approve")}
         </Button>
       </Popconfirm>
-      <Popconfirm title="拒绝并移除该候选？" onConfirm={() => onReject(entryId)}>
+      <Popconfirm title={L("intel.rejectConfirm")} onConfirm={() => onReject(entryId)}>
         <Button size="small" danger icon={<CloseOutlined />}>
-          拒绝
+          {L("intel.reject")}
         </Button>
       </Popconfirm>
     </Space>
@@ -65,6 +68,7 @@ function actionButtons(
 }
 
 export function IntelligenceGovernancePanel() {
+  const { L } = useI18n();
   const queryClient = useQueryClient();
   const [payloadClass, setPayloadClass] = useState("sqli");
   const [payloadValue, setPayloadValue] = useState("");
@@ -88,7 +92,7 @@ export function IntelligenceGovernancePanel() {
     async (id: string) => {
       try {
         await api.approveLearnedCve(id);
-        message.success("已写入 CVE 基线");
+        message.success(L("intel.approvedCve"));
         refresh();
       } catch (e) {
         message.error(String(e));
@@ -100,7 +104,7 @@ export function IntelligenceGovernancePanel() {
     async (id: string) => {
       try {
         await api.rejectLearnedCve(id);
-        message.success("候选已移除");
+        message.success(L("intel.candidateRemoved"));
         refresh();
       } catch (e) {
         message.error(String(e));
@@ -112,7 +116,7 @@ export function IntelligenceGovernancePanel() {
     async (id: string) => {
       try {
         await api.approveLearnedPayload(id);
-        message.success("已写入 Payload 基线");
+        message.success(L("intel.approvedPayload"));
         refresh();
       } catch (e) {
         message.error(String(e));
@@ -124,7 +128,7 @@ export function IntelligenceGovernancePanel() {
     async (id: string) => {
       try {
         await api.rejectLearnedPayload(id);
-        message.success("候选已移除");
+        message.success(L("intel.candidateRemoved"));
         refresh();
       } catch (e) {
         message.error(String(e));
@@ -136,12 +140,12 @@ export function IntelligenceGovernancePanel() {
   const submitPayload = useCallback(async () => {
     const value = payloadValue.trim();
     if (!value) {
-      message.warning("Payload 值不能为空");
+      message.warning(L("intel.payloadEmpty"));
       return;
     }
     try {
       await api.submitLearnedPayload({ payload_class: payloadClass, value });
-      message.success("已提交为候选，等待审批");
+      message.success(L("intel.submitted"));
       setPayloadValue("");
       refresh();
     } catch (e) {
@@ -151,7 +155,7 @@ export function IntelligenceGovernancePanel() {
 
   const cveColumns: ColumnsType<LearnedCveEntry> = useMemo(
     () => [
-      { title: "组件", dataIndex: "component", width: 150 },
+      { title: L("intel.col.component"), dataIndex: "component", width: 150 },
       {
         title: "CVE",
         key: "cves",
@@ -165,19 +169,19 @@ export function IntelligenceGovernancePanel() {
             </div>
           )),
       },
-      { title: "来源", dataIndex: "source", width: 110 },
+      { title: L("intel.col.source"), dataIndex: "source", width: 110 },
       {
-        title: "状态",
+        title: L("intel.col.status"),
         dataIndex: "status",
         width: 90,
-        render: (v: string) => (v === "approved" ? <Tag color="green">已批准</Tag> : <Tag>候选</Tag>),
+        render: (v: string) => (v === "approved" ? <Tag color="green">{L("intel.approved")}</Tag> : <Tag>{L("intel.candidate")}</Tag>),
       },
-      { title: "学习时间", dataIndex: "learned_at", width: 170, render: (v: string) => (v || "").slice(0, 19).replace("T", " ") },
+      { title: L("intel.col.learnedAt"), dataIndex: "learned_at", width: 170, render: (v: string) => (v || "").slice(0, 19).replace("T", " ") },
       {
-        title: "操作",
+        title: L("intel.col.actions"),
         key: "actions",
         width: 140,
-        render: (_, row) => actionButtons(row.entry_id, row.status, approveCve, rejectCve),
+        render: (_, row) => actionButtons(row.entry_id, row.status, approveCve, rejectCve, L),
       },
     ],
     [approveCve, rejectCve],
@@ -185,10 +189,10 @@ export function IntelligenceGovernancePanel() {
 
   const payloadColumns: ColumnsType<LearnedPayloadEntry> = useMemo(
     () => [
-      { title: "漏洞类", dataIndex: "payload_class", width: 130 },
-      { title: "名称", dataIndex: "name", width: 140 },
+      { title: L("intel.col.class"), dataIndex: "payload_class", width: 130 },
+      { title: L("intel.col.name"), dataIndex: "name", width: 140 },
       {
-        title: "Payload",
+        title: L("intel.col.payload"),
         dataIndex: "value",
         ellipsis: { showTitle: false },
         render: (v: string) => (
@@ -197,19 +201,19 @@ export function IntelligenceGovernancePanel() {
           </Typography.Text>
         ),
       },
-      { title: "来源", dataIndex: "source", width: 100 },
+      { title: L("intel.col.source"), dataIndex: "source", width: 100 },
       {
-        title: "状态",
+        title: L("intel.col.status"),
         dataIndex: "status",
         width: 90,
-        render: (v: string) => (v === "approved" ? <Tag color="green">已批准</Tag> : <Tag>候选</Tag>),
+        render: (v: string) => (v === "approved" ? <Tag color="green">{L("intel.approved")}</Tag> : <Tag>{L("intel.candidate")}</Tag>),
       },
-      { title: "学习时间", dataIndex: "learned_at", width: 170, render: (v: string) => (v || "").slice(0, 19).replace("T", " ") },
+      { title: L("intel.col.learnedAt"), dataIndex: "learned_at", width: 170, render: (v: string) => (v || "").slice(0, 19).replace("T", " ") },
       {
-        title: "操作",
+        title: L("intel.col.actions"),
         key: "actions",
         width: 140,
-        render: (_, row) => actionButtons(row.entry_id, row.status, approvePayload, rejectPayload),
+        render: (_, row) => actionButtons(row.entry_id, row.status, approvePayload, rejectPayload, L),
       },
     ],
     [approvePayload, rejectPayload],
@@ -222,52 +226,56 @@ export function IntelligenceGovernancePanel() {
   return (
     <Space direction="vertical" style={{ width: "100%" }} size="middle">
       <Card
-        title="CVE 学习候选"
-        extra={<Button size="small" icon={<ReloadOutlined />} onClick={refresh}>刷新</Button>}
+        title={L("intel.title.cve")}
+        extra={<Button size="small" icon={<ReloadOutlined />} onClick={refresh}>{L("intel.refresh")}</Button>}
       >
         <Typography.Paragraph type="secondary">
-          外部 CVE 情报命中的新组件→版本→CVE 映射自动沉淀为候选；批准后写入
-          <Typography.Text code>configs/cve-curated.json</Typography.Text>基线。
+          {L("intel.cveDesc")}
+          <Typography.Text code>configs/cve-curated.json</Typography.Text>{L("intel.baselineCve")}
         </Typography.Paragraph>
         {cveEntries.length ? (
           <Table rowKey="entry_id" size="small" columns={cveColumns} dataSource={cveEntries} pagination={{ pageSize: 8 }} />
         ) : (
-          <Empty description="暂无 CVE 学习候选（外部情报命中新映射后自动出现）" />
+          <Empty description={L("intel.emptyCve")} />
         )}
         {cveCandidates.length > 0 && (
-          <Typography.Text type="warning">有 {cveCandidates.length} 个候选待审批</Typography.Text>
+          <Typography.Text type="warning">{L("intel.pendingCount", { count: cveCandidates.length })}</Typography.Text>
         )}
       </Card>
 
       <Card
-        title="Payload 学习候选"
-        extra={<Button size="small" icon={<ReloadOutlined />} onClick={refresh}>刷新</Button>}
+        title={L("intel.title.payload")}
+        extra={<Button size="small" icon={<ReloadOutlined />} onClick={refresh}>{L("intel.refresh")}</Button>}
       >
         <Typography.Paragraph type="secondary">
-          运行时验证有效的新 payload 可提交为候选；批准后写入
-          <Typography.Text code>configs/payload-library.json</Typography.Text>基线，后续生成直接包含。
+          {L("intel.payloadDesc")}
+          <Typography.Text code>configs/payload-library.json</Typography.Text>{L("intel.baselinePayload")}
         </Typography.Paragraph>
         <Space.Compact style={{ width: "100%", marginBottom: 12 }}>
-          <Select
+          <AutoComplete
             value={payloadClass}
             onChange={setPayloadClass}
-            style={{ width: 180 }}
-            options={["sqli", "xss", "command_injection", "ssti", "path_traversal", "lfi", "xxe", "ssrf", "open_redirect", "file_upload", "idor", "jwt_none"].map((c) => ({ value: c, label: c }))}
+            style={{ width: 220 }}
+            options={["sqli", "xss", "command_injection", "ssti", "path_traversal", "lfi", "xxe", "ssrf", "open_redirect", "file_upload", "idor", "jwt_none"].map((c) => ({ value: c }))}
+            placeholder={L("intel.placeholderClass")}
           />
           <Input
-            placeholder="输入经目标验证有效的 payload 值"
+            placeholder={L("intel.placeholderPayload")}
             value={payloadValue}
             onChange={(e) => setPayloadValue(e.target.value)}
             onPressEnter={submitPayload}
           />
-          <Button type="primary" onClick={submitPayload}>提交候选</Button>
+          <Button type="primary" onClick={submitPayload}>{L("intel.submitCandidate")}</Button>
         </Space.Compact>
         {payloadEntries.length ? (
           <Table rowKey="entry_id" size="small" columns={payloadColumns} dataSource={payloadEntries} pagination={{ pageSize: 8 }} />
         ) : (
-          <Empty description="暂无 Payload 学习候选" />
+          <Empty description={L("intel.emptyPayload")} />
         )}
       </Card>
     </Space>
   );
 }
+
+
+

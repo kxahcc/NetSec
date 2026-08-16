@@ -1,0 +1,148 @@
+schema_version: netsec.skill_family_rules/1
+rules:
+- keyword: sql injection
+  skill_ref: wstg-inpv-05
+- keyword: sqli
+  skill_ref: wstg-inpv-05
+- keyword: login
+  skill_ref: wstg-athn-01
+- keyword: login interface
+  skill_ref: wstg-athn-01
+- keyword: sso
+  skill_ref: attack-jwt
+- keyword: cross-site scripting
+  skill_ref: wstg-clnt-01
+- keyword: xss
+  skill_ref: wstg-clnt-01
+- keyword: server-side request forgery
+  skill_ref: attack-ssrf
+- keyword: ssrf
+  skill_ref: attack-ssrf
+- keyword: template injection
+  skill_ref: attack-ssti
+- keyword: ssti
+  skill_ref: attack-ssti
+- keyword: xml external entity
+  skill_ref: attack-xxe
+- keyword: xxe
+  skill_ref: attack-xxe
+- keyword: jwt
+  skill_ref: attack-jwt
+- keyword: idor
+  skill_ref: attack-idor-automation
+- keyword: cors
+  skill_ref: attack-cors
+- keyword: graphql
+  skill_ref: attack-graphql
+- keyword: websocket
+  skill_ref: attack-websocket
+- keyword: open redirect
+  skill_ref: attack-open-redirect
+- keyword: host header
+  skill_ref: attack-host-header
+- keyword: cache poisoning
+  skill_ref: attack-cache-poison
+- keyword: request smuggling
+  skill_ref: attack-request-smuggling
+- keyword: prototype pollution
+  skill_ref: attack-prototype-pollution
+- keyword: race condition
+  skill_ref: attack-race-condition
+- keyword: rate limit
+  skill_ref: attack-rate-limit-bypass
+- keyword: subdomain takeover
+  skill_ref: attack-subdomain-takeover
+- keyword: river security
+  skill_ref: waf-challenge-bypass
+- keyword: ruishu
+  skill_ref: waf-challenge-bypass
+- keyword: 瑞数
+  skill_ref: waf-challenge-bypass
+- keyword: cloudflare
+  skill_ref: waf-challenge-bypass
+- keyword: akamai
+  skill_ref: waf-challenge-bypass
+- keyword: incapsula
+  skill_ref: waf-challenge-bypass
+- keyword: aws waf
+  skill_ref: waf-challenge-bypass
+- keyword: waf
+  skill_ref: waf-challenge-bypass
+- keyword: challenge
+  skill_ref: waf-challenge-bypass
+- keyword: captcha
+  skill_ref: captcha-challenge-handling
+- keyword: 2fa
+  skill_ref: captcha-challenge-handling
+- keyword: otp
+  skill_ref: captcha-challenge-handling
+- keyword: verification code
+  skill_ref: captcha-challenge-handling
+- keyword: verification
+  skill_ref: captcha-challenge-handling
+- keyword: credential leak
+  skill_ref: credential-leak-search
+- keyword: leaked credential
+  skill_ref: credential-leak-search
+- keyword: credential
+  skill_ref: credential-leak-search
+- keyword: github dork
+  skill_ref: credential-leak-search
+- keyword: github
+  skill_ref: credential-leak-search
+- keyword: secret leak
+  skill_ref: credential-leak-search
+- keyword: osint
+  skill_ref: credential-leak-search
+- keyword: spa
+  skill_ref: spa-js-surface-mapping
+- keyword: single page application
+  skill_ref: spa-js-surface-mapping
+- keyword: source map
+  skill_ref: spa-js-surface-mapping
+- keyword: javascript bundle
+  skill_ref: spa-js-surface-mapping
+- keyword: js bundle
+  skill_ref: spa-js-surface-mapping
+- keyword: client side rendered
+  skill_ref: spa-js-surface-mapping
+- keyword: request crafting
+  skill_ref: web-request-crafting
+- keyword: scripted probe
+  skill_ref: web-request-crafting
+- keyword: response diff
+  skill_ref: web-request-crafting
+- keyword: http script
+  skill_ref: web-request-crafting
+- keyword: git exposure
+  skill_ref: exposed-source-and-config-discovery
+- keyword: git repository
+  skill_ref: exposed-source-and-config-discovery
+- keyword: .git
+  skill_ref: exposed-source-and-config-discovery
+- keyword: env file
+  skill_ref: exposed-source-and-config-discovery
+- keyword: backup file
+  skill_ref: exposed-source-and-config-discovery
+- keyword: swagger
+  skill_ref: exposed-source-and-config-discovery
+- keyword: actuator
+  skill_ref: exposed-source-and-config-discovery
+- keyword: source code disclosure
+  skill_ref: exposed-source-and-config-discovery
+- keyword: config exposure
+  skill_ref: exposed-source-and-config-discovery
+- keyword: file upload
+  skill_ref: file-upload-validation
+- keyword: upload
+  skill_ref: file-upload-validation
+- keyword: access control
+  skill_ref: wstg-authz-01
+- keyword: authorization
+  skill_ref: wstg-authz-01
+- keyword: sensitive data
+  skill_ref: wstg-authz-01
+- keyword: api
+  skill_ref: wstg-apit-01
+- keyword: api endpoint
+  skill_ref: wstg-apit-01

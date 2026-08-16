@@ -23,9 +23,13 @@ import hashlib
 
 CVE_INTEL_SCHEMA_VERSION = "netsec.cve_intel/1"
 CACHE_TTL_SECONDS = 24 * 3600
-CURATED_TABLE_PATH = Path("configs/cve-curated.json")
-LEARNED_CVE_PATH = Path("runtime/state/cve-learned.json")
-_curated_table_cache: tuple[tuple[dict[str, Any], ...], float] | None = None
+# The curated baseline and learned candidates are external data files
+# (configs/ and runtime/state/), resolved from the repository root so the code
+# never carries a second embedded copy that can drift from the data.
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+CURATED_TABLE_PATH = _PROJECT_ROOT / "configs" / "cve-curated.json"
+LEARNED_CVE_PATH = _PROJECT_ROOT / "runtime" / "state" / "cve-learned.json"
+_curated_table_cache: tuple[str, tuple[dict[str, Any], ...], float] | None = None
 
 
 class CveCandidate(BaseModel):
@@ -82,8 +86,8 @@ class CveLookupResponse(BaseModel):
 class CveIntelStore:
     """Persisted per-engagement CVE lookup cache (JSON, thread-safe)."""
 
-    def __init__(self, path: str | Path = "runtime/state/cve-intel.json") -> None:
-        self.path = Path(path)
+    def __init__(self, path: str | Path | None = None) -> None:
+        self.path = Path(path) if path is not None else (_PROJECT_ROOT / "runtime" / "state" / "cve-intel.json")
         self._lock = threading.RLock()
 
     def lookup(
@@ -203,49 +207,57 @@ def _load_curated_table() -> tuple[dict[str, Any], ...]:
 
     The baseline is a data file (not code) so the system can maintain it:
     learned external mappings are reviewed and written back here by the
-    operator, or stay in the learned store until approved.  Falls back to the
-    embedded table when the file is missing or malformed."""
+    operator, or stay in the learned store until approved.  The file is the
+    single source of truth: a missing or malformed baseline raises instead of
+    silently degrading to an embedded copy."""
     global _curated_table_cache
     path = _curated_path()
     now = time.time()
     if _curated_table_cache is not None:
-        rows, loaded_at = _curated_table_cache
+        cached_path, rows, loaded_at = _curated_table_cache
         try:
             mtime = path.stat().st_mtime
         except OSError:
             mtime = 0.0
-        if now - loaded_at < 60.0 and mtime <= loaded_at:
+        if cached_path == str(path) and now - loaded_at < 60.0 and mtime <= loaded_at:
             return rows
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        entries = payload.get("entries") if isinstance(payload, dict) else None
-        if isinstance(entries, list):
-            # A valid (possibly empty) data file is the authoritative baseline.
-            rows: list[dict[str, Any]] = []
-            for entry in entries:
-                if not isinstance(entry, dict) or not str(entry.get("component") or ""):
-                    continue
-                rows.append(
+        payload_text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise FileNotFoundError(
+            f"curated CVE baseline missing at {path}; "
+            f"set NETSEC_CVE_CURATED_PATH to an existing data file"
+        ) from exc
+    try:
+        payload = json.loads(payload_text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"curated CVE baseline {path} is not valid JSON: {exc}") from exc
+    entries = payload.get("entries") if isinstance(payload, dict) else None
+    if not isinstance(entries, list):
+        raise ValueError(f"curated CVE baseline {path} must contain an 'entries' list")
+    # A valid (possibly empty) data file is the authoritative baseline; an
+    # empty file means an empty baseline, never an embedded fallback.
+    rows: list[dict[str, Any]] = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not str(entry.get("component") or ""):
+            continue
+        rows.append(
+            {
+                "component": str(entry["component"]).strip().lower(),
+                "versions": tuple(str(item) for item in (entry.get("versions") or ()) if str(item).strip()),
+                "cves": tuple(
                     {
-                        "component": str(entry["component"]).strip().lower(),
-                        "versions": tuple(str(item) for item in (entry.get("versions") or ()) if str(item).strip()),
-                        "cves": tuple(
-                            {
-                                "id": str(cve.get("id") or ""),
-                                "severity": str(cve.get("severity") or "unknown"),
-                                "summary": str(cve.get("summary") or ""),
-                            }
-                            for cve in (entry.get("cves") or ())
-                            if isinstance(cve, dict) and str(cve.get("id") or "")
-                        ),
+                        "id": str(cve.get("id") or ""),
+                        "severity": str(cve.get("severity") or "unknown"),
+                        "summary": str(cve.get("summary") or ""),
                     }
-                )
-            _curated_table_cache = (tuple(rows), time.time())
-            return tuple(rows)
-    except Exception:
-        pass
-    _curated_table_cache = (_CURATED_CVE_TABLE, time.time())
-    return _CURATED_CVE_TABLE
+                    for cve in (entry.get("cves") or ())
+                    if isinstance(cve, dict) and str(cve.get("id") or "")
+                ),
+            }
+        )
+    _curated_table_cache = (str(path), tuple(rows), time.time())
+    return tuple(rows)
 
 
 def _learned_path() -> Path:
@@ -470,133 +482,7 @@ def _as_utc(value: Any) -> datetime | None:
         return None
 
 
-_CURATED_CVE_TABLE: tuple[dict[str, Any], ...] = (
-    {
-        "component": "jquery",
-        "versions": ("1.11", "1.12", "2.2", "3.0", "3.1", "3.2", "3.3", "3.4"),
-        "cves": (
-            {"id": "CVE-2020-11022", "severity": "high", "summary": "jQuery <3.5.0 XSS in htmlPrefilter"},
-            {"id": "CVE-2020-11023", "severity": "high", "summary": "jQuery <3.5.0 XSS in .html()"},
-        ),
-    },
-    {
-        "component": "apache-httpd",
-        "versions": ("2.4.49", "2.4.50"),
-        "cves": (
-            {"id": "CVE-2021-41773", "severity": "critical", "summary": "Apache HTTP Server path traversal/RCE"},
-            {"id": "CVE-2021-42013", "severity": "critical", "summary": "Apache HTTP Server path traversal RCE bypass"},
-        ),
-    },
-    {
-        "component": "openssh",
-        "versions": ("7.2", "7.4", "7.6", "8.0", "8.5"),
-        "cves": (
-            {"id": "CVE-2024-6387", "severity": "critical", "summary": "OpenSSH regreSSHion RCE (glibc x86-64)"},
-        ),
-    },
-    {
-        "component": "phpmyadmin",
-        "versions": ("4.9", "5.0", "5.1"),
-        "cves": (
-            {"id": "CVE-2023-25727", "severity": "medium", "summary": "phpMyAdmin stored XSS"},
-        ),
-    },
-    {
-        "component": "wordpress",
-        "versions": ("5.6", "5.7", "5.8", "5.9", "6.0", "6.1", "6.2", "6.3"),
-        "cves": (
-            {"id": "CVE-2023-2982", "severity": "high", "summary": "WordPress TinyMCE XSS"},
-        ),
-    },
-    {
-        "component": "php",
-        "versions": ("5.6", "7.0", "7.1", "7.2", "7.3", "7.4"),
-        "cves": (
-            {"id": "CVE-2019-11043", "severity": "critical", "summary": "PHP-FPM env_path_info RCE"},
-        ),
-    },
-    {
-        "component": "nginx",
-        "versions": ("1.20", "1.21", "1.22", "1.23"),
-        "cves": (
-            {"id": "CVE-2022-41741", "severity": "high", "summary": "nginx mp4 module memory corruption"},
-        ),
-    },
-    {
-        "component": "tomcat",
-        "versions": ("8.5", "9.0", "10.0", "10.1"),
-        "cves": (
-            {"id": "CVE-2025-24813", "severity": "critical", "summary": "Apache Tomcat path traversal RCE"},
-            {"id": "CVE-2024-50379", "severity": "critical", "summary": "Apache Tomcat TOCTOU JSP RCE"},
-        ),
-    },
-    {
-        "component": "spring-boot",
-        "versions": ("2.6", "2.7", "3.0", "3.1", "3.2"),
-        "cves": (
-            {"id": "CVE-2024-22243", "severity": "medium", "summary": "Spring Framework open redirect"},
-        ),
-    },
-    {
-        "component": "log4j",
-        "versions": ("2.0", "2.14", "2.15", "2.16", "2.17"),
-        "cves": (
-            {"id": "CVE-2021-44228", "severity": "critical", "summary": "Log4Shell JNDI RCE"},
-        ),
-    },
-    {
-        "component": "openssl",
-        "versions": ("1.0.1", "1.0.2", "1.1.1", "3.0"),
-        "cves": (
-            {"id": "CVE-2022-3602", "severity": "high", "summary": "OpenSSL X.509 email address buffer overflow"},
-        ),
-    },
-    {
-        "component": "exim",
-        "versions": ("4.90", "4.92", "4.93", "4.94"),
-        "cves": (
-            {"id": "CVE-2019-15846", "severity": "critical", "summary": "Exim string_vformat RCE"},
-        ),
-    },
-    {
-        "component": "solr",
-        "versions": ("8.11", "8.10", "8.9", "8.8", "8.7"),
-        "cves": (
-            {"id": "CVE-2021-44228", "severity": "critical", "summary": "Log4Shell JNDI RCE via bundled log4j 2.x"},
-            {"id": "CVE-2019-17558", "severity": "critical", "summary": "Apache Solr Velocity template RCE"},
-        ),
-    },
-    {
-        "component": "bash",
-        "versions": ("4.3", "4.2", "4.1", "4.0", "3.2", "3.1", "3.0"),
-        "cves": (
-            {"id": "CVE-2014-6271", "severity": "critical", "summary": "Shellshock environment variable function RCE"},
-            {"id": "CVE-2014-7169", "severity": "high", "summary": "Shellshock bash parser memory corruption"},
-        ),
-    },
-    {
-        "component": "struts2",
-        "versions": ("2.3.30", "2.3.31", "2.5"),
-        "cves": (
-            {"id": "CVE-2017-5638", "severity": "critical", "summary": "Apache Struts2 Content-Type OGNL RCE (S2-045)"},
-        ),
-    },
-    {
-        "component": "phpunit",
-        "versions": ("5.6", "6.0", "6.5", "7.0", "7.5"),
-        "cves": (
-            {"id": "CVE-2018-1000001", "severity": "critical", "summary": "PHPUnit eval-stdin.php arbitrary code execution"},
-        ),
-    },
-    {
-        "component": "weblogic",
-        "versions": ("10.3.6", "12.1.3", "12.2.1"),
-        "cves": (
-            {"id": "CVE-2017-10271", "severity": "critical", "summary": "Oracle WebLogic XMLDecoder RCE"},
-            {"id": "CVE-2020-14882", "severity": "critical", "summary": "Oracle WebLogic Console unauth RCE"},
-        ),
-    },
-)
+
 
 
 class _Document(BaseModel):

@@ -338,7 +338,7 @@ export function Stage1ResultDetails({
         description={
           unassessed.length
             ? `${L("conversation.stage1.unassessedAssets")}: ${unassessed.slice(0, 20).join(", ")}${
-                unassessed.length > 20 ? ` … 等 ${unassessed.length} 项` : ""
+                unassessed.length > 20 ? L("ui.moreItems", { count: unassessed.length }) : ""
               }`
             : statusLabel(status, L)
         }

@@ -161,10 +161,10 @@ export function SettingsPage(props: SettingsPageProps) {
     },
     {
       id: "settings-subagents",
-      title: "子 Agent",
+      title: L("settings.subagents"),
       ready: true,
       status: "",
-      detail: "专家 Profile 与 Agent 运行时并发/轮次配置",
+      detail: L("settings.subagentsDetail"),
     },
     {
       id: "settings-archived",
@@ -189,10 +189,10 @@ export function SettingsPage(props: SettingsPageProps) {
     },
     {
       id: "settings-intel",
-      title: "情报治理",
+      title: L("settings.intel"),
       ready: true,
       status: "",
-      detail: "CVE 与 Payload 学习候选审批（批准后写入基线）",
+      detail: L("settings.intelDetail"),
     },
     {
       id: "settings-connection",

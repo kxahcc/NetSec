@@ -1,10 +1,14 @@
+import { useQuery } from "@tanstack/react-query";
 import { AutoComplete, Form, Input, InputNumber, Select } from "antd";
 
 import { AdvancedSection } from "../../components/product-workspace";
+import { api } from "../../api";
+import type { ModelPricingResponse } from "../../types";
 import type { Locale } from "../../i18n";
 import {
   PRODUCT_PROVIDER_PRESETS,
   modelOptionsForProvider,
+  pricingModelOptionsForProvider,
   providerFamilyLabel,
   type ApiProviderPreset,
   type ProductProviderPreset,
@@ -67,7 +71,20 @@ export function ModelRouteFields<T extends ModelRouteDraft>({
   includeBudgetFields?: boolean;
 }) {
   const preset = PRODUCT_PROVIDER_PRESETS.find((item) => item.provider === value.provider);
-  const modelOptions = modelOptionsForProvider(value.provider, value.model).map((model) => ({ value: model, label: model }));
+  const pricingQuery = useQuery({
+    queryKey: ["netsec", "model-pricing"],
+    queryFn: () => api.modelPricing() as Promise<ModelPricingResponse>,
+    staleTime: 60_000,
+  });
+  const mergedModels = [
+    // Authoritative order: current pricing catalog first, then the currently
+    // selected model (so an existing route never loses its value), then the
+    // offline static preset list as a fallback when the API is unreachable.
+    ...pricingModelOptionsForProvider(value.provider, pricingQuery.data?.models || []),
+    value.model || "",
+    ...modelOptionsForProvider(value.provider, value.model),
+  ].filter((model, index, all) => Boolean(model) && all.indexOf(model) === index);
+  const modelOptions = mergedModels.map((model) => ({ value: model, label: model }));
   const requiresApiKey = !["ollama", "recorded_replay"].includes(value.backend)
     && !["ollama", "local", "local_ollama", "vllm", "lmstudio", "recorded_replay"].includes(value.provider);
 

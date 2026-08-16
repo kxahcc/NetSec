@@ -39,8 +39,8 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
     label: "DeepSeek",
     region: "CN",
     backend: "litellm",
-    defaultModel: "deepseek-chat",
-    modelOptions: ["deepseek-chat", "deepseek-reasoner", "deepseek-v4-pro", "deepseek-v4-flash"],
+    defaultModel: "deepseek-v4-pro",
+    modelOptions: ["deepseek-v4-pro", "deepseek-v4-flash"],
     defaultBaseUrl: "https://api.deepseek.com",
     defaultApiPath: "/chat/completions",
     defaultAuthEnv: "DEEPSEEK_API_KEY",
@@ -51,8 +51,8 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
     label: "OpenAI",
     region: "Global",
     backend: "litellm",
-    defaultModel: "gpt-4.1",
-    modelOptions: ["gpt-5.6", "gpt-5.6-mini", "gpt-5.5", "gpt-4.1", "gpt-4.1-mini"],
+    defaultModel: "gpt-5.6-terra",
+    modelOptions: ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano"],
     defaultBaseUrl: "https://api.openai.com/v1",
     defaultApiPath: "/chat/completions",
     defaultAuthEnv: "OPENAI_API_KEY",
@@ -63,8 +63,8 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
     label: "Anthropic Claude",
     region: "Global",
     backend: "litellm",
-    defaultModel: "claude-sonnet-4",
-    modelOptions: ["claude-sonnet-4", "claude-opus-4", "claude-3-7-sonnet-latest"],
+    defaultModel: "claude-sonnet-5",
+    modelOptions: ["claude-fable-5", "claude-opus-5", "claude-sonnet-5", "claude-haiku-4.5"],
     defaultBaseUrl: "",
     defaultApiPath: "",
     defaultAuthEnv: "ANTHROPIC_API_KEY",
@@ -75,8 +75,8 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
     label: "Google Gemini",
     region: "Global",
     backend: "litellm",
-    defaultModel: "gemini-2.5-pro",
-    modelOptions: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash"],
+    defaultModel: "gemini-3.6-flash",
+    modelOptions: ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro", "gemini-3.1-flash-lite"],
     defaultBaseUrl: "",
     defaultApiPath: "",
     defaultAuthEnv: "GEMINI_API_KEY",
@@ -87,8 +87,8 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
     label: "Qwen / DashScope",
     region: "CN",
     backend: "litellm",
-    defaultModel: "qwen-plus",
-    modelOptions: ["qwen-plus", "qwen-max", "qwen-turbo", "qwen-long"],
+    defaultModel: "qwen3-max",
+    modelOptions: ["qwen3-max", "qwen-plus", "qwen-max", "qwen-turbo", "qwen-long"],
     defaultBaseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
     defaultApiPath: "/chat/completions",
     defaultAuthEnv: "DASHSCOPE_API_KEY",
@@ -99,8 +99,8 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
     label: "Kimi / Moonshot",
     region: "CN",
     backend: "litellm",
-    defaultModel: "moonshot-v1-32k",
-    modelOptions: ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"],
+    defaultModel: "kimi-k2",
+    modelOptions: ["kimi-k2", "moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"],
     defaultBaseUrl: "https://api.moonshot.cn/v1",
     defaultApiPath: "/chat/completions",
     defaultAuthEnv: "MOONSHOT_API_KEY",
@@ -111,8 +111,8 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
     label: "Zhipu GLM",
     region: "CN",
     backend: "litellm",
-    defaultModel: "glm-4-plus",
-    modelOptions: ["glm-4-plus", "glm-4-air", "glm-4-flash"],
+    defaultModel: "glm-4.7",
+    modelOptions: ["glm-4.7", "glm-4-plus", "glm-4-air", "glm-4-flash"],
     defaultBaseUrl: "https://open.bigmodel.cn/api/paas/v4",
     defaultApiPath: "/chat/completions",
     defaultAuthEnv: "ZHIPUAI_API_KEY",
@@ -136,7 +136,7 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
     region: "Global",
     backend: "litellm",
     defaultModel: "openrouter/auto",
-    modelOptions: ["openrouter/auto", "anthropic/claude-sonnet-4", "openai/gpt-4.1", "google/gemini-2.5-pro"],
+    modelOptions: ["openrouter/auto", "anthropic/claude-sonnet-5", "openai/gpt-5.6-terra", "google/gemini-3.6-flash"],
     defaultBaseUrl: "https://openrouter.ai/api/v1",
     defaultApiPath: "/chat/completions",
     defaultAuthEnv: "OPENROUTER_API_KEY",
@@ -184,7 +184,7 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
     region: "Global",
     backend: "litellm",
     defaultModel: "grok-4",
-    modelOptions: ["grok-4", "grok-3", "grok-3-mini"],
+    modelOptions: ["grok-4"],
     defaultBaseUrl: "",
     defaultApiPath: "",
     defaultAuthEnv: "XAI_API_KEY",
@@ -322,4 +322,29 @@ export function roleProfileTone(profile?: RoleModelProviderStatus | null): strin
   if (profile.configured) return "ok";
   if (profile.inherit_default) return "neutral";
   return "warn";
+}
+
+export function pricingModelOptionsForProvider(
+  provider: string | null | undefined,
+  pricingModels: Array<{ model: string; input: number; output: number; cache_hit: number; status?: string }>,
+): string[] {
+  const p = (provider || "").toLowerCase();
+  const keep = (name: string): boolean => {
+    const n = name.toLowerCase();
+    if (p.startsWith("deepseek")) return n.startsWith("deepseek");
+    if (p === "openai") return n.startsWith("gpt") || n.startsWith("o");
+    if (p === "anthropic" || p === "claude") return n.startsWith("claude");
+    if (p.includes("gemini") || p === "google" || p === "google_gemini") return n.startsWith("gemini");
+    if (p === "dashscope" || p.includes("qwen")) return n.startsWith("qwen");
+    if (p === "moonshot" || p.includes("kimi")) return n.startsWith("kimi") || n.startsWith("moonshot");
+    if (p === "zhipu" || p.includes("glm")) return n.startsWith("glm");
+    if (p === "xai" || p.includes("grok")) return n.startsWith("grok");
+    return true;
+  };
+  // The picker offers the current catalog for a provider; legacy/retired
+  // entries stay in the file only for historical cost attribution.
+  return pricingModels
+    .filter((entry) => !entry.status || entry.status === "current")
+    .map((entry) => entry.model)
+    .filter(keep);
 }

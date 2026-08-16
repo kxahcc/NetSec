@@ -177,17 +177,17 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                 {hostStatusLabel(runAgentTask.status, L)}
               </Badge>
               <span>
-                当前节点：
+                {L("ui.currentNode")}:
                 {hostPhaseLabel(String(runAgentTask.metadata?.host_stage_node || runAgentTask.phase), L)}
               </span>
               <span>
-                租约：{runAgentTask.lease ? runAgentTask.lease.status : "无"}
+                {L("ui.leaseStatus")}: {runAgentTask.lease ? runAgentTask.lease.status : L("ui.none")}
               </span>
               <span>
-                心跳：{runAgentTask.lease?.heartbeat_count ?? 0}
+                {L("ui.heartbeat")}: {runAgentTask.lease?.heartbeat_count ?? 0}
               </span>
               <span>
-                轮次：{String(runAgentTask.metadata?.total_turns_consumed ?? 0)}
+                {L("ui.turns")}: {String(runAgentTask.metadata?.total_turns_consumed ?? 0)}
               </span>
               <span>
                 {L("generated.evidence.fe46ceba")}：{runAgentTask.evidence_refs.length}

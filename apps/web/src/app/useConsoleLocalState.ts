@@ -89,7 +89,7 @@ export function useConsoleLocalState({
   const [modelForm, setModelForm] = useState({
     provider: "deepseek_official",
     backend: "auto",
-    model: "deepseek-chat",
+    model: "deepseek-v4-pro",
     baseUrl: "",
     apiPath: "",
     authEnv: "DEEPSEEK_API_KEY",

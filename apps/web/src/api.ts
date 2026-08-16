@@ -1006,6 +1006,7 @@ export const api = {
   rollbackConfig: (snapshotId: string) =>
     requestJson(`/config/audit/${encodeURIComponent(snapshotId)}:rollback`, { method: "POST" }),
   modelDiscovery: () => requestJson("/model-discovery"),
+  modelPricing: () => requestJson("/model-pricing"),
   playbooks: () => requestJson("/playbooks"),
   runPlaybook: (playbookId: string, body: unknown) =>
     requestJson(`/playbooks/${encodeURIComponent(playbookId)}:run`, {

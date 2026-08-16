@@ -77,7 +77,7 @@ export function KnowledgePage({
               loading={saveRuntime.isPending}
               onChange={(checked) => saveRuntime.mutate(checked)}
             />
-            <span>启用知识库检索（默认）</span>
+            <span>{L("ui.knowledgeRetrievalEnabled")}</span>
             <Button onClick={onRefresh}>{t("common.refresh")}</Button>
           </Space>
         }

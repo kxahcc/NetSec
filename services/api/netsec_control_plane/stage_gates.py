@@ -19,6 +19,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from .external_policy import load_stage_gate_requirements
+
 
 STAGE_GATE_SCHEMA_VERSION = "netsec.stage_gates/1"
 
@@ -197,63 +199,10 @@ def _ratio_state(
     }
 
 
-_GATE_REQUIREMENTS: dict[str, tuple[dict[str, Any], ...]] = {
-    "asset_discovery": (
-        {"name": "approved assets exist", "key": "approved_assets", "min": 1},
-    ),
-    "web_surface": (
-        {
-            "name": "web coverage assessed",
-            "ratio_numerator": "assessed_assets",
-            "ratio_denominator": "approved_assets",
-            "ratio_threshold": 0.8,
-        },
-    ),
-    "channel_review": (
-        {"name": "attack channels handed off", "key": "active_channels", "min": 1},
-        {
-            "name": "every channel has a work order",
-            "ratio_numerator": "channels_with_work_orders",
-            "ratio_denominator": "active_channels",
-            "ratio_threshold": 1.0,
-        },
-    ),
-    "existence_validation": (
-        {
-            "name": "existence evidence covers channels",
-            "ratio_numerator": "existence_refs",
-            "ratio_denominator": "active_channels",
-            "ratio_threshold": 1.0,
-        },
-    ),
-    "access_validation": (
-        {"name": "access/authorization evidence", "key": "access_refs", "min": 1},
-    ),
-    "l1_service": (
-        {"name": "service findings exist", "key": "service_findings", "min": 1},
-    ),
-    "l2_hypothesis": (
-        {"name": "vulnerability hypotheses exist", "key": "hypothesis_refs", "min": 1},
-    ),
-    "l3_validation": (
-        {"name": "L3 candidates exist", "key": "l3_candidate_refs", "min": 1},
-        {"name": "accepted evidence exists", "key": "evidence_judgements_accepted", "min": 1},
-    ),
-    "poc": (
-        {"name": "validated PoCs exist", "key": "validated_pocs", "min": 1},
-    ),
-    "exploitation": (
-        {"name": "L4 control evidence", "key": "l4_refs", "min": 1},
-    ),
-    "impact": (
-        {"name": "L5 impact evidence", "key": "l5_refs", "min": 1},
-    ),
-    "report": (
-        {"name": "accepted evidence exists", "key": "evidence_judgements_accepted", "min": 1},
-        {"name": "report ready", "key": "report_ready"},
-    ),
+_GATE_REQUIREMENTS = {
+    key: tuple(requirements)
+    for key, requirements in load_stage_gate_requirements()["requirements"].items()
 }
-
 
 class _Document(BaseModel):
     model_config = ConfigDict(extra="forbid")

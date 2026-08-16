@@ -1,0 +1,474 @@
+{
+  "schema_version": "netsec.model_pricing/1",
+  "currency": "USD",
+  "unit": "per_1m_tokens",
+  "description": "Fallback pricing baseline for attribution dashboards. Primary source is LiteLLM's bundled model cost map (updated via pip install -U litellm; offline via LITELLM_LOCAL_MODEL_COST_MAP=true). This file covers models LiteLLM lacks and lets operators deep-merge overrides via runtime/config/model-pricing.json. status: current|legacy|retired controls the Web picker (only current shown).",
+  "default": {
+    "input": 1.0,
+    "output": 3.0,
+    "cache_hit": 0.1
+  },
+  "provider_family": {
+    "deepseek": {
+      "input": 0.27,
+      "output": 1.1,
+      "cache_hit": 0.07
+    },
+    "deepseek_official": {
+      "input": 0.27,
+      "output": 1.1,
+      "cache_hit": 0.07
+    },
+    "openai": {
+      "input": 2.5,
+      "output": 10.0,
+      "cache_hit": 1.25
+    },
+    "anthropic": {
+      "input": 3.0,
+      "output": 15.0,
+      "cache_hit": 0.3
+    },
+    "claude": {
+      "input": 3.0,
+      "output": 15.0,
+      "cache_hit": 0.3
+    },
+    "google": {
+      "input": 1.25,
+      "output": 5.0,
+      "cache_hit": 0.125
+    },
+    "google_gemini": {
+      "input": 1.25,
+      "output": 5.0,
+      "cache_hit": 0.125
+    },
+    "gemini": {
+      "input": 1.25,
+      "output": 5.0,
+      "cache_hit": 0.125
+    },
+    "dashscope": {
+      "input": 0.4,
+      "output": 1.6,
+      "cache_hit": 0.04
+    },
+    "moonshot": {
+      "input": 0.6,
+      "output": 2.4,
+      "cache_hit": 0.06
+    },
+    "zhipu": {
+      "input": 0.3,
+      "output": 1.2,
+      "cache_hit": 0.03
+    },
+    "siliconflow": {
+      "input": 0.3,
+      "output": 1.2,
+      "cache_hit": 0.03
+    },
+    "openrouter": {
+      "input": 1.0,
+      "output": 3.0,
+      "cache_hit": 0.1
+    },
+    "doubao": {
+      "input": 0.3,
+      "output": 1.2,
+      "cache_hit": 0.03
+    },
+    "groq": {
+      "input": 0.15,
+      "output": 0.6,
+      "cache_hit": 0.015
+    },
+    "mistral": {
+      "input": 0.5,
+      "output": 2.0,
+      "cache_hit": 0.05
+    },
+    "xai": {
+      "input": 3.0,
+      "output": 15.0,
+      "cache_hit": 0.3
+    },
+    "perplexity": {
+      "input": 1.0,
+      "output": 3.0,
+      "cache_hit": 0.1
+    },
+    "together": {
+      "input": 0.3,
+      "output": 1.2,
+      "cache_hit": 0.03
+    },
+    "ollama": {
+      "input": 0.0,
+      "output": 0.0,
+      "cache_hit": 0.0
+    },
+    "local": {
+      "input": 0.0,
+      "output": 0.0,
+      "cache_hit": 0.0
+    },
+    "vllm": {
+      "input": 0.0,
+      "output": 0.0,
+      "cache_hit": 0.0
+    },
+    "lmstudio": {
+      "input": 0.0,
+      "output": 0.0,
+      "cache_hit": 0.0
+    },
+    "openai_compatible": {
+      "input": 0.0,
+      "output": 0.0,
+      "cache_hit": 0.0
+    },
+    "recorded_replay": {
+      "input": 0.0,
+      "output": 0.0,
+      "cache_hit": 0.0
+    },
+    "fixture": {
+      "input": 0.0,
+      "output": 0.0,
+      "cache_hit": 0.0
+    },
+    "dry_run": {
+      "input": 0.0,
+      "output": 0.0,
+      "cache_hit": 0.0
+    }
+  },
+  "models": {
+    "gpt-5.6-sol": {
+      "input": 5.0,
+      "output": 30.0,
+      "cache_hit": 0.5,
+      "status": "current",
+      "note": "GPT-5.6 Sol; cache write $6.25/MTok"
+    },
+    "gpt-5.6-terra": {
+      "input": 2.5,
+      "output": 15.0,
+      "cache_hit": 0.25,
+      "status": "current",
+      "note": "GPT-5.6 Terra; cache write $3.13/MTok"
+    },
+    "gpt-5.6-luna": {
+      "input": 1.0,
+      "output": 6.0,
+      "cache_hit": 0.1,
+      "status": "current",
+      "note": "GPT-5.6 Luna"
+    },
+    "gpt-5.5": {
+      "input": 5.0,
+      "output": 30.0,
+      "cache_hit": 0.5,
+      "status": "current",
+      "note": "GPT-5.5 (2026-04-24)"
+    },
+    "gpt-5.4": {
+      "input": 2.5,
+      "output": 15.0,
+      "cache_hit": 0.25,
+      "status": "current",
+      "note": "GPT-5.4"
+    },
+    "gpt-5.4-mini": {
+      "input": 0.75,
+      "output": 4.5,
+      "cache_hit": 0.075,
+      "status": "current",
+      "note": "GPT-5.4 mini"
+    },
+    "gpt-5.4-nano": {
+      "input": 0.2,
+      "output": 1.25,
+      "cache_hit": 0.02,
+      "status": "current",
+      "note": "GPT-5.4 nano"
+    },
+    "claude-fable-5": {
+      "input": 10.0,
+      "output": 50.0,
+      "cache_hit": 1.0,
+      "status": "current",
+      "note": "Claude Fable 5"
+    },
+    "claude-opus-5": {
+      "input": 5.0,
+      "output": 25.0,
+      "cache_hit": 0.5,
+      "status": "current",
+      "note": "Claude Opus 5"
+    },
+    "claude-sonnet-5": {
+      "input": 2.0,
+      "output": 10.0,
+      "cache_hit": 0.2,
+      "status": "current",
+      "note": "Claude Sonnet 5 intro to 2026-08-31; then 3/15/0.30"
+    },
+    "claude-haiku-4.5": {
+      "input": 1.0,
+      "output": 5.0,
+      "cache_hit": 0.1,
+      "status": "current",
+      "note": "Claude Haiku 4.5"
+    },
+    "deepseek-v4-flash": {
+      "input": 0.14,
+      "output": 0.28,
+      "cache_hit": 0.0028,
+      "status": "current",
+      "note": "DeepSeek V4 Flash; CNY 1/2/0.02, pricing revised 2026-08-17"
+    },
+    "deepseek-v4-pro": {
+      "input": 0.435,
+      "output": 0.87,
+      "cache_hit": 0.003625,
+      "status": "current",
+      "note": "DeepSeek V4 Pro; CNY 3/6/0.025, pricing revised 2026-08-17"
+    },
+    "gemini-3.6-flash": {
+      "input": 1.5,
+      "output": 7.5,
+      "cache_hit": 0.15,
+      "status": "current",
+      "note": "Gemini 3.6 Flash"
+    },
+    "gemini-3.5-flash": {
+      "input": 1.5,
+      "output": 9.0,
+      "cache_hit": 0.15,
+      "status": "current",
+      "note": "Gemini 3.5 Flash"
+    },
+    "gemini-3.5-flash-lite": {
+      "input": 0.3,
+      "output": 2.5,
+      "cache_hit": 0.03,
+      "status": "current",
+      "note": "Gemini 3.5 Flash-Lite"
+    },
+    "gemini-3.1-pro": {
+      "input": 2.0,
+      "output": 12.0,
+      "cache_hit": 0.2,
+      "status": "current",
+      "note": "Gemini 3.1 Pro"
+    },
+    "gemini-3.1-flash-lite": {
+      "input": 0.3,
+      "output": 2.5,
+      "cache_hit": 0.03,
+      "status": "current",
+      "note": "Gemini 3.1 Flash-Lite"
+    },
+    "grok-4": {
+      "input": 3.0,
+      "output": 15.0,
+      "cache_hit": 0.3,
+      "status": "current",
+      "note": "xAI Grok 4"
+    },
+    "qwen3-max": {
+      "input": 0.6,
+      "output": 2.4,
+      "cache_hit": 0.06,
+      "status": "current",
+      "note": "Qwen3 Max via DashScope (approx)"
+    },
+    "kimi-k2": {
+      "input": 0.6,
+      "output": 2.4,
+      "cache_hit": 0.06,
+      "status": "current",
+      "note": "Moonshot Kimi K2 (approx)"
+    },
+    "glm-4.7": {
+      "input": 0.3,
+      "output": 1.2,
+      "cache_hit": 0.03,
+      "status": "current",
+      "note": "Zhipu GLM-4.7 (approx)"
+    },
+    "qwen-plus": {
+      "family": "dashscope",
+      "status": "current",
+      "note": "Qwen Plus (DashScope family rate)"
+    },
+    "qwen-max": {
+      "family": "dashscope",
+      "status": "current",
+      "note": "Qwen Max (DashScope family rate)"
+    },
+    "qwen-turbo": {
+      "family": "dashscope",
+      "status": "current",
+      "note": "Qwen Turbo (DashScope family rate)"
+    },
+    "qwen-long": {
+      "family": "dashscope",
+      "status": "current",
+      "note": "Qwen Long (DashScope family rate)"
+    },
+    "moonshot-v1-8k": {
+      "family": "moonshot",
+      "status": "current",
+      "note": "Moonshot v1 8K (family rate)"
+    },
+    "moonshot-v1-32k": {
+      "family": "moonshot",
+      "status": "current",
+      "note": "Moonshot v1 32K (family rate)"
+    },
+    "moonshot-v1-128k": {
+      "family": "moonshot",
+      "status": "current",
+      "note": "Moonshot v1 128K (family rate)"
+    },
+    "glm-4-plus": {
+      "family": "zhipu",
+      "status": "current",
+      "note": "GLM-4 Plus (family rate)"
+    },
+    "glm-4-air": {
+      "family": "zhipu",
+      "status": "current",
+      "note": "GLM-4 Air (family rate)"
+    },
+    "glm-4-flash": {
+      "family": "zhipu",
+      "status": "current",
+      "note": "GLM-4 Flash (family rate)"
+    },
+    "doubao-pro-32k": {
+      "family": "doubao",
+      "status": "current",
+      "note": "Doubao Pro 32K (family rate)"
+    },
+    "doubao-lite-32k": {
+      "family": "doubao",
+      "status": "current",
+      "note": "Doubao Lite 32K (family rate)"
+    },
+    "doubao-seed-1.6": {
+      "family": "doubao",
+      "status": "current",
+      "note": "Doubao Seed 1.6 (family rate)"
+    },
+    "openrouter/auto": {
+      "family": "openrouter",
+      "status": "current",
+      "note": "OpenRouter auto-routing"
+    },
+    "anthropic/claude-sonnet-5": {
+      "family": "openrouter",
+      "status": "current",
+      "note": "Claude Sonnet 5 via OpenRouter"
+    },
+    "openai/gpt-5.6-terra": {
+      "family": "openrouter",
+      "status": "current",
+      "note": "GPT-5.6 Terra via OpenRouter"
+    },
+    "google/gemini-3.6-flash": {
+      "family": "openrouter",
+      "status": "current",
+      "note": "Gemini 3.6 Flash via OpenRouter"
+    },
+    "deepseek-ai/deepseek-v3": {
+      "family": "siliconflow",
+      "status": "current",
+      "note": "DeepSeek-V3 via SiliconFlow"
+    },
+    "deepseek-ai/deepseek-r1": {
+      "family": "siliconflow",
+      "status": "current",
+      "note": "DeepSeek-R1 via SiliconFlow"
+    },
+    "qwen/qwen2.5-72b-instruct": {
+      "family": "siliconflow",
+      "status": "current",
+      "note": "Qwen2.5-72B via SiliconFlow"
+    },
+    "llama-3.3-70b-versatile": {
+      "family": "groq",
+      "status": "current",
+      "note": "Llama 3.3 70B via Groq"
+    },
+    "llama-3.1-8b-instant": {
+      "family": "groq",
+      "status": "current",
+      "note": "Llama 3.1 8B via Groq"
+    },
+    "mixtral-8x7b-32768": {
+      "family": "groq",
+      "status": "current",
+      "note": "Mixtral 8x7B via Groq"
+    },
+    "mistral-large-latest": {
+      "family": "mistral",
+      "status": "current",
+      "note": "Mistral Large latest"
+    },
+    "mistral-small-latest": {
+      "family": "mistral",
+      "status": "current",
+      "note": "Mistral Small latest"
+    },
+    "codestral-latest": {
+      "family": "mistral",
+      "status": "current",
+      "note": "Codestral latest"
+    },
+    "sonar-pro": {
+      "family": "perplexity",
+      "status": "current",
+      "note": "Sonar Pro (family rate)"
+    },
+    "sonar": {
+      "family": "perplexity",
+      "status": "current",
+      "note": "Sonar (family rate)"
+    },
+    "sonar-reasoning-pro": {
+      "family": "perplexity",
+      "status": "current",
+      "note": "Sonar Reasoning Pro (family rate)"
+    },
+    "ollama/deepseek-r1:14b": {
+      "family": "ollama",
+      "status": "current",
+      "note": "Local Ollama model"
+    },
+    "ollama/qwen2.5:14b": {
+      "family": "ollama",
+      "status": "current",
+      "note": "Local Ollama model"
+    },
+    "ollama/llama3.1:8b": {
+      "family": "ollama",
+      "status": "current",
+      "note": "Local Ollama model"
+    },
+    "ollama/bge-m3": {
+      "family": "ollama",
+      "status": "current",
+      "note": "Local embedding model"
+    },
+    "custom-model": {
+      "family": "openai_compatible",
+      "status": "current",
+      "note": "Operator-defined OpenAI-compatible model"
+    }
+  }
+}

@@ -1,4 +1,6 @@
 import { useState } from "react";
+
+import { useI18n } from "../../i18n";
 import { Alert, Button, Card, Input, InputNumber, Space, Switch, Table, Tag, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -20,6 +22,7 @@ function ProfileToolsInput({
   profile: EffectiveSubagentProfile;
   onSaved: () => void;
 }) {
+  const { L } = useI18n();
   const [value, setValue] = useState(profile.required_tools.join(", "));
   const saveTools = useMutation({
     mutationFn: (tools: string[]) =>
@@ -46,12 +49,13 @@ function ProfileToolsInput({
           }
         }}
       />
-      {saveTools.isPending ? <Text type="secondary">保存中…</Text> : null}
+      {saveTools.isPending ? <Text type="secondary">{L("ui.saving")}</Text> : null}
     </Space>
   );
 }
 
 export function SubagentSettings() {
+  const { L } = useI18n();
   const queryClient = useQueryClient();
   const profilesQuery = useQuery({
     queryKey: ["netsec", "subagent-profiles"],
@@ -119,13 +123,13 @@ export function SubagentSettings() {
       ),
     },
     {
-      title: "工具集",
+      title: L("ui.toolset"),
       key: "tools",
       width: 320,
       render: (_, profile) => <ProfileToolsInput profile={profile} onSaved={refresh} />,
     },
     {
-      title: "工具轮次上限",
+      title: L("ui.toolTurnLimit"),
       key: "max_tool_calls",
       width: 150,
       render: (_, profile) => (
@@ -148,17 +152,17 @@ export function SubagentSettings() {
         />
       ),
     },    {
-      title: "预算 / 完成契约",
+      title: L("ui.budgetContract"),
       key: "budget_contract",
       width: 260,
       render: (_, profile) => {
         const budget = profile.budget || {};
         const parts: string[] = [];
-        if (budget.max_turns) parts.push(`单次轮次 ${budget.max_turns}`);
-        if (budget.max_total_turns) parts.push(`总轮次 ${budget.max_total_turns}`);
+        if (budget.max_turns) parts.push(L("ui.budgetPerRunTurns", { count: budget.max_turns }));
+        if (budget.max_total_turns) parts.push(L("ui.budgetTotalTurns", { count: budget.max_total_turns }));
         if (budget.max_tokens) parts.push(`Token ${budget.max_tokens}`);
-        if (budget.max_wall_clock_seconds) parts.push(`墙钟 ${budget.max_wall_clock_seconds}s`);
-        if (budget.max_tool_wall_clock_seconds) parts.push(`工具 ${budget.max_tool_wall_clock_seconds}s`);
+        if (budget.max_wall_clock_seconds) parts.push(L("ui.budgetWallClock", { value: budget.max_wall_clock_seconds }));
+        if (budget.max_tool_wall_clock_seconds) parts.push(L("ui.budgetToolWallClock", { value: budget.max_tool_wall_clock_seconds }));
         if (budget.ttl_seconds) parts.push(`TTL ${budget.ttl_seconds}s`);
         const schemaKeys = Object.keys(profile.result_schema || {});
         return (
@@ -169,13 +173,13 @@ export function SubagentSettings() {
               </Text>
             ) : (
               <Text type="secondary" style={{ fontSize: 12 }}>
-                继承角色默认
+                {L("ui.inheritRoleDefault")}
               </Text>
             )}
             {schemaKeys.length ? (
-              <Tag style={{ fontSize: 11 }}>完成契约: {schemaKeys.join(", ")}</Tag>
+              <Tag style={{ fontSize: 11 }}>{L("ui.contractSchema", { keys: schemaKeys.join(", ") })}</Tag>
             ) : (
-              <Tag style={{ fontSize: 11 }}>无额外完成契约</Tag>
+              <Tag style={{ fontSize: 11 }}>{L("ui.noContract")}</Tag>
             )}
           </Space>
         );
@@ -183,7 +187,7 @@ export function SubagentSettings() {
     },
 
     {
-      title: "启用",
+      title: L("ui.enabled"),
       key: "enabled",
       width: 90,
       render: (_, profile) => (
@@ -195,18 +199,18 @@ export function SubagentSettings() {
       ),
     },
     {
-      title: "状态",
+      title: L("ui.status"),
       key: "overridden",
       width: 130,
       render: (_, profile) => (
         <Space size={4} wrap>
-          <Tag color={profile.enabled ? "green" : "default"}>{profile.enabled ? "启用" : "停用"}</Tag>
-          {profile.overridden.length ? <Tag color="orange">已自定义</Tag> : <Tag>默认</Tag>}
+          <Tag color={profile.enabled ? "green" : "default"}>{profile.enabled ? L("ui.enabled") : L("ui.disabled")}</Tag>
+          {profile.overridden.length ? <Tag color="orange">{L("ui.customized")}</Tag> : <Tag>{L("ui.default")}</Tag>}
         </Space>
       ),
     },
     {
-      title: "操作",
+      title: L("ui.actions"),
       key: "actions",
       width: 100,
       render: (_, profile) => (
@@ -216,7 +220,7 @@ export function SubagentSettings() {
           loading={resetProfile.isPending}
           onClick={() => resetProfile.mutate(profile.profile_id)}
         >
-          重置
+          {L("ui.reset")}
         </Button>
       ),
     },
@@ -227,11 +231,11 @@ export function SubagentSettings() {
       <Alert
         type="info"
         showIcon
-        message="子 Agent 专家 Profile"
+        message={L("ui.subagentProfileCard")}
         description={
           profilesQuery.data
-            ? `共 ${profiles.length} 个（启用 ${profilesQuery.data.enabled_count} / 停用 ${profilesQuery.data.disabled_count}）。模型通过 agent_spawn(profile=...) 只能调用已启用的 Profile；停用后系统会拒绝生成该专家。配置持久化于 ${profilesQuery.data.config_path}。`
-            : "加载中…"
+            ? L("ui.profileSummary", { count: profiles.length, enabled: profilesQuery.data.enabled_count, disabled: profilesQuery.data.disabled_count, path: profilesQuery.data.config_path })
+            : L("ui.loading")
         }
       />
 
@@ -244,12 +248,12 @@ export function SubagentSettings() {
         pagination={false}
       />
 
-      <Card title="Agent 运行时并发与轮次上限" size="small">
+      <Card title={L("ui.agentRuntimeTitle")} size="small">
         {runtime ? (
           <Space direction="vertical" style={{ width: "100%" }} size={12}>
             <Space wrap>
               <span>
-                每任务领取上限：{" "}
+                {L("ui.tasksPerClaim")}:{" "}
                 <InputNumber
                   min={1}
                   max={64}
@@ -264,7 +268,7 @@ export function SubagentSettings() {
                 />
               </span>
               <span>
-                并行子 Agent 数：{" "}
+                {L("ui.parallelSubagents")}:{" "}
                 <InputNumber
                   min={1}
                   max={16}
@@ -283,7 +287,7 @@ export function SubagentSettings() {
                 />
               </span>
               <span>
-                单段轮次：{" "}
+                {L("ui.perRunTurns")}:{" "}
                 <InputNumber
                   min={1}
                   max={64}
@@ -298,7 +302,7 @@ export function SubagentSettings() {
                 />
               </span>
               <span>
-                任务总轮次：{" "}
+                {L("ui.totalRunTurns")}:{" "}
                 <InputNumber
                   min={1}
                   max={500}
@@ -323,23 +327,25 @@ export function SubagentSettings() {
                 disabled={!runtimeDraft}
                 onClick={() => runtimeDraft && saveRuntime.mutate(runtimeDraft)}
               >
-                保存（即时生效）
+                {L("ui.saveNow")}
               </Button>
               {runtimeDraft ? (
                 <Button size="small" onClick={() => setRuntimeDraft(null)}>
-                  取消
+                  {L("ui.cancel")}
                 </Button>
               ) : null}
             </Space>
             <Text type="secondary">
-              并发与轮次上限对嵌入式 Agent Worker 即时生效（无需重启）；外部 systemd worker 仍使用各自的
-              --agent-worker-* 参数。
+              {L("ui.runtimeNote")}
             </Text>
           </Space>
         ) : (
-          <Text type="secondary">加载中…</Text>
+          <Text type="secondary">{L("ui.loading")}</Text>
         )}
       </Card>
     </Space>
   );
 }
+
+
+

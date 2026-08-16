@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .external_policy import load_model_hints
+
 from netsec_agent_framework import (
     AgentGraphRunRequest,
     AgentGraphRunResponse,
@@ -46,23 +48,7 @@ from netsec_web_intel_agent.domains import is_subdomain, registrable_domain
 # fast discovery/probing uses the fast route. The hint rides in task metadata
 # and is resolved by the worker against the role profile's primary/fallback
 # routes (or an explicit provider/model override).
-_NODE_MODEL_HINTS: dict[str, str] = {
-    "web_asset_discovery": "fast",
-    "web_surface_assessment": "fast",
-    "technology_waf": "fast",
-    "safe_validation": "fast",
-    "web_existence_validation": "fast",
-    "l1_service_recheck": "fast",
-    "l2_hypothesis_generation": "fast",
-    "l3_safe_validation": "fast",
-    "host_evidence_judge": "strong",
-    "attack_correlator": "strong",
-    "skill_distiller": "strong",
-    "skill_reviewer": "strong",
-    "poc_strategy_selection": "strong",
-    "stage1_summary": "strong",
-}
-
+_NODE_MODEL_HINTS = dict(load_model_hints()["node_model_hints"])
 from .conversation_memory import ConversationMemoryQuery, build_conversation_memory_snapshot
 from .host_evidence import collect_evidence_refs
 from .mission_identity import (

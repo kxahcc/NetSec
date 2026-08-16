@@ -1,5 +1,11 @@
 """NetSec V2 control plane core."""
 
+import os
+
+# LiteLLM tries to refresh its model cost map from GitHub on import; use the
+# bundled local map so pricing stays offline and deterministic.
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+
 from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
 from .app import create_app
 from .agent_framework_bridge import (
