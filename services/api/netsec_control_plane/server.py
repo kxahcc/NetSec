@@ -90,6 +90,7 @@ class ServerSettings(BaseModel):
     interaction_callback_host: str = "127.0.0.1"
     interaction_callback_port: int = Field(default=19090, ge=1, le=65535)
     interaction_callback_public_url: str = ""
+    interaction_callback_ldap_port: int = Field(default=1389, ge=1, le=65535)
     interaction_callback_dns_domain: str = ""
     interaction_callback_dns_port: int = Field(default=53, ge=1, le=65535)
     system_config_path: str = "runtime/config/system.json"

@@ -3788,12 +3788,14 @@ class _TaskToolRuntime:
                         "actor_id": self.config.actor_id,
                     },
                 )
+                ldap_url = str(response.get("ldap_callback_url") or "")
                 return self._synthetic_result(
                     tool_id=tool_id,
                     status="success",
                     summary=(
                         f"Interaction token created; callback_url={response.get('callback_url')} "
-                        f"expires_at={response.get('expires_at')}."
+                        + (f"ldap_callback_url={ldap_url} " if ldap_url else "")
+                        + f"expires_at={response.get('expires_at')}."
                     ),
                     stdout=response,
                     stderr="",
@@ -7586,11 +7588,14 @@ def _initial_messages(
             ),
             "interaction_channel": (
                 "For blind findings use the interaction channel: interaction_start returns a "
-                "callback_url, then make the authorized target request it (SSRF, XXE external "
-                "entity, blind SQLi/boolean-time side channel, blind XSS, command-injection "
-                "outbound), then interaction_poll to collect proof. A recorded callback with a "
-                "matching token is strong evidence; never use the token outside the authorized "
-                "target and never share it in public payloads."
+                "callback_url (HTTP), ldap_callback_url (LDAP for JNDI/Log4Shell/Fastjson class "
+                "lookups) and optionally a DNS callback domain. Pick the protocol that matches "
+                "the vulnerability class: SSRF/XXE/blind XSS use http:// callbacks; JNDI "
+                "injection (${jndi:ldap://...}) uses the ldap_callback_url; DNS-only resolvers "
+                "use the DNS domain. Embed the token, trigger the authorized target, then "
+                "interaction_poll to collect proof. A recorded callback with a matching token is "
+                "strong evidence; never use the token outside the authorized target and never "
+                "share it in public payloads."
             ),
         },
     }

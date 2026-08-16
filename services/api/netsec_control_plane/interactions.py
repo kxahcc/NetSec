@@ -15,6 +15,7 @@ import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import socketserver
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -34,6 +35,7 @@ class InteractionStartResponse(BaseModel):
 
     token: str
     callback_url: str
+    ldap_callback_url: str = ""
     dns_callback_domain: str = ""
     expires_at: str
     purpose: str = ""
@@ -63,6 +65,9 @@ class InteractionStatusResponse(BaseModel):
     enabled: bool
     host: str
     port: int
+    ldap_enabled: bool = False
+    ldap_port: int = 0
+    ldap_error: str = ""
     dns_enabled: bool = False
     dns_domain: str = ""
     dns_port: int = 0
@@ -155,6 +160,16 @@ class InteractionStore:
                 bucket.pop(0)
             bucket.append(record)
             return True
+
+    def match_token_in_text(self, text: str) -> str:
+        """Return the active interaction token contained in arbitrary callback
+        text (LDAP DN, DNS label, HTTP body).  Empty when none matches."""
+        with self._lock:
+            self._evict_expired_locked(now=datetime.now(timezone.utc))
+            for token in self._tokens:
+                if token and token in text:
+                    return token
+        return ""
 
     def poll(self, token: str, *, after: datetime | None = None) -> tuple[InteractionToken | None, list[InteractionRecord]]:
         with self._lock:
@@ -270,3 +285,140 @@ class InteractionServer:
             "port": self.port,
             "error": self._start_error,
         }
+
+
+class _LdapInteractionHandler(socketserver.BaseRequestHandler):
+    """Minimal LDAP callback handler.
+
+    Records the connection source and any LDAP DN/search string that contains
+    one of the store's interaction tokens (proof a JNDI lookup reached us).
+    The wire response is a valid LDAP bind success so the lookup does not fail
+    the target-side protocol handshake."""
+
+    store: InteractionStore
+
+    def handle(self) -> None:  # noqa: D401 - stdlib interface
+        try:
+            raw = self.request.recv(65536)
+        except OSError:
+            return
+        if not raw:
+            return
+        source_ip = str(self.client_address[0])
+        created = datetime.now(timezone.utc)
+        decoded = _ldap_octet_strings(raw)
+        matched_token = self.store.match_token_in_text(" ".join(decoded))
+        self.store.record(
+            matched_token or "",
+            InteractionRecord(
+                token=matched_token or "",
+                method="LDAP",
+                path="/" + (decoded[0] if decoded else ""),
+                query="",
+                source_ip=source_ip,
+                user_agent="ldap-client",
+                content_type="application/ldap",
+                body_preview=raw[:512].hex(),
+                created_at=created,
+            ),
+        )
+        # LDAP bind success (protocolOp 0x61 resultCode success)
+        try:
+            self.request.sendall(b"0\x0c\x02\x01\x01\x61\x07\x0a\x01\x00\x04\x00\x04\x00")
+        except OSError:
+            pass
+
+
+class LdapInteractionServer:
+    """TCP listener that accepts LDAP (and plain TCP probe) callbacks.
+
+    This is the generic OOB capability for JNDI/LDAP based RCE validation
+    (Log4Shell, Fastjson, WebLogic JNDI, ...): the model asks
+    ``interaction_start`` for an ``ldap_callback_url``, embeds it in the JNDI
+    payload and ``interaction_poll`` proves the lookup reached our listener."""
+
+    def __init__(self, store: InteractionStore, *, host: str, port: int) -> None:
+        self.store = store
+        self.host = host
+        self.port = port
+        self._server: socketserver.ThreadingTCPServer | None = None
+        self._thread: threading.Thread | None = None
+        self._start_error: str = ""
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        try:
+            handler = type(
+                "BoundLdapInteractionHandler",
+                (_LdapInteractionHandler,),
+                {"store": self.store},
+            )
+            self._server = socketserver.ThreadingTCPServer((self.host, self.port), handler)
+            if self.port == 0:
+                self.port = int(self._server.server_address[1])
+        except OSError as exc:
+            self._start_error = f"{type(exc).__name__}: {exc}"
+            self._server = None
+            return
+        self._thread = threading.Thread(
+            target=self._server.serve_forever,
+            name="netsec-ldap-interaction-listener",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        if self._server is not None:
+            self._server.shutdown()
+            self._server.server_close()
+            self._server = None
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "enabled": bool(self._thread is not None and self._thread.is_alive()),
+            "host": self.host,
+            "port": self.port,
+            "error": self._start_error,
+        }
+
+
+def _ldap_octet_strings(raw: bytes, *, max_items: int = 16) -> list[str]:
+    """Best-effort extraction of LDAP octet strings (DN/name/baseObject).
+
+    LDAPMessage is a BER sequence; we recursively collect every 0x04 octet
+    string value, which carries the DN in bind/search requests."""
+    results: list[str] = []
+
+    def walk(data: bytes) -> None:
+        if len(results) >= max_items:
+            return
+        index = 0
+        total = len(data)
+        while index < total and len(results) < max_items:
+            tag = data[index]
+            index += 1
+            if index >= total:
+                return
+            length = data[index]
+            index += 1
+            if length & 0x80:
+                count = length & 0x7F
+                if count <= 0 or count > 4 or index + count > total:
+                    return
+                length = int.from_bytes(data[index : index + count], "big")
+                index += count
+            if index + length > total:
+                return
+            content = data[index : index + length]
+            if tag == 0x04:
+                try:
+                    results.append(content.decode("utf-8", errors="replace"))
+                except Exception:
+                    results.append(content.hex())
+            elif tag in (0x30, 0x31, 0x60, 0x63, 0x6e):
+                walk(content)
+            index += length
+
+    walk(raw)
+    return results

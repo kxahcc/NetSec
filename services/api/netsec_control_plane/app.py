@@ -335,6 +335,7 @@ from .interactions import (
     InteractionPollRequest,
     InteractionPollResponse,
     InteractionServer,
+    LdapInteractionServer,
     InteractionStartRequest,
     InteractionStartResponse,
     InteractionStatusResponse,
@@ -3964,6 +3965,15 @@ def create_app(
             interaction_store,
             host=active_settings.interaction_callback_host,
             port=active_settings.interaction_callback_port,
+        )
+        if active_settings.interaction_callback_enabled
+        else None
+    )
+    ldap_interaction_server = (
+        LdapInteractionServer(
+            interaction_store,
+            host=active_settings.interaction_callback_host,
+            port=active_settings.interaction_callback_ldap_port,
         )
         if active_settings.interaction_callback_enabled
         else None
@@ -8908,9 +8918,18 @@ def create_app(
             ttl_seconds=request.ttl_seconds,
             public_base_url=active_settings.interaction_callback_public_url,
         )
+        ldap_host = _interaction_public_host(
+            active_settings.interaction_callback_public_url,
+            active_settings.interaction_callback_host,
+        )
         return InteractionStartResponse(
             token=token,
             callback_url=callback_url,
+            ldap_callback_url=(
+                f"ldap://{ldap_host}:{active_settings.interaction_callback_ldap_port}/{token}"
+                if ldap_interaction_server is not None
+                else ""
+            ),
             dns_callback_domain=(
                 f"{token}.{active_settings.interaction_callback_dns_domain.strip().lstrip('.')}"
                 if active_settings.interaction_callback_dns_domain.strip()
@@ -8955,8 +8974,20 @@ def create_app(
                 "port": active_settings.interaction_callback_dns_port,
             }
         )
+        ldap_snapshot = (
+            ldap_interaction_server.snapshot()
+            if ldap_interaction_server is not None
+            else {
+                "enabled": False,
+                "host": active_settings.interaction_callback_host,
+                "port": active_settings.interaction_callback_ldap_port,
+            }
+        )
         return InteractionStatusResponse(
             **snapshot,
+            ldap_enabled=bool(ldap_snapshot.get("enabled")),
+            ldap_port=int(ldap_snapshot.get("port") or active_settings.interaction_callback_ldap_port),
+            ldap_error=str(ldap_snapshot.get("error") or ""),
             dns_enabled=bool(dns_snapshot.get("enabled")),
             dns_domain=active_settings.interaction_callback_dns_domain,
             dns_port=int(dns_snapshot.get("port") or active_settings.interaction_callback_dns_port),
@@ -29970,6 +30001,30 @@ def _bounded_agent_runtime_snapshot_for_web(snapshot: AgentRuntimeSnapshot) -> A
             )
         }
     )
+
+
+def _interaction_public_host(public_base_url: str, bind_host: str) -> str:
+    """Resolve the host targets should use for OOB callbacks.
+
+    Prefer the public URL host; otherwise fall back to a routable bind host
+    (0.0.0.0 means 'any' and cannot be embedded in a payload)."""
+    try:
+        from urllib.parse import urlsplit
+
+        if public_base_url:
+            host = urlsplit(public_base_url).hostname
+            if host:
+                return host
+    except Exception:  # noqa: BLE001 - fall back to bind host
+        pass
+    if bind_host not in {"0.0.0.0", "::", "localhost", "127.0.0.1"}:
+        return bind_host
+    try:
+        import socket
+
+        return socket.gethostbyname(socket.gethostname())
+    except Exception:  # noqa: BLE001 - last resort loopback
+        return "127.0.0.1"
 
 
 def _post_json_urllib(url: str, payload: dict[str, Any], *, timeout: float = 90.0) -> dict[str, Any]:

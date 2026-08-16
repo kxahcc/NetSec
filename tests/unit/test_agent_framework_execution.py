@@ -113,3 +113,38 @@ def test_compaction_tail_never_starts_on_tool_message():
     assert _turn_aligned_tail_start(messages, tail_size=4, preamble=2) == 2
     # tail_size=0 is safe
     assert _turn_aligned_tail_start(messages, tail_size=0, preamble=2) == 6
+
+
+def _ber(tag: int, content: bytes) -> bytes:
+    length = len(content)
+    if length < 128:
+        return bytes([tag, length]) + content
+    head = length.to_bytes(4, "big").lstrip(b"\x00") or b"\x00"
+    return bytes([tag, 0x80 | len(head)]) + head + content
+
+
+def _ldap_bind_bindrequest(dn: str) -> bytes:
+    message_id = _ber(0x02, b"\x01")
+    version = _ber(0x02, b"\x03")
+    name = _ber(0x04, dn.encode("utf-8"))
+    auth = bytes([0x80, 0x00])
+    bind_op = _ber(0x60, version + name + auth)
+    return _ber(0x30, message_id + bind_op)
+
+
+def test_ldap_octet_strings_extracts_dn_with_token():
+    from netsec_control_plane.interactions import _ldap_octet_strings
+
+    token = "deadbeefdeadbeefdeadbeefdeadbeef"
+    raw = _ldap_bind_bindrequest(f"cn={token},dc=lab")
+    strings = _ldap_octet_strings(raw)
+    assert any(token in item for item in strings)
+
+
+def test_interaction_store_matches_token_in_text():
+    from netsec_control_plane.interactions import InteractionStore
+
+    store = InteractionStore()
+    token, _url, _expires = store.start(purpose="ldap test", ttl_seconds=300)
+    assert store.match_token_in_text(f"ldap://x/{token}/cn=anything") == token
+    assert store.match_token_in_text("no token here") == ""
