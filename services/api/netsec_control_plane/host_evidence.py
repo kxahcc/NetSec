@@ -209,12 +209,25 @@ def find_host_run_evidence_sync_record(
     return next((item for item in collect_host_run_evidence_sync_records(events) if item.sync_id == sync_id), None)
 
 
+def _is_checkpoint_projection(ref: EvidenceReference) -> bool:
+    uri = str(ref.artifact_uri or "").lower()
+    return uri.startswith("langgraph://checkpoint") or (ref.evidence_type is EvidenceType.SESSION and "checkpoint" in uri)
+
+
 def collect_host_evidence_refs(events: tuple[AgentEvent, ...]) -> tuple[EvidenceReference, ...]:
     refs: list[EvidenceReference] = []
     for event in events:
-        refs.extend(ref for ref in event.evidence_refs if ref.stage is EvidenceStage.HOST_PENTEST)
+        refs.extend(
+            ref
+            for ref in event.evidence_refs
+            if ref.stage is EvidenceStage.HOST_PENTEST and not _is_checkpoint_projection(ref)
+        )
     for record in collect_host_run_evidence_sync_records(events):
-        refs.extend(ref for ref in record.evidence_refs if ref.stage is EvidenceStage.HOST_PENTEST)
+        refs.extend(
+            ref
+            for ref in record.evidence_refs
+            if ref.stage is EvidenceStage.HOST_PENTEST and not _is_checkpoint_projection(ref)
+        )
     return _sort_evidence_refs(refs)
 
 
@@ -358,6 +371,12 @@ def _filesystem_evidence_refs(
     target_binding = _host_target_binding(host_run)
     refs: list[EvidenceReference] = []
     for artifact in artifacts:
+        if artifact.kind == "checkpoint":
+            # Checkpoints are internal recovery metadata (session resume),
+            # not tool-signed attack evidence. Keep them in the sync package
+            # artifacts for auditability, but do not let hundreds of
+            # checkpoint projections drown real tool proof in reports.
+            continue
         evidence_id = _stable_evidence_id(host_run.run_id, artifact.artifact_uri, artifact.kind)
         confidence = 0.55 if artifact.evidence_type is EvidenceType.RAW_OUTPUT else 0.45
         refs.append(
