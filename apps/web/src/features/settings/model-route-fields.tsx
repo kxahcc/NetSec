@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { AutoComplete, Form, Input, InputNumber, Select } from "antd";
+import { AutoComplete, Form, Input, InputNumber, Select, Switch } from "antd";
 
 import { AdvancedSection } from "../../components/product-workspace";
 import { api } from "../../api";
@@ -123,6 +123,21 @@ export function ModelRouteFields<T extends ModelRouteDraft>({
 
   return (
     <>
+      {"inheritDefault" in value && !("maxContextTokens" in value) ? (
+        <Form.Item
+          label={t("settings.model.inheritDefault")}
+          style={{ marginBottom: 12 }}
+        >
+          <Switch
+            checked={value.inheritDefault !== false}
+            disabled={routeFieldsDisabled}
+            onChange={(checked) => update({ inheritDefault: checked } as Partial<T>)}
+          />
+          <span className="settings-field-hint" style={{ marginLeft: 8 }}>
+            {t("settings.model.inheritDefaultHint")}
+          </span>
+        </Form.Item>
+      ) : null}
       <SettingsFormGrid>
         <Form.Item label={t("settings.model.provider")}>
           <Select

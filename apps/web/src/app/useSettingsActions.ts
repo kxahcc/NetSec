@@ -111,6 +111,7 @@ export function useSettingsActions({
       api_path: modelForm.apiPath || null,
       auth_env: modelForm.authEnv || null,
       api_key: modelForm.apiKey || null,
+      inherit_default: modelForm.inheritDefault === false ? false : true,
       actor_id: "operator",
     })) as ModelProviderStatusResponse;
     setModelProvider(payload.model_provider);

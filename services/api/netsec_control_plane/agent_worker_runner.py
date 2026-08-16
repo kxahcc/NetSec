@@ -6007,6 +6007,32 @@ def _run_agent_node_model_hint(node_id: str) -> str:
     return ""
 
 
+_TENANT_OWNER_CACHE: dict[str, str | None] = {}
+
+
+def _task_tenant_owner(client: Any, task: dict[str, Any]) -> str | None:
+    """Resolve the engagement tenant owner so model routing follows the
+    task owner's per-user provider override (global default otherwise)."""
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    explicit = str(metadata.get("tenant_owner_user_id") or "").strip()
+    if explicit:
+        return explicit or None
+    engagement_id = str(task.get("engagement_id") or "").strip()
+    if not engagement_id:
+        return None
+    if engagement_id in _TENANT_OWNER_CACHE:
+        return _TENANT_OWNER_CACHE[engagement_id]
+    try:
+        payload = client.get_json(
+            f"/engagements/{quote(engagement_id, safe='')}/tenant"
+        )
+        owner = str((payload or {}).get("owner_user_id") or "").strip()
+    except Exception:
+        owner = ""
+    _TENANT_OWNER_CACHE[engagement_id] = owner or None
+    return _TENANT_OWNER_CACHE[engagement_id]
+
+
 def _build_task_provider(
     client: JsonHttpClient,
     config: AgentWorkerRunnerConfig,
