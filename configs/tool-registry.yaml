@@ -2365,7 +2365,7 @@ tools:
       purpose: optional_text
       ttl_seconds: optional_integer
     output_parser: generic_command_summary
-    notes: "Create an out-of-band interaction/callback token. Use the returned callback_url to prove blind SSRF, blind SQLi, blind XSS, XXE exfiltration or command-injection callbacks: make the target request the URL, then poll with interaction_poll. Only use inside the authorized scope and keep the token out of public payloads."
+    notes: "Create an out-of-band interaction/callback token. The response returns callback_url (HTTP), ldap_callback_url (LDAP, for JNDI/Log4Shell/Fastjson/WebLogic JNDI lookups) and optionally a DNS callback domain; pick the protocol that matches the vulnerability class, embed the token, trigger the authorized target, then poll with interaction_poll. Callback records (method/path/source_ip) are evidence for blind SSRF, blind SQLi, blind XSS, XXE, JNDI and command-injection findings. Only use inside the authorized scope and keep the token out of public payloads."
 
   - id: interaction_poll
     binary: internal
