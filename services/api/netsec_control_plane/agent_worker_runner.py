@@ -6344,19 +6344,20 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "then POST with curl_http_probe or kali_bash_exec; keep the cookie jar for later sessioned work."
             ),
             "specialized_tools": (
-                "curl/request pairs are the fast path for visible request/response behavior, but switch to "
-                "specialized tooling when the target does not behave like a simple lab: "
-                "(1) injection with no visible error/echo, suspected blind/boolean/time-based SQLi -> "
-                "sqlmap_safe_probe with the authenticated cookie jar and the exact url/param/method; "
-                "(2) path, parameter, backup or content enumeration -> ffuf_content_discovery with a bounded "
-                "wordlist (or gobuster/feroxbuster equivalents); "
+                "curl/request pairs establish fast request/response facts, but they are NOT the terminal "
+                "validation for a confirmed channel. Route by channel type and run the specialized tool once "
+                "per channel (one bounded pass is enough; cite its evidence refs): "
+                "(1) any SQL injection signal (error difference, boolean difference, timing, UNION echo) -> "
+                "sqlmap_safe_probe with the authenticated cookie jar and the exact url/param/method (batch/"
+                "smart, bounded); do not finish the channel on curl pairs alone; "
+                "(2) path, parameter, backup or content enumeration -> ffuf_content_discovery (or gobuster/"
+                "feroxbuster equivalents) with a bounded wordlist, not manual curl guesses; "
                 "(3) JavaScript-rendered pages, DOM-only behavior, CAPTCHA/challenge walls -> browser_verify / "
                 "browser_challenge_solve with the persisted cookie jar; "
                 "(4) versioned components with known CVEs -> nuclei_safe_templates with a severity allowlist; "
                 "(5) login/credential brute force -> hydra only under the required risk mode with bounded "
-                "attempts. A node that finishes a channel with only curl pairs while the evidence is "
-                "inconclusive is not complete: either escalate the tool, or record unresolved with the "
-                "specific reason."
+                "attempts. A node that finishes a channel with only curl pairs is incomplete for that channel: "
+                "either escalate to the specialized tool, or record unresolved with the specific reason."
             ),
         },
         "common_keys": (
@@ -7065,7 +7066,11 @@ def _direct_model_tools(
     # loop) and already gets a 64-tool catalog; other roles keep a bounded
     # direct set so the preflight token estimate stays low while role-required
     # tools still bypass the cap below.
-    effective_cap = 64 if role == "host_pentest" else min(cap, 20)
+    # Host pentest keeps a 40-tool catalog: the required workhorses plus a
+    # small phase-scoped remainder. Wider catalogs made every model call pay
+    # ~25K tokens of tool schemas before any context; tool_search remains the
+    # long-tail discovery path for the rest.
+    effective_cap = 40 if role == "host_pentest" else min(cap, 20)
 
     def _phase_overlap(row: dict[str, Any]) -> bool:
         if not current_phase:
