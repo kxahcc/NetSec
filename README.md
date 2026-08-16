@@ -119,12 +119,3 @@ python -m netsec_control_plane --host 127.0.0.1 --port 8000
 ## 安全声明
 
 本系统是安全测试工具，使用前必须确认目标已获得明确授权。系统内置 Scope、风险模式、Rules of Engagement、破坏性分级与人工门禁，但工具的最终使用者仍应对其行为负全部责任。不得在未经授权的目标上使用本系统，也不得把 Knowledge 检索结果当作漏洞成立的现场证据。
-
-## 能力验证（黑盒 Benchmark）
-
-| 用例 | 状态 |
-| --- | --- |
-| Shellshock（CVE-2014-6271） | 完整确认 RCE（命令回显 + 独立 OOB 回调双重证据，报告 CONFIRMED） |
-| Log4Shell（Solr 8.11.0） | 识别与注入面验证成功；模型准确判别 Solr 属性替换未触发 Log4j lookup（不误报） |
-
-规划与记录：`docs/v2/黑盒Benchmark规划.md`、`docs/v2/benchmark-runs/`。判定口径为目标端响应证据，非模型自述。
