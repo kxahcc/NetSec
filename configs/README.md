@@ -15,8 +15,7 @@
 | `model-hints.yaml` | Node-level model hint policy (fast vs strong routes) used by the run-agent bridge. | Read-only product default |
 | `skill-family-rules.yaml` | Keyword→Skill family recommendation rules (data-driven, not code). | Read-only product default |
 | `stage-gates.yaml` | Stage quality gate requirements (evidence/coverage thresholds per stage). | Read-only product default |
-| `model-pricing.json` | Active LLM pricing catalog (current models only, Web picker source). Primary rates come from LiteLLM's bundled cost map (updated via `pip install -U litellm`, offline); this file covers models LiteLLM lacks and accepts operator deep-merge overrides from `runtime/config/model-pricing.json`. Entries may omit rates and inherit the provider family/default. | Reviewed fallback (operator override in runtime) |
-| `model-pricing-archive.json` | Historical pricing archive for retired/legacy models. Merged into cost attribution only (never exposed by `/model-pricing` or the Web picker) so past runs keep exact rates. | Historical attribution |
+| `model-pricing.json` | Active LLM pricing catalog (current models only, Web picker source). Explicit prices in this file are authoritative; LiteLLM's bundled cost map (updated via `pip install -U litellm`, offline) only fills in models without an explicit price, and `runtime/config/model-pricing.json` deep-merges operator overrides on top. | Reviewed baseline (operator override in runtime) |
 | `replay/*.json` | Recorded LLM replay fixtures for demo/dry-run mode: `demo-full-flow.json` includes `stage1-flow.json` + `host-proof-loop.json`, each with per-worker/node recorded JSON responses. | Read-only test fixture |
 
 Both documents are versioned contracts:
