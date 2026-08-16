@@ -6,6 +6,7 @@ import { Empty, Panel } from "../../components/ui";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { api } from "../../api";
 import { DeepTestAnalytics } from "./DeepTestAnalytics";
+import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import "./deeptest.css";
 
 type Localizer = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
@@ -134,10 +135,14 @@ export function DeepTestPage({
   L,
   engagementId,
   runAction,
+  selectedMissionId,
+  onSelectMission,
 }: {
   L: Localizer;
   engagementId: string | null;
   runAction: RunAction;
+  selectedMissionId: string;
+  onSelectMission: (missionId: string) => void;
 }) {
   const [channels, setChannels] = useState<ChannelRow[]>([]);
   const [canaries, setCanaries] = useState<CanaryRow[]>([]);
@@ -408,6 +413,10 @@ export function DeepTestPage({
         />
       ) : null}
 
+      <TaskScopeSwitcher
+        selectedMissionId={selectedMissionId}
+        onSelectMission={onSelectMission}
+      />
       <Panel title={L("generated.deepTestAnalyticsTitle")} eyebrow={L("generated.deepTestAnalyticsHint")} span="span-12">
         <DeepTestAnalytics L={L} llm={llm} toolCosts={analytics?.tool_costs} />
       </Panel>
