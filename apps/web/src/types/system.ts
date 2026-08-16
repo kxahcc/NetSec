@@ -198,6 +198,8 @@ export interface ModelProviderStatus {
   secret_path: string | null;
   source: string;
   secret_configured_by?: string | null;
+  inherit_default?: boolean;
+  owner_user_id?: string | null;
 }
 
 export type ModelAgentRole =

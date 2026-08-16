@@ -125,6 +125,10 @@ class ModelProviderStatus(BaseModel):
     config_path: str | None = None
     secret_path: str | None = None
     secret_configured_by: str | None = None
+    # Tenant-scoped model routing: True when this status is inherited from the
+    # global/admin default instead of a user-owned override file.
+    inherit_default: bool = True
+    owner_user_id: str | None = None
 
 
 class ModelProviderPreset(BaseModel):
@@ -327,7 +331,6 @@ class RoleModelProviderStatus(ModelProviderStatus):
     """Safe resolved runtime model policy for one Agent role."""
 
     role: ModelAgentRole
-    inherit_default: bool
     inherited_from_default: bool
     profile_provider: str | None = None
     profile_backend: str | None = None
@@ -380,6 +383,8 @@ class ModelProviderUpdate(BaseModel):
     base_url: str | None = None
     api_path: str | None = None
     auth_env: str | None = None
+    # True resets the tenant override back to the global/admin default.
+    inherit_default: bool | None = Field(default=None)
     api_key: str | None = Field(default=None, repr=False)
     clear_api_key: bool = False
     actor_id: str = Field(default="operator", min_length=1)
@@ -410,6 +415,31 @@ class ModelProviderConfigDocument(BaseModel):
         )
 
 
+def _owner_model_paths(
+    repo_root: Path,
+    owner: str | None,
+) -> tuple[Path, Path]:
+    """Resolve per-tenant model config/secret paths.
+
+    owner=None is the global/admin scope (legacy single-tenant layout);
+    a non-empty owner uses runtime/config/model-provider/<owner>.json and
+    runtime/secrets/model-provider/<owner>.env so each tenant keeps its own
+    provider routing and API key without touching the global baseline.
+    """
+    if not owner:
+        return (
+            repo_root / "runtime" / "config" / "model-provider.json",
+            repo_root / "runtime" / "secrets" / "model-provider.env",
+        )
+    safe = "".join(ch for ch in str(owner).strip() if ch.isalnum() or ch in {"-", "_"})
+    if not safe:
+        safe = "user"
+    return (
+        repo_root / "runtime" / "config" / "model-provider" / f"{safe}.json",
+        repo_root / "runtime" / "secrets" / "model-provider" / f"{safe}.env",
+    )
+
+
 class LocalModelConfigStore:
     """Local editable provider settings backed by ignored runtime files.
 
@@ -434,11 +464,29 @@ class LocalModelConfigStore:
         self.environ = environ
         self.secret_store = secret_store
 
+    def paths_for(self, owner: str | None = None) -> tuple[Path, Path]:
+        """Return (config_path, secret_path) for a tenant scope.
+
+        Tenant overrides live next to the global files under a
+        ``model-provider/<owner>`` subdirectory, so custom config roots (tests,
+        installations) keep the same relative layout as the product default.
+        """
+        if not owner:
+            return self.config_path, self.secret_path
+        safe = "".join(ch for ch in str(owner).strip() if ch.isalnum() or ch in {"-", "_"})
+        if not safe:
+            safe = "user"
+        return (
+            self.config_path.parent / "model-provider" / f"{safe}.json",
+            self.secret_path.parent / "model-provider" / f"{safe}.env",
+        )
+
     def get_defaults(self) -> ModelProviderDefaults:
         return self.get_config_document().to_defaults()
 
-    def get_config_document(self) -> ModelProviderConfigDocument:
-        if not self.config_path.exists():
+    def get_config_document(self, owner: str | None = None) -> ModelProviderConfigDocument:
+        config_path, _secret_path = self.paths_for(owner)
+        if not config_path.exists():
             return ModelProviderConfigDocument(
                 provider=self.initial_defaults.provider,
                 backend=self.initial_defaults.backend,
@@ -448,7 +496,7 @@ class LocalModelConfigStore:
                 auth_env=self.initial_defaults.auth_env,
                 role_profiles={role: default_role_profile(role) for role in MODEL_AGENT_ROLES},
             )
-        with self.config_path.open("r", encoding="utf-8") as handle:
+        with config_path.open("r", encoding="utf-8") as handle:
             payload = json.load(handle)
         document = ModelProviderConfigDocument.model_validate(payload)
         if document.schema_version != MODEL_CONFIG_SCHEMA_VERSION:
@@ -458,10 +506,16 @@ class LocalModelConfigStore:
             )
         return _with_default_role_profiles(document)
 
-    def get_status(self, overrides: ModelProviderOverrides | None = None) -> ModelProviderStatus:
-        env = self.effective_environment()
-        status = resolve_model_provider_status(self.get_defaults(), overrides, environ=env)
-        secret_env = self.secret_environment()
+    def get_status(
+        self,
+        overrides: ModelProviderOverrides | None = None,
+        owner: str | None = None,
+    ) -> ModelProviderStatus:
+        config_path, secret_path = self.paths_for(owner)
+        document = self.get_config_document(owner)
+        env = self.effective_environment(owner)
+        status = resolve_model_provider_status(document.to_defaults(), overrides, environ=env)
+        secret_env = self.secret_environment(owner)
         process_env = self.environ if self.environ is not None else os.environ
         if status.auth_env and status.auth_env in secret_env:
             secret_configured_by = "runtime_secret_file"
@@ -469,11 +523,14 @@ class LocalModelConfigStore:
             secret_configured_by = "process_environment"
         else:
             secret_configured_by = None
+        inherit_default = owner is None or not config_path.exists()
         return status.model_copy(
             update={
-                "config_path": str(self.config_path),
-                "secret_path": str(self.secret_path),
+                "config_path": str(config_path),
+                "secret_path": str(secret_path),
                 "secret_configured_by": secret_configured_by,
+                "inherit_default": inherit_default,
+                "owner_user_id": owner,
             }
         )
 
@@ -481,23 +538,49 @@ class LocalModelConfigStore:
         self,
         role: ModelAgentRole | str,
         overrides: ModelProviderOverrides | None = None,
+        owner: str | None = None,
     ) -> RoleModelProviderStatus:
-        return resolve_role_model_provider_status(
-            self.get_defaults(),
-            self.get_role_profile(role),
+        config_path, _secret_path = self.paths_for(owner)
+        status = resolve_role_model_provider_status(
+            self.get_config_document(owner).to_defaults(),
+            self.get_role_profile(role, owner),
             overrides=overrides,
-            environ=self.effective_environment(),
+            environ=self.effective_environment(owner),
+        )
+        return status.model_copy(
+            update={
+                "config_path": str(config_path),
+                "inherit_default": owner is None or not config_path.exists(),
+                "owner_user_id": owner,
+            }
         )
 
-    def list_role_statuses(self) -> tuple[RoleModelProviderStatus, ...]:
-        return tuple(self.get_role_status(role) for role in MODEL_AGENT_ROLES)
+    def list_role_statuses(self, owner: str | None = None) -> tuple[RoleModelProviderStatus, ...]:
+        return tuple(self.get_role_status(role, owner=owner) for role in MODEL_AGENT_ROLES)
 
-    def get_role_profile(self, role: ModelAgentRole | str) -> ModelRoleProfileDocument:
+    def get_role_profile(
+        self,
+        role: ModelAgentRole | str,
+        owner: str | None = None,
+    ) -> ModelRoleProfileDocument:
         role_name = _validate_role(role)
-        return self.get_config_document().role_profiles.get(role_name) or default_role_profile(role_name)
+        return self.get_config_document(owner).role_profiles.get(role_name) or default_role_profile(role_name)
 
-    def update(self, update: ModelProviderUpdate) -> ModelProviderStatus:
-        current_document = self.get_config_document()
+    def update(
+        self,
+        update: ModelProviderUpdate,
+        owner: str | None = None,
+    ) -> ModelProviderStatus:
+        config_path, secret_path = self.paths_for(owner)
+        if owner and update.inherit_default is True:
+            # Tenant asks to inherit the global default: drop the override
+            # file and any tenant secret instead of writing an empty doc.
+            if config_path.exists():
+                config_path.unlink()
+            if secret_path.exists():
+                secret_path.unlink()
+            return self.get_status(owner=owner)
+        current_document = self.get_config_document(owner)
         current = current_document.to_defaults()
         auth_env = (
             _empty_to_none(update.auth_env)
@@ -522,22 +605,23 @@ class LocalModelConfigStore:
             role_profiles=current_document.role_profiles,
             updated_by=update.actor_id,
         )
-        self._write_json(document.model_dump(mode="json"))
+        self._write_json(document.model_dump(mode="json"), owner=owner)
         if update.clear_api_key:
-            self._clear_secret(auth_env)
+            self._clear_secret(auth_env, owner=owner)
         elif update.api_key:
             if not auth_env:
                 raise ValueError("auth_env is required when api_key is provided")
-            self._write_secret(auth_env, update.api_key)
-        return self.get_status()
+            self._write_secret(auth_env, update.api_key, owner=owner)
+        return self.get_status(owner=owner)
 
     def update_role_profile(
         self,
         role: ModelAgentRole | str,
         update: ModelRoleProfileUpdate,
+        owner: str | None = None,
     ) -> RoleModelProviderStatus:
         role_name = _validate_role(role)
-        current_document = self.get_config_document()
+        current_document = self.get_config_document(owner)
         profile = ModelRoleProfileDocument(
             role=role_name,
             inherit_default=update.inherit_default,
@@ -554,6 +638,7 @@ class LocalModelConfigStore:
             max_tool_calls=update.max_tool_calls,
             fallback_chain=update.fallback_chain,
             notes=update.notes,
+            updated_at=datetime.now(timezone.utc),
             updated_by=update.actor_id,
         )
         _validate_role_profile(profile)
@@ -566,23 +651,24 @@ class LocalModelConfigStore:
                 "updated_by": update.actor_id,
             }
         )
-        self._write_json(document.model_dump(mode="json"))
+        self._write_json(document.model_dump(mode="json"), owner=owner)
         auth_env = _role_primary_auth_env(current_document.to_defaults(), profile)
         if update.clear_api_key:
-            self._clear_secret(auth_env)
+            self._clear_secret(auth_env, owner=owner)
         elif update.api_key:
             if not auth_env:
                 raise ValueError("auth_env is required when api_key is provided")
-            self._write_secret(auth_env, update.api_key)
-        return self.get_role_status(role_name)
+            self._write_secret(auth_env, update.api_key, owner=owner)
+        return self.get_role_status(role_name, owner=owner)
 
-    def effective_environment(self) -> dict[str, str]:
+    def effective_environment(self, owner: str | None = None) -> dict[str, str]:
         env = dict(self.environ if self.environ is not None else os.environ)
-        env.update(self.secret_environment())
+        env.update(self.secret_environment(owner))
         return env
 
-    def secret_environment(self) -> dict[str, str]:
-        if self.secret_store is not None:
+    def secret_environment(self, owner: str | None = None) -> dict[str, str]:
+        _config_path, secret_path = self.paths_for(owner)
+        if self.secret_store is not None and not owner:
             env = {
                 name: self.secret_store.get_secret(name)
                 for name in self.secret_store.list_names()
@@ -592,56 +678,60 @@ class LocalModelConfigStore:
             # Migration fallback: an existing plaintext dotenv from before the
             # encrypted store is imported once so upgraded deployments keep
             # their model key without manual re-entry (G66).
-            if self.secret_path.exists():
-                legacy = _parse_dotenv(self.secret_path.read_text(encoding="utf-8"))
+            if secret_path.exists():
+                legacy = _parse_dotenv(secret_path.read_text(encoding="utf-8"))
                 for key, value in legacy.items():
                     self.secret_store.set_secret(key, value)
                 return legacy
             return {}
-        if not self.secret_path.exists():
+        if not secret_path.exists():
             return {}
-        return _parse_dotenv(self.secret_path.read_text(encoding="utf-8"))
+        return _parse_dotenv(secret_path.read_text(encoding="utf-8"))
 
-    def _write_json(self, payload: dict) -> None:
-        self.config_path.parent.mkdir(parents=True, exist_ok=True)
-        temp_path = self.config_path.with_suffix(self.config_path.suffix + ".tmp")
+    def _write_json(self, payload: dict, owner: str | None = None) -> None:
+        config_path, _secret_path = self.paths_for(owner)
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = config_path.with_suffix(config_path.suffix + ".tmp")
         temp_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        temp_path.replace(self.config_path)
+        temp_path.replace(config_path)
 
-    def _write_secret(self, auth_env: str, api_key: str) -> None:
-        if self.secret_store is not None:
+    def _write_secret(self, auth_env: str, api_key: str, owner: str | None = None) -> None:
+        if self.secret_store is not None and not owner:
             self.secret_store.set_secret(auth_env, api_key)
             return
-        self.secret_path.parent.mkdir(parents=True, exist_ok=True)
-        secrets = self.secret_environment()
+        _config_path, secret_path = self.paths_for(owner)
+        secret_path.parent.mkdir(parents=True, exist_ok=True)
+        secrets = self.secret_environment(owner)
         secrets[auth_env] = api_key
-        self._write_dotenv(secrets)
+        self._write_dotenv(secrets, owner=owner)
 
-    def _write_dotenv(self, secrets: Mapping[str, str]) -> None:
-        self.secret_path.parent.mkdir(parents=True, exist_ok=True)
-        temp_path = self.secret_path.with_suffix(self.secret_path.suffix + ".tmp")
+    def _write_dotenv(self, secrets: Mapping[str, str], owner: str | None = None) -> None:
+        _config_path, secret_path = self.paths_for(owner)
+        secret_path.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = secret_path.with_suffix(secret_path.suffix + ".tmp")
         content = "".join(f"{key}={_quote_dotenv(value)}\n" for key, value in sorted(secrets.items()))
         temp_path.write_text(content, encoding="utf-8")
-        temp_path.replace(self.secret_path)
+        temp_path.replace(secret_path)
 
-    def _clear_secret(self, auth_env: str | None = None) -> None:
-        if self.secret_store is not None:
+    def _clear_secret(self, auth_env: str | None = None, owner: str | None = None) -> None:
+        if self.secret_store is not None and not owner:
             if not auth_env:
                 for name in self.secret_store.list_names():
                     self.secret_store.delete(name)
                 return
             self.secret_store.delete(auth_env)
             return
-        if self.secret_path.exists():
+        _config_path, secret_path = self.paths_for(owner)
+        if secret_path.exists():
             if not auth_env:
-                self.secret_path.unlink()
+                secret_path.unlink()
                 return
-            secrets = self.secret_environment()
+            secrets = self.secret_environment(owner)
             secrets.pop(auth_env, None)
             if secrets:
-                self._write_dotenv(secrets)
+                self._write_dotenv(secrets, owner=owner)
             else:
-                self.secret_path.unlink()
+                secret_path.unlink()
 
 
 def model_defaults_from_env(environ: Mapping[str, str] | None = None) -> ModelProviderDefaults:
@@ -732,8 +822,11 @@ def resolve_role_model_provider_status(
         max_tool_calls=profile.max_tool_calls,
         window_tokens=window_tokens,
     )
+    selected_payload = selected.model_dump(mode="python")
+    selected_payload.pop("inherit_default", None)
+    selected_payload.pop("owner_user_id", None)
     return RoleModelProviderStatus(
-        **selected.model_dump(mode="python"),
+        **selected_payload,
         role=profile.role,
         inherit_default=profile.inherit_default,
         inherited_from_default=profile.inherit_default and not _has_override(profile.overrides()),

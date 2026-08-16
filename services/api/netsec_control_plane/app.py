@@ -4294,6 +4294,20 @@ def create_app(
         return str(getattr(current, "user_id", "") or ""), False
 
 
+    def _resolve_model_owner(request: Request, explicit_owner: str | None = None) -> str | None:
+        """Resolve which tenant scope owns a model-provider read/write.
+
+        Admin/system principals operate on the global scope (None) unless they
+        explicitly pass a tenant owner (used by embedded workers to resolve
+        the task owner's model routing); regular users always resolve to their
+        own scope and cannot read or write another tenant's model config.
+        """
+        owner, is_admin = _tenant_owner_from_request(request)
+        if explicit_owner and is_admin:
+            return str(explicit_owner).strip() or None
+        return None if is_admin else owner
+
+
     operator_intake_plan_cache: dict[str, tuple[float, OperatorIntakePlan, dict[str, Any]]] = {}
     operator_intake_plan_cache_lock = threading.RLock()
     task_execution_envelope_cache: dict[
@@ -11115,34 +11129,65 @@ def create_app(
     def run_flow_eval(request: FlowEvalRequest) -> FlowEvalResponse:
         return run_flow_eval_scenario(request)
 
+    @app.get("/engagements/{engagement_id}/tenant")
+    def engagement_tenant_owner(
+        request: Request,
+        engagement_id: str,
+    ) -> dict[str, Any]:
+        """Return the tenant owner of an engagement for internal services.
+
+        System principals (embedded workers) resolve the task owner's model
+        routing through this endpoint; it never exposes secrets or config.
+        """
+        owner, is_admin = _tenant_owner_from_request(request)
+        record = active_store.get_engagement(engagement_id)
+        if not is_admin and record.owner_user_id != owner:
+            return JSONResponse(status_code=404, content={"detail": "resource not found"})
+        return {
+            "schema_version": "netsec.engagement_tenant/1",
+            "engagement_id": engagement_id,
+            "owner_user_id": record.owner_user_id,
+        }
+
     @app.get("/model-provider", response_model=ModelProviderStatusResponse)
-    def model_provider_status() -> ModelProviderStatusResponse:
+    def model_provider_status(
+        request: Request,
+        owner_user_id: str | None = Query(default=None, max_length=120),
+    ) -> ModelProviderStatusResponse:
+        owner = _resolve_model_owner(request, owner_user_id)
         try:
-            status = active_model_config_store.get_status()
-            role_profiles = active_model_config_store.list_role_statuses()
+            status = active_model_config_store.get_status(owner=owner)
+            role_profiles = active_model_config_store.list_role_statuses(owner=owner)
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
         return ModelProviderStatusResponse(model_provider=status, role_profiles=role_profiles)
 
     @app.get("/model-provider/capabilities", response_model=ModelProviderCapabilityCatalog)
-    def model_provider_capabilities() -> ModelProviderCapabilityCatalog:
+    def model_provider_capabilities(
+        request: Request,
+        owner_user_id: str | None = Query(default=None, max_length=120),
+    ) -> ModelProviderCapabilityCatalog:
+        owner = _resolve_model_owner(request, owner_user_id)
         try:
-            status = active_model_config_store.get_status()
-            role_profiles = active_model_config_store.list_role_statuses()
+            status = active_model_config_store.get_status(owner=owner)
+            role_profiles = active_model_config_store.list_role_statuses(owner=owner)
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
         return model_provider_capability_catalog(status, role_profiles)
 
     @app.get("/model-provider:probe")
     def probe_model_provider(
+        request: Request,
         role: str | None = None,
+        owner_user_id: str | None = Query(default=None, max_length=120),
         timeout_seconds: float = Query(default=5.0, ge=1.0, le=30.0),
     ) -> dict[str, Any]:
+        owner = _resolve_model_owner(request, owner_user_id)
         try:
             if role:
-                status = active_model_config_store.get_role_status(role)
+                status = active_model_config_store.get_role_status(role, owner=owner)
             else:
-                status = active_model_config_store.get_status()
+                status = active_model_config_store.get_status(owner=owner)
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
         snapshot = probe_provider_capabilities(
@@ -11276,11 +11321,18 @@ def create_app(
         )
 
     @app.put("/model-provider", response_model=ModelProviderStatusResponse)
-    def update_model_provider(request: ModelProviderUpdateRequest) -> ModelProviderStatusResponse:
+    def update_model_provider(
+        request: Request,
+        body: ModelProviderUpdateRequest,
+    ) -> ModelProviderStatusResponse:
+        owner = _resolve_model_owner(request)
         _snapshot_config_before_change()
         try:
-            status = active_model_config_store.update(ModelProviderUpdate.model_validate(request.model_dump()))
-            role_profiles = active_model_config_store.list_role_statuses()
+            status = active_model_config_store.update(
+                ModelProviderUpdate.model_validate(body.model_dump()),
+                owner=owner,
+            )
+            role_profiles = active_model_config_store.list_role_statuses(owner=owner)
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
         return ModelProviderStatusResponse(model_provider=status, role_profiles=role_profiles)

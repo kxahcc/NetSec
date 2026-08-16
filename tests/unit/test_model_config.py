@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
@@ -220,3 +222,50 @@ def test_role_provider_status_budget_follows_model_window() -> None:
     assert status.max_output_tokens == 8192
     assert status.per_run_token_budget >= 1_310_720
     assert status.max_tool_calls >= 160
+
+def test_model_provider_tenant_override_is_isolated(tmp_path) -> None:
+    """A tenant override must live in its own file, be visible only to that
+    owner, and reset cleanly back to the global default."""
+    from netsec_control_plane.model_config import (
+        LocalModelConfigStore,
+        ModelProviderDefaults,
+        ModelProviderUpdate,
+    )
+
+    with TemporaryDirectory() as td:
+        root = Path(td)
+        global_cfg = root / "global.json"
+        global_sec = root / "global.env"
+        global_cfg.write_text(json.dumps({
+            "schema_version": "netsec-v2-model-provider/1",
+            "provider": "deepseek_official",
+            "backend": "auto",
+            "model": "deepseek-v4-pro",
+            "base_url": "https://api.deepseek.com",
+            "api_path": "/chat/completions",
+            "auth_env": "DEEPSEEK_API_KEY",
+            "role_profiles": {},
+            "updated_by": "system",
+        }, ensure_ascii=False), encoding="utf-8")
+        defaults = ModelProviderDefaults(provider="deepseek_official", backend="auto", model="deepseek-v4-pro", base_url="https://api.deepseek.com", api_path="/chat/completions", auth_env="DEEPSEEK_API_KEY")
+
+        store = LocalModelConfigStore(defaults, config_path=global_cfg, secret_path=global_sec)
+        status_global = store.get_status()
+        assert status_global.inherit_default is True
+
+        # tenant writes its own override
+        updated = store.update(ModelProviderUpdate(provider="openai", model="gpt-5.6-terra", base_url="https://api.openai.com/v1", api_path="/chat/completions", auth_env="OPENAI_API_KEY", actor_id="user-1"), owner="user-1")
+        assert updated.inherit_default is False
+        assert updated.owner_user_id == "user-1"
+        assert updated.provider == "openai"
+        # global untouched
+        assert store.get_status().provider == "deepseek_official"
+        # tenant file exists
+        cfg_path = root / "model-provider" / "user-1.json"
+        assert cfg_path.exists()
+
+        # reset back to inherit
+        reset = store.update(ModelProviderUpdate(inherit_default=True, actor_id="user-1"), owner="user-1")
+        assert reset.inherit_default is True
+        assert reset.provider == "deepseek_official"
+        assert not cfg_path.exists()

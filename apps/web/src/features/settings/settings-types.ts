@@ -25,6 +25,7 @@ export type Translator = (key: string) => string;
 export type RunAction = (action: () => Promise<unknown> | unknown, label?: string) => void;
 
 export type ModelForm = {
+  inheritDefault?: boolean;
   provider: string;
   backend: string;
   model: string;
