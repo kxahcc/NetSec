@@ -1,11 +1,6 @@
 # NetSec Agent V2 系统说明
 
-> 阅读导航：本文按“是什么 → 怎么工作 → 有什么能力 → 关键设计 → 怎么部署使用”组织。
-> 第 2 章给出三层架构与一帧完整生命周期，是理解全文的主线；第 3 章讲端到端任务模型；第 4~6 章按基础层 / 编排层 / 增强层展开能力；第 7 章集中讲关键设计亮点；第 8 章讲产品形态、配置与部署；第 9 章是文档地图与设计-实现核对入口。
-> 面向操作者：Web 各页面如何操作见《用户使用手册》；安装、启动、升级与人工验证见《Kali 部署与人工验证指南》；每个设计点的成熟基准、实现落点与验收状态见 [docs/v2/设计实现核对表.md](./v2/设计实现核对表.md)（内部审计文档）。
-
 ## 1. 系统定位
-
 
 NetSec Agent V2 是一个面向授权安全测试的 Web Agent 平台。它把资产发现、Web 攻击面分析、主机漏洞验证、证据判定、报告和经验沉淀放在同一个任务体系内，由大模型负责路径决策，LangGraph 负责状态推进，工具运行时负责实际执行，Web 控制台负责配置、交互和审计。
 
@@ -20,7 +15,6 @@ NetSec Agent V2 是一个面向授权安全测试的 Web Agent 平台。它把�
 ## 2. 总体架构
 
 ### 2.1 设计原则
-
 
 | 关注点 | V2 的处理方式 |
 | --- | --- |
@@ -37,7 +31,6 @@ NetSec Agent V2 是一个面向授权安全测试的 Web Agent 平台。它把�
 这套结构的作用是让 Agent 在每一步都能回答三个问题：当前已经知道什么、下一步为什么这样做、结论由什么证据支持。
 
 ### 2.2 Agent 运行时分层（基础层 / 编排层 / 增强层）
-
 
 从 Agent 工程实现的角度，运行时分为三层：
 
@@ -78,7 +71,6 @@ flowchart TB
 
 ### 2.3 一帧完整生命周期
 
-
 一次任务被拆成若干“帧”：从 LangGraph 物化一个节点，到该节点的 Agent Worker 完成一轮或多轮模型-工具交互并提交终态，再到 daemon 推进图进入下一批节点。每一帧内，系统在模型调用前后都执行确定性的动作：
 
 ```mermaid
@@ -111,7 +103,6 @@ sequenceDiagram
 
 ### 2.4 产品形态
 
-
 Web 界面由九个主要工作区组成：
 
 | 工作区 | 用途 |
@@ -129,7 +120,6 @@ Web 界面由九个主要工作区组成：
 左侧会话列表管理 Conversation，任务中心管理 Mission。两者不是同一个对象：一个任务可以有主会话和多个 Fork 会话，一个 Engagement 可以包含多个 Stage 1 或 Host 任务。
 
 ### 2.5 系统对象
-
 
 | 对象 | 说明 |
 | --- | --- |
@@ -151,7 +141,6 @@ Web 界面由九个主要工作区组成：
 
 ### 3.1 核心工作流
 
-
 ```text
 授权目标
   -> Agent 理解需求并提出计划（execution_steps）
@@ -172,7 +161,6 @@ Web 界面由九个主要工作区组成：
 这条流程不是只能向前运行的固定管线。证据不足时可以回到验证节点，工具失败时可以进入 Reflection，通道难度过高时 Planner 会换工具、换方法或放弃低价值分支，用户可以暂停、恢复或从 Checkpoint 创建 Fork；报告和 Skill 从同一组持久状态和引用中产生。
 
 ### 3.2 两阶段任务模型
-
 
 两阶段不是“两个页面”，而是两个证据与风险边界：Stage 1 回答“哪些对象属于授权范围、哪些入口值得继续”，Stage 2 回答“明确目标上的假设能否被现场证据证明”。进入 Stage 2 的路径由资产形态自动判定：
 
@@ -204,7 +192,6 @@ flowchart LR
 
 ### 3.3 Stage 1：资产攻击面识别
 
-
 Stage 1 处理域名、URL、CIDR、ASN 和 Web/API 入口，按以下路线推进：
 
 | 步骤 | 主要工作 | 输出 |
@@ -223,7 +210,6 @@ Stage 1 处理域名、URL、CIDR、ASN 和 Web/API 入口，按以下路线推�
 Stage 1 会继续产出四层分析产物：资产覆盖状态（uncovered/probing/live/waf_blocked/no_response/assessed）、关联簇（同 IP/同技术栈/WAF 前置/暴露面）、逐通道验证计划（工具 + 门禁 + 命令模板）、LLM 攻击路径假设（链路、依据、优先级、置信度、验证序列）。这些产物与资产图同步到 Neo4j，并随 PentestHandoff 进入 Stage 2。
 
 ### 3.4 Stage 2：Host 深测
-
 
 Stage 2 按入口分两支，最终在服务器侧汇合：
 
@@ -268,7 +254,6 @@ Host Mission 按单个批准目标隔离，使服务观察、漏洞假设、工�
 记忆体系区分感知 / 工作 / 长期三类：当前任务的滚动摘要与事件账本、跨任务的项目记忆（Web 可编辑）、以及成功路径沉淀的 Experience Skill。压缩有降级链（摘要 → 截断 → 丢弃低优先级），上下文组装超预算时不会无限膨胀。详细机制与降级表见白皮书第 12 章。
 ### 4.3 工具体系
 
-
 系统把工具分为四层：内置 Agent 工具（Knowledge、Skill、资源读取、联网访问、工具发现、通道状态、PoC、治理与情报工具）；原生适配器（`configs/tool-registry.yaml` 中的结构化 Tool contract，当前 130+ 契约）；Kali 二进制（nmap、nuclei、rustscan、fscan、Metasploit、ZAP 等）；外部 MCP（独立服务器发现的工具，服务器级批准后整体可用）。
 
 工具结果统一进入 ToolResultEnvelope：摘要、关键事实、结构化字段、Evidence 引用与 artifact URI 进入上下文，长输出保存为 artifact 按需读取。工具执行前由 PolicyEngine 与 RoE 双重校验；只读工具同轮可并行执行，写/门禁工具保持串行。Host 阶段所有节点共享 固定公共工具稳定前缀（harness、Knowledge、Skills、Interaction、CVE 情报），阶段专用工具按序追加，保证 Provider 前缀缓存不因节点切换失效；核心编排/skill/交互/攻击链/身份工具在模型可见目录中强制保留，不受工具上限截断。
@@ -305,10 +290,8 @@ Host Mission 按单个批准目标隔离，使服务观察、漏洞假设、工�
 
 子 Agent 生命周期有平台兜底：预算耗尽或 watchdog 超时置为失败并生成结构化失败报告投递父级，而不是静默重试。父级验收证据时按子 Agent id 记账并产生 `agent_graph.evidence_accepted` 审计事件，多个子 Agent 并发完成不会互相覆盖。并行状态的一致性由平台自动检查：悬空 Agent、消息投递到未注册对象、长期无消息的“饿死”Agent 都会在一致性报告中暴露，帮助在结果被信任前发现协作缺陷。
 
-
 `agent_spawn(profile=...)` 可引用 8 个内置专家 Profile：subdomain_recon（被动子域发现）、web_surface_prober（Web 攻击面探测）、sql_injection_validator（SQLi 通道验证）、xss_validator（XSS 验证）、evidence_reviewer（证据复核）、knowledge_deep_dive（知识深挖）、access_strategy_researcher（登录墙/验证墙访问策略）、web_access_control_validator（IDOR/越权/敏感数据验证）。每个 Profile 绑定模型角色、worker 契约、工具集、轮次上限，并可选绑定完成契约（`result_schema`，agent_finish 时强制校验）与独立预算（轮次/Token/墙钟/TTL）；子 Agent 证据写入自己的命名空间，父级按子 Agent id 验收合并并产生 `agent_graph.evidence_accepted` 审计事件。可在“设置 > 子 Agent”停用、调整或恢复默认。
 ### 5.2 有界编排者：Run Agent（Stage 2）
-
 
 “有界编排者 = Run Agent”不是把 Supervisor 合并掉，而是把 Stage 2 的执行权从“全局调度”拆到“每个 Host Run 一个持久推进者”：
 
@@ -317,7 +300,6 @@ Host Mission 按单个批准目标隔离，使服务观察、漏洞假设、工�
 - **Evidence Judge** 保持独立裁判，不并入 Run Agent 的自我汇总。
 - 前端 Host 页在运行阶段展示 Run Agent 状态卡（当前节点 / 状态 / 租约 / 心跳 / 轮次 / 证据数）；设置→模型的角色列表不包含 Run Agent，因为它不是模型角色。
 ### 5.3 风险模式与授权边界
-
 
 系统只保留三种产品风险模式：
 
@@ -333,7 +315,6 @@ Rules of Engagement（RoE）为真实目标绑定持久授权：范围根与拒�
 
 ### 5.4 恢复、分支与通道状态
 
-
 - Pause 停止任务继续领取新节点；Continue 从当前 Graph 状态继续。
 - Checkpoint 保存可恢复位置；Resume 恢复同一任务；Fork 从持久 Checkpoint 创建并存 Conversation 分支。
 - 控制面重启后从 PostgreSQL 或 SQLite 恢复任务、LangGraph 状态、Agent 协作图与通道状态。
@@ -345,7 +326,6 @@ Checkpoint 用于恢复同一个任务，Skill 用于在新任务中复用经验
 ## 6. 增强层：知识、技能、情报与证据
 
 ### 6.1 知识类能力分工
-
 
 - **确定性基线（CVE 等本地表）**：本质是本地缓存/加速器——覆盖常见高频组件，保证离线、零成本、可审计；它不构成能力上限，全量与未知覆盖由外部情报源（MCP CVE）与 Agent 通用验证原语承担。
 - **通用漏洞验证原语**：工具（curl/sqlmap/ffuf/nuclei/浏览器）、`payload_generate`（按漏洞类生成 SQLi/XSS/命令注入/SSTI/路径穿越/XXE/SSRF/上传/IDOR/JWT payload 集）、OOB 回调服务（HTTP/LDAP/DNS）与交互通道。这些原语与漏洞种类解耦，使系统能对未知/未收录漏洞自行探索、构造 payload 并验证，而不是依赖预置清单。
@@ -363,7 +343,6 @@ Knowledge 不代替现场验证，Skill 不携带旧任务证据，MCP 不绕过
 
 ### 6.2 Knowledge 与知识图谱
 
-
 推荐的 Kali 数据栈为：PostgreSQL（权威数据）、pgvector（`bge-m3` 1024 维向量）、OpenSearch（BM25 文本检索）、Neo4j（审核通过的实体关系图投影）、对象存储（原始文件）、Hugging Face TEI（`BAAI/bge-reranker-v2-m3` 重排）。
 
 Knowledge 支持文件上传、URL 抓取、自动刷新、停用、回滚、重新索引和引用验证。检索组合 BM25、pgvector、元数据与图谱通道，RRF 融合后由 TEI 对有限候选重排；查询嵌入带缓存并按 provider 熔断，慢后端自动降级，不让检索拖住上下文组装。知识库检索可按任务整体关闭以提速。
@@ -374,7 +353,6 @@ Knowledge 被标记为 `source=knowledge`、`evidence_eligible=false`，只能�
 
 ### 6.3 Skills 与学习闭环
 
-
 系统维护两类 Skill：技能插件（用户创建、外部下载、精选包）与测试经验（成功任务自动沉淀，审核后发布）。普通插件放在 `skills/<name>/SKILL.md`，无需维护总索引；大型集合可携带 `index.json`。
 
 精选实战 Skill 包括：`waf-challenge-bypass`（瑞数/Cloudflare/Akamai 等反爬挑战）、`captcha-challenge-handling`（验证码/2FA/OTP 验证墙）、`credential-leak-search`（GitHub/OSINT 公开凭据泄露检索与单次受控登录）、`spa-js-surface-mapping`（JS 重型/SPA 页面网络面与 API 端点挖掘）、`exposed-source-and-config-discovery`（.git/.env/备份/Swagger/Actuator 泄露）、`file-upload-validation`（上传通道校验探测）、`web-request-crafting`（请求构造与重放）等。
@@ -382,7 +360,6 @@ Knowledge 被标记为 `source=knowledge`、`evidence_eligible=false`，只能�
 系统会在 Stage 1 覆盖与候选发现后自动把对应攻击 Skill 作为强制内容注入执行上下文（例如 WAF 拦截注入 `waf-challenge-bypass`、上传信号注入 `file-upload-validation`、SPA 信号注入 `spa-js-surface-mapping`），而不是等待模型自行搜索。通道失败归因（dominant failure mode）跨通道聚合后生成学习推荐，推荐带证据引用并可排队进入蒸馏管线生成 Skill 草稿，审核后入库。
 
 Skill 使用路线：目录/索引发现 → 轻量元数据（name/description/tags）→ `skill_search` 搜索候选 → `skill_load` 按需读取单个正文 → 注入上下文使用 → `skill_unload` 释放；另一条路径是系统强制注入（命中规则时直接带正文）。测试经验路线：成功任务沉淀 → 审核（脱敏/证据/适用条件）→ 发布 → 新任务开始前显式加载。
-
 
 增强路径是一条显式闭环：
 
@@ -396,7 +373,6 @@ flowchart LR
 
 工具执行产生观察与证据；通道失败归因跨通道聚合为学习推荐；confirmed 通道验证沉淀 payload 候选；指纹命中的新 CVE 映射沉淀为情报候选；审核通过后进入确定性基线，下一次同类任务离线即可命中。系统因此“测得越多越强”，不需要为每个新组件手写补丁。
 ### 6.4 MCP
-
 
 MCP 用于接入系统外部的工具服务。默认 Kali 配置准备 GitHub Security、CVE 和 OSINT 三个 stdio 连接器，接入与治理路线：
 
@@ -415,7 +391,6 @@ MCP 用于接入系统外部的工具服务。默认 Kali 配置准备 GitHub Se
 - `payload_generate` 按漏洞类（SQLi/XSS/command/SSTI/traversal/XXE/SSRF/redirect/upload/IDOR/JWT）生成有界、带编码的 payload 集，供 Agent 在攻击通道上组合测试，不依赖具体 CVE 条目；payload 基线为数据文件（`configs/payload-library.json`，唯一权威源，代码无内嵌副本）。Agent 的 confirmed 通道验证若记录了实际 payload，worker 会自动沉淀为学习候选（`runtime/state/payload-learned.json`），admin 也可在“设置 > 情报治理”手动提交；批准后固化进基线——系统测得越多越强，无需手写维护。
 - 指纹→CVE 闭环中的本地基线（`configs/cve-curated.json`，唯一权威源，代码无内嵌副本）是缓存/加速层：外部查询命中的新映射自动沉淀为学习候选（`runtime/state/cve-learned.json`），admin 在“设置 > 情报治理”审核后并入基线，系统随使用自维护。
 ### 6.6 证据、验证与报告
-
 
 系统区分以下状态：计划调用不等于工具已执行；工具执行不等于漏洞成立；banner、版本或 CVE 匹配只形成候选；check、目标回读、会话、回调和 before/after 观测对应不同证据等级；Knowledge citation 不能代替目标观测。
 
@@ -445,7 +420,6 @@ MCP 用于接入系统外部的工具服务。默认 Kali 配置准备 GitHub Se
 
 ### 8.1 配置与部署
 
-
 - 一键 URL 摄入：创建 Engagement 时 `root_urls` 直接给出授权 URL，系统归一化入范围、ingest 并批准为 URL 资产，后台自动启动 Stage1 Web 评估（无需手动 ingest+approve+probe）。
 - CVE 基线：`configs/cve-curated.json`（确定性基线）+ `runtime/state/cve-learned.json`（自动学习候选）；admin 通过 `GET /cve-intel/learned` 与 `:approve` / `:reject` 审核。
 - 模型计价：以 LiteLLM 随包价目表为主（`LITELLM_LOCAL_MODEL_COST_MAP=true` 离线使用，升级 litellm 即随包更新价格）；`configs/model-pricing.json` 兜底未收录模型，`runtime/config/model-pricing.json` 支持深合并覆盖。Web 模型选择器与计价目录同步（仅暴露在售模型，常见模型可选手填兼容）；已退役/遗留模型移入 configs/model-pricing-archive.json 归档，仅用于历史运行成本归因，不进入选择器。
@@ -463,17 +437,15 @@ Windows 用于开发和静态验证，Kali 用于真实模型、数据库、MCP 
 
 ### 8.2 演示模式
 
-
 Scope 页面提供“演示模式（回放，无真实流量）”入口，创建 `demo_mode=true` 的演示项目（默认 `example.test`）。演示项目的模型使用录制回复（`configs/replay/demo-full-flow.json`），工具执行被禁用，流程展示与真实项目一致但不产生真实流量、不消耗模型密钥；演示项目与真实项目隔离，演示证据不进入正式报告。
 
 ### 8.3 认证与多租户
 
 控制面支持 `--auth-enabled` 开关：开启后未登录无法进入页面与 API，用户数据按属主隔离（任务/资产/运行/报告/证据），admin 可审计全局，viewer 只读，admin 专属治理端点与用户管理。admin 只在首次引导（用户表为空）时由 `NETSEC_ADMIN_PASSWORD` 或开发默认密码创建，已有用户不会被重启或环境变量隐式改密；忘记密码通过 `python -m netsec_control_plane --reset-admin-password` 在回环环境显式重置。多租户采用“全局只读 + 用户覆盖层”：知识库、Skills 等共享能力所有用户可见，用户可新增自己的命名空间内容而不污染全局基线。详细机制见白皮书第 23 章与《用户使用手册》管理员部分。
 
-## 9. 相关文档与设计核对
+## 9. 相关文档
 
 - [系统设计白皮书](./NetSec%20Agent%20V2系统设计白皮书.md)（设计原理、成熟基准与逐组件论证）
 - [用户使用手册](./NetSec%20Agent%20V2用户使用手册.md)（按用户身份分区的操作说明）
 - [Kali 部署与人工验证指南](./Kali部署与人工验证指南.md)（安装、启动、升级与人工验证）
-- [设计-实现核对表](./v2/设计实现核对表.md)（内部审计：每个设计点的实现落点、验证方式与状态）
 

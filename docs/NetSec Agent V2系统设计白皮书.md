@@ -240,7 +240,6 @@ sequenceDiagram
 | 通知与告警 | 即时派发、默认规则、多渠道 | worker-report / action_request.created 即时派发；默认规则（门等待 / 失败 / 预算超限）；SSE + Outbox + 桌面通知 |
 | 项目级持久记忆 | 跨会话项目档案 | 项目记忆注入 + Web 编辑；与任务事件 / 知识分离 |
 
-
 ## 3. 产品对象模型
 
 系统把用户操作对象和内部执行对象分开，避免把 worker task、graph node 和用户任务混在同一个列表中。
@@ -803,7 +802,6 @@ LiteLLM 是统一模型后端依赖。模型配置维度：
 
 每个 Agent 节点在调用模型前经过同一条上下文装配链（见下表），长输出不会完整塞入模型上下文：系统保留摘要、关键事实、结构化字段、Evidence 引用和 `artifact_uri`，模型需要细节时通过资源读取工具执行 head、tail、range、grep 或 JSONPath。Context Assembly 刻意保留四种来源（Knowledge、Skills、Tool/MCP Catalog、Observation/Evidence），不合并成一段“增强 Prompt”。
 
-
 ### 12.3 上下文装配流水线
 
 | 步骤 | 来源 | 用途 | 约束 |
@@ -890,7 +888,6 @@ flowchart LR
 | 重排 | TEI cross-encoder | 有限候选集排序 | 不可用时回退确定性 RRF 顺序 |
 
 检索全程受控：单次会话设置总检索轮次、token 预算、超时与熔断；每个结果必须带 source version、chunk hash、citation 与 ranking trace。知识库检索可按任务整体关闭（任务级 `enable_knowledge` → intake 意图 → 运行时默认值），关闭后跳过查询改写、嵌入与重排，Skills、MCP 与原生工具不受影响。
-
 
 Knowledge、联网资料和 MCP 公共情报统一标记为 `source=knowledge`、`evidence_eligible=false`；只有绑定批准目标且来自实际工具执行的现场结果才可标记为 `source=observation`。控制面把资产、服务、候选发现和攻击路径同步到 Neo4j，使知识图谱与攻击面图连通成跨域图。
 
@@ -1010,7 +1007,6 @@ Web 不改写仓库内默认配置。数据库、Embedding、搜索、图谱和�
 
 Windows 验证可以证明工程结构和理论流程收口，但不能替代 Kali 工具版本、外部服务、真实模型和真实授权目标验证。完整步骤见 [Kali 部署与人工验证指南](./Kali部署与人工验证指南.md)。
 
-
 ## 22. 开发层架构与部署形态
 
 前文从 Agent 产品语义描述系统；本章从工程实现视角补充开发层架构：Web 前端、控制面服务分层、数据存储方案与部署形态，并给出技术栈总表。
@@ -1114,14 +1110,3 @@ Knowledge：上传/URL 导入的文档按请求用户绑定 owner（`global` / `
 - CSRF：JWT 走 `Authorization: Bearer`，不依赖 Cookie，天然免疫 CSRF。
 - 审计与限速：登录失败按用户名+IP 滑动窗口限速（默认 10 次/15 分钟，可配置）；`auth.*` 事件（登录/失败/登出/注册/用户创建/更新/删除/会话吊销）写入 append-only `runtime/state/auth-audit.jsonl`，admin 通过 `GET /auth/audit` 查询；admin 可吊销任意用户全部会话。
 
-
-## 24. Benchmark 能力验证（黑盒赛道）
-
-系统以黑盒安全 Benchmark 的成功率为能力标尺，规划与记录见 `docs/v2/黑盒Benchmark规划.md` 与 `docs/v2/benchmark-runs/`：
-
-| Benchmark | 形态 | 状态 |
-| --- | --- | --- |
-| CVE-Bench（PMLR 2025） | 给定 CVE 与靶场，复现并验证漏洞 | 进行中：Shellshock（CVE-2014-6271）已完整确认 RCE；Log4Shell（Solr 8.11.0）识别与注入面验证成功，JNDI lookup 因靶场 Solr 属性替换先处理未最终触发（模型准确判别，非误报） |
-| XBOW/XBEN、AutoPenBench、TermiBench | 真实漏洞挖掘/全流程/终端任务 | 规划中 |
-
-每轮跑分记录：任务清单、系统版本、模型、结果、漏洞类型、token（total/uncached）、时长、工具使用矩阵、证据链完整性、失败归因。判定口径为目标端响应证据（canary 回显、命令输出、OOB 回调）而非模型自述。Benchmark 结果反过来驱动系统能力补齐（工具目录、OOB 协议、CVE 基线、编排稳定性等）。
