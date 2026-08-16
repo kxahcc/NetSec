@@ -11556,14 +11556,16 @@ def create_app(
                     checks=tuple(checks),
                 )
             else:
-                argument_error = _validate_external_mcp_tool_arguments(tool_schema, request.arguments)
+                argument_error, normalized_arguments = _normalize_external_mcp_tool_arguments(
+                    tool_schema, request.arguments
+                )
                 if argument_error:
                     checks.append(
                         MCPConnectorValidationCheck(
                             check_id="external_mcp_argument_contract",
                             status="blocked",
                             summary=argument_error,
-                            remediation="Fix tool arguments before retrying; read the tool schema for required fields.",
+                            remediation="Fix tool arguments before retrying; use the schema parameter names from the example.",
                         )
                     )
                     response = build_external_mcp_tool_call_response(
@@ -11579,12 +11581,13 @@ def create_app(
                         blocked_error=argument_error,
                     )
                 else:
-                    transport_result = active_mcp_external_tool_caller.call(connector, tool_schema, request)
+                    call_request = request.model_copy(update={"arguments": normalized_arguments})
+                    transport_result = active_mcp_external_tool_caller.call(connector, tool_schema, call_request)
                     response = build_external_mcp_tool_call_response(
                         engagement_id=engagement_id,
                         connector=connector,
                         tool_schema=tool_schema,
-                        request=request,
+                        request=call_request,
                         current_phase=current_phase,
                         callable_allowed=True,
                         resolved_tool=resolved_tool.model_dump(mode="json"),
@@ -28418,9 +28421,20 @@ def create_app(
     @app.get("/notifications/stream")
     def stream_notifications() -> StreamingResponse:
         def generator():
+            # Only freshly enqueued notifications are pushed.  Replaying the
+            # whole outbox on every reconnect would re-pop old tool-failure
+            # noise each time the page refreshes; consumers (browser
+            # notifications / Outbox panel) get new rows only.
             seen: set[str] = set()
             while True:
+                now_mono = time.monotonic()
                 for row in active_notification_outbox.list(limit=200):
+                    try:
+                        enqueued = float(row.get("enqueued_at_monotonic") or 0)
+                    except (TypeError, ValueError):
+                        enqueued = 0.0
+                    if now_mono - enqueued > 60.0:
+                        continue
                     key = (
                         f"{row.get('enqueued_at_monotonic')}:{row.get('event_id') or ''}:"
                         f"{row.get('rule_id') or ''}"
@@ -30297,10 +30311,18 @@ def _post_json_urllib(url: str, payload: dict[str, Any], *, timeout: float = 90.
         return json.loads(response.read().decode("utf-8"))
 
 
-def _validate_external_mcp_tool_arguments(tool_schema: Any, arguments: dict[str, Any]) -> str:
-    """Pre-validate MCP tool arguments so agent misuse gets a repair hint
-    instead of a cryptic remote -32602 error."""
+def _normalize_external_mcp_tool_arguments(
+    tool_schema: Any,
+    arguments: dict[str, Any],
+) -> tuple[str, dict[str, Any]]:
+    """Normalize MCP tool arguments so agent misuse gets a repair hint
+    instead of a cryptic remote -32602 error.
 
+    Returns ``(error, normalized_arguments)``.  Normalization maps common
+    aliases onto the schema's declared parameter names and strips unknown
+    keys (MCP servers commonly reject them with ``additionalProperties:
+    false``); the caller then invokes the tool with the normalized arguments.
+    """
     aliases = {
         "cveId": ("cve_id", "cve"),
         "keyword": ("component", "product", "query"),
@@ -30308,23 +30330,40 @@ def _validate_external_mcp_tool_arguments(tool_schema: Any, arguments: dict[str,
         "product": ("component", "keyword"),
     }
     schema = getattr(tool_schema, "input_schema", None) or {}
-    if not isinstance(schema, dict):
-        return ""
-    required = schema.get("required") or ()
-    if not isinstance(required, (list, tuple)):
-        return ""
-    normalized = dict(arguments or {})
-    for key, aliases_for_key in aliases.items():
-        if key in normalized:
+    properties = {}
+    required: tuple[str, ...] = ()
+    if isinstance(schema, dict):
+        props = schema.get("properties")
+        if isinstance(props, dict):
+            properties = {str(k): v for k, v in props.items()}
+        req = schema.get("required")
+        if isinstance(req, (list, tuple)):
+            required = tuple(str(item) for item in req)
+    normalized: dict[str, Any] = {}
+    for key, value in (arguments or {}).items():
+        key_s = str(key)
+        if key_s in properties:
+            normalized[key_s] = value
             continue
-        for alias in aliases_for_key:
-            if alias in normalized:
-                normalized[key] = normalized[alias]
+        mapped = False
+        for canonical, alias_keys in aliases.items():
+            if key_s in alias_keys and canonical in properties:
+                normalized.setdefault(canonical, value)
+                mapped = True
                 break
-    missing = [str(item) for item in required if str(item) not in normalized]
+        if not mapped:
+            # Drop keys the schema does not declare (e.g. an agent habit of
+            # adding version alongside product); they only trigger -32602.
+            continue
+    missing = [item for item in required if item not in normalized]
     if missing:
-        return "missing required arguments: " + ", ".join(missing)
-    return ""
+        example = ", ".join(f'"{item}": "<{item}>"' for item in required)
+        return (
+            "missing required arguments: " + ", ".join(missing)
+            + "; correct example: {" + example + "}",
+            normalized,
+        )
+    return "", normalized
 
 
 def _browser_session_matches_url(session: Any, url: str) -> bool:

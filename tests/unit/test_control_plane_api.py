@@ -10367,3 +10367,40 @@ def test_control_plane_api_open_mode_select_gate_materializes_targets(tmp_path: 
     assert selected
     selected_ids = set(selected[-1].payload.get("asset_ids") or [])
     assert selected_ids == {asset.asset_id for asset in approved}
+
+def test_mcp_argument_normalization_strips_unknown_keys_and_aliases() -> None:
+    """Agent arguments like {product, version} must map to schema keyword and
+    drop unknown keys instead of reaching the MCP server as -32602."""
+    from netsec_control_plane.app import _normalize_external_mcp_tool_arguments
+
+    class FakeSchema:
+        input_schema = {
+            "type": "object",
+            "properties": {
+                "keyword": {"type": "string"},
+                "limit": {"type": "number"},
+            },
+            "required": ["keyword"],
+            "additionalProperties": False,
+        }
+
+    err, normalized = _normalize_external_mcp_tool_arguments(FakeSchema(), {"product": "dvwa", "version": "1.10", "limit": 5})
+    assert err == ""
+    assert normalized == {"keyword": "dvwa", "limit": 5}
+
+    err2, normalized2 = _normalize_external_mcp_tool_arguments(FakeSchema(), {"component": "apache", "version": "2.4.25"})
+    assert err2 == ""
+    assert normalized2 == {"keyword": "apache"}
+
+    class CveSchema:
+        input_schema = {
+            "type": "object",
+            "properties": {"cveId": {"type": "string"}},
+            "required": ["cveId"],
+            "additionalProperties": False,
+        }
+
+    err3, normalized3 = _normalize_external_mcp_tool_arguments(CveSchema(), {"component": "dvwa"})
+    assert err3.startswith("missing required arguments: cveId")
+    assert "correct example" in err3
+    assert normalized3 == {}
