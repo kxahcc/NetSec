@@ -858,12 +858,12 @@ def _run_claimed_task_impl(
         elif time.time() > deadline_epoch:
             ttl_summary = _localized(
                 envelope,
-                "? Agent ????? TTL ??????????????",
+                "子 Agent 已达到独立 TTL 预算，任务已失败并回报父级。",
                 "The subagent reached its independent TTL budget; the task failed and reported to the parent.",
             )
             ttl_next_action = _localized(
                 envelope,
-                "?????????????????? Agent ???? TTL ???",
+                "请重新派发更聚焦的子 Agent，或提高其 TTL 预算后继续。",
                 "Respawn a more focused subagent or raise its TTL budget to continue.",
             )
             _post_tool_loop_turn(
@@ -1362,6 +1362,11 @@ def _run_claimed_task_impl(
             ),
             metadata={"context_compacted": context_compacted} if context_compacted else None,
         )
+        # Provider contract: every role=tool message must follow the assistant
+        # message whose tool_calls it answers.  Compression, steering inserts or
+        # budget folds can orphan a tool message (DeepSeek HTTP 400); sanitize
+        # right before the call so the request is always well-formed.
+        messages = _sanitize_tool_message_pairs(messages)
         heartbeat_stop = threading.Event()
         heartbeat_thread = threading.Thread(
             target=_heartbeat_during_model_call,
@@ -5059,6 +5064,16 @@ class _TaskToolRuntime:
                 command=("control-plane", "cve-intel", "lookup"),
                 request_arguments=arguments,
             )
+        raw_snapshot = arguments.get("fingerprint_snapshot")
+        if isinstance(raw_snapshot, dict):
+            fingerprint_snapshot = dict(raw_snapshot)
+        elif isinstance(raw_snapshot, (list, tuple)):
+            # Models occasionally pass a bare list of component/version keys;
+            # keep a bounded marker so the lookup still works and the audit
+            # records exactly what the model supplied.
+            fingerprint_snapshot = {"provided": [str(item) for item in raw_snapshot[:20]]}
+        else:
+            fingerprint_snapshot = {}
         try:
             response = self.client.post_json(
                 f"/engagements/{quote(self.config.engagement_id, safe='')}/cve-intel:lookup",
@@ -5066,7 +5081,7 @@ class _TaskToolRuntime:
                     "actor_id": self.config.actor_id,
                     "component": component,
                     "version": version,
-                    "fingerprint_snapshot": dict(arguments.get("fingerprint_snapshot") or {}),
+                    "fingerprint_snapshot": fingerprint_snapshot,
                     "reason": str(arguments.get("reason") or "Agent fingerprint-to-CVE lookup"),
                 },
             )
@@ -10926,6 +10941,22 @@ def _message_text(message: dict[str, Any]) -> str:
     return json.dumps(content, ensure_ascii=False, default=str) if content is not None else ""
 
 
+def _turn_aligned_tail_start(messages: list[dict[str, Any]], tail_size: int, preamble: int) -> int:
+    """Start of the retained compaction tail, aligned to a turn boundary.
+
+    Never begin the tail on a role=tool message: its assistant(tool_calls)
+    predecessor would be folded away and providers reject an orphaned tool
+    message (DeepSeek HTTP 400).
+    """
+    start = len(messages) - tail_size
+    while (
+        preamble < start < len(messages)
+        and str(messages[start].get("role") or "") == "tool"
+    ):
+        start -= 1
+    return start
+
+
 def _compact_message_history_for_budget(
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]],
@@ -10959,8 +10990,13 @@ def _compact_message_history_for_budget(
     for tail_size in _COMPACTION_TAIL_SIZES:
         if tail_size >= len(messages) - preamble:
             continue
-        tail = messages[-tail_size:] if tail_size else []
-        prefix = messages[preamble : len(messages) - tail_size] if tail_size else messages[preamble:]
+        # Align the retained tail to a turn boundary: never start the tail on
+        # a role=tool message whose assistant(tool_calls) would be folded away
+        # (DeepSeek/OpenAI reject an orphaned tool message).
+        tail_start = _turn_aligned_tail_start(messages, tail_size, preamble)
+        effective_tail = len(messages) - tail_start
+        tail = messages[tail_start:] if effective_tail else []
+        prefix = messages[preamble:tail_start] if tail_start > preamble else []
         summaries = _fold_chain_history(prefix)
         summary_block = (
             "== Compressed earlier turns (G17 chain compression; full observations remain in envelopes) ==\n"
@@ -10981,6 +11017,58 @@ def _compact_message_history_for_budget(
         ):
             return compacted, estimate, True
     return None, current, False
+
+
+def _sanitize_tool_message_pairs(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep provider message order valid: role=tool messages must directly
+    follow their assistant tool_calls message.  Any tool message that lost its
+    pairing (compaction/steering edge) is demoted to a user text message, and
+    redundant top-level name/arguments fields are stripped from tool_calls so
+    providers never see a malformed assistant record."""
+    cleaned: list[dict[str, Any]] = []
+    active_tool_ids: set[str] = set()
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        role = str(message.get("role") or "")
+        if role == "tool":
+            tool_call_id = str(message.get("tool_call_id") or "")
+            if tool_call_id and tool_call_id in active_tool_ids:
+                cleaned.append(message)
+                active_tool_ids.discard(tool_call_id)
+                continue
+            cleaned.append(
+                {
+                    "role": "user",
+                    "content": f"Tool result (unpaired): {_message_text(message)[:1200]}",
+                }
+            )
+            continue
+        if role == "assistant":
+            tool_calls = message.get("tool_calls") or ()
+            normalized_calls: list[dict[str, Any]] = []
+            active_tool_ids = set()
+            for call in tool_calls:
+                if not isinstance(call, dict):
+                    continue
+                normalized = {
+                    key: value
+                    for key, value in call.items()
+                    if key not in {"name", "arguments"} or value not in ("", None)
+                }
+                normalized_calls.append(normalized)
+                call_id = str(normalized.get("id") or "")
+                if call_id:
+                    active_tool_ids.add(call_id)
+            if normalized_calls:
+                cleaned.append({**message, "tool_calls": normalized_calls})
+            else:
+                cleaned.append({key: value for key, value in message.items() if key != "tool_calls"})
+            continue
+        cleaned.append(message)
+        if role != "tool":
+            active_tool_ids = set()
+    return cleaned
 
 
 def _fold_chain_history(messages: list[dict[str, Any]]) -> list[str]:

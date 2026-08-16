@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 
 CVE_INTEL_SCHEMA_VERSION = "netsec.cve_intel/1"
@@ -46,6 +46,17 @@ class CveLookupRequest(BaseModel):
     version: str = Field(default="", max_length=200)
     fingerprint_snapshot: dict[str, Any] = Field(default_factory=dict)
     reason: str = Field(default="", max_length=1200)
+
+    @field_validator("fingerprint_snapshot", mode="before")
+    @classmethod
+    def _coerce_fingerprint_snapshot(cls, value: object) -> dict[str, Any]:
+        if isinstance(value, dict):
+            return value
+        if isinstance(value, (list, tuple)):
+            return {"provided": [str(item) for item in value[:20]]}
+        if value in (None, ""):
+            return {}
+        return {"provided": str(value)}
 
 
 class CveLookupResponse(BaseModel):

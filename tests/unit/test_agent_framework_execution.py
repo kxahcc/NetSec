@@ -60,3 +60,56 @@ def test_validation_node_does_not_require_tools_outside_validation_set() -> None
     )
     by_id = {item.tool_id: item for item in intents}
     assert by_id["nmap_scan"].required is False
+
+
+def test_sanitize_tool_message_pairs_demotes_orphan_tool_messages():
+    from netsec_control_plane.agent_worker_runner import _sanitize_tool_message_pairs
+
+    messages = [
+        {"role": "system", "content": "s"},
+        {"role": "user", "content": "u"},
+        {"role": "assistant", "content": "a", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "x", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "call_1", "content": "ok"},
+        {"role": "tool", "tool_call_id": "call_orphan", "content": "lost"},
+    ]
+    cleaned = _sanitize_tool_message_pairs(messages)
+    roles = [m["role"] for m in cleaned]
+    assert roles == ["system", "user", "assistant", "tool", "user"]
+    assert "unpaired" in cleaned[-1]["content"]
+
+
+def test_sanitize_tool_message_pairs_strips_redundant_top_level_fields():
+    from netsec_control_plane.agent_worker_runner import _sanitize_tool_message_pairs
+
+    messages = [
+        {"role": "user", "content": "u"},
+        {"role": "assistant", "content": "a", "tool_calls": [
+            {"id": "call_9", "type": "function", "name": "", "arguments": "", "function": {"name": "x", "arguments": "{}"}}
+        ]},
+    ]
+    cleaned = _sanitize_tool_message_pairs(messages)
+    call = cleaned[-1]["tool_calls"][0]
+    assert "name" not in call
+    assert "arguments" not in call
+    assert call["function"]["name"] == "x"
+
+
+def test_compaction_tail_never_starts_on_tool_message():
+    from netsec_control_plane.agent_worker_runner import _turn_aligned_tail_start
+
+    messages = [
+        {"role": "system", "content": "s"},
+        {"role": "user", "content": "u"},
+        {"role": "assistant", "content": "t0", "tool_calls": [{"id": "c0", "function": {"name": "x", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c0", "content": "r0"},
+        {"role": "assistant", "content": "t1", "tool_calls": [{"id": "c1", "function": {"name": "y", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "r1"},
+    ]
+    # tail_size=1 would cut right before the last tool message -> align back
+    start = _turn_aligned_tail_start(messages, tail_size=1, preamble=2)
+    assert start == 4
+    assert messages[start]["role"] != "tool"
+    # tail_size=4 keeps the whole second turn pair
+    assert _turn_aligned_tail_start(messages, tail_size=4, preamble=2) == 2
+    # tail_size=0 is safe
+    assert _turn_aligned_tail_start(messages, tail_size=0, preamble=2) == 6
