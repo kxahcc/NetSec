@@ -127,3 +127,54 @@ def test_learned_cve_admin_flow_via_api(tmp_path, monkeypatch) -> None:
     from netsec_control_plane.cve_intel import lookup_cve_candidates
 
     assert {item["cve_id"] for item in lookup_cve_candidates("custom-lib", "2.1")} == {"CVE-2099-0002"}
+
+def test_governance_lists_baseline_as_approved(monkeypatch, tmp_path) -> None:
+    """The governance list must include the reviewed baseline as approved
+    entries, and learned approved entries must dedupe against baseline rows."""
+    import json as _json
+    from pathlib import Path as _Path
+
+    baseline = _Path(__file__).resolve().parents[2] / "configs" / "cve-curated.json"
+    monkeypatch.setenv("NETSEC_CVE_CURATED_PATH", str(baseline))
+    monkeypatch.setenv("NETSEC_PAYLOAD_LIBRARY_PATH", str(_Path(__file__).resolve().parents[2] / "configs" / "payload-library.json"))
+    learned = tmp_path / "cve-learned.json"
+    learned.write_text(
+        _json.dumps(
+            [
+                {
+                    "entry_id": "learned-approved-1",
+                    "component": "jquery",
+                    "versions": ["3.5"],
+                    "cves": [{"id": "CVE-2020-11022", "severity": "high", "summary": "already approved"}],
+                    "source": "cve_mcp",
+                    "status": "approved",
+                    "learned_at": "now",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("NETSEC_CVE_LEARNED_PATH", str(learned))
+    client = TestClient(create_app(store=InMemoryControlPlaneStore(), settings=ServerSettings(host="127.0.0.1", port=8000)))
+
+    cve = client.get("/cve-intel/learned")
+    assert cve.status_code == 200
+    entries = cve.json()["entries"]
+    baseline_rows = [e for e in entries if e.get("source") == "baseline"]
+    assert baseline_rows, "baseline must appear in governance list"
+    assert all(e.get("status") == "approved" for e in baseline_rows)
+    # learned approved entry wins: CVE-2020-11022 appears exactly once
+    ids = [
+        cve_entry["id"]
+        for row in entries
+        for cve_entry in (row.get("cves") or [])
+    ]
+    assert ids.count("CVE-2020-11022") == 1
+
+    payload = client.get("/payloads:learned")
+    assert payload.status_code == 200
+    p_entries = payload.json()["entries"]
+    p_baseline = [e for e in p_entries if e.get("source") == "baseline"]
+    assert p_baseline, "payload baseline must appear in governance list"
+    assert all(e.get("status") == "approved" for e in p_baseline)
+    assert any(e.get("payload_class") == "sqli" for e in p_baseline)

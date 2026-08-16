@@ -621,6 +621,7 @@ from .cve_intel import (
     CveIntelStore,
     CveLookupRequest,
     CveLookupResponse,
+    _load_curated_table,
     _merge_into_curated,
     _read_learned_entries,
     _write_learned_entries,
@@ -648,6 +649,7 @@ from .payload_generator import (
     PayloadClass,
     PayloadLearnRequest,
     _learned_entry_id,
+    _load_payload_library,
     _merge_into_payload_library,
     _read_learned_payloads,
     _write_learned_payloads,
@@ -16322,7 +16324,39 @@ def create_app(
     @app.get("/cve-intel/learned")
     def list_learned_cve_entries() -> dict[str, Any]:
         _require_admin()
-        entries = _read_learned_entries()
+        entries = list(_read_learned_entries())
+        # The reviewed baseline is part of the governance surface: show it as
+        # already approved so operators manage one list instead of hunting
+        # between files.  Learned (approved) entries win over baseline rows.
+        approved_seen: set[tuple[str, str]] = set()
+        for entry in entries:
+            if str(entry.get("status") or "") != "approved":
+                continue
+            component = str(entry.get("component") or "").strip().lower()
+            for cve in (entry.get("cves") or ()):
+                if isinstance(cve, dict):
+                    approved_seen.add((component, str(cve.get("id") or "")))
+        for row in _load_curated_table():
+            component = str(row.get("component") or "").strip().lower()
+            cves = [
+                cve
+                for cve in (row.get("cves") or ())
+                if isinstance(cve, dict)
+                and (component, str(cve.get("id") or "")) not in approved_seen
+            ]
+            if not cves:
+                continue
+            entries.append(
+                {
+                    "entry_id": "baseline-" + hashlib.sha256(f"cve:{component}".encode()).hexdigest()[:16],
+                    "component": row.get("component"),
+                    "versions": list(row.get("versions") or ()),
+                    "cves": cves,
+                    "source": "baseline",
+                    "status": "approved",
+                    "learned_at": "",
+                }
+            )
         return {"entries": entries, "count": len(entries)}
 
     @app.post("/cve-intel/learned/{entry_id}:approve")
@@ -17024,7 +17058,32 @@ def create_app(
     @app.get("/payloads:learned")
     def list_learned_payloads() -> dict[str, Any]:
         _require_admin()
-        entries = _read_learned_payloads()
+        entries = list(_read_learned_payloads())
+        # Reviewed baseline payloads appear as approved entries in the same
+        # governance list; learned (approved) entries win over baseline rows.
+        approved_seen: set[tuple[str, str]] = set()
+        for entry in entries:
+            if str(entry.get("status") or "") != "approved":
+                continue
+            approved_seen.add(
+                (str(entry.get("payload_class") or ""), str(entry.get("value") or ""))
+            )
+        for payload_class, items in _load_payload_library().items():
+            for name, value in items:
+                if (payload_class, value) in approved_seen:
+                    continue
+                entries.append(
+                    {
+                        "entry_id": "baseline-"
+                        + hashlib.sha256(f"payload:{payload_class}:{value}".encode()).hexdigest()[:16],
+                        "payload_class": payload_class,
+                        "name": name,
+                        "value": value,
+                        "source": "baseline",
+                        "status": "approved",
+                        "learned_at": "",
+                    }
+                )
         return {"entries": entries, "count": len(entries)}
 
     @app.post("/payloads:learned")
