@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 import ipaddress
 import json
 from collections import Counter
@@ -1763,6 +1764,27 @@ def _ensure_graph_runtime_task(
     actor: str,
     reason: str,
 ) -> tuple[AgentRuntimeTask, AgentEvent | None, bool]:
+    # Graph advances can run concurrently (embedded daemon idle-advance and
+    # worker-completion driven resumes).  Check-then-create without a lock
+    # materialized duplicate web_surface/technology_waf tasks with the same
+    # dedupe key, doubling or tripling Stage 1 token burn.  All graph handlers
+    # execute inside the control-plane process, so a process lock is enough.
+    with _GRAPH_TASK_CREATION_LOCK:
+        return _ensure_graph_runtime_task_locked(
+            store, engagement_id, call=call, global_state=global_state, spec=spec, actor=actor, reason=reason
+        )
+
+
+def _ensure_graph_runtime_task_locked(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    *,
+    call: AgentGraphServiceCall,
+    global_state: NetSecAgentGlobalState,
+    spec: _RuntimeTaskSpec,
+    actor: str,
+    reason: str,
+) -> tuple[AgentRuntimeTask, AgentEvent | None, bool]:
     dedupe_key = _graph_runtime_task_dedupe_key(call, global_state, spec)
     existing = _existing_graph_runtime_task(store.list_events(engagement_id), dedupe_key)
     if existing is not None:
@@ -3276,6 +3298,9 @@ def _dicts(value: Any) -> tuple[dict[str, Any], ...]:
     if not isinstance(value, (list, tuple)):
         return ()
     return tuple(item for item in value if isinstance(item, dict))
+
+
+_GRAPH_TASK_CREATION_LOCK = threading.Lock()
 
 
 def _sha256(value: Any) -> str:

@@ -521,7 +521,7 @@ def _recommended_actions(
     return tuple(_dedupe(actions)[:10])
 
 
-def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
+def _required_tool_ids(agent_role: str, current_phase: str, worker_kind: str = "") -> tuple[str, ...]:
     bootstrap = ("tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call")
     skill_tools = ("skill_search", "skill_load", "skill_unload", "skill_suggest", "skill_chain")
     knowledge_tools = (
@@ -532,6 +532,13 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
         "knowledge_verify_citation",
         "knowledge_get_document_metadata",
     )
+    # Focused workers get a minimal tool surface (Strix/Codex style): the
+    # model only sees the tools its role can actually use, so tool schemas
+    # stop dominating the prompt for retrieval/recommendation workers.
+    if worker_kind == "knowledge_retriever":
+        return (*bootstrap, *knowledge_tools, "skill_search")
+    if worker_kind == "skill_loader":
+        return (*bootstrap, *skill_tools, "knowledge_search")
     if agent_role == "supervisor":
         # The main agent executes a case end-to-end: discovery, enumeration,
         # HTTP fingerprinting and retrieval must all be visible and required.
@@ -725,6 +732,11 @@ def _context_priority_order(agent_role: str) -> tuple[str, ...]:
         return (*common, "asset_graph", "web_surface", "safe_validation_candidates", "deferred_raw_artifacts")
     if agent_role == "host_pentest":
         return (*common, "pentest_handoff", "host_run_recovery", "web_surface", "service_findings", "deferred_checkpoints")
+    if agent_role in {"knowledge", "skill_distiller", "skill_reviewer", "evidence_judge"}:
+        # Retrieval/judgement workers do not need the global flow state,
+        # user decision journal or reporting projection: keep only facts,
+        # targets, evidence policy and the runtime task brief.
+        return common
     return (*common, "flow_state", "user_decisions", "reporting_state")
 
 

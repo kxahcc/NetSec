@@ -15,6 +15,20 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _utc_aware(value: datetime | None) -> datetime | None:
+    """Normalize SQLite-read datetimes to timezone-aware UTC.
+
+    SQLite stores DateTime(timezone=True) columns without a timezone offset,
+    so comparisons against ``datetime.now(timezone.utc)`` would otherwise
+    raise ``TypeError: can't compare offset-naive and offset-aware``.
+    """
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 class SqlUserStore:
     """User + refresh-token tables sharing the control-plane engine."""
 
@@ -167,7 +181,8 @@ class SqlUserStore:
             ).mappings().first()
         if row is None:
             return False
-        return datetime.now(timezone.utc) < row.expires_at
+        expires_at = _utc_aware(row.expires_at)
+        return expires_at is not None and datetime.now(timezone.utc) < expires_at
 
     def revoke_refresh_token(self, token_hash: str) -> None:
         with self.engine.begin() as conn:

@@ -2760,6 +2760,7 @@ class AgentContextRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     agent_role: Literal["auto", "supervisor", "web_asset_intelligence", "host_pentest"] = "auto"
+    worker_kind: str = Field(default="", max_length=80)
     mission_id: str = Field(default="", max_length=180)
     conversation_id: str = Field(default="", max_length=180)
     graph_run_id: str = Field(default="", max_length=180)
@@ -22442,6 +22443,7 @@ def create_app(
             engagement_id,
             AgentContextRequest(
                 agent_role=_runtime_task_context_role(engagement_id, task),
+                worker_kind=task.worker_kind,
                 mission_id=task.mission_id,
                 conversation_id=task.conversation_id,
                 graph_run_id=task.graph_run_id,
@@ -31646,7 +31648,7 @@ def _build_agent_context_response_impl(
                 kind=selected_skill.kind.value,
                 version=selected_skill.version,
                 allowed_tools=selected_skill.allowed_tools,
-                body=selected_skill.body,
+                body=_skill_body_preview(selected_skill.body),
                 resource_uri=f"netsec://skills/{quote(selected_skill.name, safe='')}",
                 resources=_skill_resource_summaries(skill_registry, selected_skill.name),
             )
@@ -31764,7 +31766,11 @@ def _build_agent_context_response_impl(
         blocked_tool_groups=safety_policy.blocked_tool_groups,
         include_hidden=False,
         include_unregistered=True,
-        required_tool_ids=_required_tool_ids(agent_role, flow_state.current_phase),
+        required_tool_ids=_required_tool_ids(
+            agent_role,
+            flow_state.current_phase,
+            worker_kind=str(effective_request.worker_kind or ""),
+        ),
     )
     tool_manifest_hash = _tool_catalog_manifest_hash(tool_catalog)
     recorded_tool_manifest_hash = _recorded_tool_manifest_hash(events)
@@ -32548,6 +32554,20 @@ _SKILL_FAMILY_RULES = tuple(
     (str(item["keyword"]), str(item["skill_ref"]))
     for item in load_skill_family_rules()["rules"]
 )
+
+def _skill_body_preview(body: str, *, limit: int = 2500) -> str:
+    """Bounded in-context preview for forced skills.
+
+    Full SKILL.md bodies stay behind the resource URI and are loaded on
+    demand; the prompt only carries the head (frontmatter + description +
+    core steps) so a six-skill forced set no longer costs ~20k tokens on
+    every worker call.
+    """
+    text = str(body or "")
+    if len(text) <= limit:
+        return text
+    return text[:limit] + "\n\n[Skill body truncated; read the full content via the resource URI.]"
+
 
 def _auto_forced_skill_refs(
     *,

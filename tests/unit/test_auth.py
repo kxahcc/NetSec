@@ -565,3 +565,16 @@ def test_admin_audit_log_records_auth_events(monkeypatch: pytest.MonkeyPatch, tm
     user_login = client.post("/auth/login", json={"username": "audit_user", "password": "AuditPass123!"})
     user_headers = {"Authorization": f"Bearer {user_login.json()['tokens']['access_token']}"}
     assert client.get("/auth/audit", headers=user_headers).status_code == 403
+
+def test_refresh_token_valid_accepts_sqlite_naive_datetime(tmp_path) -> None:
+    """SQLite returns naive datetimes for DateTime(timezone=True); the store
+    must normalize them before comparing against timezone-aware now()."""
+    from datetime import datetime, timezone, timedelta
+    from sqlalchemy import create_engine
+    from netsec_control_plane.auth_store import SqlUserStore
+
+    store = SqlUserStore(create_engine(f"sqlite:///{tmp_path / 'auth.sqlite3'}"))
+    store.record_refresh_token("hash-naive", user_id="user-1", expires_at=datetime.now(timezone.utc) + timedelta(hours=1))
+    assert store.refresh_token_valid("hash-naive") is True
+    store.record_refresh_token("hash-expired", user_id="user-1", expires_at=datetime.now(timezone.utc) - timedelta(hours=1))
+    assert store.refresh_token_valid("hash-expired") is False
