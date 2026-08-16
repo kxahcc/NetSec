@@ -192,6 +192,12 @@ class CveIntelStore:
         temporary.replace(self.path)
 
 
+def _curated_path() -> Path:
+    """Curated baseline location, overridable for tests/installations."""
+    override = os.environ.get("NETSEC_CVE_CURATED_PATH")
+    return Path(override).expanduser() if override else CURATED_TABLE_PATH
+
+
 def _load_curated_table() -> tuple[dict[str, Any], ...]:
     """Load the reviewed CVE baseline from configs/cve-curated.json.
 
@@ -200,17 +206,18 @@ def _load_curated_table() -> tuple[dict[str, Any], ...]:
     operator, or stay in the learned store until approved.  Falls back to the
     embedded table when the file is missing or malformed."""
     global _curated_table_cache
+    path = _curated_path()
     now = time.time()
     if _curated_table_cache is not None:
         rows, loaded_at = _curated_table_cache
         try:
-            mtime = CURATED_TABLE_PATH.stat().st_mtime
+            mtime = path.stat().st_mtime
         except OSError:
             mtime = 0.0
         if now - loaded_at < 60.0 and mtime <= loaded_at:
             return rows
     try:
-        payload = json.loads(CURATED_TABLE_PATH.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_text(encoding="utf-8"))
         entries = payload.get("entries") if isinstance(payload, dict) else None
         rows: list[dict[str, Any]] = []
         for entry in entries if isinstance(entries, list) else []:
@@ -244,6 +251,50 @@ def _learned_path() -> Path:
     """Learned CVE store location, overridable for tests/installations."""
     override = os.environ.get("NETSEC_CVE_LEARNED_PATH")
     return Path(override).expanduser() if override else LEARNED_CVE_PATH
+
+
+def _merge_into_curated(component: str, versions: list[str], cves: list[dict[str, Any]]) -> None:
+    """Persist an approved learned mapping into the reviewed baseline file.
+
+    Approval means the mapping is now part of configs/cve-curated.json, not
+    just a runtime flag, so it survives resets and is auditable as baseline."""
+    path = _curated_path()
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        payload = {"schema_version": "netsec.cve_curated/1", "entries": []}
+    entries = payload.get("entries") if isinstance(payload, dict) else []
+    if not isinstance(entries, list):
+        entries = []
+    component_key = component.strip().lower()
+    target = next((e for e in entries if isinstance(e, dict) and str(e.get("component") or "").strip().lower() == component_key), None)
+    if target is None:
+        target = {"component": component_key, "versions": [], "cves": []}
+        entries.append(target)
+    existing_versions = {str(v) for v in target.get("versions") or ()}
+    existing_cves = {str(c.get("id") or "") for c in (target.get("cves") or ()) if isinstance(c, dict)}
+    target["versions"] = sorted({*existing_versions, *[str(v) for v in versions if str(v)]})
+    merged_cves = list(target.get("cves") or [])
+    for cve in cves:
+        if not isinstance(cve, dict) or str(cve.get("id") or "") in existing_cves:
+            continue
+        merged_cves.append(
+            {
+                "id": str(cve.get("id") or ""),
+                "severity": str(cve.get("severity") or "unknown"),
+                "summary": str(cve.get("summary") or ""),
+            }
+        )
+        existing_cves.add(str(cve.get("id") or ""))
+    target["cves"] = merged_cves
+    payload["entries"] = entries
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(f"{path.suffix}.tmp")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        temporary.replace(path)
+    except PermissionError:
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def _read_learned_entries() -> list[dict[str, Any]]:

@@ -97,3 +97,34 @@ def test_cve_intel_store_caches_lookup(tmp_path: Path) -> None:
     cached = store.list_candidates("eng-1")
     assert len(cached) == 2
     assert all(item.engagement_id == "eng-1" for item in cached)
+
+
+def test_approve_persists_mapping_into_curated_baseline(tmp_path, monkeypatch) -> None:
+    import json as _json
+    from netsec_control_plane.cve_intel import (
+        _merge_into_curated,
+        _read_learned_entries,
+        _write_learned_entries,
+        lookup_cve_candidates,
+    )
+
+    curated_path = tmp_path / "cve-curated.json"
+    curated_path.write_text(
+        _json.dumps({"schema_version": "netsec.cve_curated/1", "entries": []}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("NETSEC_CVE_CURATED_PATH", str(curated_path))
+    monkeypatch.setenv("NETSEC_CVE_LEARNED_PATH", str(tmp_path / "cve-learned.json"))
+
+    # approved mapping written by the approve endpoint path
+    _merge_into_curated(
+        "custom-lib",
+        ["2.1"],
+        [{"id": "CVE-2099-0002", "severity": "critical", "summary": "external-only"}],
+    )
+    payload = _json.loads(curated_path.read_text(encoding="utf-8"))
+    entries = payload["entries"]
+    assert any(e["component"] == "custom-lib" and e["cves"][0]["id"] == "CVE-2099-0002" for e in entries)
+
+    # subsequent lookup hits without any knowledge source
+    assert {item["cve_id"] for item in lookup_cve_candidates("custom-lib", "2.1")} == {"CVE-2099-0002"}

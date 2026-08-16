@@ -620,6 +620,7 @@ from .cve_intel import (
     CveIntelStore,
     CveLookupRequest,
     CveLookupResponse,
+    _merge_into_curated,
     _read_learned_entries,
     _write_learned_entries,
 )
@@ -643,6 +644,12 @@ from .api_contracts import (
 from .payload_generator import (
     PayloadRequest,
     PayloadResponse,
+    PayloadClass,
+    PayloadLearnRequest,
+    _learned_entry_id,
+    _merge_into_payload_library,
+    _read_learned_payloads,
+    _write_learned_payloads,
     generate_payloads,
 )
 from .secret_scan import (
@@ -16278,11 +16285,19 @@ def create_app(
         target = next((e for e in entries if e.get("entry_id") == entry_id), None)
         if target is None:
             raise ContractViolation(f"unknown learned CVE entry {entry_id}")
-        target["status"] = "approved"
-        target["reviewed_at"] = datetime.now(timezone.utc).isoformat()
-        target["reviewed_by"] = "operator"
-        _write_learned_entries(entries)
-        return {"entry_id": entry_id, "status": "approved"}
+        if str(target.get("status") or "") != "approved":
+            # Approval means the mapping becomes part of the reviewed baseline
+            # file (configs/cve-curated.json), not just a runtime flag.
+            _merge_into_curated(
+                str(target.get("component") or ""),
+                [str(v) for v in (target.get("versions") or ())],
+                [dict(c) for c in (target.get("cves") or ()) if isinstance(c, dict)],
+            )
+            target["status"] = "approved"
+            target["reviewed_at"] = datetime.now(timezone.utc).isoformat()
+            target["reviewed_by"] = "operator"
+            _write_learned_entries(entries)
+        return {"entry_id": entry_id, "status": "approved", "baseline": "configs/cve-curated.json"}
 
     @app.post("/cve-intel/learned/{entry_id}:reject")
     def reject_learned_cve_entry(entry_id: str) -> dict[str, Any]:
@@ -16956,6 +16971,62 @@ def create_app(
             "count": len(workorders),
             "channel_ids": projected,
         }
+
+    @app.get("/payloads:learned")
+    def list_learned_payloads() -> dict[str, Any]:
+        _require_admin()
+        entries = _read_learned_payloads()
+        return {"entries": entries, "count": len(entries)}
+
+    @app.post("/payloads:learned")
+    def submit_learned_payload(request: PayloadLearnRequest) -> dict[str, Any]:
+        _require_admin()
+        value = str(request.value or "")
+        payload_class = str(request.payload_class or "")
+        if not value or not payload_class:
+            raise ContractViolation("payload value and payload_class are required")
+        entries = _read_learned_payloads()
+        entry_id = _learned_entry_id(payload_class, value)
+        if any(e.get("entry_id") == entry_id for e in entries):
+            raise ContractViolation("this payload is already a learned candidate")
+        entries.append(
+            {
+                "entry_id": entry_id,
+                "payload_class": payload_class,
+                "name": str(request.name or f"learned-{payload_class}"),
+                "value": value,
+                "source": str(request.source or "operator"),
+                "status": "candidate",
+                "learned_at": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+        _write_learned_payloads(entries)
+        return {"entry_id": entry_id, "status": "candidate"}
+
+    @app.post("/payloads:learned/{entry_id}:approve")
+    def approve_learned_payload(entry_id: str) -> dict[str, Any]:
+        _require_admin()
+        entries = _read_learned_payloads()
+        target = next((e for e in entries if e.get("entry_id") == entry_id), None)
+        if target is None:
+            raise ContractViolation(f"unknown learned payload {entry_id}")
+        if str(target.get("status") or "") != "approved":
+            _merge_into_payload_library(
+                str(target.get("payload_class") or ""),
+                [{"name": str(target.get("name") or "learned"), "value": str(target.get("value") or "")}],
+            )
+            target["status"] = "approved"
+            target["reviewed_at"] = datetime.now(timezone.utc).isoformat()
+            target["reviewed_by"] = "operator"
+            _write_learned_payloads(entries)
+        return {"entry_id": entry_id, "status": "approved", "baseline": "configs/payload-library.json"}
+
+    @app.post("/payloads:learned/{entry_id}:reject")
+    def reject_learned_payload(entry_id: str) -> dict[str, Any]:
+        _require_admin()
+        entries = [e for e in _read_learned_payloads() if e.get("entry_id") != entry_id]
+        _write_learned_payloads(entries)
+        return {"entry_id": entry_id, "status": "rejected"}
 
     @app.post(
         "/engagements/{engagement_id}/payloads:generate",
