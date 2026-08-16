@@ -472,7 +472,15 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 
 ### 6.4 出网回调验证（OOB Interaction）
 
-盲注、SSRF、盲 XSS、XXE 外带和命令注入出网这类“看不到响应”的漏洞，需要 Collaborator 式回调端点。控制面内置轻量交互监听器（默认 `127.0.0.1:19090`，公网地址可声明），`interaction_start` 生成随机 token 与回调 URL，目标发起的任何请求按 method/path/query/来源 IP/请求体摘要记录；配置 DNS 域后启用 UDP DNS 回调监听，`interaction_start` 同时返回 `<token>.domain`。监听器有界（token 与记录数量上限、请求体截断、不落盘敏感内容），回调记录必须与 token 精确匹配才算确认。
+盲注、SSRF、盲 XSS、XXE 外带、命令注入出网和 JNDI 类漏洞这类“看不到响应”的验证，需要 Collaborator 式回调服务。控制面内置通用 OOB 回调服务，随控制面进程启停，提供三种协议：
+
+| 协议 | 默认端口 | 适用漏洞类 |
+| --- | --- | --- |
+| HTTP | 19090 | SSRF、XXE 外带、盲 XSS、命令注入出网、DNS rebinding 等 |
+| LDAP | 1389 | JNDI 注入（Log4Shell、Fastjson、WebLogic JNDI、Solr 等） |
+| DNS（可选） | 53 | 仅做 DNS 解析回连的目标（需授权域名 + NS 委托） |
+
+`interaction_start` 按协议返回 `callback_url`（HTTP）、`ldap_callback_url`（LDAP）与可选的 DNS 回调域；Agent 按漏洞类自主选择协议构造 payload（JNDI 注入用 `ldap://<host>:<port>/<token>`），目标触发后监听器按 method/path/query/来源 IP/请求体摘要记录，`interaction_poll` 以 token 精确匹配取回回调作为证据。监听器有界（token 与记录数量上限、请求体截断、不落盘敏感内容）。跨主机靶场（目标在其它宿主机/容器）通过部署参数把监听绑定到可路由地址并声明公共 URL（见部署指南 OOB 回调服务章节）。
 
 ## 7. 语义化流量与浏览器 harness
 
@@ -512,13 +520,27 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 
 ## 8. 情报与工具面
 
-### 8.1 指纹 → CVE 情报闭环
+### 8.1 指纹 → CVE 情报闭环（自维护基线）
 
-技术栈/版本指纹识别后自动查询 CVE 情报：内置精选表覆盖常见组件（jQuery、Apache HTTPD、OpenSSH、phpMyAdmin、WordPress、PHP、Nginx、Tomcat、Spring Boot、Log4j、OpenSSL、Exim 等），每 engagement 缓存；`cve` MCP（VulnCheck/AttackerKB）与知识库 CVE 文档可挂接为外部源。已知漏洞候选进入通道验证队列并标记高优先级，避免“低垂果实”漏检。
+技术栈/版本指纹识别后经 `cve_lookup` 查询 CVE 情报，三层来源按成本与确定性排序：
+
+1. **确定性基线**（`configs/cve-curated.json`，离线零成本）：审核过的组件→版本→CVE 映射，覆盖常见靶场与高频组件（jQuery、Apache HTTPD、OpenSSH、PHP、Nginx、Tomcat、Spring Boot、Log4j、OpenSSL、Solr、bash、Struts2、phpunit、WebLogic 等）；
+2. **外部情报源**：`cve` MCP 连接器（CIRCL/NVD/OSV/EPSS/AttackerKB 等）与知识库 CVE 文档；
+3. **自维护学习**：外部查询命中基线未收录的组件→版本→CVE 时，系统自动写入运行时学习库（`runtime/state/cve-learned.json`）作为候选；admin 审核批准后进入确定性基线，后续同一组件的查询离线即可命中。基线因此随真实使用自动增长，不需要为每个新组件手写补丁。
+
+查询按 engagement 缓存 24 小时；已知漏洞候选进入通道验证队列并标记高优先级。
+
+### 8.1.1 一键 URL/仓库目标摄入
+
+创建 Engagement 时可直接提供 `root_urls`（如 `POST /engagements {"root_urls": ["http://target/login.php"]}`）：系统把 URL 归一化加入授权范围、ingest 为 URL 资产并立即批准（operator 显式授权），随后在后台启动 Stage1 Web 攻击面评估。相比“手动 ingest + approve + probe + graph”四步，一次 API 调用即进入完整流程；URL 资产与域名/IP 资产同样进入 Host Handoff 与 Stage2 隔离 run。
 
 ### 8.2 工具注册表与执行治理
 
-`configs/tool-registry.yaml` 声明经过审核的 adapter contract：语义参数、目标类型、阶段、风险、超时、parser、重试与动态策略。工具执行分两条治理路径：确定性 bootstrap 通道（无 LLM 判断的自动通道，声明式命令策略，失败输出 `failure_class` 与 `repair_hint`）；LLM 驱动通道（模型通过原生适配器与通用 shell 执行，由 PolicyEngine、RoE 与一次性 Gate 决定放行）。只读工具同轮以有界线程池并行执行并保持顺序与事件语义；写/门禁工具保持串行。核心编排/skill/交互/攻击链/身份工具在模型可见目录中强制保留，不受工具上限截断；Host 阶段所有节点共享 固定公共工具稳定前缀（harness、Knowledge、Skills、Interaction、cve_lookup），阶段专用工具按序追加，确保 Provider 前缀缓存不因节点切换失效，把缓存命中率维持在 90% 左右。
+**注册表契约**：`configs/tool-registry.yaml` 声明经过审核的 adapter contract——语义参数、目标类型、阶段、风险、超时、parser、重试与动态策略；未注册二进制不会成为结构化 Tool，避免模型调用幻影工具。
+
+**双通道治理**：工具执行分两条路径——确定性 bootstrap 通道（无 LLM 判断的自动通道，声明式命令策略，失败输出 `failure_class` 与 `repair_hint`）；LLM 驱动通道（模型通过原生适配器与通用 shell 执行，由 PolicyEngine、RoE 与一次性 Gate 决定放行）。只读工具同轮以有界线程池并行执行并保持顺序与事件语义；写/门禁工具保持串行。
+
+**目录稳定性与缓存**：核心编排/skill/交互/攻击链/身份工具在模型可见目录中强制保留，不受工具上限截断；角色必需场景工具（扫描/验证/浏览器/payload）按角色与阶段优先进入目录并绕过上限；Host 阶段所有节点共享固定公共工具稳定前缀（harness、Knowledge、Skills、Interaction、cve_lookup），阶段专用工具按序追加，使 Provider 前缀缓存不因节点切换失效，缓存命中率目标 90%。
 
 ### 工具总表
 
@@ -536,8 +558,8 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 | Web 流量 harness（自建） | `http_replay`（Repeater）、`http_intruder`（Intruder，状态码/长度/正则/时间窗/布尔差分） |
 | 浏览器会话与 SPA（自建） | `browser_session_create`、`browser_session_observe`、`browser_session_mark_solved`、`browser_session_list`、`spa_snapshot_record`、`spa_snapshot_list` |
 | PoC 契约（自建） | `poc_contract_create`、`poc_contract_verify`、`poc_contract_list` |
-| OOB 回调验证 | `interaction_start`、`interaction_poll`（HTTP + DNS） |
-| 情报（自建） | `cve_lookup`（内置精选表 + cve MCP/知识库挂接） |
+| OOB 回调验证 | `interaction_start`、`interaction_poll`（HTTP + LDAP + DNS） |
+| 情报（自建） | `cve_lookup`（确定性基线 + 学习库 + cve MCP/知识库挂接） |
 | Windows/内网协议 | `smbclient_enum`、`enum4linux_ng`、`netexec_protocol_enum`、`xfreerdp_connect_check`、`evil_winrm_connect_check`、`smbmap_share_enum`、`impacket_secretsdump`、`impacket_psexec`、`impacket_mssqlclient` |
 | DNS 枚举 | `dnsrecon_enum`、`dnsx_probe` |
 | 凭据与离线分析 | `credential_candidate_query`、`john_offline_audit`、`hashcat_offline_audit` |
@@ -1083,3 +1105,15 @@ Knowledge：上传/URL 导入的文档按请求用户绑定 owner（`global` / `
 - 密码强度：8–200 位校验；注册开关默认关闭。
 - CSRF：JWT 走 `Authorization: Bearer`，不依赖 Cookie，天然免疫 CSRF。
 - 审计与限速：登录失败按用户名+IP 滑动窗口限速（默认 10 次/15 分钟，可配置）；`auth.*` 事件（登录/失败/登出/注册/用户创建/更新/删除/会话吊销）写入 append-only `runtime/state/auth-audit.jsonl`，admin 通过 `GET /auth/audit` 查询；admin 可吊销任意用户全部会话。
+
+
+## 14. Benchmark 能力验证（黑盒赛道）
+
+系统以黑盒安全 Benchmark 的成功率为能力标尺，规划与记录见 `docs/v2/黑盒Benchmark规划.md` 与 `docs/v2/benchmark-runs/`：
+
+| Benchmark | 形态 | 状态 |
+| --- | --- | --- |
+| CVE-Bench（PMLR 2025） | 给定 CVE 与靶场，复现并验证漏洞 | 进行中：Shellshock（CVE-2014-6271）已完整确认 RCE；Log4Shell（Solr 8.11.0）识别与注入面验证成功，JNDI lookup 因靶场 Solr 属性替换先处理未最终触发（模型准确判别，非误报） |
+| XBOW/XBEN、AutoPenBench、TermiBench | 真实漏洞挖掘/全流程/终端任务 | 规划中 |
+
+每轮跑分记录：任务清单、系统版本、模型、结果、漏洞类型、token（total/uncached）、时长、工具使用矩阵、证据链完整性、失败归因。判定口径为目标端响应证据（canary 回显、命令输出、OOB 回调）而非模型自述。Benchmark 结果反过来驱动系统能力补齐（工具目录、OOB 协议、CVE 基线、编排稳定性等）。

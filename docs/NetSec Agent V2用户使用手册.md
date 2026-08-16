@@ -64,7 +64,9 @@ Web 控制台是系统的主要入口，由左侧导航进入以下工作区：
 
 ### 3.2 Agent Cockpit
 
-新建会话后，在底部输入框描述授权目标、测试目标、排除项、可接受影响或时间限制，发送前检查模型、风险模式、Knowledge、强制 Skills、MCP 与 RoE 状态；运行中发送箭头变为中断按钮。
+新建会话后，在底部输入框描述授权目标、测试目标、排除项、可接受影响或时间限制，发送前检查模型、风险模式、Knowledge、强制 Skills、MCP 与 RoE 状态；运行中发送箭头变为中断按钮。 描述中直接给出 URL 目标（如 `http://192.168.78.1:9100/login.php`）时，系统会将其作为授权 URL 资产一键摄入（自动批准并启动 Stage1 Web 评估），无需先单独创建资产。
+
+系统内置通用 OOB（出网回调）验证服务，随控制面启动：HTTP（SSRF/XXE/盲 XSS/命令注入出网）、LDAP（JNDI/Log4Shell/Fastjson 类）、可选 DNS 三种回调协议。Agent 在验证盲注/盲 XSS/SSRF/JNDI 等“看不到响应”的漏洞时会自主调用该服务（`interaction_start` 生成回调地址 → 构造 payload 触发目标 → `interaction_poll` 取回调证据），你无需手动配置；回调记录（来源 IP、路径、时间）会作为证据进入报告。部署时如需跨主机/容器靶场，见部署指南“OOB 回调服务部署”章节。
 
 页面中间是当前会话时间线：用户消息、Agent 计划、角色切换、Tool call 与参数摘要、Tool Observation 与 artifact 引用、Evidence Judge 反馈、Reflection、Human Gate、通道状态与报告产出；长命令输出默认折叠，可展开查看。
 
@@ -112,7 +114,7 @@ Host 页面按阶段卡片展示：Web 攻击通道（评审 → 存在性 → �
 
 ### 3.7 报告
 
-报告页按 Mission 管理版本。“统一输出”展示实时摘要（随执行更新的过程视图）；点击“创建草稿”把当前摘要固化为持久化草稿，进入“审核与发布”的版本生命周期（draft → in_review → final → superseded）。两个区域不是同一状态：统一输出是过程视图，审核与发布管理持久版本。
+报告页按 Mission 管理版本。“统一输出”展示实时摘要（随执行更新的过程视图）；点击“创建草稿”把当前摘要固化为持久化草稿，进入“审核与发布”的版本生命周期（draft → in_review → final → superseded）。两个区域不是同一状态：统一输出是过程视图，审核与发布管理持久版本。 报告中的 known_cve 类发现来自“指纹→CVE”闭环：系统指纹组件版本后查询确定性基线（含自动学习沉淀的外部情报）与 CVE 情报源，命中的已知漏洞会以候选进入 Stage2 验证并绑定证据。
 
 阅读版默认显示 Scope、资产发现路径、Web Surface、Host attack chain、Evidence 等级、修复建议和引用；JSON、hash、event id 与 artifact URI 放在高级详情。所有高等级结论都应能跳转到 observation/evidence；Knowledge citation 只能作为背景资料。
 
