@@ -477,6 +477,43 @@ def test_control_plane_system_status_reports_agent_worker_model_secret_store(tmp
     assert "secret-from-web" not in status.text
 
 
+def test_control_plane_api_one_click_root_url_intake() -> None:
+    """POST /engagements with root_urls must authorize the URL as an approved
+    URL asset in one step (no separate ingest+approve), and the scope snapshot
+    must carry the normalized URL root."""
+    from fastapi.testclient import TestClient
+    from netsec_control_plane.app import create_app
+
+    client = TestClient(create_app())
+    created = client.post(
+        "/engagements",
+        json={
+            "engagement_id": "eng-url-1",
+            "root_urls": ["http://192.168.78.1:9100/login.php"],
+            "risk_mode": "open_mode",
+        },
+    )
+    assert created.status_code == 200, created.text
+    allowed = created.json()["scope_snapshot"]["allowed_roots"]
+    assert "http://192.168.78.1:9100/login.php" in allowed
+
+    assets = client.get("/engagements/eng-url-1/assets").json()["assets"]
+    url_assets = [a for a in assets if a["asset_type"] == "url"]
+    assert url_assets, assets
+    assert url_assets[0]["status"] == "approved"
+    assert url_assets[0]["value"] == "http://192.168.78.1:9100/login.php"
+
+    events = client.get("/engagements/eng-url-1/events").json()["events"]
+    assert any(
+        e["event_type"] == "operator_intake.url_targets_seeded"
+        for e in events
+    )
+    assert any(
+        e["event_type"] == "targets.selected" or e["event_type"] == "assets.approved"
+        for e in events
+    )
+
+
 def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -> None:
     client = TestClient(create_app())
     health = client.get("/health")

@@ -12290,6 +12290,60 @@ def create_app(
         engagements_view_cache.set(cache_key, result)
         return result
 
+    def _seed_one_click_root_urls(engagement_id: str, urls: tuple[str, ...]) -> None:
+        """One-click URL intake: promote each operator-authorized root URL to an
+        approved URL asset and launch Stage 1 in the background."""
+        try:
+            discoveries = tuple(
+                DiscoveredAsset(
+                    asset_type=AssetType.URL,
+                    value=url,
+                    source_id="operator_root_url",
+                    source_type="operator_scope",
+                )
+                for url in urls
+            )
+            ingestion = active_store.ingest_discovered_assets(
+                engagement_id,
+                discoveries,
+                actor="operator",
+            )
+            asset_ids = tuple(asset.asset_id for asset in ingestion.assets)
+            if asset_ids:
+                active_store.approve_assets(
+                    engagement_id,
+                    asset_ids,
+                    actor_id="operator",
+                    reason="operator authorized one-click URL target intake",
+                )
+            active_store.append_event(
+                engagement_id,
+                event_type="operator_intake.url_targets_seeded",
+                actor="operator",
+                payload={
+                    "schema_version": "netsec.one_click_url_intake/1",
+                    "urls": list(urls),
+                    "asset_ids": list(asset_ids),
+                    "launch_stage1": True,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - seeding is best-effort; scope creation already succeeded.
+            print(f"[one-click] URL seed failed for {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
+            return
+        try:
+            _execute_engagement_agent_graph(
+                engagement_id,
+                EngagementAgentGraphRunRequest(
+                    actor_id="operator",
+                    max_nodes=24,
+                    require_langgraph=True,
+                    handler_mode="production_plan",
+                    reason="one-click URL target intake launched Stage 1",
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001 - graph launch is best-effort; daemon can advance later.
+            print(f"[one-click] Stage1 launch failed for {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
+
     @app.post("/engagements", response_model=EngagementResponse)
     def create_engagement(request: Request, body: EngagementCreateRequest) -> EngagementResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
@@ -12323,6 +12377,8 @@ def create_app(
                     "reason": "auto-enable production worker pool for non-demo engagement",
                 },
             )
+        if body.root_urls:
+            _seed_one_click_root_urls(record.engagement_id, body.root_urls)
         return EngagementResponse(
             engagement_id=record.engagement_id,
             scope_snapshot=record.scope_snapshot,
