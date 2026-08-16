@@ -52,3 +52,28 @@ def test_payload_library_loads_from_data_file_and_learns(tmp_path, monkeypatch) 
     assert any(c["value"] == "' OR 1=1--" for c in payload["classes"]["sqli"])
     values = [item["value"] for item in generate_payloads("sqli")]
     assert "' OR 1=1--" in values
+
+
+def test_payload_candidate_admission_standard_rejects_noise(tmp_path, monkeypatch) -> None:
+    import json as _json
+    from pydantic import ValidationError
+    from netsec_control_plane.payload_generator import (
+        PayloadLearnRequest,
+        _validate_payload_value,
+        generate_payloads,
+    )
+
+    monkeypatch.setenv("NETSEC_PAYLOAD_LEARNED_PATH", str(tmp_path / "payload-learned.json"))
+    monkeypatch.setenv("NETSEC_PAYLOAD_LIBRARY_PATH", str(tmp_path / "payload-library.json"))
+    (tmp_path / "payload-library.json").write_text(
+        _json.dumps({"schema_version": "netsec.payload_library/1", "classes": {}}), encoding="utf-8"
+    )
+
+    assert _validate_payload_value("  ' OR 1=1--  ") == "' OR 1=1--"
+    for bad in ("", "   ", "aaaa", "a\x00b", "ab\x01cd"):
+        try:
+            PayloadLearnRequest(payload_class="sqli", value=bad)
+        except ValidationError:
+            continue
+        raise AssertionError(f"should reject {bad!r}")
+    assert generate_payloads("sqli") == ()

@@ -128,3 +128,25 @@ def test_approve_persists_mapping_into_curated_baseline(tmp_path, monkeypatch) -
 
     # subsequent lookup hits without any knowledge source
     assert {item["cve_id"] for item in lookup_cve_candidates("custom-lib", "2.1")} == {"CVE-2099-0002"}
+
+
+def test_cve_learning_rejects_malformed_ids(tmp_path, monkeypatch) -> None:
+    from netsec_control_plane.cve_intel import _read_learned_entries, lookup_cve_candidates
+
+    monkeypatch.setenv("NETSEC_CVE_LEARNED_PATH", str(tmp_path / "cve-learned.json"))
+    monkeypatch.setenv("NETSEC_CVE_CURATED_PATH", str(tmp_path / "cve-curated.json"))
+    (tmp_path / "cve-curated.json").write_text(
+        '{"schema_version": "netsec.cve_curated/1", "entries": []}', encoding="utf-8"
+    )
+
+    def knowledge_lookup(component, version):
+        return [
+            {"cve_id": "not-a-cve", "severity": "high", "summary": "bad id"},
+            {"cve_id": "CVE-2024-1234", "severity": "critical", "summary": "valid"},
+        ]
+
+    lookup_cve_candidates("custom-lib", "1.0", knowledge_lookup=knowledge_lookup)
+    learned = _read_learned_entries()
+    ids = [c["id"] for e in learned for c in e.get("cves", ())]
+    assert "CVE-2024-1234" in ids
+    assert "not-a-cve" not in ids

@@ -993,6 +993,16 @@ export const api = {
   runRetention: (dryRun: boolean) =>
     requestJson(`/retention:run?dry_run=${dryRun}`, { method: "POST" }),
   configAudit: () => requestJson("/config/audit"),
+  learnedCves: () => requestJson("/cve-intel/learned"),
+  approveLearnedCve: (entryId: string) => requestJson(`/cve-intel/learned/${encodeURIComponent(entryId)}:approve`, { method: "POST" }),
+  rejectLearnedCve: (entryId: string) => requestJson(`/cve-intel/learned/${encodeURIComponent(entryId)}:reject`, { method: "POST" }),
+  learnedPayloads: () => requestJson("/payloads:learned"),
+  submitLearnedPayload: (body: unknown) =>
+    requestJson("/payloads:learned", { method: "POST", body: JSON.stringify(body) }),
+  approveLearnedPayload: (entryId: string) =>
+    requestJson(`/payloads:learned/${encodeURIComponent(entryId)}:approve`, { method: "POST" }),
+  rejectLearnedPayload: (entryId: string) =>
+    requestJson(`/payloads:learned/${encodeURIComponent(entryId)}:reject`, { method: "POST" }),
   rollbackConfig: (snapshotId: string) =>
     requestJson(`/config/audit/${encodeURIComponent(snapshotId)}:rollback`, { method: "POST" }),
   modelDiscovery: () => requestJson("/model-discovery"),

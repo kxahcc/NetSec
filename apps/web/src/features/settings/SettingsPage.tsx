@@ -20,6 +20,7 @@ import {
 } from "./settings-sections";
 import { ArchivedConversationsCard } from "./ArchivedConversationsCard";
 import { GovernancePanel } from "./GovernancePanel";
+import { IntelligenceGovernancePanel } from "./IntelligenceGovernancePanel";
 import { ProjectMemoryCard } from "./ProjectMemoryCard";
 import { RuntimeDataSettings } from "./runtime-data-settings";
 import { MODEL_AGENT_ROLES, storageBackendLabel } from "./settings-support";
@@ -187,6 +188,13 @@ export function SettingsPage(props: SettingsPageProps) {
       detail: L("generated.governanceNavDetail"),
     },
     {
+      id: "settings-intel",
+      title: "情报治理",
+      ready: true,
+      status: "",
+      detail: "CVE 与 Payload 学习候选审批（批准后写入基线）",
+    },
+    {
       id: "settings-connection",
       title: L("generated.controlPlane"),
       ready: health?.status === "ok",
@@ -282,6 +290,7 @@ export function SettingsPage(props: SettingsPageProps) {
             {activeSection === "settings-archived" ? <ArchivedConversationsCard /> : null}
             {activeSection === "settings-project-memory" ? <ProjectMemoryCard /> : null}
             {activeSection === "settings-governance" ? <GovernancePanel L={L} runAction={runAction} /> : null}
+            {activeSection === "settings-intel" ? <IntelligenceGovernancePanel /> : null}
           </main>
         </div>
       </Card>

@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 PAYLOAD_SCHEMA_VERSION = "netsec.payload_generator/1"
@@ -52,6 +52,25 @@ class PayloadRequest(BaseModel):
     reason: str = Field(default="", max_length=1200)
 
 
+def _validate_payload_value(value: str) -> str:
+    """Candidate admission standard for learned payloads.
+
+    Rejects empty/whitespace-only values, NUL and control characters, and
+    degenerate repeats (e.g. 'aaaa...') that carry no probe signal."""
+    text = str(value or "").strip()
+    if not text:
+        raise ValueError("payload value cannot be empty")
+    if len(text) > 2000:
+        raise ValueError("payload value exceeds 2000 characters")
+    if any(ch in text for ch in ("\x00",)):
+        raise ValueError("payload value contains NUL byte")
+    if any(ord(ch) < 32 and ch not in ("\n", "\r", "\t") for ch in text):
+        raise ValueError("payload value contains control characters")
+    if len(text) >= 4 and len(set(text)) == 1:
+        raise ValueError("payload value is a degenerate repeat")
+    return text
+
+
 class PayloadLearnRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -61,6 +80,11 @@ class PayloadLearnRequest(BaseModel):
     source: str = Field(default="operator", max_length=200)
     reason: str = Field(default="", max_length=1200)
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
+
+    @field_validator("value")
+    @classmethod
+    def _check_value(cls, value: str) -> str:
+        return _validate_payload_value(value)
 
 
 class PayloadResponse(BaseModel):
@@ -99,15 +123,17 @@ def _load_payload_library() -> dict[str, tuple[tuple[str, str], ...]]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
         classes = payload.get("classes") if isinstance(payload, dict) else None
-        library: dict[str, tuple[tuple[str, str], ...]] = {}
-        for cls, items in classes.items() if isinstance(classes, dict) else ():
-            rows = []
-            for item in items if isinstance(items, list) else ():
-                if isinstance(item, dict) and str(item.get("value") or ""):
-                    rows.append((str(item.get("name") or "p"), str(item["value"])))
-            if rows:
-                library[str(cls)] = tuple(rows)
-        if library:
+        if isinstance(classes, dict):
+            # A valid (possibly empty) data file is the authoritative baseline;
+            # an empty file means an empty baseline, not "fall back to embedded".
+            library: dict[str, tuple[tuple[str, str], ...]] = {}
+            for cls, items in classes.items():
+                rows = []
+                for item in items if isinstance(items, list) else ():
+                    if isinstance(item, dict) and str(item.get("value") or ""):
+                        rows.append((str(item.get("name") or "p"), str(item["value"])))
+                if rows:
+                    library[str(cls)] = tuple(rows)
             _payload_library_cache = (library, time.time())
             return library
     except Exception:

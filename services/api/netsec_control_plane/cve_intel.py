@@ -219,26 +219,27 @@ def _load_curated_table() -> tuple[dict[str, Any], ...]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
         entries = payload.get("entries") if isinstance(payload, dict) else None
-        rows: list[dict[str, Any]] = []
-        for entry in entries if isinstance(entries, list) else []:
-            if not isinstance(entry, dict) or not str(entry.get("component") or ""):
-                continue
-            rows.append(
-                {
-                    "component": str(entry["component"]).strip().lower(),
-                    "versions": tuple(str(item) for item in (entry.get("versions") or ()) if str(item).strip()),
-                    "cves": tuple(
-                        {
-                            "id": str(cve.get("id") or ""),
-                            "severity": str(cve.get("severity") or "unknown"),
-                            "summary": str(cve.get("summary") or ""),
-                        }
-                        for cve in (entry.get("cves") or ())
-                        if isinstance(cve, dict) and str(cve.get("id") or "")
-                    ),
-                }
-            )
-        if rows:
+        if isinstance(entries, list):
+            # A valid (possibly empty) data file is the authoritative baseline.
+            rows: list[dict[str, Any]] = []
+            for entry in entries:
+                if not isinstance(entry, dict) or not str(entry.get("component") or ""):
+                    continue
+                rows.append(
+                    {
+                        "component": str(entry["component"]).strip().lower(),
+                        "versions": tuple(str(item) for item in (entry.get("versions") or ()) if str(item).strip()),
+                        "cves": tuple(
+                            {
+                                "id": str(cve.get("id") or ""),
+                                "severity": str(cve.get("severity") or "unknown"),
+                                "summary": str(cve.get("summary") or ""),
+                            }
+                            for cve in (entry.get("cves") or ())
+                            if isinstance(cve, dict) and str(cve.get("id") or "")
+                        ),
+                    }
+                )
             _curated_table_cache = (tuple(rows), time.time())
             return tuple(rows)
     except Exception:
@@ -337,13 +338,17 @@ def _learn_external_candidates(candidates: tuple[dict[str, Any], ...]) -> None:
     curated = _load_curated_table()
     entries = _read_learned_entries()
     changed = False
+    import re as _re
+    cve_pattern = _re.compile(r"CVE-\d{4}-\d{4,}", _re.IGNORECASE)
     for item in candidates:
         source = str(item.get("source") or "")
         if source in {"local_curated", "learned"}:
             continue
         component = str(item.get("component") or "").strip().lower()
         cve_id = str(item.get("cve_id") or "")
-        if not component or not cve_id:
+        if not component or not cve_id or not cve_pattern.fullmatch(cve_id):
+            continue
+        if len(component) > 120:
             continue
         if _component_has_cve(curated, component, cve_id):
             continue
