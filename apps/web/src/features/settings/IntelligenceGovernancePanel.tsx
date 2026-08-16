@@ -189,8 +189,8 @@ export function IntelligenceGovernancePanel() {
   const queryClient = useQueryClient();
   const [payloadClass, setPayloadClass] = useState("sqli");
   const [payloadValue, setPayloadValue] = useState("");
-  const [cveFilter, setCveFilter] = useState<StatusFilterValue>("candidate");
-  const [payloadFilter, setPayloadFilter] = useState<StatusFilterValue>("candidate");
+  const [cveFilter, setCveFilter] = useState<StatusFilterValue>("all");
+  const [payloadFilter, setPayloadFilter] = useState<StatusFilterValue>("all");
 
   const cveQuery = useQuery({
     queryKey: ["intel", "learned-cves"],

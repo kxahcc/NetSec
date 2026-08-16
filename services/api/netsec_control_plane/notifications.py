@@ -68,8 +68,14 @@ class NotificationRegistry:
 
 
 def ensure_default_notification_rules(registry: NotificationRegistry) -> tuple[NotificationRule, ...]:
-    """Seed out-of-box rules for gates, failures and budget overruns (G57)."""
+    """Seed out-of-box rules for gates and terminal failures (G57).
 
+    Tool/model call failures and per-turn deferred states are normal process
+    noise inside an Agent loop and must not pop desktop notifications (a
+    long run can emit hundreds of them).  Only events a human actually has to
+    act on notify by default: a gate waiting for approval, and a terminal
+    task failure that ended the work item.
+    """
     defaults = (
         NotificationRule(
             rule_id="gate-waiting",
@@ -78,23 +84,20 @@ def ensure_default_notification_rules(registry: NotificationRegistry) -> tuple[N
         ),
         NotificationRule(
             rule_id="task-failed",
-            event_types=(
-                "agent_runtime.worker_reported:failed",
-                "agent_runtime.tool_call_failed",
-                "agent_runtime.model_call_failed",
-            ),
+            event_types=("agent_runtime.worker_reported:failed",),
             channel="desktop",
         ),
         NotificationRule(
             rule_id="budget-exceeded",
-            event_types=("agent_runtime.tool_loop_turn:deferred",),
+            event_types=("agent_runtime.task_blocked",),
             channel="desktop",
+            enabled=False,
         ),
     )
-    existing = {rule.rule_id for rule in registry.list()}
+    # Upsert defaults so existing deployments converge to the quieter rules
+    # instead of keeping noisy pre-migration rules forever.
     for rule in defaults:
-        if rule.rule_id not in existing:
-            registry.upsert(rule)
+        registry.upsert(rule)
     return registry.list()
 
 
