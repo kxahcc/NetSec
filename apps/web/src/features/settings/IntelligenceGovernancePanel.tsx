@@ -72,11 +72,11 @@ function severityColor(severity: string | undefined): string {
   return SEVERITY_COLOR[(severity || "").toLowerCase()] || "default";
 }
 
-function sourceMeta(source: string | undefined): { label: string; color: string } {
+function sourceMeta(source: string | undefined): { label: string; color: string } | null {
   const s = (source || "").toLowerCase();
+  if (s === "baseline" || s === "local_curated") return null;
   if (s === "cve_mcp") return { label: "CVE MCP", color: "blue" };
   if (s === "knowledge") return { label: "Knowledge", color: "cyan" };
-  if (s === "local_curated") return { label: "Baseline", color: "default" };
   if (s === "operator") return { label: "Operator", color: "green" };
   return { label: source || "-", color: "default" };
 }
@@ -184,6 +184,28 @@ function actionButtons(
   );
 }
 
+function BatchApproveButton({
+  selectedCount,
+  onApprove,
+  L,
+}: {
+  selectedCount: number;
+  onApprove: () => void;
+  L: (key: string, params?: Record<string, string | number | boolean>) => string;
+}) {
+  if (selectedCount === 0) return null;
+  return (
+    <Popconfirm
+      title={L("intel.batchApproveConfirm", { count: selectedCount })}
+      onConfirm={onApprove}
+    >
+      <Button size="small" type="primary" icon={<CheckOutlined />}>
+        {L("intel.batchApprove", { count: selectedCount })}
+      </Button>
+    </Popconfirm>
+  );
+}
+
 export function IntelligenceGovernancePanel() {
   const { L } = useI18n();
   const queryClient = useQueryClient();
@@ -191,6 +213,8 @@ export function IntelligenceGovernancePanel() {
   const [payloadValue, setPayloadValue] = useState("");
   const [cveFilter, setCveFilter] = useState<StatusFilterValue>("all");
   const [payloadFilter, setPayloadFilter] = useState<StatusFilterValue>("all");
+  const [selectedCveKeys, setSelectedCveKeys] = useState<React.Key[]>([]);
+  const [selectedPayloadKeys, setSelectedPayloadKeys] = useState<React.Key[]>([]);
 
   const cveQuery = useQuery({
     queryKey: ["intel", "learned-cves"],
@@ -204,6 +228,8 @@ export function IntelligenceGovernancePanel() {
   });
 
   const refresh = useCallback(() => {
+    setSelectedCveKeys([]);
+    setSelectedPayloadKeys([]);
     void queryClient.refetchQueries({ queryKey: ["intel"] });
   }, [queryClient]);
 
@@ -256,6 +282,36 @@ export function IntelligenceGovernancePanel() {
     [refresh],
   );
 
+  const batchApproveCves = useCallback(async () => {
+    let ok = 0;
+    let failed = 0;
+    for (const id of selectedCveKeys) {
+      try {
+        await api.approveLearnedCve(String(id));
+        ok += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    message.success(L("intel.batchApproved", { ok, failed }));
+    refresh();
+  }, [selectedCveKeys, refresh]);
+
+  const batchApprovePayloads = useCallback(async () => {
+    let ok = 0;
+    let failed = 0;
+    for (const id of selectedPayloadKeys) {
+      try {
+        await api.approveLearnedPayload(String(id));
+        ok += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    message.success(L("intel.batchApproved", { ok, failed }));
+    refresh();
+  }, [selectedPayloadKeys, refresh]);
+
   const submitPayload = useCallback(async () => {
     const value = payloadValue.trim();
     if (!value) {
@@ -294,7 +350,7 @@ export function IntelligenceGovernancePanel() {
       {
         title: L("intel.col.component"),
         key: "component",
-        width: 180,
+        width: 170,
         render: (_, row) => (
           <Space direction="vertical" size={2}>
             <Typography.Text strong>{row.component}</Typography.Text>
@@ -315,20 +371,16 @@ export function IntelligenceGovernancePanel() {
         key: "cves",
         render: (_, row) => (
           <Space direction="vertical" size={4} style={{ width: "100%" }}>
-            {(row.cves || []).map((c) => {
-              const meta = sourceMeta(row.source);
-              return (
-                <Space key={c.id} size={4} wrap>
-                  <Tag color="red">{c.id}</Tag>
-                  <Tag color={severityColor(c.severity)}>{c.severity || "-"}</Tag>
-                  <Typography.Text type="secondary" ellipsis={{ tooltip: c.summary || "" }} style={{ maxWidth: 320 }}>
-                    {(c.summary || "").slice(0, 90) || "-"}
-                  </Typography.Text>
-                  <CopyButton text={c.id} L={L} />
-                  <Tag color={meta.color}>{meta.label}</Tag>
-                </Space>
-              );
-            })}
+            {(row.cves || []).map((c) => (
+              <Space key={c.id} size={4} wrap>
+                <Tag color="red">{c.id}</Tag>
+                <Tag color={severityColor(c.severity)}>{c.severity || "-"}</Tag>
+                <Typography.Text type="secondary" ellipsis={{ tooltip: c.summary || "" }} style={{ maxWidth: 320 }}>
+                  {(c.summary || "").slice(0, 90) || "-"}
+                </Typography.Text>
+                <CopyButton text={c.id} L={L} />
+              </Space>
+            ))}
           </Space>
         ),
       },
@@ -368,15 +420,6 @@ export function IntelligenceGovernancePanel() {
         ),
       },
       {
-        title: L("intel.col.source"),
-        dataIndex: "source",
-        width: 110,
-        render: (v: string) => {
-          const meta = sourceMeta(v);
-          return <Tag color={meta.color}>{meta.label}</Tag>;
-        },
-      },
-      {
         title: L("intel.col.status"),
         dataIndex: "status",
         width: 90,
@@ -394,6 +437,17 @@ export function IntelligenceGovernancePanel() {
     ],
     [approvePayload, rejectPayload],
   );
+
+  const cveRowSelection = {
+    selectedRowKeys: selectedCveKeys,
+    onChange: setSelectedCveKeys,
+    getCheckboxProps: (row: LearnedCveEntry) => ({ disabled: (row.status || "candidate") === "approved" }),
+  };
+  const payloadRowSelection = {
+    selectedRowKeys: selectedPayloadKeys,
+    onChange: setSelectedPayloadKeys,
+    getCheckboxProps: (row: LearnedPayloadEntry) => ({ disabled: (row.status || "candidate") === "approved" }),
+  };
 
   return (
     <Space direction="vertical" style={{ width: "100%" }} size="middle">
@@ -413,11 +467,16 @@ export function IntelligenceGovernancePanel() {
           <Typography.Text code>configs/cve-curated.json</Typography.Text>
           {L("intel.baselineCve")}
         </Typography.Paragraph>
-        <div style={{ marginBottom: 12 }}>
+        <div style={{ marginBottom: 12, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <StatsBar
             total={allCveEntries.length}
             candidates={cveCandidates.length}
             approved={allCveEntries.length - cveCandidates.length}
+            L={L}
+          />
+          <BatchApproveButton
+            selectedCount={selectedCveKeys.length}
+            onApprove={batchApproveCves}
             L={L}
           />
         </div>
@@ -428,22 +487,40 @@ export function IntelligenceGovernancePanel() {
             columns={cveColumns}
             dataSource={cveEntries}
             pagination={{ pageSize: 8 }}
+            rowSelection={cveRowSelection}
             expandable={{
               expandedRowRender: (row) => (
-                <Space direction="vertical" size={4} style={{ width: "100%" }}>
+                <div style={{ padding: "4px 8px" }}>
+                  <Typography.Text type="secondary" style={{ display: "block", marginBottom: 8 }}>
+                    {L("intel.col.component")}: <Typography.Text strong>{row.component}</Typography.Text>
+                    {(row.versions || []).map((v) => (
+                      <Tag key={v} color="purple" style={{ marginLeft: 8 }}>
+                        {v}
+                      </Tag>
+                    ))}
+                  </Typography.Text>
                   {(row.cves || []).map((c) => (
-                    <div key={c.id}>
-                      <Space size={6} wrap>
-                        <Tag color="red">{c.id}</Tag>
+                    <div
+                      key={c.id}
+                      style={{
+                        border: "1px solid #f0f0f0",
+                        borderRadius: 8,
+                        padding: "8px 12px",
+                        marginBottom: 8,
+                        background: "#fafafa",
+                      }}
+                    >
+                      <Space size={6} wrap style={{ marginBottom: 4 }}>
+                        <Typography.Text strong>{c.id}</Typography.Text>
                         <Tag color={severityColor(c.severity)}>{c.severity || "-"}</Tag>
                         <CopyButton text={c.id} L={L} />
                       </Space>
-                      <Typography.Paragraph type="secondary" style={{ marginBottom: 0, marginTop: 4 }}>
+                      <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
                         {c.summary || L("intel.noSummary")}
                       </Typography.Paragraph>
                     </div>
                   ))}
-                </Space>
+                </div>
               ),
             }}
           />
@@ -489,11 +566,16 @@ export function IntelligenceGovernancePanel() {
         <Typography.Paragraph type="secondary" style={{ marginTop: 4 }}>
           {L("intel.customClassHint")}
         </Typography.Paragraph>
-        <div style={{ marginBottom: 12 }}>
+        <div style={{ marginBottom: 12, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <StatsBar
             total={allPayloadEntries.length}
             candidates={payloadCandidates.length}
             approved={allPayloadEntries.length - payloadCandidates.length}
+            L={L}
+          />
+          <BatchApproveButton
+            selectedCount={selectedPayloadKeys.length}
+            onApprove={batchApprovePayloads}
             L={L}
           />
         </div>
@@ -504,24 +586,29 @@ export function IntelligenceGovernancePanel() {
             columns={payloadColumns}
             dataSource={payloadEntries}
             pagination={{ pageSize: 8 }}
+            rowSelection={payloadRowSelection}
             expandable={{
               expandedRowRender: (row) => (
-                <Space direction="vertical" size={4} style={{ width: "100%" }}>
-                  <Space size={4}>
+                <div style={{ padding: "4px 8px" }}>
+                  <Space size={6} wrap style={{ marginBottom: 8 }}>
                     <Tag color="blue">{row.payload_class}</Tag>
+                    {row.name ? <Typography.Text strong>{row.name}</Typography.Text> : null}
                     <CopyButton text={row.value} L={L} />
                   </Space>
-                  <Typography.Paragraph
+                  <div
                     style={{
-                      marginBottom: 0,
+                      border: "1px solid #f0f0f0",
+                      borderRadius: 8,
+                      padding: "8px 12px",
+                      background: "#fafafa",
                       fontFamily: "SFMono-Regular, Consolas, monospace",
-                      wordBreak: "break-all",
                       whiteSpace: "pre-wrap",
+                      wordBreak: "break-all",
                     }}
                   >
                     {row.value}
-                  </Typography.Paragraph>
-                </Space>
+                  </div>
+                </div>
               ),
             }}
           />
