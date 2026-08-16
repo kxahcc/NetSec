@@ -441,7 +441,8 @@ curl -s -X POST http://127.0.0.1:8000/engagements -H 'Content-Type: application/
 | 工具面 | 预检全部计划工具可用，ZAP/浏览器等可选能力就绪 |
 | MCP | 三个连接器可 probe、审核、启用并实际调用 |
 | OOB 回调服务 | `interaction_start` 返回 HTTP/LDAP 地址，跨主机回调可命中，`interaction_poll` 取回记录 |
-| CVE 基线 | `cve_lookup` 命中确定性基线；外部命中自动进入学习候选，admin 可审核批准 |
+| CVE 基线 | `cve_lookup` 命中确定性基线；外部命中自动进入学习候选，admin 可审核批准（批准写入基线文件） |
+| Payload 基线 | `payload_generate` 命中数据文件基线；admin 可在“设置 > 情报治理”提交/审批新 payload，批准写入基线 |
 | 一键摄入 | `root_urls` 一次调用完成授权+批准+Stage1 启动 |
 | Stage 1 | 发现代→评估代→摘要顺序正确，覆盖状态与关联簇可见 |
 | Stage 2 | 通道验证与 L1–L5 走通，Evidence Judge 与独立复核生效 |
