@@ -25,7 +25,8 @@ def test_curated_lookup_matches_known_vulnerable_versions() -> None:
     assert lookup_cve_candidates("unknown-component", "1.0") == ()
 
 
-def test_curated_lookup_extends_with_knowledge_source() -> None:
+def test_curated_lookup_extends_with_knowledge_source(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("NETSEC_CVE_LEARNED_PATH", str(tmp_path / "cve-learned.json"))
     calls: list[tuple[str, str]] = []
 
     def knowledge_lookup(component: str, version: str) -> list[dict]:
@@ -40,6 +41,39 @@ def test_curated_lookup_extends_with_knowledge_source() -> None:
     assert calls == [("custom-app", "9.9")]
     assert results[0]["cve_id"] == "CVE-2099-0001"
     assert results[0]["source"] == "knowledge"
+
+
+def test_external_lookup_auto_learns_and_approved_entries_join_baseline(tmp_path, monkeypatch) -> None:
+    from netsec_control_plane.cve_intel import (
+        _read_learned_entries,
+        _write_learned_entries,
+        lookup_cve_candidates,
+    )
+
+    monkeypatch.setenv("NETSEC_CVE_LEARNED_PATH", str(tmp_path / "cve-learned.json"))
+
+    def knowledge_lookup(component: str, version: str) -> list[dict]:
+        return [{"cve_id": "CVE-2099-0002", "severity": "critical", "summary": "external-only"}]
+
+    # first lookup: external candidate is persisted as a candidate
+    results = lookup_cve_candidates("custom-lib", "2.1", knowledge_lookup=knowledge_lookup)
+    assert results[0]["cve_id"] == "CVE-2099-0002"
+    learned = _read_learned_entries()
+    assert any(
+        e["component"] == "custom-lib" and e["cves"][0]["id"] == "CVE-2099-0002" and e["status"] == "candidate"
+        for e in learned
+    )
+
+    # candidate-only entries do not yet join the baseline
+    assert lookup_cve_candidates("custom-lib", "2.1") == ()
+
+    # after operator approval the entry joins the deterministic baseline
+    for entry in learned:
+        entry["status"] = "approved"
+    _write_learned_entries(learned)
+    approved = lookup_cve_candidates("custom-lib", "2.1")
+    assert {item["cve_id"] for item in approved} == {"CVE-2099-0002"}
+    assert approved[0]["source"] == "knowledge"
 
 
 def test_cve_intel_store_caches_lookup(tmp_path: Path) -> None:

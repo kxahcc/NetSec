@@ -620,6 +620,8 @@ from .cve_intel import (
     CveIntelStore,
     CveLookupRequest,
     CveLookupResponse,
+    _read_learned_entries,
+    _write_learned_entries,
 )
 from .zap_bridge import (
     ZapApiClient,
@@ -16262,6 +16264,33 @@ def create_app(
             "candidates": candidates,
             "count": len(candidates),
         }
+
+    @app.get("/cve-intel/learned")
+    def list_learned_cve_entries() -> dict[str, Any]:
+        _require_admin()
+        entries = _read_learned_entries()
+        return {"entries": entries, "count": len(entries)}
+
+    @app.post("/cve-intel/learned/{entry_id}:approve")
+    def approve_learned_cve_entry(entry_id: str) -> dict[str, Any]:
+        _require_admin()
+        entries = _read_learned_entries()
+        target = next((e for e in entries if e.get("entry_id") == entry_id), None)
+        if target is None:
+            raise ContractViolation(f"unknown learned CVE entry {entry_id}")
+        target["status"] = "approved"
+        target["reviewed_at"] = datetime.now(timezone.utc).isoformat()
+        target["reviewed_by"] = "operator"
+        _write_learned_entries(entries)
+        return {"entry_id": entry_id, "status": "approved"}
+
+    @app.post("/cve-intel/learned/{entry_id}:reject")
+    def reject_learned_cve_entry(entry_id: str) -> dict[str, Any]:
+        _require_admin()
+        entries = _read_learned_entries()
+        entries = [e for e in entries if e.get("entry_id") != entry_id]
+        _write_learned_entries(entries)
+        return {"entry_id": entry_id, "status": "rejected"}
 
     @app.post(
         "/engagements/{engagement_id}/stage-gates:evaluate",

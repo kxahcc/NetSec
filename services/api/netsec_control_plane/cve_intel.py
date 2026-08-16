@@ -9,17 +9,23 @@ through Stage 2.  Lookups are cached per engagement to avoid repeated cost.
 from __future__ import annotations
 
 import json
+import os
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+import hashlib
 
 
 CVE_INTEL_SCHEMA_VERSION = "netsec.cve_intel/1"
 CACHE_TTL_SECONDS = 24 * 3600
+CURATED_TABLE_PATH = Path("configs/cve-curated.json")
+LEARNED_CVE_PATH = Path("runtime/state/cve-learned.json")
+_curated_table_cache: tuple[tuple[dict[str, Any], ...], float] | None = None
 
 
 class CveCandidate(BaseModel):
@@ -186,28 +192,181 @@ class CveIntelStore:
         temporary.replace(self.path)
 
 
+def _load_curated_table() -> tuple[dict[str, Any], ...]:
+    """Load the reviewed CVE baseline from configs/cve-curated.json.
+
+    The baseline is a data file (not code) so the system can maintain it:
+    learned external mappings are reviewed and written back here by the
+    operator, or stay in the learned store until approved.  Falls back to the
+    embedded table when the file is missing or malformed."""
+    global _curated_table_cache
+    now = time.time()
+    if _curated_table_cache is not None:
+        rows, loaded_at = _curated_table_cache
+        try:
+            mtime = CURATED_TABLE_PATH.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        if now - loaded_at < 60.0 and mtime <= loaded_at:
+            return rows
+    try:
+        payload = json.loads(CURATED_TABLE_PATH.read_text(encoding="utf-8"))
+        entries = payload.get("entries") if isinstance(payload, dict) else None
+        rows: list[dict[str, Any]] = []
+        for entry in entries if isinstance(entries, list) else []:
+            if not isinstance(entry, dict) or not str(entry.get("component") or ""):
+                continue
+            rows.append(
+                {
+                    "component": str(entry["component"]).strip().lower(),
+                    "versions": tuple(str(item) for item in (entry.get("versions") or ()) if str(item).strip()),
+                    "cves": tuple(
+                        {
+                            "id": str(cve.get("id") or ""),
+                            "severity": str(cve.get("severity") or "unknown"),
+                            "summary": str(cve.get("summary") or ""),
+                        }
+                        for cve in (entry.get("cves") or ())
+                        if isinstance(cve, dict) and str(cve.get("id") or "")
+                    ),
+                }
+            )
+        if rows:
+            _curated_table_cache = (tuple(rows), time.time())
+            return tuple(rows)
+    except Exception:
+        pass
+    _curated_table_cache = (_CURATED_CVE_TABLE, time.time())
+    return _CURATED_CVE_TABLE
+
+
+def _learned_path() -> Path:
+    """Learned CVE store location, overridable for tests/installations."""
+    override = os.environ.get("NETSEC_CVE_LEARNED_PATH")
+    return Path(override).expanduser() if override else LEARNED_CVE_PATH
+
+
+def _read_learned_entries() -> list[dict[str, Any]]:
+    """Read auto-learned external component->CVE mappings (candidate/approved)."""
+    path = _learned_path()
+    if not path.is_file():
+        return []
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    return [item for item in (payload if isinstance(payload, list) else []) if isinstance(item, dict)]
+
+
+def _write_learned_entries(entries: list[dict[str, Any]]) -> None:
+    path = _learned_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(f"{path.suffix}.tmp")
+    temporary.write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        temporary.replace(path)
+    except PermissionError:
+        path.write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _component_has_cve(rows: tuple[dict[str, Any], ...], component: str, cve_id: str) -> bool:
+    component_key = component.strip().lower()
+    for row in rows:
+        if row["component"] != component_key:
+            continue
+        if any(str(cve.get("id") or "") == cve_id for cve in row["cves"]):
+            return True
+    return False
+
+
+def _learn_external_candidates(candidates: tuple[dict[str, Any], ...]) -> None:
+    """Auto-maintain the baseline: persist external CVE mappings the curated
+    table does not yet know, so the next lookup of the same component is fast,
+    offline and deterministic without hand-editing code."""
+    curated = _load_curated_table()
+    entries = _read_learned_entries()
+    changed = False
+    for item in candidates:
+        source = str(item.get("source") or "")
+        if source in {"local_curated", "learned"}:
+            continue
+        component = str(item.get("component") or "").strip().lower()
+        cve_id = str(item.get("cve_id") or "")
+        if not component or not cve_id:
+            continue
+        if _component_has_cve(curated, component, cve_id):
+            continue
+        existing = next(
+            (
+                e
+                for e in entries
+                if str(e.get("component") or "").strip().lower() == component
+                and any(str(c.get("id") or "") == cve_id for c in (e.get("cves") or ()))
+            ),
+            None,
+        )
+        if existing is not None:
+            continue
+        entries.append(
+            {
+                "entry_id": f"learned-{hashlib.sha256(f'{component}:{cve_id}'.encode()).hexdigest()[:16]}",
+                "component": component,
+                "versions": [str(item.get("version") or "")] if str(item.get("version") or "") else [],
+                "cves": [
+                    {
+                        "id": cve_id,
+                        "severity": str(item.get("severity") or "unknown"),
+                        "summary": str(item.get("summary") or "")[:1200],
+                    }
+                ],
+                "source": source,
+                "status": "candidate",
+                "learned_at": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+        changed = True
+    if changed:
+        _write_learned_entries(entries)
+
+
 def lookup_cve_candidates(
     component: str,
     version: str,
     *,
     knowledge_lookup: Callable[[str, str], list[dict[str, Any]]] | None = None,
 ) -> tuple[dict[str, Any], ...]:
-    """Return CVE candidates from the curated table and optional knowledge source."""
+    """Return CVE candidates from the reviewed baseline (curated + approved
+    learned) and optional knowledge source."""
 
     component_key = component.strip().lower()
     version_key = version.strip()
     results: list[dict[str, Any]] = []
-    for row in _CURATED_CVE_TABLE:
+    table_rows = _load_curated_table()
+    approved_learned = [
+        entry for entry in _read_learned_entries() if str(entry.get("status") or "") == "approved"
+    ]
+    baseline_rows = list(table_rows)
+    for entry in approved_learned:
+        baseline_rows.append(
+            {
+                "component": str(entry.get("component") or "").strip().lower(),
+                "versions": tuple(str(item) for item in (entry.get("versions") or ()) if str(item)),
+                "cves": tuple(dict(cve) for cve in (entry.get("cves") or ()) if isinstance(cve, dict)),
+                "source": str(entry.get("source") or "learned"),
+            }
+        )
+    for row in baseline_rows:
         if row["component"] != component_key:
             continue
         if any(_version_matches(version_key, prefix) for prefix in row["versions"]):
+            row_source = str(row.get("source") or "local_curated")
             for cve in row["cves"]:
                 results.append(
                     {
                         "cve_id": cve["id"],
                         "severity": cve["severity"],
                         "summary": cve["summary"],
-                        "source": "local_curated",
+                        "source": row_source,
                         "confidence": "medium",
                     }
                 )
@@ -226,8 +385,11 @@ def lookup_cve_candidates(
                     "summary": str(item.get("summary") or "")[:1200],
                     "source": str(item.get("source") or "knowledge"),
                     "confidence": str(item.get("confidence") or "low"),
+                    "component": component_key,
+                    "version": version_key,
                 }
             )
+    _learn_external_candidates(tuple(results))
     return tuple(results)
 
 
