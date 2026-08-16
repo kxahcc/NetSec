@@ -317,7 +317,7 @@ Rules of Engagement（RoE）为真实目标绑定持久授权：范围根与拒�
 ## 9.1 OOB 回调服务与通用 payload
 
 - 内置 OOB 回调服务随控制面启动：HTTP（19090）用于 SSRF/XXE/盲 XSS/命令注入出网，LDAP（1389）用于 JNDI/Log4Shell/Fastjson/WebLogic JNDI 回调，DNS（53，可选）用于 DNS-only 回连；`interaction_start` 返回 `callback_url` / `ldap_callback_url` / DNS 域，Agent 按漏洞类自主选择并构造 payload，`interaction_poll` 以 token 匹配取回回调证据。
-- `payload_generate` 按漏洞类（SQLi/XSS/command/SSTI/traversal/XXE/SSRF/redirect/upload/IDOR/JWT）生成有界、带编码的 payload 集，供 Agent 在攻击通道上组合测试，不依赖具体 CVE 条目。
+- `payload_generate` 按漏洞类（SQLi/XSS/command/SSTI/traversal/XXE/SSRF/redirect/upload/IDOR/JWT）生成有界、带编码的 payload 集，供 Agent 在攻击通道上组合测试，不依赖具体 CVE 条目；payload 基线为数据文件（`configs/payload-library.json`），运行时有效的新 payload 可沉淀为学习候选（`runtime/state/payload-learned.json`），admin 审批后固化进基线——系统测得越多越强，无需手写维护。
 - 指纹→CVE 闭环中的本地基线（`configs/cve-curated.json`）是缓存/加速层：外部查询命中的新映射自动沉淀为学习候选（`runtime/state/cve-learned.json`），admin 审核后并入基线，系统随使用自维护。
 
 ## 10. Knowledge 与知识图谱

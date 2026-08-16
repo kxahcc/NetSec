@@ -534,6 +534,10 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 
 创建 Engagement 时可直接提供 `root_urls`（如 `POST /engagements {"root_urls": ["http://target/login.php"]}`）：系统把 URL 归一化加入授权范围、ingest 为 URL 资产并立即批准（operator 显式授权），随后在后台启动 Stage1 Web 攻击面评估。相比“手动 ingest + approve + probe + graph”四步，一次 API 调用即进入完整流程；URL 资产与域名/IP 资产同样进入 Host Handoff 与 Stage2 隔离 run。
 
+### 8.1.2 漏洞类 payload 库（自维护）
+
+`payload_generate` 提供按漏洞类（SQLi/XSS/命令注入/SSTI/路径穿越/XXE/SSRF/开放重定向/上传/IDOR/JWT）生成的有界 payload 集（带 url/upper/unicode 编码变体），作为 Agent 组合测试的通用起点；真正的上下文定制由 Agent 结合工具自行构造（实测：Shellshock 的 `() { :; }`、JNDI 的 `${jndi:ldap://...}` 均由模型自主生成，不在库内）。payload 基线为数据文件（`configs/payload-library.json`），运行时有效的新 payload 可沉淀为学习候选（`runtime/state/payload-learned.json`），admin 审批后固化进基线——与 CVE 基线同一“审批即基线”语义，系统随真实使用自增长。
+
 ### 8.2 工具注册表与执行治理
 
 **注册表契约**：`configs/tool-registry.yaml` 声明经过审核的 adapter contract——语义参数、目标类型、阶段、风险、超时、parser、重试与动态策略；未注册二进制不会成为结构化 Tool，避免模型调用幻影工具。
