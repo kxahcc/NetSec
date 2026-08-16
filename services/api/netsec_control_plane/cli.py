@@ -389,6 +389,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Fail the task when the configured model provider is unavailable instead of falling back to dry-run LLM.",
     )
     parser.add_argument(
+        "--interaction-callback-host",
+        default=os.getenv("NETSEC_V2_INTERACTION_CALLBACK_HOST", "127.0.0.1"),
+        help="Bind address for the OOB interaction/callback listener (0.0.0.0 when lab targets are on other hosts).",
+    )
+    parser.add_argument(
         "--interaction-callback-port",
         type=int,
         default=int(os.getenv("NETSEC_V2_INTERACTION_CALLBACK_PORT", "19090")),
@@ -507,6 +512,7 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         agent_worker_max_turns_per_task=args.agent_worker_max_turns,
         agent_worker_max_total_turns_per_task=args.agent_worker_max_total_turns,
         agent_worker_execute_tools=args.agent_worker_execute_tools,
+        interaction_callback_host=args.interaction_callback_host,
         interaction_callback_port=args.interaction_callback_port,
         interaction_callback_public_url=args.interaction_callback_public_url,
         interaction_callback_dns_domain=args.interaction_callback_dns_domain,
