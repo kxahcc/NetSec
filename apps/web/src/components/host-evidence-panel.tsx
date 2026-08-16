@@ -28,6 +28,7 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
   const [handoffOpen, setHandoffOpen] = useState(false);
   const {
     hostModelReady,
+    runAgentTask,
     selectedSkillRefs,
     selectedHostRun,
     hostRunTargetLabel,
@@ -155,6 +156,49 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
               <p>{hostActionHint}</p>
             </div>
           </div>
+
+          {runAgentTask ? (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 8,
+                alignItems: "center",
+                padding: "8px 10px",
+                borderRadius: 8,
+                background: "var(--panel-bg, #1b1f27)",
+                border: "1px solid rgba(255,255,255,0.08)",
+                marginBottom: 10,
+                fontSize: 12,
+              }}
+            >
+              <strong style={{ marginRight: 4 }}>Run Agent</strong>
+              <Badge tone={runtimeTaskTone(runAgentTask.status)}>
+                {hostStatusLabel(runAgentTask.status, L)}
+              </Badge>
+              <span>
+                {L("ui.currentNode")}:
+                {hostPhaseLabel(String(runAgentTask.metadata?.host_stage_node || runAgentTask.phase), L)}
+              </span>
+              <span>
+                {L("ui.leaseStatus")}: {runAgentTask.lease ? runAgentTask.lease.status : L("ui.none")}
+              </span>
+              <span>
+                {L("ui.heartbeat")}: {runAgentTask.lease?.heartbeat_count ?? 0}
+              </span>
+              <span>
+                {L("ui.turns")}: {String(runAgentTask.metadata?.total_turns_consumed ?? 0)}
+              </span>
+              <span>
+                {L("generated.evidence.fe46ceba")}：{runAgentTask.evidence_refs.length}
+              </span>
+              {runAgentTask.next_action ? (
+                <span style={{ color: "var(--text-secondary, #9aa4b2)", maxWidth: 420, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {runAgentTask.next_action}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
 
           {selectedHostRun ? (
             <div className="host-proof-console">

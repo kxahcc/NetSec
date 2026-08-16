@@ -875,6 +875,40 @@ def test_adapter_argument_normalization_handles_common_llm_variants(
             assert "/usr/share/wordlists/dirb/common.txt" in output.command
 
 
+def test_ffuf_inline_wordlist_is_materialized_to_temp_file() -> None:
+    """A model-provided inline list must not become a literal file path."""
+    from agent.core.executor import _build_ffuf_content_discovery
+    from agent.core.tool_registry import ToolRegistry
+
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    tool = registry.get("ffuf_content_discovery")
+    command = _build_ffuf_content_discovery(
+        tool,
+        {"url_template": "http://192.168.78.130/FUZZ", "wordlist": ["admin", "config", "backup"]},
+    )
+    assert command[0] == "ffuf"
+    wordlist_path = command[command.index("-w") + 1]
+    assert Path(wordlist_path).name.startswith("netsec-ffuf-wordlist-")
+    assert "['" not in wordlist_path
+    assert Path(wordlist_path).read_text(encoding="utf-8").splitlines() == ["admin", "config", "backup"]
+
+    # comma-separated string also materialized
+    command2 = _build_ffuf_content_discovery(
+        tool,
+        {"url_template": "http://192.168.78.130/FUZZ", "wordlist": "admin,config,backup"},
+    )
+    wordlist_path2 = command2[command2.index("-w") + 1]
+    assert Path(wordlist_path2).name.startswith("netsec-ffuf-wordlist-")
+    assert Path(wordlist_path2).read_text(encoding="utf-8").splitlines() == ["admin", "config", "backup"]
+
+    # a real path stays a path
+    command3 = _build_ffuf_content_discovery(
+        tool,
+        {"url_template": "http://192.168.78.130/FUZZ", "wordlist": "/usr/share/wordlists/dirb/common.txt"},
+    )
+    assert command3[command3.index("-w") + 1] == "/usr/share/wordlists/dirb/common.txt"
+
+
 def test_httpx_tech_detect_falls_back_offline_with_note(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2455,3 +2489,98 @@ def test_chain_validation_tools_registered_and_built() -> None:
     assert hydra_plan.argv[0] == "hydra"
     assert "-L" in hydra_plan.argv
     assert "/tmp/users.txt" in hydra_plan.argv
+
+
+def test_sqlmap_adapter_accepts_authenticated_request_context() -> None:
+    """The sqlmap adapter must express method/data/cookie/headers so the model
+    can validate CSRF-protected authenticated forms instead of falling back to
+    hand-written curl/bash."""
+    import sys
+    from pathlib import Path as P
+    sys.path.insert(0, str(P(__file__).resolve().parents[2] / "agent"))
+    from core.executor import _build_command_template
+    from core.tool_discovery import REGISTRATION_TEMPLATES
+
+    tool = REGISTRATION_TEMPLATES["sqlmap"]
+    plan = _build_command_template(
+        type("ToolSpec", (), {"id": "sqlmap_safe_probe", "binary": "sqlmap", "policy": tool["policy"]})(),
+        {
+            "url": "http://target/login.php",
+            "method": "POST",
+            "data": "username=admin&password=pass&user_token=abc",
+            "cookie": "PHPSESSID=deadbeef; security=low",
+            "headers": "X-Requested-With: XMLHttpRequest",
+            "level": 1,
+            "risk": 1,
+        },
+    )
+    argv = plan.argv
+    assert "--method" in argv and "POST" in argv
+    assert "--data" in argv and "username=admin" in argv[argv.index("--data") + 1]
+    assert "--cookie" in argv and "PHPSESSID=deadbeef" in argv[argv.index("--cookie") + 1]
+    assert "--headers" in argv
+    # cookie is redacted from display
+    display = " ".join(plan.display_argv)
+    assert "PHPSESSID=deadbeef" not in display
+
+
+def test_sqlmap_adapter_accepts_headers_as_object() -> None:
+    """Schema generators describe headers as an object; the template adapter
+    must render it as sqlmap-compatible "Key: Value" newline-separated lines."""
+    import sys
+    from pathlib import Path as P
+    sys.path.insert(0, str(P(__file__).resolve().parents[2] / "agent"))
+    from core.executor import _build_command_template
+    from core.tool_discovery import REGISTRATION_TEMPLATES
+
+    tool = REGISTRATION_TEMPLATES["sqlmap"]
+    plan = _build_command_template(
+        type("ToolSpec", (), {"id": "sqlmap_safe_probe", "binary": "sqlmap", "policy": tool["policy"]})(),
+        {
+            "url": "http://target/login.php",
+            "method": "POST",
+            "data": "username=admin&password=pass&user_token=abc",
+            "cookie": "PHPSESSID=deadbeef; security=low",
+            "headers": {"X-Requested-With": "XMLHttpRequest", "Referer": "http://target/"},
+            "level": 1,
+            "risk": 1,
+        },
+    )
+    argv = plan.argv
+    header_idx = argv.index("--headers")
+    header_value = argv[header_idx + 1]
+    assert "X-Requested-With: XMLHttpRequest" in header_value
+    assert "Referer: http://target/" in header_value
+    display = " ".join(plan.display_argv)
+    assert "PHPSESSID=deadbeef" not in display
+
+
+def test_ffuf_and_nuclei_adapters_accept_headers_and_cookie() -> None:
+    import sys
+    from pathlib import Path as P
+    sys.path.insert(0, str(P(__file__).resolve().parents[2] / "agent"))
+    from core.executor import _build_ffuf_content_discovery, _build_nuclei_safe_templates
+    from core.tool_discovery import REGISTRATION_TEMPLATES
+
+    ffuf = type("ToolSpec", (), {"id": "ffuf_content_discovery", "binary": "ffuf", "policy": {}})()
+    ffuf_cmd = _build_ffuf_content_discovery(
+        ffuf,
+        {
+            "url_template": "http://target/config/FUZZ",
+            "wordlist": ["admin", "backup"],
+            "method": "GET",
+            "headers": "Authorization: Bearer x",
+            "cookie": "session=abc",
+        },
+    )
+    assert "-X" in ffuf_cmd and "GET" in ffuf_cmd
+    assert "-H" in ffuf_cmd and "Authorization: Bearer x" in ffuf_cmd
+    assert "-b" in ffuf_cmd and "session=abc" in ffuf_cmd
+
+    nuclei = type("ToolSpec", (), {"id": "nuclei_safe_templates", "binary": "nuclei", "policy": {}})()
+    nuclei_cmd = _build_nuclei_safe_templates(
+        nuclei,
+        {"target": "http://target", "headers": "X-Test: 1", "cookie": "session=abc"},
+    )
+    assert "-H" in nuclei_cmd and "X-Test: 1" in nuclei_cmd
+    assert "Cookie: session=abc" in nuclei_cmd

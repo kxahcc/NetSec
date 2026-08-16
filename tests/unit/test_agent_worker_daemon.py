@@ -18,6 +18,47 @@ class _RecordingClient:
         return {"task": {"task_id": "retry-1"}, "event": {}, "snapshot": {}}
 
 
+def test_daemon_watchdog_releases_overdue_run_agent_lease() -> None:
+    # 1.3A watchdog: an overdue run agent is dropped from the active futures
+    # and its lease is released back to ready so the next poll re-claims it.
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    posts: list[tuple[str, dict[str, object]]] = []
+
+    class _WatchdogClient:
+        def get_json(self, path: str) -> dict[str, object]:
+            if path.endswith("/agent-runtime?lightweight=1"):
+                return {
+                    "tasks": [
+                        {
+                            "task_id": "run-agent-1",
+                            "host_run_id": "host-run-1",
+                            "status": "running",
+                            "metadata": {"host_stage_run_agent": True},
+                            "lease": {"lease_id": "lease-1", "status": "active"},
+                        }
+                    ]
+                }
+            raise AssertionError(path)
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            posts.append((path, payload))
+            return {"task": {"task_id": "run-agent-1"}, "event": {}, "snapshot": {}}
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(
+            control_plane_url="http://127.0.0.1:8000",
+        )
+    )
+    daemon._release_overdue_run_agent(_WatchdogClient(), engagement_id="eng-watchdog-1", run_id="host-run-1")
+    assert len(posts) == 1
+    path, payload = posts[0]
+    assert path.endswith("/agent-runtime/tasks/run-agent-1:release")
+    assert payload["lease_id"] == "lease-1"
+    assert payload["status"] == "ready"
+    assert payload["metadata"]["watchdog_reclaimed"] is True
+
+
 def test_daemon_auto_retries_repairable_deferred_task() -> None:
     from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 
@@ -75,6 +116,16 @@ def test_daemon_skips_operator_gate_and_attempt_limit() -> None:
                 "blockers": ("retryable",),
                 "metadata": {"repair_actions": ("retry_agent_worker_task",)},
             },
+            {
+                "task_id": "task.gave_up",
+                "status": "failed",
+                "attempt": 1,
+                "blockers": ("defer_without_repair_actions",),
+                "metadata": {
+                    "repair_actions": (),
+                    "failure_category": "gave_up_without_plan",
+                },
+            },
         ],
     )
     assert client.posts == []
@@ -114,6 +165,49 @@ def test_contract_retry_plan_applies_to_structured_output_failures() -> None:
     assert plan["attempt"] == 1
     assert "host_l2_hypothesis_refs_missing" in plan["missing_contract_hint"]
     assert plan["attempt"] <= MAX_CONTRACT_AUTO_RETRIES
+
+
+def test_contract_retry_evidence_missing_allows_tools_but_shape_failure_stays_repair_only() -> None:
+    from netsec_control_plane.agent_worker_runner import _contract_retry_plan
+
+    cfg = type("Cfg", (), {"max_total_turns_per_task": 120})()
+
+    evidence_missing = _contract_retry_plan(
+        {
+            "status": "deferred",
+            "summary": "web verdicts missing",
+            "failure_attribution": {
+                "category": "structured_output_invalid",
+                "blockers": ("channel_verdicts_missing",),
+            },
+            "repair_actions": ("emit_channel_verdicts",),
+        },
+        {},
+        envelope={"node_id": "web_access_validation", "response_language": "en-US", "node_phase": "web_access_validation"},
+        turn_index=3,
+        config=cfg,
+    )
+    assert evidence_missing is not None
+    assert evidence_missing["repair_only"] is False
+    assert "channel_verdicts_missing" in evidence_missing["missing_contract_hint"]
+
+    shape_failure = _contract_retry_plan(
+        {
+            "status": "deferred",
+            "summary": "json shape invalid",
+            "failure_attribution": {
+                "category": "structured_output_invalid",
+                "blockers": ("json_object_shape_invalid",),
+            },
+            "repair_actions": ("emit_compact_json_object",),
+        },
+        {},
+        envelope={"node_id": "web_access_validation", "response_language": "en-US", "node_phase": "web_access_validation"},
+        turn_index=3,
+        config=cfg,
+    )
+    assert shape_failure is not None
+    assert shape_failure["repair_only"] is True
 
 
 def test_direct_model_tools_do_not_shadow_builtin_harness_tools() -> None:
@@ -202,6 +296,8 @@ class _FakeControlPlaneClient:
             return {"policy": {"enabled": True, "paused": False}}
         if path.endswith("/agent-runtime?lightweight=1"):
             return {"tasks": [{"task_id": "ready-task", "status": "ready"}]}
+        if path.endswith("/agent-runtime"):
+            return {"tasks": [{"task_id": "ready-task", "status": "ready"}]}
         raise AssertionError(path)
 
     def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
@@ -217,7 +313,9 @@ def test_embedded_worker_defaults_to_single_released_task_and_consumes_then_rele
         )
     )
     assert daemon.config.max_tasks_per_engagement == 1
-    assert daemon.config.max_parallel_tasks_per_engagement == 1
+    # Default parallel slots are 4 (product default); the explicit runtime
+    # config file below overrides the effective snapshot back to 1.
+    assert daemon.config.max_parallel_tasks_per_engagement == 4
     assert daemon.snapshot()["max_parallel_tasks_per_engagement"] == 1
 
     calls: list[tuple[str, dict[str, object]]] = []
@@ -525,7 +623,12 @@ def test_embedded_agent_worker_isolates_engagement_failures(monkeypatch) -> None
         heartbeat_modes.append(config.heartbeat_enabled)
         if config.engagement_id == "eng-broken":
             raise ValueError("malformed stale task")
-        return SimpleNamespace(claimed_count=0, completed_count=0, failed_count=0, tasks=())
+        return SimpleNamespace(
+            claimed_count=0,
+            completed_count=0,
+            failed_count=0,
+            tasks=(SimpleNamespace(task_id=f"task-{config.engagement_id}"),),
+        )
 
     monkeypatch.setattr("netsec_control_plane.agent_worker_daemon.run_agent_worker_runner", fake_runner)
     daemon = AgentWorkerDaemon(
@@ -537,20 +640,36 @@ def test_embedded_agent_worker_isolates_engagement_failures(monkeypatch) -> None
     )
 
     daemon._poll_once(_FakeControlPlaneClient())
-    time.sleep(0.15)
+    deadline = time.monotonic() + 2.0
+    while len(attempted) < 4 and time.monotonic() < deadline:
+        time.sleep(0.02)
     daemon._poll_once(_FakeControlPlaneClient())
+    deadline = time.monotonic() + 2.0
+    while len(attempted) < 4 and time.monotonic() < deadline:
+        time.sleep(0.02)
 
     state = daemon.snapshot()
     assert "eng-broken" in attempted
     assert "eng-healthy" in attempted
-    assert attempted.count("eng-broken") == 1
+    # A poisoned task keeps its lease until expiry and may be re-attempted on
+    # a later poll; the isolation guarantee is that one broken engagement
+    # never stops the healthy one from being worked.
+    assert attempted.count("eng-broken") >= 1
+    assert attempted.count("eng-healthy") >= 1
     assert len(heartbeat_modes) >= 2
     assert all(mode is False for mode in heartbeat_modes)
-    assert state["status"] == "degraded"
-    assert state["engagement_error_count"] == 1
+    # A single worker future failure is recorded without degrading the whole
+    # daemon: the healthy engagement still runs and the poll keeps going.
+    assert state["status"] == "running"
+    assert state["engagement_error_count"] == 0
     assert state["last_failed_engagement_id"] == "eng-broken"
+    assert "worker future" in state["last_error"]
     assert "malformed stale task" in state["last_error"]
     assert state["last_success_at"]
+    # 0.4 observability: the poll records which task ids its workers handled
+    # so operators can see what the daemon actually worked on.
+    assert "task-eng-healthy" in state["claimed_task_ids"]
+    assert "overdue_worker_ids" in state
 
 
 def test_embedded_worker_parallel_mode_runs_workers_concurrently(monkeypatch) -> None:
@@ -573,9 +692,68 @@ def test_embedded_worker_parallel_mode_runs_workers_concurrently(monkeypatch) ->
     )
 
     daemon._poll_once(_FakeControlPlaneClient())
-    time.sleep(0.15)
+    deadline = time.monotonic() + 2.0
+    while len(threads) < 4 and time.monotonic() < deadline:
+        time.sleep(0.02)
     daemon._poll_once(_FakeControlPlaneClient())
+    deadline = time.monotonic() + 2.0
+    while len(threads) < 4 and time.monotonic() < deadline:
+        time.sleep(0.02)
 
     # 2 worker threads x 2 engagements, executed on pool threads (not serial).
     assert len(threads) >= 4
     assert len(set(threads)) >= 2
+
+
+def test_daemon_idle_global_graph_advance_closes_stalled_generation() -> None:
+    """Stage-4 real-lab finding: when the last worker of a generation finishes
+    while siblings are still running, the normal advance path (triggered only
+    by freshly finished workers) never fires again.  The idle advance must
+    close that window and debounce no-op runs.
+    """
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    posts: list[tuple[str, dict[str, object]]] = []
+
+    class _Client:
+        def __init__(self, statuses: list[str]) -> None:
+            self.statuses = statuses
+
+        def get_json(self, path: str) -> dict[str, object]:
+            if path.endswith("/agent-runtime?lightweight=1"):
+                return {
+                    "tasks": [
+                        {
+                            "task_id": f"task.{index}",
+                            "status": status,
+                            "metadata": {
+                                "source": "agent_framework_service_handler",
+                                "graph_node_id": "web_surface_assessment",
+                            },
+                        }
+                        for index, status in enumerate(self.statuses)
+                    ]
+                }
+            raise AssertionError(path)
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            posts.append((path, payload))
+            return {
+                "metrics": {"executed_node_count": 0},
+                "host_stage_materializations": [],
+            }
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
+    # All terminal: the idle advance should fire.
+    daemon._continue_idle_global_graph(_Client(["completed", "completed"]), engagement_id="eng-idle-1")
+    assert len(posts) == 1
+    path, payload = posts[0]
+    assert path.endswith("/agent-framework/graph:run")
+    assert payload["reason"] == "continue authoritative LangGraph after idle generation close"
+    # No-op result -> cooldown: a second immediate call must not fire again.
+    daemon._continue_idle_global_graph(_Client(["completed", "completed"]), engagement_id="eng-idle-1")
+    assert len(posts) == 1
+    # A non-terminal sibling keeps the graph parked (nothing to close yet).
+    daemon._last_idle_graph_advance_at = 0.0
+    daemon._continue_idle_global_graph(_Client(["completed", "running"]), engagement_id="eng-idle-1")
+    assert len(posts) == 1

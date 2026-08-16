@@ -128,7 +128,11 @@ def run_flow_eval_scenario(request: FlowEvalRequest | None = None) -> FlowEvalRe
     raise ValueError(f"unsupported flow evaluation scenario {active_request.scenario}")
 
 
-def _run_domain_to_host_handoff_dry_run(request: FlowEvalRequest) -> FlowEvalResponse:
+def _run_domain_to_host_handoff_dry_run(
+    request: FlowEvalRequest,
+    *,
+    owner_user_id: str | None = None,
+) -> FlowEvalResponse:
     eval_id = f"eval_{uuid4().hex}"
     store = InMemoryControlPlaneStore()
     steps: list[FlowEvalStepResult] = []
@@ -138,7 +142,8 @@ def _run_domain_to_host_handoff_dry_run(request: FlowEvalRequest) -> FlowEvalRes
             engagement_id=request.engagement_id,
             root_domains=(request.root_domain,),
             risk_mode=request.risk_mode,
-        )
+        ),
+        owner_user_id=owner_user_id,
     )
     normalized_root = normalize_asset_value(AssetType.ROOT_DOMAIN, request.root_domain)
     steps.append(

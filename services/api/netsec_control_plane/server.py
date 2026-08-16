@@ -30,6 +30,16 @@ class ServerSettings(BaseModel):
     host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
     auth_enabled: bool = False
+    allow_self_registration: bool = False
+    dev_default_admin_password: bool = False
+    auth_secret_path: str = "runtime/secrets/auth-secret.key"
+    auth_access_ttl_seconds: int = Field(default=3600, ge=300, le=86400)
+    auth_refresh_ttl_days: int = Field(default=7, ge=1, le=30)
+    auth_login_rate_limit: int = Field(default=10, ge=1, le=1000)
+    auth_audit_path: str = "runtime/state/auth-audit.jsonl"
+    auth_login_rate_window_seconds: int = Field(default=900, ge=60, le=86400)
+    admin_username: str = "admin"
+    admin_password_env: str = "NETSEC_ADMIN_PASSWORD"
     database_url: str | None = None
     langgraph_checkpoint_uri: str | None = None
     runtime_config_path: str = "configs/runtime.defaults.yaml"
@@ -48,7 +58,7 @@ class ServerSettings(BaseModel):
     knowledge_inbox_path: str = "knowledge/inbox"
     knowledge_inbox_manifest_path: str = "runtime/state/knowledge-inbox-manifest.json"
     agent_worker_mode: Literal["embedded", "external", "disabled"] = "embedded"
-    agent_worker_poll_interval_seconds: float = Field(default=10.0, ge=1.0, le=60.0)
+    agent_worker_poll_interval_seconds: float = Field(default=3.0, ge=1.0, le=60.0)
     agent_worker_max_tasks_per_engagement: int = Field(default=4, ge=1, le=64)
     # Strix-class multi-agent systems do not hard-code a worker count; they
     # bound concurrency by budget/resources instead.  V2 uses a bounded thread
@@ -80,6 +90,7 @@ class ServerSettings(BaseModel):
     interaction_callback_host: str = "127.0.0.1"
     interaction_callback_port: int = Field(default=19090, ge=1, le=65535)
     interaction_callback_public_url: str = ""
+    interaction_callback_ldap_port: int = Field(default=1389, ge=1, le=65535)
     interaction_callback_dns_domain: str = ""
     interaction_callback_dns_port: int = Field(default=53, ge=1, le=65535)
     system_config_path: str = "runtime/config/system.json"

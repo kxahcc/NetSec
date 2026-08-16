@@ -21,6 +21,15 @@ export interface HealthStatus {
   agent_worker_mode?: "embedded" | "external" | "disabled" | string;
 }
 
+export interface SubagentBudget {
+  max_turns: number;
+  max_total_turns: number;
+  max_tokens: number;
+  max_wall_clock_seconds: number;
+  max_tool_wall_clock_seconds: number;
+  ttl_seconds: number;
+}
+
 export interface EffectiveSubagentProfile {
   profile_id: string;
   name: string;
@@ -32,6 +41,8 @@ export interface EffectiveSubagentProfile {
   max_tool_calls: number;
   objective_template: string;
   phases: string[];
+  result_schema: Record<string, unknown>;
+  budget: SubagentBudget;
   enabled: boolean;
   overridden: string[];
 }
@@ -197,6 +208,26 @@ export type ModelAgentRole =
   | "skill_distiller"
   | "skill_reviewer"
   | "evidence_judge";
+
+
+export interface ModelPricingEntry {
+  model: string;
+  input: number;
+  output: number;
+  cache_hit: number;
+  status?: string;
+  family?: string;
+  note?: string;
+}
+
+export interface ModelPricingResponse {
+  schema_version: string;
+  currency: string;
+  unit: string;
+  default: { input: number; output: number; cache_hit: number };
+  provider_family: Record<string, { input: number; output: number; cache_hit: number }>;
+  models: ModelPricingEntry[];
+}
 
 export interface ModelProviderRoute {
   provider: string;

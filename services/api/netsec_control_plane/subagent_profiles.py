@@ -28,6 +28,32 @@ class SubagentProfile(BaseModel):
     max_tool_calls: int = Field(default=6, ge=1, le=32)
     objective_template: str = ""
     phases: tuple[str, ...] = ("subagent",)
+    # Structured completion contract (2.2): the control plane validates the
+    # subagent's agent_finish payload against this schema before the result is
+    # reported to the parent.  Empty dict means no extra contract beyond the
+    # base request validation.
+    result_schema: dict[str, Any] = Field(default_factory=dict)
+    # Independent budget (2.3): 0 means "inherit the role/worker default" for
+    # that dimension.  The runner materializes these as per-task caps (turn,
+    # token, wall-clock) and a durable TTL across leases; exhaustion of an
+    # explicitly configured budget fails the subagent and reports a structured
+    # failure to the parent instead of retrying forever.
+    max_turns: int = Field(default=0, ge=0, le=256)
+    max_total_turns: int = Field(default=0, ge=0, le=1024)
+    max_tokens: int = Field(default=0, ge=0)
+    max_wall_clock_seconds: float = Field(default=0.0, ge=0.0)
+    max_tool_wall_clock_seconds: float = Field(default=0.0, ge=0.0)
+    ttl_seconds: int = Field(default=0, ge=0, le=86400)
+
+    def budget_dict(self) -> dict[str, Any]:
+        return {
+            "max_turns": self.max_turns,
+            "max_total_turns": self.max_total_turns,
+            "max_tokens": self.max_tokens,
+            "max_wall_clock_seconds": self.max_wall_clock_seconds,
+            "max_tool_wall_clock_seconds": self.max_tool_wall_clock_seconds,
+            "ttl_seconds": self.ttl_seconds,
+        }
 
 
 class SubagentProfileRegistry:
@@ -77,10 +103,12 @@ def apply_profile_to_spawn(
         "skills": tuple(dict.fromkeys((*profile.skills, *requested_skills)))[:5],
         "agent_role": requested_agent_role if requested_agent_role not in {"", "subagent"} else profile.agent_role,
         "worker_kind": requested_worker_kind if requested_worker_kind not in {"", "subagent"} else profile.worker_kind,
+        "result_schema": profile.result_schema,
         "priority": 55,
         "metadata": {
             "subagent_profile": profile.profile_id,
             "profile_required_tools": list(profile.required_tools),
             "profile_max_tool_calls": profile.max_tool_calls,
+            "subagent_budget": profile.budget_dict(),
         },
     }

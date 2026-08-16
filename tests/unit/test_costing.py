@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+import pytest
+
+
+def test_estimate_llm_cost_uses_litellm_rates_with_cache_discount(monkeypatch) -> None:
+    import litellm
+
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+    from netsec_control_plane.costing import estimate_llm_cost
+
+    entry = litellm.model_cost["deepseek-v4-flash"]
+    input_rate = float(entry["input_cost_per_token"]) * 1_000_000
+    output_rate = float(entry["output_cost_per_token"]) * 1_000_000
+    cache_rate = float(entry["cache_read_input_token_cost"]) * 1_000_000
+
+    cost = estimate_llm_cost(
+        "deepseek_official",
+        "deepseek-v4-flash",
+        prompt_tokens=1_000_000,
+        completion_tokens=1_000_000,
+        cached_tokens=0,
+    )
+    assert cost == round(input_rate + output_rate, 6)
+
+    cost_cached = estimate_llm_cost(
+        "deepseek_official",
+        "deepseek-v4-flash",
+        prompt_tokens=1_000_000,
+        completion_tokens=0,
+        cached_tokens=1_000_000,
+    )
+    assert cost_cached == round(cache_rate, 6)
+
+    cost_partial = estimate_llm_cost(
+        "deepseek_official",
+        "deepseek-v4-flash",
+        prompt_tokens=1_000_000,
+        completion_tokens=1_000_000,
+        cached_tokens=400_000,
+    )
+    assert cost_partial == round(0.6 * input_rate + 0.4 * cache_rate + output_rate, 6)
+
+
+def test_estimate_llm_cost_falls_back_to_family_and_default() -> None:
+    from netsec_control_plane.costing import estimate_llm_cost
+
+    # family fallback for an unknown openai model
+    cost = estimate_llm_cost("openai", "unknown-openai-model", 1_000_000, 1_000_000)
+    assert cost == round(2.50 + 10.00, 6)
+
+    # default fallback for unknown provider/model
+    cost = estimate_llm_cost("some-vendor", "some-model", 1_000_000, 1_000_000)
+    assert cost == round(1.00 + 3.00, 6)
+
+
+def test_model_pricing_override_file_merges_for_unknown_models(monkeypatch, tmp_path) -> None:
+    import json as _json
+    from netsec_control_plane.costing import estimate_llm_cost
+
+    pricing = tmp_path / "model-pricing.json"
+    pricing.write_text(
+        _json.dumps(
+            {
+                "schema_version": "netsec.model_pricing/1",
+                "default": {"input": 1.0, "output": 3.0, "cache_hit": 0.1},
+                "provider_family": {"deepseek": {"input": 0.27, "output": 1.10, "cache_hit": 0.07}},
+                "models": {
+                    "custom-vendor-model": {"input": 0.14, "output": 0.28, "cache_hit": 0.003}
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("NETSEC_MODEL_PRICING_PATH", str(pricing))
+    # custom-vendor-model is not in LiteLLM's map, so the reviewed config wins
+    cost = estimate_llm_cost("custom-vendor", "custom-vendor-model", 1_000_000, 1_000_000)
+    assert cost == round(0.14 + 0.28, 6)
+
+    # missing file fails fast instead of silently falling back to defaults
+    monkeypatch.setenv("NETSEC_MODEL_PRICING_PATH", str(tmp_path / "missing.json"))
+    with pytest.raises(FileNotFoundError):
+        estimate_llm_cost("custom-vendor", "custom-vendor-model", 1_000_000, 1_000_000)
+
+
+def test_bare_catalog_entry_uses_family_and_case_insensitive_lookup(monkeypatch, tmp_path) -> None:
+    """A picker-only entry without explicit rates must not fall to the
+    document default: it inherits the provider family, and mixed-case model
+    names resolve case-insensitively."""
+    import json as _json
+    from netsec_control_plane.costing import estimate_llm_cost
+
+    pricing = tmp_path / "model-pricing.json"
+    pricing.write_text(
+        _json.dumps(
+            {
+                "schema_version": "netsec.model_pricing/1",
+                "default": {"input": 1.0, "output": 3.0, "cache_hit": 0.1},
+                "provider_family": {
+                    "dashscope": {"input": 0.4, "output": 1.6, "cache_hit": 0.04},
+                    "siliconflow": {"input": 0.3, "output": 1.2, "cache_hit": 0.03},
+                },
+                "models": {
+                    "vendor-family-model": {"family": "dashscope", "status": "current"},
+                    "Vendor-X/MixedCase-Model": {"family": "siliconflow", "status": "current"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("NETSEC_MODEL_PRICING_PATH", str(pricing))
+    cost = estimate_llm_cost("dashscope", "vendor-family-model", 1_000_000, 1_000_000)
+    assert cost == round(0.4 + 1.6, 6)
+    cost_silicon = estimate_llm_cost("siliconflow", "Vendor-X/MixedCase-Model", 1_000_000, 1_000_000)
+    assert cost_silicon == round(0.3 + 1.2, 6)
+
+
+def test_archived_model_rates_still_resolve_for_historical_calls(monkeypatch, tmp_path) -> None:
+    """Retired models moved out of the active catalog must still attribute
+    costs for past runs via the archive file."""
+    import json as _json
+    from netsec_control_plane.costing import estimate_llm_cost
+
+    main = tmp_path / "model-pricing.json"
+    main.write_text(
+        _json.dumps(
+            {
+                "schema_version": "netsec.model_pricing/1",
+                "default": {"input": 1.0, "output": 3.0, "cache_hit": 0.1},
+                "provider_family": {"openai": {"input": 2.5, "output": 10.0, "cache_hit": 1.25}},
+                "models": {
+                    "gpt-5.6-terra": {"input": 2.5, "output": 15.0, "cache_hit": 0.25, "status": "current"}
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    archive = tmp_path / "model-pricing-archive.json"
+    archive.write_text(
+        _json.dumps(
+            {
+                "schema_version": "netsec.model_pricing_archive/1",
+                "models": {
+                    "archived-vendor-model": {"input": 0.55, "output": 2.19, "cache_hit": 0.14, "status": "retired"}
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("NETSEC_MODEL_PRICING_PATH", str(main))
+    monkeypatch.setenv("NETSEC_MODEL_PRICING_ARCHIVE_PATH", str(archive))
+    cost = estimate_llm_cost("openai", "archived-vendor-model", 1_000_000, 1_000_000)
+    assert cost == round(0.55 + 2.19, 6)

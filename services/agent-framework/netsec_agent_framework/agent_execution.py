@@ -662,10 +662,22 @@ def _runtime_context_refs(
                 }
                 for item in available_skill_catalog
             ],
-            "forced_skill_contents": [dict(item) for item in forced_skill_contents],
+            "forced_skill_contents": [
+                {
+                    **dict(item),
+                    # Skill bodies are large (SKILL.md can be 10k+ chars); the
+                    # envelope only carries the core-steps preview. The full
+                    # body stays addressable via skill_load (resource_uri), so
+                    # the model never loses access - it just does not pay the
+                    # full-body token cost on every single call.
+                    "body": _compact_text(item.get("body") or "", 2500),
+                }
+                for item in forced_skill_contents
+            ],
             "policy": (
                 "Use the plugin catalog for optional discovery through skill_search/skill_suggest/skill_chain, then skill_load only selected bodies and unload them after use. "
-                "Read and apply every forced Skill body before planning or calling tools. Load referenced bundled "
+                "Read the forced Skill previews (core steps) before planning or calling tools; if a preview lacks a "
+                "detail you need, skill_load the full body by name or read its resource_uri. Load referenced bundled "
                 "resources through resource_read only when they are relevant."
             ),
         },
@@ -1019,7 +1031,13 @@ def _runtime_native_intent(worker_kind: str, *, tool_id: str) -> str:
     if worker_kind == "dns_ownership":
         return "Resolve and correlate ownership, CNAME, CDN/WAF, cloud and third-party boundary signals."
     if worker_kind == "web_surface":
-        return "Probe Web/API/admin/login/path surface and screenshots inside approved scope."
+        return (
+            "Enumerate the Web surface before closing: root plus common paths (robots.txt, sitemap.xml, login, "
+            "admin, api, upload, config backups, .env), and any links/forms/endpoints visible in returned pages. "
+            "Record login/admin/upload/API endpoints as structured observations and produce candidate findings for "
+            "every real exposure (default credentials, login wall, sensitive path, version disclosure, missing "
+            "security headers)."
+        )
     if worker_kind == "technology_waf":
         return "Fingerprint technologies, WAF/CDN and framework signals for Knowledge/Skill selection."
     if worker_kind == "safe_validation":
@@ -1464,6 +1482,45 @@ def _resource_read_reason(node_id: str) -> str:
     return "Load only the relevant slice of deferred tool output when compact facts are insufficient."
 
 
+_HOST_VALIDATION_REQUIRED_TOOLS = frozenset(
+    {
+        "curl_http_probe",
+        "httpx_probe",
+        "whatweb_fingerprint",
+        "kali_bash_exec",
+        "sqlmap_safe_probe",
+        "ffuf_content_discovery",
+        "gobuster_content_discovery",
+        "nuclei_fingerprint",
+        "nuclei_safe_templates",
+        "zap_status",
+        "zap_spider",
+        "zap_active_scan",
+        "zap_findings",
+        "browser_verify",
+        "browser_session_observe",
+        "payload_generate",
+        "secret_scan_run",
+        "hydra_configured_credential_check",
+        "hydra_wordlist_brute",
+    }
+)
+
+# Nodes where the proof-loop must actively validate channels with the
+# specialized toolset, not just probe with curl/bash.
+_HOST_VALIDATION_TOOL_NODES = frozenset(
+    {
+        "web_existence_validation",
+        "web_access_validation",
+        "l2_hypothesis_generation",
+        "l3_safe_validation",
+        "command_primitive_verification",
+        "l4_control_validation",
+        "l5_impact_validation",
+    }
+)
+
+
 def _tool_intents(
     *,
     node_id: str,
@@ -1502,7 +1559,8 @@ def _tool_intents(
                 requires_human_gate=False,
             )
         )
-    for tool_id in native[:14]:
+    native_window = native[:24]
+    for tool_id in native_window:
         intents.append(
             AgentExecutionToolIntent(
                 tool_id=tool_id,
@@ -1511,7 +1569,12 @@ def _tool_intents(
                 risk_level="node_scoped",
                 phase=node_id,
                 intent=_native_intent(node_id),
-                required=False,
+                # Validation nodes must actively use the specialized toolset;
+                # "required" means address the tool (use it, or explicitly
+                # justify why a channel does not warrant it) instead of
+                # silently falling back to curl/bash probing.
+                required=node_id in _HOST_VALIDATION_TOOL_NODES
+                and tool_id in _HOST_VALIDATION_REQUIRED_TOOLS,
                 requires_human_gate=tool_id in gated or node_id in {"host_high_risk_gate", "command_primitive_verification", "l4_control_validation", "l5_impact_validation"},
                 argument_hints={"target": "use approved handoff target only", "phase": node_id},
             )
@@ -1606,12 +1669,40 @@ def _evidence_requirements(node_id: str) -> tuple[str, ...]:
         "web_existence_validation": (
             "Existence proof requires a target-facing request pair: baseline vs probe with status/body delta, not a tool banner.",
             "A probe that returns the same response as baseline is negative evidence for that channel, not a finding.",
+            "A 302/401/403 redirect to a login page is NOT refuted evidence: the channel exists but sits behind an authentication wall. "
+            "A reachable channel MUST still emit a web_existence_ref (request pair proving the application answers at that URL/method, "
+            "including the 302/401/403 response); verdict it unresolved and carry repair_actions for the access stage "
+            "(credential-leak-search, test_identity_read, bounded hydra, browser challenge handling). Only a bounded probe that proves "
+            "the URL/path does not exist (e.g. consistent 404/410 across methods and a matched negative baseline) may be refuted without "
+            "a web_existence_ref, and it must include tool evidence + attempted_alternatives.",
         ),
         "web_access_validation": (
             "Access validation requires request pairs (unauthenticated vs authenticated, object A vs object B) with exact URL/method/params.",
             "Client-side hints are hypotheses; only target-side response deltas or browser-observed behavior upgrade evidence.",
+            "Authentication wall first: establish a session before validating protected channels. Follow the chain "
+            "credential-leak-search -> test_identity_read -> bounded hydra -> browser challenge handling; default/lab credentials are a "
+            "valid bounded first attempt on an authorized lab target.",
+            "Channel-type tool mapping: injection -> sqlmap_safe_probe (authenticated session when required); content/paths -> ffuf_content_discovery; "
+            "API -> api_contract_import/plan then endpoint matrix; interactive/JS-rendered pages -> browser_verify; "
+            "embedded secrets -> secret_scan_run; technology/fingerprint -> cve_lookup. Do not conclude a channel with curl-only evidence "
+            "when the contract-required tool exists and is callable.",
         ),
-        "l1_service_recheck": ("Banner or open port is observation only; it is not vulnerability proof.",),
+        "web_surface": (
+            "Enumerate paths before closing: robots.txt, sitemap.xml, login, admin, api, upload, config backups and .env, "
+            "plus links/forms/endpoints visible in returned pages.",
+            "Record login/admin/upload/API endpoints as structured observations (login_interfaces, admin_interfaces, "
+            "upload_endpoints, api_endpoints, observed_paths).",
+            "Produce at least one candidate finding when a real exposure exists (default credentials, login wall, sensitive "
+            "path, version disclosure, missing security headers). A zero-candidate assessment is only valid with explicit "
+            "negative probes for each likely path.",
+        ),
+        "l1_service_recheck": (
+            "Banner or open port is observation only; it is not vulnerability proof.",
+            "Reachability: an open port is NOT reachability. Confirm with a target-facing request (curl/httpx) that "
+            "returns a valid server answer (2xx/3xx/4xx).",
+            "Only declare the target unreachable after at least two independent probes agree (e.g. nmap + curl/httpx + ping) "
+            "with exact evidence; otherwise treat it as unresolved and retry with another tool or network view.",
+        ),
         "l3_safe_validation": ("Positive L3 requires target-side output, matched template evidence, or explicit safe validation facts.",),
         "command_primitive_verification": ("Command Primitive requires callback, readback, session, or equivalent target-origin proof.",),
         "l4_control_validation": ("L4 requires feedback-capable control; blind attempted execution is insufficient.",),
@@ -1762,9 +1853,16 @@ def _native_intent(node_id: str) -> str:
     if node_id == "web_attack_channel_review":
         return "Inspect registered adapters and schemas only; no target-facing execution until work orders are bound."
     if node_id == "web_existence_validation":
-        return "Run bounded existence probes (nuclei-safe, ffuf, curl request pairs) and record response-delta evidence per channel."
+        return (
+            "Run bounded existence probes (nuclei-safe, ffuf, curl request pairs) and record response-delta evidence per channel. "
+            "A redirect to a login wall is not refutation; mark the channel unresolved for access-stage authentication handling."
+        )
     if node_id == "web_access_validation":
-        return "Run access/authorization/sensitive-data/injection request pairs; use browser-backed proof when response deltas are ambiguous."
+        return (
+            "Resolve authentication first (credential-leak-search, test_identity_read, bounded hydra, browser challenge), then run "
+            "access/authorization/sensitive-data/injection request pairs with the channel-type tool mapping (sqlmap/ffuf/api-contract/"
+            "browser/secret-scan); use browser-backed proof when response deltas are ambiguous."
+        )
     if node_id == "l1_service_recheck":
         return "Collect service/fingerprint observations inside the approved target boundary."
     if node_id == "l2_hypothesis_generation":

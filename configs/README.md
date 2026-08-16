@@ -6,6 +6,18 @@
 | --- | --- | --- |
 | `runtime.defaults.yaml` | Bootstrap defaults, runtime store locations, Agent budgets, risk defaults, Knowledge defaults, MCP policy, and integration defaults. | Read-only product default |
 | `tool-registry.yaml` | Reviewed native Tool Runtime manifest: tool IDs, input contracts, phases, risk metadata, parsers, retries, and local binary dependencies. | Read-only product manifest |
+| `passive-commands.yaml` | Declarative allowlist for the deterministic passive-discovery bootstrap channel (subfinder/amass/dns_resolver command shapes, timeouts, fallback hints). | Read-only product default |
+| `regression-suite.yaml` | Real-lab regression manifest: expected finding categories, evidence standard, cost/time/token budgets per case (DVWA/WordPress/API). | Read-only product default |
+| `playbooks.json` | Seed playbook library (parameterized step templates with tool ids, argument templates, evidence/gate flags) merged with operator playbooks in `runtime/state/playbooks.json`. | Read-only seed |
+| `payload-library.json` | Reviewed per-class payload baseline (SQLi/XSS/command injection/SSTI/traversal/XXE/SSRF/redirect/upload/IDOR/JWT); learned candidates are merged here on admin approval. | Reviewed baseline (admin approval writes back) |
+| `cve-curated.json` | Reviewed component→version→CVE baseline used by `cve_lookup`; learned external mappings are merged here on admin approval. | Reviewed baseline (admin approval writes back) |
+| `tool-policy.yaml` | Tool catalog policy: direct-preferred tool order, per-node blocked tool prefixes, Host common tool order, readiness tool hints. | Read-only product default |
+| `model-hints.yaml` | Node-level model hint policy (fast vs strong routes) used by the run-agent bridge. | Read-only product default |
+| `skill-family-rules.yaml` | Keyword→Skill family recommendation rules (data-driven, not code). | Read-only product default |
+| `stage-gates.yaml` | Stage quality gate requirements (evidence/coverage thresholds per stage). | Read-only product default |
+| `model-pricing.json` | Active LLM pricing catalog (current models only, Web picker source). Primary rates come from LiteLLM's bundled cost map (updated via `pip install -U litellm`, offline); this file covers models LiteLLM lacks and accepts operator deep-merge overrides from `runtime/config/model-pricing.json`. Entries may omit rates and inherit the provider family/default. | Reviewed fallback (operator override in runtime) |
+| `model-pricing-archive.json` | Historical pricing archive for retired/legacy models. Merged into cost attribution only (never exposed by `/model-pricing` or the Web picker) so past runs keep exact rates. | Historical attribution |
+| `replay/*.json` | Recorded LLM replay fixtures for demo/dry-run mode: `demo-full-flow.json` includes `stage1-flow.json` + `host-proof-loop.json`, each with per-worker/node recorded JSON responses. | Read-only test fixture |
 
 Both documents are versioned contracts:
 
@@ -19,6 +31,8 @@ Actual operator configuration is persisted outside Git:
 | `runtime/config/system.json` | Database, Embedding, vector index, reranker, search index, graph database, and object storage |
 | `runtime/config/model-provider.json` | Default model route and per-role model routes |
 | `runtime/config/mcp-connectors.yaml` | External MCP servers, server approval state, and read-only discovered tool catalogs |
+| `runtime/state/payload-learned.json` | Auto-learned payload candidates (from confirmed channel validations and operator submissions) awaiting approval |
+| `runtime/state/cve-learned.json` | Auto-learned component→CVE candidates (from external intel lookups) awaiting approval |
 | `runtime/secrets/system.env` | Database/RAG/backend credentials |
 | `runtime/secrets/model-provider.env` | Model provider credentials |
 

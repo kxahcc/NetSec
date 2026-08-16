@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Suspense } from "react";
+import { Suspense, useEffect } from "react";
 
 import { useI18n } from "../i18n";
 import { useConsoleStateGraph } from "./useConsoleStateGraph";
@@ -9,18 +9,26 @@ import { useConsoleDataRefresh } from "./useConsoleDataRefresh";
 import { useConsoleActionBundles } from "./useConsoleActionBundles";
 import { useConsoleLifecycleEffects } from "./useConsoleLifecycleEffects";
 import { useRunAction } from "./useRunAction";
+import { useGlobalNotifications } from "./useGlobalNotifications";
 import { AppLayout } from "./layout";
 import { useActionFeedback } from "../product/feedback";
 import { useWorkspaceNavigation } from "../product/workspace-navigation";
 import { AppWorkspaceRouter } from "./routes";
+import { AuthGate } from "../features/auth/AuthGate";
 import { createConsoleWorkspaceElements } from "./consoleWorkspaceElements";
 import { WORKSPACE_ITEMS } from "../app-support";
 
 export default function App() {
   const { locale, responseLanguage, t, L } = useI18n();
+  useGlobalNotifications();
   const feedback = useActionFeedback();
   const queryClient = useQueryClient();
   const { activeWorkspace, activeWorkspaceItem, setActiveWorkspace } = useWorkspaceNavigation();
+  useEffect(() => {
+    const handler = () => setActiveWorkspace("settings");
+    window.addEventListener("netsec:open-user-management", handler);
+    return () => window.removeEventListener("netsec:open-user-management", handler);
+  }, [setActiveWorkspace]);
   const labels = useConsoleLabels(t);
   const { localState, remoteState, derivedState } = useConsoleStateGraph({ locale, t, activeWorkspace });
   const {
@@ -176,6 +184,7 @@ export default function App() {
       : "";
 
   return (
+    <AuthGate>
     <AppLayout
       locale={locale}
       t={t}
@@ -219,5 +228,6 @@ export default function App() {
         <AppWorkspaceRouter elements={workspaceElements} />
       </Suspense>
     </AppLayout>
-  );
+    </AuthGate>
+    );
 }

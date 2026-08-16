@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Space, Tag, Typography } from "antd";
 
 import { api } from "../../api";
+import { useI18n } from "../../i18n";
 import { AdvancedSection } from "../../components/product-workspace";
 import type { HttpExchange } from "../../types";
 
@@ -18,6 +19,7 @@ export function HttpExchangePanel({
 }: {
   engagementId: string;
 }) {
+  const { L } = useI18n();
   const [exchanges, setExchanges] = useState<HttpExchange[]>([]);
   const [error, setError] = useState("");
 
@@ -46,10 +48,10 @@ export function HttpExchangePanel({
   if (!exchanges.length && !error) return null;
 
   return (
-    <AdvancedSection title="HTTP 交互历史" className="compact-advanced">
+    <AdvancedSection title={L("ui.httpHistoryTitle")} className="compact-advanced">
       {error ? (
         <Typography.Text type="danger" style={{ fontSize: 12 }}>
-          加载 HTTP 交互历史失败：{error}
+          {L("ui.httpHistoryLoadFailed", { error })}
         </Typography.Text>
       ) : (
         <div style={{ maxHeight: 260, overflowY: "auto" }}>
@@ -72,7 +74,7 @@ export function HttpExchangePanel({
           ))}
           {exchanges.length === 0 ? (
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              暂无 HTTP 工具交互；Agent 执行 curl/httpx/nuclei 等工具后这里会显示记录。
+              {L("ui.noHttpExchanges")}
             </Typography.Text>
           ) : null}
         </div>

@@ -1,0 +1,179 @@
+{
+  "schema_version": "netsec.model_pricing_archive/1",
+  "currency": "USD",
+  "unit": "per_1m_tokens",
+  "description": "Historical pricing archive for cost attribution of past runs. These models are no longer offered in the Web picker; entries remain only so legacy dashboards can still attribute costs. Do not add active models here.",
+  "models": {
+    "gpt-5.5-codex": {
+      "input": 5.0,
+      "output": 30.0,
+      "cache_hit": 0.5,
+      "status": "legacy",
+      "note": "Codex-optimized GPT-5.5"
+    },
+    "gpt-5.2": {
+      "input": 2.5,
+      "output": 15.0,
+      "cache_hit": 0.25,
+      "status": "retired",
+      "note": "Retired 2026-07/10 deprecation wave"
+    },
+    "gpt-5.1": {
+      "input": 2.5,
+      "output": 15.0,
+      "cache_hit": 0.25,
+      "status": "retired",
+      "note": "chat-latest aliases shut down 2026-08"
+    },
+    "gpt-5": {
+      "input": 1.25,
+      "output": 10.0,
+      "cache_hit": 0.125,
+      "status": "retired",
+      "note": "Retired from ChatGPT 2026-02-13"
+    },
+    "gpt-5-mini": {
+      "input": 0.25,
+      "output": 2.0,
+      "cache_hit": 0.025,
+      "status": "retired",
+      "note": "Retired 2026-02-13"
+    },
+    "gpt-5-nano": {
+      "input": 0.05,
+      "output": 0.4,
+      "cache_hit": 0.005,
+      "status": "retired",
+      "note": "Retired 2026-02-13"
+    },
+    "gpt-4.1": {
+      "input": 2.0,
+      "output": 8.0,
+      "cache_hit": 0.5,
+      "status": "legacy",
+      "note": "Legacy GPT-4.1 (API still available)"
+    },
+    "gpt-4.1-mini": {
+      "input": 0.4,
+      "output": 1.6,
+      "cache_hit": 0.1,
+      "status": "legacy",
+      "note": "Legacy GPT-4.1 mini"
+    },
+    "gpt-4o": {
+      "input": 2.5,
+      "output": 10.0,
+      "cache_hit": 1.25,
+      "status": "legacy",
+      "note": "Legacy GPT-4o"
+    },
+    "gpt-4o-mini": {
+      "input": 0.15,
+      "output": 0.6,
+      "cache_hit": 0.075,
+      "status": "legacy",
+      "note": "Legacy GPT-4o mini"
+    },
+    "o3": {
+      "input": 2.0,
+      "output": 8.0,
+      "cache_hit": 0.5,
+      "status": "legacy",
+      "note": "o3 retiring 2026-12-11"
+    },
+    "o4-mini": {
+      "input": 1.1,
+      "output": 4.4,
+      "cache_hit": 0.275,
+      "status": "legacy",
+      "note": "Legacy o4-mini"
+    },
+    "claude-opus-4.8": {
+      "input": 5.0,
+      "output": 25.0,
+      "cache_hit": 0.5,
+      "status": "legacy",
+      "note": "Legacy Opus 4.8"
+    },
+    "claude-sonnet-4.5": {
+      "input": 3.0,
+      "output": 15.0,
+      "cache_hit": 0.3,
+      "status": "legacy",
+      "note": "Legacy Sonnet 4.5"
+    },
+    "claude-opus-4.5": {
+      "input": 5.0,
+      "output": 25.0,
+      "cache_hit": 0.5,
+      "status": "legacy",
+      "note": "Legacy Opus 4.5"
+    },
+    "claude-opus-4.1": {
+      "input": 15.0,
+      "output": 75.0,
+      "cache_hit": 1.5,
+      "status": "legacy",
+      "note": "Legacy Opus 4.1"
+    },
+    "claude-3-7-sonnet": {
+      "input": 3.0,
+      "output": 15.0,
+      "cache_hit": 0.3,
+      "status": "legacy",
+      "note": "Legacy"
+    },
+    "claude-3-5-sonnet": {
+      "input": 3.0,
+      "output": 15.0,
+      "cache_hit": 0.3,
+      "status": "legacy",
+      "note": "Legacy"
+    },
+    "claude-3-5-haiku": {
+      "input": 0.8,
+      "output": 4.0,
+      "cache_hit": 0.08,
+      "status": "legacy",
+      "note": "Legacy"
+    },
+    "deepseek-chat": {
+      "input": 0.27,
+      "output": 1.1,
+      "cache_hit": 0.07,
+      "status": "retired",
+      "note": "Retired 2026-07-24 (routed to V4 Flash)"
+    },
+    "deepseek-reasoner": {
+      "input": 0.55,
+      "output": 2.19,
+      "cache_hit": 0.14,
+      "status": "retired",
+      "note": "Retired 2026-07-24"
+    },
+    "gemini-2.5-pro": {
+      "input": 0.625,
+      "output": 5.0,
+      "cache_hit": 0.0625,
+      "status": "legacy",
+      "note": "Legacy 2.5 Pro"
+    },
+    "gemini-2.5-flash": {
+      "input": 0.3,
+      "output": 2.5,
+      "cache_hit": 0.03,
+      "status": "legacy",
+      "note": "Legacy 2.5 Flash"
+    },
+    "grok-3": {
+      "family": "xai",
+      "status": "legacy",
+      "note": "Legacy Grok 3"
+    },
+    "grok-3-mini": {
+      "family": "xai",
+      "status": "legacy",
+      "note": "Legacy Grok 3 mini"
+    }
+  }
+}

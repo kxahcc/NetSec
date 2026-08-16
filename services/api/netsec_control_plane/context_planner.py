@@ -557,11 +557,28 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
             # advertising phantom v2_* ids made the model call unknown tools
             # and burn turns on tool_detail failures.
             return (*bootstrap, *knowledge_tools, *skill_tools, "subfinder_passive", "amass_passive")
+        # Web surface assessment must keep the enumeration/validation
+        # scenario tools in the DIRECT function list (not only the catalog):
+        # the 20-tool direct cap for non-host roles otherwise truncates them
+        # and the model silently falls back to curl/httpx path checks.
         return (
             *bootstrap,
             "httpx_probe",
             "whatweb_fingerprint",
             "curl_http_probe",
+            "ffuf_content_discovery",
+            "gobuster_content_discovery",
+            "feroxbuster_content_discovery",
+            "arjun_parameter_discovery",
+            "wfuzz_parameter_fuzz",
+            "nuclei_fingerprint",
+            "nuclei_safe_templates",
+            "browser_verify",
+            "browser_session_observe",
+            "payload_generate",
+            "secret_scan_run",
+            "api_contract_plan",
+            "test_identity_read",
             "file_edit_patch",
             "http_replay_workflow",
             "poc_sandbox_run",
@@ -596,10 +613,17 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
                 "nuclei_safe_templates",
                 "ffuf_content_discovery",
                 "sqlmap_safe_probe",
+                "zap_active_scan",
+                "hydra_wordlist_brute",
                 "browser_verify",
                 "secret_scan_run",
                 "api_contract_plan",
                 "test_identity_read",
+                # Core approved MCP CVE-intel tools stay visible even when the
+                # 64-tool cap would otherwise push the 117-tool external MCP
+                # catalog out of the initial directory.
+                "external_mcp:cve:attackerkb_assess",
+                "external_mcp:cve:circl_cve",
             )
         if current_phase == "l2_hypothesis_generation":
             return (
@@ -608,6 +632,8 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
                 *common_intel,
                 "nmap_scan",
                 "test_identity_read",
+                "external_mcp:cve:attackerkb_assess",
+                "external_mcp:cve:circl_cve",
             )
         if current_phase == "l3_safe_validation":
             return (
@@ -617,19 +643,30 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
                 "nuclei_safe_templates",
                 "ffuf_content_discovery",
                 "sqlmap_safe_probe",
+                "zap_active_scan",
+                "hydra_wordlist_brute",
                 "browser_verify",
                 "secret_scan_run",
                 "api_contract_plan",
                 "test_identity_read",
+                "external_mcp:cve:attackerkb_assess",
+                "external_mcp:cve:circl_cve",
             )
         if current_phase == "poc_strategy_selection":
+            # Strategy selection is a planning node: the model must choose a
+            # tool/module/strategy from recorded evidence, not execute new
+            # probes. Excluding execution tools (curl/kali_bash/sqlmap/ffuf/
+            # zap/nuclei/hydra/browser) keeps it from burning turns probing
+            # inside the strategy node (intake8/9: 9-13 turns of resource_read
+            # and tool_call there).
             return (
                 *bootstrap,
-                *common_web,
-                *common_intel,
+                *knowledge_tools,
+                *skill_tools,
+                "cve_lookup",
                 "metasploit_module_search",
                 "msfrpcd_status_check",
-                "sqlmap_safe_probe",
+                "resource_read",
                 "test_identity_read",
             )
         if current_phase in {
@@ -658,7 +695,14 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
             "nmap_scan",
             "metasploit_module_search",
             "msfrpcd_status_check",
+            "nuclei_safe_templates",
+            "ffuf_content_discovery",
             "sqlmap_safe_probe",
+            "zap_active_scan",
+            "hydra_wordlist_brute",
+            "browser_verify",
+            "secret_scan_run",
+            "api_contract_plan",
             "test_identity_read",
         )
     if current_phase in {"asset_discovery", "scope_confirmation"}:

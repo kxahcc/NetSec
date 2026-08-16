@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .external_policy import load_model_hints
+
 from netsec_agent_framework import (
     AgentGraphRunRequest,
     AgentGraphRunResponse,
@@ -46,23 +48,7 @@ from netsec_web_intel_agent.domains import is_subdomain, registrable_domain
 # fast discovery/probing uses the fast route. The hint rides in task metadata
 # and is resolved by the worker against the role profile's primary/fallback
 # routes (or an explicit provider/model override).
-_NODE_MODEL_HINTS: dict[str, str] = {
-    "web_asset_discovery": "fast",
-    "web_surface_assessment": "fast",
-    "technology_waf": "fast",
-    "safe_validation": "fast",
-    "web_existence_validation": "fast",
-    "l1_service_recheck": "fast",
-    "l2_hypothesis_generation": "fast",
-    "l3_safe_validation": "fast",
-    "host_evidence_judge": "strong",
-    "attack_correlator": "strong",
-    "skill_distiller": "strong",
-    "skill_reviewer": "strong",
-    "poc_strategy_selection": "strong",
-    "stage1_summary": "strong",
-}
-
+_NODE_MODEL_HINTS = dict(load_model_hints()["node_model_hints"])
 from .conversation_memory import ConversationMemoryQuery, build_conversation_memory_snapshot
 from .host_evidence import collect_evidence_refs
 from .mission_identity import (
@@ -634,6 +620,113 @@ def _auto_resolve_candidate_assets(
         )
 
 
+def _auto_resume_open_mode_gates(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    request: EngagementAgentGraphRunRequest,
+    graph_runtime: Any,
+    graph_run: AgentGraphRunResponse,
+) -> tuple[AgentGraphRunResponse, tuple[dict[str, Any], ...]]:
+    """Autonomously approve Human Gates for open_mode engagements.
+
+    Mature product semantics: ``manual_review`` (and safer modes) park the
+    graph at every interrupt so the operator decides; ``open_mode`` is the
+    explicit "fully open" mode and lets the graph continue through decision
+    gates with an audited ``approve`` decision, resuming the durable LangGraph
+    checkpoint instead of re-running from the start.
+
+    Only the first (non-resume) production run is eligible; an explicit
+    operator resume is never overridden.
+    """
+
+    if (
+        request.handler_mode != "production_plan"
+        or request.resume_from_checkpoint_id
+        or graph_run.status != "interrupted"
+        or not graph_run.pending_interrupts
+    ):
+        return graph_run, ()
+    try:
+        engagement = store.get_engagement(engagement_id)
+        risk_mode = str(engagement.scope_snapshot.risk_mode.value)
+    except Exception:
+        return graph_run, ()
+    if risk_mode != "open_mode":
+        return graph_run, ()
+
+    merged_node_runs: list[AgentGraphNodeRunRecord] = list(graph_run.node_runs)
+    merged_checkpoints: list[AgentGraphCheckpointRecord] = list(graph_run.checkpoints)
+    merged_notes: list[str] = list(graph_run.notes)
+    approvals: list[dict[str, Any]] = []
+    current = graph_run
+    # A resume may hit a second gate in the same run; approve a bounded chain.
+    for _round in range(3):
+        if current.status != "interrupted" or not current.pending_interrupts:
+            break
+        checkpoint = current.checkpoints[-1] if current.checkpoints else None
+        if checkpoint is None or not checkpoint.checkpoint_id:
+            break
+        interrupt_ids = tuple(item.interrupt_id for item in current.pending_interrupts)
+        resume_request = request.model_copy(
+            update={
+                "resume_from_checkpoint_id": checkpoint.checkpoint_id,
+                "source_thread_id": checkpoint.graph_thread_id,
+                "approved_interrupt_ids": tuple(dict.fromkeys((*request.approved_interrupt_ids, *interrupt_ids))),
+                "resume_payload": {
+                    "decision": "approve",
+                    "approved_interrupt_ids": list(interrupt_ids),
+                },
+                "reason": f"{request.reason or 'open_mode graph run'}; autonomous gate approval",
+            }
+        )
+        try:
+            resumed = graph_runtime.run(
+                AgentGraphRunRequest(
+                    initial_state=current.final_state,
+                    max_nodes=request.max_nodes,
+                    require_langgraph=True,
+                    approved_interrupt_ids=resume_request.approved_interrupt_ids,
+                    resume_from_checkpoint_id=resume_request.resume_from_checkpoint_id,
+                    fork_from_checkpoint_id=request.fork_from_checkpoint_id,
+                    source_thread_id=resume_request.source_thread_id,
+                    source_checkpoint_namespace=resume_request.source_checkpoint_namespace,
+                    resume_payload=resume_request.resume_payload,
+                    materialize_fork_only=request.materialize_fork_only,
+                    dry_run=False,
+                    reason=resume_request.reason,
+                )
+            )
+        except Exception:
+            break
+        approvals.append(
+            {
+                "interrupt_ids": interrupt_ids,
+                "node_id": checkpoint.node_id,
+                "checkpoint_id": checkpoint.checkpoint_id,
+            }
+        )
+        merged_node_runs.extend(resumed.node_runs)
+        merged_checkpoints.extend(resumed.checkpoints)
+        merged_notes.append(
+            f"open_mode auto-approved {len(interrupt_ids)} gate(s) at {checkpoint.node_id} "
+            f"(checkpoint {checkpoint.checkpoint_id})."
+        )
+        current = resumed
+    if not approvals:
+        return graph_run, ()
+    return (
+        current.model_copy(
+            update={
+                "node_runs": tuple(merged_node_runs),
+                "checkpoints": tuple(merged_checkpoints),
+                "notes": tuple(dict.fromkeys(merged_notes)),
+            }
+        ),
+        tuple(approvals),
+    )
+
+
 def run_engagement_agent_graph(
     store: ControlPlaneStore,
     engagement_id: str,
@@ -714,6 +807,33 @@ def run_engagement_agent_graph(
             reason=request.reason or "operator requested engagement-backed Agent graph production run",
         ),
     )
+    graph_run, auto_approvals = _auto_resume_open_mode_gates(
+        store=store,
+        engagement_id=engagement_id,
+        request=request,
+        graph_runtime=graph_runtime,
+        graph_run=graph_run,
+    )
+    for approval in auto_approvals:
+        store.append_event(
+            engagement_id,
+            event_type="agent_framework.gate_auto_approved",
+            actor="runtime_dispatcher",
+            mission_id=state.global_state.mission_id or stage1_mission_id(engagement_id),
+            conversation_id=state.global_state.conversation_id
+            or runtime_conversation_id(engagement_id, "supervisor"),
+            graph_run_id=state.global_state.graph_run_id
+            or graph_run_id_for(runtime_conversation_id(engagement_id, "supervisor")),
+            payload={
+                "schema_version": "netsec.agent_framework_gate_approval/1",
+                "decision": "approve",
+                "reason": "open_mode autonomous gate approval",
+                "interrupt_ids": list(approval["interrupt_ids"]),
+                "node_id": approval["node_id"],
+                "checkpoint_id": approval["checkpoint_id"],
+                "actor_id": "runtime_dispatcher",
+            },
+        )
     event = append_engagement_agent_graph_run_event(
         store,
         engagement_id,
@@ -1293,16 +1413,22 @@ def _task_specs_for_graph_node(
                         ),
                         target_asset_ids=selected_target_ids,
                         host_run_id=host_run_id,
-                        status="waiting_user" if requires_start else "completed",
+                        status="waiting_user" if requires_start else "ready",
                         priority=92,
                         next_action=(
                             "Approve the Host runtime start request, then resume the unified LangGraph Host proof-loop."
                             if requires_start
-                            else "Dispatch the next ready Host LangGraph node; only risk-dependent actions may interrupt for review."
+                            else "Drive the next ready Host LangGraph node as the persistent run agent; only risk-dependent actions may interrupt for review."
                         ),
                         blockers=("host_runtime_start_required",) if requires_start else (),
                         metadata={
+                            # 1.3A: this coordinator task IS the persistent run
+                            # agent.  The control plane refreshes its status and
+                            # current node on every graph advance; host-stage
+                            # node tasks are UI projections only.
                             "coordination_only": True,
+                            "host_stage_run_agent": True,
+                            "execution_owner": "agent_worker",
                             "requires_explicit_host_runtime_start": requires_start,
                             "tool_manifest_hashes": list(global_state.tool_manifest_hashes),
                         },
@@ -1386,7 +1512,7 @@ _EVAL_ROUTING_NODES = frozenset(
 
 def _latest_eval_report(store: ControlPlaneStore, engagement_id: str, node_id: str) -> dict[str, Any] | None:
     try:
-        events = store.list_recent_events(engagement_id, limit=500)
+        events = store.list_recent_events(engagement_id, limit=5000)
     except Exception:  # noqa: BLE001 - eval routing is best-effort.
         return None
     for event in reversed(events):
@@ -1728,8 +1854,13 @@ def _graph_runtime_task_generation_inputs(
     inputs: dict[str, object] = {}
     if spec.worker_kind in {"evidence_judge", "skill_distiller", "report_generation"}:
         inputs["evidence_refs"] = list(global_state.evidence_refs)
+    # skill_refs grow every time a skill_loader worker completes, so keying
+    # skill_loader identity on them made the daemon re-materialize the whole
+    # Stage 1 generation on every graph pass (24+ duplicate workers per run).
+    # The load decision is stable per assessment; explicit skill additions
+    # should be signaled as a new intent instead of leaking into the key.
     if spec.worker_kind == "skill_loader":
-        inputs["skill_refs"] = list(global_state.skill_refs)
+        inputs["web_assessment_id"] = global_state.web_assessment_id
     if spec.worker_kind == "safe_validation":
         inputs["web_assessment_id"] = global_state.web_assessment_id
     return inputs

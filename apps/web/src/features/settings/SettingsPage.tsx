@@ -1,3 +1,4 @@
+import { UserManagementPanel } from "../auth/UserManagementPanel";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Card, Menu, Space } from "antd";
@@ -19,6 +20,7 @@ import {
 } from "./settings-sections";
 import { ArchivedConversationsCard } from "./ArchivedConversationsCard";
 import { GovernancePanel } from "./GovernancePanel";
+import { IntelligenceGovernancePanel } from "./IntelligenceGovernancePanel";
 import { ProjectMemoryCard } from "./ProjectMemoryCard";
 import { RuntimeDataSettings } from "./runtime-data-settings";
 import { MODEL_AGENT_ROLES, storageBackendLabel } from "./settings-support";
@@ -159,10 +161,10 @@ export function SettingsPage(props: SettingsPageProps) {
     },
     {
       id: "settings-subagents",
-      title: "子 Agent",
+      title: L("settings.subagents"),
       ready: true,
       status: "",
-      detail: "专家 Profile 与 Agent 运行时并发/轮次配置",
+      detail: L("settings.subagentsDetail"),
     },
     {
       id: "settings-archived",
@@ -184,6 +186,13 @@ export function SettingsPage(props: SettingsPageProps) {
       ready: true,
       status: "",
       detail: L("generated.governanceNavDetail"),
+    },
+    {
+      id: "settings-intel",
+      title: L("settings.intel"),
+      ready: true,
+      status: "",
+      detail: L("settings.intelDetail"),
     },
     {
       id: "settings-connection",
@@ -281,9 +290,11 @@ export function SettingsPage(props: SettingsPageProps) {
             {activeSection === "settings-archived" ? <ArchivedConversationsCard /> : null}
             {activeSection === "settings-project-memory" ? <ProjectMemoryCard /> : null}
             {activeSection === "settings-governance" ? <GovernancePanel L={L} runAction={runAction} /> : null}
+            {activeSection === "settings-intel" ? <IntelligenceGovernancePanel /> : null}
           </main>
         </div>
       </Card>
+      <UserManagementPanel />
     </>
   );
 }

@@ -61,6 +61,24 @@ class GraphHostRunExecutor:
         )
 
 
+
+def _normalize_resume_checkpoint_id(value: str) -> str:
+    """Reduce a checkpoint path/URI to its durable LangGraph checkpoint id."""
+    text = str(value or "").strip()
+    if not text:
+        return text
+    lowered = text.lower()
+    if lowered.startswith("langgraph://checkpoint/"):
+        text = text[len("langgraph://checkpoint/") :]
+        if text.lower().startswith("langgraph://checkpoint/"):
+            text = text[len("langgraph://checkpoint/") :]
+    if "/" in text or "\\" in text or lowered.endswith(".json"):
+        stem = Path(text).stem
+        if stem:
+            return stem
+    return text
+
+
 class HostRunScheduler:
     """Durable lifecycle coordinator for Stage 2 Host Missions."""
 
@@ -94,6 +112,12 @@ class HostRunScheduler:
             raise ContractViolation("no durable LangGraph checkpoint is available to resume from")
         if checkpoint and available and checkpoint not in set(available):
             raise ContractViolation(f"unknown LangGraph checkpoint {checkpoint}")
+        # resume_checkpoint_id is a LangGraph checkpoint id, not a filesystem
+        # path/URI.  Recovery projections may hand us a path (checkpoint
+        # summary path or langgraph:// URI); normalize to the id before
+        # persisting so stream_config["configurable"]["checkpoint_id"] stays
+        # valid and the same checkpoint does not appear as multiple URIs.
+        selected_checkpoint = _normalize_resume_checkpoint_id(selected_checkpoint)
         now = utc_now()
         updated = record.model_copy(
             update={

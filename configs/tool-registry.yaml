@@ -1220,9 +1220,13 @@ tools:
     max_timeout_seconds: 1800
     input_schema:
       url_template: url_with_fuzz_marker
-      wordlist: approved_wordlist
+      wordlist: path_to_wordlist_file_or_inline_list (e.g. ["admin","config","backup"] or "admin,config,backup"; omit to use the default common.txt)
+      method: optional_enum_GET_POST_PUT
+      headers: optional_string
+      cookie: optional_string
       rate_limit: optional_integer
       timeout_seconds: optional_integer
+      description: Fuzz paths/params with the target URL containing a FUZZ marker; inline lists are written to a temp wordlist automatically. Pass method/headers/cookie when the endpoint requires an authenticated session.
     output_parser: ffuf_json_parser
     policy:
       defaults:
@@ -1310,6 +1314,8 @@ tools:
       target: url_or_host
       severity_allowlist: severity_list
       tags: optional_tag_list
+      headers: optional_string
+      cookie: optional_string
     output_parser: nuclei_jsonl_parser
     notes: Nuclei validation profile. In safe_mode use fingerprint/info/low templates; in manual_review higher-risk templates require a human gate; in open_mode the model may choose scoped templates while evidence and audit remain strict.
     policy:
@@ -1609,7 +1615,7 @@ tools:
     timeout_seconds: 900
     max_timeout_seconds: 3600
     requires_policy_decision: true
-    notes: Persistent Kali operator shell modeled after mature Agent bash tools. It preserves session cwd/env, supports stdin and background jobs, can write/run helper scripts or payload wrappers under artifacts, and is intended for LLM-driven setup, listeners, dependency installs, PoC iteration, and target-facing proof commands. Scope, mode, gates, audit, timeout, and redaction still apply.
+    notes: "Persistent Kali operator shell modeled after mature Agent bash tools. It preserves session cwd/env, supports stdin and background jobs, can write/run helper scripts or payload wrappers under artifacts, and is intended for LLM-driven setup, listeners, dependency installs, PoC iteration, and target-facing proof commands. Scope, mode, gates, audit, timeout, and redaction still apply. Sandbox note: the persistent shell is NOT a one-shot Docker sandbox target - when NETSEC_TOOL_SANDBOX=docker|auto is active this adapter is rejected and you must use target_shell_command/local_shell_command (docker-wrapped) for one-shot commands, or run with NETSEC_TOOL_SANDBOX=off."
     input_schema:
       command: local_command_string
       session_id: optional_string
@@ -1870,15 +1876,28 @@ tools:
     requires_policy_decision: true
     input_schema:
       url: url
+      method: optional_enum_GET_POST_PUT
+      data: optional_string
+      cookie: optional_string
+      headers: optional_string
       level: optional_integer
       risk: optional_integer
+      timeout_seconds: optional_integer
     output_parser: generic_command_summary
-    notes: SQL injection validation adapter. High-risk options should be explicit in arguments or extra_args so PolicyEngine can classify them; safe_mode blocks target control, manual_review gates, open_mode allows scoped execution with evidence/audit.
+    notes: SQL injection validation adapter. Pass method/data/cookie/headers so authenticated and CSRF-protected forms can be expressed; high-risk options should be explicit so PolicyEngine can classify them; safe_mode blocks target control, manual_review gates, open_mode allows scoped execution with evidence/audit.
     policy:
       command_template: [sqlmap, "-u", "{url}", "--batch", "--smart", "--level", "{level}", "--risk", "{risk}"]
       defaults:
         level: "1"
         risk: "1"
+      optional_args:
+        method: ["--method", "{method}"]
+        data: ["--data", "{data}"]
+        cookie: ["--cookie", "{cookie}"]
+        headers: ["--headers", "{headers}"]
+        timeout_seconds: ["--timeout", "{timeout_seconds}"]
+      secret_fields: [cookie]
+      shell_metachar_exempt: [data, cookie, headers]
 
   - id: wpscan_fingerprint
     binary: wpscan
@@ -2273,7 +2292,7 @@ tools:
       inherit_context: optional_boolean
       reason: optional_text
     output_parser: generic_command_summary
-    notes: "Spawn a specialist child Agent for a focused subtask. Optionally reference a system profile (subdomain_recon, web_surface_prober, access_strategy_researcher, sql_injection_validator, xss_validator, web_access_control_validator, evidence_reviewer, knowledge_deep_dive) to get a certified role, worker contract and tool hints; the model still supplies the concrete task. The child inherits the parent's scope snapshot, risk mode, budget and evidence namespace; out-of-scope tool calls remain blocked by policy. Call agent_view_graph first to avoid duplicates, and use 1-3 related skills (max 5)."
+    notes: "Spawn a specialist child Agent for a focused subtask. Optionally reference a system profile (subdomain_recon, web_surface_prober, access_strategy_researcher, sql_injection_validator, xss_validator, web_access_control_validator, evidence_reviewer, knowledge_deep_dive) to get a certified role, worker contract and tool hints; the model still supplies the concrete task. The child receives a structured parent_context (task book, scope/risk, parent_known facts, do_not_repeat, result_where, references) instead of a truncated transcript; pass inherit_context:true only when the child genuinely needs more parent memory rows. The child also gets its own evidence namespace, budget and risk mode; out-of-scope tool calls remain blocked by policy. Call agent_view_graph first to avoid duplicates, and use 1-3 related skills (max 5)."
 
   - id: agent_send_message
     binary: internal
@@ -2316,8 +2335,10 @@ tools:
       success: optional_boolean
       report_to_parent: optional_boolean
       final_recommendations: optional_string_list
+      evidence_refs: optional_string_list
+      accept_evidence: optional_boolean
     output_parser: generic_command_summary
-    notes: Terminate a subagent and post a structured completion report to its parent inbox. Root Agents must not call this; they finish the task normally.
+    notes: Terminate a subagent and post a structured completion report to its parent inbox. Include evidence_refs only for refs you produced under your own evidence namespace (the control plane validates the prefix); the parent accepts and merges them keyed by your agent id. Root Agents must not call this; they finish the task normally.
 
   - id: agent_stop
     binary: internal
@@ -2344,7 +2365,7 @@ tools:
       purpose: optional_text
       ttl_seconds: optional_integer
     output_parser: generic_command_summary
-    notes: "Create an out-of-band interaction/callback token. Use the returned callback_url to prove blind SSRF, blind SQLi, blind XSS, XXE exfiltration or command-injection callbacks: make the target request the URL, then poll with interaction_poll. Only use inside the authorized scope and keep the token out of public payloads."
+    notes: "Create an out-of-band interaction/callback token. The response returns callback_url (HTTP), ldap_callback_url (LDAP, for JNDI/Log4Shell/Fastjson/WebLogic JNDI lookups) and optionally a DNS callback domain; pick the protocol that matches the vulnerability class, embed the token, trigger the authorized target, then poll with interaction_poll. Callback records (method/path/source_ip) are evidence for blind SSRF, blind SQLi, blind XSS, XXE, JNDI and command-injection findings. Only use inside the authorized scope and keep the token out of public payloads."
 
   - id: interaction_poll
     binary: internal

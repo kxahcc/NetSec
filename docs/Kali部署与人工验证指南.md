@@ -28,7 +28,8 @@
 
 | 组件 | 默认形态 | 说明 |
 | --- | --- | --- |
-| 控制面 | `python -m `netsec_control_plane` --host 127.0.0.1 --port 8000` | 含 Web 静态资源与嵌入式 Worker |
+| 控制面 | `bash deploy/scripts/kali/start-control-plane.sh`（等价 `python -m netsec_control_plane --host 127.0.0.1 --port 8000 ...`） | 含 Web 静态资源、嵌入式 Worker 与 OOB 回调服务 |
+| OOB 回调服务（随控制面） | HTTP `19090`、LDAP `1389`、DNS `53`（可选） | 通用出网回调：SSRF/XXE/盲 XSS 用 HTTP，JNDI/Log4Shell/Fastjson 用 LDAP，DNS-only 用 DNS 域 |
 | 数据库 | PostgreSQL + pgvector | SQLite 仅用于 Windows 初验与轻量 fallback |
 | 知识栈 | Docker Compose（OpenSearch、Neo4j、TEI）+ Ollama | pgvector 随 PostgreSQL 提供 |
 | Embedding | Ollama `bge-m3`（1024 维） | 本地推理，不依赖外部服务 |
@@ -228,7 +229,42 @@ TEI 容器加载 `BAAI/bge-reranker-v2-m3`，监听 `127.0.0.1:8081`。首次启
 
 ### 17.1 启动控制面和 Web
 
-激活虚拟环境后运行 `python -m netsec_control_plane --host 127.0.0.1 --port 8000`。控制面启动时自动拉起嵌入式 Worker 与维护任务。Web 访问 `http://127.0.0.1:8000/app/`。
+激活虚拟环境后运行控制面。控制面启动时自动拉起嵌入式 Worker 与维护任务。Web 访问 `http://127.0.0.1:8000/app/`。
+
+开发/单机模式（无登录，默认）：
+
+```bash
+python -m netsec_control_plane --host 127.0.0.1 --port 8000
+```
+
+多人使用或对外部署（强制登录）：
+
+```bash
+NETSEC_ADMIN_PASSWORD='<强密码>' \
+  python -m netsec_control_plane --host 127.0.0.1 --port 8000 --auth-enabled
+```
+
+- `--auth-enabled`：开启用户认证，未登录不可访问任何页面/API；admin 账户只在首次启动（用户表为空）时引导，密码优先级：`NETSEC_ADMIN_PASSWORD` > 显式开发默认 `admin`/`admin123123`（需 `--dev-default-admin-password`，仅回环）> 生产强随机密码（控制台打印一次，不落盘）。开发默认密码为 `admin`/`admin123`。
+- 已有 admin 的密码不会被重启或环境变量隐式重置；忘记密码时在回环环境执行 `python -m netsec_control_plane --database-url <url> --auth-enabled --reset-admin-password <新密码>` 显式重置（最少 8 位），命令执行后退出、不启动服务。
+- `--allow-self-registration`：可选追加，开放访客自助注册；默认关闭，由 admin 在 Web“设置 > 用户管理”创建用户。
+- 对外绑定非回环地址（如 `--host 0.0.0.0`）时 `--auth-enabled` 为强制要求，未开启会拒绝启动（fail-closed）。
+- 认证模式下内部 Worker daemon 使用系统主体令牌自调用，无需额外配置。
+
+#### 17.1.1 OOB 回调服务启动参数
+
+控制面同时内置 OOB 回调服务（随进程启停），跨主机/容器靶场需要把监听绑定到可路由地址并声明公共 URL：
+
+```bash
+python -m netsec_control_plane --host 127.0.0.1 --port 8000 \
+  --interaction-callback-host 0.0.0.0 \
+  --interaction-callback-public-url http://<kali-ip>:19090 \
+  --interaction-callback-ldap-port 1389
+```
+
+- HTTP 回调默认 `19090`（SSRF/XXE/盲 XSS/命令注入出网），LDAP 默认 `1389`（JNDI/Log4Shell/Fastjson/WebLogic JNDI 回调），DNS 默认 `53`（需 `--interaction-callback-dns-domain` + NS 委托，可选）。
+- 防火墙需放行 `19090` 与 `1389` 的入站（目标所在宿主机/容器到 Kali 的出站通路）。
+- 验证：`GET /interactions:status` 应返回 `enabled=true, ldap_enabled=true`；`POST /interactions:start` 返回 `callback_url` 与 `ldap_callback_url`；从目标侧请求该地址后 `interaction_poll` 命中回调记录。
+- 生产模板见 `deploy/scripts/kali/start-control-plane.sh`（可用环境变量 `NETSEC_CALLBACK_BIND_HOST` / `NETSEC_CALLBACK_PUBLIC_URL` / `NETSEC_CALLBACK_LDAP_PORT` 覆盖）。
 
 ### 17.2 Kali 关机重启后的恢复
 
@@ -250,7 +286,7 @@ Kali 控制面默认监听回环。Windows 浏览器通过 SSH tunnel 访问：`
 
 ### 19.1 语言和基本状态
 
-选择中文或 English；确认顶部状态无连接失败。
+若以 `--auth-enabled` 启动，先使用 admin 账户登录（或由部署者创建账号），再开始配置。选择中文或 English；确认顶部状态无连接失败。
 
 ### 19.2 风险模式
 
@@ -299,6 +335,18 @@ Kali 控制面默认监听回环。Windows 浏览器通过 SSH tunnel 访问：`
 ### 27.1 新建会话和任务
 
 按“设置模型 → 检查数据栈 → 探测 MCP → 导入 Knowledge → 检查 Skills → 配置 RoE → 新建会话”顺序，输入授权目标并确认 Scope。
+
+**一键 URL 摄入验证**：创建 Engagement 时可直接提供 URL 目标，一次调用完成授权、资产批准与 Stage1 启动：
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/engagements -H 'Content-Type: application/json' -d '{
+  "engagement_id": "eng-lab-1",
+  "root_urls": ["http://192.168.78.1:9100/login.php"],
+  "risk_mode": "open_mode"
+}'
+```
+
+预期：响应 `allowed_roots` 含该 URL；`GET /engagements/<id>/assets` 出现 `status=approved` 的 URL 资产；数分钟内 Stage1 Web 评估自动开始并产生候选。
 
 ### 27.2 Stage 1 资产与 Web Surface
 
@@ -358,6 +406,8 @@ Kali 控制面默认监听回环。Windows 浏览器通过 SSH tunnel 访问：`
 
 ### 33.1 Docker Hub 超时
 
+直连 Docker Hub 拉取镜像超时/失败（网络受限）时，可在 Windows/其它可联网主机用镜像加速源拉取并起靶场，Kali 经 NAT 地址访问（本验证环境使用 `docker.1ms.run` 前缀，例如 `docker pull docker.1ms.run/vulhub/bash:4.3.0-with-httpd`；GitHub 直连可达时可 clone vulhub 仓库按 compose 构建）。
+
 配置 registry mirror 后重启 Docker，重新拉取；镜像已部分拉取时清理后重试。
 
 ### 33.2 端口冲突与 OpenSearch 启动失败
@@ -390,6 +440,10 @@ Kali 控制面默认监听回环。Windows 浏览器通过 SSH tunnel 访问：`
 | Knowledge | 文档可导入/更新/回滚，混合检索命中，图谱候选可审核 |
 | 工具面 | 预检全部计划工具可用，ZAP/浏览器等可选能力就绪 |
 | MCP | 三个连接器可 probe、审核、启用并实际调用 |
+| OOB 回调服务 | `interaction_start` 返回 HTTP/LDAP 地址，跨主机回调可命中，`interaction_poll` 取回记录 |
+| CVE 基线 | `cve_lookup` 命中确定性基线；外部命中自动进入学习候选，admin 可审核批准（批准写入基线文件） |
+| Payload 基线 | `payload_generate` 命中数据文件基线；admin 可在“设置 > 情报治理”提交/审批新 payload，批准写入基线 |
+| 一键摄入 | `root_urls` 一次调用完成授权+批准+Stage1 启动 |
 | Stage 1 | 发现代→评估代→摘要顺序正确，覆盖状态与关联簇可见 |
 | Stage 2 | 通道验证与 L1–L5 走通，Evidence Judge 与独立复核生效 |
 | 通道状态 | 尝试/归因/难度/推荐可见，replay/intruder 自动投影 |

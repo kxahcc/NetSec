@@ -589,7 +589,7 @@ export function AssetsPage({
         <div className="soft-result-card stage-action-card">
           <strong>{stageActionTitle({ assets, selectedAssetIds, selectedApprovedCount, handoffReadyAssetCount: selectedHandoffReadyAssetIds.length, hostRuns: selectedHostRuns }, L)}</strong>
           <span>
-            已选 {selectedAssetIds.length} 个资产 · 其中已批准 {selectedApprovedCount} 个
+            {L("ui.selectedAssets", { count: selectedAssetIds.length, approved: selectedApprovedCount })}
           </span>
           <span>{L("generated.hostReady")}: {selectedHandoffReadyAssetIds.length}</span>
           <span>{stageActionHint({ assets, selectedAssetIds, selectedApprovedCount, handoffReadyAssetCount: selectedHandoffReadyAssetIds.length, findingCount, hostRuns: selectedHostRuns }, L)}</span>
@@ -638,7 +638,7 @@ export function AssetsPage({
       <Panel title={L("generated.assetAnalysisTitle")} eyebrow={L("generated.assetAnalysisEyebrow")} span="span-12">
         <div className="metric-grid">
           <span>{L("generated.assets")}: {assets.length}</span>
-          <span>{L("generated.asset.d5b7f565")} 根域: {typeCounts.root_domain || 0}</span>
+          <span>{L("generated.asset.d5b7f565")} {L("ui.rootDomains", { count: typeCounts.root_domain || 0 })}</span>
           <span>{L("generated.subdomain")}: {typeCounts.subdomain || 0}</span>
           <span>IP: {typeCounts.ip || 0}</span>
           <span>{L("generated.webService")}: {(typeCounts.service || 0) + observations.length}</span>
@@ -974,7 +974,7 @@ export function AssetsPage({
               </Button>
             </>
           ) : (
-            <span className="muted">在列表勾选资产后，这里会出现对全部选中资产生效的批量操作。</span>
+            <span className="muted">{L("ui.batchOpsHint")}</span>
           )}
         </div>
         <div className="table-shell product-table-shell">

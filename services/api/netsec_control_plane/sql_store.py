@@ -86,6 +86,7 @@ engagements = Table(
     Column("scope_snapshot", JSON, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("demo_mode", Boolean, nullable=False, server_default="false"),
+    Column("owner_user_id", String(120), nullable=True),
 )
 
 assets = Table(
@@ -164,6 +165,7 @@ class SqlControlPlaneStore:
         if not database_url.strip():
             raise ValueError("database_url must not be empty")
         self.database_url = database_url
+        self._mutation_version = 0
         connect_args: dict[str, Any] = {}
         poolclass: Any = None
         if database_url.startswith("sqlite"):
@@ -228,6 +230,7 @@ class SqlControlPlaneStore:
             )
             _reconcile_web_assessment_columns(conn)
             _reconcile_engagement_demo_column(conn)
+            _reconcile_engagement_owner_column(conn)
             current_version = conn.execute(
                 select(control_plane_metadata.c.value).where(control_plane_metadata.c.key == "schema_version")
             ).scalar_one_or_none()
@@ -253,12 +256,13 @@ class SqlControlPlaneStore:
                     f"unsupported control-plane schema version {current_version!r}; expected {SCHEMA_VERSION!r}"
                 )
 
-    def create_engagement(self, request: EngagementCreateRequest) -> EngagementRecord:
+    def create_engagement(self, request: EngagementCreateRequest, *, owner_user_id: str | None = None) -> EngagementRecord:
         scope_snapshot = create_scope_policy_snapshot(request)
         record = EngagementRecord(
             engagement_id=request.engagement_id,
             scope_snapshot=scope_snapshot,
             demo_mode=request.demo_mode,
+            owner_user_id=owner_user_id,
         )
         with self.engine.begin() as conn:
             if self._engagement_exists(conn, request.engagement_id):
@@ -269,6 +273,7 @@ class SqlControlPlaneStore:
                     scope_snapshot=scope_snapshot.model_dump(mode="json"),
                     created_at=record.created_at,
                     demo_mode=record.demo_mode,
+                    owner_user_id=owner_user_id,
                 )
             )
             self._append_event(
@@ -280,15 +285,21 @@ class SqlControlPlaneStore:
             )
         return record
 
-    def list_engagements(self) -> tuple[EngagementRecord, ...]:
+    def list_engagements(self, *, owner_user_id: str | None = None) -> tuple[EngagementRecord, ...]:
         with self.engine.begin() as conn:
-            rows = conn.execute(select(engagements).order_by(engagements.c.created_at, engagements.c.engagement_id)).mappings()
+            stmt = select(engagements).order_by(engagements.c.created_at, engagements.c.engagement_id)
+            if owner_user_id is not None:
+                # NULL owner means system/admin-owned (legacy data and
+                # admin-created engagements); regular users only see their own.
+                stmt = stmt.where(engagements.c.owner_user_id == owner_user_id)
+            rows = conn.execute(stmt).mappings()
             return tuple(
                 EngagementRecord(
                     engagement_id=row["engagement_id"],
                     scope_snapshot=ScopePolicySnapshot.model_validate(row["scope_snapshot"]),
                     created_at=_coerce_datetime(row["created_at"]),
                     demo_mode=bool(row["demo_mode"]),
+                    owner_user_id=row.get("owner_user_id"),
                 )
                 for row in rows
             )
@@ -832,6 +843,10 @@ class SqlControlPlaneStore:
                 updated_at=_coerce_datetime(row["updated_at"]),
             )
 
+    @property
+    def mutation_version(self) -> int:
+        return self._mutation_version
+
     def append_event(
         self,
         engagement_id: str,
@@ -845,6 +860,10 @@ class SqlControlPlaneStore:
         graph_run_id: str | None = None,
         evidence_refs: tuple[EvidenceReference, ...] = (),
     ) -> AgentEvent:
+        from netsec_control_plane.store import _VIEW_CACHE_INVALIDATING_EVENT_PREFIXES
+
+        if event_type.startswith(_VIEW_CACHE_INVALIDATING_EVENT_PREFIXES):
+            self._mutation_version += 1
         with self.engine.begin() as conn:
             self._get_engagement(conn, engagement_id)
             return self._append_event(
@@ -975,6 +994,7 @@ class SqlControlPlaneStore:
             scope_snapshot=ScopePolicySnapshot.model_validate(row["scope_snapshot"]),
             created_at=_coerce_datetime(row["created_at"]),
             demo_mode=bool(row["demo_mode"]),
+            owner_user_id=row.get("owner_user_id"),
         )
 
     def _list_assets(self, conn: Connection, engagement_id: str) -> tuple[Asset, ...]:
@@ -1160,6 +1180,22 @@ def _reconcile_engagement_demo_column(conn: Connection) -> None:
         )
         return
     conn.execute(text("ALTER TABLE control_plane_engagements ADD COLUMN demo_mode BOOLEAN NOT NULL DEFAULT 0"))
+
+
+def _reconcile_engagement_owner_column(conn: Connection) -> None:
+    """Idempotently add the multi-tenant owner column to legacy engagement tables.
+
+    Fresh databases get the column from the table definition; existing
+    SQLite/PostgreSQL databases created before multi-tenant isolation need an
+    ALTER TABLE so ``create_engagement(..., owner_user_id=...)`` does not fail.
+    Existing rows keep NULL owner, which the platform treats as system/admin
+    owned data.
+    """
+
+    columns = {column["name"] for column in inspect(conn).get_columns("control_plane_engagements")}
+    if "owner_user_id" in columns:
+        return
+    conn.execute(text("ALTER TABLE control_plane_engagements ADD COLUMN owner_user_id VARCHAR(120)"))
 
 
 def _add_json_column_if_missing(conn: Connection, columns: set[str], column_name: str) -> None:

@@ -34,6 +34,10 @@ profiles:
     max_tool_calls: 8
     objective_template: "Validate the assigned candidate SQLi channel with low-impact probes only. Confirm or refute with exact URL/param/method and evidence refs; never execute destructive payloads."
     phases: [subagent, validation]
+    result_schema:
+      require_findings: true
+      min_summary_chars: 20
+      finding_prefix: "evidence:"
 
   - profile_id: xss_validator
     name: XSS Channel Validator

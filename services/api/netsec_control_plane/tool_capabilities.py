@@ -68,6 +68,61 @@ _DEFAULT_REQUIRED_CATALOG_IDS = frozenset(
     }
 )
 
+# Role-scoped core toolset that must survive the catalog cap so the model
+# sees the tools it actually needs for the current role up front instead of
+# having to discover them behind tool_search.  The generic default set above
+# is coordination/skill/intelligence; host and web validation add their
+# scenario tools here (this is the root fix for "sqlmap/zap/ffuf/nuclei/
+# browser/payload were never visible in the initial catalog").
+_HOST_PENTEST_REQUIRED_CATALOG_IDS = frozenset(
+    {
+        "curl_http_probe",
+        "httpx_probe",
+        "whatweb_fingerprint",
+        "kali_bash_exec",
+        "kali_bash_status",
+        "sqlmap_safe_probe",
+        "ffuf_content_discovery",
+        "gobuster_content_discovery",
+        "feroxbuster_content_discovery",
+        "arjun_parameter_discovery",
+        "wfuzz_parameter_fuzz",
+        "nuclei_fingerprint",
+        "nuclei_safe_templates",
+        "zap_status",
+        "zap_spider",
+        "zap_active_scan",
+        "zap_findings",
+        "browser_verify",
+        "browser_session_observe",
+        "payload_generate",
+        "secret_scan_run",
+        "hydra_configured_credential_check",
+        "hydra_wordlist_brute",
+        "knowledge_search",
+    }
+)
+
+_WEB_ASSET_REQUIRED_CATALOG_IDS = frozenset(
+    {
+        "curl_http_probe",
+        "httpx_probe",
+        "whatweb_fingerprint",
+        "kali_bash_exec",
+        "ffuf_content_discovery",
+        "gobuster_content_discovery",
+        "feroxbuster_content_discovery",
+        "arjun_parameter_discovery",
+        "wfuzz_parameter_fuzz",
+        "nuclei_fingerprint",
+        "nuclei_safe_templates",
+        "browser_verify",
+        "payload_generate",
+        "secret_scan_run",
+        "knowledge_search",
+    }
+)
+
 
 def _display_path(value: str | os.PathLike[str]) -> str:
     return str(value).replace("\\", "/")
@@ -309,6 +364,14 @@ def build_agent_tool_catalog(
     # v2_amass_passive.  Registry-backed adapters (httpx_probe, nmap_*,
     # nuclei_safe_templates, ...) are already exposed by _registry_capabilities.
     native_tools: tuple[AgentToolCapability, ...] = ()
+    role_required = (
+        _HOST_PENTEST_REQUIRED_CATALOG_IDS
+        if agent_role == "host_pentest"
+        else _WEB_ASSET_REQUIRED_CATALOG_IDS
+        if agent_role == "web_asset_intelligence"
+        else frozenset()
+    )
+    required = set(required_tool_ids or ()) | _DEFAULT_REQUIRED_CATALOG_IDS | role_required
     registered_tools = _registry_capabilities(
         registry,
         agent_role=agent_role,
@@ -317,6 +380,7 @@ def build_agent_tool_catalog(
         allowed_tool_groups=allowed_tool_groups,
         blocked_tool_groups=blocked_tool_groups,
         include_hidden=include_hidden,
+        required_tool_ids=frozenset(required),
     )
     registered_tools = tuple(_enrich_schema(tool) for tool in registered_tools)
     external_mcp_tools = tuple(_enrich_schema(tool) for tool in external_mcp_tools)
@@ -327,13 +391,21 @@ def build_agent_tool_catalog(
     )
     all_target_tools = (*native_tools, *registered_tools)
     deduped_target_tools = _dedupe_capabilities(all_target_tools)
-    # Required ids must survive the per-list cap so the model always sees the
-    # tools the role actually needs (and preflight never reports them as
-    # "missing" merely because the cap truncated the catalog).
-    required = set(required_tool_ids or ()) | _DEFAULT_REQUIRED_CATALOG_IDS
 
     def _prioritized(rows: Iterable[AgentToolCapability]) -> tuple[AgentToolCapability, ...]:
-        return tuple(sorted(rows, key=lambda tool: tool.tool_id not in required))
+        # Role-scoped scenario tools (sqlmap/ffuf/zap/browser/payload/curl)
+        # sort ahead of the generic coordination set so validation nodes see
+        # them in the first catalog slots and summary/intent windows.
+        return tuple(
+            sorted(
+                rows,
+                key=lambda tool: (
+                    tool.tool_id not in role_required,
+                    tool.tool_id not in required,
+                    tool.tool_id,
+                ),
+            )
+        )
 
     callable_tools = _prioritized(tool for tool in deduped_target_tools if tool.callable)[:max_tools]
     gated_tools = _prioritized(
@@ -986,12 +1058,17 @@ def _registry_capabilities(
     allowed_tool_groups: tuple[str, ...],
     blocked_tool_groups: tuple[str, ...],
     include_hidden: bool,
+    required_tool_ids: frozenset[str] = frozenset(),
 ) -> tuple[AgentToolCapability, ...]:
     rows: list[AgentToolCapability] = []
     for tool in registry.list(include_hidden=include_hidden):
         if agent_role == "web_asset_intelligence" and tool.id in _STAGE1_HOST_TOOL_DENYLIST:
             continue
-        if not _phase_matches(tool.phases, phase_filters):
+        # Role-required scenario tools must stay visible in every node phase
+        # (ffuf/gobuster are web_enumeration-phase yet validation nodes must
+        # be able to enumerate paths/params on web channels).  Phase filters
+        # only narrow the long tail, never the required core set.
+        if tool.id not in required_tool_ids and not _phase_matches(tool.phases, phase_filters):
             continue
         tool_group = _tool_group_for_registry_tool(tool.id, tool.category)
         availability_state, resolved_path = _availability(tool.binary, availability)

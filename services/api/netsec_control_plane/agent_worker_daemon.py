@@ -3,6 +3,7 @@ from __future__ import annotations
 import socket
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -87,7 +88,13 @@ def plan_worker_submissions(
             continue
         metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
         run_id = str(task.get("host_run_id") or "")
-        if metadata.get("host_stage_node") and run_id:
+        if metadata.get("host_stage_run_agent") and run_id:
+            # 1.3A: the persistent run-agent task is the only executable Host
+            # stage unit; node tasks are UI projections and create no demand.
+            run_demand.add(run_id)
+        elif metadata.get("host_stage_node") and run_id:
+            # Legacy node tasks still create demand while a run agent does not
+            # exist yet (migration safety), but never in parallel with one.
             run_demand.add(run_id)
         elif not metadata.get("host_stage_node"):
             lane_demand = True
@@ -127,6 +134,11 @@ class AgentWorkerDaemonState:
     active_lane_count: int = 0
     free_slots: int = 0
     has_ready: bool = False
+    # Observability for one poll: which task ids this poll's workers handled,
+    # and which run/lane workers have exceeded the wall-clock ceiling (still
+    # running) so operators can tell "slow" from "dead".
+    claimed_task_ids: tuple[str, ...] = ()
+    overdue_worker_ids: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return dict(self.__dict__)
@@ -143,8 +155,11 @@ class AgentWorkerDaemonConfig:
     # How many independent worker threads may claim tasks for one engagement
     # in a single poll.  Each thread uses its own HTTP client and its own
     # claim lease, so concurrent subagents/workers are safe; the authoritative
-    # LangGraph advance stays serialized by a daemon-level lock.
-    max_parallel_tasks_per_engagement: int = 1
+    # LangGraph advance stays serialized by a daemon-level lock.  Different
+    # host runs / stage-1 lanes fill these slots; one run stays strictly
+    # serial (one run-agent lease at a time).  Default 4 matches the product
+    # ServerSettings default and the Web worker-pool max_active_leases.
+    max_parallel_tasks_per_engagement: int = 4
     max_turns_per_task: int = 16
     max_total_turns_per_task: int = 120
     agent_runtime_config_path: str = "runtime/config/agent-runtime.json"
@@ -154,6 +169,7 @@ class AgentWorkerDaemonConfig:
     execute_tools: bool = True
     http_timeout_seconds: float = 180.0
     max_task_wall_clock_seconds: float = 1500.0
+    auth_bearer_token: str | None = None
     runner_id: str = field(default_factory=lambda: f"embedded-agent-worker:{socket.gethostname()}")
     recorded_llm_path: str = "configs/replay/demo-full-flow.json"
 
@@ -177,7 +193,28 @@ class AgentWorkerDaemon:
         self._pool: ThreadPoolExecutor | None = None
         self._engagement_futures: dict[str, set[Any]] = {}
         self._run_futures: dict[tuple[str, str], Any] = {}
+        self._lane_future_submitted_at: dict[int, float] = {}
+        self._run_future_submitted_at: dict[tuple[str, str], float] = {}
         self._state = AgentWorkerDaemonState()
+        # 阶段 4 真实测试暴露：一代全局任务全部终态后，若该轮没有新的
+        # worker 完成报告，daemon 永远不会再推进 LangGraph（推进只在
+        # summary.tasks 非空时触发）。 用幂等 + 防抖的收口推进补上这个
+        # 窗口。
+        # Idle graph advance state is per-engagement: a no-op advance in one
+        # engagement must never block another engagement's generation close.
+        self._last_idle_graph_advance_at: dict[str, float] = {}
+        self._last_idle_graph_advance_noop: dict[str, bool] = {}
+        # Paused/disabled worker pools are short-circuited for a full TTL so
+        # the daemon does not hammer archived engagements every poll cycle.
+        self._last_pool_policy: dict[str, tuple[bool, bool, float]] = {}
+        self._POOL_POLICY_TTL = 60.0
+        # Per-engagement poll partition: engagements without ready/running
+        # work or active worker futures are polled at a slow cadence instead
+        # of every 3s, so a pile of idle/review engagements cannot serialize
+        # the daemon cycle behind HTTP round-trips.
+        self._engagement_poll_interval: dict[str, float] = {}
+        self._engagement_last_poll_at: dict[str, float] = {}
+        self._ENGAGEMENT_IDLE_POLL_INTERVAL = 15.0
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -246,6 +283,7 @@ class AgentWorkerDaemon:
         client = UrlLibJsonHttpClient(
             self.config.control_plane_url,
             timeout_seconds=self.config.http_timeout_seconds,
+            bearer_token=self.config.auth_bearer_token,
         )
         # One persistent pool bounds the total thread count.  A stuck claim
         # occupies a slot only until the runner's wall-clock ceiling fires,
@@ -290,18 +328,33 @@ class AgentWorkerDaemon:
 
         successful_engagement_count = 0
         engagement_errors: list[str] = []
+        claimed_ids: list[str] = []
+        now = time.monotonic()
         for row in rows:
             if self._stop.is_set():
                 return
             engagement_id = str(row.get("engagement_id") or "").strip()
             if not engagement_id:
                 continue
+            interval = self._engagement_poll_interval.get(
+                engagement_id, self.config.poll_interval_seconds
+            )
+            last_poll = self._engagement_last_poll_at.get(engagement_id, 0.0)
+            if now - last_poll < interval:
+                continue
+            self._engagement_last_poll_at[engagement_id] = now
             self._set_state(active_engagement_id=engagement_id)
             try:
-                summaries = self._run_engagement_workers(
+                summaries, poll_tasks = self._run_engagement_workers(
                     client,
                     engagement_id=engagement_id,
                     demo_mode=bool(row.get("demo_mode")),
+                )
+                had_work = self._engagement_has_active_work(engagement_id, poll_tasks)
+                self._engagement_poll_interval[engagement_id] = (
+                    self.config.poll_interval_seconds
+                    if had_work
+                    else self._ENGAGEMENT_IDLE_POLL_INTERVAL
                 )
                 self._set_state(
                     claimed_count=self._state_value("claimed_count") + sum(item.claimed_count for item in summaries),
@@ -311,6 +364,14 @@ class AgentWorkerDaemon:
                 with self._graph_advance_lock:
                     for summary in summaries:
                         self._continue_authoritative_graphs(client, engagement_id=engagement_id, tasks=summary.tasks)
+                    self._continue_idle_global_graph(
+                        client, engagement_id=engagement_id, tasks=poll_tasks
+                    )
+                for summary in summaries:
+                    for task in getattr(summary, "tasks", ()) or ():
+                        task_id = str(getattr(task, "task_id", "") or "")
+                        if task_id:
+                            claimed_ids.append(task_id)
                 successful_engagement_count += 1
             except Exception as exc:  # noqa: BLE001 - isolate one broken engagement from the global daemon.
                 detail = f"{engagement_id}: {type(exc).__name__}: {exc}"[:1200]
@@ -321,6 +382,7 @@ class AgentWorkerDaemon:
                     last_error_at=_utc_now(),
                     last_error=detail,
                 )
+        self._set_state(claimed_task_ids=tuple(dict.fromkeys(claimed_ids)))
         if engagement_errors:
             self._set_state(
                 status="degraded",
@@ -329,11 +391,18 @@ class AgentWorkerDaemon:
                 active_engagement_id="",
             )
         else:
+            prior = self.snapshot()
+            # A worker-future failure is recorded (and isolated) without
+            # degrading the daemon, but it must stay visible in the state so
+            # the operator can see which engagement failed last.
+            had_worker_error = bool(prior.get("last_error") or "")
             self._set_state(
                 status="running",
                 last_success_at=_utc_now(),
-                last_error="",
-                last_failed_engagement_id="",
+                last_error=prior.get("last_error", "") if had_worker_error else "",
+                last_failed_engagement_id=(
+                    prior.get("last_failed_engagement_id", "") if had_worker_error else ""
+                ),
                 active_engagement_id="",
             )
 
@@ -363,13 +432,19 @@ class AgentWorkerDaemon:
             # "enabled". A paused engagement must never be resumed by a failed
             # preflight; doing so caused runaway retry loops that pegged CPU
             # and burned model tokens on archived lab runs.
-            return []
+            return [], ()
         policy = pool_status.get("policy") if isinstance(pool_status, dict) else {}
+        now = time.monotonic()
+        self._last_pool_policy[engagement_id] = (
+            bool(policy.get("enabled", True)),
+            bool(policy.get("paused", False)),
+            now,
+        )
         if not bool(policy.get("enabled", True)) or bool(policy.get("paused", False)):
             # Operator paused/disabled the runtime worker pool (e.g. from the
             # cockpit pause control). The embedded daemon must honor it too:
             # paused sessions/tasks stay queued until explicitly resumed.
-            return []
+            return [], ()
         try:
             snapshot = client.get_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
@@ -383,7 +458,10 @@ class AgentWorkerDaemon:
                 {
                     "actor_id": "embedded_agent_worker",
                     "reason": "daemon poll reaps stale leases before the next claim",
-                    "sweep_expired": True,
+                    # AgentRuntimeLeaseSweepRequest is extra=forbid: sending
+                    # unknown keys made every reap 422 and stale leases were
+                    # never released, parking runs as "running" forever.
+                    "task_ids": [],
                 },
             )
         except Exception:  # noqa: BLE001 - reap is best-effort per poll.
@@ -426,6 +504,7 @@ class AgentWorkerDaemon:
             done = {future for future in active if future.done()}
             for future in done:
                 active.discard(future)
+                self._lane_future_submitted_at.pop(id(future), None)
                 result = _collect_done(future)
                 if result is not None:
                     completed.append(result)
@@ -437,9 +516,40 @@ class AgentWorkerDaemon:
             ]
             for key in stale_runs:
                 future = self._run_futures.pop(key)
+                self._run_future_submitted_at.pop(key, None)
                 result = _collect_done(future)
                 if result is not None:
                     completed.append(result)
+            # Wall-clock watchdog (1.3A): workers that exceeded the runner
+            # ceiling are treated as dead, not slow.  Their futures are dropped
+            # (a late result must not drive graph continuation) and their
+            # leases are released so the next poll re-claims the run agent.
+            wall_ceiling = self.config.max_task_wall_clock_seconds
+            now = time.monotonic()
+            overdue: list[str] = []
+            overdue_run_keys: list[tuple[str, str]] = []
+            overdue_lane_futures: list[Any] = []
+            for key, submitted_at in list(self._run_future_submitted_at.items()):
+                future = self._run_futures.get(key)
+                if (
+                    key[0] == engagement_id
+                    and future is not None
+                    and not future.done()
+                    and now - submitted_at > wall_ceiling
+                ):
+                    overdue.append(str(key[1]))
+                    overdue_run_keys.append(key)
+            for future, submitted_at in list(self._lane_future_submitted_at.items()):
+                if future in active and not future.done() and now - submitted_at > wall_ceiling:
+                    overdue.append("lane")
+                    overdue_lane_futures.append(future)
+            for key in overdue_run_keys:
+                self._run_futures.pop(key, None)
+                self._run_future_submitted_at.pop(key, None)
+            for future in overdue_lane_futures:
+                if future in active:
+                    active.discard(future)
+                self._lane_future_submitted_at.pop(id(future), None)
             active_run_ids = {
                 run_id
                 for (eng, run_id), future in self._run_futures.items()
@@ -466,6 +576,7 @@ class AgentWorkerDaemon:
                     UrlLibJsonHttpClient(
                         self.config.control_plane_url,
                         timeout_seconds=self.config.http_timeout_seconds,
+                        bearer_token=self.config.auth_bearer_token,
                     ),
                     engagement_id=engagement_id,
                     runner_index=spec.runner_index,
@@ -479,16 +590,72 @@ class AgentWorkerDaemon:
                     demo_mode=demo_mode,
                 )
                 if spec.kind == "run":
-                    self._run_futures[(engagement_id, spec.host_run_id)] = future
+                    key = (engagement_id, spec.host_run_id)
+                    self._run_futures[key] = future
+                    self._run_future_submitted_at[key] = now
                 else:
                     active.add(future)
+                    self._lane_future_submitted_at[id(future)] = now
             self._set_state(
                 active_run_count=len(active_run_ids),
                 active_lane_count=active_lane_count,
                 free_slots=max(0, max_parallel - len(active_run_ids) - active_lane_count),
                 has_ready=has_ready,
+                overdue_worker_ids=tuple(dict.fromkeys(overdue)),
             )
-        return completed
+        for (_eng, run_id) in overdue_run_keys:
+            self._release_overdue_run_agent(client, engagement_id=engagement_id, run_id=run_id)
+        # Return the poll snapshot tasks alongside worker summaries so the
+        # caller can reuse them for idle graph advance without a second HTTP
+        # round-trip (and without cross-poll stale-cache bugs).
+        return completed, tasks
+
+    def _release_overdue_run_agent(
+        self,
+        client: UrlLibJsonHttpClient,
+        *,
+        engagement_id: str,
+        run_id: str,
+    ) -> None:
+        # Watchdog reclaim: find the persistent run-agent task for this run
+        # and release its lease back to ready so the next poll re-claims it.
+        # The dropped future's late writes are rejected by the control plane
+        # because the lease is no longer active.
+        try:
+            snapshot = client.get_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
+            )
+        except Exception:  # noqa: BLE001 - watchdog release is best-effort.
+            return
+        rows = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
+        run_agent = next(
+            (
+                row
+                for row in rows
+                if isinstance(row, dict)
+                and str(row.get("host_run_id") or "") == run_id
+                and bool((row.get("metadata") or {}).get("host_stage_run_agent"))
+            ),
+            None,
+        )
+        if run_agent is None:
+            return
+        task_id = str(run_agent.get("task_id") or "")
+        lease = run_agent.get("lease") if isinstance(run_agent.get("lease"), dict) else {}
+        lease_id = str(lease.get("lease_id") or "")
+        try:
+            client.post_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/tasks/{quote(task_id, safe='')}:release",
+                {
+                    "lease_id": lease_id,
+                    "status": "ready",
+                    "actor_id": "embedded_agent_worker",
+                    "reason": "daemon watchdog reclaimed a run-agent lease that exceeded the wall-clock ceiling",
+                    "metadata": {"watchdog_reclaimed": True, "overdue_run_id": run_id},
+                },
+            )
+        except Exception:  # noqa: BLE001 - next poll's reap/sweep also handles stale leases.
+            return
 
     def _auto_retry_repairable_tasks(
         self,
@@ -546,7 +713,36 @@ class AgentWorkerDaemon:
                 )
             )
             failure_category = str(metadata.get("failure_category") or "").strip().lower()
-            if operator_gated or failure_category in {"operator_gate", "human_gate"}:
+            # 2.3: budget exhaustion is a hard stop, never an auto-retry.  A
+            # subagent that spent its turn/token/wall-clock/TTL budget must
+            # fail with a structured report to the parent; re-running it would
+            # only burn more budget and hide the resource problem.  Blockers
+            # are checked in addition to failure_category because several
+            # budget branches carry the blocker without a category field.
+            non_retryable_blocker = any(
+                marker in blockers
+                for marker in (
+                    "llm_token_budget_exhausted",
+                    "tool_wall_clock_exceeded",
+                    "tool_call_budget_exceeded",
+                    "subagent_ttl_exceeded",
+                    "max_turns_reached",
+                    "task_wall_clock",
+                )
+            )
+            non_retryable_failure = failure_category in {
+                "operator_gate",
+                "human_gate",
+                "gave_up_without_plan",
+                "max_turns_reached",
+                "task_wall_clock",
+                "tool_wall_clock_exceeded",
+                "token_budget_exhausted",
+                "tool_budget_exhausted",
+                "tool_call_budget_exceeded",
+                "subagent_budget_exhausted",
+            }
+            if operator_gated or non_retryable_failure or non_retryable_blocker:
                 continue
             # Never stack retry generations: a source task may have at most
             # one non-terminal descendant. Counting only ready/running allowed
@@ -664,6 +860,21 @@ class AgentWorkerDaemon:
                 trace=_TaskExecutionTrace(stage="daemon_worker"),
             ) from exc
 
+    def _engagement_has_active_work(self, engagement_id: str, tasks: Any) -> bool:
+        """True when the engagement still has claimable/running tasks or live
+        worker futures; used by the poll partition to choose the cadence."""
+        rows = [item for item in tasks if isinstance(item, dict)] if isinstance(tasks, list) else []
+        if any(_is_real_ready_task(item) or str(item.get("status") or "").lower() == "running" for item in rows):
+            return True
+        with self._pool_lock:
+            for (eng, _run_id), future in self._run_futures.items():
+                if eng == engagement_id and not future.done():
+                    return True
+            active = self._engagement_futures.get(engagement_id, set())
+            if any(not future.done() for future in active):
+                return True
+        return False
+
     def _continue_authoritative_graphs(self, client: UrlLibJsonHttpClient, *, engagement_id: str, tasks: tuple[Any, ...]) -> None:
         if not tasks:
             return
@@ -748,6 +959,90 @@ class AgentWorkerDaemon:
                 },
             )
 
+    def _continue_idle_global_graph(
+        self,
+        client: UrlLibJsonHttpClient,
+        *,
+        engagement_id: str,
+        tasks: Any = None,
+    ) -> None:
+        """Advance a stalled global generation (stage-4 real-test finding).
+
+        The normal advance path runs only when a worker finished during this
+        poll.  If the last worker of a generation completes in one poll while
+        siblings are still running, the graph is not advanced in that poll
+        (sibling pending), and no later poll has a finished worker, so the
+        generation stays parked forever.  This method closes that window:
+        when every global graph task is terminal and none is ready/running,
+        ask LangGraph to materialize the next generation.  Debounced so a
+        no-op graph run (no next generation yet) is not retried every poll.
+        """
+        now = time.monotonic()
+        cached_policy = self._last_pool_policy.get(engagement_id)
+        if cached_policy is not None and now - cached_policy[2] < self._POOL_POLICY_TTL:
+            enabled, paused, _ = cached_policy
+            if not enabled or paused:
+                return
+        rows = tasks
+        if rows is None:
+            try:
+                snapshot = client.get_json(
+                    f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
+                )
+            except Exception:  # noqa: BLE001 - best-effort
+                return
+            rows = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
+        if not isinstance(rows, list):
+            return
+        global_rows = [row for row in rows if isinstance(row, dict) and _is_global_graph_runtime_task(row)]
+        if not global_rows:
+            print(f"[daemon] idle-advance {engagement_id}: no global graph tasks", flush=True)
+            return
+        statuses = {str(row.get("status") or "").strip().lower() for row in global_rows}
+        terminal = {"completed", "failed", "cancelled", "blocked"}
+        if not statuses <= terminal:
+            print(f"[daemon] idle-advance {engagement_id}: non-terminal {sorted(statuses)}", flush=True)
+            return
+        noop = self._last_idle_graph_advance_noop.get(engagement_id, True)
+        cooldown = 120.0 if noop else 15.0
+        elapsed = now - self._last_idle_graph_advance_at.get(engagement_id, 0.0)
+        if elapsed < cooldown:
+            print(
+                f"[daemon] idle-advance {engagement_id}: cooldown {elapsed:.1f}/{cooldown:.0f}s "
+                f"noop={noop}",
+                flush=True,
+            )
+            return
+        print(f"[daemon] idle-advance {engagement_id}: advancing (statuses={sorted(statuses)})", flush=True)
+        try:
+            response = client.post_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-framework/graph:run",
+                {
+                    "actor_id": "embedded_agent_worker",
+                    "max_nodes": 24,
+                    "require_langgraph": True,
+                    "handler_mode": "production_plan",
+                    "reason": "continue authoritative LangGraph after idle generation close",
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - one advance failure must not break the poll
+            print(f"[daemon] idle-advance {engagement_id}: graph:run failed: {type(exc).__name__}: {exc}", flush=True)
+            return
+        self._last_idle_graph_advance_at[engagement_id] = now
+        executed = 0
+        metrics = response.get("metrics") if isinstance(response, dict) else None
+        if isinstance(metrics, dict):
+            executed = int(metrics.get("executed_node_count") or 0)
+        materializations = response.get("host_stage_materializations") if isinstance(response, dict) else ()
+        created = 0
+        if isinstance(materializations, list):
+            created = sum(
+                len(item.get("created_task_ids") or ())
+                for item in materializations
+                if isinstance(item, dict)
+            )
+        self._last_idle_graph_advance_noop[engagement_id] = executed <= 0 and created <= 0
+
     def _set_state(self, **changes: Any) -> None:
         with self._lock:
             for key, value in changes.items():
@@ -766,7 +1061,12 @@ def _runtime_task_metadata(task: dict[str, Any]) -> dict[str, Any]:
 
 def _is_host_graph_runtime_task(task: dict[str, Any]) -> bool:
     metadata = _runtime_task_metadata(task)
-    return bool(str(metadata.get("host_stage_node") or "").strip())
+    if bool(str(metadata.get("host_stage_node") or "").strip()):
+        return True
+    # 1.3A: the run-agent task reports with host_stage_node mirroring the
+    # current node, but recognize the task kind itself so graph continuation
+    # survives even if a report lost the node mirror.
+    return bool(metadata.get("host_stage_run_agent") and str(task.get("host_run_id") or "").strip())
 
 
 def _is_global_graph_runtime_task(task: dict[str, Any]) -> bool:

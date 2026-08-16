@@ -426,6 +426,18 @@ class LocalMCPConnectorConfigStore:
                 document_raw = connectors_root["mcp"]
         raw_connectors = document_raw.get("servers", document_raw.get("connectors", ()))
         raw_tool_schemas = document_raw.get("tools", document_raw.get("tool_schemas", ()))
+        # Committed defaults (runtime.defaults.yaml) describe servers as a
+        # mapping {server_id: {...}}; the editable runtime config uses a list
+        # of rows. Normalize the mapping form so both sources parse the same
+        # way instead of silently yielding an empty connector list.
+        if isinstance(raw_connectors, dict):
+            normalized_rows: list[dict[str, Any]] = []
+            for server_id, row in raw_connectors.items():
+                if isinstance(row, dict):
+                    normalized_rows.append({"server_id": str(server_id), **dict(row)})
+                else:
+                    normalized_rows.append({"server_id": str(server_id)})
+            raw_connectors = normalized_rows
         connectors: list[MCPConnectorDocument] = []
         tool_schemas: list[MCPToolSchemaDocument] = []
         if not isinstance(raw_connectors, list):

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Badge, Space, Tag, Typography } from "antd";
 
 import { api } from "../../api";
+import { useI18n } from "../../i18n";
 import { AdvancedSection } from "../../components/product-workspace";
 import type { AgentGraphSnapshot } from "../../types";
 
@@ -14,14 +15,14 @@ const STATUS_TONE: Record<string, string> = {
   crashed: "red",
 };
 
-const STATUS_LABEL: Record<string, string> = {
-  running: "运行中",
-  waiting: "等待消息",
-  completed: "已完成",
-  stopped: "已停止",
-  failed: "失败",
-  crashed: "异常",
-};
+const STATUS_LABEL = (L: (k: string) => string): Record<string, string> => ({
+  running: L("ui.agentStatus.running"),
+  waiting: L("ui.agentStatus.waiting"),
+  completed: L("ui.agentStatus.completed"),
+  stopped: L("ui.agentStatus.stopped"),
+  failed: L("ui.agentStatus.failed"),
+  crashed: L("ui.agentStatus.crashed"),
+});
 
 type AgentEventRow = {
   event_type: string;
@@ -34,6 +35,7 @@ export function AgentGraphPanel({
 }: {
   engagementId: string;
 }) {
+  const { L } = useI18n();
   const [graph, setGraph] = useState<AgentGraphSnapshot | null>(null);
   const [error, setError] = useState("");
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
@@ -92,13 +94,13 @@ export function AgentGraphPanel({
     return children.map((agent) => (
       <div key={agent.agent_id} style={{ marginLeft: depth ? 14 : 0, marginTop: 6 }}>
         <Space size={6} wrap>
-          <Badge color={STATUS_TONE[agent.status] ?? "default"} text={STATUS_LABEL[agent.status] ?? agent.status} />
+          <Badge color={STATUS_TONE[agent.status] ?? "default"} text={STATUS_LABEL(L)[agent.status] ?? agent.status} />
           <Typography.Text strong={depth === 0}>{agent.name}</Typography.Text>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {agent.agent_id}
           </Typography.Text>
           {agent.pending_message_count > 0 ? (
-            <Tag color="orange">{agent.pending_message_count} 待处理消息</Tag>
+            <Tag color="orange">{L("ui.pendingMessages", { count: agent.pending_message_count })}</Tag>
           ) : null}
         </Space>
         <div style={{ marginTop: 2 }}>
@@ -109,11 +111,21 @@ export function AgentGraphPanel({
                 </Tag>
               ))
             : null}
+          {agent.metadata.subagent_profile ? (
+            <Tag color="blue" style={{ fontSize: 11 }}>
+              profile: {String(agent.metadata.subagent_profile)}
+            </Tag>
+          ) : null}
+          {agent.metadata.evidence_namespace ? (
+            <Tag style={{ fontSize: 11 }}>
+              evidence: {String(agent.metadata.evidence_namespace)}
+            </Tag>
+          ) : null}
           <Typography.Link
             onClick={() => setSelectedAgentId(selectedAgentId === agent.agent_id ? null : agent.agent_id)}
             style={{ fontSize: 11, marginLeft: 4 }}
           >
-            {selectedAgentId === agent.agent_id ? "收起事件" : "查看会话/事件"}
+            {selectedAgentId === agent.agent_id ? L("ui.collapseEvents") : L("ui.viewEvents")}
           </Typography.Link>
         </div>
         {selectedAgentId === agent.agent_id ? (
@@ -127,7 +139,7 @@ export function AgentGraphPanel({
               ))
             ) : (
               <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                暂无事件；节点可能刚创建。
+                {L("ui.noEvents")}
               </Typography.Text>
             )}
           </div>
@@ -151,10 +163,10 @@ export function AgentGraphPanel({
   };
 
   return (
-    <AdvancedSection title="Agent 协作图" className="compact-advanced">
+    <AdvancedSection title={L("ui.agentGraphTitle")} className="compact-advanced">
       {error ? (
         <Typography.Text type="danger" style={{ fontSize: 12 }}>
-          加载 Agent 协作图失败：{error}
+          {L("ui.agentGraphLoadFailed", { error })}
         </Typography.Text>
       ) : (
         <>
@@ -163,7 +175,7 @@ export function AgentGraphPanel({
               .filter(([key]) => key !== "total")
               .map(([key, value]) => (
                 <Tag key={key} color={STATUS_TONE[key] ?? "default"}>
-                  {STATUS_LABEL[key] ?? key}: {value}
+                  {STATUS_LABEL(L)[key] ?? key}: {value}
                 </Tag>
               ))}
           </Space>
@@ -172,7 +184,7 @@ export function AgentGraphPanel({
             {orphanIds.map((agentId) => renderRoot(agentId))}
             {graph.agents.length === 0 ? (
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                暂无动态子 Agent；Supervisor 可通过 agent_spawn 创建。
+                {L("ui.noSubagents")}
               </Typography.Text>
             ) : null}
           </div>
@@ -181,3 +193,4 @@ export function AgentGraphPanel({
     </AdvancedSection>
   );
 }
+

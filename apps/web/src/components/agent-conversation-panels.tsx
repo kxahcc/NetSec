@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import { Bubble } from "@ant-design/x";
+
+import { useI18n } from "../i18n";
 import { Button, Form, Select, Space } from "antd";
 
 import { Badge, Empty } from "./ui";
@@ -296,6 +298,7 @@ function ExecutionStepsList({
   plan: OperatorIntakePlan | null;
   focusPhase: string;
 }) {
+  const { L } = useI18n();
   const steps = plan?.execution_steps || [];
   if (!steps.length) return null;
   const normalizedPhase = focusPhase.toLowerCase();
@@ -307,7 +310,7 @@ function ExecutionStepsList({
   const current = activeIndex >= 0 ? activeIndex : -1;
   return (
     <div className="execution-steps-list">
-      <p className="eyebrow">计划执行链</p>
+      <p className="eyebrow">{L("ui.planExecutionChain")}</p>
       <ol>
         {steps.map((step, index) => {
           const state = current < 0 ? "pending" : index < current ? "done" : index === current ? "current" : "pending";
@@ -520,7 +523,7 @@ export function OperatorDecisionPanel({
               ? L("generated.theTaskIsCreatedContinueWithAssetsWebSurfaceThenSelectHost")
               : hasBlockers
               ? plan.blockers.map(cleanText).join("；")
-              : L("generated.theAgentRecommendsStartingFrom", { value1: phaseLabel(plan.start_phase, L), value2: firstTarget ? `${targetTypeLabel(firstTarget.target_type, L)}: ${firstTarget.value}` : "尚未识别", value3: firstTarget ? ` for ${targetTypeLabel(firstTarget.target_type, L)}: ${firstTarget.value}` : "" })}
+              : L("generated.theAgentRecommendsStartingFrom", { value1: phaseLabel(plan.start_phase, L), value2: firstTarget ? `${targetTypeLabel(firstTarget.target_type, L)}: ${firstTarget.value}` : L("ui.notIdentified"), value3: firstTarget ? ` for ${targetTypeLabel(firstTarget.target_type, L)}: ${firstTarget.value}` : "" })}
           </p>
         </div>
       </div>
@@ -674,3 +677,4 @@ export function MarkdownLite({ text }: { text: string }) {
     </div>
   );
 }
+

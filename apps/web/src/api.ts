@@ -1,3 +1,4 @@
+import { getAccessToken, refreshSession } from "./auth";
 const API_BASE_STORAGE_KEY = "netsec.v2.apiBase";
 const API_BASE_MIGRATION_KEY = "netsec.v2.apiBase.default-port-migrated";
 export const API_BASE_CHANGED_EVENT = "netsec:v2-api-base-changed";
@@ -120,13 +121,23 @@ function errorMessage(payload: unknown, fallback: string): string {
 }
 
 export async function requestJson<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(apiUrl(path), {
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers || {}),
-    },
-    ...options,
-  });
+  const headers = new Headers(options.headers || {});
+  if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const token = getAccessToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(apiUrl(path), { ...options, headers });
+  if (response.status === 401 && !path.startsWith("/auth/")) {
+    // Session expired: try a refresh once, then surface an auth-required error.
+    if (await refreshSession()) {
+      const retryHeaders = new Headers(headers);
+      const retryToken = getAccessToken();
+      if (retryToken) retryHeaders.set("Authorization", `Bearer ${retryToken}`);
+      const retry = await fetch(apiUrl(path), { ...options, headers: retryHeaders });
+      if (retry.ok) return (await retry.json()) as T;
+      throw new Error("Session expired. Please sign in again.");
+    }
+    throw new Error("Session expired. Please sign in again.");
+  }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(errorMessage(payload, `HTTP ${response.status}`));
@@ -803,6 +814,10 @@ export const api = {
     } = {},
   ) => {
     const params = new URLSearchParams();
+    const token = getAccessToken();
+    if (token) {
+      params.set("access_token", token);
+    }
     if (options.afterEventId) {
       params.set("after_event_id", options.afterEventId);
     }
@@ -978,9 +993,20 @@ export const api = {
   runRetention: (dryRun: boolean) =>
     requestJson(`/retention:run?dry_run=${dryRun}`, { method: "POST" }),
   configAudit: () => requestJson("/config/audit"),
+  learnedCves: () => requestJson("/cve-intel/learned"),
+  approveLearnedCve: (entryId: string) => requestJson(`/cve-intel/learned/${encodeURIComponent(entryId)}:approve`, { method: "POST" }),
+  rejectLearnedCve: (entryId: string) => requestJson(`/cve-intel/learned/${encodeURIComponent(entryId)}:reject`, { method: "POST" }),
+  learnedPayloads: () => requestJson("/payloads:learned"),
+  submitLearnedPayload: (body: unknown) =>
+    requestJson("/payloads:learned", { method: "POST", body: JSON.stringify(body) }),
+  approveLearnedPayload: (entryId: string) =>
+    requestJson(`/payloads:learned/${encodeURIComponent(entryId)}:approve`, { method: "POST" }),
+  rejectLearnedPayload: (entryId: string) =>
+    requestJson(`/payloads:learned/${encodeURIComponent(entryId)}:reject`, { method: "POST" }),
   rollbackConfig: (snapshotId: string) =>
     requestJson(`/config/audit/${encodeURIComponent(snapshotId)}:rollback`, { method: "POST" }),
   modelDiscovery: () => requestJson("/model-discovery"),
+  modelPricing: () => requestJson("/model-pricing"),
   playbooks: () => requestJson("/playbooks"),
   runPlaybook: (playbookId: string, body: unknown) =>
     requestJson(`/playbooks/${encodeURIComponent(playbookId)}:run`, {

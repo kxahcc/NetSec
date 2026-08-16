@@ -9,17 +9,27 @@ through Stage 2.  Lookups are cached per engagement to avoid repeated cost.
 from __future__ import annotations
 
 import json
+import os
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+import hashlib
 
 
 CVE_INTEL_SCHEMA_VERSION = "netsec.cve_intel/1"
 CACHE_TTL_SECONDS = 24 * 3600
+# The curated baseline and learned candidates are external data files
+# (configs/ and runtime/state/), resolved from the repository root so the code
+# never carries a second embedded copy that can drift from the data.
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+CURATED_TABLE_PATH = _PROJECT_ROOT / "configs" / "cve-curated.json"
+LEARNED_CVE_PATH = _PROJECT_ROOT / "runtime" / "state" / "cve-learned.json"
+_curated_table_cache: tuple[str, tuple[dict[str, Any], ...], float] | None = None
 
 
 class CveCandidate(BaseModel):
@@ -47,6 +57,17 @@ class CveLookupRequest(BaseModel):
     fingerprint_snapshot: dict[str, Any] = Field(default_factory=dict)
     reason: str = Field(default="", max_length=1200)
 
+    @field_validator("fingerprint_snapshot", mode="before")
+    @classmethod
+    def _coerce_fingerprint_snapshot(cls, value: object) -> dict[str, Any]:
+        if isinstance(value, dict):
+            return value
+        if isinstance(value, (list, tuple)):
+            return {"provided": [str(item) for item in value[:20]]}
+        if value in (None, ""):
+            return {}
+        return {"provided": str(value)}
+
 
 class CveLookupResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -65,8 +86,8 @@ class CveLookupResponse(BaseModel):
 class CveIntelStore:
     """Persisted per-engagement CVE lookup cache (JSON, thread-safe)."""
 
-    def __init__(self, path: str | Path = "runtime/state/cve-intel.json") -> None:
-        self.path = Path(path)
+    def __init__(self, path: str | Path | None = None) -> None:
+        self.path = Path(path) if path is not None else (_PROJECT_ROOT / "runtime" / "state" / "cve-intel.json")
         self._lock = threading.RLock()
 
     def lookup(
@@ -175,28 +196,245 @@ class CveIntelStore:
         temporary.replace(self.path)
 
 
+def _curated_path() -> Path:
+    """Curated baseline location, overridable for tests/installations."""
+    override = os.environ.get("NETSEC_CVE_CURATED_PATH")
+    return Path(override).expanduser() if override else CURATED_TABLE_PATH
+
+
+def _load_curated_table() -> tuple[dict[str, Any], ...]:
+    """Load the reviewed CVE baseline from configs/cve-curated.json.
+
+    The baseline is a data file (not code) so the system can maintain it:
+    learned external mappings are reviewed and written back here by the
+    operator, or stay in the learned store until approved.  The file is the
+    single source of truth: a missing or malformed baseline raises instead of
+    silently degrading to an embedded copy."""
+    global _curated_table_cache
+    path = _curated_path()
+    now = time.time()
+    if _curated_table_cache is not None:
+        cached_path, rows, loaded_at = _curated_table_cache
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        if cached_path == str(path) and now - loaded_at < 60.0 and mtime <= loaded_at:
+            return rows
+    try:
+        payload_text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise FileNotFoundError(
+            f"curated CVE baseline missing at {path}; "
+            f"set NETSEC_CVE_CURATED_PATH to an existing data file"
+        ) from exc
+    try:
+        payload = json.loads(payload_text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"curated CVE baseline {path} is not valid JSON: {exc}") from exc
+    entries = payload.get("entries") if isinstance(payload, dict) else None
+    if not isinstance(entries, list):
+        raise ValueError(f"curated CVE baseline {path} must contain an 'entries' list")
+    # A valid (possibly empty) data file is the authoritative baseline; an
+    # empty file means an empty baseline, never an embedded fallback.
+    rows: list[dict[str, Any]] = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not str(entry.get("component") or ""):
+            continue
+        rows.append(
+            {
+                "component": str(entry["component"]).strip().lower(),
+                "versions": tuple(str(item) for item in (entry.get("versions") or ()) if str(item).strip()),
+                "cves": tuple(
+                    {
+                        "id": str(cve.get("id") or ""),
+                        "severity": str(cve.get("severity") or "unknown"),
+                        "summary": str(cve.get("summary") or ""),
+                    }
+                    for cve in (entry.get("cves") or ())
+                    if isinstance(cve, dict) and str(cve.get("id") or "")
+                ),
+            }
+        )
+    _curated_table_cache = (str(path), tuple(rows), time.time())
+    return tuple(rows)
+
+
+def _learned_path() -> Path:
+    """Learned CVE store location, overridable for tests/installations."""
+    override = os.environ.get("NETSEC_CVE_LEARNED_PATH")
+    return Path(override).expanduser() if override else LEARNED_CVE_PATH
+
+
+def _merge_into_curated(component: str, versions: list[str], cves: list[dict[str, Any]]) -> None:
+    """Persist an approved learned mapping into the reviewed baseline file.
+
+    Approval means the mapping is now part of configs/cve-curated.json, not
+    just a runtime flag, so it survives resets and is auditable as baseline."""
+    path = _curated_path()
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        payload = {"schema_version": "netsec.cve_curated/1", "entries": []}
+    entries = payload.get("entries") if isinstance(payload, dict) else []
+    if not isinstance(entries, list):
+        entries = []
+    component_key = component.strip().lower()
+    target = next((e for e in entries if isinstance(e, dict) and str(e.get("component") or "").strip().lower() == component_key), None)
+    if target is None:
+        target = {"component": component_key, "versions": [], "cves": []}
+        entries.append(target)
+    existing_versions = {str(v) for v in target.get("versions") or ()}
+    existing_cves = {str(c.get("id") or "") for c in (target.get("cves") or ()) if isinstance(c, dict)}
+    target["versions"] = sorted({*existing_versions, *[str(v) for v in versions if str(v)]})
+    merged_cves = list(target.get("cves") or [])
+    for cve in cves:
+        if not isinstance(cve, dict) or str(cve.get("id") or "") in existing_cves:
+            continue
+        merged_cves.append(
+            {
+                "id": str(cve.get("id") or ""),
+                "severity": str(cve.get("severity") or "unknown"),
+                "summary": str(cve.get("summary") or ""),
+            }
+        )
+        existing_cves.add(str(cve.get("id") or ""))
+    target["cves"] = merged_cves
+    payload["entries"] = entries
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(f"{path.suffix}.tmp")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        temporary.replace(path)
+    except PermissionError:
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _read_learned_entries() -> list[dict[str, Any]]:
+    """Read auto-learned external component->CVE mappings (candidate/approved)."""
+    path = _learned_path()
+    if not path.is_file():
+        return []
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    return [item for item in (payload if isinstance(payload, list) else []) if isinstance(item, dict)]
+
+
+def _write_learned_entries(entries: list[dict[str, Any]]) -> None:
+    path = _learned_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(f"{path.suffix}.tmp")
+    temporary.write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        temporary.replace(path)
+    except PermissionError:
+        path.write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _component_has_cve(rows: tuple[dict[str, Any], ...], component: str, cve_id: str) -> bool:
+    component_key = component.strip().lower()
+    for row in rows:
+        if row["component"] != component_key:
+            continue
+        if any(str(cve.get("id") or "") == cve_id for cve in row["cves"]):
+            return True
+    return False
+
+
+def _learn_external_candidates(candidates: tuple[dict[str, Any], ...]) -> None:
+    """Auto-maintain the baseline: persist external CVE mappings the curated
+    table does not yet know, so the next lookup of the same component is fast,
+    offline and deterministic without hand-editing code."""
+    curated = _load_curated_table()
+    entries = _read_learned_entries()
+    changed = False
+    import re as _re
+    cve_pattern = _re.compile(r"CVE-\d{4}-\d{4,}", _re.IGNORECASE)
+    for item in candidates:
+        source = str(item.get("source") or "")
+        if source in {"local_curated", "learned"}:
+            continue
+        component = str(item.get("component") or "").strip().lower()
+        cve_id = str(item.get("cve_id") or "")
+        if not component or not cve_id or not cve_pattern.fullmatch(cve_id):
+            continue
+        if len(component) > 120:
+            continue
+        if _component_has_cve(curated, component, cve_id):
+            continue
+        existing = next(
+            (
+                e
+                for e in entries
+                if str(e.get("component") or "").strip().lower() == component
+                and any(str(c.get("id") or "") == cve_id for c in (e.get("cves") or ()))
+            ),
+            None,
+        )
+        if existing is not None:
+            continue
+        entries.append(
+            {
+                "entry_id": f"learned-{hashlib.sha256(f'{component}:{cve_id}'.encode()).hexdigest()[:16]}",
+                "component": component,
+                "versions": [str(item.get("version") or "")] if str(item.get("version") or "") else [],
+                "cves": [
+                    {
+                        "id": cve_id,
+                        "severity": str(item.get("severity") or "unknown"),
+                        "summary": str(item.get("summary") or "")[:1200],
+                    }
+                ],
+                "source": source,
+                "status": "candidate",
+                "learned_at": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+        changed = True
+    if changed:
+        _write_learned_entries(entries)
+
+
 def lookup_cve_candidates(
     component: str,
     version: str,
     *,
     knowledge_lookup: Callable[[str, str], list[dict[str, Any]]] | None = None,
 ) -> tuple[dict[str, Any], ...]:
-    """Return CVE candidates from the curated table and optional knowledge source."""
+    """Return CVE candidates from the reviewed baseline (curated + approved
+    learned) and optional knowledge source."""
 
     component_key = component.strip().lower()
     version_key = version.strip()
     results: list[dict[str, Any]] = []
-    for row in _CURATED_CVE_TABLE:
+    table_rows = _load_curated_table()
+    approved_learned = [
+        entry for entry in _read_learned_entries() if str(entry.get("status") or "") == "approved"
+    ]
+    baseline_rows = list(table_rows)
+    for entry in approved_learned:
+        baseline_rows.append(
+            {
+                "component": str(entry.get("component") or "").strip().lower(),
+                "versions": tuple(str(item) for item in (entry.get("versions") or ()) if str(item)),
+                "cves": tuple(dict(cve) for cve in (entry.get("cves") or ()) if isinstance(cve, dict)),
+                "source": str(entry.get("source") or "learned"),
+            }
+        )
+    for row in baseline_rows:
         if row["component"] != component_key:
             continue
         if any(_version_matches(version_key, prefix) for prefix in row["versions"]):
+            row_source = str(row.get("source") or "local_curated")
             for cve in row["cves"]:
                 results.append(
                     {
                         "cve_id": cve["id"],
                         "severity": cve["severity"],
                         "summary": cve["summary"],
-                        "source": "local_curated",
+                        "source": row_source,
                         "confidence": "medium",
                     }
                 )
@@ -215,8 +453,11 @@ def lookup_cve_candidates(
                     "summary": str(item.get("summary") or "")[:1200],
                     "source": str(item.get("source") or "knowledge"),
                     "confidence": str(item.get("confidence") or "low"),
+                    "component": component_key,
+                    "version": version_key,
                 }
             )
+    _learn_external_candidates(tuple(results))
     return tuple(results)
 
 
@@ -241,95 +482,7 @@ def _as_utc(value: Any) -> datetime | None:
         return None
 
 
-_CURATED_CVE_TABLE: tuple[dict[str, Any], ...] = (
-    {
-        "component": "jquery",
-        "versions": ("1.11", "1.12", "2.2", "3.0", "3.1", "3.2", "3.3", "3.4"),
-        "cves": (
-            {"id": "CVE-2020-11022", "severity": "high", "summary": "jQuery <3.5.0 XSS in htmlPrefilter"},
-            {"id": "CVE-2020-11023", "severity": "high", "summary": "jQuery <3.5.0 XSS in .html()"},
-        ),
-    },
-    {
-        "component": "apache-httpd",
-        "versions": ("2.4.49", "2.4.50"),
-        "cves": (
-            {"id": "CVE-2021-41773", "severity": "critical", "summary": "Apache HTTP Server path traversal/RCE"},
-            {"id": "CVE-2021-42013", "severity": "critical", "summary": "Apache HTTP Server path traversal RCE bypass"},
-        ),
-    },
-    {
-        "component": "openssh",
-        "versions": ("7.2", "7.4", "7.6", "8.0", "8.5"),
-        "cves": (
-            {"id": "CVE-2024-6387", "severity": "critical", "summary": "OpenSSH regreSSHion RCE (glibc x86-64)"},
-        ),
-    },
-    {
-        "component": "phpmyadmin",
-        "versions": ("4.9", "5.0", "5.1"),
-        "cves": (
-            {"id": "CVE-2023-25727", "severity": "medium", "summary": "phpMyAdmin stored XSS"},
-        ),
-    },
-    {
-        "component": "wordpress",
-        "versions": ("5.6", "5.7", "5.8", "5.9", "6.0", "6.1", "6.2", "6.3"),
-        "cves": (
-            {"id": "CVE-2023-2982", "severity": "high", "summary": "WordPress TinyMCE XSS"},
-        ),
-    },
-    {
-        "component": "php",
-        "versions": ("5.6", "7.0", "7.1", "7.2", "7.3", "7.4"),
-        "cves": (
-            {"id": "CVE-2019-11043", "severity": "critical", "summary": "PHP-FPM env_path_info RCE"},
-        ),
-    },
-    {
-        "component": "nginx",
-        "versions": ("1.20", "1.21", "1.22", "1.23"),
-        "cves": (
-            {"id": "CVE-2022-41741", "severity": "high", "summary": "nginx mp4 module memory corruption"},
-        ),
-    },
-    {
-        "component": "tomcat",
-        "versions": ("8.5", "9.0", "10.0", "10.1"),
-        "cves": (
-            {"id": "CVE-2025-24813", "severity": "critical", "summary": "Apache Tomcat path traversal RCE"},
-            {"id": "CVE-2024-50379", "severity": "critical", "summary": "Apache Tomcat TOCTOU JSP RCE"},
-        ),
-    },
-    {
-        "component": "spring-boot",
-        "versions": ("2.6", "2.7", "3.0", "3.1", "3.2"),
-        "cves": (
-            {"id": "CVE-2024-22243", "severity": "medium", "summary": "Spring Framework open redirect"},
-        ),
-    },
-    {
-        "component": "log4j",
-        "versions": ("2.0", "2.14", "2.15", "2.16", "2.17"),
-        "cves": (
-            {"id": "CVE-2021-44228", "severity": "critical", "summary": "Log4Shell JNDI RCE"},
-        ),
-    },
-    {
-        "component": "openssl",
-        "versions": ("1.0.1", "1.0.2", "1.1.1", "3.0"),
-        "cves": (
-            {"id": "CVE-2022-3602", "severity": "high", "summary": "OpenSSL X.509 email address buffer overflow"},
-        ),
-    },
-    {
-        "component": "exim",
-        "versions": ("4.90", "4.92", "4.93", "4.94"),
-        "cves": (
-            {"id": "CVE-2019-15846", "severity": "critical", "summary": "Exim string_vformat RCE"},
-        ),
-    },
-)
+
 
 
 class _Document(BaseModel):

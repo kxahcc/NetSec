@@ -657,7 +657,7 @@ export function useEngagementWorkflowActions({
     })) as EngagementResponse;
     cacheNewEngagement(payload, "scope_confirmation", false);
     setCurrentEngagementId(payload.engagement_id);
-    setNotice("已创建演示模式项目：模型与工具均为回放，不产生真实流量。");
+    setNotice(L("ui.demoProjectCreated"));
     await refreshGlobal();
     await refreshEngagement(payload.engagement_id);
   }

@@ -730,3 +730,74 @@
 .switch-field input:checked::after {
   transform: translateX(16px);
 }
+
+/* User management panel (admin only) */
+.user-management-card.ant-card {
+  width: 100%;
+  min-width: 0;
+  border-radius: 28px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(247, 250, 252, 0.94));
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.08);
+}
+
+.user-management-card .ant-card-body {
+  display: grid;
+  gap: 1rem;
+  padding: clamp(0.9rem, 1.5vw, 1.3rem);
+}
+
+.user-management-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.user-management-search {
+  width: min(280px, 60vw);
+  min-width: 180px;
+  border-radius: 12px;
+}
+
+.user-management-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.8rem;
+  min-width: 0;
+}
+
+.user-management-stats .ant-statistic {
+  padding: 0.9rem 1rem;
+  border: 1px solid rgba(215, 221, 229, 0.9);
+  border-radius: 18px;
+  background: rgba(248, 250, 252, 0.85);
+}
+
+.user-management-stats .ant-statistic-content {
+  color: var(--ink);
+  font-weight: 780;
+}
+
+.user-management-table .ant-table {
+  background: transparent;
+}
+
+.user-management-table .ant-table-thead > tr > th {
+  color: #4f5f72;
+  font-size: 0.78rem;
+  font-weight: 800;
+  background: rgba(248, 250, 252, 0.86);
+}
+
+.user-management-table .ant-table-tbody > tr > td {
+  vertical-align: middle;
+}
+
+@media (max-width: 900px) {
+  .user-management-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

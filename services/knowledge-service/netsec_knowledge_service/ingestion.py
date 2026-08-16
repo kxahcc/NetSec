@@ -63,6 +63,7 @@ class KnowledgeDocumentUpload:
     filename: str
     content_type: str
     actor_id: str = "operator"
+    owner: str = "global"
     document_id: str | None = None
     source_id: str | None = None
     title: str | None = None
@@ -148,6 +149,7 @@ class KnowledgeDocumentIngestionService:
                 "source_uri": upload.uri or str(existing_document.metadata.get("source_uri") or ""),
                 "retrieved_at": upload.retrieved_at.isoformat() if upload.retrieved_at else str(existing_document.metadata.get("retrieved_at") or ""),
                 "ttl_seconds": upload.ttl_seconds or existing_document.metadata.get("ttl_seconds") or "",
+                "owner": upload.owner or str(existing_document.metadata.get("owner") or "global"),
                 **(upload.metadata or {}),
             }
             document, current_version, current_job = self.document_store.touch_document_metadata(
@@ -186,6 +188,7 @@ class KnowledgeDocumentIngestionService:
                 "source_status": upload.source_status.value,
                 "applies_to": upload.applies_to.model_dump(mode="json"),
                 "knowledge_graph": upload.knowledge_graph.model_dump(mode="json"),
+                "owner": upload.owner or "global",
                 **(upload.metadata or {}),
             },
         )
@@ -686,6 +689,7 @@ class KnowledgeDocumentIngestionService:
             source = KnowledgeSource(
                 source_id=document.source_id,
                 title=document.title,
+                owner=str(document.metadata.get("owner") or "global"),
                 source_type=document.source_type,
                 # Reprocessing and rollback rebuild derived replicas but must
                 # not silently undo the operator's document-level disable.

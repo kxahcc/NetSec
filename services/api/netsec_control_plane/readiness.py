@@ -12,6 +12,7 @@ from netsec_knowledge_service import KNOWLEDGE_SQL_SCHEMA_VERSION
 from netsec_v2_contracts import AgentEvent, Asset, HostRunRecord
 
 from .agent_actions import collect_agent_action_candidates
+from .external_policy import load_tool_policy
 from .host_evidence import collect_host_run_evidence_sync_records
 from .model_config import RoleModelProviderStatus, ModelProviderStatus
 from .server import LOOPBACK_HOSTS, ServerSettings
@@ -1059,21 +1060,4 @@ def _knowledge_schema_status(knowledge_schema_status: dict[str, Any] | None) -> 
 
 _PYTHON_VERIFY = f"{sys.executable} --version" if sys.executable else "python --version"
 
-_TOOL_HINTS: dict[str, tuple[str, str, str]] = {
-    "subfinder": ("passive_discovery", "Install ProjectDiscovery subfinder from a pinned release or go install.", "subfinder -version"),
-    "amass": ("passive_discovery", "Install OWASP Amass through Kali apt or an upstream pinned release.", "amass -version"),
-    "pd-httpx": ("web_surface", "Install ProjectDiscovery httpx as pd-httpx; keep the Python HTTPX CLI separate.", "pd-httpx -version"),
-    "tlsx": ("web_surface", "Install ProjectDiscovery tlsx from a pinned release or go install.", "tlsx -version"),
-    "wafw00f": ("boundary_detection", "Install wafw00f with Kali apt or pipx.", "wafw00f --version"),
-    "cdncheck": ("boundary_detection", "Install ProjectDiscovery cdncheck from a pinned release or go install.", "cdncheck -version"),
-    "katana": ("web_surface", "Install ProjectDiscovery katana for safe URL/path crawling.", "katana -version"),
-    "nuclei": ("safe_validation", "Install ProjectDiscovery nuclei and keep safe templates updated.", "nuclei -version"),
-    "naabu": ("web_surface", "Install ProjectDiscovery naabu for bounded port discovery.", "naabu -version"),
-    "nmap": ("web_surface_host_bridge", "Install nmap through Kali apt if it is not already present.", "nmap --version"),
-    "rustscan": ("host_stage_discovery", "Install rustscan through Kali apt, Cargo, or a pinned upstream release for fast approved-target port discovery.", "rustscan --version"),
-    "fscan": ("host_stage_discovery", "Install fscan from a reviewed upstream release or local Kali tools directory; keep it on PATH for authorized Host-stage enumeration.", "fscan -h"),
-    "masscan": ("host_stage_discovery", "Install masscan through Kali apt if you want high-speed discovery; rates remain policy bounded.", "masscan --version"),
-    "whatweb": ("host_stage_fingerprinting", "Install whatweb through Kali apt for auxiliary Web fingerprinting.", "whatweb --version"),
-    "msfconsole": ("host_stage_validation", "Install metasploit-framework through Kali apt for V2 Host Agent Metasploit capability.", "msfconsole --version"),
-    "python": ("runtime", "Use the repository virtualenv on Kali.", _PYTHON_VERIFY),
-}
+_TOOL_HINTS = {key: tuple(values) for key, values in load_tool_policy()["tool_hints"].items()}

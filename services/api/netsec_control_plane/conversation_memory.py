@@ -983,7 +983,20 @@ def _event_refs(event: AgentEvent, payload: dict[str, Any]) -> tuple[str, ...]:
         "candidate_ids",
         "imported_source_ids",
     ):
-        refs.extend(_payload_list(payload, key)[:12])
+        for ref in _payload_list(payload, key)[:12]:
+            if isinstance(ref, dict):
+                # EvidenceReference objects serialize to huge dicts; the model
+                # only needs the stable id to resolve the artifact later.
+                refs.append(
+                    str(
+                        ref.get("evidence_id")
+                        or ref.get("id")
+                        or ref.get("artifact_uri")
+                        or ""
+                    )
+                )
+            else:
+                refs.append(str(ref))
     run_id = event.run_id or _payload_str(payload, "run_id")
     if run_id:
         refs.append(f"run:{run_id}")

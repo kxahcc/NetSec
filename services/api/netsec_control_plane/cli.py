@@ -14,7 +14,45 @@ from netsec_knowledge_service import KnowledgeEmbeddingConfig
 from .app import create_app
 from .flow_eval import FlowEvalRequest, run_flow_eval_scenario
 from .model_config import LocalModelConfigStore, ModelProviderDefaults, model_defaults_from_env
-from .server import ServerSettings, require_safe_bind
+from .server import ServerSettings, LOOPBACK_HOSTS, require_safe_bind
+from .auth_backend import AuthBackend
+from .auth_users import AuthConfig, validate_password
+from .auth_store import SqlUserStore
+from .sql_store import SqlControlPlaneStore as _ResetSqlStore
+
+
+def reset_admin_password(settings: ServerSettings, *, new_password: str | None = None) -> int:
+    """Explicit admin password reset for local loopback operation.
+
+    Unlike the bootstrap path this never creates a user and never touches an
+    existing password implicitly: the operator asked for this exact mutation.
+    """
+
+    if str(settings.host) not in LOOPBACK_HOSTS:
+        print("Refusing to reset admin password: --reset-admin-password requires a loopback bind.", file=sys.stderr)
+        return 2
+    if not settings.database_url:
+        print("Refusing to reset admin password: no persistent user store (database_url) is configured.", file=sys.stderr)
+        return 2
+    store = _ResetSqlStore(settings.database_url)
+    user_store = SqlUserStore(store.engine)
+    if new_password is None:
+        import getpass
+
+        new_password = getpass.getpass("New admin password: ")
+    try:
+        validate_password(new_password)
+    except ValueError as exc:
+        print(f"Refusing to reset admin password: {exc}", file=sys.stderr)
+        return 1
+    user = user_store.get_user_by_username(settings.admin_username)
+    if user is None:
+        print(f"No admin user '{settings.admin_username}' exists yet; nothing to reset.", file=sys.stderr)
+        return 1
+    backend = AuthBackend(user_store, AuthConfig(secret="reset-only", allow_self_registration=False))
+    backend.reset_password_admin(user_id=user.user_id, new_password=new_password)
+    print(f"Admin password for '{settings.admin_username}' reset successfully.")
+    return 0
 from .system_config import LocalSystemConfigStore
 from .agent_worker_runner import AgentWorkerRunnerConfig, run_agent_worker_runner
 from .worker_pool_runner import WorkerPoolRunnerConfig, run_worker_pool_runner
@@ -26,6 +64,29 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--host", default="127.0.0.1", help="Bind host. Non-loopback requires --auth-enabled.")
     parser.add_argument("--port", type=int, default=8000, help="Bind port")
     parser.add_argument("--auth-enabled", action="store_true", help="Declare that external access is protected by auth")
+    parser.add_argument(
+        "--allow-self-registration",
+        action="store_true",
+        help="Allow visitors to self-register accounts (default: admin creates users)",
+    )
+    parser.add_argument(
+        "--dev-default-admin-password",
+        action="store_true",
+        default=os.getenv("NETSEC_DEV_ADMIN_DEFAULT") in {"1", "true", "yes", "on"},
+        help=(
+            "Bootstrap the first admin with the local development password "
+            "admin/admin123 (loopback bind only; ignored once the user exists). "
+            "Equivalent env: NETSEC_DEV_ADMIN_DEFAULT=1"
+        ),
+    )
+    parser.add_argument(
+        "--reset-admin-password",
+        nargs="?",
+        const="__prompt__",
+        default=None,
+        metavar="NEW_PASSWORD",
+        help="Reset the existing admin password explicitly (loopback bind only) and exit.",
+    )
     parser.add_argument(
         "--database-url",
         default=os.getenv("NETSEC_V2_DATABASE_URL"),
@@ -328,6 +389,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Fail the task when the configured model provider is unavailable instead of falling back to dry-run LLM.",
     )
     parser.add_argument(
+        "--interaction-callback-host",
+        default=os.getenv("NETSEC_V2_INTERACTION_CALLBACK_HOST", "127.0.0.1"),
+        help="Bind address for the OOB interaction/callback listener (0.0.0.0 when lab targets are on other hosts).",
+    )
+    parser.add_argument(
         "--interaction-callback-port",
         type=int,
         default=int(os.getenv("NETSEC_V2_INTERACTION_CALLBACK_PORT", "19090")),
@@ -337,6 +403,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--interaction-callback-public-url",
         default=os.getenv("NETSEC_V2_INTERACTION_CALLBACK_PUBLIC_URL", ""),
         help="Public base URL (e.g. http://203.0.113.10:19090) targets can reach; defaults to http://127.0.0.1:PORT/.",
+    )
+    parser.add_argument(
+        "--interaction-callback-ldap-port",
+        type=int,
+        default=int(os.getenv("NETSEC_V2_INTERACTION_CALLBACK_LDAP_PORT", "1389")),
+        help="Port for the LDAP OOB callback listener (JNDI/Log4Shell class callbacks).",
     )
     parser.add_argument(
         "--interaction-callback-dns-domain",
@@ -413,6 +485,8 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         host=args.host,
         port=args.port,
         auth_enabled=args.auth_enabled,
+        allow_self_registration=args.allow_self_registration,
+        dev_default_admin_password=args.dev_default_admin_password,
         database_url=args.database_url or system_config_store.effective_database_url(saved_system_config),
         langgraph_checkpoint_uri=args.langgraph_checkpoint_uri,
         runtime_config_path=args.runtime_config,
@@ -444,8 +518,10 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         agent_worker_max_turns_per_task=args.agent_worker_max_turns,
         agent_worker_max_total_turns_per_task=args.agent_worker_max_total_turns,
         agent_worker_execute_tools=args.agent_worker_execute_tools,
+        interaction_callback_host=args.interaction_callback_host,
         interaction_callback_port=args.interaction_callback_port,
         interaction_callback_public_url=args.interaction_callback_public_url,
+        interaction_callback_ldap_port=args.interaction_callback_ldap_port,
         interaction_callback_dns_domain=args.interaction_callback_dns_domain,
         interaction_callback_dns_port=args.interaction_callback_dns_port,
         system_config_path=args.system_config_path,
@@ -552,6 +628,10 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"Refusing to start NetSec V2 control plane: {exc}", file=sys.stderr)
         return 2
+
+    if args.reset_admin_password is not None:
+        new_password: str | None = None if args.reset_admin_password == "__prompt__" else args.reset_admin_password
+        return reset_admin_password(settings, new_password=new_password)
 
     try:
         import uvicorn

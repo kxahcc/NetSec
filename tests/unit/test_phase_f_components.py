@@ -12,9 +12,18 @@ from fastapi.testclient import TestClient
 
 from netsec_control_plane import create_app  # noqa: E402
 from netsec_control_plane.agent_graph import AgentGraphAgentCreateRequest  # noqa: E402
-from netsec_control_plane.agent_worker_runner import _enforce_fingerprint_cve_step  # noqa: E402
-from netsec_control_plane.agent_worker_runner import _initial_messages  # noqa: E402
-from netsec_control_plane.agent_worker_runner import _normalize_final_agent_response  # noqa: E402
+from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig  # noqa: E402
+from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+    AgentWorkerRunnerConfig,
+    _apply_subagent_budget_to_config,
+    _apply_subagent_token_budget,
+    _build_parent_context,
+    _enforce_fingerprint_cve_step,
+    _initial_messages,
+    _normalize_final_agent_response,
+    _stable_ref,
+    _subagent_budget_explicit,
+)
 from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore  # noqa: E402
 
 
@@ -281,6 +290,559 @@ def test_g39_failed_child_completion_suggests_retry_options() -> None:
     parent_task = next(task for task in runtime["tasks"] if task["task_id"] == parent_node["task_id"])
     inbox = " ".join(str(item) for item in parent_task["metadata"].get("agent_inbox_messages", []))
     assert "System suggestion" in inbox
+
+
+def test_subagent_completion_contract_injected_into_context() -> None:
+    envelope = {
+        "agent_role": "web_asset_intelligence",
+        "node_id": "subagent",
+        "node_phase": "subagent",
+        "system_prompt": "worker",
+        "task_prompt": "",
+        "response_contract": {},
+    }
+    schema = {"require_findings": True, "min_summary_chars": 20, "finding_prefix": "evidence:"}
+    task = {
+        "worker_kind": "subagent",
+        "metadata": {"subagent_result_schema": schema},
+    }
+    messages = _initial_messages(envelope=envelope, task=task)
+    user = json.loads(messages[1]["content"])
+    contract = user["subagent_completion_contract"]
+    assert contract["schema"] == schema
+    assert "agent_finish" in contract["instruction"]
+    assert "control plane validates" in contract["instruction"]
+
+    plain = _initial_messages(envelope=envelope, task={"worker_kind": "subagent"})
+    assert json.loads(plain[1]["content"])["subagent_completion_contract"] is None
+
+
+def test_subagent_completion_contract_rejects_nonconforming_finish() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-contract-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    parent = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={"name": "parent", "task": "coordinate validation", "actor_id": "operator"},
+    ).json()
+    parent_id = parent["result"]["agent_id"]
+    child = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={
+            "name": "sql-validator",
+            "profile": "sql_injection_validator",
+            "task": "validate SQLi on the login parameter",
+            "parent_agent_id": parent_id,
+            "actor_id": "operator",
+        },
+    )
+    assert child.status_code == 200
+    child_id = child.json()["result"]["agent_id"]
+    child_task_id = child.json()["result"]["task_id"]
+
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    child_task = next(task for task in runtime["tasks"] if task["task_id"] == child_task_id)
+    assert child_task["metadata"].get("subagent_result_schema") == {
+        "require_findings": True,
+        "min_summary_chars": 20,
+        "finding_prefix": "evidence:",
+    }
+
+    rejected = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents/{child_id}:finish",
+        json={
+            "agent_id": child_id,
+            "success": True,
+            "result_summary": "short",
+            "findings": [],
+            "report_to_parent": True,
+            "actor_id": "agent_worker",
+        },
+    )
+    assert rejected.status_code == 422
+    detail = rejected.json()["detail"]
+    assert detail["agent_id"] == child_id
+    assert any("findings is required" in error for error in detail["contract_errors"])
+    assert any("at least 20 characters" in error for error in detail["contract_errors"])
+
+    accepted = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents/{child_id}:finish",
+        json={
+            "agent_id": child_id,
+            "success": True,
+            "result_summary": "login parameter reflects single-quote error; safe payload confirmed the injection point.",
+            "findings": ["evidence:login.php?username=1%27 -- - causes SQL syntax error"],
+            "report_to_parent": True,
+            "actor_id": "agent_worker",
+        },
+    )
+    assert accepted.status_code == 200
+    graph = client.get(f"/engagements/{engagement_id}/agent-graph").json()
+    parent_node = next(agent for agent in graph["agents"] if agent["agent_id"] == parent_id)
+    assert parent_node["pending_message_count"] >= 1
+
+
+def test_subagent_without_contract_skips_validation() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-nocontract-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    parent = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={"name": "parent", "task": "coordinate", "actor_id": "operator"},
+    ).json()
+    parent_id = parent["result"]["agent_id"]
+    child = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={
+            "name": "generic-child",
+            "task": "explore",
+            "parent_agent_id": parent_id,
+            "actor_id": "operator",
+        },
+    ).json()
+    child_id = child["result"]["agent_id"]
+    finished = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents/{child_id}:finish",
+        json={
+            "agent_id": child_id,
+            "success": True,
+            "result_summary": "ok",
+            "report_to_parent": True,
+            "actor_id": "agent_worker",
+        },
+    )
+    assert finished.status_code == 200
+
+
+def test_subagent_budget_materializes_runner_caps() -> None:
+    base = AgentWorkerRunnerConfig(control_plane_url="http://cp", engagement_id="eng")
+    task = {
+        "metadata": {
+            "subagent_budget": {
+                "max_turns": 4,
+                "max_total_turns": 20,
+                "max_tokens": 5000,
+                "max_wall_clock_seconds": 120.0,
+                "max_tool_wall_clock_seconds": 60.0,
+                "ttl_seconds": 300,
+            }
+        }
+    }
+    effective = _apply_subagent_budget_to_config(base, task)
+    assert effective.max_turns_per_task == 4
+    assert effective.max_total_turns_per_task == 20
+    assert effective.max_task_wall_clock_seconds == 120.0
+    assert effective.max_tool_wall_clock_seconds == 60.0
+    assert effective.ttl_seconds == 300
+    assert _subagent_budget_explicit(task) is True
+
+    provider = _apply_subagent_token_budget({"per_run_token_budget": 8000, "model": "x"}, task)
+    assert provider["per_run_token_budget"] == 5000
+    # Existing budget wins when it is smaller than the profile cap.
+    tighter = _apply_subagent_token_budget({"per_run_token_budget": 2000}, task)
+    assert tighter["per_run_token_budget"] == 2000
+
+    plain = _apply_subagent_budget_to_config(base, {"metadata": {}})
+    assert plain.max_turns_per_task == base.max_turns_per_task
+    assert _subagent_budget_explicit({"metadata": {}}) is False
+
+
+def test_subagent_profile_budget_surfaces_in_spawn_and_settings() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-subbudget-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    spawned = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={
+            "name": "sql-validator",
+            "profile": "sql_injection_validator",
+            "task": "validate SQLi on the login parameter",
+            "actor_id": "operator",
+        },
+    )
+    assert spawned.status_code == 200
+    task_id = spawned.json()["result"]["task_id"]
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    child_task = next(task for task in runtime["tasks"] if task["task_id"] == task_id)
+    budget = child_task["metadata"].get("subagent_budget", {})
+    assert isinstance(budget, dict)
+    assert set(budget) >= {
+        "max_turns",
+        "max_total_turns",
+        "max_tokens",
+        "max_wall_clock_seconds",
+        "max_tool_wall_clock_seconds",
+        "ttl_seconds",
+    }
+    profiles = client.get("/subagent-profiles").json()
+    sql = next(item for item in profiles["profiles"] if item["profile_id"] == "sql_injection_validator")
+    assert sql["budget"]["max_turns"] == 0
+    assert "max_total_turns" in sql["budget"]
+
+
+def test_subagent_runtime_failure_reports_to_parent() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-subfail-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    parent = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={"name": "parent", "task": "coordinate", "actor_id": "operator"},
+    ).json()
+    parent_id = parent["result"]["agent_id"]
+    child = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={
+            "name": "child",
+            "task": "explore",
+            "parent_agent_id": parent_id,
+            "actor_id": "operator",
+        },
+    ).json()
+    child_id = child["result"]["agent_id"]
+    task_id = child["result"]["task_id"]
+
+    leased = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:lease",
+        json={"worker_id": "worker-sub", "holder_id": "worker-sub", "actor_id": "agent_worker"},
+    )
+    assert leased.status_code == 200
+    lease_id = leased.json()["task"]["lease"]["lease_id"]
+
+    turn = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-loop:turn",
+        json={
+            "actor_id": "agent_worker",
+            "execution_id": "exec-subfail-1",
+            "turn_index": 1,
+            "llm_message": {"role": "assistant", "content": "failed"},
+            "status": "failed",
+            "summary": "subagent budget exhausted",
+            "next_action": "respawn focused child",
+            "failure_attribution": {
+                "category": "subagent_budget_exhausted",
+                "blockers": ["subagent_ttl_exceeded"],
+            },
+            "update_task": True,
+            "release_lease": True,
+            "lease_id": lease_id,
+            "worker_id": "worker-sub",
+            "holder_id": "worker-sub",
+            "metadata": {"subagent_budget_exceeded": True},
+        },
+    )
+    assert turn.status_code == 200, turn.text
+
+    graph = client.get(f"/engagements/{engagement_id}/agent-graph").json()
+    child_node = next(item for item in graph["agents"] if item["agent_id"] == child_id)
+    assert child_node["status"] == "failed"
+    parent_node = next(item for item in graph["agents"] if item["agent_id"] == parent_id)
+    assert parent_node["pending_message_count"] >= 1
+
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    parent_task = next(item for item in runtime["tasks"] if item["task_id"] == parent_node["task_id"])
+    inbox = " ".join(str(item) for item in parent_task["metadata"].get("agent_inbox_messages", []))
+    assert "Subagent terminated without completing" in inbox
+    assert "subagent_budget_exhausted" in inbox
+
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    completed_events = [
+        event
+        for event in events
+        if event["event_type"] == "agent_graph.completed" and event["payload"].get("agent_id") == child_id
+    ]
+    assert len(completed_events) == 1
+    assert completed_events[0]["payload"]["success"] is False
+    assert completed_events[0]["payload"]["failure_meta"]["subagent_budget_exceeded"] is True
+
+
+def test_daemon_does_not_auto_retry_budget_failures() -> None:
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://cp"))
+
+    class FakeClient:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict]] = []
+
+        def post_json(self, path: str, payload: dict) -> dict:
+            self.posts.append((path, payload))
+            return {"result": {"ok": True}}
+
+        def get_json(self, path: str) -> dict:
+            return {}
+
+    fake = FakeClient()
+    budget_failed = [
+        {
+            "task_id": "t-budget",
+            "status": "failed",
+            "attempt": 1,
+            "blockers": ["subagent_ttl_exceeded"],
+            "metadata": {"failure_category": "subagent_budget_exhausted", "repair_actions": []},
+        },
+        {
+            "task_id": "t-token",
+            "status": "deferred",
+            "attempt": 1,
+            "blockers": ["llm_token_budget_exhausted"],
+            "metadata": {"failure_category": "token_budget_exhausted", "repair_actions": []},
+        },
+    ]
+    daemon._auto_retry_repairable_tasks(fake, engagement_id="eng", tasks=budget_failed)
+    assert fake.posts == []
+
+    repairable = [
+        {
+            "task_id": "t-repairable",
+            "status": "failed",
+            "attempt": 1,
+            "blockers": [],
+            "metadata": {"failure_category": "evidence_gap", "repair_actions": ["rebind_evidence"]},
+        }
+    ]
+    daemon._auto_retry_repairable_tasks(fake, engagement_id="eng", tasks=repairable)
+    assert any(path.endswith(":retry") for path, _ in fake.posts)
+
+
+def test_subagent_evidence_namespace_scopes_refs() -> None:
+    envelope = {"engagement_id": "eng", "run_id": "run"}
+    task = {"task_id": "task.child", "metadata": {"evidence_namespace": "subagent:subagent_abc"}}
+    ref = _stable_ref("finding", envelope, task, "l3", "login page", "1")
+    assert ref.startswith("subagent:subagent_abc:finding:")
+    plain = _stable_ref("finding", envelope, {"task_id": "task.root", "metadata": {}}, "l3", "login page", "1")
+    assert not plain.startswith("subagent:")
+
+
+def test_subagent_evidence_namespace_on_spawn_and_finish_merge() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-evns-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    parent = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={"name": "parent", "task": "coordinate", "actor_id": "operator"},
+    ).json()
+    parent_id = parent["result"]["agent_id"]
+    parent_task_id = parent["result"]["task_id"]
+    child = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={
+            "name": "child",
+            "task": "probe",
+            "parent_agent_id": parent_id,
+            "actor_id": "operator",
+        },
+    ).json()
+    child_id = child["result"]["agent_id"]
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    child_task = next(item for item in runtime["tasks"] if item["task_id"] == child["result"]["task_id"])
+    namespace = child_task["metadata"]["evidence_namespace"]
+    assert namespace == f"subagent:{child_id}"
+
+    good_ref = f"{namespace}:finding:abc123"
+    accepted = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents/{child_id}:finish",
+        json={
+            "agent_id": child_id,
+            "success": True,
+            "result_summary": "child completed with scoped evidence",
+            "findings": ["evidence:probe confirmed"],
+            "evidence_refs": [good_ref],
+            "accept_evidence": True,
+            "report_to_parent": True,
+            "actor_id": "agent_worker",
+        },
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["result"]["evidence_accepted_count"] == 1
+
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    parent_task = next(item for item in runtime["tasks"] if item["task_id"] == parent_task_id)
+    ledger = parent_task["metadata"].get("agent_child_evidence_refs", {})
+    assert ledger.get(child_id) == [good_ref]
+    inbox = " ".join(str(item) for item in parent_task["metadata"].get("agent_inbox_messages", []))
+    assert "Evidence refs (child namespace)" in inbox
+    assert good_ref in inbox
+
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    accepted_events = [
+        event
+        for event in events
+        if event["event_type"] == "agent_graph.evidence_accepted"
+        and event["payload"].get("child_agent_id") == child_id
+    ]
+    assert len(accepted_events) == 1
+    assert accepted_events[0]["payload"]["parent_agent_id"] == parent_id
+    assert accepted_events[0]["payload"]["evidence_refs"] == [good_ref]
+
+
+def test_subagent_finish_rejects_out_of_namespace_evidence() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-evns-reject-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    parent = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={"name": "parent", "task": "coordinate", "actor_id": "operator"},
+    ).json()
+    parent_id = parent["result"]["agent_id"]
+    child = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={
+            "name": "child",
+            "task": "probe",
+            "parent_agent_id": parent_id,
+            "actor_id": "operator",
+        },
+    ).json()
+    child_id = child["result"]["agent_id"]
+    rejected = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents/{child_id}:finish",
+        json={
+            "agent_id": child_id,
+            "success": True,
+            "result_summary": "child completed",
+            "evidence_refs": ["finding:foreign123"],
+            "report_to_parent": True,
+            "actor_id": "agent_worker",
+        },
+    )
+    assert rejected.status_code == 422
+    assert "must stay inside the child evidence namespace" in rejected.json()["detail"]["message"]
+
+
+def test_runtime_inbox_append_merge_persists_both_messages() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-inbox-append-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    parent = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={"name": "parent", "task": "coordinate", "actor_id": "operator"},
+    ).json()
+    task_id = parent["result"]["task_id"]
+    for index, text in enumerate(("first message", "second message"), start=1):
+        updated = client.post(
+            f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:update",
+            json={
+                "actor_id": "agent_worker",
+                "status": None,
+                "summary": "",
+                "metadata": {
+                    "agent_pending_messages": index,
+                    "agent_inbox_append": [text],
+                    "agent_inbox_message_ids_append": [f"msg-{index}"],
+                },
+            },
+        )
+        assert updated.status_code == 200
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    task = next(item for item in runtime["tasks"] if item["task_id"] == task_id)
+    inbox = [str(item) for item in task["metadata"].get("agent_inbox_messages", [])]
+    assert inbox == ["first message", "second message"]
+    assert [str(item) for item in task["metadata"].get("agent_inbox_message_ids", [])] == ["msg-1", "msg-2"]
+
+
+def test_parent_context_is_structured_and_injected_into_child() -> None:
+    envelope = {
+        "agent_role": "web_asset_intelligence",
+        "node_id": "subagent",
+        "node_phase": "subagent",
+        "system_prompt": "worker",
+        "task_prompt": "",
+        "response_contract": {},
+        "objective": "validate the login channel",
+        "scope_snapshot_id": "scope-123",
+        "risk_mode": "safe_mode",
+        "autonomy_mode": "bounded_exploration",
+        "conversation_memory": [
+            {"kind": "conclusion", "summary": "login wall detected at /login"},
+            {"kind": "conclusion", "summary": "credentials not found in public sources"},
+            {"kind": "conclusion", "summary": "third memory row"},
+        ],
+        "project_memory": [{"content": "project fact"}],
+    }
+    task = {"task_id": "task.parent", "objective": "validate the login channel", "metadata": {}}
+    context = _build_parent_context(envelope, task, inherit_context=False)
+    assert context["task_book"] == "validate the login channel"
+    assert context["scope"]["scope_snapshot_id"] == "scope-123"
+    assert context["scope"]["risk_mode"] == "safe_mode"
+    assert context["parent_known"][0]["summary"] == "login wall detected at /login"
+    assert "do_not_repeat" in context
+    assert "result_where" in context and "agent_finish" in context["result_where"]
+    assert "references" in context
+
+    task_with_context = {
+        "task_id": "task.child",
+        "metadata": {"parent_context": context},
+    }
+    messages = _initial_messages(
+        envelope={"agent_role": "subagent", "node_id": "subagent", "node_phase": "subagent", "system_prompt": "worker", "task_prompt": "", "response_contract": {}},
+        task=task_with_context,
+    )
+    user = json.loads(messages[1]["content"])
+    assert user["parent_context"]["task_book"] == "validate the login channel"
+    assert user["parent_context"]["parent_known"][0]["summary"] == "login wall detected at /login"
+
+
+def test_parent_context_inherit_true_includes_more_memory() -> None:
+    envelope = {
+        "agent_role": "web_asset_intelligence",
+        "node_id": "subagent",
+        "node_phase": "subagent",
+        "system_prompt": "worker",
+        "task_prompt": "",
+        "response_contract": {},
+        "conversation_memory": [
+            {"kind": "conclusion", "summary": f"row {index}"}
+            for index in range(20)
+        ],
+    }
+    task = {"task_id": "task.parent", "metadata": {}}
+    compact = _build_parent_context(envelope, task, inherit_context=False)
+    full = _build_parent_context(envelope, task, inherit_context=True)
+    assert len(compact["parent_known"]) == 4
+    assert len(full["parent_known"]) == 12
+    assert full["inherit_context"] is True
+
+
+def test_spawn_preserves_subagent_role_semantics() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-subrole-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    spawned = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={
+            "name": "child",
+            "task": "probe the login page",
+            "agent_role": "subagent",
+            "worker_kind": "subagent",
+            "actor_id": "operator",
+        },
+    )
+    assert spawned.status_code == 200
+    task_id = spawned.json()["result"]["task_id"]
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    child = next(item for item in runtime["tasks"] if item["task_id"] == task_id)
+    assert child["agent_role"] == "subagent"
+    assert child["worker_kind"] == "subagent"
+
+
+def test_run_agent_system_prompt_includes_orchestrator_contract() -> None:
+    envelope = {
+        "agent_role": "host_pentest",
+        "node_id": "l1_service_recheck",
+        "node_phase": "l1_service_recheck",
+        "system_prompt": "base worker prompt",
+        "task_prompt": "",
+        "response_contract": {},
+    }
+    plain = _initial_messages(envelope=envelope, task={"worker_kind": "host_pentest", "metadata": {}})
+    assert "bounded orchestrator" not in plain[0]["content"]
+
+    run_agent = _initial_messages(
+        envelope=envelope,
+        task={"worker_kind": "host_pentest", "metadata": {"host_stage_run_agent": True}},
+    )
+    content = run_agent[0]["content"]
+    assert "persistent Run Agent (bounded orchestrator)" in content
+    assert "UI projections" in content
+    assert "never duplicate nodes" in content
 
 
 def test_g15_memory_delete_and_correct() -> None:

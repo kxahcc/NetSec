@@ -1,0 +1,183 @@
+"""Agent framework execution packet tests (tool intents)."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "agent-framework"))
+
+from netsec_agent_framework.agent_execution import _tool_intents  # noqa: E402
+
+
+def test_validation_node_requires_specialized_tools() -> None:
+    context_plan = {
+        "tool_preflight": {
+            "native_callable_tool_ids": (
+                "curl_http_probe",
+                "sqlmap_safe_probe",
+                "ffuf_content_discovery",
+                "nuclei_safe_templates",
+                "zap_active_scan",
+                "browser_verify",
+                "payload_generate",
+                "secret_scan_run",
+                "kali_bash_exec",
+            ),
+            "gated_tool_ids": (),
+        }
+    }
+    intents = _tool_intents(
+        node_id="web_access_validation",
+        context_plan_summary=context_plan,
+        framework_summary={},
+        tool_catalog={"callable_tools": []},
+        resource_refs=[],
+    )
+    by_id = {item.tool_id: item for item in intents}
+    for tool_id in (
+        "curl_http_probe",
+        "sqlmap_safe_probe",
+        "ffuf_content_discovery",
+        "nuclei_safe_templates",
+        "zap_active_scan",
+        "browser_verify",
+        "payload_generate",
+        "secret_scan_run",
+    ):
+        assert tool_id in by_id, f"{tool_id} missing from intents"
+        assert by_id[tool_id].required is True, f"{tool_id} should be required at validation nodes"
+
+
+def test_validation_node_does_not_require_tools_outside_validation_set() -> None:
+    context_plan = {"tool_preflight": {"native_callable_tool_ids": ("nmap_scan",), "gated_tool_ids": ()}}
+    intents = _tool_intents(
+        node_id="web_access_validation",
+        context_plan_summary=context_plan,
+        framework_summary={},
+        tool_catalog={"callable_tools": []},
+        resource_refs=[],
+    )
+    by_id = {item.tool_id: item for item in intents}
+    assert by_id["nmap_scan"].required is False
+
+
+def test_sanitize_tool_message_pairs_demotes_orphan_tool_messages():
+    from netsec_control_plane.agent_worker_runner import _sanitize_tool_message_pairs
+
+    messages = [
+        {"role": "system", "content": "s"},
+        {"role": "user", "content": "u"},
+        {"role": "assistant", "content": "a", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "x", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "call_1", "content": "ok"},
+        {"role": "tool", "tool_call_id": "call_orphan", "content": "lost"},
+    ]
+    cleaned = _sanitize_tool_message_pairs(messages)
+    roles = [m["role"] for m in cleaned]
+    assert roles == ["system", "user", "assistant", "tool", "user"]
+    assert "unpaired" in cleaned[-1]["content"]
+
+
+def test_sanitize_tool_message_pairs_strips_redundant_top_level_fields():
+    from netsec_control_plane.agent_worker_runner import _sanitize_tool_message_pairs
+
+    messages = [
+        {"role": "user", "content": "u"},
+        {"role": "assistant", "content": "a", "tool_calls": [
+            {"id": "call_9", "type": "function", "name": "", "arguments": "", "function": {"name": "x", "arguments": "{}"}}
+        ]},
+    ]
+    cleaned = _sanitize_tool_message_pairs(messages)
+    call = cleaned[-1]["tool_calls"][0]
+    assert "name" not in call
+    assert "arguments" not in call
+    assert call["function"]["name"] == "x"
+
+
+def test_compaction_tail_never_starts_on_tool_message():
+    from netsec_control_plane.agent_worker_runner import _turn_aligned_tail_start
+
+    messages = [
+        {"role": "system", "content": "s"},
+        {"role": "user", "content": "u"},
+        {"role": "assistant", "content": "t0", "tool_calls": [{"id": "c0", "function": {"name": "x", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c0", "content": "r0"},
+        {"role": "assistant", "content": "t1", "tool_calls": [{"id": "c1", "function": {"name": "y", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "r1"},
+    ]
+    # tail_size=1 would cut right before the last tool message -> align back
+    start = _turn_aligned_tail_start(messages, tail_size=1, preamble=2)
+    assert start == 4
+    assert messages[start]["role"] != "tool"
+    # tail_size=4 keeps the whole second turn pair
+    assert _turn_aligned_tail_start(messages, tail_size=4, preamble=2) == 2
+    # tail_size=0 is safe
+    assert _turn_aligned_tail_start(messages, tail_size=0, preamble=2) == 6
+
+
+def _ber(tag: int, content: bytes) -> bytes:
+    length = len(content)
+    if length < 128:
+        return bytes([tag, length]) + content
+    head = length.to_bytes(4, "big").lstrip(b"\x00") or b"\x00"
+    return bytes([tag, 0x80 | len(head)]) + head + content
+
+
+def _ldap_bind_bindrequest(dn: str) -> bytes:
+    message_id = _ber(0x02, b"\x01")
+    version = _ber(0x02, b"\x03")
+    name = _ber(0x04, dn.encode("utf-8"))
+    auth = bytes([0x80, 0x00])
+    bind_op = _ber(0x60, version + name + auth)
+    return _ber(0x30, message_id + bind_op)
+
+
+def test_ldap_octet_strings_extracts_dn_with_token():
+    from netsec_control_plane.interactions import _ldap_octet_strings
+
+    token = "deadbeefdeadbeefdeadbeefdeadbeef"
+    raw = _ldap_bind_bindrequest(f"cn={token},dc=lab")
+    strings = _ldap_octet_strings(raw)
+    assert any(token in item for item in strings)
+
+
+def test_interaction_store_matches_token_in_text():
+    from netsec_control_plane.interactions import InteractionStore
+
+    store = InteractionStore()
+    token, _url, _expires = store.start(purpose="ldap test", ttl_seconds=300)
+    assert store.match_token_in_text(f"ldap://x/{token}/cn=anything") == token
+    assert store.match_token_in_text("no token here") == ""
+
+
+def _catalog_with_agent_lifecycle_tools():
+    return {
+        "callable_tools": [
+            {"tool_id": "agent_finish", "callable": True, "visible_to_llm": True, "availability": "available", "input_schema": {"type": "object", "properties": {}}, "source": "builtin", "phases": (), "risk_level": "low", "notes": "finish"},
+            {"tool_id": "agent_stop", "callable": True, "visible_to_llm": True, "availability": "available", "input_schema": {"type": "object", "properties": {}}, "source": "builtin", "phases": (), "risk_level": "low", "notes": "stop"},
+        ],
+        "gated_tools": [],
+        "external_mcp_tools": [],
+    }
+
+
+def test_root_agent_direct_tools_exclude_finish_and_stop():
+    from netsec_control_plane.agent_worker_runner import _direct_tool_names
+
+    root_names = _direct_tool_names(
+        envelope={"agent_role": "host_pentest", "node_phase": "validation", "is_subagent": False, "tool_catalog": _catalog_with_agent_lifecycle_tools()},
+        cap=64,
+    )
+    assert "agent_finish" not in root_names
+    assert "agent_stop" not in root_names
+
+
+def test_subagent_direct_tools_keep_finish_and_stop():
+    from netsec_control_plane.agent_worker_runner import _direct_tool_names
+
+    sub_names = _direct_tool_names(
+        envelope={"agent_role": "subagent", "node_phase": "validation", "is_subagent": True, "tool_catalog": _catalog_with_agent_lifecycle_tools()},
+        cap=64,
+    )
+    assert "agent_finish" in sub_names
+    assert "agent_stop" in sub_names

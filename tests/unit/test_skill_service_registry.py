@@ -9,6 +9,7 @@ import shutil
 import sys
 import importlib
 
+import contextvars
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
@@ -437,3 +438,57 @@ def test_skill_search_and_load_cover_full_library_beyond_curated_catalog() -> No
         loaded = registry.get_skill("nested-skill")
         assert str(loaded.path).replace("\\", "/").endswith("nested-skill/SKILL.md")
         assert "Body." in loaded.body
+
+
+def test_user_overlay_precedes_global_library_and_stays_private(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import netsec_skill_service.registry as registry_module
+
+    global_root = tmp_path / "global-skills"
+    (global_root / "shared-skill" / "SKILL.md").parent.mkdir(parents=True)
+    (global_root / "shared-skill" / "SKILL.md").write_text(
+        "---\nname: shared-skill\ndescription: global version\n---\n# Global\n", encoding="utf-8"
+    )
+    registry = registry_module.SkillRegistry(
+        global_root,
+        plugin_root=global_root,
+        user_root=tmp_path / "runtime" / "users",
+    )
+
+    # without overlay: only global skill
+    assert {skill.name for skill in registry.list_skills()} == {"shared-skill"}
+
+    user_root = tmp_path / "runtime" / "users" / "user_1" / "skills"
+    (user_root / "shared-skill" / "SKILL.md").parent.mkdir(parents=True)
+    (user_root / "shared-skill" / "SKILL.md").write_text(
+        "---\nname: shared-skill\ndescription: user version\n---\n# User private\n", encoding="utf-8"
+    )
+    (user_root / "private-skill" / "SKILL.md").parent.mkdir(parents=True)
+    (user_root / "private-skill" / "SKILL.md").write_text(
+        "---\nname: private-skill\ndescription: user-only\n---\n# Private\n", encoding="utf-8"
+    )
+
+    monkeypatch.setattr(registry_module, "_ACTIVE_USER_OVERLAY", contextvars.ContextVar("overlay-test", default=None))
+    token = registry_module.set_skill_user_overlay("user_1")
+    try:
+        names = {skill.name for skill in registry.list_skills()}
+        assert names == {"shared-skill", "private-skill"}
+        # user version wins for the same name
+        shared = registry.get_skill("shared-skill")
+        assert "User private" in shared.body
+        # writing goes to the user namespace, not the global directory
+        created, path = registry.create_plugin(name="new-user-skill", description="d", body="# Body")
+        assert path.is_relative_to(user_root)
+        assert created.name == "new-user-skill"
+        assert not (global_root / "new-user-skill").exists()
+        # disabling is scoped to the user availability file
+        registry.set_enabled("private-skill", False)
+        assert registry.is_enabled("private-skill") is False
+        assert registry_module.SkillAvailabilityStore(tmp_path / "config" / "skill-availability.json").is_enabled(
+            "private-skill"
+        ) is True
+    finally:
+        registry_module.reset_skill_user_overlay(token)
+
+    # overlay removed: user skills are gone again, global untouched
+    assert {skill.name for skill in registry.list_skills()} == {"shared-skill"}
+    assert registry.is_enabled("private-skill") is True

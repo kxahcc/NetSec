@@ -676,7 +676,7 @@ export function useRuntimeActions({
     setSelectedRuntimeSessionId(payload.session.session_id);
     setSelectedRuntimeTaskId(payload.focus_task.task.task_id);
     setRuntimeNotice(
-      L("generated.loadedTaskSessionCurrentFocus", { value1: payload.focus_task.task.title || "主任务", value2: payload.focus_task.task.title || "main task" }),
+      L("generated.loadedTaskSessionCurrentFocus", { value1: payload.focus_task.task.title || L("ui.mainTask"), value2: payload.focus_task.task.title || L("ui.mainTask") }),
     );
   }
 

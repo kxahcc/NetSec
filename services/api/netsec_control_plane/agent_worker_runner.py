@@ -8,7 +8,7 @@ import threading
 import time
 import hashlib
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -44,6 +44,7 @@ from agent.storage.session import SessionStore
 from netsec_v2_contracts import ToolResourceReadResponse
 
 from .agent_graph import AgentGraphSnapshot, render_graph_text
+from .external_policy import load_tool_policy
 from .agent_interrupts import agent_task_interrupt_requested, clear_agent_task_interrupt
 from .context_planner import _required_tool_ids
 from .degradation import degradation_strategy_for
@@ -121,83 +122,8 @@ SELF_BUILT_TOOL_IDS = frozenset(
         "api_contract_plan",
     }
 )
-DIRECT_TOOL_PREFERRED = (
-    # Agent/product orchestration tools are always exposed so multi-agent and
-    # Skill flows are first-class function calls instead of hidden wrappers.
-    "agent_view_graph",
-    "agent_spawn",
-    "agent_send_message",
-    "agent_wait",
-    "agent_finish",
-    "agent_stop",
-    "interaction_start",
-    "interaction_poll",
-    "attack_chain_view",
-    "attack_chain_advance",
-    "attack_chain_rollback",
-    "http_replay",
-    "http_intruder",
-    "http_replay_workflow",
-    "browser_session_create",
-    "browser_session_observe",
-    "browser_session_mark_solved",
-    "browser_session_list",
-    "poc_contract_create",
-    "poc_contract_verify",
-    "poc_contract_list",
-    "poc_sandbox_run",
-    "cve_lookup",
-    "action_classify",
-    "action_register",
-    "action_mark_executed",
-    "action_rollback",
-    "roe_check",
-    "spa_snapshot_record",
-    "spa_snapshot_list",
-    "zap_status",
-    "zap_spider",
-    "zap_active_scan",
-    "zap_scan_status",
-    "zap_findings",
-    "api_contract_import",
-    "api_contract_list",
-    "payload_generate",
-    "secret_scan_run",
-    "proxy_session_start",
-    "proxy_session_status",
-    "proxy_session_stop",
-    "api_contract_plan",
-    "skill_search",
-    "skill_load",
-    "skill_unload",
-    "skill_suggest",
-    "skill_chain",
-    "test_identity_read",
-    "test_identity_register",
-    # Passive/Web surface and validation workhorses.
-    "subfinder",
-    "amass_passive",
-    "dns_resolver",
-    "httpx_probe",
-    "whatweb_fingerprint",
-    "curl_http_probe",
-    "file_edit_patch",
-    "wafw00f",
-    "cdncheck",
-    "nuclei_safe_templates",
-    "ffuf",
-    "sqlmap_safe_probe",
-    "browser_challenge_solve",
-    "browser_verify",
-    "katana",
-    # Host stage workhorses.
-    "nmap_scan",
-    "nmap_service_scan",
-    "naabu",
-    "rustscan_fast_ports",
-    "fscan",
-)
-
+_TOOL_POLICY = load_tool_policy()
+DIRECT_TOOL_PREFERRED = tuple(_TOOL_POLICY["direct_tool_preferred"])
 
 @dataclass
 class _TaskExecutionTrace:
@@ -220,6 +146,125 @@ class _AgentWorkerStreamInterrupted(Exception):
 
 def _task_wall_clock_exceeded(*, config: AgentWorkerRunnerConfig, claim_started_at: float) -> bool:
     return time.monotonic() - claim_started_at > config.max_task_wall_clock_seconds
+
+
+def _subagent_budget(task: dict[str, Any]) -> dict[str, Any]:
+    """Per-subagent budget carried by the spawn profile, if any."""
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    budget = metadata.get("subagent_budget")
+    return budget if isinstance(budget, dict) else {}
+
+
+def _subagent_evidence_namespace(task: dict[str, Any]) -> str:
+    """Unique evidence namespace for a spawned subagent (2.4).
+
+    Every ref the child produces is scoped under ``subagent:<agent_id>`` so
+    concurrent children never collide in the shared evidence space, and the
+    parent can validate refs handed back at agent_finish before merging.
+    """
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    return str(metadata.get("evidence_namespace") or "").strip()
+
+
+def _subagent_budget_explicit(task: dict[str, Any]) -> bool:
+    """True when the subagent carries an explicitly configured budget.
+
+    Only explicit budgets convert budget exhaustion into a hard failure with
+    a structured report to the parent; tasks without one keep the historical
+    re-queue / operator-review semantics.
+    """
+    budget = _subagent_budget(task)
+    if any(
+        _safe_int(budget.get(key), default=0) > 0
+        for key in ("max_turns", "max_total_turns", "max_tokens", "ttl_seconds")
+    ):
+        return True
+    return any(
+        _safe_float(budget.get(key), default=0.0) > 0
+        for key in ("max_wall_clock_seconds", "max_tool_wall_clock_seconds")
+    )
+
+
+def _apply_subagent_budget_to_config(
+    config: AgentWorkerRunnerConfig,
+    task: dict[str, Any],
+) -> AgentWorkerRunnerConfig:
+    """Materialize an explicit subagent budget as per-claim execution caps.
+
+    The returned config carries the *minimum* of the inherited role defaults
+    and the profile caps, so a subagent can never exceed its own budget even
+    when the role profile is more generous.
+    """
+    budget = _subagent_budget(task)
+    if not budget:
+        return config
+    max_turns = _safe_int(budget.get("max_turns"), default=0)
+    max_total_turns = _safe_int(budget.get("max_total_turns"), default=0)
+    max_tokens = _safe_int(budget.get("max_tokens"), default=0)
+    max_wall_clock = _safe_float(budget.get("max_wall_clock_seconds"), default=0.0)
+    max_tool_wall_clock = _safe_float(budget.get("max_tool_wall_clock_seconds"), default=0.0)
+    ttl_seconds = _safe_int(budget.get("ttl_seconds"), default=0)
+    if not any((max_turns, max_total_turns, max_tokens, max_wall_clock, max_tool_wall_clock, ttl_seconds)):
+        return config
+    effective_wall_clock = config.max_task_wall_clock_seconds
+    if max_wall_clock > 0:
+        effective_wall_clock = min(effective_wall_clock, max_wall_clock)
+    if ttl_seconds > 0:
+        effective_wall_clock = min(effective_wall_clock, ttl_seconds)
+    return replace(
+        config,
+        max_turns_per_task=(
+            min(config.max_turns_per_task, max_turns) if max_turns > 0 else config.max_turns_per_task
+        ),
+        max_total_turns_per_task=(
+            min(config.max_total_turns_per_task, max_total_turns)
+            if max_total_turns > 0
+            else config.max_total_turns_per_task
+        ),
+        max_task_wall_clock_seconds=effective_wall_clock,
+        max_tool_wall_clock_seconds=(
+            min(config.max_tool_wall_clock_seconds, max_tool_wall_clock)
+            if max_tool_wall_clock > 0
+            else config.max_tool_wall_clock_seconds
+        ),
+        ttl_seconds=(
+            min(config.ttl_seconds, ttl_seconds) if ttl_seconds > 0 else config.ttl_seconds
+        ),
+    )
+
+
+def _run_agent_budget_blocker(task: dict[str, Any], provider_meta: dict[str, Any]) -> str:
+    """Return a blocker when the persistent run agent exceeded its run budget.
+
+    The provider ``per_run_token_budget`` is per-claim only; a Host run is a
+    sequence of claims, so without run-level accounting a run can burn many
+    claims' worth of tokens uncontrolled.  Run budget defaults to 3x the
+    per-claim budget (Strix-style budget_pause), applied only to the
+    host_stage_run_agent task whose metadata persists across claims.
+    """
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    if not metadata.get("host_stage_run_agent"):
+        return ""
+    per_claim = _safe_int(provider_meta.get("per_run_token_budget"), default=0)
+    if per_claim <= 0:
+        return ""
+    used = _safe_int(metadata.get("run_cumulative_llm_tokens"), default=0)
+    if used >= per_claim * 3:
+        return "run_token_budget_exhausted"
+    return ""
+
+
+def _apply_subagent_token_budget(provider_meta: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
+    """Merge the profile token cap into the provider's per-run budget."""
+    budget = _subagent_budget(task)
+    max_tokens = _safe_int(budget.get("max_tokens"), default=0)
+    if max_tokens <= 0:
+        return provider_meta
+    existing = _safe_int(provider_meta.get("per_run_token_budget"), default=0)
+    return {
+        **provider_meta,
+        "per_run_token_budget": min(existing, max_tokens) if existing > 0 else max_tokens,
+    }
 
 
 class AgentWorkerExecutionError(RuntimeError):
@@ -693,6 +738,10 @@ def _run_claimed_task_impl(
         claimed_metadata.get("profile_max_tool_calls"),
         default=0,
     )
+    # 2.3: an explicit subagent budget materializes as per-claim caps for the
+    # rest of this claim (turn / total-turn / wall-clock / tool wall-clock /
+    # lease TTL).  The profile values are authoritative minimums.
+    config = _apply_subagent_budget_to_config(config, task)
     lease = task.get("lease") if isinstance(task.get("lease"), dict) else {}
     lease_id = str(lease.get("lease_id") or task.get("lease_id") or "")
     worker_id = str(lease.get("worker_id") or task.get("worker_kind") or runner_id)
@@ -707,9 +756,94 @@ def _run_claimed_task_impl(
     trace.stage = "model_provider_resolution"
     runtime = _TaskToolRuntime(client=client, config=config, task=task, envelope=envelope)
     provider, provider_meta = _build_task_provider(client, config, task=task, envelope=envelope)
+    provider_meta = _apply_subagent_token_budget(provider_meta, task)
     trace.provider = str(provider_meta.get("provider") or "")
     trace.model = str(provider_meta.get("model") or "")
     trace.route = str(provider_meta.get("selected_route") or "")
+    # 2.3 durable TTL: the first claim stamps an absolute deadline; a later
+    # claim that starts after it fails the subagent with a structured report
+    # to the parent instead of re-claiming forever.
+    subagent_budget_ttl = _safe_int(_subagent_budget(task).get("ttl_seconds"), default=0)
+    if subagent_budget_ttl > 0:
+        deadline_epoch = _safe_float(claimed_metadata.get("subagent_budget_deadline_epoch"), default=0.0)
+        if not deadline_epoch:
+            deadline_epoch = time.time() + subagent_budget_ttl
+            try:
+                client.post_json(
+                    f"{task_path}:update",
+                    {
+                        "actor_id": config.actor_id,
+                        "status": None,
+                        "summary": "",
+                        "next_action": "",
+                        "metadata": {"subagent_budget_deadline_epoch": deadline_epoch},
+                    },
+                )
+            except Exception:  # noqa: BLE001 - best effort; the next claim re-stamps.
+                pass
+        elif time.time() > deadline_epoch:
+            ttl_summary = _localized(
+                envelope,
+                "子 Agent 已达到独立 TTL 预算，任务已失败并回报父级。",
+                "The subagent reached its independent TTL budget; the task failed and reported to the parent.",
+            )
+            ttl_next_action = _localized(
+                envelope,
+                "请重新派发更聚焦的子 Agent，或提高其 TTL 预算后继续。",
+                "Respawn a more focused subagent or raise its TTL budget to continue.",
+            )
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=0,
+                llm_message={"role": "assistant", "content": ttl_summary},
+                status="failed",
+                summary=ttl_summary,
+                next_action=ttl_next_action,
+                failure_attribution={
+                    "category": "subagent_budget_exhausted",
+                    "blockers": ("subagent_ttl_exceeded",),
+                },
+                repair_actions=("raise_subagent_ttl_or_spawn_focused_retry",),
+                update_task=True,
+                release_lease=True,
+                metadata={
+                    "provider": provider_meta,
+                    "runner_id": runner_id,
+                    "subagent_budget_exceeded": True,
+                    "subagent_budget_exceeded_kind": "ttl_seconds",
+                    "subagent_budget_deadline_epoch": deadline_epoch,
+                    "subagent_budget": _subagent_budget(task),
+                },
+            )
+            return AgentWorkerTaskSummary(
+                task_id=task_id,
+                agent_role=str(task.get("agent_role") or ""),
+                worker_kind=str(task.get("worker_kind") or ""),
+                host_run_id=str(task.get("host_run_id") or ""),
+                lease_id=lease_id,
+                status="failed",
+                turn_count=0,
+                tool_call_count=0,
+                envelope_count=0,
+                summary=ttl_summary,
+                next_action=ttl_next_action,
+                blocker="subagent_ttl_exceeded",
+                execution_id=execution_id,
+                llm_provider=str(provider_meta.get("provider") or ""),
+                llm_model=str(provider_meta.get("model") or ""),
+                dry_run_llm=_effective_dry_run_llm(config),
+                execute_tools=config.execute_tools,
+                mission_id=str(task.get("mission_id") or ""),
+                conversation_id=str(task.get("conversation_id") or ""),
+                graph_run_id=str(task.get("graph_run_id") or ""),
+            )
     trace.stage = "prompt_assembly"
     direct_tool_names = _direct_tool_names(envelope=envelope, registry=runtime.registry, cap=64)
     test_identity_summaries = runtime.fetch_test_identity_summaries()
@@ -860,21 +994,84 @@ def _run_claimed_task_impl(
         per_claim_turn_cap = _host_stage_turn_cap(claim_host_node, per_claim_turn_cap)
     repair_turns = 0
     if repair_only_claim:
-        messages.append(
-            {
-                "role": "user",
-                "content": (
-                    "Contract repair mode: tool calls are disabled. The previous final response was missing the "
-                    "required output contract. Emit the complete final JSON contract now using the observations "
-                    "already recorded; do not call tools."
-                ),
-            }
-        )
+        if bool(task_metadata.get("contract_repair_allow_tools")):
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "Contract repair mode: the previous final response was missing evidence-backed contract "
+                        "fields. FIRST re-emit the contract from observations already recorded, generating the "
+                        "required stable ids (e.g. command_primitive:<id>, l5_impact:<id>) and citing the "
+                        "tool-envelope evidence_ref_ids you already have - do not re-run completed probes. "
+                        "Only execute a NEW bounded probe if you genuinely lack the evidence (e.g. sqlmap_safe_probe "
+                        "for sqli, ffuf/curl for discovery, browser_verify for rendered pages); then record its "
+                        "target-bound evidence refs and emit the complete final JSON contract."
+                    ),
+                }
+            )
+        else:
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "Contract repair mode: tool calls are disabled. The previous final response was missing the "
+                        "required output contract. Emit the complete final JSON contract now using the observations "
+                        "already recorded; do not call tools."
+                    ),
+                }
+            )
 
     for turn_index in range(first_llm_turn, per_claim_turn_cap + 1):
         runtime.turn_index = turn_index
         trace.turn_index = turn_index
         trace.stage = "model_call_preflight"
+        run_budget_blocker = _run_agent_budget_blocker(task, provider_meta)
+        if run_budget_blocker:
+            final_status = "blocked"
+            final_summary = _localized(
+                envelope,
+                f"Host run ???? run ? token ???{_safe_int((task.get('metadata') or {}).get('run_cumulative_llm_tokens'), default=0)} tokens????????????????",
+                f"Host run exhausted its run-level token budget "
+                f"({_safe_int((task.get('metadata') or {}).get('run_cumulative_llm_tokens'), default=0)} tokens); paused for operator review.",
+            )
+            final_next_action = _localized(
+                envelope,
+                "????????? run ???????????????????",
+                "Approve a higher run budget in the conversation, or close the run with a report from current findings.",
+            )
+            final_blocker = run_budget_blocker
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                llm_message={"role": "assistant", "content": final_summary},
+                status=final_status,
+                summary=final_summary,
+                next_action=final_next_action,
+                failure_attribution={
+                    "category": "token_budget_exhausted",
+                    "blockers": (run_budget_blocker,),
+                },
+                repair_actions=("raise_run_token_budget_or_finalize_report",),
+                update_task=True,
+                release_lease=True,
+                metadata={
+                    "provider": provider_meta,
+                    "route": route_meta,
+                    "runner_id": runner_id,
+                    "run_budget_exhausted": True,
+                    "run_cumulative_llm_tokens": _safe_int(
+                        (task.get("metadata") or {}).get("run_cumulative_llm_tokens"), default=0
+                    ),
+                },
+            )
+            break
         steering_messages, steering_cursor, pause_requested = _poll_operator_steering_messages(
             client,
             engagement_id=config.engagement_id,
@@ -926,7 +1123,7 @@ def _run_claimed_task_impl(
             and total_tool_seconds >= config.max_tool_wall_clock_seconds
         ):
             cancelled_jobs = runtime.cancel_background_jobs()
-            final_status = "deferred"
+            final_status = "failed" if _subagent_budget_explicit(task) else "deferred"
             final_summary = _localized(
                 envelope,
                 "Agent worker 工具累计执行时间已达本次认领预算上限，已取消后台任务并释放任务。",
@@ -980,7 +1177,7 @@ def _run_claimed_task_impl(
             max_output_tokens=max_output_tokens,
         )
         if messages is None:
-            final_status = "deferred"
+            final_status = "failed" if _subagent_budget_explicit(task) else "deferred"
             final_summary = _localized(
                 envelope,
                 "Agent worker 在发起下一次模型请求前停止，因为剩余 token 预算不足。",
@@ -1091,6 +1288,11 @@ def _run_claimed_task_impl(
             ),
             metadata={"context_compacted": context_compacted} if context_compacted else None,
         )
+        # Provider contract: every role=tool message must follow the assistant
+        # message whose tool_calls it answers.  Compression, steering inserts or
+        # budget folds can orphan a tool message (DeepSeek HTTP 400); sanitize
+        # right before the call so the request is always well-formed.
+        messages = _sanitize_tool_message_pairs(messages)
         heartbeat_stop = threading.Event()
         heartbeat_thread = threading.Thread(
             target=_heartbeat_during_model_call,
@@ -1259,7 +1461,13 @@ def _run_claimed_task_impl(
             final_status = (
                 "cancelled"
                 if agent_stop_interrupt
-                else "ready" if (agent_message_interrupt or task_wall_clock_interrupt) else "deferred"
+                else "ready"
+                if agent_message_interrupt
+                else "failed"
+                if (task_wall_clock_interrupt and _subagent_budget_explicit(task))
+                else "ready"
+                if task_wall_clock_interrupt
+                else "deferred"
             )
             final_summary = _localized(
                 envelope,
@@ -1270,6 +1478,8 @@ def _run_claimed_task_impl(
                     if agent_message_interrupt
                     else "Agent 已被停止，模型调用已安全中断，任务保持取消状态。"
                     if agent_stop_interrupt
+                    else "子 Agent 已达到独立墙钟预算，任务已失败并回报父级。"
+                    if (task_wall_clock_interrupt and _subagent_budget_explicit(task))
                     else "任务达到单次认领的墙钟上限，已放回可认领队列，保留已积累的观测与证据。"
                     if task_wall_clock_interrupt
                     else "Agent Worker 正在停止，模型调用已安全中断，任务保留待恢复。"
@@ -1281,6 +1491,8 @@ def _run_claimed_task_impl(
                     if agent_message_interrupt
                     else "The Agent was stopped; the model call was interrupted safely and the task stays cancelled."
                     if agent_stop_interrupt
+                    else "The subagent reached its independent wall-clock budget; the task failed and reported to the parent."
+                    if (task_wall_clock_interrupt and _subagent_budget_explicit(task))
                     else "The task reached the claim wall-clock ceiling; it was released back to the claimable queue with its accumulated observations and evidence."
                     if task_wall_clock_interrupt
                     else "The Agent Worker is stopping; the model call was interrupted safely and the task is retained for recovery."
@@ -1295,6 +1507,8 @@ def _run_claimed_task_impl(
                     if agent_message_interrupt
                     else "任务已取消；如需继续请创建新的任务分支。"
                     if agent_stop_interrupt
+                    else "任务已失败；如需继续请以更聚焦的目标重新派生子 Agent 或提高其预算。"
+                    if (task_wall_clock_interrupt and _subagent_budget_explicit(task))
                     else "下一轮认领将继续该任务，从已保留的观测继续推进。"
                     if task_wall_clock_interrupt
                     else "Worker 停止；任务保留待恢复。"
@@ -1306,6 +1520,8 @@ def _run_claimed_task_impl(
                     if agent_message_interrupt
                     else "The task is cancelled; create a new task/branch to continue."
                     if agent_stop_interrupt
+                    else "The task failed; respawn a more focused subagent or raise its budget to continue."
+                    if (task_wall_clock_interrupt and _subagent_budget_explicit(task))
                     else "The next claim continues this task from the retained observations."
                     if task_wall_clock_interrupt
                     else "Worker stopped; the task is retained for recovery."
@@ -1337,7 +1553,11 @@ def _run_claimed_task_impl(
                         if task_wall_clock_interrupt
                         else "worker_stop"
                     ),
-                    "blockers": () if task_wall_clock_interrupt else (interrupt_blocker,),
+                    "blockers": (
+                        ()
+                        if (task_wall_clock_interrupt and not _subagent_budget_explicit(task))
+                        else (interrupt_blocker,)
+                    ),
                     "failure_stage": "model_call",
                 },
                 update_task=True,
@@ -1347,6 +1567,14 @@ def _run_claimed_task_impl(
                     "runner_id": runner_id,
                     "interrupt_reason": interrupt_blocker,
                     **({"task_wall_clock_exceeded": True} if task_wall_clock_interrupt else {}),
+                    **(
+                        {
+                            "subagent_budget_exceeded": True,
+                            "subagent_budget_exceeded_kind": "max_wall_clock_seconds",
+                        }
+                        if (task_wall_clock_interrupt and _subagent_budget_explicit(task))
+                        else {}
+                    ),
                     **({"agent_wait_state": "active"} if agent_message_interrupt else {}),
                 },
             )
@@ -1562,7 +1790,7 @@ def _run_claimed_task_impl(
                 turn_index=turn_index,
                 llm_message=message,
                 tool_calls=skipped_tool_records,
-                status="deferred",
+                status="failed" if _subagent_budget_explicit(task) else "deferred",
                 summary=overrun_summary,
                 next_action=overrun_next_action,
                 failure_attribution={
@@ -1583,9 +1811,10 @@ def _run_claimed_task_impl(
                     "requested_tool_calls": len(tool_calls),
                     "skipped_tool_call_count": len(skipped_tool_records),
                     "tool_batch_executed": False,
+                    **({"subagent_budget_exceeded": True} if _subagent_budget_explicit(task) else {}),
                 },
             )
-            final_status = "deferred"
+            final_status = "failed" if _subagent_budget_explicit(task) else "deferred"
             final_summary = overrun_summary
             final_next_action = overrun_next_action
             final_blocker = "llm_token_budget_exhausted"
@@ -1658,6 +1887,13 @@ def _run_claimed_task_impl(
                 envelope=envelope,
             )
             task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            # Strix/LangGraph 对齐：模型不允许以 deferred 收尾。需要人工 →
+            # blocked（interrupt 语义）；否则给结论推进（completed unresolved）
+            # 或失败（failed）；系统结构性 defer（契约纠正）仍由 harness 控制。
+            normalized = _normalize_model_deferred_status(
+                normalized,
+                envelope=envelope,
+            )
             contract_retry = _contract_retry_plan(
                 normalized,
                 task_metadata,
@@ -1707,7 +1943,8 @@ def _run_claimed_task_impl(
                         "contract_retry_summary": contract_retry["missing_contract_hint"],
                         "total_turns_consumed": contract_retry["total_turns_consumed"],
                         "contract_context_refresh_requested": bool(contract_retry.get("refresh_context")),
-                        "contract_repair_only": True,
+                        "contract_repair_only": bool(contract_retry.get("repair_only", True)),
+                        "contract_repair_allow_tools": not bool(contract_retry.get("repair_only", True)),
                         **({"reflection_outcome": reflection_outcome} if reflection_outcome else {}),
                     },
                 )
@@ -1770,7 +2007,7 @@ def _run_claimed_task_impl(
                 )
                 for raw_call in tool_calls
             )
-            final_status = "deferred"
+            final_status = "failed" if _subagent_budget_explicit(task) else "deferred"
             final_summary = _localized(
                 envelope,
                 "模型返回的工具批次超过了该角色的单任务工具调用预算。",
@@ -1818,7 +2055,7 @@ def _run_claimed_task_impl(
             )
             break
 
-        if repair_only_claim and tool_calls:
+        if repair_only_claim and not bool(task_metadata.get("contract_repair_allow_tools")) and tool_calls:
             repair_turns += 1
             if repair_turns >= 3:
                 final_status = "deferred"
@@ -2317,7 +2554,7 @@ def _run_claimed_task_impl(
                 },
             )
         else:
-            final_status = "deferred"
+            final_status = "failed" if _subagent_budget_explicit(task) else "deferred"
             final_summary = _localized(
                 envelope,
                 f"Agent 已完成 {total_turns_consumed} 轮模型调用仍未产出最终响应，达到任务总轮次预算（{config.max_total_turns_per_task}）后暂停等待人工决策。{progress_note}",
@@ -2359,6 +2596,7 @@ def _run_claimed_task_impl(
                     "auto_continue_count": auto_continue_count,
                     "total_turns_consumed": total_turns_consumed,
                     "max_total_turns_per_task": config.max_total_turns_per_task,
+                    **({"subagent_budget_exceeded": True} if _subagent_budget_explicit(task) else {}),
                 },
             )
 
@@ -2627,10 +2865,21 @@ class _TaskToolRuntime:
                 summary=_localized(
                     self.envelope,
                     f"无法解析工具调用参数：{type(exc).__name__}: {exc}",
-                    f"Tool call arguments could not be decoded: {type(exc).__name__}: {exc}",
+                    f"Tool call arguments could not be decoded: {type(exc).__name__}: {_bounded_text(str(exc), 1000)}",
                 ),
-                stdout={"raw_tool_call": redact_secrets(raw_call), "error": str(exc)},
-                stderr=str(exc),
+                # A model-authored tool call may contain a huge invalid JSON
+                # payload (e.g. a long bash command with broken quoting). The
+                # full exception text embeds that payload; when it flows into
+                # output_summary it exceeds the control-plane contract (422
+                # string_too_long) and kills the whole node commit. Keep the
+                # diagnostic bounded: exact error type + truncated excerpt,
+                # never echo the full raw arguments back into summary/stderr.
+                stdout={
+                    "raw_tool_call": redact_secrets(raw_call),
+                    "error": _bounded_text(str(exc), 1000),
+                    "raw_tool_call_truncated": len(str(exc)) > 1000,
+                },
+                stderr=_bounded_text(str(exc), 1000),
                 command=("tool-runtime", "invalid_tool_call", tool_id),
             )
         else:
@@ -3233,14 +3482,16 @@ class _TaskToolRuntime:
                     request_arguments=arguments,
                 )
             if tool_id == "agent_spawn":
-                memory_rows = envelope.get("conversation_memory") or []
-                parent_context_summary = " | ".join(
-                    str(row.get("summary") or "")[:300] for row in memory_rows[:4]
+                # 2.5: structured parent context instead of a truncated text
+                # blob.  The child inherits scope/risk/task book, a compact
+                # list of facts the parent already established, what not to
+                # repeat, where results go, and the necessary refs.  With
+                # inherit_context=true more parent memory rows are included.
+                parent_context = _build_parent_context(
+                    envelope,
+                    task,
+                    inherit_context=bool(arguments.get("inherit_context", False)),
                 )
-                if not parent_context_summary:
-                    project_rows = envelope.get("project_memory") or []
-                    if project_rows:
-                        parent_context_summary = str(project_rows[0].get("content") or "")[:600]
                 response = self.client.post_json(
                     f"{base}/agents",
                     {
@@ -3274,7 +3525,7 @@ class _TaskToolRuntime:
                         "metadata": {
                             "spawned_by": current_agent_id,
                             "spawn_reason": str(arguments.get("reason") or ""),
-                            "parent_context_summary": parent_context_summary[:1200],
+                            "parent_context": parent_context,
                         },
                     },
                 )
@@ -3380,6 +3631,15 @@ class _TaskToolRuntime:
                             for item in (arguments.get("final_recommendations") or arguments.get("recommendations") or ())
                             if str(item).strip()
                         ],
+                        # 2.4: pass the child's evidence namespace refs for
+                        # parent acceptance/merge (validated by the control
+                        # plane against the child's evidence_namespace).
+                        "evidence_refs": [
+                            str(item)
+                            for item in (arguments.get("evidence_refs") or ())
+                            if str(item).strip()
+                        ][:128],
+                        "accept_evidence": bool(arguments.get("accept_evidence", True)),
                         "actor_id": self.config.actor_id,
                     },
                 )
@@ -3454,12 +3714,14 @@ class _TaskToolRuntime:
                         "actor_id": self.config.actor_id,
                     },
                 )
+                ldap_url = str(response.get("ldap_callback_url") or "")
                 return self._synthetic_result(
                     tool_id=tool_id,
                     status="success",
                     summary=(
                         f"Interaction token created; callback_url={response.get('callback_url')} "
-                        f"expires_at={response.get('expires_at')}."
+                        + (f"ldap_callback_url={ldap_url} " if ldap_url else "")
+                        + f"expires_at={response.get('expires_at')}."
                     ),
                     stdout=response,
                     stderr="",
@@ -4730,6 +4992,16 @@ class _TaskToolRuntime:
                 command=("control-plane", "cve-intel", "lookup"),
                 request_arguments=arguments,
             )
+        raw_snapshot = arguments.get("fingerprint_snapshot")
+        if isinstance(raw_snapshot, dict):
+            fingerprint_snapshot = dict(raw_snapshot)
+        elif isinstance(raw_snapshot, (list, tuple)):
+            # Models occasionally pass a bare list of component/version keys;
+            # keep a bounded marker so the lookup still works and the audit
+            # records exactly what the model supplied.
+            fingerprint_snapshot = {"provided": [str(item) for item in raw_snapshot[:20]]}
+        else:
+            fingerprint_snapshot = {}
         try:
             response = self.client.post_json(
                 f"/engagements/{quote(self.config.engagement_id, safe='')}/cve-intel:lookup",
@@ -4737,7 +5009,7 @@ class _TaskToolRuntime:
                     "actor_id": self.config.actor_id,
                     "component": component,
                     "version": version,
-                    "fingerprint_snapshot": dict(arguments.get("fingerprint_snapshot") or {}),
+                    "fingerprint_snapshot": fingerprint_snapshot,
                     "reason": str(arguments.get("reason") or "Agent fingerprint-to-CVE lookup"),
                 },
             )
@@ -5607,6 +5879,8 @@ def _load_task_execution_envelope(
         # instead of pausing the whole task on a human gate; their needs are
         # recorded as Stage 2 candidates.
         risk_mode = "safe_mode"
+    task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    is_subagent = bool(task_metadata.get("parent_context") or task_metadata.get("spawned_by"))
     return {
         "schema_version": "netsec.agent_node_execution_envelope/1",
         "execution_id": _stable_execution_id(config.engagement_id, str(task.get("task_id") or ""), str(context.get("context_fingerprint") or "")),
@@ -5618,6 +5892,7 @@ def _load_task_execution_envelope(
         "node_title": str(task.get("title") or "Agent runtime task"),
         "agent_role": role,
         "node_phase": str(task.get("phase") or context.get("current_phase") or ""),
+        "is_subagent": is_subagent,
         "risk_mode": risk_mode,
         "autonomy_mode": _autonomy_mode_from_context(context),
         "response_language": "zh-CN" if prompt_brief.get("response_language") == "zh-CN" else "en-US",
@@ -5689,6 +5964,49 @@ def _load_task_execution_envelope(
     }
 
 
+# Stage-2 run agent node -> model hint (成熟对照：评审用快模型、深测用强模型)。
+# 评审/收尾类节点偏向 fast（可降级到 fallback_chain[0]），执行/深测类节点
+# 偏向 strong（保持主模型或 fallback 强模型）；显式 model_hint 永远优先。
+_RUN_AGENT_FAST_NODES = frozenset(
+    {
+        "host_context_bootstrap",
+        "web_attack_channel_review",
+        "host_evidence_judge",
+        "host_repair_reflection",
+        "host_checkpoint_resume",
+        "host_report_recovery",
+    }
+)
+_RUN_AGENT_STRONG_NODES = frozenset(
+    {
+        "web_existence_validation",
+        "web_access_validation",
+        "l1_service_recheck",
+        "l2_hypothesis_generation",
+        "l3_safe_validation",
+        "poc_strategy_selection",
+        "host_high_risk_gate",
+        "command_primitive_verification",
+        "l4_control_validation",
+        "l5_impact_validation",
+    }
+)
+
+
+def _run_agent_node_model_hint(node_id: str) -> str:
+    """Deterministic per-node model hint for the persistent Run Agent.
+
+    Review/close-out nodes run on the fast route when a fallback chain is
+    configured; execution/deep-validation nodes stay on the strong route.
+    """
+    normalized = str(node_id or "").strip().lower()
+    if normalized in _RUN_AGENT_FAST_NODES:
+        return "fast"
+    if normalized in _RUN_AGENT_STRONG_NODES:
+        return "strong"
+    return ""
+
+
 def _build_task_provider(
     client: JsonHttpClient,
     config: AgentWorkerRunnerConfig,
@@ -5707,6 +6025,12 @@ def _build_task_provider(
         or envelope.get("model_hint")
         or ""
     ).strip()
+    if (
+        not model_hint
+        and bool((task.get("metadata") or {}).get("host_stage_run_agent"))
+        and str(envelope.get("node_id") or "")
+    ):
+        model_hint = _run_agent_node_model_hint(str(envelope.get("node_id") or ""))
     if model_hint in {"fast", "strong"}:
         fallback_chain = selected.get("fallback_chain") if isinstance(selected, dict) else None
         if model_hint == "fast" and isinstance(fallback_chain, list) and fallback_chain:
@@ -5925,6 +6249,21 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             "must remain separate so the platform can route state without treating attempted actions as success."
         ),
         "tool_selection_hints": {
+            "batch_independent_probes": (
+                "Execute independent probes in the SAME tool batch (3-8 calls per model turn): all curl "
+                "request pairs, all resource_reads, all cve_lookup/knowledge checks you can decide now. "
+                "Do not serialize one tool per turn - each extra turn costs a full model round-trip."
+            ),
+            "conclude_from_accumulated_observations": (
+                "If the observations already answer every channel/verdict, do NOT keep probing: emit the "
+                "complete final contract immediately, including channel_verdicts for EVERY channel "
+                "(confirmed/refuted/unresolved with evidence_ref / attempted_alternatives / repair_actions). "
+                "A contract retry means you missed fields, not that you must run more tools."
+            ),
+            "compact_output": (
+                "Keep thought_summary and reasoning compact (a few sentences per node). Never echo tool "
+                "outputs or raw responses into the contract; cite evidence_ref ids instead."
+            ),
             "artifact_reads": (
                 "Do not re-read an artifact or tool envelope you have already read in this node; its content "
                 "is already in the observation context. A resource_read that returns 'already read multiple "
@@ -5979,7 +6318,15 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
         "retrieval_decision": {
             "must_retrieve": (
                 "After fingerprinting versioned components: run cve_lookup and knowledge_search for the "
-                "observed stack before concluding the node."
+                "observed stack before concluding the node. Also call knowledge_graph_expand on the "
+                "observed technology/product/CVE entities (e.g. dvwa, apache, php) to surface related "
+                "attack techniques, associated vulnerabilities and tool mappings from the reviewed "
+                "knowledge graph - cve_lookup covers curated CVE rows, while graph expansion covers "
+                "entity-to-technique relationships. When cve_lookup returns no candidates or an error, "
+                "do not conclude 'no known CVE': search the external MCP catalog with "
+                "tool_search(query='cve attackerkb circl mitre', phase='vulnerability_hypothesis') and "
+                "call the discovered external_mcp:cve:* tools (e.g. attackerkb_assess, circl_cve) for "
+                "community assessments and CAPEC patterns before recording a negative result."
             ),
             "optional": (
                 "Generic probes: retrieve knowledge only when the current evidence is insufficient."
@@ -6199,11 +6546,15 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "Stage 1 is observation-only in safe_mode: no payload delivery, no sqlmap/nuclei execution, no "
                 "authentication bypass attempts. These channels feed Stage 2 validation where sqlmap/nuclei/Burp run "
                 "under the appropriate mode. "
-                "web_assessment is OPTIONAL enrichment: the deterministic bootstrap already records urls, services, "
-                "technologies and coverage.  Emit a web_assessment object only when you have additional structured "
-                "facts or channel hypotheses; otherwise reply with a compact summary plus candidate_findings. "
-                "Never re-probe the same URLs just to fill the contract, and never loop tools to satisfy a schema: "
-                "the control plane closes the assessment from recorded observations even when web_assessment is absent."
+                "web_assessment is OPTIONAL as a JSON shape: the deterministic bootstrap already records urls, "
+                "services, technologies and coverage. But the content-discovery ACTION is mandatory whenever a live "
+                "HTTP(S) service was observed: run at least one bounded ffuf_content_discovery pass (common "
+                "wordlist) or curl path checks to enumerate robots.txt, sitemap, admin/login, API endpoints, "
+                "backups and app-specific paths BEFORE finishing, and record the discovered endpoints in "
+                "web_assessment.web_surface.observed_paths/api_endpoints/admin_interfaces/login_interfaces/upload_endpoints "
+                "or as candidate_findings with exact url/param/method/channel_type. Do not re-probe URLs already "
+                "covered, and do not loop tools to satisfy a schema; but do not close the node with zero "
+                "content-discovery coverage on a live web service - that is a coverage failure."
             ),
             "commit_boundary": (
                 "Only approved task target_asset_ids are committed. Candidate findings stay capped below verified Host proof "
@@ -6375,6 +6726,8 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                         "channel_finding_id": "candidate:<id>",
                         "url": "exact URL",
                         "method": "GET|POST|...",
+                        "payload": "exact payload value you actually used (optional, recommended on confirmed verdicts so the system can learn it)",
+                        "payload_class": "sqli|xss|command_injection|ssti|path_traversal|xxe|ssrf|open_redirect|file_upload|idor|jwt_none|custom (optional)",
                         "request_pairs": [
                             {
                                 "label": "unauthenticated vs authenticated | objectA vs objectB | baseline vs payload",
@@ -6403,6 +6756,24 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "negative evidence AND at least one bounded probe tool evidence ref plus the attempted_alternatives "
                 "list; unresolved MUST carry repair_actions (change tool, params, session, or method) instead of a "
                 "finding. Client-side hints alone are hypotheses. A verdict without these fields will not finish the node."
+            ),
+            "channel_coverage_requirement": (
+                "Do NOT finish this node with only auth-wall or content-discovery evidence. Validate EVERY "
+                "attack_channel listed in context_refs AND every injection-relevant endpoint you discover or "
+                "confirm during this node (parameterized GET/POST endpoints, input forms, upload endpoints, API "
+                "endpoints). Bind each newly discovered injection-relevant endpoint as a work_order/channel first, "
+                "then run the matching validation: "
+                "(1) sqli channels -> sqlmap_safe_probe with the authenticated cookie jar and the exact "
+                "url/param/method (include CSRF form data when required), or a bounded manual request pair that "
+                "produces a SQL error/behavior delta; "
+                "(2) xss/upload/path_traversal -> bounded request pairs or browser_verify with payload/upload "
+                "controls; "
+                "(3) auth/access-control -> credential/session request pairs; "
+                "(4) content_discovery -> ffuf_content_discovery with a bounded wordlist or curl path checks. "
+                "Every validated channel needs a web_access/l3_candidate ref with a target-bound evidence_ref; "
+                "channels that stay unvalidated (no confirmed/refuted/unresolved verdict) are a coverage failure "
+                "and the node must retry. A 'no injection present' conclusion for a channel is only valid after "
+                "the dedicated tool or bounded request pair returned explicit negative evidence."
             ),
         }
     if node_id == "l3_safe_validation":
@@ -6454,6 +6825,13 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "poc_strategy_refs": ["poc_strategy:<stable-id>"],
                 "poc_strategies": [{"id": "poc_strategy:<id>", "tool": "...", "safety_gate": "..."}],
             },
+            "node_scope": (
+                "Strategy selection ONLY: do not execute target probes here. Use the L3/access evidence "
+                "already in your observations. Do not call curl/nmap/sqlmap/ffuf/kali_bash/tool_call or "
+                "re-read artifacts you have already seen (they are in the observation context). If you "
+                "need one tool's exact parameters, call tool_detail once. Emit poc_strategies with tool, "
+                "safety_gate and explicit evidence requirements, then finish."
+            ),
         }
     if node_id == "command_primitive_verification":
         return {
@@ -6527,18 +6905,7 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
 # tool catalog has a stable prefix from claim to claim. Provider prefix
 # caching then survives node switches (L3 -> PoC -> Command -> ...) instead of
 # invalidating the whole catalog on every phase change.
-_HOST_COMMON_TOOL_ORDER = (
-    "curl_http_probe",
-    "kali_bash_exec",
-    "local_file_read",
-    "local_file_write_artifact",
-    "file_edit_patch",
-    "cve_lookup",
-    "test_identity_read",
-    "nmap_scan",
-    "whatweb_fingerprint",
-)
-
+_HOST_COMMON_TOOL_ORDER = tuple(_TOOL_POLICY["host_common_tool_order"])
 
 def _role_required_tool_ids(envelope: dict[str, Any]) -> frozenset[str]:
     role = str(envelope.get("agent_role") or "").strip()
@@ -6589,12 +6956,18 @@ def _direct_model_tools(
             "skill_chain",
         )
     }
+    # agent_finish/agent_stop are child-only lifecycle tools; exposing them to
+    # a root Agent made it call agent_finish repeatedly (wasted turns, confusing
+    # report traces). They are dropped from rows above for root agents.
+    is_subagent = bool(envelope.get("is_subagent"))
     for key in ("callable_tools", "gated_tools", "external_mcp_tools"):
         for item in catalog.get(key) or ():
             if not isinstance(item, dict):
                 continue
             tool_id = str(item.get("tool_id") or "").strip()
             if not tool_id or tool_id in BOOTSTRAP_TOOL_IDS or tool_id in NATIVE_KNOWLEDGE_TOOL_IDS:
+                continue
+            if not is_subagent and tool_id in {"agent_finish", "agent_stop"}:
                 continue
             if not bool(item.get("callable", True)) and key != "gated_tools":
                 continue
@@ -6753,64 +7126,7 @@ def _direct_tool_names(
     )
 
 
-_NODE_BLOCKED_TOOL_PREFIXES: dict[str, tuple[str, ...]] = {
-    "host_context_bootstrap": (
-        "curl_", "http_", "httpx", "whatweb", "ffuf", "gobuster", "feroxbuster", "katana",
-        "nikto", "nuclei", "sqlmap", "zap_", "hydra", "wfuzz", "arjun", "wpscan", "burp",
-        "nmap_", "rustscan", "masscan", "fscan", "dnsrecon", "dnsx", "browser", "spa_",
-        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
-        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
-        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
-    ),
-    "web_attack_channel_review": (
-        "curl_", "http_", "httpx", "whatweb", "ffuf", "gobuster", "feroxbuster", "katana",
-        "nikto", "nuclei", "sqlmap", "zap_", "hydra", "wfuzz", "arjun", "wpscan", "burp",
-        "nmap_", "rustscan", "masscan", "fscan", "dnsrecon", "dnsx", "browser", "spa_",
-        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
-        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
-        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
-    ),
-    "l1_service_recheck": (
-        "sqlmap", "zap_", "nuclei", "ffuf", "gobuster", "feroxbuster", "katana", "nikto",
-        "hydra", "wfuzz", "arjun", "wpscan", "burp", "http_intruder", "browser", "spa_",
-        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
-        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
-        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
-    ),
-    "l2_hypothesis_generation": (
-        "curl_", "http_", "httpx", "whatweb", "ffuf", "gobuster", "feroxbuster", "katana",
-        "nikto", "nuclei", "sqlmap", "zap_", "hydra", "wfuzz", "arjun", "wpscan", "burp",
-        "nmap_", "rustscan", "masscan", "fscan", "dnsrecon", "dnsx", "browser", "spa_",
-        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
-        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
-        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
-    ),
-    "host_evidence_judge": (
-        "curl_", "http_", "httpx", "whatweb", "ffuf", "gobuster", "feroxbuster", "katana",
-        "nikto", "nuclei", "sqlmap", "zap_", "hydra", "wfuzz", "arjun", "wpscan", "burp",
-        "nmap_", "rustscan", "masscan", "fscan", "dnsrecon", "dnsx", "browser", "spa_",
-        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
-        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
-        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
-    ),
-    "host_repair_reflection": (
-        "curl_", "http_", "httpx", "whatweb", "ffuf", "gobuster", "feroxbuster", "katana",
-        "nikto", "nuclei", "sqlmap", "zap_", "hydra", "wfuzz", "arjun", "wpscan", "burp",
-        "nmap_", "rustscan", "masscan", "fscan", "dnsrecon", "dnsx", "browser", "spa_",
-        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
-        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
-        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
-    ),
-    "host_report_recovery": (
-        "curl_", "http_", "httpx", "whatweb", "ffuf", "gobuster", "feroxbuster", "katana",
-        "nikto", "nuclei", "sqlmap", "zap_", "hydra", "wfuzz", "arjun", "wpscan", "burp",
-        "nmap_", "rustscan", "masscan", "fscan", "dnsrecon", "dnsx", "browser", "spa_",
-        "proxy_", "webshell", "secret_scan", "api_contract", "interaction_", "jwt_tool",
-        "ysoserial", "phpggc", "impacket", "smbclient", "smbmap", "netexec", "ssh_audit",
-        "payload_generate", "action_", "attack_chain", "target_shell", "python_probe",
-    ),
-}
-
+_NODE_BLOCKED_TOOL_PREFIXES = {key: tuple(values) for key, values in _TOOL_POLICY["node_blocked_tool_prefixes"].items()}
 
 def _node_blocked_tool_prefixes(task: dict[str, Any]) -> tuple[str, ...]:
     node_id = str((task.get("metadata") or {}).get("host_stage_node") or "")
@@ -6870,6 +7186,35 @@ def _initial_messages(
             "Use the exposed function tools directly by name; use tool_search/tool_detail/tool_call only for tools "
             "outside the direct set. "
             "Keep claims separated from evidence and stay within the approved target boundary."
+        )
+
+    # 阶段 4：持久 Run Agent 是有界编排者，不是普通节点 worker。它持有本
+    # Host Run 的 checkpoint/租约/滚动上下文，串行推进节点；节点任务只是
+    # UI 投影。提示词必须把“编排者职责”显式交给模型，否则模型会把自己
+    # 当成一次性节点执行者，遇到跨节点状态时过早收尾。
+    if bool((task.get("metadata") or {}).get("host_stage_run_agent")):
+        system = (
+            system
+            + "\n\n"
+            + (
+                "你是本 Host Run 的持久 Run Agent（有界编排者）。你拥有该 Run 的 checkpoint、租约与滚动上下文，"
+                "负责串行推进当前节点并准备下一个节点；节点任务只是投影，不要等待其他 worker 领取它们。"
+                "每一轮都要基于已积累的观察与证据推进：先确认当前节点目标与已完成证据，再决定下一步工具或收尾；"
+                "收尾必须产出当前节点的结构化契约（含 evidence_judgements/repair_actions），不得因为单次工具"
+                "失败或一次 404/超时就把通道判死，登录墙/API/盲注类通道必须走登录处理链或替代工具后再下结论。"
+                "你与其他 Run 并行运行，但同一 Run 内不要并发重复节点。"
+            )
+            + "\n\n"
+            + (
+                "You are the persistent Run Agent (bounded orchestrator) for this Host Run. You own its checkpoint, "
+                "lease and rolling context and advance nodes serially; node tasks are UI projections, never wait for "
+                "another worker to claim them. Each turn advances the current node from accumulated observations and "
+                "evidence: confirm the node goal and completed evidence before choosing the next tool or concluding. "
+                "Finish only by emitting the node's structured contract (including evidence_judgements/repair_actions); "
+                "do not refute a channel on a single 404/timeout - login walls, APIs and blind-injection channels "
+                "must go through the login-handling chain or alternative tools first. You run in parallel with other "
+                "runs, but never duplicate nodes within this run."
+            )
         )
     response_contract = envelope.get("response_contract") if isinstance(envelope.get("response_contract"), dict) else {}
     contract_keys = response_contract.get("required_top_level_keys") or (
@@ -6937,6 +7282,8 @@ def _initial_messages(
             else None
         ),
         "direct_tool_names": list(direct_tool_names),
+        "subagent_completion_contract": _subagent_completion_contract(task),
+        "parent_context": _parent_context_from_task(task),
         **(
             {
                 "tool_catalog_refresh_note": (
@@ -6976,7 +7323,16 @@ def _initial_messages(
         "response_format": {
             "type": "json_object",
             "required_keys": required_keys,
-            "status_values": ["running", "waiting_user", "blocked", "deferred", "completed", "failed"],
+            "status_values": ["running", "waiting_user", "blocked", "completed", "failed"],
+            "defer_policy": (
+                "deferred is NOT a valid model status in this system. You must keep working: "
+                "change tool or hypothesis (prefer unused sqlmap/zap/browser/ffuf/nuclei), use "
+                "the login-handling chain for login walls, or conclude. If you genuinely need "
+                "operator input or permission, emit blocked with a concrete request (resume when "
+                "the operator responds). Otherwise conclude: completed with confirmed/refuted/"
+                "unresolved channel verdicts and evidence, or failed with the exact reason. "
+                "Repeating the same blocked/deferred state is not allowed."
+            ),
             "json_only": True,
             "markdown_fences": False,
             "narrative_outside_json": False,
@@ -7101,11 +7457,14 @@ def _initial_messages(
             ),
             "interaction_channel": (
                 "For blind findings use the interaction channel: interaction_start returns a "
-                "callback_url, then make the authorized target request it (SSRF, XXE external "
-                "entity, blind SQLi/boolean-time side channel, blind XSS, command-injection "
-                "outbound), then interaction_poll to collect proof. A recorded callback with a "
-                "matching token is strong evidence; never use the token outside the authorized "
-                "target and never share it in public payloads."
+                "callback_url (HTTP), ldap_callback_url (LDAP for JNDI/Log4Shell/Fastjson class "
+                "lookups) and optionally a DNS callback domain. Pick the protocol that matches "
+                "the vulnerability class: SSRF/XXE/blind XSS use http:// callbacks; JNDI "
+                "injection (${jndi:ldap://...}) uses the ldap_callback_url; DNS-only resolvers "
+                "use the DNS domain. Embed the token, trigger the authorized target, then "
+                "interaction_poll to collect proof. A recorded callback with a matching token is "
+                "strong evidence; never use the token outside the authorized target and never "
+                "share it in public payloads."
             ),
         },
     }
@@ -7186,6 +7545,94 @@ def _initial_messages(
             }
         )
     return messages
+
+
+def _build_parent_context(
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    *,
+    inherit_context: bool = False,
+) -> dict[str, Any]:
+    """Structured parent context inherited by a spawned subagent (2.5).
+
+    Replaces the old 300-char text truncation with explicit fields the child
+    can reason about: what the parent already knows (dedupe), what must not
+    be repeated, where results go, and the references that stay valid.
+    """
+    memory_rows = envelope.get("conversation_memory") or []
+    if isinstance(memory_rows, (list, tuple)):
+        memory_rows = [
+            row for row in memory_rows if isinstance(row, dict) and str(row.get("summary") or "").strip()
+        ][: (12 if inherit_context else 4)]
+    parent_known = [
+        {
+            "kind": str(row.get("kind") or row.get("memory_type") or "memory"),
+            "summary": str(row.get("summary") or "")[:600],
+        }
+        for row in memory_rows
+    ]
+    project_rows = envelope.get("project_memory") or []
+    if isinstance(project_rows, (list, tuple)) and not parent_known:
+        parent_known = [
+            {"kind": "project", "summary": str(row.get("content") or "")[:600]}
+            for row in project_rows[:2]
+            if isinstance(row, dict)
+        ]
+    scope_snapshot_id = str(envelope.get("scope_snapshot_id") or "")
+    return {
+        "task_book": str(envelope.get("objective") or task.get("objective") or task.get("title") or ""),
+        "scope": {
+            "scope_snapshot_id": scope_snapshot_id,
+            "risk_mode": str(envelope.get("risk_mode") or ""),
+            "autonomy_mode": str(envelope.get("autonomy_mode") or ""),
+        },
+        "parent_known": parent_known[:12],
+        "do_not_repeat": [
+            "Re-discover the target/scope already bound by the parent.",
+            "Re-run probes whose evidence already exists in parent memory or the channel journal.",
+            "Repeat instructions the parent already established; focus only on your subtask.",
+        ],
+        "result_where": (
+            "Report results back to the parent with agent_finish: a structured result_summary, "
+            "findings, final_recommendations, and evidence_refs scoped under your own evidence "
+            "namespace (subagent:<agent_id>). The parent accepts and merges those refs."
+        ),
+        "references": [
+            f"parent_task_id={task.get('task_id') or ''}",
+            *(f"scope_snapshot_id={scope_snapshot_id}" if scope_snapshot_id else ()),
+        ],
+        "inherit_context": bool(inherit_context),
+    }
+
+
+def _parent_context_from_task(task: dict[str, Any]) -> dict[str, Any] | None:
+    """Structured parent context injected into a subagent's own context."""
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    context = metadata.get("parent_context")
+    return context if isinstance(context, dict) and context else None
+
+
+def _subagent_completion_contract(task: dict[str, Any]) -> dict[str, Any] | None:
+    """Completion contract for a spawned subagent, injected into its context.
+
+    The spawning profile may define ``result_schema`` (2.2).  The control plane
+    validates the agent_finish payload against it; surfacing the contract in
+    the subagent's own context makes the requirement part of the model's
+    decision surface instead of a surprise rejection at finish time.
+    """
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    schema = metadata.get("subagent_result_schema")
+    if not isinstance(schema, dict) or not schema:
+        return None
+    return {
+        "schema": schema,
+        "instruction": (
+            "Your agent_finish payload must satisfy this completion contract; "
+            "the control plane validates it before the result is delivered to "
+            "the parent. If agent_finish is rejected, correct the payload "
+            "fields and retry the call instead of finishing without a report."
+        ),
+    }
 
 
 def _agent_inbox_messages_from_task(task: dict[str, Any]) -> tuple[str, ...]:
@@ -7545,6 +7992,17 @@ def _post_tool_loop_turn(
     metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     bounded_tool_calls = tuple(_bounded_model_tool_call(item) for item in tool_calls)
+    task_metadata_for_meta = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    if bool(task_metadata_for_meta.get("host_stage_run_agent")):
+        # Run-level cumulative token accounting lives on the persistent
+        # run-agent task so it survives across claims.  The provider
+        # per_run_token_budget is per-claim only; without this accumulator a
+        # long Host run can burn tens of millions of tokens uncontrolled.
+        usage_meta = (metadata or {}).get("usage")
+        usage_tokens = _usage_total_tokens(usage_meta if isinstance(usage_meta, dict) else {})
+        if usage_tokens > 0:
+            prev_used = _safe_int(task_metadata_for_meta.get("run_cumulative_llm_tokens"), default=0)
+            metadata = {**(metadata or {}), "run_cumulative_llm_tokens": prev_used + usage_tokens}
     return client.post_json(
         f"{task_path}/tool-loop:turn",
         {
@@ -7572,6 +8030,13 @@ def _post_tool_loop_turn(
                 "task_agent_role": task.get("agent_role"),
                 "task_worker_kind": task.get("worker_kind"),
                 "host_run_id": task.get("host_run_id"),
+                # The run-agent task carries the current Host stage node in its
+                # own metadata (refreshed by the control plane on each graph
+                # advance); mirror it on every committed turn so the daemon can
+                # continue the authoritative graph after the worker reports.
+                "host_stage_node": str(
+                    (task.get("metadata") or {}).get("host_stage_node") or ""
+                ),
                 "worker_runner": "agent_worker_runner",
                 "worker_lease_id": lease_id,
                 "task_metadata_slice": {
@@ -7961,6 +8426,7 @@ def _post_runner_heartbeat(
 def _build_envelope_for_result(output: ToolOutput, observation: ToolObservation, *, task: dict[str, Any]) -> Any:
     from agent.core.tool_result_envelope import build_tool_result_envelope
 
+    namespace = _subagent_evidence_namespace(task)
     return build_tool_result_envelope(
         output,
         observation,
@@ -7968,6 +8434,7 @@ def _build_envelope_for_result(output: ToolOutput, observation: ToolObservation,
         run_id=str(task.get("host_run_id") or ""),
         agent_role=str(task.get("agent_role") or "host_pentest"),
         worker_kind=str(task.get("worker_kind") or "agent_worker"),
+        namespace=namespace or None,
     )
 
 
@@ -8112,12 +8579,31 @@ def _contract_retry_plan(
     missing_hint = ", ".join(blockers) if blockers else str(
         failure_attribution.get("category") or "the required output contract"
     )
+    # A retry that needs NEW target-facing observations (missing channel
+    # verdicts, evidence refs, coverage) must allow tool calls: repair-only
+    # mode disables tools, so the model can never produce the missing proof
+    # and the node closes unresolved. Pure shape/format failures can stay
+    # repair-only (the model already has the observations).
+    needs_evidence = any(
+        marker in missing_hint
+        for marker in (
+            "verdicts",
+            "evidence",
+            "coverage",
+            "candidate_without",
+            "refs_missing",
+            "missing_refs",
+            "work_order",
+            "channel",
+        )
+    )
     return {
         "retry": True,
         "attempt": attempt,
         "total_turns_consumed": total_turns_consumed,
         "missing_contract_hint": missing_hint,
         "refresh_context": attempt >= 2,
+        "repair_only": not needs_evidence,
         "summary": _localized(
             envelope,
             (
@@ -8143,6 +8629,92 @@ def _contract_retry_plan(
             ),
         ),
     }
+
+
+def _normalize_model_deferred_status(
+    normalized: dict[str, Any],
+    *,
+    envelope: dict[str, Any],
+) -> dict[str, Any]:
+    """Model-authored ``deferred`` is not a legal terminal state (Strix/LangGraph parity).
+
+    Mature agents (Strix statuses: running/waiting/completed/stopped/crashed/
+    failed/budget_paused; LangGraph/OpenAI: interrupt/approval) never let the
+    model park a task with ``deferred`` and then replay it.  The model must
+    either keep working, ask for the operator (blocked), or conclude
+    (completed/failed).  This rewrite gives the model's deferral a concrete
+    meaning:
+
+    - repair_actions explicitly request operator input/approval -> blocked
+      (waiting operator; durable interrupt semantics, no auto replay).
+    - otherwise -> completed, carrying unresolved verdicts + repair_actions +
+      evidence, so the graph advances to Evidence Judge/report instead of
+      replaying the same node forever.
+    - no repair_actions at all -> failed (the model gave up without a plan).
+    """
+    if str(normalized.get("status") or "") != "deferred":
+        return normalized
+    # Contract-invalid deferred responses are model-recoverable: the missing
+    # fields are known and _contract_retry_plan re-queues the task with a
+    # corrective instruction (bounded).  Mapping them to completed/failed here
+    # would bypass that retry, silently close the node as unresolved and skip
+    # downstream deep-test nodes.  Keep the deferred status so the contract
+    # retry owns it; only genuine non-contract deferrals get the terminal
+    # mapping below.
+    if str((normalized.get("failure_attribution") or {}).get("category") or "") == "structured_output_invalid":
+        return normalized
+    repair_actions = tuple(_strings(normalized.get("repair_actions")))
+    wants_operator = any(
+        marker in " ".join(repair_actions).lower()
+        for marker in (
+            "approval",
+            "operator",
+            "gate",
+            "human",
+            "permission",
+            "authorization",
+            "user input",
+            "ask the user",
+        )
+    )
+    if wants_operator:
+        normalized["status"] = "blocked"
+        normalized["blocker"] = "waiting_operator_input"
+        normalized["failure_attribution"] = {
+            **dict(normalized.get("failure_attribution") or {}),
+            "category": "operator_gate",
+            "blockers": ("waiting_operator_input",),
+        }
+        normalized["next_action"] = str(normalized.get("next_action") or "") + (
+            " | Waiting for operator input; resume when the operator responds."
+        )
+        return normalized
+    if not repair_actions:
+        normalized["status"] = "failed"
+        normalized["blocker"] = "defer_without_repair_actions"
+        normalized["failure_attribution"] = {
+            **dict(normalized.get("failure_attribution") or {}),
+            "category": "gave_up_without_plan",
+            "blockers": ("defer_without_repair_actions",),
+        }
+        normalized["summary"] = str(normalized.get("summary") or "") + (
+            " | 系统判定：模型以延后收尾但未给出修复计划，转为失败。"
+            " | The model ended with deferral but no repair plan; converted to failed."
+        )
+        return normalized
+    # Otherwise: conclude with unresolved verdicts so the graph advances.
+    normalized["status"] = "completed"
+    normalized["blocker"] = ""
+    normalized["failure_attribution"] = {
+        **dict(normalized.get("failure_attribution") or {}),
+        "category": "unresolved_with_repair",
+        "blockers": (),
+    }
+    normalized["summary"] = str(normalized.get("summary") or "") + (
+        " [通道以 unresolved 结论收口并携带修复计划；由证据评审决定后续处理，不再重放本节点。]"
+        " [Channels closed as unresolved with a repair plan; Evidence Judge decides next steps, node is not replayed.]"
+    )
+    return normalized
 
 
 def _normalize_final_agent_response(
@@ -8195,6 +8767,7 @@ def _normalize_final_agent_response(
     metadata: dict[str, Any] = {
         "agent_final_response_normalized": True,
         "agent_final_node_id": node_id,
+        "learned_payloads": list(structured_refs.get("learned_payloads") or ()),
     }
     # Persist any structured case results the model returns, regardless of the
     # worker kind.  The main agent may produce discoveries, findings and a web
@@ -8268,7 +8841,12 @@ def _normalize_final_agent_response(
                 )
             failure_attribution = {
                 **failure_attribution,
-                "category": failure_attribution.get("category") or "structured_output_invalid",
+                # A verdict contract violation is always a structured-output
+                # failure: _contract_retry_plan must own the bounded re-claim
+                # with corrective instructions. Preserving a pre-existing
+                # category here previously let the deferral mapper close the
+                # node as unresolved-with-repair and skip web_access deep tests.
+                "category": "structured_output_invalid",
                 "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
             }
             repair_actions = list(
@@ -8721,37 +9299,42 @@ def _normalize_final_agent_response(
                 }
                 blocker = blocker or judge_feedback["blockers"][0]
 
-    if worker_kind in _EVAL_REPORT_WORKER_KINDS:
-        eval_report = parsed.get("eval_report") if isinstance(parsed.get("eval_report"), dict) else None
-        if eval_report is not None:
-            verdict = str(eval_report.get("verdict") or "").strip().lower()
-            if verdict not in {"accepted", "needs_evidence", "rejected", "unproven"} or not isinstance(
-                eval_report.get("evidence_refs"), list
-            ):
-                eval_report = None
-        if eval_report is not None:
-            metadata["eval_report"] = redact_secrets(eval_report)
-        elif status == "completed":
-            status = "deferred"
-            summary = _localized(
-                envelope,
-                "结论节点未返回统一评估报告 eval_report。",
-                "Conclusion node did not return the required eval_report.",
-            )
-            next_action = _localized(
-                envelope,
-                "重新生成并输出 eval_report（verdict/evidence_refs/threshold_met/repair_hint）。",
-                "Regenerate and emit eval_report (verdict/evidence_refs/threshold_met/repair_hint).",
-            )
-            blocker = blocker or "eval_report_contract_missing"
-            failure_attribution = {
-                **failure_attribution,
-                "category": failure_attribution.get("category") or "structured_output_invalid",
-                "blockers": _dedupe_strings(
-                    (*_strings(failure_attribution.get("blockers")), "eval_report_contract_missing")
-                ),
-            }
-            repair_actions = list(_dedupe_strings((*repair_actions, "emit_eval_report")))
+    # Preserve any valid eval_report a worker returns (the control plane
+    # records it as agent_runtime.eval_report_recorded), but only force it on
+    # worker kinds that own it.  Today no conclusion kind owns it: they
+    # already have their own output contracts (evidence_judgements,
+    # validation_results, attack_paths, skill_draft), and requiring
+    # eval_report on top made every one of those workers defer forever.
+    eval_report = parsed.get("eval_report") if isinstance(parsed.get("eval_report"), dict) else None
+    if eval_report is not None:
+        verdict = str(eval_report.get("verdict") or "").strip().lower()
+        if verdict not in {"accepted", "needs_evidence", "rejected", "unproven"} or not isinstance(
+            eval_report.get("evidence_refs"), list
+        ):
+            eval_report = None
+    if eval_report is not None:
+        metadata["eval_report"] = redact_secrets(eval_report)
+    elif status == "completed" and worker_kind in _EVAL_REPORT_WORKER_KINDS:
+        status = "deferred"
+        summary = _localized(
+            envelope,
+            "结论节点未返回统一评估报告 eval_report。",
+            "Conclusion node did not return the required eval_report.",
+        )
+        next_action = _localized(
+            envelope,
+            "重新生成并输出 eval_report（verdict/evidence_refs/threshold_met/repair_hint）。",
+            "Regenerate and emit eval_report (verdict/evidence_refs/threshold_met/repair_hint).",
+        )
+        blocker = blocker or "eval_report_contract_missing"
+        failure_attribution = {
+            **failure_attribution,
+            "category": failure_attribution.get("category") or "structured_output_invalid",
+            "blockers": _dedupe_strings(
+                (*_strings(failure_attribution.get("blockers")), "eval_report_contract_missing")
+            ),
+        }
+        repair_actions = list(_dedupe_strings((*repair_actions, "emit_eval_report")))
 
     if status in {"blocked", "deferred", "failed"} and not failure_attribution.get("category"):
         failure_attribution["category"] = "no_progress"
@@ -8820,11 +9403,13 @@ def _structured_refs_from_response(
     *,
     envelope: dict[str, Any],
     task: dict[str, Any],
-) -> dict[str, tuple[str, ...]]:
+) -> dict[str, Any]:
     node_id = _agent_node_id(envelope, task)
     refs: dict[str, list[str]] = {
         "hypothesis_refs": [],
         "work_order_refs": [],
+        "web_existence_refs": [],
+        "web_access_refs": [],
         "l3_candidate_refs": [],
         "candidate_finding_refs": [],
         "poc_strategy_refs": [],
@@ -8839,13 +9424,70 @@ def _structured_refs_from_response(
         refs["hypothesis_refs"].extend(_strings(parsed.get(key)))
     for key in ("work_order_refs", "attack_work_order_refs"):
         refs["work_order_refs"].extend(_strings(parsed.get(key)))
+    for key in ("web_existence_refs", "web_existence"):
+        refs["web_existence_refs"].extend(_strings(parsed.get(key)))
+    refs["web_existence_refs"].extend(
+        _refs_from_object_list(
+            parsed.get("web_existence") or parsed.get("web_existence_results"),
+            prefix="web_existence",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+    )
+    for key in ("web_access_refs", "web_access_validations", "web_access_results"):
+        refs["web_access_refs"].extend(_strings(parsed.get(key)))
+    refs["web_access_refs"].extend(
+        _refs_from_object_list(
+            parsed.get("web_access_validations") or parsed.get("web_access_results"),
+            prefix="web_access",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+    )
+    # Confirmed channel verdicts carry target-bound evidence refs; fold them
+    # into the node refs so a verdict-only model response still routes the
+    # run forward instead of silently dropping the validated channels.
+    for verdict in _dict_tuple(parsed.get("channel_verdicts")):
+        if str(verdict.get("verdict") or "").strip().lower() != "confirmed":
+            continue
+        confirmed_ref = str(verdict.get("evidence_ref") or verdict.get("evidence_id") or "").strip()
+        if confirmed_ref:
+            refs["web_access_refs"].append(confirmed_ref)
+            refs["web_existence_refs"].append(confirmed_ref)
     for key in ("l3_candidate_refs", "validation_refs"):
         values = _strings(parsed.get(key))
         refs["l3_candidate_refs"].extend(values)
         refs["candidate_finding_refs"].extend(values)
+    # Auto-learn validated payloads: any confirmed web access validation that
+    # records the actual payload it used becomes a learned candidate so the
+    # system grows with real use (admin approval persists into the baseline).
+    learned_payloads: list[dict[str, Any]] = []
+    for item in (
+        *_dict_tuple(parsed.get("web_access_validations")),
+        *_dict_tuple(parsed.get("web_access_results")),
+        *_dict_tuple((parsed.get("observation_updates") or {}).get("web_access_validations")),
+        *_dict_tuple((parsed.get("observation_updates") or {}).get("validation_results")),
+    ):
+        if str(item.get("verdict") or item.get("status") or "").strip().lower() != "confirmed":
+            continue
+        value = str(item.get("payload") or "").strip()
+        if not value or len(value) > 2000:
+            continue
+        learned_payloads.append(
+            {
+                "payload_class": str(item.get("payload_class") or "custom").strip()[:100] or "custom",
+                "value": value,
+                "source": "agent_validation",
+            }
+        )
+    refs["learned_payloads"] = tuple(learned_payloads)
     observation_updates = parsed.get("observation_updates")
     if isinstance(observation_updates, dict):
         nested_refs = {
+            "web_existence_refs": ("web_existence", "web_existence_results"),
+            "web_access_refs": ("web_access_validations", "web_access_results"),
             "l3_candidate_refs": (
                 "l3_candidates",
                 "candidates",
@@ -8876,6 +9518,8 @@ def _structured_refs_from_response(
         }
         for ref_key, list_keys in nested_refs.items():
             prefix = {
+                "web_existence_refs": "web_existence",
+                "web_access_refs": "web_access",
                 "l3_candidate_refs": "candidate",
                 "candidate_finding_refs": "candidate",
                 "command_primitive_refs": "command_primitive",
@@ -9010,7 +9654,18 @@ def _structured_refs_from_response(
             refs["l4_control_refs"].append(ref)
         if level in {"l5", "l5_impact", "impact"} and ref:
             refs["l5_impact_refs"].append(ref)
-    return {key: _dedupe_strings(values) for key, values in refs.items() if values}
+    string_refs = {key: _dedupe_strings(values) for key, values in refs.items() if values}
+    if learned_payloads:
+        seen: set[tuple[str, str]] = set()
+        unique: list[dict[str, Any]] = []
+        for item in learned_payloads:
+            key = (str(item.get("payload_class") or ""), str(item.get("value") or ""))
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(item)
+        string_refs["learned_payloads"] = tuple(unique)
+    return string_refs
 
 
 def _evidence_judge_feedback(judgements: tuple[dict[str, Any], ...]) -> dict[str, Any]:
@@ -9165,6 +9820,9 @@ def _stable_ref(prefix: str, envelope: dict[str, Any], task: dict[str, Any], nod
             sort_keys=True,
         ).encode("utf-8")
     ).hexdigest()[:16]
+    namespace = _subagent_evidence_namespace(task)
+    if namespace:
+        return f"{namespace}:{prefix}:{digest}"
     return f"{prefix}:{digest}"
 
 
@@ -9290,7 +9948,11 @@ def _host_stage_turn_cap(host_stage_node: str, default_cap: int) -> int:
         "l2_hypothesis_generation": 8,
         "web_existence_validation": 8,
         "l3_safe_validation": 10,
-        "web_access_validation": 10,
+        # web_access must fit: login-handling chain + per-channel deep probes
+        # (sqlmap/ffuf/browser) + verdicts. 10 was exhausted by the auth chain
+        # alone, leaving injection channels unprobed before the contract was
+        # emitted.
+        "web_access_validation": 16,
         "host_evidence_judge": 6,
         "host_repair_reflection": 6,
         "host_report_recovery": 6,
@@ -10048,6 +10710,13 @@ def _safe_int(value: Any, *, default: int) -> int:
         return default
 
 
+def _safe_float(value: Any, *, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def _stable_execution_id(engagement_id: str, task_id: str, fingerprint: str) -> str:
     import hashlib
 
@@ -10181,6 +10850,22 @@ def _message_text(message: dict[str, Any]) -> str:
     return json.dumps(content, ensure_ascii=False, default=str) if content is not None else ""
 
 
+def _turn_aligned_tail_start(messages: list[dict[str, Any]], tail_size: int, preamble: int) -> int:
+    """Start of the retained compaction tail, aligned to a turn boundary.
+
+    Never begin the tail on a role=tool message: its assistant(tool_calls)
+    predecessor would be folded away and providers reject an orphaned tool
+    message (DeepSeek HTTP 400).
+    """
+    start = len(messages) - tail_size
+    while (
+        preamble < start < len(messages)
+        and str(messages[start].get("role") or "") == "tool"
+    ):
+        start -= 1
+    return start
+
+
 def _compact_message_history_for_budget(
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]],
@@ -10214,8 +10899,13 @@ def _compact_message_history_for_budget(
     for tail_size in _COMPACTION_TAIL_SIZES:
         if tail_size >= len(messages) - preamble:
             continue
-        tail = messages[-tail_size:] if tail_size else []
-        prefix = messages[preamble : len(messages) - tail_size] if tail_size else messages[preamble:]
+        # Align the retained tail to a turn boundary: never start the tail on
+        # a role=tool message whose assistant(tool_calls) would be folded away
+        # (DeepSeek/OpenAI reject an orphaned tool message).
+        tail_start = _turn_aligned_tail_start(messages, tail_size, preamble)
+        effective_tail = len(messages) - tail_start
+        tail = messages[tail_start:] if effective_tail else []
+        prefix = messages[preamble:tail_start] if tail_start > preamble else []
         summaries = _fold_chain_history(prefix)
         summary_block = (
             "== Compressed earlier turns (G17 chain compression; full observations remain in envelopes) ==\n"
@@ -10236,6 +10926,58 @@ def _compact_message_history_for_budget(
         ):
             return compacted, estimate, True
     return None, current, False
+
+
+def _sanitize_tool_message_pairs(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep provider message order valid: role=tool messages must directly
+    follow their assistant tool_calls message.  Any tool message that lost its
+    pairing (compaction/steering edge) is demoted to a user text message, and
+    redundant top-level name/arguments fields are stripped from tool_calls so
+    providers never see a malformed assistant record."""
+    cleaned: list[dict[str, Any]] = []
+    active_tool_ids: set[str] = set()
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        role = str(message.get("role") or "")
+        if role == "tool":
+            tool_call_id = str(message.get("tool_call_id") or "")
+            if tool_call_id and tool_call_id in active_tool_ids:
+                cleaned.append(message)
+                active_tool_ids.discard(tool_call_id)
+                continue
+            cleaned.append(
+                {
+                    "role": "user",
+                    "content": f"Tool result (unpaired): {_message_text(message)[:1200]}",
+                }
+            )
+            continue
+        if role == "assistant":
+            tool_calls = message.get("tool_calls") or ()
+            normalized_calls: list[dict[str, Any]] = []
+            active_tool_ids = set()
+            for call in tool_calls:
+                if not isinstance(call, dict):
+                    continue
+                normalized = {
+                    key: value
+                    for key, value in call.items()
+                    if key not in {"name", "arguments"} or value not in ("", None)
+                }
+                normalized_calls.append(normalized)
+                call_id = str(normalized.get("id") or "")
+                if call_id:
+                    active_tool_ids.add(call_id)
+            if normalized_calls:
+                cleaned.append({**message, "tool_calls": normalized_calls})
+            else:
+                cleaned.append({key: value for key, value in message.items() if key != "tool_calls"})
+            continue
+        cleaned.append(message)
+        if role != "tool":
+            active_tool_ids = set()
+    return cleaned
 
 
 def _fold_chain_history(messages: list[dict[str, Any]]) -> list[str]:

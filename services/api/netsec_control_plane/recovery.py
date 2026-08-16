@@ -350,6 +350,21 @@ def _checkpoint_summaries(events: tuple[AgentEvent, ...]) -> tuple[HostRunRecove
     return tuple(rows.values())
 
 
+def _normalize_checkpoint_id(value: str) -> str:
+    """Strip repeated langgraph://checkpoint/ prefixes from a checkpoint id.
+
+    Event payloads sometimes carry the full URI (or a doubly-prefixed variant
+    from prior recovery projections), which made the same checkpoint appear as
+    several different artifact URIs and inflated host evidence with duplicate
+    langgraph://checkpoint/langgraph://checkpoint/... entries.
+    """
+    text = str(value or "").strip()
+    prefix = "langgraph://checkpoint/"
+    while text.startswith(prefix):
+        text = text[len(prefix):]
+    return text.strip()
+
+
 def _checkpoint_ids(value: Any, *, depth: int = 0) -> list[str]:
     if depth > 5:
         return []
@@ -357,11 +372,11 @@ def _checkpoint_ids(value: Any, *, depth: int = 0) -> list[str]:
         result: list[str] = []
         for key, item in value.items():
             if key in {"checkpoint_id", "materialized_checkpoint_id", "resume_from_checkpoint_id"} and isinstance(item, str) and item:
-                result.append(item)
+                result.append(_normalize_checkpoint_id(item))
             elif key in {"checkpoint_ids", "checkpoint_refs", "materialized_checkpoint_ids"} and isinstance(item, (list, tuple)):
                 for child in item:
                     if isinstance(child, str) and child:
-                        result.append(child)
+                        result.append(_normalize_checkpoint_id(child))
                     elif isinstance(child, dict):
                         result.extend(_checkpoint_ids(child, depth=depth + 1))
             elif isinstance(item, (dict, list, tuple)):
@@ -532,9 +547,12 @@ def _session_checkpoint_summaries(summary: dict[str, Any]) -> tuple[HostRunRecov
     for index, item in enumerate(candidates):
         if not isinstance(item, dict):
             continue
-        checkpoint_id = str(item.get("checkpoint_id") or Path(str(item.get("checkpoint_path") or "")).stem or f"checkpoint-{index + 1}")
+        raw_checkpoint_id = str(item.get("checkpoint_id") or Path(str(item.get("checkpoint_path") or "")).stem or f"checkpoint-{index + 1}")
+        checkpoint_id = _normalize_checkpoint_id(raw_checkpoint_id)
         checkpoint_path = str(item.get("checkpoint_path") or "")
-        if not checkpoint_path:
+        if checkpoint_path.startswith("langgraph://checkpoint/"):
+            checkpoint_path = f"langgraph://checkpoint/{checkpoint_id}"
+        elif not checkpoint_path:
             checkpoint_path = checkpoint_id
         rows.append(
             HostRunRecoveryCheckpointSummary(

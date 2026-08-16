@@ -60,8 +60,14 @@ def build_tool_result_envelope(
     run_id: str | None = None,
     agent_role: str = "host_pentest",
     worker_kind: str = "host_tool_runtime",
+    namespace: str | None = None,
 ) -> ToolResultEnvelope:
     """Create the canonical V2 model-facing result envelope for a Host tool call.
+
+    ``namespace`` scopes the envelope and its observation evidence ids (2.4):
+    concurrent subagents each produce refs under their own
+    ``subagent:<agent_id>`` namespace so evidence never collides and the
+    parent can validate the refs a child hands back before merging them.
 
     The envelope deliberately separates raw artifact bodies from prompt-visible
     facts.  It is safe to store in checkpoints and to expose in LangGraph node
@@ -110,13 +116,15 @@ def build_tool_result_envelope(
         agent_role=agent_role,
         worker_kind=worker_kind,
         run_id=run_id,
+        namespace=namespace,
     )
     evidence_by_id = {ref.evidence_id: ref for ref in declared_evidence_refs}
     if observation_evidence_ref is not None:
         evidence_by_id.setdefault(observation_evidence_ref.evidence_id, observation_evidence_ref)
     evidence_refs = tuple(evidence_by_id.values())[:12]
+    namespace_prefix = f"{namespace}:" if namespace else ""
     return ToolResultEnvelope(
-        envelope_id=f"toolenv_{output_hash[:20]}",
+        envelope_id=f"toolenv_{namespace_prefix}{output_hash[:20]}",
         information_source=("knowledge" if output.tool_id.startswith("knowledge_") else "observation"),
         engagement_id=engagement_id,
         run_id=run_id,
@@ -510,6 +518,7 @@ def _observation_evidence_reference(
     agent_role: str,
     worker_kind: str,
     run_id: str | None,
+    namespace: str | None = None,
 ) -> EvidenceReference | None:
     """Create an addressable raw observation without promoting its claim.
 
@@ -551,8 +560,9 @@ def _observation_evidence_reference(
         if artifact.artifact_kind is ToolArtifactKind.SCREENSHOT
         else EvidenceType.RAW_OUTPUT
     )
+    namespace_prefix = f"{namespace}:" if namespace else ""
     return EvidenceReference(
-        evidence_id=f"ev_tool_{output_hash[:24]}",
+        evidence_id=f"ev_tool_{namespace_prefix}{output_hash[:24]}",
         stage=stage,
         target_binding=target_binding,
         artifact_uri=artifact.artifact_uri,

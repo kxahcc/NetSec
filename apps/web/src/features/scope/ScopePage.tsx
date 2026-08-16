@@ -107,7 +107,7 @@ export function ScopePage({
                 onChange={(value) => value && runAction(() => selectExistingEngagement(value), L("generated.loadEngagementFailed"))}
                 options={engagements.map((engagement) => ({
                   value: engagement.engagement_id,
-                  label: `${engagement.engagement_id}${engagement.demo_mode ? "（演示）" : ""} / ${engagement.current_phase}`,
+                  label: `${engagement.engagement_id}${engagement.demo_mode ? L("ui.demoSuffix") : ""} / ${engagement.current_phase}`,
                 }))}
               />
             </Form.Item>
@@ -136,8 +136,8 @@ export function ScopePage({
           <Button type="primary" icon={<PlusOutlined />} onClick={() => runAction(createEngagement, t("error.createEngagement"))}>
             {L("generated.createEngagement")}
           </Button>
-          <Button onClick={() => runAction(createDemoEngagement, "创建演示项目失败")}>
-            演示模式（回放，无真实流量）
+          <Button onClick={() => runAction(createDemoEngagement, L("ui.createDemoFailed"))}>
+            L("ui.demoMode")
           </Button>
           <Button icon={<ReloadOutlined />} onClick={onRefresh}>{t("common.refresh")}</Button>
         </Space>

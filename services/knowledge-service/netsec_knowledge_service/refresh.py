@@ -211,12 +211,19 @@ class KnowledgeRefreshService:
         filename = Path(parsed_url.path).name or "web-knowledge.html"
         if "." not in filename and "html" in result.content_type:
             filename += ".html"
+        existing_owner = "global"
+        try:
+            existing_source, _chunks = self.ingestion.catalog_store.find_source(document.source_id)
+            existing_owner = existing_source.owner
+        except Exception:
+            existing_owner = "global"
         mutation = self.ingestion.ingest(
             KnowledgeDocumentUpload(
                 data=result.data,
                 filename=filename,
                 content_type=result.content_type,
                 actor_id="knowledge_refresh_daemon",
+                owner=existing_owner,
                 document_id=document.document_id,
                 source_id=document.source_id,
                 title=document.title,

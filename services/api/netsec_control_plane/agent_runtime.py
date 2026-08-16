@@ -316,6 +316,11 @@ class AgentRuntimeSchedulerTickRequest(BaseModel):
 
     actor_id: str = Field(default="runtime_scheduler", min_length=1, max_length=120)
     ensure_plan_materialized: bool = True
+    # Single-scheduler contract: production task claiming is owned by
+    # claim-next (the embedded Agent Worker).  scheduler-tick is a
+    # maintenance/observability surface and must not sign leases unless an
+    # explicit maintenance dispatcher opts in with allow_claims=True.
+    allow_claims: bool = False
     include_supervisor: bool = False
     include_completed: bool = False
     include_planned: bool = True
@@ -478,6 +483,7 @@ def build_agent_runtime_snapshot(
     role_profiles: tuple[Any, ...] = (),
     latest_context: MappingLike | None = None,
     lightweight: bool = False,
+    prebuilt_explicit_tasks: tuple[AgentRuntimeTask, ...] | None = None,
 ) -> AgentRuntimeSnapshot:
     engagement_id = str(getattr(engagement, "engagement_id", ""))
     flow = _dump(flow_state)
@@ -530,13 +536,22 @@ def build_agent_runtime_snapshot(
         flow=flow,
         context_window=context_window,
     )
-    explicit_tasks = _explicit_tasks_from_events(
-        engagement_id=engagement_id,
-        events=events,
-        current_phase=current_phase,
-        context_window=context_window,
-    )
-    tasks = _apply_task_runtime_events((*derived_tasks, *explicit_tasks), events=events)
+    if prebuilt_explicit_tasks is not None:
+        # G28: the caller supplied an incrementally maintained projection;
+        # do not replay the event history to rebuild explicit tasks.  Derived
+        # projection tasks are still refreshed from the event stream because
+        # scheduler events (e.g. host_handoff cancel) deliberately patch their
+        # status; the full explicit replay is what we avoid here.
+        explicit_tasks = prebuilt_explicit_tasks
+        tasks = (*_apply_task_runtime_events(derived_tasks, events=events), *explicit_tasks)
+    else:
+        explicit_tasks = _explicit_tasks_from_events(
+            engagement_id=engagement_id,
+            events=events,
+            current_phase=current_phase,
+            context_window=context_window,
+        )
+        tasks = _apply_task_runtime_events((*derived_tasks, *explicit_tasks), events=events)
     tasks = _expire_stale_task_leases(tasks, now=datetime.now(timezone.utc))
     tasks = _link_child_tasks(tasks)
     sessions = _sessions_from_tasks(
@@ -984,7 +999,14 @@ def claimable_task_from_snapshot(
         if not _task_dependencies_satisfied(task, task_by_id):
             skipped.append(task.task_id)
             continue
-        if _host_stage_node_of(task) in _HOST_PROBE_NODES and _web_branch_pending(snapshot):
+        if (
+            _host_stage_node_of(task) in _HOST_PROBE_NODES
+            and _web_branch_pending(snapshot)
+            and not bool(task.metadata.get("host_stage_run_agent"))
+        ):
+            # The web-branch ordering guard applies to individual node
+            # projections; the persistent run agent follows the LangGraph
+            # checkpoint, which already owns cross-branch ordering.
             skipped.append(task.task_id)
             continue
         if task.lease is not None and task.lease.status == "active":
@@ -1062,7 +1084,14 @@ def claimable_task_for_scheduler_tick(
         if not _task_dependencies_satisfied(task, task_by_id):
             skipped.append(task.task_id)
             continue
-        if _host_stage_node_of(task) in _HOST_PROBE_NODES and _web_branch_pending(snapshot):
+        if (
+            _host_stage_node_of(task) in _HOST_PROBE_NODES
+            and _web_branch_pending(snapshot)
+            and not bool(task.metadata.get("host_stage_run_agent"))
+        ):
+            # The web-branch ordering guard applies to individual node
+            # projections; the persistent run agent follows the LangGraph
+            # checkpoint, which already owns cross-branch ordering.
             skipped.append(task.task_id)
             continue
         if task.lease is not None and task.lease.status == "active":
@@ -1200,12 +1229,19 @@ def _task_has_unresolved_langgraph_gate(task: AgentRuntimeTask) -> bool:
     node_id = str(task.metadata.get("host_stage_node") or "").strip()
     gate_owned = bool(task.metadata.get("langgraph_gate_owned")) or bool(
         task.metadata.get("langgraph_gate_required")
-    ) or node_id in {
-        "host_high_risk_gate",
-        "l4_control_validation",
-        "l5_impact_validation",
-        "host_checkpoint_resume",
-    }
+    )
+    if not bool(task.metadata.get("host_stage_run_agent")):
+        # Node projections: gate nodes are owned by LangGraph unless the
+        # decision has already been consumed.
+        gate_owned = gate_owned or node_id in {
+            "host_high_risk_gate",
+            "l4_control_validation",
+            "l5_impact_validation",
+            "host_checkpoint_resume",
+        }
+    # The persistent run agent's gate state is driven by the materializer
+    # sync (waiting_user while a gate is pending, ready after approval), so a
+    # node-name heuristic must not re-block it here.
     if not gate_owned:
         return False
     return not bool(
@@ -1917,6 +1953,50 @@ def _apply_task_runtime_events(
         if event_type == "agent_runtime.task_updated":
             update = _dict(event.payload.get("update"))
             lease_value = update.get("lease", _MISSING)
+            # 2.4: concurrent writers (e.g. two subagents finishing to the same
+            # parent) must merge instead of replacing shared inbox/evidence
+            # state.  Callers send *append* markers; the projection applies
+            # them additively against the latest materialized task, so a stale
+            # snapshot can never silently drop a concurrent message/ref.
+            metadata_update = dict(_dict(update.get("metadata")))
+            inbox_append = metadata_update.pop("agent_inbox_append", _MISSING)
+            inbox_ids_append = metadata_update.pop("agent_inbox_message_ids_append", _MISSING)
+            child_evidence_append = metadata_update.pop("agent_child_evidence_append", _MISSING)
+            merged_metadata = {**current.metadata, **metadata_update, "last_summary": update.get("summary") or ""}
+            if inbox_append is not _MISSING:
+                existing_inbox = list(current.metadata.get("agent_inbox_messages") or ())
+                seen: set[str] = set(existing_inbox)
+                appended = [
+                    str(item)
+                    for item in inbox_append
+                    if str(item) not in seen and not seen.add(str(item))
+                ]
+                merged_metadata["agent_inbox_messages"] = [*existing_inbox, *appended]
+            if inbox_ids_append is not _MISSING:
+                existing_ids = list(current.metadata.get("agent_inbox_message_ids") or ())
+                seen_ids: set[str] = set(existing_ids)
+                appended_ids = [
+                    str(item)
+                    for item in inbox_ids_append
+                    if str(item) not in seen_ids and not seen_ids.add(str(item))
+                ]
+                merged_metadata["agent_inbox_message_ids"] = [*existing_ids, *appended_ids]
+            if child_evidence_append is not _MISSING and isinstance(child_evidence_append, dict):
+                child_evidence = dict(current.metadata.get("agent_child_evidence_refs") or {})
+                for child_id, refs in child_evidence_append.items():
+                    child_id = str(child_id or "")
+                    if not child_id:
+                        continue
+                    existing_refs = list(child_evidence.get(child_id) or ())
+                    seen_refs: set[str] = set(existing_refs)
+                    appended_refs = [
+                        str(item)
+                        for item in (refs or ())
+                        if str(item) not in seen_refs and not seen_refs.add(str(item))
+                    ]
+                    if appended_refs:
+                        child_evidence[child_id] = [*existing_refs, *appended_refs]
+                merged_metadata["agent_child_evidence_refs"] = child_evidence
             by_id[task_id] = current.model_copy(
                 update={
                     "status": update.get("status") or current.status,
@@ -1938,7 +2018,7 @@ def _apply_task_runtime_events(
                     "context_fingerprint": update.get("context_fingerprint") or current.context_fingerprint,
                     "lease": _lease_from_payload(lease_value) if lease_value is not _MISSING else current.lease,
                     "updated_at": event.created_at,
-                    "metadata": {**current.metadata, **_dict(update.get("metadata")), "last_summary": update.get("summary") or ""},
+                    "metadata": merged_metadata,
                 }
             )
         elif event_type == "agent_runtime.task_leased":
@@ -1999,6 +2079,38 @@ def _apply_task_runtime_events(
     return tuple(sorted(by_id.values(), key=lambda task: (-task.priority, task.created_at, task.task_id)))
 
 
+def build_runtime_explicit_tasks(
+    *,
+    engagement_id: str,
+    events: tuple[AgentEvent, ...],
+    current_phase: str,
+    context_window: AgentRuntimeContextWindow,
+    base_tasks: tuple[AgentRuntimeTask, ...] = (),
+) -> tuple[AgentRuntimeTask, ...]:
+    """G28: build explicit runtime tasks from events, incrementally when possible.
+
+    ``base_tasks`` is a previously materialized projection; only events not
+    yet reflected are applied, so snapshot rebuilds stop replaying the whole
+    event history once the projection is warm.  New ``task_created`` events
+    are materialized first, then every event in ``events`` is applied through
+    the same single-path state machine used by the full projection (no
+    behavior drift).
+    """
+    by_id = {task.task_id: task for task in base_tasks}
+    for event in events:
+        if str(event.event_type or "") == "agent_runtime.task_created":
+            task = _task_from_event_payload(
+                engagement_id,
+                event.payload.get("task") if isinstance(event.payload, dict) else None,
+                current_phase,
+                context_window,
+            )
+            if task is not None and task.task_id not in by_id:
+                by_id[task.task_id] = task
+    existing = tuple(by_id.values())
+    return _apply_task_runtime_events(existing, events=events)
+
+
 def _expire_stale_task_leases(
     tasks: tuple[AgentRuntimeTask, ...],
     *,
@@ -2055,9 +2167,23 @@ def sweep_expired_task_leases(
         and task.lease.status == "expired"
         and (not target_ids or task.task_id in target_ids)
     ]
+    # A task that claims to be running/claimed but carries no lease at all is
+    # a zombie: the worker that set it never attached a durable lease (or the
+    # lease was lost), so reap cannot see it and the daemon never reclaims it.
+    # Release it back to ready once it has been stale long enough that no
+    # live worker can still be making progress on it.
+    stale_unleased = [
+        task
+        for task in snapshot.tasks
+        if task.lease is None
+        and task.status in {"running", "claimed", "leased", "waiting_agent"}
+        and not _task_is_projection_only(task)
+        and (timestamp - (task.updated_at or task.created_at)).total_seconds() > 300
+        and (not target_ids or task.task_id in target_ids)
+    ]
     expired_task_ids: list[str] = []
     events: list[AgentEvent] = []
-    for task in expired_tasks:
+    for task in (*expired_tasks, *stale_unleased):
         expired_task_ids.append(task.task_id)
         released_task = task_with_release(
             task,
@@ -2242,12 +2368,12 @@ def _session_is_explicitly_paused(events: tuple[AgentEvent, ...], session_id: st
 def _archived_session_ids(events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
     archived: dict[str, bool] = {}
     for event in events:
-        if event.event_type == "agent_runtime.session_archived":
-            session_id = str(event.payload.get("session_id") or "").strip()
+        if event.event_type in {"agent_runtime.session_archived", "conversation.archived"}:
+            session_id = str(event.payload.get("session_id") or "").strip() or str(event.conversation_id or "").strip()
             if session_id:
                 archived[session_id] = True
-        elif event.event_type == "agent_runtime.session_restored":
-            session_id = str(event.payload.get("session_id") or "").strip()
+        elif event.event_type in {"agent_runtime.session_restored", "conversation.restored"}:
+            session_id = str(event.payload.get("session_id") or "").strip() or str(event.conversation_id or "").strip()
             if session_id:
                 archived[session_id] = False
     return tuple(sorted(session_id for session_id, value in archived.items() if value))

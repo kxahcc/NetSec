@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-i
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill-service"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
 
-from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, create_app  # noqa: E402
+from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
 from netsec_control_plane.app import (  # noqa: E402
     _mcp_offline_alternative_warnings,
     _stale_skill_reference_warnings,
@@ -239,14 +239,29 @@ def test_g69_retention_deletes_expired_artifacts_and_audits(tmp_path) -> None:
 
 def test_g70_auth_required_with_token_and_origin(tmp_path, monkeypatch) -> None:
     store = InMemoryControlPlaneStore()
-    monkeypatch.setenv("NETSEC_REQUIRE_AUTH", "1")
-    monkeypatch.setenv("NETSEC_AUTH_TOKEN", "secret-token")
-    client = TestClient(create_app(store=store))
-    no_token = client.get("/auth/status")
-    assert no_token.status_code == 401
-    with_token = client.get("/auth/status", headers={"Authorization": "Bearer secret-token"})
+    monkeypatch.setenv("NETSEC_ADMIN_PASSWORD", "AdminPass123!")
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000, auth_enabled=True),
+        )
+    )
+    # /auth/status is public metadata: it reports the enabled state without
+    # requiring a token; protected endpoints still reject anonymous callers.
+    no_token_status = client.get("/auth/status")
+    assert no_token_status.status_code == 200
+    assert no_token_status.json()["auth_enabled"] is True
+    assert no_token_status.json()["current_user"] is None
+    assert client.get("/secrets").status_code == 401
+    login = client.post("/auth/login", json={"username": "admin", "password": "AdminPass123!"})
+    assert login.status_code == 200, login.text
+    token = login.json()["tokens"]["access_token"]
+    with_token = client.get("/auth/status", headers={"Authorization": f"Bearer {token}"})
     assert with_token.status_code == 200
-    assert with_token.json()["auth_required"] is True
+    body = with_token.json()
+    assert body["auth_enabled"] is True
+    assert body["current_user"]["username"] == "admin"
+    assert client.get("/secrets", headers={"Authorization": f"Bearer {token}"}).status_code == 200
 
 
 def test_g70_non_loopback_bind_fails_closed_without_token(monkeypatch) -> None:
@@ -286,7 +301,7 @@ def test_phase_i_api_smoke(tmp_path) -> None:
     assert client.get("/workers:leader").json()["leader"]["worker_id"] == "w1"
     secret = client.put("/secrets/TEST_KEY", json={"value": "v1"})
     assert secret.status_code == 200
-    assert client.get("/secrets").json()["secrets"] == ["TEST_KEY"]
+    assert "TEST_KEY" in client.get("/secrets").json()["secrets"]
     assert client.post("/secrets:rotate").status_code == 200
     assert client.post("/retention:run?dry_run=true").status_code == 200
     assert client.get("/config/audit").status_code == 200

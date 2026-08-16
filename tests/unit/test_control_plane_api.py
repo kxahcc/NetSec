@@ -113,6 +113,18 @@ def _close_test_clients_after_each_test(monkeypatch: pytest.MonkeyPatch) -> Iter
             pass
 
 
+def _isolated_model_store(tmp_path: Path) -> LocalModelConfigStore:
+    # Never read the developer machine's real runtime/config secrets: tests
+    # must stay hermetic (no accidental real-model calls or file coupling).
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    return LocalModelConfigStore(
+        ModelProviderDefaults(),
+        config_path=tmp_path / "config" / "model-provider.json",
+        secret_path=tmp_path / "secrets" / "model-provider.env",
+        environ={},
+    )
+
+
 class FakeHostRunExecutor:
     def __init__(self) -> None:
         self.started: list[HostRunRecord] = []
@@ -465,6 +477,43 @@ def test_control_plane_system_status_reports_agent_worker_model_secret_store(tmp
     assert "secret-from-web" not in status.text
 
 
+def test_control_plane_api_one_click_root_url_intake() -> None:
+    """POST /engagements with root_urls must authorize the URL as an approved
+    URL asset in one step (no separate ingest+approve), and the scope snapshot
+    must carry the normalized URL root."""
+    from fastapi.testclient import TestClient
+    from netsec_control_plane.app import create_app
+
+    client = TestClient(create_app())
+    created = client.post(
+        "/engagements",
+        json={
+            "engagement_id": "eng-url-1",
+            "root_urls": ["http://192.168.78.1:9100/login.php"],
+            "risk_mode": "open_mode",
+        },
+    )
+    assert created.status_code == 200, created.text
+    allowed = created.json()["scope_snapshot"]["allowed_roots"]
+    assert "http://192.168.78.1:9100/login.php" in allowed
+
+    assets = client.get("/engagements/eng-url-1/assets").json()["assets"]
+    url_assets = [a for a in assets if a["asset_type"] == "url"]
+    assert url_assets, assets
+    assert url_assets[0]["status"] == "approved"
+    assert url_assets[0]["value"] == "http://192.168.78.1:9100/login.php"
+
+    events = client.get("/engagements/eng-url-1/events").json()["events"]
+    assert any(
+        e["event_type"] == "operator_intake.url_targets_seeded"
+        for e in events
+    )
+    assert any(
+        e["event_type"] == "targets.selected" or e["event_type"] == "assets.approved"
+        for e in events
+    )
+
+
 def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -> None:
     client = TestClient(create_app())
     health = client.get("/health")
@@ -600,8 +649,8 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
     assert closed["type"] == "stream_closed"
 
 
-def test_control_plane_api_plans_operator_intake_from_natural_language() -> None:
-    model_store = LocalModelConfigStore(ModelProviderDefaults(), environ={})
+def test_control_plane_api_plans_operator_intake_from_natural_language(tmp_path: Path) -> None:
+    model_store = _isolated_model_store(tmp_path)
     client = TestClient(create_app(model_config_store=model_store))
 
     planned = client.post(
@@ -690,6 +739,10 @@ def test_runtime_task_knowledge_enabled_resolves_intent_and_explicit_override() 
     explicit_on = make_task(enable_knowledge=True)
     assert explicit_on.metadata.get("knowledge_enabled") is True
     assert _runtime_task_knowledge_enabled(store, explicit_on, default=True) is True
+
+    explicit_off = make_task(enable_knowledge=False)
+    assert explicit_off.metadata.get("knowledge_enabled") is False
+    assert _runtime_task_knowledge_enabled(store, explicit_off, default=True) is False
 
 
 def test_control_plane_api_replans_with_explicit_operator_targets() -> None:
@@ -839,6 +892,7 @@ def test_control_plane_api_propagates_response_language_to_intake_and_agent_cont
 
 def test_control_plane_api_web_commit_queues_graph_without_blocking(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     app_module = importlib.import_module("netsec_control_plane.app")
     graph_started = threading.Event()
@@ -850,9 +904,7 @@ def test_control_plane_api_web_commit_queues_graph_without_blocking(
         raise RuntimeError("recorded background graph failure")
 
     monkeypatch.setattr(app_module, "run_engagement_agent_graph", blocked_graph)
-    client = TestClient(
-        create_app(model_config_store=LocalModelConfigStore(ModelProviderDefaults(), environ={}))
-    )
+    client = TestClient(create_app(model_config_store=_isolated_model_store(tmp_path)))
     engagement_id = "eng-intake-async-web"
 
     committed = client.post(
@@ -881,8 +933,8 @@ def test_control_plane_api_web_commit_queues_graph_without_blocking(
     assert any(event["event_type"] == "agent_framework.graph_start_failed" for event in events)
 
 
-def test_control_plane_api_confirms_direct_ip_intake_as_exact_stage2_targets() -> None:
-    model_store = LocalModelConfigStore(ModelProviderDefaults(), environ={})
+def test_control_plane_api_confirms_direct_ip_intake_as_exact_stage2_targets(tmp_path: Path) -> None:
+    model_store = _isolated_model_store(tmp_path)
     client = TestClient(create_app(model_config_store=model_store))
 
     committed = client.post(
@@ -1357,8 +1409,8 @@ def test_control_plane_api_adjusts_active_runtime_quotas_and_applies_gates() -> 
     assert any(event["event_type"] == "quotas.adjusted" for event in events)
 
 
-def test_control_plane_api_persists_operator_intake_memory_in_agent_context() -> None:
-    model_store = LocalModelConfigStore(ModelProviderDefaults(), environ={})
+def test_control_plane_api_persists_operator_intake_memory_in_agent_context(tmp_path: Path) -> None:
+    model_store = _isolated_model_store(tmp_path)
     client = TestClient(create_app(model_config_store=model_store))
 
     committed = client.post(
@@ -1881,15 +1933,33 @@ def test_control_plane_api_recommends_skills_via_llm(tmp_path: Path, monkeypatch
     )
     skill_root = tmp_path / "skills"
     write_recommendable_test_skill(skill_root)
+    model_store = LocalModelConfigStore(
+        ModelProviderDefaults(),
+        config_path=tmp_path / "config" / "model-provider.json",
+        secret_path=tmp_path / "secrets" / "model-provider.env",
+        environ={},
+    )
     client = TestClient(
         create_app(
             skill_registry=SkillRegistry(
                 skill_root,
                 plugin_root=skill_root,
                 availability_store=SkillAvailabilityStore(tmp_path / "config" / "skill-availability.json"),
-            )
+            ),
+            model_config_store=model_store,
         )
     )
+    configured = client.put(
+        "/model-provider",
+        json={
+            "provider": "deepseek_official",
+            "model": "deepseek-chat",
+            "auth_env": "DEEPSEEK_API_KEY",
+            "api_key": "test-key",
+            "actor_id": "operator",
+        },
+    )
+    assert configured.status_code == 200, configured.text
 
     class FakeProvider:
         def chat(self, messages, temperature=0.0):
@@ -2257,6 +2327,62 @@ def test_stage1_web_asset_catalog_excludes_host_enumeration_tools() -> None:
     )
     generalist_ids = {item.tool_id for item in (*generalist.callable_tools, *generalist.unavailable_tools)}
     assert "nmap_scan" in generalist_ids
+
+
+def test_web_asset_required_tools_include_enumeration_scenario_tools() -> None:
+    """The Stage1 web_surface worker's DIRECT function list must include the
+    enumeration/validation scenario tools, not only the catalog: the 20-tool
+    direct cap for non-host roles otherwise truncates ffuf/nuclei/browser and
+    the model silently falls back to curl/httpx path checks."""
+    from netsec_control_plane.context_planner import _required_tool_ids
+
+    for phase in ("web_surface_assessment", "web_surface_coverage"):
+        required = set(_required_tool_ids("web_asset_intelligence", phase))
+        for tool_id in (
+            "ffuf_content_discovery",
+            "gobuster_content_discovery",
+            "feroxbuster_content_discovery",
+            "arjun_parameter_discovery",
+            "wfuzz_parameter_fuzz",
+            "nuclei_fingerprint",
+            "nuclei_safe_templates",
+            "browser_verify",
+            "payload_generate",
+            "secret_scan_run",
+            "api_contract_plan",
+            "test_identity_read",
+            "httpx_probe",
+            "whatweb_fingerprint",
+            "curl_http_probe",
+        ):
+            assert tool_id in required, (phase, tool_id)
+
+
+def test_host_pentest_validation_catalog_keeps_web_enumeration_required_tools() -> None:
+    """Validation nodes must still see ffuf/gobuster/arjun even though their
+    registry phases are web_enumeration: a Web channel needs path/parameter
+    enumeration during access validation, not only after discovery."""
+    from netsec_control_plane.tool_capabilities import build_agent_tool_catalog
+
+    for phase in ("web_access_validation", "web_existence_validation", "host_run_review"):
+        # max_tools=32 mirrors the API inspect default: required scenario
+        # tools must survive even a tight cap, not only the host 64-tool run.
+        catalog = build_agent_tool_catalog(
+            agent_role="host_pentest",
+            current_phase=phase,
+            max_tools=32,
+        )
+        visible = {item.tool_id for item in (*catalog.callable_tools, *catalog.gated_tools, *catalog.unavailable_tools)}
+        for tool_id in (
+            "ffuf_content_discovery",
+            "gobuster_content_discovery",
+            "feroxbuster_content_discovery",
+            "arjun_parameter_discovery",
+            "wfuzz_parameter_fuzz",
+            "sqlmap_safe_probe",
+            "nuclei_safe_templates",
+        ):
+            assert tool_id in visible, (phase, tool_id)
 
 
 def test_control_plane_api_builds_host_agent_context_pack_for_prepared_run() -> None:
@@ -3308,8 +3434,8 @@ def test_control_plane_api_operator_pause_does_not_create_repair_gate() -> None:
     assert not any(event["event_type"] == "agent_action.candidates_created" for event in events)
 
 
-def test_control_plane_api_archive_restore_syncs_mission_and_conversation_lists() -> None:
-    model_store = LocalModelConfigStore(ModelProviderDefaults(), environ={})
+def test_control_plane_api_archive_restore_syncs_mission_and_conversation_lists(tmp_path: Path) -> None:
+    model_store = _isolated_model_store(tmp_path)
     client = TestClient(create_app(model_config_store=model_store))
     committed = client.post(
         "/operator-intake:commit",
@@ -3343,8 +3469,8 @@ def test_control_plane_api_archive_restore_syncs_mission_and_conversation_lists(
     assert len(client.get("/missions").json()["missions"]) == 1
 
 
-def test_control_plane_api_intake_plan_stream_tail_endpoint() -> None:
-    model_store = LocalModelConfigStore(ModelProviderDefaults(), environ={})
+def test_control_plane_api_intake_plan_stream_tail_endpoint(tmp_path: Path) -> None:
+    model_store = _isolated_model_store(tmp_path)
     client = TestClient(create_app(model_config_store=model_store))
     planned = client.post(
         "/operator-intake:plan",
@@ -3434,7 +3560,11 @@ def test_control_plane_api_does_not_materialize_or_claim_projection_only_runtime
     assert missed.json()["claimed"] is False
 
 
-def test_control_plane_api_scheduler_tick_materializes_and_claims_with_limits() -> None:
+def test_control_plane_api_scheduler_tick_is_maintenance_only_by_default() -> None:
+    # 0.3 single-scheduler contract: production task claiming belongs to
+    # claim-next (embedded Agent Worker).  scheduler-tick materializes and
+    # observes but must not sign leases unless an explicit maintenance
+    # dispatcher opts in with allow_claims=True.
     client = TestClient(create_app())
     client.post(
         "/engagements",
@@ -3458,7 +3588,7 @@ def test_control_plane_api_scheduler_tick_materializes_and_claims_with_limits() 
         )
         assert created.status_code == 200
 
-    ticked = client.post(
+    maintenance_tick = client.post(
         "/engagements/eng-agent-runtime-tick-1/agent-runtime:scheduler-tick",
         json={
             "actor_id": "runtime_scheduler",
@@ -3476,14 +3606,34 @@ def test_control_plane_api_scheduler_tick_materializes_and_claims_with_limits() 
             "reason": "unit scheduler tick",
         },
     )
-
-    payload = ticked.json()
-    assert ticked.status_code == 200
+    payload = maintenance_tick.json()
+    assert maintenance_tick.status_code == 200
     assert payload["materialized_task_ids"] == []
-    assert len(payload["assignments"]) == 2
-    assert set(payload["claimed_task_ids"]) == {assignment["task_id"] for assignment in payload["assignments"]}
-    assert all(assignment["lease_id"] for assignment in payload["assignments"])
-    assert payload["snapshot"]["metrics"]["active_lease_count"] == 2
+    assert payload["assignments"] == []
+    assert payload["claimed_task_ids"] == []
+    assert "claim-next" in payload["reason"]
+    assert payload["snapshot"]["metrics"]["active_lease_count"] == 0
+
+    # An explicit maintenance dispatcher may still opt in and respects limits.
+    explicit = client.post(
+        "/engagements/eng-agent-runtime-tick-1/agent-runtime:scheduler-tick",
+        json={
+            "ensure_plan_materialized": True,
+            "include_planned": True,
+            "agent_roles": ["web_asset_intelligence"],
+            "worker_kinds": ["passive_recon", "dns_ownership"],
+            "max_claims": 2,
+            "max_active_leases": 2,
+            "allow_claims": True,
+        },
+    )
+    assert explicit.status_code == 200
+    assert len(explicit.json()["assignments"]) == 2
+    assert set(explicit.json()["claimed_task_ids"]) == {
+        assignment["task_id"] for assignment in explicit.json()["assignments"]
+    }
+    assert all(assignment["lease_id"] for assignment in explicit.json()["assignments"])
+    assert explicit.json()["snapshot"]["metrics"]["active_lease_count"] == 2
 
     blocked_by_capacity = client.post(
         "/engagements/eng-agent-runtime-tick-1/agent-runtime:scheduler-tick",
@@ -3493,6 +3643,7 @@ def test_control_plane_api_scheduler_tick_materializes_and_claims_with_limits() 
             "agent_roles": ["web_asset_intelligence"],
             "max_claims": 2,
             "max_active_leases": 2,
+            "allow_claims": True,
         },
     )
     assert blocked_by_capacity.status_code == 200
@@ -3653,9 +3804,41 @@ def test_control_plane_scheduler_waits_for_declared_dependencies() -> None:
             "max_active_leases": 1,
         },
     )
+    # 0.3: scheduler-tick is maintenance-only and must not sign leases.
     assert tick.status_code == 200
-    assert tick.json()["claimed_task_ids"] == [upstream["task_id"]]
-    assert downstream["task_id"] in tick.json()["skipped_task_ids"]
+    assert tick.json()["claimed_task_ids"] == []
+    assert tick.json()["assignments"] == []
+
+    # Production claiming happens through claim-next, which honors declared
+    # dependencies: the upstream is claimable, the downstream is not until
+    # the dependency completes.
+    first = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={
+            "host_run_id": host_run_id,
+            "include_planned": True,
+            "execution_owner": "agent_worker",
+            "actor_id": "embedded_agent_worker",
+            "note": "unit claim-next dependency check",
+        },
+    )
+    assert first.status_code == 200
+    assert first.json()["claimed"] is True
+    assert first.json()["task"]["task_id"] == upstream["task_id"]
+
+    second = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={
+            "host_run_id": host_run_id,
+            "include_planned": True,
+            "execution_owner": "agent_worker",
+            "actor_id": "embedded_agent_worker",
+            "note": "unit claim-next dependency check",
+        },
+    )
+    assert second.status_code == 200
+    assert second.json()["claimed"] is False
+    assert downstream["task_id"] in second.json()["skipped_task_ids"]
 
 
 @pytest.mark.parametrize("dependency_status", ["deferred", "failed", "cancelled", "waiting_user"])
@@ -3906,18 +4089,22 @@ def test_control_plane_api_accepts_runtime_worker_report_and_releases_lease() ->
     )
     assert created.status_code == 200
     claim = client.post(
-        "/engagements/eng-agent-runtime-report-1/agent-runtime:scheduler-tick",
+        "/engagements/eng-agent-runtime-report-1/agent-runtime/tasks:claim-next",
         json={
-            "ensure_plan_materialized": True,
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "passive_recon",
+            "execution_owner": "agent_worker",
             "include_planned": True,
-            "agent_roles": ["web_asset_intelligence"],
-            "worker_kinds": ["passive_recon"],
-            "max_claims": 1,
-            "max_active_leases": 1,
-            "reason": "claim before worker report",
+            "actor_id": "embedded_agent_worker",
+            "worker_id": "worker-passive-recon-1",
+            "holder_id": "holder-passive-recon-1",
+            "ttl_seconds": 900,
+            "note": "claim before worker report",
         },
     )
-    task_id = claim.json()["claimed_task_ids"][0]
+    assert claim.status_code == 200
+    assert claim.json()["claimed"] is True
+    task_id = claim.json()["task"]["task_id"]
     leased_task = next(task for task in claim.json()["snapshot"]["tasks"] if task["task_id"] == task_id)
     lease_id = leased_task["lease"]["lease_id"]
 
@@ -5313,7 +5500,276 @@ def test_agent_runtime_reaps_expired_leases_into_release_events() -> None:
     assert events[0].payload["metadata"]["reaped_by_scheduler"] is True
 
 
-def test_control_plane_api_evaluates_agent_proposals_against_autonomy_envelope() -> None:
+def test_agent_runtime_reap_endpoint_accepts_embedded_daemon_payload() -> None:
+    # AgentRuntimeLeaseSweepRequest is extra=forbid; a historical
+    # ``sweep_expired`` key made every daemon reap 422 and stale leases parked
+    # host runs as running forever.
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-reap-http-1", root_domains=("example.test",))
+    )
+    now = datetime(2026, 7, 23, 9, 0, tzinfo=timezone.utc)
+    expired = AgentRuntimeTask(
+        task_id="task.reap.http.1",
+        engagement_id="eng-reap-http-1",
+        agent_role="web_asset_intelligence",
+        title="Expired HTTP reap task",
+        objective="Verify the embedded daemon reap payload is schema-valid.",
+        status="running",
+        phase="web_surface",
+        worker_kind="web_surface",
+        priority=80,
+        lease=AgentRuntimeTaskLease(
+            lease_id="lease.reap.http.1",
+            task_id="task.reap.http.1",
+            worker_id="embedded_agent_worker",
+            holder_id="embedded_agent_worker",
+            status="expired",
+            acquired_at=now,
+            heartbeat_at=now,
+            expires_at=now,
+        ),
+        context_fingerprint="ctx-reap-http-1",
+        session_id="session.reap.http.1",
+        next_action="resume after reap",
+        created_at=now,
+        updated_at=now,
+    )
+    store.append_event(
+        "eng-reap-http-1",
+        event_type="agent_runtime.task_created",
+        actor="test",
+        payload={"task": expired.model_dump(mode="json")},
+    )
+    response = client.post(
+        "/engagements/eng-reap-http-1/agent-runtime:reap-expired-leases",
+        json={
+            "actor_id": "embedded_agent_worker",
+            "reason": "daemon poll reaps stale leases before the next claim",
+            "task_ids": [],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["expired_task_ids"] == ["task.reap.http.1"]
+
+
+def test_agent_runtime_sweep_releases_stale_running_task_without_lease() -> None:
+    # A running task with no lease at all must be reclaimed by the sweep.
+    from netsec_control_plane.agent_runtime import sweep_expired_task_leases
+
+    now = datetime(2026, 7, 23, 9, 0, tzinfo=timezone.utc)
+    stale = datetime(2026, 7, 23, 7, 0, tzinfo=timezone.utc)
+    zombie = AgentRuntimeTask(
+        task_id="task.zombie.1",
+        engagement_id="eng-zombie-1",
+        agent_role="host_pentest",
+        title="Zombie coordinator",
+        objective="Task stuck running without a lease.",
+        status="running",
+        phase="host_pentest_running",
+        worker_kind="host_pentest",
+        priority=100,
+        host_run_id="host-zombie-1",
+        context_fingerprint="ctx-zombie-1",
+        session_id="session.zombie.1",
+        next_action="resume",
+        created_at=stale,
+        updated_at=stale,
+        metadata={},
+    )
+    snapshot = AgentRuntimeSnapshot(
+        engagement_id="eng-zombie-1",
+        current_phase="host_pentest_running",
+        current_task_id=zombie.task_id,
+        sessions=(),
+        tasks=(zombie,),
+        workers=(),
+        context_window=AgentRuntimeContextWindow(
+            strategy="pinned_hot_retrieved_deferred_window",
+            max_context_tokens=4096,
+            estimated_input_tokens=128,
+            retained_tokens=64,
+            compressed_tokens=64,
+            raw_item_count=4,
+            retained_item_count=3,
+            compressed_item_count=1,
+            overflow_state="watch",
+        ),
+        metrics={},
+        warnings=(),
+        recommended_actions=(),
+    )
+    expired_ids, events = sweep_expired_task_leases(
+        engagement_id="eng-zombie-1",
+        snapshot=snapshot,
+        actor_id="operator",
+        reason="zombie task without lease",
+        now=now,
+    )
+    assert expired_ids == ("task.zombie.1",)
+    assert events
+    assert events[0].payload["status"] == "ready"
+    assert events[0].payload["metadata"]["reaped_by_scheduler"] is True
+
+
+def test_agent_tool_gate_decision_supersedes_when_runtime_task_is_gone() -> None:
+    from netsec_v2_contracts import ActionRequest
+
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-gate-supersede-1", root_domains=("example.test",))
+    )
+    action_request = ActionRequest(
+        action_request_id="ar-superseded-1",
+        engagement_id="eng-gate-supersede-1",
+        mission_id="mission-gate-supersede-1",
+        conversation_id="conv-gate-supersede-1",
+        graph_run_id="graph-gate-supersede-1",
+        gate_type="tool_execution",
+        risk="operator_gate",
+        title="Review tool action: kali_bash_exec",
+        proposed_action="Blocked tool call",
+        resume_payload={
+            "graph_kind": "agent_tool",
+            "runtime_task_id": "task.gone.after.gate",
+            "tool_call_fingerprint": "fingerprint-1",
+            "tool_id": "kali_bash_exec",
+            "arguments_preview": {"command": "curl http://192.168.78.1:4280/"},
+        },
+    )
+    store.append_event(
+        "eng-gate-supersede-1",
+        event_type="action_request.created",
+        actor="agent_worker",
+        mission_id=action_request.mission_id,
+        conversation_id=action_request.conversation_id,
+        graph_run_id=action_request.graph_run_id,
+        payload={"action_request": action_request.model_dump(mode="json")},
+    )
+    response = client.post(
+        "/action-requests/ar-superseded-1:decide",
+        json={
+            "decision": "approve",
+            "actor_id": "operator",
+            "reason": "Approve the tool action.",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["execution_error"] == ""
+    events = client.get("/engagements/eng-gate-supersede-1/events").json()["events"]
+    completed = next(event for event in events if event["event_type"] == "action_request.completed")
+    assert completed["payload"]["superseded"] is True
+    assert completed["payload"]["task_status"] == "superseded"
+
+
+def test_tool_loop_turn_rejects_stale_lease_after_release() -> None:
+    # Watchdog safety: after a lease is released, a late turn from the old
+    # attempt must be rejected (409) instead of contaminating task history.
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-lease-stale-1", root_domains=("example.test",))
+    )
+    created = client.post(
+        "/engagements/eng-lease-stale-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "Stale lease task",
+            "objective": "Verify late turns are rejected after release.",
+            "actor_id": "operator",
+        },
+    )
+    task = created.json()["task"]
+    claim = client.post(
+        "/engagements/eng-lease-stale-1/agent-runtime/tasks:claim-next",
+        json={
+            "execution_owner": "agent_worker",
+            "worker_id": "w-stale",
+            "holder_id": "h-stale",
+            "ttl_seconds": 900,
+            "actor_id": "agent_worker_test",
+            "note": "claim for stale lease test",
+        },
+    )
+    assert claim.json()["claimed"] is True
+    leased = claim.json()["task"]
+    lease_id = leased["lease"]["lease_id"]
+
+    released = client.post(
+        f"/engagements/eng-lease-stale-1/agent-runtime/tasks/{task['task_id']}:release",
+        json={
+            "lease_id": lease_id,
+            "status": "ready",
+            "actor_id": "embedded_agent_worker",
+            "reason": "watchdog reclaimed the lease",
+            "metadata": {"watchdog_reclaimed": True},
+        },
+    )
+    assert released.status_code == 200
+
+    late = client.post(
+        f"/engagements/eng-lease-stale-1/agent-runtime/tasks/{task['task_id']}/tool-loop:turn",
+        json={
+            "actor_id": "agent_worker_test",
+            "execution_id": "late-exec",
+            "turn_index": 1,
+            "llm_message": {"role": "assistant", "content": "late"},
+            "thought_summary": "late",
+            "chosen_action": "none",
+            "tool_calls": [],
+            "tool_result_envelopes": [],
+            "evidence_refs": [],
+            "evidence_judgements": [],
+            "failure_attribution": {},
+            "repair_actions": [],
+            "status": "completed",
+            "summary": "late turn from a reclaimed attempt",
+            "next_action": "none",
+            "update_task": True,
+            "release_lease": True,
+            "lease_id": lease_id,
+            "worker_id": "w-stale",
+            "holder_id": "h-stale",
+            "metadata": {},
+        },
+    )
+    assert late.status_code == 409
+    assert "not active" in late.json()["detail"]
+
+
+def test_control_plane_health_exposes_daemon_observability_fields() -> None:
+    # 0.4: /health must expose poll_count/active/free/has_ready/claimed ids so
+    # a stuck worker is distinguishable from a slow one, and the dedicated
+    # daemon endpoint returns the full snapshot.
+    client = TestClient(create_app())
+    health = client.get("/health")
+    assert health.status_code == 200
+    payload = health.json()
+    assert "agent_worker" in payload
+    for field in (
+        "mode",
+        "status",
+        "online",
+        "poll_count",
+        "active_run_count",
+        "active_lane_count",
+        "free_slots",
+        "has_ready",
+        "claimed_task_ids",
+        "overdue_worker_ids",
+        "last_error",
+    ):
+        assert field in payload["agent_worker"], field
+
+    daemon_status = client.get("/agent-runtime/daemon")
+    assert daemon_status.status_code == 200
+    assert "poll_count" in daemon_status.json()
+    assert "claimed_task_ids" in daemon_status.json()
+
+
     client = TestClient(create_app())
     client.post(
         "/engagements",
@@ -6610,6 +7066,105 @@ def test_control_plane_api_syncs_host_evidence_into_evidence_and_report() -> Non
         assert any(ref["stage"] == "host_pentest" for ref in evidence.json()["evidence_refs"])
         assert "## Host evidence sync" in report.json()["markdown"]
         assert "host_pentest" in report.json()["markdown"]
+
+
+def test_host_evidence_sync_collects_observation_evidence_without_accepted_claim() -> None:
+    """Tool-Runtime-signed observations are durable attempt evidence.
+
+    Strix parity: even when the model never cites evidence_ref_ids in its
+    final response, every tool envelope signed by an adapter must land in
+    the Host proof package so attempts are auditable and reports can cite
+    them. Accepted (finding-level) proof remains a separate path.
+    """
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-host-ev-obs-1", root_domains=("example.test",))
+    )
+    discovered = store.ingest_discovered_assets(
+        engagement.engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value="www.example.test",
+                source_id="manual-obs-1",
+                source_type="operator_manual",
+            ),
+        ),
+    )
+    asset_id = discovered.assets[0].asset_id
+    store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+    record = store.get_engagement(engagement.engagement_id)
+    handoff = PentestHandoff(
+        handoff_id="handoff-host-ev-obs-1",
+        source_package_id="pkg-host-ev-obs-1",
+        target=PentestTarget(asset_id=asset_id, host="www.example.test"),
+        approved_asset_ids=(asset_id,),
+        scope_snapshot=record.scope_snapshot,
+        run_isolation=RunIsolation(
+            run_namespace="host-ev-obs-1",
+            evidence_namespace="evidence-host-ev-obs-1",
+            approval_queue_id="approval-host-ev-obs-1",
+        ),
+    )
+    host_run = HostRunRecord(
+        run_id="host-ev-obs-1",
+        engagement_id=engagement.engagement_id,
+        handoff=handoff,
+    )
+    store.create_host_run(host_run, actor="operator")
+    observation = EvidenceReference(
+        evidence_id="ev-obs-tool-1",
+        stage=EvidenceStage.HOST_PENTEST,
+        target_binding=TargetBinding(
+            asset_id=asset_id,
+            domain="www.example.test",
+            service="https",
+            port=443,
+            run_id="host-ev-obs-1",
+        ),
+        artifact_uri="runtime/evidence/host-ev-obs-1/curl.json",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+    envelope = ToolResultEnvelope(
+        envelope_id="toolenv-obs-1",
+        engagement_id=engagement.engagement_id,
+        run_id="host-ev-obs-1",
+        agent_role="host_pentest",
+        worker_kind="host_pentest",
+        tool_id="curl_http_probe",
+        tool_family="http",
+        status="success",
+        summary="Observation signed by the tool adapter; the model never claimed it.",
+        target_binding=observation.target_binding,
+        evidence_level="observation",
+        evidence_refs=(observation,),
+    )
+    store.append_event(
+        engagement.engagement_id,
+        event_type="agent_runtime.tool_loop_turn_recorded",
+        actor="host_worker",
+        run_id="host-ev-obs-1",
+        mission_id="mission-host-ev-obs-1",
+        payload={
+            "schema_version": "netsec.agent_tool_loop_turn/1",
+            "turn_id": "tool_loop_turn.eng-host-ev-obs-1.obs",
+            "task_id": "task.host.obs",
+            "host_run_id": "host-ev-obs-1",
+            "turn_index": 1,
+            "status": "running",
+            "tool_result_envelopes": [envelope.model_dump(mode="json")],
+            "evidence_refs": [],
+            "observation_evidence_ref_ids": ["ev-obs-tool-1"],
+        },
+    )
+    client = TestClient(create_app(store=store))
+    sync = client.post(
+        f"/engagements/{engagement.engagement_id}/host-runs/host-ev-obs-1:sync-evidence",
+        json={"actor_id": "operator"},
+    )
+    assert sync.status_code == 200, sync.text
+    ref_ids = [ref["evidence_id"] for ref in sync.json()["sync"]["evidence_refs"]]
+    assert "ev-obs-tool-1" in ref_ids
 
 
 def test_control_plane_api_returns_latest_web_assessment_status() -> None:
@@ -9589,3 +10144,127 @@ def test_control_plane_api_orchestrates_cross_host_attack_chain() -> None:
     final_chains = client.get(f"/engagements/{engagement_id}/attack-chains").json()["chains"]
     assert final_chains[0]["status"] == "completed"
     assert all(step["status"] == "validated" for step in final_chains[0]["steps"])
+
+
+
+def test_control_plane_api_open_mode_auto_approves_human_gates(tmp_path: Path) -> None:
+    """open_mode must auto-approve durable LangGraph gates with an audit event."""
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(
+                langgraph_checkpoint_uri=f"sqlite:///{tmp_path / 'openmode-gates.sqlite3'}",
+            ),
+        )
+    )
+    committed = client.post(
+        "/operator-intake:commit",
+        json={
+            "message": "对 example.test 开展授权的外部 Web 资产发现与安全验证。",
+            "engagement_id": "eng-openmode-gates-1",
+            "risk_mode": "open_mode",
+            "seed_candidate_assets": True,
+            "run_initial_discovery": True,
+            "auto_approve_candidates": False,
+        },
+    )
+    assert committed.status_code == 200, committed.text
+    graph_execution = committed.json()["graph_execution"]
+    if graph_execution["graph_run"]["backend"] != "langgraph":
+        assert committed.json().get("graph_start_error")
+        return
+    # Complete the discovery generation, then the graph reaches asset_review.
+    discovery_tasks = [
+        event.payload["task"]
+        for event in store.list_events("eng-openmode-gates-1")
+        if event.event_type == "agent_runtime.task_created"
+        and event.payload.get("source") == "agent_framework_service_handler"
+        and event.payload["task"]["worker_kind"] in {"passive_recon", "dns_ownership"}
+    ]
+    assert {task["worker_kind"] for task in discovery_tasks} == {"passive_recon", "dns_ownership"}
+    for task in discovery_tasks:
+        store.append_event(
+            "eng-openmode-gates-1",
+            event_type="agent_runtime.task_released",
+            actor="recorded_worker",
+            payload={"task_id": task["task_id"], "status": "completed", "reason": "recorded completion"},
+        )
+    continued = client.post(
+        "/engagements/eng-openmode-gates-1/agent-framework/graph:run",
+        json={"max_nodes": 12, "actor_id": "recorded_worker", "reason": "continue after discovery"},
+    )
+    assert continued.status_code == 200
+    approvals = [
+        event
+        for event in store.list_events("eng-openmode-gates-1")
+        if event.event_type == "agent_framework.gate_auto_approved"
+    ]
+    assert approvals
+    assert approvals[0].payload["decision"] == "approve"
+    assert approvals[0].payload["reason"] == "open_mode autonomous gate approval"
+    assert approvals[0].payload["node_id"] == "asset_review"
+
+    # The asset gate is passed: a follow-up graph run is no longer parked at
+    # the same approve_assets interrupt.
+    followup = client.post(
+        "/engagements/eng-openmode-gates-1/agent-framework/graph:run",
+        json={"max_nodes": 12, "actor_id": "recorded_worker", "reason": "continue after open-mode gates"},
+    )
+    assert followup.status_code == 200
+    pending = followup.json()["graph_run"]["pending_interrupts"]
+    assert not any(item["interrupt_id"].startswith("approve_assets") for item in pending)
+
+
+
+def test_control_plane_api_host_run_agent_task_is_durable(tmp_path: Path) -> None:
+    """Preparing a Host run must persist the run-agent task (1.3A invariant).
+
+    The run-agent task is the only claimable host_pentest unit; it must exist
+    as a durable task_created event so restarts cannot strand a Host run.
+    """
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store, settings=ServerSettings()))
+    engagement_id = "eng-run-agent-durable-1"
+    client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["example.test"], "risk_mode": "open_mode"},
+    )
+    ingested = client.post(
+        f"/engagements/{engagement_id}/assets:ingest",
+        json={
+            "discoveries": [
+                {"asset_type": "subdomain", "value": "www.example.test", "source_id": "manual-1", "source_type": "operator_manual"}
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    client.post(f"/engagements/{engagement_id}/assets:approve", json={"asset_ids": [asset_id], "actor_id": "operator"})
+    client.post(
+        f"/engagements/{engagement_id}/web-surface:probe",
+        json={"asset_ids": [asset_id], "actor_id": "operator", "profile": {"dry_run": True}},
+    )
+    prepared = client.post(
+        f"/engagements/{engagement_id}/host-runs:prepare",
+        json={"asset_ids": [asset_id], "actor_id": "operator", "max_steps": 3},
+    )
+    assert prepared.status_code == 200, prepared.text
+    run_id = prepared.json()["host_runs"][0]["run_id"]
+
+    run_agent_events = [
+        event
+        for event in store.list_events(engagement_id)
+        if event.event_type == "agent_runtime.task_created"
+        and bool(((event.payload or {}).get("task") or {}).get("metadata", {}).get("host_stage_run_agent"))
+    ]
+    assert run_agent_events
+    task = run_agent_events[0].payload["task"]
+    assert task["metadata"]["execution_owner"] == "agent_worker"
+    assert task["status"] == "ready"
+    assert task["host_run_id"] == run_id
+    assert task["worker_kind"] == "host_pentest"
+
+    snapshot = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    assert any(
+        bool((task_row.get("metadata") or {}).get("host_stage_run_agent")) for task_row in snapshot["tasks"]
+    )

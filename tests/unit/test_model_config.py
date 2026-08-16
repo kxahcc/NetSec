@@ -217,6 +217,6 @@ def test_role_provider_status_budget_follows_model_window() -> None:
 
     assert status.context_window_tokens == 131072
     assert 0 < status.max_context_tokens <= 131072
-    assert status.max_output_tokens == 4096
+    assert status.max_output_tokens == 8192
     assert status.per_run_token_budget >= 1_310_720
     assert status.max_tool_calls >= 160
