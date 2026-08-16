@@ -6343,6 +6343,13 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "Login/form POSTs with CSRF tokens: fetch the page to capture the token and session cookie first, "
                 "then POST with curl_http_probe or kali_bash_exec; keep the cookie jar for later sessioned work."
             ),
+            "external_mcp_cve_routing": (
+                "External MCP CVE tools have strict schemas: tools named circl_cve/attackerkb_assess/cpe_match/"
+                "cve_enrich/shodan_cve accept ONLY cveId (a full CVE-YYYY-NNNNN id). To look up CVEs for a "
+                "component/version (e.g. apache 2.4.25) use cve_by_product, shodan_product, nvd_search, "
+                "cpe_search or kev_search with keyword/product arguments, or the local cve_lookup first. "
+                "Never pass component/version fields to a cveId-only tool: the call is blocked and burns a turn."
+            ),
             "specialized_tools": (
                 "curl/request pairs establish fast request/response facts, but they are NOT the terminal "
                 "validation for a confirmed channel. Route by channel type and run the specialized tool once "
@@ -7130,10 +7137,12 @@ def _direct_model_tools(
             }
         seen.add(tool_id)
         title = str(row.get("title") or "")
+        is_mcp = str(row.get("source") or "") == "external_mcp"
+        prefix = f"[External MCP ? {row.get('external_mcp_server_id') or row.get('server_id') or 'server'}] " if is_mcp else ""
         description = " ".join(
             part
             for part in (
-                title,
+                prefix + title,
                 str(row.get("notes") or ""),
                 str(row.get("usage_hint") or ""),
             )
