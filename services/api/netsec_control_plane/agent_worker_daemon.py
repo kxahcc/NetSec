@@ -200,12 +200,21 @@ class AgentWorkerDaemon:
         # worker 完成报告，daemon 永远不会再推进 LangGraph（推进只在
         # summary.tasks 非空时触发）。 用幂等 + 防抖的收口推进补上这个
         # 窗口。
-        self._last_idle_graph_advance_at = 0.0
-        self._last_idle_graph_advance_noop = True
+        # Idle graph advance state is per-engagement: a no-op advance in one
+        # engagement must never block another engagement's generation close.
+        self._last_idle_graph_advance_at: dict[str, float] = {}
+        self._last_idle_graph_advance_noop: dict[str, bool] = {}
         # Paused/disabled worker pools are short-circuited for a full TTL so
         # the daemon does not hammer archived engagements every poll cycle.
         self._last_pool_policy: dict[str, tuple[bool, bool, float]] = {}
         self._POOL_POLICY_TTL = 60.0
+        # Per-engagement poll partition: engagements without ready/running
+        # work or active worker futures are polled at a slow cadence instead
+        # of every 3s, so a pile of idle/review engagements cannot serialize
+        # the daemon cycle behind HTTP round-trips.
+        self._engagement_poll_interval: dict[str, float] = {}
+        self._engagement_last_poll_at: dict[str, float] = {}
+        self._ENGAGEMENT_IDLE_POLL_INTERVAL = 15.0
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -320,18 +329,32 @@ class AgentWorkerDaemon:
         successful_engagement_count = 0
         engagement_errors: list[str] = []
         claimed_ids: list[str] = []
+        now = time.monotonic()
         for row in rows:
             if self._stop.is_set():
                 return
             engagement_id = str(row.get("engagement_id") or "").strip()
             if not engagement_id:
                 continue
+            interval = self._engagement_poll_interval.get(
+                engagement_id, self.config.poll_interval_seconds
+            )
+            last_poll = self._engagement_last_poll_at.get(engagement_id, 0.0)
+            if now - last_poll < interval:
+                continue
+            self._engagement_last_poll_at[engagement_id] = now
             self._set_state(active_engagement_id=engagement_id)
             try:
                 summaries, poll_tasks = self._run_engagement_workers(
                     client,
                     engagement_id=engagement_id,
                     demo_mode=bool(row.get("demo_mode")),
+                )
+                had_work = self._engagement_has_active_work(engagement_id, poll_tasks)
+                self._engagement_poll_interval[engagement_id] = (
+                    self.config.poll_interval_seconds
+                    if had_work
+                    else self._ENGAGEMENT_IDLE_POLL_INTERVAL
                 )
                 self._set_state(
                     claimed_count=self._state_value("claimed_count") + sum(item.claimed_count for item in summaries),
@@ -837,6 +860,21 @@ class AgentWorkerDaemon:
                 trace=_TaskExecutionTrace(stage="daemon_worker"),
             ) from exc
 
+    def _engagement_has_active_work(self, engagement_id: str, tasks: Any) -> bool:
+        """True when the engagement still has claimable/running tasks or live
+        worker futures; used by the poll partition to choose the cadence."""
+        rows = [item for item in tasks if isinstance(item, dict)] if isinstance(tasks, list) else []
+        if any(_is_real_ready_task(item) or str(item.get("status") or "").lower() == "running" for item in rows):
+            return True
+        with self._pool_lock:
+            for (eng, _run_id), future in self._run_futures.items():
+                if eng == engagement_id and not future.done():
+                    return True
+            active = self._engagement_futures.get(engagement_id, set())
+            if any(not future.done() for future in active):
+                return True
+        return False
+
     def _continue_authoritative_graphs(self, client: UrlLibJsonHttpClient, *, engagement_id: str, tasks: tuple[Any, ...]) -> None:
         if not tasks:
             return
@@ -965,13 +1003,13 @@ class AgentWorkerDaemon:
         if not statuses <= terminal:
             print(f"[daemon] idle-advance {engagement_id}: non-terminal {sorted(statuses)}", flush=True)
             return
-        now = time.monotonic()
-        cooldown = 120.0 if self._last_idle_graph_advance_noop else 15.0
-        elapsed = now - self._last_idle_graph_advance_at
+        noop = self._last_idle_graph_advance_noop.get(engagement_id, True)
+        cooldown = 120.0 if noop else 15.0
+        elapsed = now - self._last_idle_graph_advance_at.get(engagement_id, 0.0)
         if elapsed < cooldown:
             print(
                 f"[daemon] idle-advance {engagement_id}: cooldown {elapsed:.1f}/{cooldown:.0f}s "
-                f"noop={self._last_idle_graph_advance_noop}",
+                f"noop={noop}",
                 flush=True,
             )
             return
@@ -990,7 +1028,7 @@ class AgentWorkerDaemon:
         except Exception as exc:  # noqa: BLE001 - one advance failure must not break the poll
             print(f"[daemon] idle-advance {engagement_id}: graph:run failed: {type(exc).__name__}: {exc}", flush=True)
             return
-        self._last_idle_graph_advance_at = now
+        self._last_idle_graph_advance_at[engagement_id] = now
         executed = 0
         metrics = response.get("metrics") if isinstance(response, dict) else None
         if isinstance(metrics, dict):
@@ -1003,7 +1041,7 @@ class AgentWorkerDaemon:
                 for item in materializations
                 if isinstance(item, dict)
             )
-        self._last_idle_graph_advance_noop = executed <= 0 and created <= 0
+        self._last_idle_graph_advance_noop[engagement_id] = executed <= 0 and created <= 0
 
     def _set_state(self, **changes: Any) -> None:
         with self._lock:

@@ -161,3 +161,41 @@ def test_claim_next_never_claims_projections():
     )
     assert claimed is not None and claimed.task_id == "real"
     assert "proj" in skipped
+
+
+def test_engagement_has_active_work_ready_or_running():
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
+    ready = [_task(status="ready", source="agent_framework_service_handler", owner="agent_worker")]
+    running = [_task(status="running", source="agent_framework_service_handler", owner="agent_worker")]
+    terminal = [_task(status="completed", source="agent_framework_service_handler", owner="agent_worker")]
+    assert daemon._engagement_has_active_work("eng-1", ready) is True
+    assert daemon._engagement_has_active_work("eng-1", running) is True
+    assert daemon._engagement_has_active_work("eng-1", terminal) is False
+    assert daemon._engagement_has_active_work("eng-1", []) is False
+
+
+def test_engagement_has_active_work_detects_live_futures():
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
+    daemon._pool = ThreadPoolExecutor(max_workers=1)
+    gate = threading.Event()
+
+    def slow():
+        gate.wait(2.0)
+        return "done"
+
+    future = daemon._pool.submit(slow)
+    daemon._engagement_futures.setdefault("eng-live", set()).add(future)
+    try:
+        assert daemon._engagement_has_active_work("eng-live", []) is True
+        gate.set()
+        future.result(timeout=2.0)
+        assert daemon._engagement_has_active_work("eng-live", []) is False
+    finally:
+        daemon._pool.shutdown(wait=True)
