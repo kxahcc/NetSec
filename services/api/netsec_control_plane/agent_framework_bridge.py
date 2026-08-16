@@ -620,6 +620,41 @@ def _auto_resolve_candidate_assets(
         )
 
 
+def _stage2_eligible_asset_ids(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    state: NetSecAgentGlobalState,
+) -> tuple[str, ...]:
+    """Resolve the asset set an open_mode Stage 2 target-selection gate must
+    select.
+
+    Preference order: the exact ``eligible_asset_ids`` persisted with the
+    gate's action request -> ``stage2_ready_asset_ids`` metadata -> approved
+    assets.  Returning an empty tuple means no eligible target exists and the
+    gate must stay parked instead of selecting nothing.
+    """
+    for event in reversed(store.list_events(engagement_id)):
+        if event.event_type != "action_request.created":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        action = payload.get("action_request")
+        if not isinstance(action, dict):
+            continue
+        resume_payload = action.get("resume_payload")
+        if not isinstance(resume_payload, dict):
+            continue
+        if resume_payload.get("interrupt_id") != "select_stage2_targets":
+            continue
+        ids = tuple(_strings(resume_payload.get("eligible_asset_ids")))
+        if ids:
+            return ids
+    metadata = state.metadata if isinstance(state.metadata, dict) else {}
+    ids = tuple(_strings(metadata.get("stage2_ready_asset_ids")))
+    if ids:
+        return ids
+    return tuple(state.approved_asset_ids)
+
+
 def _auto_resume_open_mode_gates(
     *,
     store: ControlPlaneStore,
@@ -706,6 +741,27 @@ def _auto_resume_open_mode_gates(
                 "checkpoint_id": checkpoint.checkpoint_id,
             }
         )
+        if "select_stage2_targets" in interrupt_ids:
+            # The gate decision must be converted into a durable target
+            # selection; otherwise selected_target_ids stays empty and the
+            # target_selection handler repeatedly completes without ever
+            # materializing a Host handoff.
+            eligible = _stage2_eligible_asset_ids(store, engagement_id, resumed.final_state)
+            already_selected = bool(
+                _latest_selected_target_ids((), store.list_events(engagement_id))
+            )
+            if eligible and not already_selected:
+                try:
+                    store.select_targets(
+                        engagement_id,
+                        eligible,
+                        actor_id="runtime_dispatcher",
+                        reason="open_mode autonomous Stage 2 target selection",
+                    )
+                except Exception:
+                    # Quota/approval failures surface in later authoritative
+                    # handler runs; do not abort the resume chain here.
+                    pass
         merged_node_runs.extend(resumed.node_runs)
         merged_checkpoints.extend(resumed.checkpoints)
         merged_notes.append(
