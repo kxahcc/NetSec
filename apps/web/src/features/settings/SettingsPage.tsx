@@ -1,4 +1,5 @@
 import { UserManagementPanel } from "../auth/UserManagementPanel";
+import { useAuth } from "../auth/auth-context";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Card, Menu, Space } from "antd";
@@ -27,7 +28,10 @@ import { MODEL_AGENT_ROLES, storageBackendLabel } from "./settings-support";
 import type { SettingsPageProps } from "./settings-types";
 
 export function SettingsPage(props: SettingsPageProps) {
+  const { user: currentUser } = useAuth();
+  const isAdmin = !currentUser || currentUser.role === "admin";
   const {
+
     L,
     t,
     locale,
@@ -202,7 +206,10 @@ export function SettingsPage(props: SettingsPageProps) {
       detail: health?.status === "ok" ? L("generated.apiContractVerified") : L("generated.checkApiUrl"),
     },
   ];
-  const sectionItems = setupSections.map((section) => ({
+  const visibleSections = isAdmin
+    ? setupSections
+    : setupSections.filter((section) => !["settings-governance", "settings-intel"].includes(section.id));
+  const sectionItems = visibleSections.map((section) => ({
     key: section.id,
     label: (
       <span className="settings-nav-label">
@@ -289,8 +296,8 @@ export function SettingsPage(props: SettingsPageProps) {
             {activeSection === "settings-subagents" ? <SubagentSettings /> : null}
             {activeSection === "settings-archived" ? <ArchivedConversationsCard /> : null}
             {activeSection === "settings-project-memory" ? <ProjectMemoryCard /> : null}
-            {activeSection === "settings-governance" ? <GovernancePanel L={L} runAction={runAction} /> : null}
-            {activeSection === "settings-intel" ? <IntelligenceGovernancePanel /> : null}
+            {isAdmin && activeSection === "settings-governance" ? <GovernancePanel L={L} runAction={runAction} /> : null}
+            {isAdmin && activeSection === "settings-intel" ? <IntelligenceGovernancePanel /> : null}
           </main>
         </div>
       </Card>
