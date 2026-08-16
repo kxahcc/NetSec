@@ -526,7 +526,7 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 
 1. **确定性基线**（`configs/cve-curated.json`，离线零成本）：审核过的组件→版本→CVE 映射，覆盖常见靶场与高频组件（jQuery、Apache HTTPD、OpenSSH、PHP、Nginx、Tomcat、Spring Boot、Log4j、OpenSSL、Solr、bash、Struts2、phpunit、WebLogic 等）；
 2. **外部情报源**：`cve` MCP 连接器（CIRCL/NVD/OSV/EPSS/AttackerKB 等）与知识库 CVE 文档；
-3. **自维护学习**：外部查询命中基线未收录的组件→版本→CVE 时，系统自动写入运行时学习库（`runtime/state/cve-learned.json`）作为候选；admin 审核批准后进入确定性基线，后续同一组件的查询离线即可命中。基线因此随真实使用自动增长，不需要为每个新组件手写补丁。
+3. **自维护学习**：外部查询命中基线未收录的组件→版本→CVE 时，系统自动写入运行时学习库（`runtime/state/cve-learned.json`）作为候选；admin 在“设置 > 情报治理”审核，批准后并入确定性基线，后续同一组件的查询离线即可命中。`configs/cve-curated.json` 是唯一权威数据文件，代码不携带内嵌副本；基线因此随真实使用自动增长，不需要为每个新组件手写补丁。
 
 查询按 engagement 缓存 24 小时；已知漏洞候选进入通道验证队列并标记高优先级。
 
@@ -536,13 +536,15 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 
 ### 8.1.2 漏洞类 payload 库（自维护）
 
-`payload_generate` 提供按漏洞类（SQLi/XSS/命令注入/SSTI/路径穿越/XXE/SSRF/开放重定向/上传/IDOR/JWT）生成的有界 payload 集（带 url/upper/unicode 编码变体），作为 Agent 组合测试的通用起点；真正的上下文定制由 Agent 结合工具自行构造（实测：Shellshock 的 `() { :; }`、JNDI 的 `${jndi:ldap://...}` 均由模型自主生成，不在库内）。payload 基线为数据文件（`configs/payload-library.json`），运行时有效的新 payload 可沉淀为学习候选（`runtime/state/payload-learned.json`），admin 审批后固化进基线——与 CVE 基线同一“审批即基线”语义，系统随真实使用自增长。
+`payload_generate` 提供按漏洞类（SQLi/XSS/命令注入/SSTI/路径穿越/XXE/SSRF/开放重定向/上传/IDOR/JWT）生成的有界 payload 集（带 url/upper/unicode 编码变体），作为 Agent 组合测试的通用起点；真正的上下文定制由 Agent 结合工具自行构造（实测：Shellshock 的 `() { :; }`、JNDI 的 `${jndi:ldap://...}` 均由模型自主生成，不在库内）。payload 基线为数据文件（`configs/payload-library.json`），是唯一权威源，代码不携带内嵌副本。Agent 在通道验证中给出 `confirmed` 且记录实际 payload 的结果时，worker 自动抽取为学习候选（`runtime/state/payload-learned.json`）；admin 也可在“设置 > 情报治理”手动提交；批准后固化进基线——与 CVE 基线同一“审批即基线”语义，系统随真实使用自增长，无需为每个新 payload 改代码。
 
 候选准入由服务端统一把关：CVE 学习候选要求合法 `CVE-YYYY-\d{4,}` 编号与合理组件名；Payload 候选拒绝空值/控制字符/退化重复，且与基线去重。审批操作在 Web“设置 > 情报治理”面板完成（admin 可见：候选列表、来源、时间与批准/拒绝）。
 
 ### 8.2 工具注册表与执行治理
 
 **注册表契约**：`configs/tool-registry.yaml` 声明经过审核的 adapter contract——语义参数、目标类型、阶段、风险、超时、parser、重试与动态策略；未注册二进制不会成为结构化 Tool，避免模型调用幻影工具。
+- 模型计价：以 LiteLLM 随包价目表为主（`LITELLM_LOCAL_MODEL_COST_MAP=true` 离线使用，升级 litellm 即随包更新价格）；`configs/model-pricing.json` 兜底未收录模型，`runtime/config/model-pricing.json` 支持深合并覆盖。Web 模型选择器与计价目录同步（仅暴露在售模型，常见模型可选手填兼容）；已退役/遗留模型移入 configs/model-pricing-archive.json 归档，仅用于历史运行成本归因，不进入选择器。
+- 策略数据外化：`configs/tool-policy.yaml`（工具优先序/节点禁用前缀/工具提示）、`configs/model-hints.yaml`（节点 fast/strong 模型提示）、`configs/skill-family-rules.yaml`（Skill 推荐规则）、`configs/stage-gates.yaml`（阶段质量门）均为数据文件，代码不再携带内嵌副本，环境变量可覆盖路径。
 
 **双通道治理**：工具执行分两条路径——确定性 bootstrap 通道（无 LLM 判断的自动通道，声明式命令策略，失败输出 `failure_class` 与 `repair_hint`）；LLM 驱动通道（模型通过原生适配器与通用 shell 执行，由 PolicyEngine、RoE 与一次性 Gate 决定放行）。只读工具同轮以有界线程池并行执行并保持顺序与事件语义；写/门禁工具保持串行。
 
@@ -1113,7 +1115,7 @@ Knowledge：上传/URL 导入的文档按请求用户绑定 owner（`global` / `
 - 审计与限速：登录失败按用户名+IP 滑动窗口限速（默认 10 次/15 分钟，可配置）；`auth.*` 事件（登录/失败/登出/注册/用户创建/更新/删除/会话吊销）写入 append-only `runtime/state/auth-audit.jsonl`，admin 通过 `GET /auth/audit` 查询；admin 可吊销任意用户全部会话。
 
 
-## 14. Benchmark 能力验证（黑盒赛道）
+## 24. Benchmark 能力验证（黑盒赛道）
 
 系统以黑盒安全 Benchmark 的成功率为能力标尺，规划与记录见 `docs/v2/黑盒Benchmark规划.md` 与 `docs/v2/benchmark-runs/`：
 
