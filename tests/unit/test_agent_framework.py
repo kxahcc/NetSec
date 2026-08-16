@@ -8455,6 +8455,42 @@ def test_web_verdict_minimum_effort_and_mode_change_request_are_enforced() -> No
     assert escalated["metadata"]["mode_change_request"]["target_mode"] == "manual_review"
 
 
+def test_observation_updates_as_list_does_not_crash_final_response_normalization() -> None:
+    """The model may emit observation_updates as a list of objects instead of
+    a mapping.  A strict `(parsed.get(...) or {}).get(...)` raised
+    AttributeError during model_response_processing and forced the worker
+    into a retry loop; a non-dict shape must be treated as empty instead."""
+    from netsec_control_plane.agent_worker_runner import _normalize_final_agent_response
+
+    envelope = {
+        "node_id": "host_handoff",
+        "node_phase": "host_handoff",
+        "response_language": "en-US",
+    }
+    task = {"task_id": "task-handoff", "agent_role": "host_handoff", "worker_kind": "host_handoff"}
+    normalized = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "Handoff prepared",
+            "observation_updates": [
+                {"web_access_validations": [{"verdict": "confirmed", "payload": "x"}]},
+                {"validation_results": []},
+            ],
+            "web_access_validations": [
+                {"verdict": "confirmed", "payload": "SELECT 1", "payload_class": "sqli"}
+            ],
+        },
+        message={"role": "assistant", "content": "{}"},
+        envelope=envelope,
+        task=task,
+    )
+    # The list-shaped observation_updates must not raise; the top-level
+    # web_access_validations lane still contributes its confirmed payload.
+    assert normalized["status"] == "completed"
+    learned = normalized.get("metadata", {}).get("learned_payloads", ())
+    assert any(str(item.get("value") or "") == "SELECT 1" for item in learned)
+
+
 def test_skill_loader_generation_input_is_stable_across_skill_ref_growth():
     """skill_refs grows after every skill_loader completion; if it feeds the
     dedupe key the daemon re-creates the whole Stage 1 generation every graph
