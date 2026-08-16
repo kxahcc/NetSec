@@ -1868,8 +1868,13 @@ def _graph_runtime_task_generation_inputs(
     inputs: dict[str, object] = {}
     if spec.worker_kind in {"evidence_judge", "skill_distiller", "report_generation"}:
         inputs["evidence_refs"] = list(global_state.evidence_refs)
+    # skill_refs grow every time a skill_loader worker completes, so keying
+    # skill_loader identity on them made the daemon re-materialize the whole
+    # Stage 1 generation on every graph pass (24+ duplicate workers per run).
+    # The load decision is stable per assessment; explicit skill additions
+    # should be signaled as a new intent instead of leaking into the key.
     if spec.worker_kind == "skill_loader":
-        inputs["skill_refs"] = list(global_state.skill_refs)
+        inputs["web_assessment_id"] = global_state.web_assessment_id
     if spec.worker_kind == "safe_validation":
         inputs["web_assessment_id"] = global_state.web_assessment_id
     return inputs

@@ -8438,3 +8438,59 @@ def test_web_verdict_minimum_effort_and_mode_change_request_are_enforced() -> No
     assert escalated["status"] == "waiting_user"
     assert escalated["blocker"] == "mode_change_request_pending"
     assert escalated["metadata"]["mode_change_request"]["target_mode"] == "manual_review"
+
+
+def test_skill_loader_generation_input_is_stable_across_skill_ref_growth():
+    """skill_refs grows after every skill_loader completion; if it feeds the
+    dedupe key the daemon re-creates the whole Stage 1 generation every graph
+    pass (24+ duplicate workers in the Shellshock run)."""
+    from types import SimpleNamespace
+    from netsec_control_plane.agent_framework_bridge import (
+        _graph_runtime_task_dedupe_key,
+        _graph_runtime_task_generation_inputs,
+    )
+
+    class _Call:
+        node_id = "web_surface_assessment"
+        title = "Web/API surface assessment"
+        netsec_service = "x"
+
+    base_state = SimpleNamespace(
+        engagement_id="eng-1",
+        branch_id="main",
+        scope_snapshot_id="scope-1",
+        web_assessment_id="assess-1",
+        skill_refs=["skill-a", "skill-b"],
+        evidence_refs=("ev-1",),
+    )
+    grown_state = SimpleNamespace(
+        engagement_id="eng-1",
+        branch_id="main",
+        scope_snapshot_id="scope-1",
+        web_assessment_id="assess-1",
+        skill_refs=["skill-a", "skill-b", "skill-c", "skill-d"],
+        evidence_refs=("ev-1", "ev-2"),
+    )
+    spec = SimpleNamespace(
+        worker_kind="skill_loader",
+        agent_role="web_asset_intelligence",
+        target_asset_ids=("t1",),
+        host_run_id=None,
+    )
+    base_key = _graph_runtime_task_dedupe_key(_Call(), base_state, spec)
+    grown_key = _graph_runtime_task_dedupe_key(_Call(), grown_state, spec)
+    assert base_key == grown_key
+    inputs = _graph_runtime_task_generation_inputs(grown_state, spec)
+    assert "skill_refs" not in inputs
+    assert inputs.get("web_assessment_id") == "assess-1"
+
+    # evidence-consuming terminal nodes still version by evidence set
+    judge_spec = SimpleNamespace(
+        worker_kind="evidence_judge",
+        agent_role="web_asset_intelligence",
+        target_asset_ids=("t1",),
+        host_run_id=None,
+    )
+    assert _graph_runtime_task_dedupe_key(_Call(), base_state, judge_spec) != _graph_runtime_task_dedupe_key(
+        _Call(), grown_state, judge_spec
+    )
