@@ -3,6 +3,7 @@ import { Button, Card, Flex, Space, Typography } from "antd";
 import type { ComponentProps } from "react";
 
 import { GraphRuntimeTraceCard } from "../../components/graph-runtime-trace-card";
+import { useAuth } from "../auth/auth-context";
 import { SessionCockpitCard } from "../../components/session-cockpit";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
 import { Badge, Empty, Panel } from "../../components/ui";
@@ -52,6 +53,9 @@ interface TaskCenterPageProps {
   shortStatusLabel: (status?: string) => string;
   sessionCockpitProps: SessionCockpitCardProps;
 }
+
+  const { user: currentUser } = useAuth();
+  const isAdmin = !currentUser || currentUser.role === "admin";
 
 export function TaskCenterPage({
   L,
@@ -266,10 +270,12 @@ export function TaskCenterPage({
         </Panel>
       ) : null}
 
+      {isAdmin ? (
       <AdvancedSection title={L("generated.developerDiagnostics")} description={L("generated.inspectRawLanggraphCheckpointsRuntimeSchedulingAndSessionRecoveryState")} className="span-12 runtime-advanced-section">
         <GraphRuntimeTraceCard L={L} latestRun={latestAgentGraphRun} runs={agentGraphRuns} onOpenGates={onOpenCockpit} />
         <SessionCockpitCard {...sessionCockpitProps} />
       </AdvancedSection>
+      ) : null}
     </>
   );
 }
