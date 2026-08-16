@@ -431,8 +431,11 @@ class KnowledgeCitationVerificationRequest(BaseModel):
     source_id: str = Field(min_length=1, max_length=160)
     version: str = Field(min_length=1, max_length=96)
     chunk_id: str = Field(min_length=1, max_length=220)
-    content_sha256: str = Field(min_length=64, max_length=64)
-    text_sha256: str = Field(min_length=64, max_length=64)
+    # Hash fields are optional: an Agent citing a loaded chunk may not carry
+    # the exact sha256 back. Existence/version verification still works; hash
+    # verification is enforced only when the caller supplies the value.
+    content_sha256: str | None = Field(default=None, min_length=64, max_length=64)
+    text_sha256: str | None = Field(default=None, min_length=64, max_length=64)
 
 
 class KnowledgeCitationVerificationResponse(BaseModel):

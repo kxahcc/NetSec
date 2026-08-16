@@ -1457,9 +1457,9 @@ class KnowledgeSqlCatalogStore:
             )
         if source.status is not KnowledgeStatus.ACTIVE:
             reasons.append(f"source_status:{source.status.value}")
-        if source.content_sha256 != request.content_sha256:
+        if request.content_sha256 and source.content_sha256 != request.content_sha256:
             reasons.append("content_hash_mismatch")
-        if chunk.text_sha256 != request.text_sha256:
+        if request.text_sha256 and chunk.text_sha256 != request.text_sha256:
             reasons.append("chunk_hash_mismatch")
         ttl_state = source.ttl_state()
         if ttl_state == "expired":

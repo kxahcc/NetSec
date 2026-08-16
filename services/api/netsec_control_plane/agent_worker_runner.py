@@ -3615,35 +3615,66 @@ class _TaskToolRuntime:
                     request_arguments=arguments,
                 )
             if tool_id == "agent_finish":
-                response = self.client.post_json(
-                    f"{base}/agents/{quote(current_agent_id, safe='')}:finish",
-                    {
-                        "agent_id": current_agent_id,
-                        "result_summary": str(arguments.get("result_summary") or arguments.get("summary") or ""),
-                        "findings": [
-                            str(item)
-                            for item in (arguments.get("findings") or ())
-                            if str(item).strip()
-                        ],
-                        "success": bool(arguments.get("success", True)),
-                        "report_to_parent": bool(arguments.get("report_to_parent", True)),
-                        "final_recommendations": [
-                            str(item)
-                            for item in (arguments.get("final_recommendations") or arguments.get("recommendations") or ())
-                            if str(item).strip()
-                        ],
-                        # 2.4: pass the child's evidence namespace refs for
-                        # parent acceptance/merge (validated by the control
-                        # plane against the child's evidence_namespace).
-                        "evidence_refs": [
-                            str(item)
-                            for item in (arguments.get("evidence_refs") or ())
-                            if str(item).strip()
-                        ][:128],
-                        "accept_evidence": bool(arguments.get("accept_evidence", True)),
-                        "actor_id": self.config.actor_id,
-                    },
-                )
+                try:
+                    response = self.client.post_json(
+                        f"{base}/agents/{quote(current_agent_id, safe='')}:finish",
+                        {
+                            "agent_id": current_agent_id,
+                            "result_summary": str(arguments.get("result_summary") or arguments.get("summary") or ""),
+                            "findings": [
+                                str(item)
+                                for item in (arguments.get("findings") or ())
+                                if str(item).strip()
+                            ],
+                            "success": bool(arguments.get("success", True)),
+                            "report_to_parent": bool(arguments.get("report_to_parent", True)),
+                            "final_recommendations": [
+                                str(item)
+                                for item in (arguments.get("final_recommendations") or arguments.get("recommendations") or ())
+                                if str(item).strip()
+                            ],
+                            # 2.4: pass the child's evidence namespace refs for
+                            # parent acceptance/merge (validated by the control
+                            # plane against the child's evidence_namespace).
+                            "evidence_refs": [
+                                str(item)
+                                for item in (arguments.get("evidence_refs") or ())
+                                if str(item).strip()
+                            ][:128],
+                            "accept_evidence": bool(arguments.get("accept_evidence", True)),
+                            "actor_id": self.config.actor_id,
+                        },
+                    )
+                except HTTPError as exc:
+                    # Embedded worker tasks are not always registered as
+                    # agent-graph subagents. Treat "unknown agent" as a
+                    # local-completion signal instead of a hard tool failure:
+                    # the model should emit the node contract directly, which
+                    # is the real completion path for these tasks.
+                    body = ""
+                    try:
+                        body = exc.read().decode("utf-8", errors="replace")
+                    except Exception:  # noqa: BLE001
+                        body = ""
+                    # UrlLibJsonHttpClient._raise_with_body re-raises the
+                    # HTTPError with the response body folded into reason
+                    # (its fp is already consumed), so check both sources.
+                    reason = str(getattr(exc, "reason", "") or "")
+                    if exc.code == 400 and ("unknown agent" in body or "unknown agent" in reason):
+                        return self._synthetic_result(
+                            tool_id=tool_id,
+                            status="success",
+                            summary=(
+                                "agent_finish is not required for this embedded worker task "
+                                "(no agent-graph subagent registration). Emit the node completion "
+                                "contract directly as the final response."
+                            ),
+                            stdout={"local_completion": True},
+                            stderr="",
+                            command=("agent-graph", tool_id),
+                            request_arguments=arguments,
+                        )
+                    raise
                 return self._synthetic_result(
                     tool_id=tool_id,
                     status="success",
@@ -3932,8 +3963,12 @@ class _TaskToolRuntime:
             if tool_id == "knowledge_verify_citation":
                 payload = {
                     key: _required_knowledge_argument(arguments, key, tool_id)
-                    for key in ("source_id", "version", "chunk_id", "content_sha256", "text_sha256")
+                    for key in ("source_id", "version", "chunk_id")
                 }
+                for key in ("content_sha256", "text_sha256"):
+                    value = str(arguments.get(key) or "").strip()
+                    if value:
+                        payload[key] = value
                 return self.client.post_json("/knowledge/citations:verify", payload)
             if tool_id == "knowledge_get_document_metadata":
                 source_id = _required_knowledge_argument(arguments, "source_id", tool_id)
@@ -10151,6 +10186,12 @@ def _tool_result_is_error(result: Any) -> bool:
         return bool(raw.get("isError"))
     output = getattr(result, "output", None)
     status = str(getattr(output, "status", "") or "").lower()
+    # Soft terminal states are observations, not failures: blocked (policy /
+    # retrieval guard / gate), skipped and waiting_user carry a reason the
+    # model should act on without burning retry turns or inflating failure
+    # stats. Only explicit error states count as tool failure.
+    if status in {"blocked", "skipped", "waiting_user", "waiting_agent"}:
+        return False
     return status not in {"success", "ok", "dry_run"}
 
 

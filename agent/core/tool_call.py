@@ -250,6 +250,12 @@ def _argument_json_candidates(text: str) -> list[str]:
         repaired_object = _escape_invalid_json_string_backslashes(text[first : last + 1])
         if repaired_object != text[first : last + 1]:
             candidates.append(repaired_object)
+    # Models frequently paste multi-line narrative (especially a "reason"
+    # field) with bare newlines inside a JSON string. JSON forbids raw
+    # newlines there; escape them so the object parses.
+    repaired_newlines = _escape_bare_newlines_in_json_strings(text)
+    if repaired_newlines != text:
+        candidates.append(repaired_newlines)
     repaired = text.replace("'", '"')
     if repaired != text:
         candidates.append(repaired)
@@ -296,6 +302,45 @@ def _escape_invalid_json_string_backslashes(text: str) -> str:
 
     if escaped:
         result.append("\\")
+    return "".join(result)
+
+
+def _escape_bare_newlines_in_json_strings(text: str) -> str:
+    """Escape raw newlines that appear inside JSON string literals.
+
+    ``json.loads`` rejects a literal line break inside a quoted string. DeepSeek
+    sometimes emits ``"reason": "line one
+line two"`` with a real newline
+    instead of the ``\n`` escape. This scanner walks the text, tracks whether
+    it is inside a string, and replaces bare ``\r``/``\n`` with ``\n``.
+    Newlines outside strings (whitespace between tokens) are legal JSON and are
+    left untouched.
+    """
+    result: list[str] = []
+    in_string = False
+    escaped = False
+    for index, char in enumerate(text):
+        if in_string:
+            if escaped:
+                result.append(char)
+                escaped = False
+                continue
+            if char == "\\":
+                escaped = True
+                result.append(char)
+                continue
+            if char == '"':
+                in_string = False
+                result.append(char)
+                continue
+            if char in ("\r", "\n"):
+                result.append("\\n")
+                continue
+            result.append(char)
+            continue
+        result.append(char)
+        if char == '"':
+            in_string = True
     return "".join(result)
 
 
