@@ -582,14 +582,11 @@ def _required_tool_ids(agent_role: str, current_phase: str, worker_kind: str = "
             "nuclei_safe_templates",
             "browser_verify",
             "browser_session_observe",
-            "payload_generate",
-            "secret_scan_run",
-            "api_contract_plan",
-            "test_identity_read",
             "file_edit_patch",
-            "http_replay_workflow",
             "poc_sandbox_run",
-            *knowledge_tools,
+            "knowledge_search",
+            "knowledge_get_chunk",
+            "knowledge_get_section",
             *skill_tools,
         )
     if agent_role == "host_pentest":
@@ -599,10 +596,18 @@ def _required_tool_ids(agent_role: str, current_phase: str, worker_kind: str = "
             "local_file_read",
             "local_file_write_artifact",
             "file_edit_patch",
-            "http_replay_workflow",
             "poc_sandbox_run",
         )
-        common_intel = (*knowledge_tools, *skill_tools, "cve_lookup")
+        # Long-tail knowledge/skill tools stay discoverable via tool_search;
+        # forcing every citation/graph/metadata schema into every Host call
+        # cost ~25K tokens per turn for tools the model rarely uses.
+        common_intel = (
+            "knowledge_search",
+            "knowledge_get_chunk",
+            "knowledge_get_section",
+            *skill_tools,
+            "cve_lookup",
+        )
         if current_phase in {"host_context_bootstrap", "l1_service_recheck"}:
             return (
                 *bootstrap,
@@ -623,11 +628,8 @@ def _required_tool_ids(agent_role: str, current_phase: str, worker_kind: str = "
                 "zap_active_scan",
                 "hydra_wordlist_brute",
                 "browser_verify",
-                "secret_scan_run",
-                "api_contract_plan",
-                "test_identity_read",
                 # Core approved MCP CVE-intel tools stay visible even when the
-                # 64-tool cap would otherwise push the 117-tool external MCP
+                # 40-tool cap would otherwise push the 117-tool external MCP
                 # catalog out of the initial directory.
                 "external_mcp:cve:attackerkb_assess",
                 "external_mcp:cve:circl_cve",
@@ -653,9 +655,6 @@ def _required_tool_ids(agent_role: str, current_phase: str, worker_kind: str = "
                 "zap_active_scan",
                 "hydra_wordlist_brute",
                 "browser_verify",
-                "secret_scan_run",
-                "api_contract_plan",
-                "test_identity_read",
                 "external_mcp:cve:attackerkb_assess",
                 "external_mcp:cve:circl_cve",
             )
