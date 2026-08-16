@@ -368,6 +368,7 @@ export function KnowledgeDocumentWorkspace() {
       setSelectedDocumentId(result.document.document_id);
       setSelectedVersion(result.version.version);
       refreshKnowledgeInBackground(result.document.document_id);
+      void reconciliationQuery.refetch();
       void message.success(t("knowledge.documents.adoptCompleted"));
     },
     onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.adoptFailed")),
@@ -382,6 +383,7 @@ export function KnowledgeDocumentWorkspace() {
         : api.purgeKnowledgeCatalogSource(target.id, {
             actor_id: "operator",
             confirmation: purgeConfirmation.trim(),
+            reason: `Operator confirmed purge of unmanaged source ${target.id}.`,
           })) as Promise<KnowledgeDocumentPurgeResponse>,
     onSuccess: (result) => {
       setPurgeTarget(null);
@@ -396,6 +398,7 @@ export function KnowledgeDocumentWorkspace() {
       );
       queryClient.removeQueries({ queryKey: netsecQueryKeys.global.knowledgeDocument(result.document_id) });
       refreshKnowledgeInBackground();
+      void reconciliationQuery.refetch();
       void message[result.replica_cleanup_pending ? "warning" : "success"](
         t(result.replica_cleanup_pending ? "knowledge.documents.purgeReplicaPending" : "knowledge.documents.purgeCompleted"),
       );
