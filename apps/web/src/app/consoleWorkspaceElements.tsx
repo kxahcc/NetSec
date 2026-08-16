@@ -419,6 +419,8 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         L={L}
         engagementId={ctx.currentEngagementId}
         runAction={runAction}
+        selectedMissionId={ctx.selectedMissionId}
+        onSelectMission={ctx.setSelectedMissionId}
       />
     ),
     knowledge: (
@@ -506,6 +508,8 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onOpenCockpit={() => openWorkspace("cockpit")}
         onOpenSettings={() => openWorkspace("settings")}
         onOpenReports={() => openWorkspace("reports")}
+        selectedMissionId={ctx.selectedMissionId}
+        onSelectMission={ctx.setSelectedMissionId}
         onRefresh={() =>
           ctx.currentEngagementId &&
           runAction(async () => {

@@ -3,6 +3,7 @@ import { FileTextOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icon
 import { Button, Space } from "antd";
 
 import { HostEvidencePanel, RunRecoveryPanel } from "../../components/host-evidence-board";
+import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { WorkspaceOverview } from "../../components/product-workspace";
 
 type HostEvidencePanelProps = Omit<
@@ -26,6 +27,8 @@ export function HostPage({
   onRefresh,
   hostEvidenceProps,
   runRecoveryProps,
+  selectedMissionId,
+  onSelectMission,
 }: {
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   t: (key: string) => string;
@@ -41,9 +44,15 @@ export function HostPage({
   onRefresh: () => void;
   hostEvidenceProps: HostEvidencePanelProps;
   runRecoveryProps: RunRecoveryPanelProps;
+  selectedMissionId: string;
+  onSelectMission: (missionId: string) => void;
 }) {
   return (
     <>
+      <TaskScopeSwitcher
+        selectedMissionId={selectedMissionId}
+        onSelectMission={onSelectMission}
+      />
       <WorkspaceOverview
         eyebrow={L("generated.stage2.59053351")}
         title={L("generated.hostPentestAndProofLoop")}
