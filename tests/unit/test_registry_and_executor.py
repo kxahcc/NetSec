@@ -1059,6 +1059,41 @@ def test_httpx_probe_supports_cookie_header(tmp_path: Path, monkeypatch: pytest.
     assert "Cookie: iP188UAHhEoDO=abc" in output.command
 
 
+def test_httpx_probe_normalizes_headers_and_drops_invalid_headers_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent.core import executor as executor_module
+
+    monkeypatch.setattr(executor_module, "_httpx_tech_detect_model_missing", lambda: False)
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    store = EvidenceStore(tmp_path)
+    executor = ToolExecutor(store, dry_run=True, registry=registry)
+    tool = registry.get("httpx_probe")
+
+    output = executor.execute(
+        tool,
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall(
+                tool.id,
+                {
+                    "urls_or_hosts": ["https://example.test"],
+                    "headers": {"X-Test": "abc", "X-Another": "def"},
+                    "probes": "-title -headers 'X-Foo: bar' -status-code",
+                },
+            ),
+        ),
+    )
+
+    assert output.status == "dry_run"
+    assert "-H" in output.command
+    assert "X-Test: abc" in output.command
+    assert "X-Another: def" in output.command
+    # The invalid -headers flag and its value are removed from probe flags.
+    assert "-headers" not in output.command
+    assert "-title" in output.command
+    assert "-status-code" in output.command
+
+
 def test_browser_challenge_solve_builds_challenge_command(tmp_path: Path) -> None:
     registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     store = EvidenceStore(tmp_path)

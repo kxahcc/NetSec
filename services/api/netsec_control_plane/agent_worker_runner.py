@@ -10186,6 +10186,12 @@ def _tool_result_is_error(result: Any) -> bool:
         return bool(raw.get("isError"))
     output = getattr(result, "output", None)
     status = str(getattr(output, "status", "") or "").lower()
+    # Soft terminal states are observations, not failures: blocked (policy /
+    # retrieval guard / gate), skipped and waiting_user carry a reason the
+    # model should act on without burning retry turns or inflating failure
+    # stats. Only explicit error states count as tool failure.
+    if status in {"blocked", "skipped", "waiting_user", "waiting_agent"}:
+        return False
     return status not in {"success", "ok", "dry_run"}
 
 

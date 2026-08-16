@@ -8545,3 +8545,29 @@ def test_skill_loader_generation_input_is_stable_across_skill_ref_growth():
     assert _graph_runtime_task_dedupe_key(_Call(), base_state, judge_spec) != _graph_runtime_task_dedupe_key(
         _Call(), grown_state, judge_spec
     )
+
+
+def test_parse_tool_arguments_lenient_repairs_bare_newlines() -> None:
+    from agent.core.tool_call import parse_tool_arguments_lenient
+
+    raw = '{"reason": "Knowledge retrieval node complete: DVWA/Apache stack\nCVE candidates checked", "summary": "ok"}'
+    # note: this is a real newline inside the JSON string (not an escape)
+    raw = raw.replace("\\n", "\n")
+    parsed = parse_tool_arguments_lenient(raw)
+    assert parsed["summary"] == "ok"
+    assert "DVWA/Apache stack" in parsed["reason"]
+    assert "CVE candidates" in parsed["reason"]
+
+
+def test_blocked_tool_status_is_not_treated_as_error() -> None:
+    from types import SimpleNamespace
+    from netsec_control_plane.agent_worker_runner import _tool_result_is_error
+
+    blocked = SimpleNamespace(raw={}, output=SimpleNamespace(status="blocked"))
+    assert _tool_result_is_error(blocked) is False
+
+    skipped = SimpleNamespace(raw={}, output=SimpleNamespace(status="skipped"))
+    assert _tool_result_is_error(skipped) is False
+
+    failed = SimpleNamespace(raw={}, output=SimpleNamespace(status="failed"))
+    assert _tool_result_is_error(failed) is True

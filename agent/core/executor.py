@@ -1972,6 +1972,31 @@ def _build_whatweb_fingerprint(tool: ToolSpec, args: dict[str, Any]) -> list[str
     return command
 
 
+def _httpx_header_args(args: dict[str, Any]) -> list[str]:
+    """Normalize model-supplied headers into ``-H "Name: value"`` strings.
+
+    Models frequently pass headers as a dict, a list of "Name: value"
+    strings, or a list of dicts. httpx itself has no ``-headers`` flag, so
+    without normalization the CLI fails with
+    ``flag provided but not defined: -headers``.
+    """
+    raw = args.get("headers") or args.get("header") or []
+    out: list[str] = []
+    if isinstance(raw, dict):
+        for key, value in raw.items():
+            out.append(f"{key}: {value}")
+    elif isinstance(raw, (list, tuple)):
+        for item in raw:
+            if isinstance(item, dict):
+                for key, value in item.items():
+                    out.append(f"{key}: {value}")
+            else:
+                out.append(str(item))
+    elif str(raw).strip():
+        out.append(str(raw))
+    return out
+
+
 def _build_httpx_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     command = [_binary(tool), "-silent", "-json", "-no-color"]
     # Tech detection downloads a .dit model on first run (huggingface.co).
@@ -1992,11 +2017,23 @@ def _build_httpx_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
             tech_detect = True
         elif lowered == "-td=false":
             tech_detect = False
-    kept_probes = " ".join(
-        part
-        for part in probe_parts
-        if part.lower() not in {"-tech-detect", "-td", "-td=true", "-td=false"}
-    )
+    # httpx has no -headers/-header flag; if the model put header flags in
+    # probes (instead of the headers argument), drop the flag and its value so
+    # the CLI never fails with "flag provided but not defined".
+    filtered_parts: list[str] = []
+    skip_next = False
+    for part in probe_parts:
+        lowered = part.lower()
+        if lowered in {"-headers", "-header", "-hdrs"}:
+            skip_next = True
+            continue
+        if skip_next and not lowered.startswith("-"):
+            skip_next = False
+            continue
+        skip_next = False
+        if lowered not in {"-tech-detect", "-td", "-td=true", "-td=false"}:
+            filtered_parts.append(part)
+    kept_probes = " ".join(filtered_parts)
     note = ""
     if tech_detect and _httpx_tech_detect_model_missing():
         tech_detect = False
@@ -2011,6 +2048,8 @@ def _build_httpx_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     cookie = str(args.get("cookie") or "").strip()
     if cookie:
         command.extend(["-H", f"Cookie: {cookie}"])
+    for header in _httpx_header_args(args):
+        command.extend(["-H", header])
     command.extend(
         [
             "-timeout",
