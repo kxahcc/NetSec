@@ -10268,3 +10268,102 @@ def test_control_plane_api_host_run_agent_task_is_durable(tmp_path: Path) -> Non
     assert any(
         bool((task_row.get("metadata") or {}).get("host_stage_run_agent")) for task_row in snapshot["tasks"]
     )
+
+def test_control_plane_api_open_mode_select_gate_materializes_targets(tmp_path: Path) -> None:
+    """open_mode auto-approval of select_stage2_targets must persist a
+    targets.selected decision so target_selection can materialize a Host
+    handoff (regression: selected_target_ids stayed empty and the graph
+    replayed stage1_summary -> target_selection -> report_recovery forever)."""
+    from netsec_v2_contracts import WebSurface
+
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(
+                langgraph_checkpoint_uri=f"sqlite:///{tmp_path / 'select-gates.sqlite3'}",
+            ),
+        )
+    )
+    engagement_id = "eng-openmode-select-1"
+    committed = client.post(
+        "/operator-intake:commit",
+        json={
+            "message": "Perform authorized Web asset discovery and safe validation on example.test.",
+            "engagement_id": engagement_id,
+            "risk_mode": "open_mode",
+            "seed_candidate_assets": True,
+            "run_initial_discovery": True,
+            "auto_approve_candidates": True,
+        },
+    )
+    assert committed.status_code == 200, committed.text
+    if committed.json()["graph_execution"]["graph_run"]["backend"] != "langgraph":
+        return
+
+    def release(kind: str) -> None:
+        tasks = [
+            event.payload["task"]
+            for event in store.list_events(engagement_id)
+            if event.event_type == "agent_runtime.task_created"
+            and event.payload.get("source") == "agent_framework_service_handler"
+            and event.payload["task"]["worker_kind"] == kind
+        ]
+        for task in tasks:
+            store.append_event(
+                engagement_id,
+                event_type="agent_runtime.task_released",
+                actor="recorded_worker",
+                payload={"task_id": task["task_id"], "status": "completed", "reason": "recorded completion"},
+            )
+
+    release("passive_recon")
+    release("dns_ownership")
+    continued = client.post(
+        f"/engagements/{engagement_id}/agent-framework/graph:run",
+        json={"max_nodes": 16, "actor_id": "recorded_worker", "reason": "continue after discovery"},
+    )
+    assert continued.status_code == 200
+
+    # Simulate completed Web surface assessment: write an assessment that
+    # marks every approved asset as assessed, then complete its worker tasks.
+    approved = [
+        asset
+        for asset in store.list_assets(engagement_id)
+        if str(asset.status.value) == "approved"
+    ]
+    assert approved, "expected approved assets after open-mode auto approval"
+    store.record_web_assessment(
+        engagement_id,
+        web_surface=WebSurface(),
+        asset_ids=tuple(asset.asset_id for asset in approved),
+        actor="recorded_worker",
+    )
+    release("web_surface_assessment")
+    release("technology_waf")
+    release("safe_validation")
+
+    final = client.post(
+        f"/engagements/{engagement_id}/agent-framework/graph:run",
+        json={"max_nodes": 24, "actor_id": "recorded_worker", "reason": "continue after web surface"},
+    )
+    assert final.status_code == 200
+    approvals = [
+        event
+        for event in store.list_events(engagement_id)
+        if event.event_type == "agent_framework.gate_auto_approved"
+        and event.payload.get("node_id") == "target_selection"
+    ]
+    assert approvals, [
+        event.event_type
+        for event in store.list_events(engagement_id)
+        if event.event_type in {"agent_framework.gate_auto_approved", "targets.selected"}
+    ]
+    selected = [
+        event
+        for event in store.list_events(engagement_id)
+        if event.event_type == "targets.selected"
+    ]
+    assert selected
+    selected_ids = set(selected[-1].payload.get("asset_ids") or [])
+    assert selected_ids == {asset.asset_id for asset in approved}
