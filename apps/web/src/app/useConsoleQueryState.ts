@@ -74,6 +74,7 @@ export function useConsoleQueryState({
   const isAssets = activeWorkspace === "assets";
   const isCockpit = activeWorkspace === "cockpit";
   const isRuntime = activeWorkspace === "runtime";
+  const isDeepTest = activeWorkspace === "deeptest";
   const isHost = activeWorkspace === "host";
   const isReports = activeWorkspace === "reports";
   const isScope = activeWorkspace === "scope";
@@ -83,7 +84,7 @@ export function useConsoleQueryState({
   // Cockpit already has an engagement-scoped Mission detail, so fetching this
   // catalog there only adds latency and duplicate requests. Task Center is
   // the one workspace that actually needs the cross-engagement list.
-  const needsGlobalMissionCatalog = isRuntime;
+  const needsGlobalMissionCatalog = isRuntime || isDeepTest;
   const needsMissionDetail = isCockpit || isRuntime || isHost || isReports;
   const needsConversationState = isCockpit || isAssets || isHost || isReports;
   const needsTaskCatalog = isCockpit || isRuntime || isAssets || isHost || isReports;
