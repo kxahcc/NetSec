@@ -208,7 +208,14 @@ class LiteLLMProvider:
             payload["tools"] = tools
             payload["tool_choice"] = tool_choice
         try:
-            stream = litellm.completion(**payload)
+            stream = bounded_stream(
+                litellm.completion(**payload),
+                timeout_seconds=(
+                    float(self.config.timeout_seconds)
+                    if self.config.timeout_seconds is not None
+                    else _DEFAULT_REQUEST_TIMEOUT_SECONDS
+                ),
+            )
             for event in stream:
                 choices = getattr(event, "choices", None) or []
                 if not choices:

@@ -1132,15 +1132,16 @@ class AgentWorkerDaemon:
             if str(task.get("status") or "") != "running":
                 continue
             lease = task.get("lease") or {}
-            if not lease:
-                continue
             updated_raw = str(task.get("updated_at") or "")
             try:
                 updated = datetime.fromisoformat(updated_raw.replace("Z", "+00:00"))
             except Exception:  # noqa: BLE001 - unparseable timestamps are ignored
                 continue
             age = (now - updated).total_seconds()
-            if age <= stale_seconds:
+            # A running task without a lease is a zombie (worker died before
+            # attaching a durable lease); release it after a shorter window.
+            zombie = not lease
+            if (zombie and age <= 300.0) or (not zombie and age <= stale_seconds):
                 continue
             task_id = str(task.get("task_id") or "")
             if not task_id:
