@@ -109,19 +109,22 @@ export function TaskCenterPage({
     staleTime: 30_000,
   });
   const engagements = engagementsData?.engagements || [];
-  const projectByEngagement = new Map<string, string>(
-    engagements.map((item) => [item.engagement_id, projectDisplayTitle(item)] as const),
-  );
-  const showProjectsOnly = missionTypeFilter === "proj";
-  const filteredProjects =
-    projectFilter === "all" ? engagements : engagements.filter((item) => item.engagement_id === projectFilter);
-  const filteredMissions = missions.filter((mission) => {
-    if (showProjectsOnly) return false;
-    if (projectFilter !== "all" && mission.engagement_id !== projectFilter) return false;
-    if (missionTypeFilter !== "all" && mission.mission_type !== missionTypeFilter) return false;
-    if (missionStatusFilter !== "all" && mission.status !== missionStatusFilter) return false;
-    return true;
+  const leftProjects = engagements.filter((project) => {
+    if (missionTypeFilter === "all" || missionTypeFilter === "proj") return true;
+    return missions.some(
+      (mission) => mission.engagement_id === project.engagement_id && mission.mission_type === missionTypeFilter,
+    );
   });
+  const activeProjectId = projectFilter !== "all" ? projectFilter : leftProjects[0]?.engagement_id || "";
+  const activeProject = engagements.find((engagement) => engagement.engagement_id === activeProjectId) || null;
+  const activeProjectMissions = activeProject
+    ? missions.filter(
+        (mission) =>
+          mission.engagement_id === activeProject.engagement_id &&
+          (missionTypeFilter === "all" || missionTypeFilter === "proj" || mission.mission_type === missionTypeFilter) &&
+          (missionStatusFilter === "all" || mission.status === missionStatusFilter),
+      )
+    : [];
 
   const { user: currentUser } = useAuth();
   const isAdmin = !currentUser || currentUser.role === "admin";
@@ -194,6 +197,54 @@ export function TaskCenterPage({
     });
   }
 
+  function handleRenameMission(mission: Mission) {
+    const full = missionProductTitle(mission, L);
+    const match = full.match(/^(ASM|Host)\s*·\s*(.*)$/);
+    const prefix = match ? match[1] : "";
+    const rest = match ? match[2] : full;
+    Modal.confirm({
+      title: L("generated.renameConversation"),
+      content: (
+        <>
+          <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
+            {L("generated.renamePrefixLocked")}
+          </Typography.Paragraph>
+          <Space.Compact style={{ width: "100%" }}>
+            <Input disabled value={prefix ? `${prefix} ·` : ""} style={{ width: prefix ? 92 : 0 }} />
+            <Input defaultValue={rest} maxLength={200} id="task-mission-rename-input" />
+          </Space.Compact>
+        </>
+      ),
+      okText: L("generated.confirmAction"),
+      cancelText: L("common.cancel"),
+      onOk: async () => {
+        const input = document.getElementById("task-mission-rename-input") as HTMLInputElement | null;
+        const nextRest = input?.value?.trim();
+        if (!nextRest || !mission.primary_conversation_id) return;
+        const nextTitle = prefix ? `${prefix} · ${nextRest}` : nextRest;
+        await api.renameConversation(mission.primary_conversation_id, nextTitle);
+        await queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
+        onRefresh();
+      },
+    });
+  }
+
+  function handleArchiveMission(mission: Mission) {
+    if (!mission.primary_conversation_id) return;
+    Modal.confirm({
+      title: L("generated.deleteConversation"),
+      content: L("generated.deleteMissionConfirm", { value1: missionProductTitle(mission, L) }),
+      okButtonProps: { danger: true },
+      okText: L("generated.delete"),
+      cancelText: L("generated.cancel.68f563da"),
+      onOk: async () => {
+        await api.archiveConversation(mission.primary_conversation_id);
+        await queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
+        onRefresh();
+      },
+    });
+  }
+
   function handleDeleteProject(engagement: EngagementSummary) {
     Modal.confirm({
       title: L("scope.deleteProject"),
@@ -236,16 +287,6 @@ export function TaskCenterPage({
         <Space style={{ marginBottom: 12 }} wrap>
           <Select
             size="small"
-            style={{ width: 180 }}
-            value={projectFilter}
-            onChange={onProjectFilterChange}
-            options={[
-              { value: "all", label: L("generated.allProjects") },
-              ...[...projectByEngagement.entries()].map(([engagementId, label]) => ({ value: engagementId, label })),
-            ]}
-          />
-          <Select
-            size="small"
             style={{ width: 140 }}
             value={missionTypeFilter}
             onChange={setMissionTypeFilter}
@@ -270,129 +311,144 @@ export function TaskCenterPage({
             ]}
           />
         </Space>
-        {filteredProjects.length ? (
-          <div className="project-list" style={{ display: "grid", gap: 10, marginBottom: 14 }}>
-            {filteredProjects.map((project) => {
-              const selected = projectFilter === project.engagement_id;
-              const missionCount = missions.filter((mission) => mission.engagement_id === project.engagement_id).length;
-              return (
-                <div className="project-list-item" role="listitem" key={project.engagement_id}>
-                  <Card className={`project-card mission-card ${selected ? "selected" : ""}`} size="small">
-                    <Flex className="mission-card-layout" justify="space-between" align="center" gap={20}>
-                      <Button
-                        type="text"
-                        className="mission-card-main"
-                        onClick={() => runAction(() => onSelectEngagement(project.engagement_id), L("generated.openProjectFailed"))}
-                      >
-                        <Flex align="center" gap={10} wrap>
-                          <Title level={5}>{projectDisplayTitle(project)}</Title>
-                          <Badge tone="processing">{projTaskTitle(project)}</Badge>
-                        </Flex>
-                        <Tooltip title={project.engagement_id}>
-                          <Text type="secondary" style={{ cursor: "help" }}>{projTaskTitle(project)}</Text>
-                        </Tooltip>
-                        <Space size={14} wrap className="mission-card-meta">
-                          <Badge tone="neutral">{project.current_phase}</Badge>
-                          <Badge tone="neutral">{riskModeLabel(project.scope_snapshot?.risk_mode)}</Badge>
-                          {Boolean(project.scope_snapshot?.benchmark_mode) ? <Badge tone="warn">Benchmark</Badge> : null}
-                          <Text type="secondary">{L("scope.projectCreatedAt")}: {formatTime(project.created_at)}</Text>
-                          <Text type="secondary">{missionCount} {L("generated.missions")}</Text>
-                        </Space>
-                      </Button>
-                      <Space className="mission-card-actions" wrap>
-                        <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => runAction(() => onSelectEngagement(project.engagement_id), L("generated.openProjectFailed"))}>
-                          {L("scope.selectThis")}
-                        </Button>
-                        <Button icon={<FolderOpenOutlined />} onClick={() => openProject(project, "assets")}>
-                          {L("generated.openProject")}
-                        </Button>
-                        <Button icon={<FileTextOutlined />} onClick={() => openProject(project, "reports")}>
-                          {L("generated.openProjectReport")}
-                        </Button>
-                        <Button icon={<EditOutlined />} onClick={() => handleRenameProject(project)}>
-                          {L("scope.renameProject")}
-                        </Button>
-                        <Button danger icon={<DeleteOutlined />} onClick={() => handleDeleteProject(project)}>
-                          {L("scope.deleteProject")}
-                        </Button>
-                      </Space>
-                    </Flex>
-                  </Card>
-                </div>
-              );
-            })}
+        <div className="task-center-panes">
+          <div className="task-center-projects">
+            <Text strong className="task-center-pane-title">{L("generated.projects")}</Text>
+            {leftProjects.length ? (
+              <div className="task-center-project-nav" role="list">
+                {leftProjects.map((project) => {
+                  const active = project.engagement_id === activeProjectId;
+                  const projectMissions = missions.filter((mission) => mission.engagement_id === project.engagement_id);
+                  return (
+                    <button
+                      key={project.engagement_id}
+                      type="button"
+                      role="listitem"
+                      className={`task-center-project-nav-item ${active ? "active" : ""}`}
+                      onClick={() => onProjectFilterChange(project.engagement_id)}
+                    >
+                      <span className="task-center-project-nav-name">{projectDisplayTitle(project)}</span>
+                      <span className="task-center-project-nav-meta">{projTaskTitle(project)}</span>
+                      <span className="task-center-project-nav-status">
+                        {projectStatusLabel(projectMissions, L)} · {projectMissions.length} {L("generated.missions")}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <Empty>{L("generated.noProjectsYet")}</Empty>
+            )}
           </div>
-        ) : null}        {filteredMissions.length ? (
-          <div className="mission-list" role="list">
-            {filteredMissions.map((mission) => {
-              const selected = mission.mission_id === selectedMissionId;
-              const missionPending = selected
-                ? selectedMissionPendingRequests.length
-                : mission.status === "waiting_user"
-                  ? 1
-                  : 0;
-              const resultWorkspace: WorkspaceTarget = mission.mission_type === "host_pentest" ? "host" : "assets";
-              return (
-                <div className="mission-list-item" role="listitem" key={mission.mission_id}>
-                  <Card className={`mission-card ${selected ? "selected" : ""}`} size="small">
-                    <Flex className="mission-card-layout" justify="space-between" align="center" gap={20}>
-                      <Button
-                        type="text"
-                        className="mission-card-main"
-                        onClick={() => runAction(() => onSelectMission(mission), L("generated.switchMissionFailed"))}
-                      >
-                        <Flex align="center" gap={10} wrap>
-                          <Title level={5}>{compact(missionProductTitle(mission, L), 96)}</Title>
-                          <Badge tone={runtimeTaskTone(mission.status)}>{shortStatusLabel(mission.status)}</Badge>
-                          <Badge tone={mission.mission_type === "host_pentest" ? "ready" : "neutral"}>
-                            {mission.mission_type === "host_pentest" ? L("generated.hostPentest") : L("generated.assetsWeb")}
-                          </Badge>
-                          {projectByEngagement.get(mission.engagement_id) ? (
-                            <Badge tone="processing">{String(projectByEngagement.get(mission.engagement_id))}</Badge>
-                          ) : null}
-                        </Flex>
-                        <Text type="secondary">{compact(missionProductObjective(mission, L), 180)}</Text>
-                        <Space size={14} wrap className="mission-card-meta">
-                          <Text type="secondary">{formatTime(mission.updated_at)}</Text>
-                          <Text type="secondary">{L("generated.evidence.04705257", { value1: mission.evidence_refs.length })}</Text>
-                          <Text type="secondary">{L("generated.skills.2d0474f0", { value1: mission.skill_refs.length })}</Text>
-                          {missionPending ? <Text type="warning">{L("generated.awaitingReview", { value1: missionPending })}</Text> : null}
-                        </Space>
-                      </Button>
-                      <Space className="mission-card-actions" wrap>
-                        <Button
-                          type="primary"
-                          icon={<MessageOutlined />}
-                          onClick={() => runAction(async () => {
-                            await onSelectMission(mission);
-                            onOpenCockpit();
-                          }, L("generated.openMissionFailed"))}
-                        >
-                          {L("generated.conversation")}
-                        </Button>
-                        <Button icon={mission.mission_type === "host_pentest" ? <PlayCircleOutlined /> : undefined} onClick={() => {
-                          void runAction(async () => {
-                            await onSelectMission(mission);
-                            onOpenWorkspace(resultWorkspace);
-                          }, L("generated.openStageResultFailed"));
-                        }}>
-                          {L("generated.results")}
-                        </Button>
-                        <Button icon={<FileTextOutlined />} disabled={!mission.report_id} onClick={() => runAction(() => onOpenReport(mission), L("generated.openReportViewFailed"))}>
-                          {L("generated.reportView")}
-                        </Button>
+          <div className="task-center-detail">
+            {activeProject ? (
+              <>
+                <Card size="small" className="project-card mission-card task-center-project-summary">
+                  <Flex className="mission-card-layout" justify="space-between" align="center" gap={16} wrap>
+                    <div style={{ minWidth: 0, flex: "1 1 auto" }}>
+                      <Title level={5} style={{ marginBottom: 4 }}>{projectDisplayTitle(activeProject)}</Title>
+                      <Tooltip title={activeProject.engagement_id}>
+                        <Text type="secondary" style={{ cursor: "help" }}>{projTaskTitle(activeProject)}</Text>
+                      </Tooltip>
+                      <Space size={12} wrap className="mission-card-meta" style={{ marginTop: 6 }}>
+                        <Badge tone="neutral">{projectStatusLabel(activeProjectMissions, L)}</Badge>
+                        <Badge tone="neutral">{riskModeLabel(activeProject.scope_snapshot?.risk_mode)}</Badge>
+                        {Boolean(activeProject.scope_snapshot?.benchmark_mode) ? <Badge tone="warn">Benchmark</Badge> : null}
+                        <Text type="secondary">{L("scope.projectCreatedAt")}: {formatTime(activeProject.created_at)}</Text>
                       </Space>
-                    </Flex>
-                  </Card>
+                    </div>
+                    <Space className="mission-card-actions" wrap>
+                      <Button icon={<FileTextOutlined />} onClick={() => openProject(activeProject, "reports")}>
+                        {L("generated.openProjectReport")}
+                      </Button>
+                      <Button icon={<EditOutlined />} onClick={() => handleRenameProject(activeProject)}>
+                        {L("scope.renameProject")}
+                      </Button>
+                      <Button danger icon={<DeleteOutlined />} onClick={() => handleDeleteProject(activeProject)}>
+                        {L("scope.deleteProject")}
+                      </Button>
+                    </Space>
+                  </Flex>
+                </Card>
+                <div className="mission-list task-center-mission-list" role="list">
+                  {activeProjectMissions.length ? (
+                    activeProjectMissions.map((mission) => {
+                      const selected = mission.mission_id === selectedMissionId;
+                      const missionPending = selected
+                        ? selectedMissionPendingRequests.length
+                        : mission.status === "waiting_user"
+                          ? 1
+                          : 0;
+                      const resultWorkspace: WorkspaceTarget = mission.mission_type === "host_pentest" ? "host" : "assets";
+                      return (
+                        <div className="mission-list-item" role="listitem" key={mission.mission_id}>
+                          <Card className={`mission-card ${selected ? "selected" : ""}`} size="small">
+                            <Flex className="mission-card-layout" justify="space-between" align="center" gap={20}>
+                              <Button
+                                type="text"
+                                className="mission-card-main"
+                                onClick={() => runAction(() => onSelectMission(mission), L("generated.switchMissionFailed"))}
+                              >
+                                <Flex align="center" gap={10} wrap>
+                                  <Title level={5}>{compact(missionProductTitle(mission, L), 96)}</Title>
+                                  <Badge tone={runtimeTaskTone(mission.status)}>{shortStatusLabel(mission.status)}</Badge>
+                                  <Badge tone={mission.mission_type === "host_pentest" ? "ready" : "neutral"}>
+                                    {mission.mission_type === "host_pentest" ? L("generated.hostPentest") : L("generated.assetsWeb")}
+                                  </Badge>
+                                </Flex>
+                                <Text type="secondary">{compact(missionProductObjective(mission, L), 180)}</Text>
+                                <Space size={14} wrap className="mission-card-meta">
+                                  <Text type="secondary">{formatTime(mission.updated_at)}</Text>
+                                  <Text type="secondary">{L("generated.evidence.04705257", { value1: mission.evidence_refs.length })}</Text>
+                                  <Text type="secondary">{L("generated.skills.2d0474f0", { value1: mission.skill_refs.length })}</Text>
+                                  {missionPending ? <Text type="warning">{L("generated.awaitingReview", { value1: missionPending })}</Text> : null}
+                                </Space>
+                              </Button>
+                              <Space className="mission-card-actions" wrap>
+                                <Button
+                                  type="primary"
+                                  icon={<MessageOutlined />}
+                                  onClick={() => runAction(async () => {
+                                    await onSelectMission(mission);
+                                    onOpenCockpit();
+                                  }, L("generated.openMissionFailed"))}
+                                >
+                                  {L("generated.conversation")}
+                                </Button>
+                                <Button icon={mission.mission_type === "host_pentest" ? <PlayCircleOutlined /> : undefined} onClick={() => {
+                                  void runAction(async () => {
+                                    await onSelectMission(mission);
+                                    onOpenWorkspace(resultWorkspace);
+                                  }, L("generated.openStageResultFailed"));
+                                }}>
+                                  {L("generated.results")}
+                                </Button>
+                                <Button icon={<FileTextOutlined />} disabled={!mission.report_id} onClick={() => runAction(() => onOpenReport(mission), L("generated.openReportViewFailed"))}>
+                                  {L("generated.reportView")}
+                                </Button>
+                                <Button icon={<EditOutlined />} onClick={() => handleRenameMission(mission)}>
+                                  {L("generated.renameConversation")}
+                                </Button>
+                                <Button danger icon={<DeleteOutlined />} onClick={() => handleArchiveMission(mission)}>
+                                  {L("generated.deleteConversation")}
+                                </Button>
+                              </Space>
+                            </Flex>
+                          </Card>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <Empty>{L("generated.noMissionsYetEnterAnAuthorizedDomainUrlCidrIpOrPort")}</Empty>
+                  )}
                 </div>
-              );
-            })}
+              </>
+            ) : (
+              <Empty>{L("generated.selectProjectToViewTasks")}</Empty>
+            )}
           </div>
-        ) : (
-          <Empty>{L("generated.noMissionsYetEnterAnAuthorizedDomainUrlCidrIpOrPort")}</Empty>
-        )}
+        </div>
       </Panel>
-
       {selectedMission && missionDetail ? (
         <Panel title={L("generated.currentMission")} eyebrow={phaseLabel(selectedMission.mission_type, L)} span="span-12">
           <Flex className="mission-focus" vertical gap={16}>
@@ -477,4 +533,17 @@ function projTaskTitle(engagement: EngagementSummary): string {
     return `Proj \u00b7 ${first}`;
   }
   return `Proj \u00b7 ${engagement.engagement_id}`;
+}
+
+function projectStatusLabel(
+  projectMissions: Mission[],
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  if (projectMissions.some((mission) => mission.status === "waiting_user")) return L("generated.needsReview.a45e4822");
+  if (projectMissions.some((mission) => mission.status === "running")) return L("generated.running");
+  if (projectMissions.some((mission) => mission.status === "failed")) return L("generated.failed");
+  if (projectMissions.length && projectMissions.every((mission) => mission.status === "completed")) {
+    return L("generated.completed");
+  }
+  return L("generated.notStarted.0537d507");
 }
