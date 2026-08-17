@@ -328,6 +328,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         notice={ctx.notice}
         runAction={runAction}
         onBackToCockpit={() => ctx.setActiveWorkspace("cockpit")}
+        onOpenTasks={() => openWorkspace("runtime")}
         onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("generated.refreshEngagementFailed.a71dd421"))}
         selectExistingEngagement={ctx.selectExistingEngagement}
         createEngagement={ctx.createEngagement}
@@ -401,6 +402,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onOpenReports={() => openWorkspace("reports")}
         selectedMissionId={ctx.selectedMissionId}
         onSelectMission={(mission) => ctx.selectMissionInPlace(mission as never)}
+        onSelectEngagement={ctx.selectEngagementInPlace}
         runAction={runAction}
         toggleAsset={ctx.toggleAsset}
         selectAssets={ctx.selectAssets}
@@ -423,6 +425,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         runAction={runAction}
         selectedMissionId={ctx.selectedMissionId}
         onSelectMission={(mission) => ctx.selectMissionInPlace(mission as never)}
+        onSelectEngagement={ctx.selectEngagementInPlace}
       />
     ),
     knowledge: (
@@ -512,6 +515,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onOpenReports={() => openWorkspace("reports")}
         selectedMissionId={ctx.selectedMissionId}
         onSelectMission={(mission) => ctx.selectMissionInPlace(mission as never)}
+        onSelectEngagement={ctx.selectEngagementInPlace}
         onRefresh={() =>
           ctx.currentEngagementId &&
           runAction(async () => {
@@ -612,6 +616,8 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         missions={ctx.missions}
         selectedMissionId={ctx.selectedMissionId}
         currentEngagementId={ctx.currentEngagementId}
+        onSelectMission={(mission) => ctx.selectMissionInPlace(mission as never)}
+        onSelectEngagement={ctx.selectEngagementInPlace}
         selectedConversationId={ctx.selectedConversationId}
         responseLanguage={ctx.responseLanguage}
         reportScope={ctx.reportScope}

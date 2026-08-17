@@ -14,9 +14,11 @@ type RunAction = (action: () => Promise<unknown> | unknown, label?: string) => v
 export function ReportPanel({
   report,
   responseLanguage,
+  group = "report",
 }: {
   report: ReportResponse | null;
   responseLanguage: string;
+  group?: "report" | "audit";
 }) {
   const { locale, t, L } = useI18n();
   return (
@@ -33,7 +35,9 @@ export function ReportPanel({
             {!report.is_source_current ? <Badge tone="warn">{L("report.lifecycle.sourceChanged")}</Badge> : null}
           </div>
           <article className="report-markdown">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{readableReportMarkdown(report, L)}</ReactMarkdown>
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+              {group === "audit" ? auditReportMarkdown(report, L) : readableReportMarkdown(report, L)}
+            </ReactMarkdown>
           </article>
           <AdvancedSection
             title={L("generated.reportAuditDetails")}
@@ -57,6 +61,26 @@ export function ReportPanel({
     </Panel>
   );
 }
+
+function auditReportMarkdown(report: ReportResponse, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const auditSections = (report.sections || []).filter((section) => section.group === "audit");
+  if (!auditSections.length) {
+    return L("generated.noAuditDetails");
+  }
+  const lines = [`# ${L("generated.reportAuditDetails")}`, ""];
+  for (const section of auditSections) {
+    lines.push(`## ${section.title}`, "");
+    if (section.summary) lines.push(section.summary, "");
+    const items = section.items || [];
+    if (items.length) {
+      lines.push("```json", JSON.stringify(items.slice(0, 40), null, 2), "```", "");
+    } else {
+      lines.push(L("generated.noItems"), "");
+    }
+  }
+  return lines.join("\n");
+}
+
 
 function readableReportMarkdown(report: ReportResponse, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const sections = new Map((report.sections || []).map((section) => [section.section_id, section]));

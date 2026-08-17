@@ -361,6 +361,7 @@ export interface ModelRoleProfileStatusResponse {
 export interface ScopeSnapshotSummary {
   snapshot_id: string;
   engagement_id: string;
+  title?: string;
   allowed_roots: string[];
   denied_patterns: string[];
   risk_mode: string;

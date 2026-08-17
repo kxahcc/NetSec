@@ -144,6 +144,7 @@ export function AssetsPage({
   ingestCandidateAsset,
   selectedMissionId,
   onSelectMission,
+  onSelectEngagement,
 }: {
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   t: (key: string) => string;
@@ -176,6 +177,7 @@ export function AssetsPage({
   ingestCandidateAsset: () => Promise<unknown> | unknown;
   selectedMissionId: string;
   onSelectMission: (mission: { mission_id: string; mission_type: string; title: string; engagement_id?: string; primary_conversation_id?: string }) => void;
+  onSelectEngagement: (engagementId: string) => void;
 }) {
   const candidateCount = assets.filter((asset) => asset.status === "candidate").length;
   const approvedCount = assets.filter((asset) => asset.status === "approved" || Boolean(asset.approved_at)).length;
@@ -514,6 +516,7 @@ export function AssetsPage({
         selectedMissionId={selectedMissionId}
         onSelectMission={onSelectMission}
         missionTypes={["web_asset"]}
+        onSelectEngagement={onSelectEngagement}
       />
 
       {latestProbeFailureCount ? (

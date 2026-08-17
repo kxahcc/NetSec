@@ -137,12 +137,14 @@ export function DeepTestPage({
   runAction,
   selectedMissionId,
   onSelectMission,
+  onSelectEngagement,
 }: {
   L: Localizer;
   engagementId: string | null;
   runAction: RunAction;
   selectedMissionId: string;
   onSelectMission: (mission: { mission_id: string; mission_type: string; title: string; engagement_id?: string; primary_conversation_id?: string }) => void;
+  onSelectEngagement: (engagementId: string) => void;
 }) {
   const [channels, setChannels] = useState<ChannelRow[]>([]);
   const [canaries, setCanaries] = useState<CanaryRow[]>([]);
@@ -445,6 +447,7 @@ export function DeepTestPage({
       <TaskScopeSwitcher
         selectedMissionId={selectedMissionId}
         onSelectMission={onSelectMission}
+        onSelectEngagement={onSelectEngagement}
       />
 
       <Panel title={L("generated.deepTestJudgement")} eyebrow={L("generated.deepTestJudgementHint")} span="span-12">

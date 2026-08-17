@@ -264,6 +264,7 @@ class ScopePolicySnapshot(ContractModel):
     schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
     snapshot_id: str = Field(min_length=1)
     engagement_id: str = Field(min_length=1)
+    title: str = Field(default="", max_length=200)
     allowed_roots: tuple[str, ...] = Field(default_factory=tuple)
     denied_patterns: tuple[str, ...] = Field(default_factory=tuple)
     risk_mode: RiskMode = RiskMode.MANUAL_REVIEW

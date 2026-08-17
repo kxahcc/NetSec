@@ -272,6 +272,12 @@ export function useEngagementWorkflowActions({
     ]).catch(() => undefined);
   }
 
+  async function selectEngagementInPlace(engagementId: string) {
+    setCurrentEngagementId(engagementId);
+    setNotice(L("generated.activeEngagement") + ": " + engagementId);
+    void refreshEngagement(engagementId).catch(() => undefined);
+  }
+
   async function selectMissionInPlace(mission: Mission, conversationId = mission.primary_conversation_id) {
     setPendingSkillRefs([]);
     setSelectedMissionId(mission.mission_id);
@@ -795,6 +801,7 @@ export function useEngagementWorkflowActions({
     selectConversation,
     selectMission,
     selectMissionInPlace,
+    selectEngagementInPlace,
     decideActionRequest,
     archiveConversation,
     deleteConversation,

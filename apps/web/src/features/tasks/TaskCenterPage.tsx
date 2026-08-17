@@ -1,6 +1,8 @@
 import { BranchesOutlined, FileTextOutlined, MessageOutlined, PauseOutlined, PlayCircleOutlined } from "@ant-design/icons";
 import { Button, Card, Flex, Select, Space, Typography } from "antd";
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../../api";
 import type { ComponentProps } from "react";
 
 import { GraphRuntimeTraceCard } from "../../components/graph-runtime-trace-card";
@@ -81,6 +83,19 @@ export function TaskCenterPage({
 }: TaskCenterPageProps) {
   const [missionTypeFilter, setMissionTypeFilter] = useState<"all" | "web_asset" | "host_pentest">("all");
   const [missionStatusFilter, setMissionStatusFilter] = useState<string>("all");
+  const { data: engagementsData } = useQuery({
+    queryKey: ["netsec", "engagements"],
+    queryFn: () => api.listEngagements() as Promise<{ engagements?: { engagement_id: string; scope_snapshot?: { allowed_roots?: string[] } }[] }>,
+    staleTime: 30_000,
+  });
+  const engagements = engagementsData?.engagements || [];
+  const projectByEngagement = new Map<string, string>(
+    engagements.map((item: { engagement_id: string; scope_snapshot?: { allowed_roots?: string[] } }) => {
+      const roots = item.scope_snapshot?.allowed_roots || [];
+      const target = roots.length ? roots[0].replace(/^https?:\/\//, "").replace(/\/$/, "") : item.engagement_id;
+      return [item.engagement_id, `Proj ? ${target}`] as const;
+    }),
+  );
   const filteredMissions = missions.filter((mission) => {
     if (missionTypeFilter !== "all" && mission.mission_type !== missionTypeFilter) return false;
     if (missionStatusFilter !== "all" && mission.status !== missionStatusFilter) return false;
@@ -200,6 +215,9 @@ export function TaskCenterPage({
                           <Badge tone={mission.mission_type === "host_pentest" ? "ready" : "neutral"}>
                             {mission.mission_type === "host_pentest" ? L("generated.hostPentest") : L("generated.assetsWeb")}
                           </Badge>
+                          {projectByEngagement.get(mission.engagement_id) ? (
+                            <Badge tone="processing">{String(projectByEngagement.get(mission.engagement_id))}</Badge>
+                          ) : null}
                         </Flex>
                         <Text type="secondary">{compact(missionProductObjective(mission, L), 180)}</Text>
                         <Space size={14} wrap className="mission-card-meta">
