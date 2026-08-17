@@ -3,6 +3,7 @@ import type { Dispatch, SetStateAction } from "react";
 import { Alert, Button, Checkbox, Form, Input, Pagination, Select, Space } from "antd";
 import { CheckOutlined } from "@ant-design/icons";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
+import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { Stage1ResultDetails } from "../../components/agent-execution-details";
 import { Badge, Empty, Panel } from "../../components/ui";
 import { api } from "../../api";
@@ -141,6 +142,8 @@ export function AssetsPage({
   runWebSurfaceProbe,
   prepareHostRuns,
   ingestCandidateAsset,
+  selectedMissionId,
+  onSelectMission,
 }: {
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   t: (key: string) => string;
@@ -171,6 +174,8 @@ export function AssetsPage({
   runWebSurfaceProbe: () => Promise<unknown> | unknown;
   prepareHostRuns: (assetIds?: string[], findingIds?: string[]) => Promise<unknown> | unknown;
   ingestCandidateAsset: () => Promise<unknown> | unknown;
+  selectedMissionId: string;
+  onSelectMission: (mission: { mission_id: string; mission_type: string; title: string; engagement_id?: string; primary_conversation_id?: string }) => void;
 }) {
   const candidateCount = assets.filter((asset) => asset.status === "candidate").length;
   const approvedCount = assets.filter((asset) => asset.status === "approved" || Boolean(asset.approved_at)).length;
@@ -504,6 +509,12 @@ export function AssetsPage({
       />
 
       {notice ? <div className="panel span-12 operation-feedback-banner" role="status">{notice}</div> : null}
+
+      <TaskScopeSwitcher
+        selectedMissionId={selectedMissionId}
+        onSelectMission={onSelectMission}
+        missionTypes={["web_asset"]}
+      />
 
       {latestProbeFailureCount ? (
         <Alert

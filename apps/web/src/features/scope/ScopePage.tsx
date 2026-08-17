@@ -9,7 +9,7 @@ import {
   SaveOutlined,
   RadarChartOutlined,
 } from "@ant-design/icons";
-import { Alert, Button, Col, Form, Input, InputNumber, Row, Select, Space, Switch, Tag, Tooltip, Typography } from "antd";
+import { Alert, Button, Form, Input, InputNumber, Select, Space, Switch, Tag, Tooltip, Typography } from "antd";
 
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { Panel } from "../../components/ui";
@@ -209,9 +209,12 @@ export function ScopePage({
         }
       />
 
-      <Row gutter={[16, 16]}>
-        <Col span={14}>
-          <Panel title={L("scope.createTitle")} eyebrow={L("scope.createEyebrow")} span="span-7">
+      <div
+        className="scope-page-grid span-12"
+        style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(340px, 0.72fr)", gap: "0.9rem", alignItems: "start" }}
+      >
+        <div className="scope-page-column">
+          <Panel title={L("scope.createTitle")} eyebrow={L("scope.createEyebrow")}>
             <Typography.Paragraph type="secondary">
               {L("scope.createHint")}
             </Typography.Paragraph>
@@ -364,10 +367,10 @@ export function ScopePage({
               </Button>
             </Panel>
           )}
-        </Col>
+        </div>
 
-        <Col span={10}>
-          <Panel title={L("scope.myProjects")} eyebrow={L("scope.projectsEyebrow")} span="span-5">
+        <div className="scope-page-column">
+          <Panel title={L("scope.myProjects")} eyebrow={L("scope.projectsEyebrow")}>
             {activeEngagement ? (
               <>
                 <div className="soft-result-card" style={{ marginBottom: 12 }}>
@@ -433,8 +436,8 @@ export function ScopePage({
               {L("generated.saveQuotas")}
             </Button>
           </Panel>
-        </Col>
-      </Row>
+        </div>
+      </div>
     </>
   );
 }
