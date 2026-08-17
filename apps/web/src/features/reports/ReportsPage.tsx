@@ -113,16 +113,7 @@ export function ReportsPage({
         onSelectMission={onSelectMission}
         onSelectEngagement={onSelectEngagement}
       />
-      <ReportsNextStepCard
-        L={L}
-        reportStatus={reportStatus}
-        canDistillSkill={canDistillSkill}
-        evidenceCount={evidenceCount}
-        eventCount={eventCount}
-        onOpenWorkspace={onOpenWorkspace}
-        onDistillSkill={onDistillSkill}
-        onRefresh={onRefresh}
-      />
+
       <ReportLifecyclePanel
         engagementId={currentEngagementId}
         missionId={selectedMissionId}
@@ -160,109 +151,5 @@ export function ReportsPage({
         ]}
       />
     </>
-  );
-}
-
-function ReportsNextStepCard({
-  L,
-  reportStatus,
-  canDistillSkill,
-  evidenceCount,
-  eventCount,
-  onOpenWorkspace,
-  onDistillSkill,
-  onRefresh,
-}: {
-  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
-  reportStatus: ReportResponse["lifecycle_status"] | null;
-  canDistillSkill: boolean;
-  evidenceCount: number;
-  eventCount: number;
-  onOpenWorkspace?: (workspace: "cockpit" | "settings" | "runtime" | "assets" | "host" | "reports" | "knowledge" | "skills") => void;
-  onDistillSkill: () => void;
-  onRefresh: () => void;
-}) {
-  if (reportStatus === "final") {
-    return (
-      <section className="panel span-12 task-next-step-card active">
-        <div>
-          <p className="eyebrow">{L("generated.deliverableReady")}</p>
-          <h3>{L("generated.reportEvidenceAndAuditTrailAreConsolidated")}</h3>
-          <p>{L("generated.readTheMarkdownReportAndExpandEvidenceAppendixOrAuditDetailsWhen")}</p>
-        </div>
-        <Space wrap>
-          <Button type="primary" onClick={onRefresh}>{L("generated.refreshDeliverables")}</Button>
-          <Button disabled={!canDistillSkill} onClick={onDistillSkill}>
-            {canDistillSkill ? L("generated.generateSkillDraft") : L("generated.insufficientEvidence")}
-          </Button>
-        </Space>
-      </section>
-    );
-  }
-
-  if (reportStatus === "draft" || reportStatus === "in_review") {
-    return (
-      <section className="panel span-12 task-next-step-card active">
-        <div>
-          <p className="eyebrow">{L(`report.lifecycle.status.${reportStatus}`)}</p>
-          <h3>{L("report.lifecycle.persistedReadyTitle")}</h3>
-          <p>{L("report.lifecycle.persistedReadyDescription")}</p>
-        </div>
-        <Space wrap>
-          <Button type="primary" onClick={onRefresh}>{L("generated.refreshReport")}</Button>
-          <Button disabled={!canDistillSkill} onClick={onDistillSkill}>
-            {canDistillSkill ? L("generated.generateSkillDraft") : L("generated.insufficientEvidence")}
-          </Button>
-        </Space>
-      </section>
-    );
-  }
-
-  if (reportStatus === "live_summary") {
-    return (
-      <section className="panel span-12 task-next-step-card">
-        <div>
-          <p className="eyebrow">{L("report.lifecycle.live")}</p>
-          <h3>{L("report.lifecycle.liveReadyTitle")}</h3>
-          <p>{L("report.lifecycle.liveReadyDescription")}</p>
-        </div>
-        <Space wrap>
-          <Button type="primary" onClick={onRefresh}>{L("generated.refreshReport")}</Button>
-          <Button disabled={!canDistillSkill} onClick={onDistillSkill}>
-            {canDistillSkill ? L("generated.generateSkillDraft") : L("generated.insufficientEvidence")}
-          </Button>
-        </Space>
-      </section>
-    );
-  }
-
-  if (evidenceCount > 0) {
-    return (
-      <section className="panel span-12 task-next-step-card">
-        <div>
-          <p className="eyebrow">{L("generated.evidenceRecorded")}</p>
-          <h3>{L("generated.evidenceExistsReportIsPendingOrNeedsRefresh")}</h3>
-          <p>{L("generated.evidenceItemSAndAuditEventSExistRefreshTheReportOr", { value1: evidenceCount, value2: eventCount })}</p>
-        </div>
-        <Space wrap>
-          <Button type="primary" onClick={onRefresh}>{L("generated.refreshReport")}</Button>
-          <Button onClick={() => onOpenWorkspace?.("host")}>{L("generated.backToHost")}</Button>
-        </Space>
-      </section>
-    );
-  }
-
-  return (
-    <section className="panel span-12 task-next-step-card warn">
-      <div>
-        <p className="eyebrow">{L("generated.waitingForEvidence")}</p>
-        <h3>{L("generated.advanceTheAgentTaskToCollectJudgeableEvidence")}</h3>
-        <p>{L("generated.theReportWillNotTreatAttemptsAsSuccessItNeedsTargetBound")}</p>
-      </div>
-      <Space wrap>
-        <Button type="primary" onClick={() => onOpenWorkspace?.("cockpit")}>{L("generated.backToAgent")}</Button>
-        <Button onClick={() => onOpenWorkspace?.("assets")}>{L("generated.reviewAssets")}</Button>
-      </Space>
-    </section>
   );
 }

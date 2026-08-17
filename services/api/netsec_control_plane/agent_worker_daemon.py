@@ -287,6 +287,7 @@ class AgentWorkerDaemon:
         # Idle graph advance state is per-engagement: a no-op advance in one
         # engagement must never block another engagement's generation close.
         self._last_idle_graph_advance_at: dict[str, float] = {}
+        self._last_progress_watchdog_at: dict[str, float] = {}
         self._last_idle_graph_advance_noop: dict[str, bool] = {}
         # Paused/disabled worker pools are short-circuited for a full TTL so
         # the daemon does not hammer archived engagements every poll cycle.
@@ -434,6 +435,7 @@ class AgentWorkerDaemon:
                     engagement_id=engagement_id,
                     demo_mode=bool(row.get("demo_mode")),
                 )
+                self._release_progress_stalled_tasks(client, engagement_id=engagement_id)
                 had_work = self._engagement_has_active_work(engagement_id, poll_tasks)
                 self._engagement_poll_interval[engagement_id] = (
                     self.config.poll_interval_seconds
@@ -1095,6 +1097,71 @@ class AgentWorkerDaemon:
                     "reason": "continue authoritative LangGraph after production LLM tool-loop result",
                 },
             )
+
+    def _release_progress_stalled_tasks(
+        self,
+        client: UrlLibJsonHttpClient,
+        *,
+        engagement_id: str,
+        stale_seconds: float = 900.0,
+    ) -> None:
+        """Watchdog: release running tasks whose own state stopped advancing.
+
+        A hung LLM stream keeps renewing the lease heartbeat (so expiry-based
+        reaping never fires) but task.updated_at stays frozen. If a running
+        task has not advanced for the watchdog window, release its lease so
+        the worker pool re-claims and resumes from the last checkpoint.
+        """
+        now_mono = time.monotonic()
+        last = self._last_progress_watchdog_at.get(engagement_id, 0.0)
+        if now_mono - last < 60.0:
+            return
+        self._last_progress_watchdog_at[engagement_id] = now_mono
+        try:
+            snapshot = client.get_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
+            )
+        except Exception:  # noqa: BLE001 - best-effort watchdog
+            return
+        if not isinstance(snapshot, dict):
+            return
+        now = datetime.now(timezone.utc)
+        for task in snapshot.get("tasks") or []:
+            if not isinstance(task, dict):
+                continue
+            if str(task.get("status") or "") != "running":
+                continue
+            lease = task.get("lease") or {}
+            if not lease:
+                continue
+            updated_raw = str(task.get("updated_at") or "")
+            try:
+                updated = datetime.fromisoformat(updated_raw.replace("Z", "+00:00"))
+            except Exception:  # noqa: BLE001 - unparseable timestamps are ignored
+                continue
+            age = (now - updated).total_seconds()
+            if age <= stale_seconds:
+                continue
+            task_id = str(task.get("task_id") or "")
+            if not task_id:
+                continue
+            print(
+                f"[daemon] release progress-stalled task {task_id} (updated {age:.0f}s ago)",
+                flush=True,
+            )
+            try:
+                client.post_json(
+                    f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/tasks/{quote(task_id, safe='')}:release",
+                    {
+                        "actor_id": "embedded_agent_worker",
+                        "reason": "no task progress for watchdog window",
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - one release failure is isolated
+                print(
+                    f"[daemon] progress-stalled release failed {task_id}: {type(exc).__name__}: {exc}",
+                    flush=True,
+                )
 
     def _continue_idle_global_graph(
         self,

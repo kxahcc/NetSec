@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
   Card,
+  Checkbox,
   Empty,
   Input,
   message,
@@ -206,6 +207,52 @@ function BatchApproveButton({
   );
 }
 
+function BatchRejectButton({
+  selectedCount,
+  onReject,
+  L,
+}: {
+  selectedCount: number;
+  onReject: () => void;
+  L: (key: string, params?: Record<string, string | number | boolean>) => string;
+}) {
+  if (selectedCount === 0) return null;
+  return (
+    <Popconfirm
+      title={L("intel.batchRejectConfirm", { count: selectedCount })}
+      onConfirm={onReject}
+    >
+      <Button size="small" danger icon={<CloseOutlined />}>
+        {L("intel.batchReject", { count: selectedCount })}
+      </Button>
+    </Popconfirm>
+  );
+}
+
+function SelectAllCheckbox({
+  candidateCount,
+  selectedKeys,
+  onToggle,
+  L,
+}: {
+  candidateCount: number;
+  selectedKeys: React.Key[];
+  onToggle: () => void;
+  L: (key: string, params?: Record<string, string | number | boolean>) => string;
+}) {
+  if (candidateCount === 0) return null;
+  const checked = selectedKeys.length >= candidateCount;
+  return (
+    <Checkbox
+      indeterminate={selectedKeys.length > 0 && !checked}
+      checked={checked}
+      onChange={onToggle}
+    >
+      {L("intel.selectAllCandidates", { count: candidateCount })}
+    </Checkbox>
+  );
+}
+
 export function IntelligenceGovernancePanel() {
   const { L } = useI18n();
   const queryClient = useQueryClient();
@@ -309,6 +356,36 @@ export function IntelligenceGovernancePanel() {
       }
     }
     message.success(L("intel.batchApproved", { ok, failed }));
+    refresh();
+  }, [selectedPayloadKeys, refresh]);
+
+  const batchRejectCves = useCallback(async () => {
+    let ok = 0;
+    let failed = 0;
+    for (const id of selectedCveKeys) {
+      try {
+        await api.rejectLearnedCve(String(id));
+        ok += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    message.success(L("intel.batchRejected", { ok, failed }));
+    refresh();
+  }, [selectedCveKeys, refresh]);
+
+  const batchRejectPayloads = useCallback(async () => {
+    let ok = 0;
+    let failed = 0;
+    for (const id of selectedPayloadKeys) {
+      try {
+        await api.rejectLearnedPayload(String(id));
+        ok += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    message.success(L("intel.batchRejected", { ok, failed }));
     refresh();
   }, [selectedPayloadKeys, refresh]);
 
@@ -441,12 +518,20 @@ export function IntelligenceGovernancePanel() {
   const cveRowSelection = {
     selectedRowKeys: selectedCveKeys,
     onChange: setSelectedCveKeys,
+    preserveSelectedRowKeys: true,
     getCheckboxProps: (row: LearnedCveEntry) => ({ disabled: (row.status || "candidate") === "approved" }),
   };
   const payloadRowSelection = {
     selectedRowKeys: selectedPayloadKeys,
     onChange: setSelectedPayloadKeys,
+    preserveSelectedRowKeys: true,
     getCheckboxProps: (row: LearnedPayloadEntry) => ({ disabled: (row.status || "candidate") === "approved" }),
+  };
+  const paginationProps = {
+    pageSize: 8,
+    showSizeChanger: true,
+    pageSizeOptions: [8, 20, 50, 100],
+    showTotal: (total: number) => L("intel.totalCount", { count: total }),
   };
 
   return (
@@ -474,9 +559,26 @@ export function IntelligenceGovernancePanel() {
             approved={allCveEntries.length - cveCandidates.length}
             L={L}
           />
+          <SelectAllCheckbox
+            candidateCount={cveCandidates.length}
+            selectedKeys={selectedCveKeys}
+            onToggle={() =>
+              setSelectedCveKeys((current) =>
+                current.length >= cveCandidates.length
+                  ? []
+                  : cveCandidates.map((entry) => entry.entry_id),
+              )
+            }
+            L={L}
+          />
           <BatchApproveButton
             selectedCount={selectedCveKeys.length}
             onApprove={batchApproveCves}
+            L={L}
+          />
+          <BatchRejectButton
+            selectedCount={selectedCveKeys.length}
+            onReject={batchRejectCves}
             L={L}
           />
         </div>
@@ -486,7 +588,7 @@ export function IntelligenceGovernancePanel() {
             size="small"
             columns={cveColumns}
             dataSource={cveEntries}
-            pagination={{ pageSize: 8 }}
+            pagination={paginationProps}
             rowSelection={cveRowSelection}
             expandable={{
               expandedRowRender: (row) => (
@@ -573,9 +675,26 @@ export function IntelligenceGovernancePanel() {
             approved={allPayloadEntries.length - payloadCandidates.length}
             L={L}
           />
+          <SelectAllCheckbox
+            candidateCount={payloadCandidates.length}
+            selectedKeys={selectedPayloadKeys}
+            onToggle={() =>
+              setSelectedPayloadKeys((current) =>
+                current.length >= payloadCandidates.length
+                  ? []
+                  : payloadCandidates.map((entry) => entry.entry_id),
+              )
+            }
+            L={L}
+          />
           <BatchApproveButton
             selectedCount={selectedPayloadKeys.length}
             onApprove={batchApprovePayloads}
+            L={L}
+          />
+          <BatchRejectButton
+            selectedCount={selectedPayloadKeys.length}
+            onReject={batchRejectPayloads}
             L={L}
           />
         </div>
@@ -585,7 +704,7 @@ export function IntelligenceGovernancePanel() {
             size="small"
             columns={payloadColumns}
             dataSource={payloadEntries}
-            pagination={{ pageSize: 8 }}
+            pagination={paginationProps}
             rowSelection={payloadRowSelection}
             expandable={{
               expandedRowRender: (row) => (

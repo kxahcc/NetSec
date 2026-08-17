@@ -150,6 +150,10 @@ export function useConsoleLifecycleEffects({
   ]);
 
   useEffect(() => {
+    // The report page owns its scope through the task switcher (project vs
+    // mission). A lifecycle-driven conversation sync would silently jump the
+    // report back to the last mission, so it is disabled there.
+    if (activeWorkspace === "reports") return;
     if (!selectedConversationId) return;
     const persistedConversation = agentConversations.find(
       (conversation) => conversation.conversation_id === selectedConversationId,
@@ -178,6 +182,7 @@ export function useConsoleLifecycleEffects({
       setSelectedMissionId(persistedConversation.mission_id);
     }
   }, [
+    activeWorkspace,
     agentConversations,
     currentEngagementId,
     engagementCatalogLoaded,
