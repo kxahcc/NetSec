@@ -72,10 +72,10 @@ export function TaskScopeSwitcher({
     }))
     .filter((node) => !missionTypes?.length || node.children.length || selectedEngagementId === node.value.slice(4));
   const currentMission = missions.find((mission) => mission.mission_id === selectedMissionId) || null;
-  const current = selectedEngagement
-    ? { id: `eng:${selectedEngagement.engagement_id}`, title: projectDisplayTitle(selectedEngagement), type: "Proj" }
-    : currentMission
-      ? { id: `mission:${currentMission.mission_id}`, title: currentMission.title, type: currentMission.mission_type }
+  const current = currentMission
+    ? { id: `mission:${currentMission.mission_id}`, title: currentMission.title, type: currentMission.mission_type }
+    : selectedEngagement
+      ? { id: `eng:${selectedEngagement.engagement_id}`, title: projectDisplayTitle(selectedEngagement), type: "Proj" }
       : null;
   const change = (value: string) => {
     if (!value) return;

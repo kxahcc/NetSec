@@ -422,6 +422,50 @@ export function ScopePage({
             </div>
           </Panel>
 
+
+
+          <Panel title={L("scope.myProjects")} eyebrow={L("scope.projectsEyebrow")} span="span-5">
+            {engagements.length ? (
+              <div className="scope-project-list" style={{ display: "grid", gap: 10, maxHeight: 560, overflow: "auto" }}>
+                {engagements.map((engagement) => (
+                  <Card key={engagement.engagement_id} size="small" className="project-card mission-card">
+                    <Flex vertical gap={6} style={{ minWidth: 0 }}>
+                      <Typography.Text strong ellipsis style={{ fontSize: 14 }}>{projectDisplayTitle(engagement)}</Typography.Text>
+                      <Tooltip title={engagement.engagement_id}>
+                        <Typography.Text type="secondary" style={{ fontSize: 13, cursor: "help" }}>
+                          {projTaskTitle(engagement)}
+                        </Typography.Text>
+                      </Tooltip>
+                      <Space size={8} wrap>
+                        <Tag color="blue">{engagement.current_phase}</Tag>
+                        <Tag>{riskModeLabel(engagement.scope_snapshot?.risk_mode)}</Tag>
+                        {Boolean(engagement.scope_snapshot?.benchmark_mode) && <Tag color="gold">Benchmark</Tag>}
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          {L("scope.projectCreatedAt")}: {formatCreatedAt(engagement.created_at)}
+                        </Typography.Text>
+                      </Space>
+                      <Space className="mission-card-actions" wrap>
+                        <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => runAction(() => selectExistingEngagement(engagement.engagement_id), L("generated.loadEngagementFailed"))}>
+                          {L("scope.selectThis")}
+                        </Button>
+                        <Button icon={<FolderOpenOutlined />} onClick={() => onOpenTasks(engagement.engagement_id)}>
+                          {L("scope.openInTaskCenter")}
+                        </Button>
+                        <Button icon={<EditOutlined />} onClick={() => handleRenameProject(engagement)}>
+                          {L("scope.renameProject")}
+                        </Button>
+                        <Button danger icon={<DeleteOutlined />} onClick={() => handleDeleteProject(engagement)}>
+                          {L("scope.deleteProject")}
+                        </Button>
+                      </Space>
+                    </Flex>
+                  </Card>
+                ))}
+              </div>
+            ) : (
+              <Alert type="info" showIcon message={L("scope.noProject")} />
+            )}
+          </Panel>
           <Panel title={L("scope.roeTitle")} eyebrow="RoE" span="span-7">
               <Typography.Paragraph type="secondary">
                 {L("scope.roeHint")}
@@ -476,49 +520,6 @@ export function ScopePage({
                 {L("scope.roeSave")}
               </Button>
             </Panel>
-
-          <Panel title={L("scope.myProjects")} eyebrow={L("scope.projectsEyebrow")} span="span-5">
-            {engagements.length ? (
-              <div className="scope-project-list" style={{ display: "grid", gap: 10, maxHeight: 560, overflow: "auto" }}>
-                {engagements.map((engagement) => (
-                  <Card key={engagement.engagement_id} size="small" className="project-card mission-card">
-                    <Flex vertical gap={6} style={{ minWidth: 0 }}>
-                      <Typography.Text strong ellipsis style={{ fontSize: 14 }}>{projectDisplayTitle(engagement)}</Typography.Text>
-                      <Tooltip title={engagement.engagement_id}>
-                        <Typography.Text type="secondary" style={{ fontSize: 13, cursor: "help" }}>
-                          {projTaskTitle(engagement)}
-                        </Typography.Text>
-                      </Tooltip>
-                      <Space size={8} wrap>
-                        <Tag color="blue">{engagement.current_phase}</Tag>
-                        <Tag>{riskModeLabel(engagement.scope_snapshot?.risk_mode)}</Tag>
-                        {Boolean(engagement.scope_snapshot?.benchmark_mode) && <Tag color="gold">Benchmark</Tag>}
-                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                          {L("scope.projectCreatedAt")}: {formatCreatedAt(engagement.created_at)}
-                        </Typography.Text>
-                      </Space>
-                      <Space className="mission-card-actions" wrap>
-                        <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => runAction(() => selectExistingEngagement(engagement.engagement_id), L("generated.loadEngagementFailed"))}>
-                          {L("scope.selectThis")}
-                        </Button>
-                        <Button icon={<FolderOpenOutlined />} onClick={() => onOpenTasks(engagement.engagement_id)}>
-                          {L("scope.openInTaskCenter")}
-                        </Button>
-                        <Button icon={<EditOutlined />} onClick={() => handleRenameProject(engagement)}>
-                          {L("scope.renameProject")}
-                        </Button>
-                        <Button danger icon={<DeleteOutlined />} onClick={() => handleDeleteProject(engagement)}>
-                          {L("scope.deleteProject")}
-                        </Button>
-                      </Space>
-                    </Flex>
-                  </Card>
-                ))}
-              </div>
-            ) : (
-              <Alert type="info" showIcon message={L("scope.noProject")} />
-            )}
-          </Panel>
 
           <Panel title={L("generated.runtimeQuotas")} eyebrow={L("generated.activeProbingLimits")} span="span-5">
             <Form layout="vertical" component="div" className="settings-antd-form">

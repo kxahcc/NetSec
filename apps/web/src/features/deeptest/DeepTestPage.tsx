@@ -431,10 +431,10 @@ export function DeepTestPage({
       duration_ms: sum("duration_ms"),
       estimated_cost_usd: sum("estimated_cost_usd"),
       by_worker_kind: rows,
-      by_model: [],
-      by_provider: [],
-      by_day: [],
-      by_hour: [],
+      by_model: base.by_model,
+      by_provider: base.by_provider,
+      by_day: base.by_day,
+      by_hour: base.by_hour,
     } as LlmUsage;
   }, [analytics, analyticsStage]);
   const filteredToolCosts = useMemo(() => {
