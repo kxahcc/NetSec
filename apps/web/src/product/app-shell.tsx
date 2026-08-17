@@ -9,6 +9,7 @@ import {
   LogoutOutlined,
   MenuOutlined,
   MessageOutlined,
+  RadarChartOutlined,
   SettingOutlined,
   TeamOutlined,
   ThunderboltOutlined,
@@ -45,6 +46,7 @@ const WORKSPACE_ICON: Record<string, ReactNode> = {
   DatabaseOutlined: <DatabaseOutlined />,
   ThunderboltOutlined: <ThunderboltOutlined />,
   SettingOutlined: <SettingOutlined />,
+  RadarChartOutlined: <RadarChartOutlined />,
 };
 
 export function ProductAppShell({

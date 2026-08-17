@@ -4,6 +4,7 @@ import {
   ArrowLeftOutlined,
   CheckCircleOutlined,
   PlusOutlined,
+  QuestionCircleOutlined,
   ReloadOutlined,
   SaveOutlined,
   RadarChartOutlined,
@@ -224,7 +225,7 @@ export function ScopePage({
                     onChange={(value) => value && runAction(() => selectExistingEngagement(value), L("generated.loadEngagementFailed"))}
                     options={engagements.map((engagement) => ({
                       value: engagement.engagement_id,
-                      label: `${engagement.engagement_id}${engagement.demo_mode ? L("ui.demoSuffix") : ""} / ${engagement.current_phase}`,
+                      label: `${engagementDisplayTitle(engagement)}${engagement.demo_mode ? L("ui.demoSuffix") : ""} ? ${engagement.current_phase}`,
                     }))}
                   />
                 </Form.Item>
@@ -235,7 +236,12 @@ export function ScopePage({
                     onChange={(event) => setEngagementForm({ ...engagementForm, engagementId: event.target.value })}
                   />
                 </Form.Item>
-                <Form.Item label={L("scope.targetUrls")} extra={L("scope.targetUrlsHint")}>
+                <Form.Item label={<Tooltip title={L("scope.targetUrlsHint")}>
+                      <Space size={4}>
+                        <span>{L("scope.targetUrls")}</span>
+                        <QuestionCircleOutlined style={{ color: "var(--ant-color-text-quaternary, #bfbfbf)", cursor: "help" }} />
+                      </Space>
+                    </Tooltip>}>
                   <Input.TextArea
                     rows={4}
                     placeholder={"http://192.168.78.1:19390/\nhttps://example.com/app"}
@@ -261,10 +267,20 @@ export function ScopePage({
                 </Form.Item>
                 {isAdmin && (
                   <>
-                    <Form.Item label={L("scope.benchmarkMode")} extra={L("scope.benchmarkHint")}>
+                    <Form.Item label={<Tooltip title={L("scope.benchmarkHint")}>
+                      <Space size={4}>
+                        <span>{L("scope.benchmarkMode")}</span>
+                        <QuestionCircleOutlined style={{ color: "var(--ant-color-text-quaternary, #bfbfbf)", cursor: "help" }} />
+                      </Space>
+                    </Tooltip>}>
                       <Switch checked={benchmarkMode} onChange={setBenchmarkMode} />
                     </Form.Item>
-                    <Form.Item label={L("scope.proofChannels")} extra={L("scope.proofHint")}>
+                    <Form.Item label={<Tooltip title={L("scope.proofHint")}>
+                      <Space size={4}>
+                        <span>{L("scope.proofChannels")}</span>
+                        <QuestionCircleOutlined style={{ color: "var(--ant-color-text-quaternary, #bfbfbf)", cursor: "help" }} />
+                      </Space>
+                    </Tooltip>}>
                       <Input.TextArea
                         rows={2}
                         placeholder={"http://192.168.78.1:19391/upload"}
@@ -355,8 +371,11 @@ export function ScopePage({
             {activeEngagement ? (
               <>
                 <div className="soft-result-card" style={{ marginBottom: 12 }}>
-                  <Space direction="vertical" size={4}>
-                    <Typography.Text strong>{activeEngagement.engagement_id}</Typography.Text>
+                  <Space direction="vertical" size={4} style={{ width: "100%" }}>
+                    <Tooltip title={activeEngagement.engagement_id}>
+                      <Typography.Text strong style={{ fontSize: 15 }}>{engagementDisplayTitle(activeEngagement)}</Typography.Text>
+                    </Tooltip>
+                    <Typography.Text type="secondary" style={{ fontSize: 11 }}>{activeEngagement.engagement_id}</Typography.Text>
                     <Space wrap>
                       <Tag color="blue">{activeEngagement.current_phase}</Tag>
                       <Tag>{riskModeLabel(activeEngagement.scope_snapshot?.risk_mode)}</Tag>
@@ -387,15 +406,22 @@ export function ScopePage({
                 {quotaKeys.map((key) => (
                   <Form.Item
                     key={key}
-                    label={L(quotaLabelKeys[key] || "scope.quota.unknown")}
-                    extra={`${L("generated.baseline")} ${quotaValue(baselineQuotas, key)} / ${L("generated.active.a6c715a2")} ${quotaValue(displayedQuotas, key)}`}
+                    label={
+                      <Tooltip title={`${L("generated.baseline")} ${quotaValue(baselineQuotas, key)}`}>
+                        <span style={{ cursor: "help" }}>{L(quotaLabelKeys[key] || "scope.quota.unknown")}</span>
+                      </Tooltip>
+                    }
                   >
                     <InputNumber
                       min={0}
                       precision={0}
-                      value={Number(quotaForm.quotas[key] || 0)}
-                      onChange={(value) => setQuotaForm((current) => ({ ...current, quotas: { ...current.quotas, [key]: String(value ?? 0) } }))}
+                      placeholder={String(quotaValue(displayedQuotas, key))}
+                      value={quotaForm.quotas[key] !== undefined ? Number(quotaForm.quotas[key]) : quotaValue(displayedQuotas, key)}
+                      onChange={(value) => setQuotaForm((current) => ({ ...current, quotas: { ...current.quotas, [key]: String(value ?? "") } }))}
                     />
+                    <div className="ant-form-item-extra">
+                      {L("generated.active.a6c715a2")}: {quotaValue(displayedQuotas, key)}
+                    </div>
                   </Form.Item>
                 ))}
               </div>
@@ -429,4 +455,13 @@ function splitLines(value: string): string[] {
     .split(/\r?\n/)
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+function engagementDisplayTitle(engagement: { engagement_id: string; scope_snapshot?: { allowed_roots?: string[] } }): string {
+  const roots = engagement.scope_snapshot?.allowed_roots || [];
+  if (roots.length) {
+    const first = roots[0].replace(/^https?:\/\//, "").replace(/\/$/, "");
+    return first || engagement.engagement_id;
+  }
+  return engagement.engagement_id;
 }

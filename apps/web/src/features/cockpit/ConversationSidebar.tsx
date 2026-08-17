@@ -6,7 +6,7 @@ import {
   PlusOutlined,
 } from "@ant-design/icons";
 import { Conversations } from "@ant-design/x";
-import { App as AntdApp, Button } from "antd";
+import { App as AntdApp, Button, Tooltip } from "antd";
 import { useMemo } from "react";
 
 import { useI18n } from "../../i18n";
@@ -49,18 +49,20 @@ export function ConversationSidebar({
         group: conversation.mission_type === "host_pentest" ? "host" : conversation.is_branch ? "branches" : "recent",
         icon: conversation.is_branch ? <BranchesOutlined /> : <MessageOutlined />,
         label: (
-          <span className="conversation-sidebar-label">
-            <span className="conversation-sidebar-title">
-              <span>{compact(conversationProductTitle(conversation, L, branchOrdinalById.get(conversation.conversation_id) || 1), 42)}</span>
-              {conversation.pending_action_count > 0 ? (
-                <i className="conversation-attention-dot" aria-label={L("generated.needsReview")} />
-              ) : null}
+          <Tooltip title={conversationProductTitle(conversation, L, branchOrdinalById.get(conversation.conversation_id) || 1)} placement="right">
+            <span className="conversation-sidebar-label">
+              <span className="conversation-sidebar-title">
+                <span>{compact(conversationProductTitle(conversation, L, branchOrdinalById.get(conversation.conversation_id) || 1), 42)}</span>
+                {conversation.pending_action_count > 0 ? (
+                  <i className="conversation-attention-dot" aria-label={L("generated.needsReview")} />
+                ) : null}
+              </span>
+              <small>
+                {conversationPhaseLabel(conversation, L, executionReady)}
+                {conversation.pending_action_count ? ` - ${L("generated.needsReview")}` : ""}
+              </small>
             </span>
-            <small>
-              {conversationPhaseLabel(conversation, L, executionReady)}
-              {conversation.pending_action_count ? ` · ${L("generated.needsReview")}` : ""}
-            </small>
-          </span>
+          </Tooltip>
         ),
       })),
     [L, branchOrdinalById, conversations, executionReady],
