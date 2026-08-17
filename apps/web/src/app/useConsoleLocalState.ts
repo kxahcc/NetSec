@@ -53,8 +53,8 @@ export function useConsoleLocalState({
   const [operatorIntakeNotice, setOperatorIntakeNotice] = useState(() => t("notice.intake"));
 
   const [engagementForm, setEngagementForm] = useState({
-    engagementId: readStoredEngagementId() || "local-authorized-test",
-    rootDomains: "example.test",
+    engagementId: "",
+    rootDomains: "",
     cidrs: "",
     asns: "",
     riskMode: "manual_review",
