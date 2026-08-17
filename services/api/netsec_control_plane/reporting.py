@@ -47,6 +47,8 @@ class EngagementReportResponse(BaseModel):
 
     schema_version: str = Field(default=REPORT_SCHEMA_VERSION)
     engagement_id: str
+    report_level: Literal["mission_asm", "mission_host", "project"] = "project"
+    aggregates_from: tuple[str, ...] = Field(default_factory=tuple)
     mission_id: str = ""
     conversation_id: str = ""
     report_id: str
@@ -89,6 +91,8 @@ def build_engagement_report(
     readiness: ReadinessResponse | None = None,
     conformance: ConformanceReportResponse | None = None,
     response_language: ResponseLanguage = "en-US",
+    report_level: Literal["mission_asm", "mission_host", "project"] = "project",
+    aggregates_from: tuple[str, ...] = (),
     mission_id: str = "",
     conversation_id: str = "",
     mission_title: str = "",
@@ -109,7 +113,7 @@ def build_engagement_report(
         _scope_section(engagement.scope_snapshot),
         _asset_section(assets),
         _web_surface_section(assessment),
-        _finding_section(candidate_findings),
+        _finding_section(candidate_findings, response_language),
         _host_validation_section(events),
         _judgement_section(engagement.scope_snapshot, events),
         _evidence_section(all_evidence_refs),
@@ -204,6 +208,8 @@ def build_engagement_report(
     )
     response = EngagementReportResponse(
         engagement_id=engagement.engagement_id,
+        report_level=report_level,
+        aggregates_from=aggregates_from,
         mission_id=mission_id,
         conversation_id=conversation_id,
         report_id=f"rpt_{source_sha256[:16]}",
@@ -541,6 +547,35 @@ def _web_surface_section(assessment: WebAssessmentRecord | None) -> ReportSectio
     )
 
 
+def _remediation_for_category(category: str, response_language: ResponseLanguage) -> str:
+    normalized = str(category or "").lower()
+    zh: dict[str, str] = {
+        "sqli": "使用参数化查询/预编译语句，验证并严格编码用户输入，数据库账号最小权限，部署 WAF 规则后复测。",
+        "xss": "对输出做上下文感知编码，启用严格 CSP，HttpOnly/Secure Cookie，输入校验，复测反射点。",
+        "rce": "禁用/隔离危险函数与命令拼接，白名单命令与参数，沙箱化执行，修复后复测命令回显。",
+        "ssrf": "服务端请求校验协议与目标白名单，禁止内网/元数据地址，代理出网并审计，修复后复测回连。",
+        "auth": "默认账号强制改密，启用 MFA 与锁定/限速，审计会话与凭据存储。",
+        "access control": "按最小权限实施服务端授权校验，避免仅前端隐藏，逐接口复测越权。",
+        "info disclosure": "移除调试/备份/配置文件，抑制版本与目录泄露，扫描公开面确认清除。",
+        "misconfiguration": "加固安全头与 Cookie 属性，关闭目录列举，统一安全基线后复测。",
+    }
+    en: dict[str, str] = {
+        "sqli": "Use parameterized queries/prepared statements, validate and encode input, apply least-privilege database accounts, deploy WAF rules and re-test.",
+        "xss": "Apply context-aware output encoding, a strict CSP, HttpOnly/Secure cookies, input validation and re-test reflection points.",
+        "rce": "Disable or isolate dangerous functions and command concatenation, whitelist commands/arguments, sandbox execution and re-test.",
+        "ssrf": "Validate protocol and target allowlists on server-side requests, block internal/metadata addresses, proxy egress and re-test callbacks.",
+        "auth": "Force credential rotation and MFA, add lockout/rate limiting, audit sessions and credential storage.",
+        "access control": "Enforce server-side authorization with least privilege instead of client-side hiding; re-test each endpoint for privilege escalation.",
+        "info disclosure": "Remove debug/backup/config files, suppress version and directory disclosure, scan public surface to confirm cleanup.",
+        "misconfiguration": "Harden security headers and cookie flags, disable directory listing, apply a security baseline and re-test.",
+    }
+    table = zh if response_language == "zh-CN" else en
+    for key, advice in table.items():
+        if key in normalized:
+            return advice
+    return ""
+
+
 def _cwe_for_category(category: str) -> str:
     normalized = str(category or "").lower()
     cwes = {
@@ -682,7 +717,7 @@ def _process_stats_section(events: tuple[AgentEvent, ...]) -> ReportSection:
     )
 
 
-def _finding_section(findings: tuple[Any, ...]) -> ReportSection:
+def _finding_section(findings: tuple[Any, ...], response_language: ResponseLanguage = "en-US") -> ReportSection:
     return ReportSection(
         section_id="web_findings",
         title="Web security findings",
@@ -701,6 +736,11 @@ def _finding_section(findings: tuple[Any, ...]) -> ReportSection:
                     "method": finding.method or "",
                     "test_tool": str((finding.validation_plan or {}).get("tool") or ""),
                     "test_command": str((finding.validation_plan or {}).get("command") or ""),
+                    "description": "",
+                    "impact": "",
+                    "poc": "",
+                    "repro": "",
+                    "remediation": _remediation_for_category(finding.category, response_language),
                     "evidence_ids": [ref.evidence_id for ref in finding.evidence_refs],
                     "artifact_uris": [ref.artifact_uri for ref in finding.evidence_refs if ref.artifact_uri],
                 }
