@@ -1,9 +1,19 @@
 import type { Dispatch, SetStateAction } from "react";
-import { ArrowLeftOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
-import { Button, Form, Input, InputNumber, Select, Space } from "antd";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ArrowLeftOutlined,
+  CheckCircleOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SaveOutlined,
+  RadarChartOutlined,
+} from "@ant-design/icons";
+import { Alert, Button, Col, Form, Input, InputNumber, Row, Select, Space, Switch, Tag, Tooltip, Typography } from "antd";
 
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { Panel } from "../../components/ui";
+import { useAuth } from "../../features/auth/auth-context";
+import { api } from "../../api";
 import type { EngagementSummary, LayeredQuotas, QuotaStateResponse } from "../../types";
 
 type EngagementFormState = {
@@ -20,6 +30,15 @@ type QuotaFormState = {
 };
 
 type RunAction = (action: () => Promise<unknown> | unknown, label?: string) => void;
+
+const ROE_METHOD_OPTIONS = ["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"];
+const DESTRUCTIVE_OPTIONS = [
+  { value: 0, label: "0 ? ??" },
+  { value: 1, label: "1 ? ???" },
+  { value: 2, label: "2 ? ???" },
+  { value: 3, label: "3 ? ???" },
+  { value: 4, label: "4 ? ???" },
+];
 
 export function ScopePage({
   L,
@@ -72,12 +91,105 @@ export function ScopePage({
   createDemoEngagement: () => Promise<unknown> | unknown;
   adjustEngagementQuotas: () => Promise<unknown> | unknown;
 }) {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
+
+  const [targetUrls, setTargetUrls] = useState("");
+  const [proofChannels, setProofChannels] = useState("");
+  const [benchmarkMode, setBenchmarkMode] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState("");
+
+  const [roeScopeRoots, setRoeScopeRoots] = useState("");
+  const [roeDenied, setRoeDenied] = useState("");
+  const [roeMethods, setRoeMethods] = useState<string[]>(["GET", "HEAD"]);
+  const [roeDestructive, setRoeDestructive] = useState(1);
+  const [roeAuth, setRoeAuth] = useState(false);
+  const [roeCanary, setRoeCanary] = useState(false);
+  const [roeOob, setRoeOob] = useState(false);
+  const [roeProofChannels, setRoeProofChannels] = useState("");
+  const [roeNotes, setRoeNotes] = useState("");
+  const [roeSaving, setRoeSaving] = useState(false);
+  const [roeMessage, setRoeMessage] = useState("");
+
+  const currentProofChannels = useMemo(
+    () =>
+      (activeEngagement?.scope_snapshot?.proof_channels as string[] | undefined) || [],
+    [activeEngagement],
+  );
+  const currentBenchmark = Boolean(
+    (activeEngagement?.scope_snapshot as Record<string, unknown> | undefined)?.benchmark_mode,
+  );
+
+  useEffect(() => {
+    if (!activeEngagement) return;
+    const roots = (activeEngagement.scope_snapshot?.allowed_roots as string[] | undefined) || [];
+    setRoeScopeRoots(roots.join("\n"));
+    setRoeProofChannels(currentProofChannels.join("\n"));
+    setRoeMessage("");
+  }, [activeEngagement, currentProofChannels]);
+
+  async function handleCreate() {
+    setCreateError("");
+    const urls = splitLines(targetUrls);
+    if (!urls.length && !csv(engagementForm.rootDomains).length && !csv(engagementForm.cidrs).length && !csv(engagementForm.asns).length) {
+      setCreateError(L("scope.createRequiresTarget"));
+      return;
+    }
+    setCreating(true);
+    try {
+      const payload = (await api.createEngagement({
+        engagement_id: engagementForm.engagementId || undefined,
+        root_domains: csv(engagementForm.rootDomains),
+        root_urls: urls,
+        cidrs: csv(engagementForm.cidrs),
+        asns: csv(engagementForm.asns),
+        risk_mode: engagementForm.riskMode,
+        proof_channels: splitLines(proofChannels),
+        benchmark_mode: benchmarkMode,
+      })) as EngagementSummary;
+      await selectExistingEngagement(payload.engagement_id);
+    } catch (error) {
+      setCreateError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function handleSaveRoe() {
+    if (!currentEngagementId) {
+      setRoeMessage(L("scope.roeNeedsProject"));
+      return;
+    }
+    setRoeSaving(true);
+    setRoeMessage("");
+    try {
+      await api.upsertRoe(currentEngagementId, {
+        actor_id: user?.username || "operator",
+        scope_roots: splitLines(roeScopeRoots),
+        denied_patterns: splitLines(roeDenied),
+        proof_channels: splitLines(roeProofChannels),
+        allowed_methods: roeMethods,
+        destructive_max_score: roeDestructive,
+        allow_authenticated: roeAuth,
+        allow_canary: roeCanary,
+        allow_oob: roeOob,
+        notes: roeNotes,
+      });
+      setRoeMessage(L("scope.roeSaved"));
+    } catch (error) {
+      setRoeMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setRoeSaving(false);
+    }
+  }
+
   return (
     <>
       <WorkspaceOverview
         eyebrow={L("generated.engagement")}
-        title={L("generated.scopeRiskModeAndQuotas")}
-        description={L("generated.thisPageManagesAuthorizedScopeAndRuntimeQuotasModelsMcpKnowledgeAnd")}
+        title={L("nav.scope")}
+        description={L("nav.scope.desc")}
         metrics={[
           { label: L("generated.currentEngagement"), value: currentEngagementId || L("generated.none.7bc15827") },
           { label: L("generated.allowedRoots.f774fbd5"), value: String(activeEngagement?.scope_snapshot?.allowed_roots?.length || 0) },
@@ -96,89 +208,225 @@ export function ScopePage({
         }
       />
 
-      <Panel title={L("generated.createOrSelectEngagement")} eyebrow="Scope" span="span-5">
-        <Form layout="vertical" component="div" className="settings-antd-form">
-          <div className="form-grid one-col antd-form-grid">
-            <Form.Item label={L("generated.existingEngagements")}>
-              <Select
-                allowClear
-                placeholder={L("generated.createOrSelect")}
-                value={currentEngagementId}
-                onChange={(value) => value && runAction(() => selectExistingEngagement(value), L("generated.loadEngagementFailed"))}
-                options={engagements.map((engagement) => ({
-                  value: engagement.engagement_id,
-                  label: `${engagement.engagement_id}${engagement.demo_mode ? L("ui.demoSuffix") : ""} / ${engagement.current_phase}`,
-                }))}
-              />
-            </Form.Item>
-            <Form.Item label="Engagement ID">
-              <Input value={engagementForm.engagementId} onChange={(event) => setEngagementForm({ ...engagementForm, engagementId: event.target.value })} />
-            </Form.Item>
-            <Form.Item label={L("generated.rootDomains")}>
-              <Input value={engagementForm.rootDomains} onChange={(event) => setEngagementForm({ ...engagementForm, rootDomains: event.target.value })} />
-            </Form.Item>
-            <Form.Item label="CIDR">
-              <Input placeholder="192.0.2.0/24" value={engagementForm.cidrs} onChange={(event) => setEngagementForm({ ...engagementForm, cidrs: event.target.value })} />
-            </Form.Item>
-            <Form.Item label="ASN">
-              <Input placeholder="AS64512" value={engagementForm.asns} onChange={(event) => setEngagementForm({ ...engagementForm, asns: event.target.value })} />
-            </Form.Item>
-            <Form.Item label={L("generated.riskMode")}>
-              <Select
-                value={engagementForm.riskMode}
-                onChange={(value) => setEngagementForm({ ...engagementForm, riskMode: value })}
-                options={riskModes.map((mode) => ({ value: mode, label: riskModeLabel(mode) }))}
-              />
-            </Form.Item>
-          </div>
-        </Form>
-        <Space className="button-row" wrap>
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => runAction(createEngagement, t("error.createEngagement"))}>
-            {L("generated.createEngagement")}
-          </Button>
-          <Button onClick={() => runAction(createDemoEngagement, L("ui.createDemoFailed"))}>
-            L("ui.demoMode")
-          </Button>
-          <Button icon={<ReloadOutlined />} onClick={onRefresh}>{t("common.refresh")}</Button>
-        </Space>
-        <div className="soft-result-card">
-          <strong>
-            {L("generated.current.aadf8eae")}: {currentEngagementId || L("generated.none")}
-          </strong>
-          <span>{notice}</span>
-        </div>
-      </Panel>
+      <Row gutter={[16, 16]}>
+        <Col span={14}>
+          <Panel title={L("scope.createTitle")} eyebrow={L("scope.createEyebrow")} span="span-7">
+            <Typography.Paragraph type="secondary">
+              {L("scope.createHint")}
+            </Typography.Paragraph>
+            <Form layout="vertical" component="div" className="settings-antd-form">
+              <div className="form-grid one-col antd-form-grid">
+                <Form.Item label={L("scope.existingProjects")}>
+                  <Select
+                    allowClear
+                    placeholder={L("generated.createOrSelect")}
+                    value={currentEngagementId}
+                    onChange={(value) => value && runAction(() => selectExistingEngagement(value), L("generated.loadEngagementFailed"))}
+                    options={engagements.map((engagement) => ({
+                      value: engagement.engagement_id,
+                      label: `${engagement.engagement_id}${engagement.demo_mode ? L("ui.demoSuffix") : ""} / ${engagement.current_phase}`,
+                    }))}
+                  />
+                </Form.Item>
+                <Form.Item label="Engagement ID">
+                  <Input
+                    placeholder={L("scope.idPlaceholder")}
+                    value={engagementForm.engagementId}
+                    onChange={(event) => setEngagementForm({ ...engagementForm, engagementId: event.target.value })}
+                  />
+                </Form.Item>
+                <Form.Item label={L("scope.targetUrls")} extra={L("scope.targetUrlsHint")}>
+                  <Input.TextArea
+                    rows={4}
+                    placeholder={"http://192.168.78.1:19390/\nhttps://example.com/app"}
+                    value={targetUrls}
+                    onChange={(event) => setTargetUrls(event.target.value)}
+                  />
+                </Form.Item>
+                <Form.Item label={L("generated.rootDomains")}>
+                  <Input value={engagementForm.rootDomains} onChange={(event) => setEngagementForm({ ...engagementForm, rootDomains: event.target.value })} />
+                </Form.Item>
+                <Form.Item label="CIDR">
+                  <Input value={engagementForm.cidrs} onChange={(event) => setEngagementForm({ ...engagementForm, cidrs: event.target.value })} />
+                </Form.Item>
+                <Form.Item label="ASN">
+                  <Input value={engagementForm.asns} onChange={(event) => setEngagementForm({ ...engagementForm, asns: event.target.value })} />
+                </Form.Item>
+                <Form.Item label={L("generated.riskMode")}>
+                  <Select
+                    value={engagementForm.riskMode}
+                    onChange={(value) => setEngagementForm({ ...engagementForm, riskMode: value })}
+                    options={riskModes.map((mode) => ({ value: mode, label: riskModeLabel(mode) }))}
+                  />
+                </Form.Item>
+                {isAdmin && (
+                  <>
+                    <Form.Item label={L("scope.benchmarkMode")} extra={L("scope.benchmarkHint")}>
+                      <Switch checked={benchmarkMode} onChange={setBenchmarkMode} />
+                    </Form.Item>
+                    <Form.Item label={L("scope.proofChannels")} extra={L("scope.proofHint")}>
+                      <Input.TextArea
+                        rows={2}
+                        placeholder={"http://192.168.78.1:19391/upload"}
+                        value={proofChannels}
+                        onChange={(event) => setProofChannels(event.target.value)}
+                      />
+                    </Form.Item>
+                  </>
+                )}
+                {!isAdmin && (
+                  <Alert type="info" showIcon message={L("scope.adminOnlyHint")} />
+                )}
+              </div>
+            </Form>
+            {createError && <Alert type="error" showIcon message={createError} style={{ marginBottom: 12 }} />}
+            <Space className="button-row" wrap>
+              <Button type="primary" icon={<PlusOutlined />} loading={creating} onClick={() => runAction(handleCreate, L("error.createEngagement"))}>
+                {L("scope.createAndStart")}
+              </Button>
+              <Button onClick={() => runAction(createDemoEngagement, L("ui.createDemoFailed"))}>
+                {L("ui.demoMode")}
+              </Button>
+            </Space>
+            <div className="soft-result-card">
+              <strong>
+                {L("generated.current.aadf8eae")}: {currentEngagementId || L("generated.none")}
+              </strong>
+              <span>{notice}</span>
+            </div>
+          </Panel>
 
-      <Panel title={L("generated.runtimeQuotas")} eyebrow={L("generated.activeProbingLimits")} span="span-7">
-        <Form layout="vertical" component="div" className="settings-antd-form">
-          <div className="quota-grid antd-form-grid">
-            {quotaKeys.map((key) => (
-              <Form.Item
-                key={key}
-                label={L(quotaLabelKeys[key] || "scope.quota.unknown")}
-                extra={`${L("generated.baseline")} ${quotaValue(baselineQuotas, key)} / ${L("generated.active.a6c715a2")} ${quotaValue(displayedQuotas, key)}`}
-              >
-                <InputNumber
-                  min={0}
-                  precision={0}
-                  value={Number(quotaForm.quotas[key] || 0)}
-                  onChange={(value) => setQuotaForm((current) => ({ ...current, quotas: { ...current.quotas, [key]: String(value ?? 0) } }))}
+          {isAdmin && (
+            <Panel title={L("scope.roeTitle")} eyebrow="RoE" span="span-7">
+              <Typography.Paragraph type="secondary">
+                {L("scope.roeHint")}
+              </Typography.Paragraph>
+              <Form layout="vertical" component="div" className="settings-antd-form">
+                <div className="form-grid one-col antd-form-grid">
+                  <Form.Item label={L("scope.roeScopeRoots")}>
+                    <Input.TextArea rows={3} value={roeScopeRoots} onChange={(event) => setRoeScopeRoots(event.target.value)} />
+                  </Form.Item>
+                  <Form.Item label={L("scope.roeDenied")}>
+                    <Input value={roeDenied} onChange={(event) => setRoeDenied(event.target.value)} />
+                  </Form.Item>
+                  <Form.Item label={L("scope.roeMethods")}>
+                    <Select
+                      mode="multiple"
+                      value={roeMethods}
+                      onChange={setRoeMethods}
+                      options={ROE_METHOD_OPTIONS.map((method) => ({ value: method, label: method }))}
+                    />
+                  </Form.Item>
+                  <Form.Item label={L("scope.roeDestructive")}>
+                    <Select value={roeDestructive} onChange={setRoeDestructive} options={DESTRUCTIVE_OPTIONS} />
+                  </Form.Item>
+                  <Form.Item label={L("scope.roePermissions")}>
+                    <Space direction="vertical">
+                      <Space><Switch size="small" checked={roeAuth} onChange={setRoeAuth} /><span>{L("scope.roeAllowAuth")}</span></Space>
+                      <Space><Switch size="small" checked={roeCanary} onChange={setRoeCanary} /><span>{L("scope.roeAllowCanary")}</span></Space>
+                      <Space><Switch size="small" checked={roeOob} onChange={setRoeOob} /><span>{L("scope.roeAllowOob")}</span></Space>
+                    </Space>
+                  </Form.Item>
+                  <Form.Item label={L("scope.proofChannels")}>
+                    <Input.TextArea rows={2} value={roeProofChannels} onChange={(event) => setRoeProofChannels(event.target.value)} />
+                  </Form.Item>
+                  <Form.Item label={L("scope.roeNotes")}>
+                    <Input.TextArea rows={2} value={roeNotes} onChange={(event) => setRoeNotes(event.target.value)} />
+                  </Form.Item>
+                </div>
+              </Form>
+              {roeMessage && (
+                <Alert
+                  type={roeMessage === L("scope.roeSaved") ? "success" : "error"}
+                  showIcon
+                  message={roeMessage}
+                  style={{ marginBottom: 12 }}
                 />
+              )}
+              <Button type="primary" icon={<SaveOutlined />} loading={roeSaving} onClick={() => runAction(handleSaveRoe, L("scope.roeSaveFailed"))}>
+                {L("scope.roeSave")}
+              </Button>
+            </Panel>
+          )}
+        </Col>
+
+        <Col span={10}>
+          <Panel title={L("scope.myProjects")} eyebrow={L("scope.projectsEyebrow")} span="span-5">
+            {activeEngagement ? (
+              <>
+                <div className="soft-result-card" style={{ marginBottom: 12 }}>
+                  <Space direction="vertical" size={4}>
+                    <Typography.Text strong>{activeEngagement.engagement_id}</Typography.Text>
+                    <Space wrap>
+                      <Tag color="blue">{activeEngagement.current_phase}</Tag>
+                      <Tag>{riskModeLabel(activeEngagement.scope_snapshot?.risk_mode)}</Tag>
+                      {currentBenchmark && <Tag color="gold"><RadarChartOutlined /> Benchmark</Tag>}
+                    </Space>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {L("scope.allowedRootsCount", { count: activeEngagement.scope_snapshot?.allowed_roots?.length || 0 })}
+                    </Typography.Text>
+                    {currentProofChannels.length > 0 && (
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                        {L("scope.proofChannelsCount", { count: currentProofChannels.length })}
+                      </Typography.Text>
+                    )}
+                  </Space>
+                </div>
+                <Button icon={<CheckCircleOutlined />} onClick={() => runAction(() => selectExistingEngagement(activeEngagement.engagement_id), L("generated.loadEngagementFailed"))}>
+                  {L("scope.selectThis")}
+                </Button>
+              </>
+            ) : (
+              <Alert type="info" showIcon message={L("scope.noProject")} />
+            )}
+          </Panel>
+
+          <Panel title={L("generated.runtimeQuotas")} eyebrow={L("generated.activeProbingLimits")} span="span-5">
+            <Form layout="vertical" component="div" className="settings-antd-form">
+              <div className="quota-grid antd-form-grid">
+                {quotaKeys.map((key) => (
+                  <Form.Item
+                    key={key}
+                    label={L(quotaLabelKeys[key] || "scope.quota.unknown")}
+                    extra={`${L("generated.baseline")} ${quotaValue(baselineQuotas, key)} / ${L("generated.active.a6c715a2")} ${quotaValue(displayedQuotas, key)}`}
+                  >
+                    <InputNumber
+                      min={0}
+                      precision={0}
+                      value={Number(quotaForm.quotas[key] || 0)}
+                      onChange={(value) => setQuotaForm((current) => ({ ...current, quotas: { ...current.quotas, [key]: String(value ?? 0) } }))}
+                    />
+                  </Form.Item>
+                ))}
+              </div>
+              <Form.Item label={L("generated.decisionReason")}>
+                <Input value={quotaForm.reason} onChange={(event) => setQuotaForm((current) => ({ ...current, reason: event.target.value }))} />
               </Form.Item>
-            ))}
-          </div>
-          <Form.Item label={L("generated.decisionReason")}>
-            <Input value={quotaForm.reason} onChange={(event) => setQuotaForm((current) => ({ ...current, reason: event.target.value }))} />
-          </Form.Item>
-        </Form>
-        <Button type="primary" icon={<SaveOutlined />} onClick={() => runAction(adjustEngagementQuotas, L("generated.saveQuotasFailed"))}>
-          {L("generated.saveQuotas")}
-        </Button>
-      </Panel>
+            </Form>
+            <Button type="primary" icon={<SaveOutlined />} onClick={() => runAction(adjustEngagementQuotas, L("generated.saveQuotasFailed"))}>
+              {L("generated.saveQuotas")}
+            </Button>
+          </Panel>
+        </Col>
+      </Row>
     </>
   );
 }
 
 function quotaValue(quotas: LayeredQuotas, key: string): number {
   return (quotas as unknown as Record<string, number>)[key] ?? 0;
+}
+
+function csv(value: string): string[] {
+  return value
+    .split(/[,\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function splitLines(value: string): string[] {
+  return value
+    .split(/\r?\n/)
+    .map((item) => item.trim())
+    .filter(Boolean);
 }

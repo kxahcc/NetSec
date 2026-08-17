@@ -94,11 +94,11 @@ export const PRODUCT_WORKSPACES: ProductWorkspace[] = [
   },
   {
     id: "scope",
-    labelKey: "nav.settings.model",
-    descriptionKey: "nav.settings.model.desc",
-    icon: "ApartmentOutlined",
+    labelKey: "nav.scope",
+    descriptionKey: "nav.scope.desc",
+    icon: "RadarChartOutlined",
     path: "/scope",
-    productRole: "advanced",
+    productRole: "management",
   },
 ];
 

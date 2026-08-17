@@ -275,6 +275,11 @@ class ScopePolicySnapshot(ContractModel):
     # /upload endpoint). They are OUTSIDE allowed_roots but explicitly
     # authorized for proof submission only, never for scanning/attack.
     proof_channels: tuple[str, ...] = Field(default_factory=tuple)
+    # Benchmark/evaluator mode: when true the runtime injects benchmark
+    # judgement protocol guidance and skips intermediate knowledge/skill
+    # workers, concentrating tokens on the main agent. Ordinary engagements
+    # leave this false; NETSEC_BENCHMARK_MODE env is the process-wide default.
+    benchmark_mode: bool = False
     created_at: datetime = Field(default_factory=utc_now)
 
     @field_validator("allowed_roots")

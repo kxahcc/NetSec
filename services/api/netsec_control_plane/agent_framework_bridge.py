@@ -1552,7 +1552,14 @@ def _task_specs_for_graph_node(
             )
             for spec in specs
         ]
-    if os.environ.get("NETSEC_BENCHMARK_MODE", "").strip().lower() in {"1", "true", "yes"}:
+    env_benchmark = os.environ.get("NETSEC_BENCHMARK_MODE", "").strip().lower() in {"1", "true", "yes"}
+    benchmark_mode = env_benchmark
+    try:
+        engagement = store.get_engagement(global_state.engagement_id)
+        benchmark_mode = bool(engagement.scope_snapshot.benchmark_mode) or env_benchmark
+    except Exception:  # noqa: BLE001 - missing/invalid engagement falls back to env default
+        benchmark_mode = env_benchmark
+    if benchmark_mode:
         # Benchmark/???? runs concentrate tokens in the main agent:
         # knowledge/skill retrieval workers are intermediate overhead, not
         # target evidence. The main agent still calls cve_lookup/knowledge/

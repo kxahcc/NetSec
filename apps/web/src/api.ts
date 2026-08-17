@@ -448,6 +448,13 @@ export const api = {
       body: JSON.stringify(body),
     }),
   listEngagements: () => requestJson("/engagements"),
+  upsertRoe: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/roe`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getRoe: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/roe`),
   missions: () => requestJson("/missions"),
   engagementMissions: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/missions`),
