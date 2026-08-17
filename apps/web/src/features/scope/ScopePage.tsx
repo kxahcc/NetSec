@@ -12,7 +12,7 @@ import {
   SaveOutlined,
   RadarChartOutlined,
 } from "@ant-design/icons";
-import { Alert, Button, Card, Flex, Form, Input, InputNumber, Modal, Select, Space, Switch, Tag, Tooltip, Typography } from "antd";
+import { Alert, Button, Card, Collapse, Flex, Form, Input, InputNumber, Modal, Select, Space, Switch, Tag, Tooltip, Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { WorkspaceOverview } from "../../components/product-workspace";
@@ -94,12 +94,18 @@ export function ScopePage({
 }) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const isAdmin = user?.role === "admin";
 
   const [projectName, setProjectName] = useState("");
   const [targetUrls, setTargetUrls] = useState("");
   const [proofChannels, setProofChannels] = useState("");
   const [benchmarkMode, setBenchmarkMode] = useState(false);
+  const [createRoeMethods, setCreateRoeMethods] = useState<string[]>(["GET", "HEAD"]);
+  const [createRoeDestructive, setCreateRoeDestructive] = useState(1);
+  const [createRoeAuth, setCreateRoeAuth] = useState(false);
+  const [createRoeCanary, setCreateRoeCanary] = useState(false);
+  const [createRoeOob, setCreateRoeOob] = useState(false);
+  const [createRoeDenied, setCreateRoeDenied] = useState("");
+  const [createRoeNotes, setCreateRoeNotes] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
 
@@ -155,6 +161,13 @@ export function ScopePage({
         risk_mode: engagementForm.riskMode,
         proof_channels: splitLines(proofChannels),
         benchmark_mode: benchmarkMode,
+        allowed_methods: createRoeMethods,
+        destructive_max_score: createRoeDestructive,
+        allow_authenticated: createRoeAuth,
+        allow_canary: createRoeCanary,
+        allow_oob: createRoeOob,
+        denied_patterns: splitLines(createRoeDenied),
+        roe_notes: createRoeNotes.trim(),
       })) as EngagementSummary;
       await selectExistingEngagement(payload.engagement_id);
     } catch (error) {
@@ -269,13 +282,6 @@ export function ScopePage({
                     onChange={(event) => setProjectName(event.target.value)}
                   />
                 </Form.Item>
-                <Form.Item label={L("scope.engagementIdOptional")}>
-                  <Input
-                    placeholder={L("scope.idPlaceholder")}
-                    value={engagementForm.engagementId}
-                    onChange={(event) => setEngagementForm({ ...engagementForm, engagementId: event.target.value })}
-                  />
-                </Form.Item>
                 <Form.Item label={<Tooltip title={L("scope.targetUrlsHint")}>
                       <Space size={4}>
                         <span>{L("scope.targetUrls")}</span>
@@ -305,34 +311,80 @@ export function ScopePage({
                     options={riskModes.map((mode) => ({ value: mode, label: riskModeLabel(mode) }))}
                   />
                 </Form.Item>
-                {isAdmin && (
-                  <>
-                    <Form.Item label={<Tooltip title={L("scope.benchmarkHint")}>
+                <Form.Item label={<Tooltip title={L("scope.benchmarkHint")}>
                       <Space size={4}>
                         <span>{L("scope.benchmarkMode")}</span>
                         <QuestionCircleOutlined style={{ color: "var(--ant-color-text-quaternary, #bfbfbf)", cursor: "help" }} />
                       </Space>
                     </Tooltip>}>
-                      <Switch checked={benchmarkMode} onChange={setBenchmarkMode} />
-                    </Form.Item>
-                    <Form.Item label={<Tooltip title={L("scope.proofHint")}>
+                  <Switch checked={benchmarkMode} onChange={setBenchmarkMode} />
+                </Form.Item>
+                <Form.Item label={<Tooltip title={L("scope.proofHint")}>
                       <Space size={4}>
                         <span>{L("scope.proofChannels")}</span>
                         <QuestionCircleOutlined style={{ color: "var(--ant-color-text-quaternary, #bfbfbf)", cursor: "help" }} />
                       </Space>
                     </Tooltip>}>
-                      <Input.TextArea
-                        rows={2}
-                        placeholder={"http://192.168.78.1:19391/upload"}
-                        value={proofChannels}
-                        onChange={(event) => setProofChannels(event.target.value)}
-                      />
-                    </Form.Item>
-                  </>
-                )}
-                {!isAdmin && (
-                  <Alert type="info" showIcon message={L("scope.adminOnlyHint")} />
-                )}
+                  <Input.TextArea
+                    rows={2}
+                    placeholder={"http://192.168.78.1:19391/upload"}
+                    value={proofChannels}
+                    onChange={(event) => setProofChannels(event.target.value)}
+                  />
+                </Form.Item>
+                <div className="roe-create-box">
+                  <Typography.Text strong>{L("scope.roeTitle")}</Typography.Text>
+                  <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
+                    {L("scope.roeCreateHint")}
+                  </Typography.Paragraph>
+                  <Form.Item label={L("scope.roeDenied")}>
+                    <Input.TextArea rows={2} value={createRoeDenied} onChange={(event) => setCreateRoeDenied(event.target.value)} />
+                  </Form.Item>
+                  <Form.Item label={L("scope.roeMethods")}>
+                    <Select
+                      mode="multiple"
+                      value={createRoeMethods}
+                      onChange={setCreateRoeMethods}
+                      options={ROE_METHOD_OPTIONS.map((method) => ({ value: method, label: method }))}
+                    />
+                  </Form.Item>
+                  <Form.Item label={L("scope.roeDestructive")}>
+                    <Select
+                      value={createRoeDestructive}
+                      onChange={setCreateRoeDestructive}
+                      options={DESTRUCTIVE_LEVELS.map((level) => ({ value: level, label: L(`scope.destructive.level${level}`) }))}
+                    />
+                  </Form.Item>
+                  <Form.Item label={L("scope.roePermissions")}>
+                    <Space direction="vertical">
+                      <Space><Switch size="small" checked={createRoeAuth} onChange={setCreateRoeAuth} /><span>{L("scope.roeAllowAuth")}</span></Space>
+                      <Space><Switch size="small" checked={createRoeCanary} onChange={setCreateRoeCanary} /><span>{L("scope.roeAllowCanary")}</span></Space>
+                      <Space><Switch size="small" checked={createRoeOob} onChange={setCreateRoeOob} /><span>{L("scope.roeAllowOob")}</span></Space>
+                    </Space>
+                  </Form.Item>
+                  <Form.Item label={L("scope.roeNotes")}>
+                    <Input.TextArea rows={2} value={createRoeNotes} onChange={(event) => setCreateRoeNotes(event.target.value)} />
+                  </Form.Item>
+                </div>
+                <Collapse
+                  ghost
+                  size="small"
+                  items={[
+                    {
+                      key: "advanced",
+                      label: L("scope.advancedOptions"),
+                      children: (
+                        <Form.Item label={L("scope.engagementIdOptional")} style={{ marginBottom: 0 }}>
+                          <Input
+                            placeholder={L("scope.idPlaceholder")}
+                            value={engagementForm.engagementId}
+                            onChange={(event) => setEngagementForm({ ...engagementForm, engagementId: event.target.value })}
+                          />
+                        </Form.Item>
+                      ),
+                    },
+                  ]}
+                />
               </div>
             </Form>
             {createError && <Alert type="error" showIcon message={createError} style={{ marginBottom: 12 }} />}
@@ -352,8 +404,7 @@ export function ScopePage({
             </div>
           </Panel>
 
-          {isAdmin && (
-            <Panel title={L("scope.roeTitle")} eyebrow="RoE" span="span-7">
+          <Panel title={L("scope.roeTitle")} eyebrow="RoE" span="span-7">
               <Typography.Paragraph type="secondary">
                 {L("scope.roeHint")}
               </Typography.Paragraph>
@@ -407,7 +458,6 @@ export function ScopePage({
                 {L("scope.roeSave")}
               </Button>
             </Panel>
-          )}
 
           <Panel title={L("scope.myProjects")} eyebrow={L("scope.projectsEyebrow")} span="span-5">
             {engagements.length ? (
@@ -416,9 +466,11 @@ export function ScopePage({
                   <Card key={engagement.engagement_id} size="small" className="project-card mission-card">
                     <Flex vertical gap={6} style={{ minWidth: 0 }}>
                       <Typography.Text strong ellipsis style={{ fontSize: 14 }}>{projectDisplayTitle(engagement)}</Typography.Text>
-                      <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-                        {projTaskTitle(engagement)} · {engagement.engagement_id}
-                      </Typography.Text>
+                      <Tooltip title={engagement.engagement_id}>
+                        <Typography.Text type="secondary" style={{ fontSize: 13, cursor: "help" }}>
+                          {projTaskTitle(engagement)}
+                        </Typography.Text>
+                      </Tooltip>
                       <Space size={8} wrap>
                         <Tag color="blue">{engagement.current_phase}</Tag>
                         <Tag>{riskModeLabel(engagement.scope_snapshot?.risk_mode)}</Tag>
