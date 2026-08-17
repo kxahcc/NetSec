@@ -4780,6 +4780,20 @@ def create_app(
         except Exception as exc:  # noqa: BLE001 - export is best-effort
             print(f"[report-export] {report.engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
+    def _report_result_signature(report: EngagementReportResponse) -> str:
+        """Result-only fingerprint used to decide whether an open draft needs a
+        refresh.  Audit/process sections (events, stats, dispatch decisions)
+        are excluded so incidental event growth never spams new revisions."""
+        result_section_ids = {
+            "summary", "scope", "assets", "web_surface", "web_findings",
+            "host_validation", "judgement", "evidence", "remediation", "stage_reports",
+        }
+        parts = [report.executive_summary]
+        for section in report.sections:
+            if section.section_id in result_section_ids:
+                parts.append(section.model_dump_json())
+        return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
+
     def _report_narrative_facts(report: EngagementReportResponse) -> dict[str, Any]:
         """Build the fact bundle for the report narrative from the live report only."""
         by_id = {section.section_id: section for section in report.sections}
@@ -11339,10 +11353,6 @@ def create_app(
             projection = current_mission_projection(engagement_id)
             events = active_store.list_events(engagement_id)
             for mission in projection.missions:
-                if mission.report_status:
-                    continue
-                if mission.status != "completed":
-                    continue
                 conversation_id = mission.primary_conversation_id or ""
                 lifecycle = _report_lifecycle_projection(
                     engagement_id=engagement_id,
@@ -11350,7 +11360,42 @@ def create_app(
                     conversation_id=conversation_id,
                     document_id=report_document_id(engagement_id, mission.mission_id, conversation_id, "en-US"),
                 )
-                if any(item.status in {"draft", "in_review"} for item in lifecycle.revisions):
+                open_revisions = tuple(item for item in lifecycle.revisions if item.status in {"draft", "in_review"})
+                if open_revisions:
+                    # An open draft is refreshed only when the underlying
+                    # content actually changed (e.g. ASM re-run added findings,
+                    # Host terminal evidence synced).  Unchanged drafts are
+                    # left alone to avoid revision spam.
+                    prior = _report_snapshot_by_id(open_revisions[0].report_id)
+                    live_refresh = current_mission_report(
+                        mission.mission_id,
+                        conversation_id=conversation_id,
+                        response_language="en-US",
+                    )
+                    if _report_result_signature(prior) == _report_result_signature(live_refresh):
+                        continue
+                    _create_persisted_report_draft(
+                        live_refresh,
+                        actor_id=actor_id,
+                        note="Auto draft refreshed on content change",
+                    )
+                    continue
+                if mission.report_status:
+                    # Finalized/in-review reports are not auto-refreshed.
+                    continue
+                terminal = mission.status in {"completed", "failed", "cancelled"}
+                if mission.mission_type is MissionType.HOST_PENTEST:
+                    run_ids = set(mission.host_run_ids)
+                    mission_runs = tuple(
+                        run
+                        for run in active_store.list_host_runs(engagement_id)
+                        if run.run_id in run_ids
+                    )
+                    terminal = bool(mission_runs) and all(
+                        str(getattr(run.status, "value", run.status)) in {"succeeded", "failed", "cancelled"}
+                        for run in mission_runs
+                    )
+                if not terminal:
                     continue
                 live = current_mission_report(
                     mission.mission_id,
@@ -11370,16 +11415,21 @@ def create_app(
                 conversation_id="",
                 document_id=report_document_id(engagement_id, "", "", "en-US"),
             )
-            if any(item.status in {"draft", "in_review"} for item in project_lifecycle.revisions):
-                return
-            child_reports = sum(1 for mission in projection.missions if mission.report_status)
-            if child_reports == 0:
-                return
-            live = current_engagement_report(engagement_id, response_language="en-US")
+            open_project_revisions = tuple(item for item in project_lifecycle.revisions if item.status in {"draft", "in_review"})
+            if open_project_revisions:
+                prior = _report_snapshot_by_id(open_project_revisions[0].report_id)
+                live = current_engagement_report(engagement_id, response_language="en-US")
+                if _report_result_signature(prior) == _report_result_signature(live):
+                    return
+            else:
+                child_reports = sum(1 for mission in projection.missions if mission.report_status)
+                if child_reports == 0:
+                    return
+                live = current_engagement_report(engagement_id, response_language="en-US")
             _create_persisted_report_draft(
                 live,
                 actor_id=actor_id,
-                note="Auto project draft after stage reports",
+                note="Auto project draft after stage reports (refreshed on content change)",
             )
         except Exception as exc:  # noqa: BLE001 - report maintenance is best-effort
             print(f"[auto-report] {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
