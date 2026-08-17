@@ -955,11 +955,12 @@ Checkpoint 用于恢复同一任务，Skill 用于在新任务中复用方法，
 | 页面 | 用户任务 |
 | --- | --- |
 | Agent Cockpit | 新建会话、发送任务、查看消息/工具/Observation/Gate/通道状态和当前状态 |
-| 任务中心 | 管理全部 Mission，执行暂停、继续、Fork 和切换 |
+| 目标与授权 | 项目化创建目标：项目名称、URL/域名/CIDR/ASN、RoE、风险模式、Benchmark 模式与证明通道；右侧项目列表支持使用/打开任务中心/重命名/删除，生成 Proj · 目标 统一命名 |
+| 任务中心 | 管理全部 Mission 与 Proj 项目；按项目筛选，项目卡支持使用/打开项目/查看报告/重命名/删除；Mission 支持暂停、继续、Fork 和切换 |
 | 资产 | 审核候选、查看来源关系、Web Surface、通道状态与批量操作、创建 Handoff |
 | Host | 查看 L1-L5、Evidence Judge、Reflection、Checkpoint 与阶段质量门 |
 | 深测看板 | 运行分析总览（模型/Token/成本/工具统计/失败，可切换与筛选的图表）、Span 链路回放、探测工作台（Stage 2）、ChannelGraph、Web 流量工具、Canary 生命周期、Playbook/回归运行 |
-| 报告 | 统一输出（实时摘要）、创建草稿、审核与发布、版本管理（in_review/final/superseded）、证据跳转 |
+| 报告 | 测试报告 + 报告审计详情双视图、统一输出（实时摘要）、创建草稿、审核与发布、版本管理（in_review/final/superseded）、Benchmark/CTF 证明与判定反馈、证据跳转 |
 | Knowledge | 上传/抓取、版本、检索、reindex、最近索引运行、图谱候选审核 |
 | Skills | 技能目录（索引元数据 + 搜索过滤）、测试经验、学习推荐与蒸馏 |
 | 设置 | 模型、子 Agent、边界与风险、存储与 Knowledge、工具、MCP、治理与自动化（Hooks/定时/通知/密钥/保留/配置审计）、系统状态与性能基准 |
