@@ -2,15 +2,17 @@ import {
   BranchesOutlined,
   DeleteFilled,
   DeleteOutlined,
+  EditOutlined,
   MessageOutlined,
   PlusOutlined,
 } from "@ant-design/icons";
 import { Conversations } from "@ant-design/x";
-import { App as AntdApp, Button, Tooltip } from "antd";
+import { App as AntdApp, Button, Input, Tooltip } from "antd";
 import { useMemo } from "react";
 
 import { useI18n } from "../../i18n";
 import type { AgentConversationSummary } from "../../types";
+import { api } from "../../api";
 import { compact } from "../../ui-format";
 import { conversationProductTitle } from "../../product/mission-presentation";
 
@@ -25,6 +27,7 @@ export function ConversationSidebar({
   onSelect,
   onArchive,
   onDelete,
+  onRenamed,
 }: {
   locale: "zh-CN" | "en-US";
   executionReady: boolean;
@@ -34,6 +37,7 @@ export function ConversationSidebar({
   onSelect: (conversation: AgentConversationSummary) => void;
   onArchive: (conversation: AgentConversationSummary) => void;
   onDelete: (conversation: AgentConversationSummary) => void;
+  onRenamed: () => void;
 }) {
   const { modal } = AntdApp.useApp();
   const { L } = useI18n();
@@ -101,6 +105,11 @@ export function ConversationSidebar({
           menu={(item) => ({
             items: [
               {
+                key: "rename",
+                icon: <EditOutlined />,
+                label: L("generated.renameConversation"),
+              },
+              {
                 key: "archive",
                 icon: <DeleteOutlined />,
                 danger: true,
@@ -117,6 +126,19 @@ export function ConversationSidebar({
               domEvent.stopPropagation();
               const conversation = byId.get(String(item.key));
               if (!conversation) return;
+              if (key === "rename") {
+                modal.confirm({
+                  title: L("generated.renameConversation"),
+                  content: <Input defaultValue={conversationProductTitle(conversation, L, branchOrdinalById.get(conversation.conversation_id) || 1)} maxLength={200} id="conversation-rename-input" />,
+                  onOk: async () => {
+                    const input = document.getElementById("conversation-rename-input") as HTMLInputElement | null;
+                    const nextTitle = input?.value?.trim();
+                    if (!nextTitle) return;
+                    await api.renameConversation(conversation.conversation_id, nextTitle);
+                    onRenamed();
+                  },
+                });
+              }
               if (key === "archive") {
                 modal.confirm({
                   title: L("generated.archiveThisConversation"),

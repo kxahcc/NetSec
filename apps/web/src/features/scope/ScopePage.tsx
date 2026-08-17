@@ -210,7 +210,7 @@ export function ScopePage({
       />
 
       <div
-        className="scope-page-grid"
+        className="scope-page-grid span-12"
         style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(340px, 0.72fr)", gap: "0.9rem", alignItems: "start" }}
       >
         <div className="scope-page-column">

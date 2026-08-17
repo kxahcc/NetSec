@@ -5211,6 +5211,38 @@ def create_app(
             "event": event.model_dump(mode="json"),
         }
 
+    @app.post("/conversations/{conversation_id}:rename", response_model=ConversationRestoreResponse)
+    def rename_product_conversation(
+        conversation_id: str,
+        title: str = Query(min_length=1, max_length=200),
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> ConversationRestoreResponse:
+        engagement_id, conversation, _projection = locate_conversation(conversation_id)
+        if not title.strip():
+            raise ContractViolation("conversation title must not be empty")
+        conversations_view_cache.invalidate()
+        missions_view_cache.invalidate()
+        active_store.append_event(
+            engagement_id,
+            event_type="conversation.renamed",
+            actor=actor_id,
+            mission_id=conversation.mission_id,
+            conversation_id=conversation.conversation_id,
+            payload={
+                "schema_version": "netsec.conversation_rename/1",
+                "conversation_id": conversation.conversation_id,
+                "mission_id": conversation.mission_id,
+                "title": title.strip(),
+                "actor_id": actor_id,
+                "reason": "operator renamed conversation from Web UI",
+            },
+        )
+        return ConversationRestoreResponse(
+            conversation_id=conversation.conversation_id,
+            engagement_id=engagement_id,
+            restored=True,
+        )
+
     @app.post("/conversations/{conversation_id}:restore", response_model=ConversationRestoreResponse)
     def restore_product_conversation(
         conversation_id: str,

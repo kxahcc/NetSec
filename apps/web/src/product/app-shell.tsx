@@ -68,6 +68,7 @@ export function ProductAppShell({
   onSelectConversation,
   onArchiveConversation,
   onDeleteConversation,
+  onRefresh,
 }: {
   locale: "zh-CN" | "en-US";
   t: (key: string) => string;
@@ -156,6 +157,7 @@ export function ProductAppShell({
         }}
         onArchive={onArchiveConversation}
         onDelete={onDeleteConversation}
+        onRenamed={onRefresh}
       />
 
       <div className="sidebar-footer">

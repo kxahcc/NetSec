@@ -67,6 +67,20 @@ class AgentRuntimeSessionArchiveResponse(BaseModel):
     snapshot: AgentRuntimeSnapshot
 
 
+def _renamed_conversation_titles(events: tuple[AgentEvent, ...]) -> dict[str, str]:
+    """Operator-renamed conversation titles from ``conversation.renamed`` events."""
+    titles: dict[str, str] = {}
+    for event in events:
+        if event.event_type != "conversation.renamed":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        conversation_id = str(payload.get("conversation_id") or "").strip()
+        title = str(payload.get("title") or "").strip()
+        if conversation_id and title:
+            titles[conversation_id] = title
+    return titles
+
+
 def build_agent_conversation_summaries(
     *,
     engagement: Any,
@@ -81,6 +95,7 @@ def build_agent_conversation_summaries(
     fork_sources = _fork_source_sessions(events)
     engagement_title = _engagement_title(engagement, events)
     report_ready = _report_ready(snapshot, host_runs)
+    renamed_titles = _renamed_conversation_titles(events)
     conversations: list[AgentConversationSummary] = []
 
     for session in snapshot.sessions:
@@ -121,6 +136,7 @@ def build_agent_conversation_summaries(
             is_branch=is_branch,
             host_run=host_runs_by_id.get(host_run_id),
         )
+        title = renamed_titles.get(session.session_id, title)
         summary = _conversation_summary(root_task, snapshot.current_phase)
         conversations.append(
             AgentConversationSummary(

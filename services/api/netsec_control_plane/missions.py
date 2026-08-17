@@ -609,6 +609,20 @@ def conversation_timeline(
     )
 
 
+def _renamed_conversation_titles(events: tuple[AgentEvent, ...]) -> dict[str, str]:
+    """Operator-renamed conversation titles from ``conversation.renamed`` events."""
+    titles: dict[str, str] = {}
+    for event in events:
+        if event.event_type != "conversation.renamed":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        conversation_id = str(payload.get("conversation_id") or "").strip()
+        title = str(payload.get("title") or "").strip()
+        if conversation_id and title:
+            titles[conversation_id] = title
+    return titles
+
+
 def _append_session_records(
     *,
     engagement_id: str,
@@ -620,6 +634,7 @@ def _append_session_records(
     graph_runs: list[AgentGraphRunRecord],
     base_conversation_title: str,
 ) -> None:
+    renamed_titles = _renamed_conversation_titles(events)
     for session in sessions:
         root_task = tasks_by_id.get(session.root_task_id)
         is_branch = bool(root_task and (root_task.branch_id or root_task.source_task_id)) or ":fork:" in session.session_id
@@ -650,7 +665,7 @@ def _append_session_records(
                 engagement_id=engagement_id,
                 mission_id=mission_id,
                 conversation_type=ConversationType.BRANCH if is_branch else ConversationType.PRIMARY,
-                title=f"{base_conversation_title} · Branch" if is_branch else base_conversation_title,
+                title=renamed_titles.get(conversation_id, f"{base_conversation_title} · Branch" if is_branch else base_conversation_title),
                 status=_session_mission_status(session),
                 runtime_session_id=session.session_id,
                 graph_thread_id=effective_thread_id,
