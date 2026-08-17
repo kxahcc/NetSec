@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Select, Space, Tag, Tooltip, Typography } from "antd";
-import { RadarChartOutlined } from "@ant-design/icons";
+import { SwapOutlined } from "@ant-design/icons";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
@@ -37,7 +37,7 @@ export function TaskScopeSwitcher({
   }
   const options = missions.map((mission) => ({
     value: mission.mission_id,
-    label: `${mission.title} ? ${mission.mission_type}`,
+    label: mission.title,
   }));
   const current = missions.find((mission) => mission.mission_id === selectedMissionId) || missions[0];
   const change = (missionId: string) => {
@@ -46,20 +46,20 @@ export function TaskScopeSwitcher({
   };
   return (
     <div className="task-scope-switcher panel span-12" style={{ marginBottom: 12 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-        <Space size={8} wrap>
-          <RadarChartOutlined style={{ color: "var(--ant-color-primary, #1677ff)" }} />
-          <span className="muted">{L("generated.currentTask")}</span>
-          {current.mission_type ? <Tag color="blue">{current.mission_type}</Tag> : null}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 14, flexWrap: "nowrap" }}>
+        <Space size={10} style={{ minWidth: 0, flex: "1 1 auto" }}>
+          <SwapOutlined style={{ color: "var(--ant-color-primary, #1677ff)", fontSize: 15 }} />
+          <span className="muted" style={{ whiteSpace: "nowrap" }}>{L("generated.currentTask")}</span>
+          <Tag color="blue" style={{ marginRight: 0, flexShrink: 0 }}>{current.mission_type}</Tag>
           <Tooltip title={current.title}>
-            <Typography.Text strong style={{ maxWidth: 420, display: "inline-block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            <Typography.Text strong style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {current.title}
             </Typography.Text>
           </Tooltip>
         </Space>
         <Select
-          size="small"
-          style={{ minWidth: 280, maxWidth: 520 }}
+          size="middle"
+          style={{ width: 360, flexShrink: 0 }}
           value={current.mission_id}
           options={options}
           onChange={change}

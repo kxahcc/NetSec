@@ -116,6 +116,20 @@ class MissionControlProjection(BaseModel):
     action_requests: tuple[ActionRequest, ...]
 
 
+def _renamed_mission_titles(events: tuple[AgentEvent, ...]) -> dict[str, str]:
+    """Operator-renamed mission titles from ``mission.renamed`` events."""
+    titles: dict[str, str] = {}
+    for event in events:
+        if event.event_type != "mission.renamed":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        mission_id = str(payload.get("mission_id") or "").strip()
+        title = str(payload.get("title") or "").strip()
+        if mission_id and title:
+            titles[mission_id] = title
+    return titles
+
+
 def build_mission_control_projection(
     *,
     engagement: Any,
@@ -124,6 +138,7 @@ def build_mission_control_projection(
     events: tuple[AgentEvent, ...],
 ) -> MissionControlProjection:
     tasks_by_id = {task.task_id: task for task in snapshot.tasks}
+    renamed_missions = _renamed_mission_titles(events)
     direct_host_entry = _direct_host_entry(events)
     stage1_sessions = tuple(session for session in snapshot.sessions if session.agent_role == "supervisor")
     host_sessions = tuple(
@@ -152,7 +167,7 @@ def build_mission_control_projection(
                 mission_id=stage1_id,
                 engagement_id=engagement.engagement_id,
                 mission_type=MissionType.WEB_ASSET,
-                title=stage1_title,
+                title=renamed_missions.get(stage1_id, stage1_title),
                 objective=_engagement_goal(engagement, events),
                 status=_mission_status_from_sessions(stage1_conversations),
                 scope_snapshot_id=engagement.scope_snapshot.snapshot_id,
@@ -221,7 +236,7 @@ def build_mission_control_projection(
                 mission_id=mission_id,
                 engagement_id=engagement.engagement_id,
                 mission_type=MissionType.HOST_PENTEST,
-                title=f"Host · {_host_target_label(host_run)}",
+                title=renamed_missions.get(mission_id, f"Host · {_host_target_label(host_run)}"),
                 objective=f"Validate the authorized Host target {_host_target_label(host_run)} through the evidence-backed L1-L5 proof loop.",
                 status=_host_mission_status(host_run, run_sessions),
                 scope_snapshot_id=engagement.scope_snapshot.snapshot_id,

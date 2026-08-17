@@ -1,5 +1,6 @@
 import { BranchesOutlined, FileTextOutlined, MessageOutlined, PauseOutlined, PlayCircleOutlined } from "@ant-design/icons";
-import { Button, Card, Flex, Space, Typography } from "antd";
+import { Button, Card, Flex, Select, Space, Typography } from "antd";
+import { useState } from "react";
 import type { ComponentProps } from "react";
 
 import { GraphRuntimeTraceCard } from "../../components/graph-runtime-trace-card";
@@ -78,6 +79,14 @@ export function TaskCenterPage({
   shortStatusLabel,
   sessionCockpitProps,
 }: TaskCenterPageProps) {
+  const [missionTypeFilter, setMissionTypeFilter] = useState<"all" | "web_asset" | "host_pentest">("all");
+  const [missionStatusFilter, setMissionStatusFilter] = useState<string>("all");
+  const filteredMissions = missions.filter((mission) => {
+    if (missionTypeFilter !== "all" && mission.mission_type !== missionTypeFilter) return false;
+    if (missionStatusFilter !== "all" && mission.status !== missionStatusFilter) return false;
+    return true;
+  });
+
   const { user: currentUser } = useAuth();
   const isAdmin = !currentUser || currentUser.role === "admin";
   const selectedMission = missions.find((item) => item.mission_id === selectedMissionId) || null;
@@ -140,9 +149,35 @@ export function TaskCenterPage({
       />
 
       <Panel title={L("generated.missions.66e29b68")} eyebrow={L("generated.userFacingObjectives")} span="span-12">
-        {missions.length ? (
+        <Space style={{ marginBottom: 12 }} wrap>
+          <Select
+            size="small"
+            style={{ width: 140 }}
+            value={missionTypeFilter}
+            onChange={setMissionTypeFilter}
+            options={[
+              { value: "all", label: L("generated.allTypes") },
+              { value: "web_asset", label: `ASM` },
+              { value: "host_pentest", label: `Host` },
+            ]}
+          />
+          <Select
+            size="small"
+            style={{ width: 140 }}
+            value={missionStatusFilter}
+            onChange={setMissionStatusFilter}
+            options={[
+              { value: "all", label: L("generated.allProgress") },
+              { value: "running", label: L("generated.running") },
+              { value: "waiting_user", label: L("generated.needsReview.a45e4822") },
+              { value: "completed", label: L("generated.completed") },
+              { value: "failed", label: L("generated.failed") },
+            ]}
+          />
+        </Space>
+        {filteredMissions.length ? (
           <div className="mission-list" role="list">
-            {missions.map((mission) => {
+            {filteredMissions.map((mission) => {
               const selected = mission.mission_id === selectedMissionId;
               const missionPending = selected
                 ? selectedMissionPendingRequests.length

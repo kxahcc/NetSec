@@ -209,12 +209,7 @@ export function ScopePage({
         }
       />
 
-      <div
-        className="scope-page-grid span-12"
-        style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(340px, 0.72fr)", gap: "0.9rem", alignItems: "start" }}
-      >
-        <div className="scope-page-column">
-          <Panel title={L("scope.createTitle")} eyebrow={L("scope.createEyebrow")}>
+      <Panel title={L("scope.createTitle")} eyebrow={L("scope.createEyebrow")} span="span-7">
             <Typography.Paragraph type="secondary">
               {L("scope.createHint")}
             </Typography.Paragraph>
@@ -367,10 +362,8 @@ export function ScopePage({
               </Button>
             </Panel>
           )}
-        </div>
 
-        <div className="scope-page-column">
-          <Panel title={L("scope.myProjects")} eyebrow={L("scope.projectsEyebrow")}>
+          <Panel title={L("scope.myProjects")} eyebrow={L("scope.projectsEyebrow")} span="span-5">
             {activeEngagement ? (
               <>
                 <div className="soft-result-card" style={{ marginBottom: 12 }}>
@@ -436,8 +429,6 @@ export function ScopePage({
               {L("generated.saveQuotas")}
             </Button>
           </Panel>
-        </div>
-      </div>
     </>
   );
 }
