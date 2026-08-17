@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Select, Space, Tag, Tooltip, Typography } from "antd";
+import { Space, Tag, Tooltip, TreeSelect, Typography } from "antd";
 import { SwapOutlined } from "@ant-design/icons";
 
 import { api } from "../api";
@@ -54,32 +54,40 @@ export function TaskScopeSwitcher({
   if (missions.length === 0 && engagements.length === 0) {
     return null;
   }
-  const options = [
-    ...engagements.map((engagement) => ({
-      value: engagement.engagement_id,
-      label: `${projLabel(engagement)} (${engagement.current_phase || "project"})`,
-      group: "project",
-    })),
-    ...missions.map((mission) => ({
-      value: mission.mission_id,
-      label: mission.title,
-      group: "task",
-    })),
-  ];
+  const treeData = engagements
+    .filter((engagement) => {
+      if (!missionTypes?.length) return true;
+      if (selectedEngagementId === engagement.engagement_id) return true;
+      return missions.some((mission) => mission.engagement_id === engagement.engagement_id);
+    })
+    .map((engagement) => ({
+      value: `eng:${engagement.engagement_id}`,
+      title: projectDisplayTitle(engagement),
+      children: missions
+        .filter((mission) => mission.engagement_id === engagement.engagement_id)
+        .map((mission) => ({
+          value: `mission:${mission.mission_id}`,
+          title: mission.title,
+        })),
+    }))
+    .filter((node) => !missionTypes?.length || node.children.length || selectedEngagementId === node.value.slice(4));
   const currentMission = missions.find((mission) => mission.mission_id === selectedMissionId) || null;
   const current = selectedEngagement
-    ? { id: selectedEngagement.engagement_id, title: projLabel(selectedEngagement), type: "Proj" }
+    ? { id: `eng:${selectedEngagement.engagement_id}`, title: projectDisplayTitle(selectedEngagement), type: "Proj" }
     : currentMission
-      ? { id: currentMission.mission_id, title: currentMission.title, type: currentMission.mission_type }
+      ? { id: `mission:${currentMission.mission_id}`, title: currentMission.title, type: currentMission.mission_type }
       : null;
   const change = (value: string) => {
-    const engagement = engagements.find((item) => item.engagement_id === value);
-    if (engagement && onSelectEngagement) {
-      onSelectEngagement(engagement.engagement_id);
+    if (!value) return;
+    if (value.startsWith("mission:")) {
+      const mission = missions.find((item) => item.mission_id === value.slice("mission:".length));
+      if (mission) onSelectMission(mission);
       return;
     }
-    const mission = missions.find((item) => item.mission_id === value);
-    if (mission) onSelectMission(mission);
+    if (value.startsWith("eng:")) {
+      const engagement = engagements.find((item) => item.engagement_id === value.slice("eng:".length));
+      if (engagement && onSelectEngagement) onSelectEngagement(engagement.engagement_id);
+    }
   };
   return (
     <div className="task-scope-switcher panel span-12" style={{ marginBottom: 12 }}>
@@ -94,19 +102,27 @@ export function TaskScopeSwitcher({
             </Typography.Text>
           </Tooltip>
         </Space>
-        <Select
+        <TreeSelect
           size="middle"
           style={{ width: 380, flexShrink: 0 }}
           value={current ? current.id : undefined}
-          options={options}
-          onChange={change}
+          treeData={treeData}
+          onChange={(value) => change(String(value))}
           showSearch
-          optionFilterProp="label"
+          treeNodeFilterProp="title"
+          treeDefaultExpandAll
           placeholder={L("generated.switchTask")}
+          popupMatchSelectWidth={false}
         />
       </div>
     </div>
   );
+}
+
+function projectDisplayTitle(engagement: EngagementOption): string {
+  const title = engagement.scope_snapshot?.title?.trim();
+  if (title) return title;
+  return projLabel(engagement);
 }
 
 function projLabel(engagement: EngagementOption): string {
@@ -114,4 +130,3 @@ function projLabel(engagement: EngagementOption): string {
   const target = roots.length ? roots[0].replace(/^https?:\/\//, "").replace(/\/$/, "") : engagement.engagement_id;
   return `Proj \u00b7 ${target}`;
 }
-
