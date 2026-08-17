@@ -29,6 +29,14 @@ export const PRODUCT_WORKSPACES: ProductWorkspace[] = [
     productRole: "primary",
   },
   {
+    id: "scope",
+    labelKey: "nav.scope",
+    descriptionKey: "nav.scope.desc",
+    icon: "RadarChartOutlined",
+    path: "/scope",
+    productRole: "management",
+  },
+  {
     id: "runtime",
     labelKey: "nav.runtime",
     descriptionKey: "nav.runtime.desc",
@@ -92,14 +100,7 @@ export const PRODUCT_WORKSPACES: ProductWorkspace[] = [
     path: "/settings",
     productRole: "management",
   },
-  {
-    id: "scope",
-    labelKey: "nav.scope",
-    descriptionKey: "nav.scope.desc",
-    icon: "RadarChartOutlined",
-    path: "/scope",
-    productRole: "management",
-  },
+
 ];
 
 export const WORKSPACE_PATH_BY_ID = new Map(PRODUCT_WORKSPACES.map((workspace) => [workspace.id, workspace.path]));

@@ -142,7 +142,7 @@ export function DeepTestPage({
   engagementId: string | null;
   runAction: RunAction;
   selectedMissionId: string;
-  onSelectMission: (missionId: string) => void;
+  onSelectMission: (mission: { mission_id: string; mission_type: string; title: string; engagement_id?: string; primary_conversation_id?: string }) => void;
 }) {
   const [channels, setChannels] = useState<ChannelRow[]>([]);
   const [canaries, setCanaries] = useState<CanaryRow[]>([]);

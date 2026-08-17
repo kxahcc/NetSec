@@ -9,14 +9,18 @@ export type MissionOption = {
   mission_id: string;
   mission_type: string;
   title: string;
+  engagement_id?: string;
+  primary_conversation_id?: string;
 };
 
 export function TaskScopeSwitcher({
   selectedMissionId,
   onSelectMission,
+  missionTypes,
 }: {
   selectedMissionId: string;
-  onSelectMission: (missionId: string) => void;
+  onSelectMission: (mission: MissionOption) => void;
+  missionTypes?: string[];
 }) {
   const { L } = useI18n();
   const missionsQuery = useQuery({
@@ -24,15 +28,22 @@ export function TaskScopeSwitcher({
     queryFn: () => api.missions() as Promise<{ missions: MissionOption[] }>,
     staleTime: 30_000,
   });
-  const missions = missionsQuery.data?.missions || [];
+  const allMissions = missionsQuery.data?.missions || [];
+  const missions = missionTypes?.length
+    ? allMissions.filter((mission) => missionTypes.includes(mission.mission_type))
+    : allMissions;
   if (missions.length === 0) {
     return null;
   }
   const options = missions.map((mission) => ({
     value: mission.mission_id,
-    label: mission.title,
+    label: `${mission.title} ? ${mission.mission_type}`,
   }));
   const current = missions.find((mission) => mission.mission_id === selectedMissionId) || missions[0];
+  const change = (missionId: string) => {
+    const mission = missions.find((item) => item.mission_id === missionId);
+    if (mission) onSelectMission(mission);
+  };
   return (
     <div className="task-scope-switcher panel span-12" style={{ marginBottom: 12 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -49,9 +60,9 @@ export function TaskScopeSwitcher({
         <Select
           size="small"
           style={{ minWidth: 280, maxWidth: 520 }}
-          value={selectedMissionId || current.mission_id}
+          value={current.mission_id}
           options={options}
-          onChange={onSelectMission}
+          onChange={change}
           showSearch
           optionFilterProp="label"
           placeholder={L("generated.switchTask")}

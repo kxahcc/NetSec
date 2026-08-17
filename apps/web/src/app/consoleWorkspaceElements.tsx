@@ -399,6 +399,8 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("generated.refreshAssetsFailed"))}
         onOpenHost={() => openWorkspace("runtime")}
         onOpenReports={() => openWorkspace("reports")}
+        selectedMissionId={ctx.selectedMissionId}
+        onSelectMission={(mission) => ctx.selectMissionInPlace(mission as never)}
         runAction={runAction}
         toggleAsset={ctx.toggleAsset}
         selectAssets={ctx.selectAssets}
@@ -420,7 +422,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         engagementId={ctx.currentEngagementId}
         runAction={runAction}
         selectedMissionId={ctx.selectedMissionId}
-        onSelectMission={ctx.setSelectedMissionId}
+        onSelectMission={(mission) => ctx.selectMissionInPlace(mission as never)}
       />
     ),
     knowledge: (
@@ -509,7 +511,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onOpenSettings={() => openWorkspace("settings")}
         onOpenReports={() => openWorkspace("reports")}
         selectedMissionId={ctx.selectedMissionId}
-        onSelectMission={ctx.setSelectedMissionId}
+        onSelectMission={(mission) => ctx.selectMissionInPlace(mission as never)}
         onRefresh={() =>
           ctx.currentEngagementId &&
           runAction(async () => {
