@@ -968,8 +968,8 @@ export const api = {
     }),
   listTestIdentities: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/test-identities`),
-  engagementAnalytics: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/analytics`),
+  engagementAnalytics: (engagementId: string, stage = "all") =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/analytics?stage=${encodeURIComponent(stage)}`),
   engagementSpans: (engagementId: string, runId = "", executionId = "") =>
     requestJson(
       `/engagements/${encodeURIComponent(engagementId)}/spans${
