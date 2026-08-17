@@ -166,8 +166,9 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                 alignItems: "center",
                 padding: "8px 10px",
                 borderRadius: 8,
-                background: "var(--panel-bg, #1b1f27)",
-                border: "1px solid rgba(255,255,255,0.08)",
+                background: "var(--ant-color-bg-container, #ffffff)",
+                color: "var(--ant-color-text, rgba(0,0,0,0.88))",
+                border: "1px solid var(--ant-color-border-secondary, #f0f0f0)",
                 marginBottom: 10,
                 fontSize: 12,
               }}

@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { Select } from "antd";
+import { Select, Space, Tag, Tooltip, Typography } from "antd";
+import { RadarChartOutlined } from "@ant-design/icons";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
@@ -33,17 +34,29 @@ export function TaskScopeSwitcher({
   }));
   const current = missions.find((mission) => mission.mission_id === selectedMissionId) || missions[0];
   return (
-    <div className="task-scope-switcher" style={{ marginBottom: 12, display: "flex", alignItems: "center", gap: 8 }}>
-      <span className="muted">{L("generated.currentTask")}</span>
-      <Select
-        size="small"
-        style={{ minWidth: 280, maxWidth: 560 }}
-        value={selectedMissionId || current.mission_id}
-        options={options}
-        onChange={onSelectMission}
-        showSearch
-        optionFilterProp="label"
-      />
+    <div className="task-scope-switcher panel span-12" style={{ marginBottom: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <Space size={8} wrap>
+          <RadarChartOutlined style={{ color: "var(--ant-color-primary, #1677ff)" }} />
+          <span className="muted">{L("generated.currentTask")}</span>
+          {current.mission_type ? <Tag color="blue">{current.mission_type}</Tag> : null}
+          <Tooltip title={current.title}>
+            <Typography.Text strong style={{ maxWidth: 420, display: "inline-block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {current.title}
+            </Typography.Text>
+          </Tooltip>
+        </Space>
+        <Select
+          size="small"
+          style={{ minWidth: 280, maxWidth: 520 }}
+          value={selectedMissionId || current.mission_id}
+          options={options}
+          onChange={onSelectMission}
+          showSearch
+          optionFilterProp="label"
+          placeholder={L("generated.switchTask")}
+        />
+      </div>
     </div>
   );
 }
