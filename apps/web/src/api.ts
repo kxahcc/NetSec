@@ -448,6 +448,10 @@ export const api = {
       body: JSON.stringify(body),
     }),
   listEngagements: () => requestJson("/engagements"),
+  renameEngagement: (engagementId: string, title: string, actorId = "operator") =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}:rename?title=${encodeURIComponent(title)}&actor_id=${encodeURIComponent(actorId)}`, {
+      method: "POST",
+    }),
   renameConversation: (conversationId: string, title: string, actorId = "operator") =>
     requestJson(`/conversations/${encodeURIComponent(conversationId)}:rename?title=${encodeURIComponent(title)}&actor_id=${encodeURIComponent(actorId)}`, {
       method: "POST",

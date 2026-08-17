@@ -1,7 +1,17 @@
-import { BranchesOutlined, FileTextOutlined, MessageOutlined, PauseOutlined, PlayCircleOutlined } from "@ant-design/icons";
-import { Button, Card, Flex, Select, Space, Typography } from "antd";
+import {
+  BranchesOutlined,
+  CheckCircleOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  FileTextOutlined,
+  FolderOpenOutlined,
+  MessageOutlined,
+  PauseOutlined,
+  PlayCircleOutlined,
+} from "@ant-design/icons";
+import { Button, Card, Flex, Input, Modal, Select, Space, Tag, Typography } from "antd";
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api";
 import type { ComponentProps } from "react";
 
@@ -15,6 +25,7 @@ import type {
   AgentRuntimeSession,
   AgentRuntimeSessionCockpitResponse,
   EngagementAgentGraphRunHistoryRecord,
+  EngagementSummary,
   Mission,
   MissionDetailResponse,
   ConversationRecord,
@@ -43,6 +54,10 @@ interface TaskCenterPageProps {
   selectedRuntimeSession: AgentRuntimeSession | null;
   agentGraphRuns: EngagementAgentGraphRunHistoryRecord[];
   latestAgentGraphRun: EngagementAgentGraphRunHistoryRecord | null;
+  projectFilter: string;
+  onProjectFilterChange: (value: string) => void;
+  onSelectEngagement: (engagementId: string) => void;
+  riskModeLabel: (mode?: string | null) => string;
   onRefresh: () => void;
   onOpenCockpit: () => void;
   onSelectMission: (mission: Mission, conversationId?: string) => Promise<unknown> | unknown;
@@ -68,6 +83,10 @@ export function TaskCenterPage({
   selectedRuntimeSession,
   agentGraphRuns,
   latestAgentGraphRun,
+  projectFilter,
+  onProjectFilterChange,
+  onSelectEngagement,
+  riskModeLabel,
   onRefresh,
   onOpenCockpit,
   onSelectMission,
@@ -81,22 +100,22 @@ export function TaskCenterPage({
   shortStatusLabel,
   sessionCockpitProps,
 }: TaskCenterPageProps) {
+  const queryClient = useQueryClient();
   const [missionTypeFilter, setMissionTypeFilter] = useState<"all" | "web_asset" | "host_pentest">("all");
   const [missionStatusFilter, setMissionStatusFilter] = useState<string>("all");
   const { data: engagementsData } = useQuery({
     queryKey: ["netsec", "engagements"],
-    queryFn: () => api.listEngagements() as Promise<{ engagements?: { engagement_id: string; scope_snapshot?: { allowed_roots?: string[] } }[] }>,
+    queryFn: () => api.listEngagements() as Promise<{ engagements?: EngagementSummary[] }>,
     staleTime: 30_000,
   });
   const engagements = engagementsData?.engagements || [];
   const projectByEngagement = new Map<string, string>(
-    engagements.map((item: { engagement_id: string; scope_snapshot?: { allowed_roots?: string[] } }) => {
-      const roots = item.scope_snapshot?.allowed_roots || [];
-      const target = roots.length ? roots[0].replace(/^https?:\/\//, "").replace(/\/$/, "") : item.engagement_id;
-      return [item.engagement_id, `Proj ? ${target}`] as const;
-    }),
+    engagements.map((item) => [item.engagement_id, projectDisplayTitle(item)] as const),
   );
+  const filteredProjects =
+    projectFilter === "all" ? engagements : engagements.filter((item) => item.engagement_id === projectFilter);
   const filteredMissions = missions.filter((mission) => {
+    if (projectFilter !== "all" && mission.engagement_id !== projectFilter) return false;
     if (missionTypeFilter !== "all" && mission.mission_type !== missionTypeFilter) return false;
     if (missionStatusFilter !== "all" && mission.status !== missionStatusFilter) return false;
     return true;
@@ -141,6 +160,45 @@ export function TaskCenterPage({
     canContinue: baseControls.canContinue && !hasLiveExecution,
   };
 
+  function openProject(engagement: EngagementSummary, workspace: WorkspaceTarget) {
+    void runAction(async () => {
+      onSelectEngagement(engagement.engagement_id);
+      onOpenWorkspace(workspace);
+    }, L("generated.openProjectFailed"));
+  }
+
+  function handleRenameProject(engagement: EngagementSummary) {
+    Modal.confirm({
+      title: L("scope.renameProject"),
+      content: <Input defaultValue={projectDisplayTitle(engagement)} maxLength={200} id="task-project-rename-input" />,
+      okText: L("generated.confirmAction"),
+      cancelText: L("common.cancel"),
+      onOk: async () => {
+        const input = document.getElementById("task-project-rename-input") as HTMLInputElement | null;
+        const nextTitle = input?.value?.trim();
+        if (!nextTitle) return;
+        await api.renameEngagement(engagement.engagement_id, nextTitle);
+        await queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
+        onRefresh();
+      },
+    });
+  }
+
+  function handleDeleteProject(engagement: EngagementSummary) {
+    Modal.confirm({
+      title: L("scope.deleteProject"),
+      content: `${engagement.engagement_id} (${projectDisplayTitle(engagement)})`,
+      okButtonProps: { danger: true },
+      okText: L("generated.delete"),
+      cancelText: L("generated.cancel.68f563da"),
+      onOk: async () => {
+        await api.deleteEngagement(engagement.engagement_id);
+        await queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
+        onRefresh();
+      },
+    });
+  }
+
   return (
     <>
       <WorkspaceOverview
@@ -149,6 +207,7 @@ export function TaskCenterPage({
         description={L("generated.eachItemIsAnIndependentAgentMissionWithPauseResumeForkAnd")}
         metrics={[
           { label: L("generated.missions"), value: String(missions.length) },
+          { label: L("generated.projects"), value: String(engagements.length) },
           { label: L("generated.running"), value: String(runningCount) },
           { label: L("generated.needsReview.a45e4822"), value: String(waitingCount) },
           { label: L("generated.currentGates"), value: String(selectedMissionPendingRequests.length) },
@@ -165,6 +224,16 @@ export function TaskCenterPage({
 
       <Panel title={L("generated.missions.66e29b68")} eyebrow={L("generated.userFacingObjectives")} span="span-12">
         <Space style={{ marginBottom: 12 }} wrap>
+          <Select
+            size="small"
+            style={{ width: 180 }}
+            value={projectFilter}
+            onChange={onProjectFilterChange}
+            options={[
+              { value: "all", label: L("generated.allProjects") },
+              ...[...projectByEngagement.entries()].map(([engagementId, label]) => ({ value: engagementId, label })),
+            ]}
+          />
           <Select
             size="small"
             style={{ width: 140 }}
@@ -190,6 +259,47 @@ export function TaskCenterPage({
             ]}
           />
         </Space>
+        {filteredProjects.length ? (
+          <div className="project-list" style={{ display: "grid", gap: 10, marginBottom: 14 }}>
+            {filteredProjects.map((project) => {
+              const missionCount = missions.filter((mission) => mission.engagement_id === project.engagement_id).length;
+              return (
+                <Card key={project.engagement_id} size="small" className="project-card" style={{ borderLeft: "3px solid var(--ant-color-primary, #1677ff)" }}>
+                  <Flex justify="space-between" align="center" gap={16} wrap>
+                    <Space direction="vertical" size={2} style={{ minWidth: 0, flex: "1 1 auto" }}>
+                      <Title level={5} style={{ margin: 0 }}>{projectDisplayTitle(project)}</Title>
+                      <Text type="secondary">{projTaskTitle(project)} · {project.engagement_id}</Text>
+                      <Space size={8} wrap>
+                        <Tag color="blue">{project.current_phase}</Tag>
+                        <Tag>{riskModeLabel(project.scope_snapshot?.risk_mode)}</Tag>
+                        {Boolean(project.scope_snapshot?.benchmark_mode) && <Tag color="gold">Benchmark</Tag>}
+                        <Text type="secondary" style={{ fontSize: 12 }}>{L("scope.projectCreatedAt")}: {formatTime(project.created_at)}</Text>
+                        <Text type="secondary" style={{ fontSize: 12 }}>{missionCount} {L("generated.missions")}</Text>
+                      </Space>
+                    </Space>
+                    <Space wrap>
+                      <Button size="small" type="primary" icon={<CheckCircleOutlined />} onClick={() => runAction(() => onSelectEngagement(project.engagement_id), L("generated.openProjectFailed"))}>
+                        {L("scope.selectThis")}
+                      </Button>
+                      <Button size="small" icon={<FolderOpenOutlined />} onClick={() => openProject(project, "assets")}>
+                        {L("generated.openProject")}
+                      </Button>
+                      <Button size="small" icon={<FileTextOutlined />} onClick={() => openProject(project, "reports")}>
+                        {L("generated.openProjectReport")}
+                      </Button>
+                      <Button size="small" icon={<EditOutlined />} onClick={() => handleRenameProject(project)}>
+                        {L("scope.renameProject")}
+                      </Button>
+                      <Button size="small" danger icon={<DeleteOutlined />} onClick={() => handleDeleteProject(project)}>
+                        {L("scope.deleteProject")}
+                      </Button>
+                    </Space>
+                  </Flex>
+                </Card>
+              );
+            })}
+          </div>
+        ) : null}
         {filteredMissions.length ? (
           <div className="mission-list" role="list">
             {filteredMissions.map((mission) => {
@@ -330,4 +440,19 @@ export function TaskCenterPage({
       ) : null}
     </>
   );
+}
+
+function projectDisplayTitle(engagement: EngagementSummary): string {
+  const title = engagement.scope_snapshot?.title?.trim();
+  if (title) return title;
+  return projTaskTitle(engagement);
+}
+
+function projTaskTitle(engagement: EngagementSummary): string {
+  const roots = engagement.scope_snapshot?.allowed_roots || [];
+  if (roots.length) {
+    const first = roots[0].replace(/^https?:\/\//, "").replace(/\/$/, "");
+    return `Proj \u00b7 ${first}`;
+  }
+  return `Proj \u00b7 ${engagement.engagement_id}`;
 }

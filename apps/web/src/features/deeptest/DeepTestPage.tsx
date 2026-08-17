@@ -447,6 +447,7 @@ export function DeepTestPage({
       <TaskScopeSwitcher
         selectedMissionId={selectedMissionId}
         onSelectMission={onSelectMission}
+        selectedEngagementId={engagementId ?? undefined}
         onSelectEngagement={onSelectEngagement}
       />
 

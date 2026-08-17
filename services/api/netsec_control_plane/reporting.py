@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -39,6 +39,7 @@ class ReportSection(BaseModel):
     title: str
     summary: str
     items: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    group: Literal["report", "audit"] = "report"
 
 
 class EngagementReportResponse(BaseModel):
@@ -102,7 +103,7 @@ def build_engagement_report(
     host_syncs_by_run = _syncs_by_run(host_evidence_syncs)
     agent_actions = collect_agent_action_candidates(events)
     dispatch_decisions = _runtime_dispatch_decisions(events)
-    sections = _localize_sections((
+    report_sections = _localize_sections((
         _scope_section(engagement.scope_snapshot),
         _asset_section(assets),
         _web_surface_section(assessment),
@@ -110,17 +111,35 @@ def build_engagement_report(
         _host_validation_section(events),
         _judgement_section(engagement.scope_snapshot, events),
         _evidence_section(all_evidence_refs),
+        _remediation_section(assessment, flow, response_language=response_language),
+    ), response_language=response_language)
+    audit_sections = _localize_sections((
         _host_run_section(host_runs, events=events, host_syncs_by_run=host_syncs_by_run),
         _host_tool_runtime_section(host_runs, events=events),
         _host_evidence_section(host_evidence_syncs),
         _agent_action_section(agent_actions),
         _runtime_dispatch_decision_section(dispatch_decisions),
-        _remediation_section(assessment, flow, response_language=response_language),
         _flow_section(flow, response_language=response_language),
         _readiness_section(readiness, response_language=response_language),
-        _conformance_section(conformance),
         _audit_section(events),
     ), response_language=response_language)
+    sections = tuple(
+        section.model_copy(update={"group": "audit"})
+        for section in (*report_sections, *audit_sections)
+        if section.section_id in {
+            "host_runs", "host_tool_runtime", "host_evidence", "agent_actions",
+            "runtime_dispatch_decisions", "flow_state", "readiness", "audit",
+        }
+    )
+    # System-development content (conformance) is deliberately excluded from
+    # the product report; it stays in the developer diagnostics workspace.
+    sections = (
+        *(section for section in report_sections if section.section_id not in {
+            "host_runs", "host_tool_runtime", "host_evidence", "agent_actions",
+            "runtime_dispatch_decisions", "flow_state", "readiness", "audit",
+        }),
+        *sections,
+    )
     metrics = {
         **{key: value for key, value in flow.get("metrics", {}).items() if isinstance(value, (int, bool, str))},
         "event_count": len(events),

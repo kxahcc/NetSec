@@ -30,6 +30,7 @@ export function HostPage({
   selectedMissionId,
   onSelectMission,
   onSelectEngagement,
+  engagementId,
 }: {
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   t: (key: string) => string;
@@ -48,11 +49,13 @@ export function HostPage({
   selectedMissionId: string;
   onSelectMission: (mission: { mission_id: string; mission_type: string; title: string; engagement_id?: string; primary_conversation_id?: string }) => void;
   onSelectEngagement: (engagementId: string) => void;
+  engagementId: string;
 }) {
   return (
     <>
       <TaskScopeSwitcher
         selectedMissionId={selectedMissionId}
+        selectedEngagementId={engagementId}
         onSelectMission={onSelectMission}
         missionTypes={["host_pentest"]}
         onSelectEngagement={onSelectEngagement}

@@ -516,6 +516,7 @@ export function AssetsPage({
         selectedMissionId={selectedMissionId}
         onSelectMission={onSelectMission}
         missionTypes={["web_asset"]}
+        selectedEngagementId={engagementId ?? undefined}
         onSelectEngagement={onSelectEngagement}
       />
 
