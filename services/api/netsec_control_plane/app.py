@@ -4840,6 +4840,8 @@ def create_app(
             status = active_model_config_store.get_role_status("host_pentest")
             if not getattr(status, "configured", False):
                 raise RuntimeError("model provider not configured")
+            for secret_key, secret_value in active_model_config_store.secret_environment().items():
+                os.environ.setdefault(secret_key, secret_value)
             config = LLMConfig(
                 provider=status.provider,
                 base_url=status.base_url or "",
