@@ -481,6 +481,15 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 
 `interaction_start` 按协议返回 `callback_url`（HTTP）、`ldap_callback_url`（LDAP）与可选的 DNS 回调域；Agent 按漏洞类自主选择协议构造 payload（JNDI 注入用 `ldap://<host>:<port>/<token>`），目标触发后监听器按 method/path/query/来源 IP/请求体摘要记录，`interaction_poll` 以 token 精确匹配取回回调作为证据。监听器有界（token 与记录数量上限、请求体截断、不落盘敏感内容）。跨主机靶场（目标在其它宿主机/容器）通过部署参数把监听绑定到可路由地址并声明公共 URL（见部署指南 OOB 回调服务章节）。
 
+### 6.5 报告：三级对象与渐进维护
+
+报告对象按产品层级分为三级：ASM 任务报告、Host 任务报告、项目汇总报告；每一级都拆「测试报告（结果）」与「审计详情（过程）」两视图。
+
+- 事实源唯一：资产、发现、证据、判定、运行统计事件是唯一事实源，报告是按当前状态即时重建的投影，不是 Agent 手写快照。
+- 渐进维护：实时摘要随执行更新；阶段完成（ASM 完成、Host 完成、项目子级报告齐备）时系统自动将实时摘要固化为草稿，人工负责审核与最终定稿；final 报告冻结 `source_sha256` 快照，后续测试变化不再改写已定稿内容。
+- 结果报告：执行摘要（确认/候选/最高风险）、授权与资产上下文、逐条漏洞（风险/CWE/目标参数/PoC/复现/测试方式/证据/修复）、Host 证明链、Benchmark/CTF 判定反馈、修复建议汇总。
+- 审计报告：分阶段过程统计（模型调用/Token/缓存/工具）、Host run 与产物、Agent 动作、调度决策、就绪度、全部证据引用、审计事件流；conformance 等系统开发内容仅管理员诊断区可见。
+- 项目报告通过 `aggregates_from` 关联其聚合的 ASM/Host 子任务及其报告版本。
 ## 7. 语义化流量与浏览器 harness
 
 ### 7.1 语义化流量 journal 与 Burp 形态工具
@@ -956,11 +965,11 @@ Checkpoint 用于恢复同一任务，Skill 用于在新任务中复用方法，
 | --- | --- |
 | Agent Cockpit | 新建会话、发送任务、查看消息/工具/Observation/Gate/通道状态和当前状态 |
 | 目标与授权 | 项目化创建目标：项目名称、URL/域名/CIDR/ASN、RoE、风险模式、Benchmark 模式与证明通道；右侧项目列表支持使用/打开任务中心/重命名/删除，生成 Proj · 目标 统一命名 |
-| 任务中心 | 管理全部 Mission 与 Proj 项目；按项目筛选，项目卡支持使用/打开项目/查看报告/重命名/删除；Mission 支持暂停、继续、Fork 和切换 |
+| 任务中心 | 两栏管理：左栏项目列表（聚合状态/子任务数），右栏项目详情与该项目下 ASM/Host 任务；任务动作统一为会话/结果/报告视图/重命名/删除；支持暂停、继续、Fork 和切换 |
 | 资产 | 审核候选、查看来源关系、Web Surface、通道状态与批量操作、创建 Handoff |
 | Host | 查看 L1-L5、Evidence Judge、Reflection、Checkpoint 与阶段质量门 |
 | 深测看板 | 运行分析总览（模型/Token/成本/工具统计/失败，可切换与筛选的图表）、Span 链路回放、探测工作台（Stage 2）、ChannelGraph、Web 流量工具、Canary 生命周期、Playbook/回归运行 |
-| 报告 | 测试报告 + 报告审计详情双视图、统一输出（实时摘要）、创建草稿、审核与发布、版本管理（in_review/final/superseded）、Benchmark/CTF 证明与判定反馈、证据跳转 |
+| 报告 | 三级报告（ASM/Host/项目）各含测试报告+审计详情双视图；实时摘要随执行更新、阶段完成自动草稿、人工审核发布、版本管理（in_review/final/superseded）、Benchmark/CTF 证明与判定反馈、证据跳转 |
 | Knowledge | 上传/抓取、版本、检索、reindex、最近索引运行、图谱候选审核 |
 | Skills | 技能目录（索引元数据 + 搜索过滤）、测试经验、学习推荐与蒸馏 |
 | 设置 | 模型、子 Agent、边界与风险、存储与 Knowledge、工具、MCP、治理与自动化（Hooks/定时/通知/密钥/保留/配置审计）、系统状态与性能基准 |
