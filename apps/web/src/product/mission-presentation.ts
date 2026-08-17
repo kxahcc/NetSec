@@ -5,7 +5,7 @@ type Localizer = (keyOrZh: string, params?: Record<string, string | number | boo
 export function missionProductTitle(mission: Mission, L: Localizer): string {
   const target = canonicalTarget(mission.title);
   if (mission.mission_type === "host_pentest") return `Host · ${target}`;
-  return L("generated.externalSurface", { value1: target });
+  return `ASM \u00b7 ${target}`;
 }
 
 export function missionProductObjective(mission: Mission, L: Localizer): string {
@@ -29,7 +29,7 @@ export function conversationProductTitle(
   }
   return conversation.is_branch
     ? L("generated.surfaceBranch", { value1: branchOrdinal, value2: target })
-    : L("generated.externalSurface", { value1: target });
+    : `ASM \u00b7 ${target}`;
 }
 
 export function conversationRecordProductTitle(
@@ -47,7 +47,7 @@ export function conversationRecordProductTitle(
   }
   return isBranch
     ? L("generated.surfaceBranch", { value1: branchOrdinal, value2: target })
-    : L("generated.externalSurface", { value1: target });
+    : `ASM \u00b7 ${target}`;
 }
 
 export function canonicalTarget(title: string | null | undefined): string {

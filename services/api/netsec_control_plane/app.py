@@ -5237,6 +5237,20 @@ def create_app(
                 "reason": "operator renamed conversation from Web UI",
             },
         )
+        active_store.append_event(
+            engagement_id,
+            event_type="mission.renamed",
+            actor=actor_id,
+            mission_id=conversation.mission_id,
+            conversation_id=conversation.conversation_id,
+            payload={
+                "schema_version": "netsec.mission_rename/1",
+                "mission_id": conversation.mission_id,
+                "title": title.strip(),
+                "actor_id": actor_id,
+                "reason": "operator renamed conversation from Web UI",
+            },
+        )
         return ConversationRestoreResponse(
             conversation_id=conversation.conversation_id,
             engagement_id=engagement_id,
