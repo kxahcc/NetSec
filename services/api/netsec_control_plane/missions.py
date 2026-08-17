@@ -298,6 +298,7 @@ def build_mission_control_projection(
         )
         target = _host_target_binding(host_run)
         parent_mission_id = None if direct_host_entry else stage1_mission_id(engagement.engagement_id)
+
         missions.append(
             Mission(
                 mission_id=mission_id,
@@ -462,6 +463,14 @@ def build_mission_control_projection(
         else item
         for item in conversations
     ]
+    # The Host run is the product authority for Host missions: capture its
+    # terminal state before graph/runtime overrides can rewrite it to running.
+    host_terminal_by_mission = {
+        mission.mission_id: mission.status
+        for mission in missions
+        if mission.mission_type is MissionType.HOST_PENTEST
+        and mission.status in {MissionStatus.COMPLETED, MissionStatus.FAILED, MissionStatus.CANCELLED}
+    }
     graph_runs_by_mission: dict[str, list[AgentGraphRunRecord]] = {}
     for graph_run in graph_runs:
         graph_runs_by_mission.setdefault(graph_run.mission_id, []).append(graph_run)
@@ -492,13 +501,11 @@ def build_mission_control_projection(
     missions = [
         item.model_copy(
             update={
-                "status": (
-                    item.status
-                    if item.status in {MissionStatus.WAITING_USER, MissionStatus.RUNNING, MissionStatus.PAUSED}
-                    else _mission_status_from_runtime_tasks(
-                        tuple(tasks_by_mission[item.mission_id]),
-                        fallback=item.status,
-                    )
+                "status": _product_mission_status(
+                    item.status,
+                    mission_id=item.mission_id,
+                    tasks=tuple(tasks_by_mission.get(item.mission_id, ())),
+                    host_terminal=host_terminal_by_mission.get(item.mission_id),
                 ),
                 "evidence_refs": tuple(
                     dict.fromkeys(
@@ -859,7 +866,13 @@ def _mission_status_from_runtime_tasks(
     *,
     fallback: MissionStatus,
 ) -> MissionStatus:
-    """Keep product status aligned with production Workers after the graph returns."""
+    """Keep product status aligned with production Workers after the graph returns.
+
+    A terminal authoritative state (e.g. a succeeded Host run) must not be
+    reverted to running by leftover planned/ready tasks that were materialized
+    but never claimed (the graph can skip nodes once evidence is sufficient).
+    Only genuinely running work keeps the mission running.
+    """
 
     effective = tuple(
         task
@@ -869,9 +882,21 @@ def _mission_status_from_runtime_tasks(
     if not effective:
         return fallback
     statuses = {task.status for task in effective}
+    terminal_fallback = fallback in {
+        MissionStatus.COMPLETED,
+        MissionStatus.FAILED,
+        MissionStatus.CANCELLED,
+    }
     if "waiting_user" in statuses:
         return MissionStatus.WAITING_USER
-    if statuses.intersection({"planned", "ready", "running"}):
+    if "running" in statuses:
+        return MissionStatus.RUNNING
+    if terminal_fallback:
+        if statuses.intersection({"blocked", "deferred"}):
+            return MissionStatus.PAUSED
+        # planned/ready leftovers must not resurrect a completed host run
+        return fallback
+    if statuses.intersection({"planned", "ready"}):
         return MissionStatus.RUNNING
     if statuses.intersection({"blocked", "deferred"}):
         return MissionStatus.PAUSED
@@ -1096,3 +1121,30 @@ def _mission_report_projection_fields(
         "report_status": current.status,
         "report_revision": current.revision,
     }
+
+def _mission_has_live_runtime_task(tasks: tuple[AgentRuntimeTask, ...]) -> bool:
+    return any(str(getattr(task, "status", "") or "") == "running" for task in tasks)
+
+
+def _product_mission_status(
+    current: MissionStatus,
+    *,
+    mission_id: str,
+    tasks: tuple[AgentRuntimeTask, ...],
+    host_terminal: MissionStatus | None,
+) -> MissionStatus:
+    """Resolve the final product status after graph/runtime overrides.
+
+    A terminal Host run is the product authority: leftover planned/ready tasks
+    or an idle graph continuation must not resurrect a completed Host mission
+    into running. Only a genuinely running runtime task keeps it running.
+    """
+    if current in {MissionStatus.WAITING_USER, MissionStatus.PAUSED}:
+        return current
+    if current is MissionStatus.RUNNING:
+        if host_terminal is not None and not _mission_has_live_runtime_task(tasks):
+            return _mission_status_from_runtime_tasks(tasks, fallback=host_terminal)
+        return current
+    if host_terminal is not None:
+        return _mission_status_from_runtime_tasks(tasks, fallback=host_terminal)
+    return _mission_status_from_runtime_tasks(tasks, fallback=current)
