@@ -66,6 +66,7 @@ from .agent_runtime import (
 )
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
+import os
 
 
 class EngagementAgentFrameworkStateResponse(BaseModel):
@@ -1550,6 +1551,16 @@ def _task_specs_for_graph_node(
                 },
             )
             for spec in specs
+        ]
+    if os.environ.get("NETSEC_BENCHMARK_MODE", "").strip().lower() in {"1", "true", "yes"}:
+        # Benchmark/???? runs concentrate tokens in the main agent:
+        # knowledge/skill retrieval workers are intermediate overhead, not
+        # target evidence. The main agent still calls cve_lookup/knowledge/
+        # skill tools on demand when it actually needs them.
+        specs = [
+            spec
+            for spec in specs
+            if spec.worker_kind not in {"knowledge_retriever", "skill_loader"}
         ]
     return tuple(specs)
 

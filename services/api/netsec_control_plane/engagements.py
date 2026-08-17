@@ -20,6 +20,7 @@ class EngagementCreateRequest(BaseModel):
     denied_patterns: tuple[str, ...] = Field(default_factory=tuple)
     risk_mode: RiskMode = RiskMode.MANUAL_REVIEW
     quotas: LayeredQuotas = Field(default_factory=LayeredQuotas)
+    proof_channels: tuple[str, ...] = Field(default_factory=tuple)
     demo_mode: bool = False
 
     @field_validator("root_domains", "root_urls", "cidrs", "asns", "denied_patterns")
@@ -39,6 +40,7 @@ def create_scope_policy_snapshot(request: EngagementCreateRequest) -> ScopePolic
         denied_patterns=tuple(sorted(set(request.denied_patterns))),
         risk_mode=request.risk_mode,
         quotas=request.quotas,
+        proof_channels=tuple(sorted(set(item.strip() for item in request.proof_channels if item.strip()))),
     )
 
 

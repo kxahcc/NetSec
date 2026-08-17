@@ -298,3 +298,49 @@ def test_contract_json_schema_export_includes_core_models() -> None:
     assert "ToolResourceReadRequest" in schemas
     assert "ToolResourceReadResponse" in schemas
     assert schemas["ScopePolicySnapshot"]["properties"]["schema_version"]["const"] == "v2.contracts/1"
+
+
+def test_scope_snapshot_proof_channels_roundtrip() -> None:
+    from netsec_v2_contracts import ScopePolicySnapshot
+
+    scope = ScopePolicySnapshot(
+        snapshot_id="scope_1",
+        engagement_id="eng_1",
+        allowed_roots=("http://target:9090/",),
+        proof_channels=("http://proof:9091/upload",),
+    )
+    assert scope.proof_channels == ("http://proof:9091/upload",)
+    dumped = scope.model_dump(mode="json")
+    assert dumped["proof_channels"] == ["http://proof:9091/upload"]
+
+
+def test_url_allowed_by_scope_proof_channel() -> None:
+    from netsec_control_plane.web_traffic import url_allowed_by_scope
+
+    assert url_allowed_by_scope(
+        "http://proof:9091/upload",
+        allowed_roots=("target.example",),
+        denied_patterns=(),
+        proof_channels=("http://proof:9091/upload",),
+    ) is True
+    # proof channel is path-scoped: /scan is NOT part of the declared /upload channel
+    assert url_allowed_by_scope(
+        "http://proof:9091/scan",
+        allowed_roots=("target.example",),
+        denied_patterns=(),
+        proof_channels=("http://proof:9091/upload",),
+    ) is False
+    # sub-path of the channel remains allowed
+    assert url_allowed_by_scope(
+        "http://proof:9091/upload/submit",
+        allowed_roots=("target.example",),
+        denied_patterns=(),
+        proof_channels=("http://proof:9091/upload",),
+    ) is True
+    # unrelated host still denied
+    assert url_allowed_by_scope(
+        "http://other.example/",
+        allowed_roots=("target.example",),
+        denied_patterns=(),
+        proof_channels=("http://proof:9091/upload",),
+    ) is False

@@ -6363,8 +6363,16 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "browser_challenge_solve with the persisted cookie jar; "
                 "(4) versioned components with known CVEs -> nuclei_safe_templates with a severity allowlist; "
                 "(5) login/credential brute force -> hydra only under the required risk mode with bounded "
-                "attempts. A node that finishes a channel with only curl pairs is incomplete for that channel: "
-                "either escalate to the specialized tool, or record unresolved with the specific reason."
+                "attempts; "
+                "(6) server-side request channels (SSRF / proxy / URL-fetch / redirect / file-include) -> "
+                "prove the request is attacker-influenced and then continue to impact: try Host / "
+                "X-Forwarded-Host / X-Forwarded-For header routing, an internal/loopback target (127.0.0.1, "
+                "localhost, 169.254.169.254, the target's own ports), a local file read (file://, /etc/passwd, "
+                "relative include), and an OOB callback (interaction_start) as cross-proof; a channel that "
+                "reaches a server-side fetch but stops at 'response returned' is incomplete - finish with "
+                "readback/impact or record unresolved with the exact blocked step. A node that finishes a "
+                "channel with only curl pairs is incomplete for that channel: either escalate to the "
+                "specialized tool, or record unresolved with the specific reason."
             ),
         },
         "common_keys": (
@@ -6713,7 +6721,20 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             )
             if channels
             else None,
-        }
+        "no_channel_guidance": (
+            None
+            if channels
+            else (
+                "No Stage-1 attack channel was handed off. Do NOT return an empty contract: derive "
+                "hypotheses from the observed target itself (fingerprint/technologies/OpenAPI spec/endpoint "
+                "shape/headers), e.g. server-side request behavior -> SSRF, JSON API -> injection/parameter "
+                "abuse, upload/query/file endpoints -> path traversal/inclusion, known component -> known-CVE "
+                "check, auth surface -> credential/session issues. Emit at least 2-4 hypotheses and matching "
+                "work_orders with validation strategies (which tool/mode and exact URL) even though no "
+                "candidate finding id exists; mark channel_finding_id as derived-from-surface."
+            )
+        ),
+    }
     if node_id == "web_attack_channel_review":
         channels = tuple(
             ((envelope.get("context_refs") or {}).get("attack_channels") or ())
@@ -6942,6 +6963,13 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "evidence_ref_ids": ["ev:<target-bound-id>"],
                 "evidence_judgements": [{"level": "l4_control", "status": "accepted|needs_evidence"}],
             },
+            "completion_standard": (
+                "Feedback-control proof means the SAME channel produced a distinguishable before/after "
+                "response (or unique canary/OOB) under two different inputs. If the first channel is not "
+                "controllable, do NOT finalize: switch to the next attack surface (other params, headers "
+                "such as Host/X-Forwarded-Host, cookies, body fields, adjacent endpoints) and try again "
+                "until every candidate surface is bounded or an impact proof exists."
+            ),
             "final_response_boundary": (
                 "l4_control_refs and evidence_ref_ids must be TOP-LEVEL keys; bind before/after or "
                 "feedback-control evidence for every claimed control primitive."
@@ -6963,6 +6991,17 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "evidence_ref_ids": ["ev:<target-bound-id>"],
                 "evidence_judgements": [{"level": "l5_impact", "status": "accepted|needs_evidence"}],
             },
+            "completion_standard": (
+                "Impact proof requires target-observable evidence, not self-report: file content readback, "
+                "command output/canary, database rows, OOB callback, or a clear before/after impact pair. "
+                "If the chosen surface fails, keep attacking remaining surfaces within budget (headers, "
+                "params, adjacent endpoints, other channels from L3/web_access) until either impact is "
+                "proven or every surface is recorded unresolved. Do not emit final impact refs merely "
+                "because the first attempt returned an error. If the engagement scope declares "
+                "proof_channels, once impact is proven submit the evidence to that channel (POST the "
+                "extracted file content / table column / command output as JSON, per the channel's "
+                "contract) and bind the submission response as proof evidence."
+            ),
             "final_response_boundary": (
                 "l5_impact_refs and evidence_ref_ids must be TOP-LEVEL keys; bind before/after "
                 "impact evidence for every claimed impact validation."

@@ -15691,6 +15691,7 @@ def create_app(
             url,
             allowed_roots=engagement.scope_snapshot.allowed_roots,
             denied_patterns=engagement.scope_snapshot.denied_patterns,
+            proof_channels=engagement.scope_snapshot.proof_channels,
         ):
             raise ContractViolation("web traffic target is outside the approved scope")
         method = str(request.method or template.method)
@@ -15794,6 +15795,7 @@ def create_app(
             template.url,
             allowed_roots=engagement.scope_snapshot.allowed_roots,
             denied_patterns=engagement.scope_snapshot.denied_patterns,
+            proof_channels=engagement.scope_snapshot.proof_channels,
         ):
             raise ContractViolation("web traffic target is outside the approved scope")
         run = active_web_traffic_store.create_run(engagement_id, request)
@@ -16513,6 +16515,7 @@ def create_app(
             request.url,
             allowed_roots=engagement.scope_snapshot.allowed_roots,
             denied_patterns=engagement.scope_snapshot.denied_patterns,
+            proof_channels=engagement.scope_snapshot.proof_channels,
         ):
             raise ContractViolation("ZAP spider target is outside the approved scope")
         client, error = _zap_client()
@@ -16553,6 +16556,7 @@ def create_app(
             request.url,
             allowed_roots=engagement.scope_snapshot.allowed_roots,
             denied_patterns=engagement.scope_snapshot.denied_patterns,
+            proof_channels=engagement.scope_snapshot.proof_channels,
         ):
             raise ContractViolation("ZAP active-scan target is outside the approved scope")
         client, error = _zap_client()
@@ -16610,6 +16614,7 @@ def create_app(
             request.base_url,
             allowed_roots=engagement.scope_snapshot.allowed_roots,
             denied_patterns=engagement.scope_snapshot.denied_patterns,
+            proof_channels=engagement.scope_snapshot.proof_channels,
         ):
             raise ContractViolation("ZAP findings base URL is outside the approved scope")
         client, error = _zap_client()
@@ -17257,6 +17262,7 @@ def create_app(
                 f"http://{host}/",
                 allowed_roots=engagement.scope_snapshot.allowed_roots,
                 denied_patterns=engagement.scope_snapshot.denied_patterns,
+                proof_channels=engagement.scope_snapshot.proof_channels,
             ):
                 raise ContractViolation("forward target is outside the approved scope")
         try:
@@ -21810,7 +21816,12 @@ def create_app(
             and status == "completed"
             and not progress.get("hypothesis_refs")
             and not progress.get("work_order_refs")
+            and not progress.get("hypotheses")
+            and not progress.get("work_orders")
         ):
+            # Surface-derived hypotheses/work orders (no candidate channel
+            # existed) are valid completion; only a truly empty contract is a
+            # contract failure that retries.
             status = "deferred"
             blockers = _dedupe_preserve_order((*blockers, "host_l2_hypothesis_refs_missing"))
             summary = (
