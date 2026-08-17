@@ -527,3 +527,20 @@ def test_naabu_and_nmap_parsers_create_service_observations() -> None:
     assert nmap.web_surface.services == ("http",)
     assert nmap.web_surface.service_observations[0].url == "http://192.0.2.20:8080"
     assert "nmap-product:nginx" in nmap.web_surface.technologies
+
+
+def test_httpx_json_response_at_root_is_classified_as_api_endpoint() -> None:
+    from netsec_web_intel_agent.web_surface import parse_httpx_jsonl
+
+    stdout = '{"url":"http://target:9090/","status_code":200,"content_type":"application/json","title":"HTTP API","tech":[]}\n'
+    result = parse_httpx_jsonl(stdout)
+    assert "http://target:9090/" in result.web_surface.api_endpoints
+    assert any("api" in f.category.lower() or "api" in f.title.lower() for f in result.candidate_findings)
+
+
+def test_httpx_html_response_at_root_is_not_api_endpoint() -> None:
+    from netsec_web_intel_agent.web_surface import parse_httpx_jsonl
+
+    stdout = '{"url":"http://target:9090/","status_code":200,"content_type":"text/html","title":"Welcome","tech":[]}\n'
+    result = parse_httpx_jsonl(stdout)
+    assert "http://target:9090/" not in result.web_surface.api_endpoints
