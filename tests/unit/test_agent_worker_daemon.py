@@ -864,3 +864,28 @@ def test_daemon_idle_global_graph_advance_closes_stalled_generation() -> None:
     daemon._last_idle_graph_advance_at = 0.0
     daemon._continue_idle_global_graph(_Client(["completed", "running"]), engagement_id="eng-idle-1")
     assert len(posts) == 1
+
+
+def test_daemon_does_not_advance_failed_only_generation() -> None:
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000")
+    )
+    posts: list[tuple[str, dict[str, object]]] = []
+
+    class _FailedClient:
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            posts.append((path, payload))
+            return {"metrics": {"executed_node_count": 0}}
+
+    tasks = [
+        {
+            "task_id": "g-1",
+            "status": "failed",
+            "metadata": {"source": "agent_framework_service_handler", "graph_node_id": "web_surface_assessment"},
+        }
+    ]
+    daemon._continue_idle_global_graph(_FailedClient(), engagement_id="eng-failed", tasks=tasks)
+    daemon._continue_idle_global_graph(_FailedClient(), engagement_id="eng-failed", tasks=tasks)
+    assert posts == []

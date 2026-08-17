@@ -288,6 +288,7 @@ class AgentWorkerDaemon:
         # engagement must never block another engagement's generation close.
         self._last_idle_graph_advance_at: dict[str, float] = {}
         self._last_progress_watchdog_at: dict[str, float] = {}
+        self._last_idle_failed_advance_at: dict[str, float] = {}
         self._last_idle_graph_advance_noop: dict[str, bool] = {}
         # Paused/disabled worker pools are short-circuited for a full TTL so
         # the daemon does not hammer archived engagements every poll cycle.
@@ -1207,6 +1208,21 @@ class AgentWorkerDaemon:
         terminal = {"completed", "failed", "cancelled", "blocked"}
         if not statuses <= terminal:
             print(f"[daemon] idle-advance {engagement_id}: non-terminal {sorted(statuses)}", flush=True)
+            return
+        # A generation that ended with only failures must not trigger an
+        # endless advance loop (observed: the graph re-materialized the same
+        # failed task every 120s, flooding logs and blocking progress).
+        if statuses and statuses <= {"failed"}:
+            now_ts = time.monotonic()
+            last = self._last_idle_failed_advance_at.get(engagement_id, 0.0)
+            if now_ts - last < 300.0:
+                print(f"[daemon] idle-advance {engagement_id}: failed-generation backoff", flush=True)
+                return
+            self._last_idle_failed_advance_at[engagement_id] = now_ts
+            print(
+                f"[daemon] idle-advance {engagement_id}: failed-only generation, no auto-advance; retry later",
+                flush=True,
+            )
             return
         noop = self._last_idle_graph_advance_noop.get(engagement_id, True)
         cooldown = 120.0 if noop else 15.0
