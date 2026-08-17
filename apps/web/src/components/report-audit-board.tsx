@@ -39,21 +39,23 @@ export function ReportPanel({
               {group === "audit" ? auditReportMarkdown(report, L) : readableReportMarkdown(report, L)}
             </ReactMarkdown>
           </article>
-          <AdvancedSection
-            title={L("generated.reportAuditDetails")}
-            description={L("generated.openWhenYouNeedRawFieldsFingerprintsOrCompleteAuditTables")}
-            className=""
-          >
-            <div className="summary-strip">
-              <span>{L("generated.report")} {compact(report.report_id, 24)}</span>
-              <span>{L("generated.sourceFingerprint")} {compact(report.source_sha256, 16)}</span>
-              <span>{L("generated.markdownFingerprint")} {compact(report.markdown_sha256, 16)}</span>
-              <span>{t("agent.responseLanguage")}: {report.response_language || responseLanguage}</span>
-            </div>
-            <article className="report-markdown">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{report.markdown}</ReactMarkdown>
-            </article>
-          </AdvancedSection>
+          {group === "audit" ? (
+            <AdvancedSection
+              title={L("generated.rawReportMarkdown")}
+              description={L("generated.openWhenYouNeedRawFieldsFingerprintsOrCompleteAuditTables")}
+              className=""
+            >
+              <div className="summary-strip">
+                <span>{L("generated.report")} {compact(report.report_id, 24)}</span>
+                <span>{L("generated.sourceFingerprint")} {compact(report.source_sha256, 16)}</span>
+                <span>{L("generated.markdownFingerprint")} {compact(report.markdown_sha256, 16)}</span>
+                <span>{t("agent.responseLanguage")}: {report.response_language || responseLanguage}</span>
+              </div>
+              <article className="report-markdown">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>{report.markdown}</ReactMarkdown>
+              </article>
+            </AdvancedSection>
+          ) : null}
         </>
       ) : (
         <Empty>{t("report.empty")}</Empty>
@@ -72,13 +74,56 @@ function auditReportMarkdown(report: ReportResponse, L: (keyOrZh: string, params
     lines.push(`## ${section.title}`, "");
     if (section.summary) lines.push(section.summary, "");
     const items = section.items || [];
-    if (items.length) {
-      lines.push("```json", JSON.stringify(items.slice(0, 40), null, 2), "```", "");
-    } else {
-      lines.push(L("generated.noItems"), "");
+    if (!items.length) {
+      lines.push(`- ${L("generated.noItems")}`, "");
+      continue;
+    }
+    lines.push(auditSectionMarkdown(section.section_id, items, L), "");
+  }
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function auditSectionMarkdown(
+  sectionId: string,
+  items: Record<string, unknown>[],
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  if (sectionId === "flow_state" || sectionId === "readiness") {
+    return items.slice(0, 20).map((item) => auditObjectList(item, L)).join("\n");
+  }
+  const columns = genericColumns(items);
+  if (!columns.length) return `- ${L("generated.noItems")}`;
+  const header = columns.map((key) => mdCell(auditFieldLabel(key))).join(" | ");
+  const sep = columns.map(() => "---").join(" | ");
+  const rows = items.slice(0, 40).map((item) =>
+    columns.map((key) => mdCell(compact(String(item[key] ?? ""), 180))).join(" | "),
+  );
+  return [`| ${header} |`, `| ${sep} |`, ...rows.map((row) => `| ${row} |`)].join("\n");
+}
+
+function genericColumns(items: Record<string, unknown>[]): string[] {
+  const seen: string[] = [];
+  for (const item of items) {
+    for (const key of Object.keys(item)) {
+      if (!seen.includes(key)) seen.push(key);
     }
   }
-  return lines.join("\n");
+  return seen.slice(0, 9);
+}
+
+function auditObjectList(
+  item: Record<string, unknown>,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const entries = Object.entries(item).slice(0, 30);
+  if (!entries.length) return `- ${L("generated.noItems")}`;
+  return entries
+    .map(([key, value]) => `- **${mdCell(auditFieldLabel(key))}**: ${mdCell(compact(String(value ?? ""), 240))}`)
+    .join("\n");
+}
+
+function auditFieldLabel(key: string): string {
+  return key.replace(/_/g, " ");
 }
 
 
