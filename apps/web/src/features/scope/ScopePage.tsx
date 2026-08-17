@@ -3,13 +3,16 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeftOutlined,
   CheckCircleOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  FolderOpenOutlined,
   PlusOutlined,
   QuestionCircleOutlined,
   ReloadOutlined,
   SaveOutlined,
   RadarChartOutlined,
 } from "@ant-design/icons";
-import { Alert, Button, Form, Input, InputNumber, Modal, Select, Space, Switch, Tag, Tooltip, Typography } from "antd";
+import { Alert, Button, Card, Flex, Form, Input, InputNumber, Modal, Select, Space, Switch, Tag, Tooltip, Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { WorkspaceOverview } from "../../components/product-workspace";
@@ -190,9 +193,17 @@ export function ScopePage({
   }
 
   function handleRenameProject(engagement: EngagementSummary) {
+    const currentTitle = engagement.scope_snapshot?.title?.trim() || "";
     Modal.confirm({
       title: L("scope.renameProject"),
-      content: <Input defaultValue={projectDisplayTitle(engagement)} maxLength={200} id="project-rename-input" />,
+      content: (
+        <>
+          <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
+            {L("scope.projectRenameHint")}
+          </Typography.Paragraph>
+          <Input defaultValue={currentTitle} placeholder={projTaskTitle(engagement)} maxLength={200} id="project-rename-input" />
+        </>
+      ),
       okText: L("generated.confirmAction"),
       cancelText: L("common.cancel"),
       onOk: async () => {
@@ -402,37 +413,36 @@ export function ScopePage({
             {engagements.length ? (
               <div className="scope-project-list" style={{ display: "grid", gap: 10, maxHeight: 560, overflow: "auto" }}>
                 {engagements.map((engagement) => (
-                  <div key={engagement.engagement_id} className="soft-result-card" style={{ padding: "0.7rem 0.8rem" }}>
-                    <Space direction="vertical" size={4} style={{ width: "100%" }}>
-                      <Typography.Text strong style={{ fontSize: 14 }}>{projectDisplayTitle(engagement)}</Typography.Text>
-                      <Typography.Text style={{ fontSize: 13, color: "var(--ant-color-text-secondary, #555)" }}>
-                        {projTaskTitle(engagement)}
+                  <Card key={engagement.engagement_id} size="small" className="project-card mission-card">
+                    <Flex vertical gap={6} style={{ minWidth: 0 }}>
+                      <Typography.Text strong ellipsis style={{ fontSize: 14 }}>{projectDisplayTitle(engagement)}</Typography.Text>
+                      <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+                        {projTaskTitle(engagement)} · {engagement.engagement_id}
                       </Typography.Text>
-                      <Typography.Text type="secondary" style={{ fontSize: 11 }}>{engagement.engagement_id}</Typography.Text>
-                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        {L("scope.projectCreatedAt")}: {formatCreatedAt(engagement.created_at)}
-                      </Typography.Text>
-                      <Space wrap>
+                      <Space size={8} wrap>
                         <Tag color="blue">{engagement.current_phase}</Tag>
                         <Tag>{riskModeLabel(engagement.scope_snapshot?.risk_mode)}</Tag>
                         {Boolean(engagement.scope_snapshot?.benchmark_mode) && <Tag color="gold">Benchmark</Tag>}
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          {L("scope.projectCreatedAt")}: {formatCreatedAt(engagement.created_at)}
+                        </Typography.Text>
                       </Space>
-                      <Space wrap>
-                        <Button size="small" type="primary" icon={<CheckCircleOutlined />} onClick={() => runAction(() => selectExistingEngagement(engagement.engagement_id), L("generated.loadEngagementFailed"))}>
+                      <Space className="mission-card-actions" wrap>
+                        <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => runAction(() => selectExistingEngagement(engagement.engagement_id), L("generated.loadEngagementFailed"))}>
                           {L("scope.selectThis")}
                         </Button>
-                        <Button size="small" onClick={() => onOpenTasks(engagement.engagement_id)}>
+                        <Button icon={<FolderOpenOutlined />} onClick={() => onOpenTasks(engagement.engagement_id)}>
                           {L("scope.openInTaskCenter")}
                         </Button>
-                        <Button size="small" onClick={() => handleRenameProject(engagement)}>
+                        <Button icon={<EditOutlined />} onClick={() => handleRenameProject(engagement)}>
                           {L("scope.renameProject")}
                         </Button>
-                        <Button size="small" danger onClick={() => handleDeleteProject(engagement)}>
+                        <Button danger icon={<DeleteOutlined />} onClick={() => handleDeleteProject(engagement)}>
                           {L("scope.deleteProject")}
                         </Button>
                       </Space>
-                    </Space>
-                  </div>
+                    </Flex>
+                  </Card>
                 ))}
               </div>
             ) : (

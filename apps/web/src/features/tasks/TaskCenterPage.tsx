@@ -101,7 +101,7 @@ export function TaskCenterPage({
   sessionCockpitProps,
 }: TaskCenterPageProps) {
   const queryClient = useQueryClient();
-  const [missionTypeFilter, setMissionTypeFilter] = useState<"all" | "web_asset" | "host_pentest">("all");
+  const [missionTypeFilter, setMissionTypeFilter] = useState<"all" | "web_asset" | "host_pentest" | "proj">("all");
   const [missionStatusFilter, setMissionStatusFilter] = useState<string>("all");
   const { data: engagementsData } = useQuery({
     queryKey: ["netsec", "engagements"],
@@ -112,9 +112,11 @@ export function TaskCenterPage({
   const projectByEngagement = new Map<string, string>(
     engagements.map((item) => [item.engagement_id, projectDisplayTitle(item)] as const),
   );
+  const showProjectsOnly = missionTypeFilter === "proj";
   const filteredProjects =
     projectFilter === "all" ? engagements : engagements.filter((item) => item.engagement_id === projectFilter);
   const filteredMissions = missions.filter((mission) => {
+    if (showProjectsOnly) return false;
     if (projectFilter !== "all" && mission.engagement_id !== projectFilter) return false;
     if (missionTypeFilter !== "all" && mission.mission_type !== missionTypeFilter) return false;
     if (missionStatusFilter !== "all" && mission.status !== missionStatusFilter) return false;
@@ -168,9 +170,17 @@ export function TaskCenterPage({
   }
 
   function handleRenameProject(engagement: EngagementSummary) {
+    const currentTitle = engagement.scope_snapshot?.title?.trim() || "";
     Modal.confirm({
       title: L("scope.renameProject"),
-      content: <Input defaultValue={projectDisplayTitle(engagement)} maxLength={200} id="task-project-rename-input" />,
+      content: (
+        <>
+          <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
+            {L("scope.projectRenameHint")}
+          </Typography.Paragraph>
+          <Input defaultValue={currentTitle} placeholder={projTaskTitle(engagement)} maxLength={200} id="task-project-rename-input" />
+        </>
+      ),
       okText: L("generated.confirmAction"),
       cancelText: L("common.cancel"),
       onOk: async () => {
@@ -243,6 +253,7 @@ export function TaskCenterPage({
               { value: "all", label: L("generated.allTypes") },
               { value: "web_asset", label: `ASM` },
               { value: "host_pentest", label: `Host` },
+              { value: "proj", label: `Proj` },
             ]}
           />
           <Select
@@ -262,45 +273,54 @@ export function TaskCenterPage({
         {filteredProjects.length ? (
           <div className="project-list" style={{ display: "grid", gap: 10, marginBottom: 14 }}>
             {filteredProjects.map((project) => {
+              const selected = projectFilter === project.engagement_id;
               const missionCount = missions.filter((mission) => mission.engagement_id === project.engagement_id).length;
               return (
-                <Card key={project.engagement_id} size="small" className="project-card" style={{ borderLeft: "3px solid var(--ant-color-primary, #1677ff)" }}>
-                  <Flex justify="space-between" align="center" gap={16} wrap>
-                    <Space direction="vertical" size={2} style={{ minWidth: 0, flex: "1 1 auto" }}>
-                      <Title level={5} style={{ margin: 0 }}>{projectDisplayTitle(project)}</Title>
-                      <Text type="secondary">{projTaskTitle(project)} · {project.engagement_id}</Text>
-                      <Space size={8} wrap>
-                        <Tag color="blue">{project.current_phase}</Tag>
-                        <Tag>{riskModeLabel(project.scope_snapshot?.risk_mode)}</Tag>
-                        {Boolean(project.scope_snapshot?.benchmark_mode) && <Tag color="gold">Benchmark</Tag>}
-                        <Text type="secondary" style={{ fontSize: 12 }}>{L("scope.projectCreatedAt")}: {formatTime(project.created_at)}</Text>
-                        <Text type="secondary" style={{ fontSize: 12 }}>{missionCount} {L("generated.missions")}</Text>
+                <div className="project-list-item" role="listitem" key={project.engagement_id}>
+                  <Card className={`project-card mission-card ${selected ? "selected" : ""}`} size="small">
+                    <Flex className="mission-card-layout" justify="space-between" align="center" gap={20}>
+                      <Button
+                        type="text"
+                        className="mission-card-main"
+                        onClick={() => runAction(() => onSelectEngagement(project.engagement_id), L("generated.openProjectFailed"))}
+                      >
+                        <Flex align="center" gap={10} wrap>
+                          <Title level={5}>{projectDisplayTitle(project)}</Title>
+                          <Badge tone="processing">{projTaskTitle(project)}</Badge>
+                        </Flex>
+                        <Text type="secondary">{projTaskTitle(project)} · {project.engagement_id}</Text>
+                        <Space size={14} wrap className="mission-card-meta">
+                          <Badge tone="neutral">{project.current_phase}</Badge>
+                          <Badge tone="neutral">{riskModeLabel(project.scope_snapshot?.risk_mode)}</Badge>
+                          {Boolean(project.scope_snapshot?.benchmark_mode) ? <Badge tone="warn">Benchmark</Badge> : null}
+                          <Text type="secondary">{L("scope.projectCreatedAt")}: {formatTime(project.created_at)}</Text>
+                          <Text type="secondary">{missionCount} {L("generated.missions")}</Text>
+                        </Space>
+                      </Button>
+                      <Space className="mission-card-actions" wrap>
+                        <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => runAction(() => onSelectEngagement(project.engagement_id), L("generated.openProjectFailed"))}>
+                          {L("scope.selectThis")}
+                        </Button>
+                        <Button icon={<FolderOpenOutlined />} onClick={() => openProject(project, "assets")}>
+                          {L("generated.openProject")}
+                        </Button>
+                        <Button icon={<FileTextOutlined />} onClick={() => openProject(project, "reports")}>
+                          {L("generated.openProjectReport")}
+                        </Button>
+                        <Button icon={<EditOutlined />} onClick={() => handleRenameProject(project)}>
+                          {L("scope.renameProject")}
+                        </Button>
+                        <Button danger icon={<DeleteOutlined />} onClick={() => handleDeleteProject(project)}>
+                          {L("scope.deleteProject")}
+                        </Button>
                       </Space>
-                    </Space>
-                    <Space wrap>
-                      <Button size="small" type="primary" icon={<CheckCircleOutlined />} onClick={() => runAction(() => onSelectEngagement(project.engagement_id), L("generated.openProjectFailed"))}>
-                        {L("scope.selectThis")}
-                      </Button>
-                      <Button size="small" icon={<FolderOpenOutlined />} onClick={() => openProject(project, "assets")}>
-                        {L("generated.openProject")}
-                      </Button>
-                      <Button size="small" icon={<FileTextOutlined />} onClick={() => openProject(project, "reports")}>
-                        {L("generated.openProjectReport")}
-                      </Button>
-                      <Button size="small" icon={<EditOutlined />} onClick={() => handleRenameProject(project)}>
-                        {L("scope.renameProject")}
-                      </Button>
-                      <Button size="small" danger icon={<DeleteOutlined />} onClick={() => handleDeleteProject(project)}>
-                        {L("scope.deleteProject")}
-                      </Button>
-                    </Space>
-                  </Flex>
-                </Card>
+                    </Flex>
+                  </Card>
+                </div>
               );
             })}
           </div>
-        ) : null}
-        {filteredMissions.length ? (
+        ) : null}        {filteredMissions.length ? (
           <div className="mission-list" role="list">
             {filteredMissions.map((mission) => {
               const selected = mission.mission_id === selectedMissionId;

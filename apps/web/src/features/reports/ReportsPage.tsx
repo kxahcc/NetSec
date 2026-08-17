@@ -1,15 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ComponentProps } from "react";
-import { Button, Segmented, Space, Tabs, Typography } from "antd";
+import { Button, Segmented, Space, Tabs } from "antd";
 
 import { AuditEventsPanel, EvidenceExplorerPanel, ReportPanel } from "../../components/report-audit-board";
 import { ReportLifecyclePanel } from "../../components/report-lifecycle-panel";
 import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
-import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
+import { WorkspaceOverview } from "../../components/product-workspace";
 import type { EvidenceReference, Mission, ReportResponse } from "../../types";
-import { Badge, Empty, Panel } from "../../components/ui";
-import { compact } from "../../ui-format";
-import { missionProductTitle } from "../../product/mission-presentation";
 
 type ReportPanelProps = ComponentProps<typeof ReportPanel>;
 type AuditEventsPanelProps = ComponentProps<typeof AuditEventsPanel>;
@@ -65,6 +62,13 @@ export function ReportsPage({
 }) {
   const [selectedLifecycleReport, setSelectedLifecycleReport] = useState<ReportResponse | null>(null);
   useEffect(() => setSelectedLifecycleReport(null), [reportScope, selectedMissionId, selectedConversationId]);
+  // A project selected from the switcher has no mission yet; fall back to the
+  // engagement-level report so the lifecycle and tabs still render.
+  useEffect(() => {
+    if (reportScope === "mission" && !selectedMissionId && currentEngagementId) {
+      onReportScopeChange("engagement");
+    }
+  }, [reportScope, selectedMissionId, currentEngagementId, onReportScopeChange]);
   const selectLifecycleReport = useCallback((report: ReportResponse | null) => setSelectedLifecycleReport(report), []);
   const liveReport = reportProps.report;
   return (
@@ -100,6 +104,12 @@ export function ReportsPage({
           </Space>
         }
       />
+      <TaskScopeSwitcher
+        selectedMissionId={selectedMissionId}
+        selectedEngagementId={currentEngagementId}
+        onSelectMission={onSelectMission}
+        onSelectEngagement={onSelectEngagement}
+      />
       <ReportsNextStepCard
         L={L}
         reportStatus={reportStatus}
@@ -110,12 +120,6 @@ export function ReportsPage({
         onDistillSkill={onDistillSkill}
         onRefresh={onRefresh}
       />
-      <ReportTaskList
-        L={L}
-        missions={missions}
-        selectedMissionId={selectedMissionId}
-        onSelectReport={onSelectReport}
-      />
       <ReportLifecyclePanel
         engagementId={currentEngagementId}
         missionId={selectedMissionId}
@@ -125,74 +129,34 @@ export function ReportsPage({
         liveReport={liveReport}
         onSelectReport={selectLifecycleReport}
       />
-      <TaskScopeSwitcher
-        selectedMissionId={selectedMissionId}
-        onSelectMission={onSelectMission}
-        selectedEngagementId={currentEngagementId}
-        onSelectEngagement={onSelectEngagement}
-      />
       <Tabs
         className="report-view-tabs span-12"
         items={[
-          { key: "report", label: L("generated.testReport"), children: <ReportPanel {...reportProps} report={selectedLifecycleReport || liveReport} group="report" /> },
-          { key: "audit", label: L("generated.reportAuditDetails"), children: <ReportPanel {...reportProps} report={selectedLifecycleReport || liveReport} group="audit" /> },
+          {
+            key: "report",
+            label: L("generated.testReport"),
+            children: (
+              <div className="report-tab-grid">
+                <ReportPanel {...reportProps} report={selectedLifecycleReport || liveReport} group="report" />
+              </div>
+            ),
+          },
+          {
+            key: "audit",
+            label: L("generated.reportAuditDetails"),
+            children: (
+              <div className="report-tab-grid">
+                <ReportPanel {...reportProps} report={selectedLifecycleReport || liveReport} group="audit" />
+                <div className="report-audit-side">
+                  <EvidenceExplorerPanel evidenceRefs={evidenceRefs} />
+                  <AuditEventsPanel {...auditEventsProps} />
+                </div>
+              </div>
+            ),
+          },
         ]}
       />
-      <AdvancedSection
-        title={L("generated.evidenceAndAuditDetails")}
-        description={L("generated.openOnlyWhenInspectingRawEvidenceEventsAndProvenance")}
-        className="span-12"
-      >
-        <EvidenceExplorerPanel evidenceRefs={evidenceRefs} />
-        <AuditEventsPanel {...auditEventsProps} />
-      </AdvancedSection>
     </>
-  );
-}
-
-function ReportTaskList({
-  L,
-  missions,
-  selectedMissionId,
-  onSelectReport,
-}: {
-  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
-  missions: Mission[];
-  selectedMissionId: string;
-  onSelectReport: (mission: Mission) => Promise<unknown> | unknown;
-}) {
-  const reportTasks = missions.filter((mission) => mission.report_id && mission.report_status === "final");
-  return (
-    <Panel title={L("generated.reports.a2efd8fd")} eyebrow={L("generated.byTest")} span="span-6" className="report-task-list-panel">
-      {!reportTasks.length ? <Empty>{L("report.lifecycle.noPublished")}</Empty> : null}
-      {reportTasks.length ? (
-        <div className="report-task-list" role="list">
-          {reportTasks.map((mission) => {
-          const active = mission.mission_id === selectedMissionId;
-          return (
-            <div key={mission.mission_id} role="listitem">
-              <Button
-                type="text"
-                block
-                className={`report-task-row ${active ? "active" : ""}`}
-                onClick={() => onSelectReport(mission)}
-              >
-                <span>
-                  <Typography.Text strong>{compact(missionProductTitle(mission, L), 48)}</Typography.Text>
-                  <Typography.Text type="secondary">
-                    {mission.mission_type === "host_pentest" ? L("generated.hostPentest") : L("generated.assetsWeb")} · {new Intl.DateTimeFormat(L("generated.enUs"), { dateStyle: "short", timeStyle: "short" }).format(new Date(mission.updated_at))}
-                  </Typography.Text>
-                </span>
-                <Badge tone={mission.report_status === "final" ? "ok" : active ? "ready" : "neutral"}>
-                  {mission.report_status ? L(`report.lifecycle.status.${mission.report_status}`) : L("generated.open")}
-                </Badge>
-              </Button>
-            </div>
-          );
-          })}
-        </div>
-      ) : null}
-    </Panel>
   );
 }
 
