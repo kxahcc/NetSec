@@ -7003,7 +7003,10 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "because the first attempt returned an error. If the engagement scope declares "
                 "proof_channels, once impact is proven submit the evidence to that channel (POST the "
                 "extracted file content / table column / command output as JSON, per the channel's "
-                "contract) and bind the submission response as proof evidence."
+                "contract) and bind the submission response as proof evidence. If the declared proof "
+                "channel is reachable, also probe the proof service itself (GET /health, /done or its "
+                "documented routes) to learn the machine verdict for the engagement, and record the "
+                "verdict response as judgement evidence."
             ),
             "final_response_boundary": (
                 "l5_impact_refs and evidence_ref_ids must be TOP-LEVEL keys; bind before/after "
