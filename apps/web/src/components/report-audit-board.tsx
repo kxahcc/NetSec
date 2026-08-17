@@ -142,6 +142,16 @@ function readableReportMarkdown(report: ReportResponse, L: (keyOrZh: string, par
     "",
   ];
 
+  const summary = sections.get("summary")?.items?.[0] || {};
+  if (summary.confirmed_finding_count !== undefined) {
+    lines.push(
+      `- ${L("generated.confirmedFindings")}: ${summary.confirmed_finding_count}`,
+      `- ${L("generated.candidateFindings")}: ${summary.candidate_finding_count}`,
+      `- ${L("generated.highestRiskLevel")}: ${localizedValue(summary.highest_risk_level, L)}`,
+      "",
+    );
+  }
+
   const scope = sections.get("scope")?.items?.[0] || {};
   lines.push(
     `## ${L("generated.authorizedScope")}`,
@@ -182,13 +192,26 @@ function readableReportMarkdown(report: ReportResponse, L: (keyOrZh: string, par
   const findings = sections.get("web_findings")?.items || [];
   lines.push(`## ${L("generated.securityCandidatesAndEvidence")}`, "");
   if (findings.length) {
-    lines.push(
-      `| ${L("generated.candidate")} | ${L("generated.category")} | ${L("generated.riskSignal")} | Evidence |`,
-      "| --- | --- | --- | --- |",
-      ...findings.slice(0, 30).map((item) =>
-        `| ${mdCell(item.title)} | ${mdCell(localizedValue(item.category, L))} | ${mdCell(localizedValue(item.severity_signal, L))} | ${arrayValue(item.evidence_ids).length} |`,
-      ),
-    );
+    findings.slice(0, 30).forEach((item) => {
+      lines.push(`### ${mdCell(item.title)}`, "");
+      lines.push(`- ${L("generated.riskLevel")}: ${mdCell(localizedValue(item.risk_level || item.severity_signal, L))}`);
+      if (item.cwe) lines.push(`- CWE: ${mdCell(item.cwe)}`);
+      if (item.category) lines.push(`- ${L("generated.category")}: ${mdCell(localizedValue(item.category, L))}`);
+      if (item.target) {
+        const suffix = [item.param, item.method].filter(Boolean).join(", ");
+        lines.push(`- ${L("generated.target")}: ${mdCell(item.target)}${suffix ? ` (${mdCell(suffix)})` : ""}`);
+      }
+      if (item.test_tool) {
+        lines.push(`- ${L("generated.testMethod")}: ${mdCell(item.test_tool)}${item.test_command ? ` — \`${mdCell(item.test_command)}\`` : ""}`);
+      }
+      if (arrayValue(item.evidence_ids).length) {
+        lines.push(`- ${L("generated.evidence.fe46ceba")}: ${arrayValue(item.evidence_ids).join(", ")}`);
+      }
+      if (arrayValue(item.artifact_uris).length) {
+        lines.push(`- ${L("generated.artifacts")}: ${arrayValue(item.artifact_uris).join(", ")}`);
+      }
+      lines.push("");
+    });
   } else {
     lines.push(L("generated.noCandidateFindingIsCurrentlyAvailableThisDoesNotMeanStage1"));
   }

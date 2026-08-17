@@ -103,7 +103,9 @@ def build_engagement_report(
     host_syncs_by_run = _syncs_by_run(host_evidence_syncs)
     agent_actions = collect_agent_action_candidates(events)
     dispatch_decisions = _runtime_dispatch_decisions(events)
+    host_validation_findings = _host_validation_findings(events)
     report_sections = _localize_sections((
+        _summary_section(candidate_findings, host_validation_findings, events),
         _scope_section(engagement.scope_snapshot),
         _asset_section(assets),
         _web_surface_section(assessment),
@@ -121,6 +123,7 @@ def build_engagement_report(
         _runtime_dispatch_decision_section(dispatch_decisions),
         _flow_section(flow, response_language=response_language),
         _readiness_section(readiness, response_language=response_language),
+        _process_stats_section(events),
         _audit_section(events),
     ), response_language=response_language)
     sections = tuple(
@@ -128,7 +131,7 @@ def build_engagement_report(
         for section in (*report_sections, *audit_sections)
         if section.section_id in {
             "host_runs", "host_tool_runtime", "host_evidence", "agent_actions",
-            "runtime_dispatch_decisions", "flow_state", "readiness", "audit",
+            "runtime_dispatch_decisions", "flow_state", "readiness", "process_stats", "audit",
         }
     )
     # System-development content (conformance) is deliberately excluded from
@@ -538,20 +541,168 @@ def _web_surface_section(assessment: WebAssessmentRecord | None) -> ReportSectio
     )
 
 
+def _cwe_for_category(category: str) -> str:
+    normalized = str(category or "").lower()
+    cwes = {
+        "sqli": "CWE-89",
+        "sql injection": "CWE-89",
+        "xss": "CWE-79",
+        "reflected xss": "CWE-79",
+        "stored xss": "CWE-79",
+        "rce": "CWE-78",
+        "command injection": "CWE-78",
+        "ssrf": "CWE-918",
+        "file inclusion": "CWE-98",
+        "path traversal": "CWE-22",
+        "traversal": "CWE-22",
+        "open redirect": "CWE-601",
+        "cors": "CWE-942",
+        "csrf": "CWE-352",
+        "auth": "CWE-287",
+        "default credentials": "CWE-798",
+        "login": "CWE-287",
+        "access control": "CWE-284",
+        "info disclosure": "CWE-200",
+        "misconfiguration": "CWE-16",
+        "security misconfiguration": "CWE-16",
+        "content discovery": "CWE-538",
+        "directory listing": "CWE-548",
+    }
+    for key, cwe in cwes.items():
+        if key in normalized:
+            return cwe
+    return ""
+
+
+def _risk_level(severity_signal: str) -> str:
+    normalized = str(severity_signal or "").lower()
+    if normalized in {"critical", "high"} or "critical" in normalized:
+        return "critical" if "critical" in normalized else "high"
+    if normalized in {"medium", "moderate"}:
+        return "medium"
+    if normalized in {"low", "info", "informational"}:
+        return "low" if normalized == "low" else "info"
+    return normalized or "info"
+
+
+def _summary_section(
+    candidate_findings: tuple[Any, ...],
+    host_validation_findings: tuple[dict[str, Any], ...],
+    events: tuple[AgentEvent, ...],
+) -> ReportSection:
+    confirmed = len(host_validation_findings)
+    highest = "none"
+    for finding in candidate_findings:
+        level = _risk_level(finding.severity_signal)
+        if _risk_rank(level) > _risk_rank(highest):
+            highest = level
+    for item in host_validation_findings:
+        status = str(item.get("status") or "").lower()
+        if status in {"succeeded", "confirmed", "ok"} and _risk_rank("high") > _risk_rank(highest):
+            highest = "high"
+    stages = {
+        "stage1_asm_completed": any(event.event_type == "web_surface.assessed" for event in events),
+        "stage2_host_started": any(
+            event.event_type in {"host_run.created", "host_runs.prepared", "host_stage.materialized"} for event in events
+        ),
+    }
+    return ReportSection(
+        section_id="summary",
+        title="Test conclusion",
+        summary="Confirmed findings, candidate findings, highest risk level and stage progress.",
+        items=_bounded_items(
+            [
+                {
+                    "confirmed_finding_count": confirmed,
+                    "candidate_finding_count": len(candidate_findings),
+                    "highest_risk_level": highest,
+                    **stages,
+                }
+            ]
+        ),
+    )
+
+
+def _risk_rank(level: str) -> int:
+    return {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1, "none": 0}.get(level, 0)
+
+
+def _process_stats_section(events: tuple[AgentEvent, ...]) -> ReportSection:
+    stage_kinds = {
+        "stage1_asm": {"passive_recon", "dns_ownership", "web_surface", "technology_waf", "safe_validation", "attack_correlator"},
+        "stage2_host": {"host_pentest", "supervisor", "subagent"},
+        "knowledge_skill_evidence": {"knowledge_retriever", "skill_loader", "skill_distiller", "skill_reviewer", "evidence_judge"},
+    }
+    buckets: dict[str, dict[str, Any]] = {}
+    for event in events:
+        if event.event_type in {"agent_runtime.model_call_completed", "agent_runtime.model_call_failed"}:
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            worker_kind = str(payload.get("worker_kind") or "unknown")
+            stage = next((key for key, kinds in stage_kinds.items() if worker_kind in kinds), "other")
+            bucket = buckets.setdefault(
+                stage,
+                {"stage": stage, "model_call_count": 0, "completed_calls": 0, "failed_calls": 0, "total_tokens": 0, "cached_prompt_tokens": 0, "uncached_prompt_tokens": 0, "tool_call_count": 0},
+            )
+            usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+            total = max(0, int(usage.get("total_tokens") or 0)) or (
+                max(0, int(usage.get("prompt_tokens") or 0)) + max(0, int(usage.get("completion_tokens") or 0))
+            )
+            bucket["model_call_count"] += 1
+            if event.event_type == "agent_runtime.model_call_completed":
+                bucket["completed_calls"] += 1
+            else:
+                bucket["failed_calls"] += 1
+            bucket["total_tokens"] += total
+            bucket["cached_prompt_tokens"] += int(usage.get("cached_prompt_tokens") or 0)
+            bucket["uncached_prompt_tokens"] += int(usage.get("uncached_prompt_tokens") or 0)
+        elif str(event.event_type or "").startswith("agent_runtime.tool_call_"):
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            worker_kind = str(payload.get("worker_kind") or "unknown")
+            stage = next((key for key, kinds in stage_kinds.items() if worker_kind in kinds), "other")
+            bucket = buckets.setdefault(
+                stage,
+                {"stage": stage, "model_call_count": 0, "completed_calls": 0, "failed_calls": 0, "total_tokens": 0, "cached_prompt_tokens": 0, "uncached_prompt_tokens": 0, "tool_call_count": 0},
+            )
+            bucket["tool_call_count"] += 1
+    for bucket in buckets.values():
+        cached = int(bucket.get("cached_prompt_tokens") or 0)
+        uncached = int(bucket.get("uncached_prompt_tokens") or 0)
+        bucket["cache_hit_rate"] = round(cached / (cached + uncached), 4) if cached + uncached > 0 else 0.0
+    if not buckets:
+        return ReportSection(
+            section_id="process_stats",
+            title="Process statistics",
+            summary="No model or tool execution statistics have been recorded yet.",
+        )
+    return ReportSection(
+        section_id="process_stats",
+        title="Process statistics",
+        summary="Per-stage model calls, tokens, cache hits and tool calls across the engagement.",
+        items=_bounded_items(tuple(buckets.values())),
+    )
+
+
 def _finding_section(findings: tuple[Any, ...]) -> ReportSection:
     return ReportSection(
         section_id="web_findings",
-        title="Web security candidates",
-        summary="Non-destructive candidate findings. These are not Host compromise proof.",
+        title="Web security findings",
+        summary="Non-destructive findings bound to approved targets. Each row carries risk, category/CWE, target and parameter, planned validation method and evidence references; proof-grade conclusions come from the Host proof loop.",
         items=_bounded_items(
             [
                 {
                     "finding_id": finding.finding_id,
                     "title": finding.title,
                     "category": finding.category,
-                    "severity_signal": finding.severity_signal,
+                    "cwe": _cwe_for_category(finding.category),
+                    "risk_level": _risk_level(finding.severity_signal),
                     "stage_cap": finding.stage_cap,
+                    "target": finding.url or "",
+                    "param": finding.param or "",
+                    "method": finding.method or "",
+                    "test_tool": str((finding.validation_plan or {}).get("tool") or ""),
+                    "test_command": str((finding.validation_plan or {}).get("command") or ""),
                     "evidence_ids": [ref.evidence_id for ref in finding.evidence_refs],
+                    "artifact_uris": [ref.artifact_uri for ref in finding.evidence_refs if ref.artifact_uri],
                 }
                 for finding in findings
             ]
