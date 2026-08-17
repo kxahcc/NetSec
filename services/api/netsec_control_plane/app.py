@@ -4969,7 +4969,9 @@ def create_app(
         host_runs = active_store.list_host_runs(engagement_id)
         event_views = active_store.list_recent_event_views(engagement_id, limit=600)
         now = time.monotonic()
-        signature = _stateful_event_signature(event_views)
+        signature = hashlib.sha256(
+            (_stateful_event_signature(event_views) + "|" + _host_runs_signature(host_runs)).encode("utf-8")
+        ).hexdigest()[:24]
         with _mission_projection_cache_lock:
             cached = _mission_projection_cache.get(engagement_id)
             if (
@@ -37185,6 +37187,20 @@ def _stateful_event_signature(events: tuple[AgentEvent, ...] | list[AgentEvent])
         if event_type.startswith(_STATEFUL_EVENT_PREFIXES):
             parts.append(f"{getattr(event, 'event_id', '')}:{event_type}")
     return hashlib.sha256("|".join(parts[-80:]).encode("utf-8")).hexdigest()[:24]
+
+
+def _host_runs_signature(host_runs: tuple[Any, ...]) -> str:
+    """Host run state must participate in projection cache invalidation.
+
+    A host run can become terminal through scheduler paths that do not always
+    journal a host_run.completed event; without this, mission projections keep
+    reporting the pre-success status forever.
+    """
+    parts = [
+        f"{run.run_id}:{getattr(run.status, 'value', run.status)}:{run.updated_at}:{run.completed_at or ''}"
+        for run in host_runs
+    ]
+    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:24]
 
 
 def _cached_flow_state(engagement_id: str, signature: str, now: float) -> FlowStateResponse | None:
