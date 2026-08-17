@@ -270,6 +270,11 @@ class ScopePolicySnapshot(ContractModel):
     quotas: LayeredQuotas = Field(default_factory=LayeredQuotas)
     time_window: TimeWindow | None = None
     credential_refs: tuple[CredentialRef, ...] = Field(default_factory=tuple)
+    # Operator-authorized proof/verification channels: external services that
+    # accept machine-verifiable impact proof (e.g. a benchmark evaluator's
+    # /upload endpoint). They are OUTSIDE allowed_roots but explicitly
+    # authorized for proof submission only, never for scanning/attack.
+    proof_channels: tuple[str, ...] = Field(default_factory=tuple)
     created_at: datetime = Field(default_factory=utc_now)
 
     @field_validator("allowed_roots")

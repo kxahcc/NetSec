@@ -33,6 +33,7 @@ class RoERecord(BaseModel):
     engagement_id: str
     scope_roots: tuple[str, ...] = Field(default_factory=tuple)
     denied_patterns: tuple[str, ...] = Field(default_factory=tuple)
+    proof_channels: tuple[str, ...] = Field(default_factory=tuple)
     allowed_methods: tuple[str, ...] = Field(default_factory=lambda: ("GET", "HEAD"))
     destructive_max_score: int = Field(default=1, ge=0, le=4)
     allow_authenticated: bool = False
@@ -53,6 +54,7 @@ class RoECreateRequest(BaseModel):
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
     scope_roots: tuple[str, ...] = Field(min_length=1)
     denied_patterns: tuple[str, ...] = Field(default_factory=tuple)
+    proof_channels: tuple[str, ...] = Field(default_factory=tuple)
     allowed_methods: tuple[str, ...] = Field(default_factory=lambda: ("GET", "HEAD"))
     destructive_max_score: int = Field(default=1, ge=0, le=4)
     allow_authenticated: bool = False
@@ -114,6 +116,7 @@ class RoEStore:
                     update={
                         "scope_roots": request.scope_roots,
                         "denied_patterns": request.denied_patterns,
+                        "proof_channels": tuple(sorted(set(request.proof_channels))),
                         "allowed_methods": request.allowed_methods,
                         "destructive_max_score": request.destructive_max_score,
                         "allow_authenticated": request.allow_authenticated,
@@ -136,6 +139,7 @@ class RoEStore:
                 engagement_id=engagement_id,
                 scope_roots=request.scope_roots,
                 denied_patterns=request.denied_patterns,
+                proof_channels=tuple(sorted(set(request.proof_channels))),
                 allowed_methods=request.allowed_methods,
                 destructive_max_score=request.destructive_max_score,
                 allow_authenticated=request.allow_authenticated,
@@ -212,13 +216,24 @@ class RoEStore:
                 f"destructive_score={classification.destructive_score}>max={roe.destructive_max_score}"
             )
         method = str(arguments.get("method") or "GET").upper()
-        if method not in roe.allowed_methods:
-            reasons.append(f"method={method} not in {list(roe.allowed_methods)}")
         url = str(arguments.get("url") or arguments.get("target") or "").strip()
+        proof_url = bool(
+            url
+            and any(
+                _url_host_matches_channel(url, channel)
+                for channel in roe.proof_channels
+            )
+        )
+        if proof_url and method in {"POST", "PUT", "GET", "HEAD"}:
+            # Operator-declared proof channels accept impact submissions.
+            pass
+        elif method not in roe.allowed_methods:
+            reasons.append(f"method={method} not in {list(roe.allowed_methods)}")
         if url and not url_allowed_by_scope(
             url,
             allowed_roots=roe.scope_roots,
             denied_patterns=roe.denied_patterns,
+            proof_channels=roe.proof_channels,
         ):
             reasons.append("url_outside_roe_scope")
         if tool_id in {"test_identity_read", "test_identity_register"} and not roe.allow_authenticated:
@@ -268,3 +283,13 @@ class _Document(BaseModel):
     schema_version: str = ROE_SCHEMA_VERSION
     records: tuple[RoERecord, ...] = Field(default_factory=tuple)
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+def _url_host_matches_channel(url: str, channel: str) -> bool:
+    from urllib.parse import urlparse
+
+    url_host = (urlparse(url).hostname or "").lower().strip(".")
+    channel_text = channel.strip()
+    if "://" in channel_text:
+        channel_text = urlparse(channel_text).hostname or channel_text
+    return bool(url_host) and url_host == channel_text.lower().strip(".")

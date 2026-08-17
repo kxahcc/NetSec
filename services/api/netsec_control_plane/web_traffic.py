@@ -568,8 +568,21 @@ def run_intruder(
     return baseline_payload, tuple(results), summary
 
 
-def url_allowed_by_scope(url: str, *, allowed_roots: tuple[str, ...], denied_patterns: tuple[str, ...]) -> bool:
-    """Scope guard for control-plane executed web traffic."""
+def url_allowed_by_scope(
+    url: str,
+    *,
+    allowed_roots: tuple[str, ...],
+    denied_patterns: tuple[str, ...],
+    proof_channels: tuple[str, ...] = (),
+) -> bool:
+    """Scope guard for control-plane executed web traffic.
+
+    ``proof_channels`` are operator-authorized proof/verification endpoints
+    (e.g. a benchmark evaluator's upload service). A request whose host
+    exactly matches a declared proof channel is allowed so the agent can
+    submit machine-verifiable impact proof without opening the rest of that
+    host to scanning.
+    """
 
     parsed = urllib.parse.urlparse(url)
     host = (parsed.hostname or "").lower().strip()
@@ -577,6 +590,22 @@ def url_allowed_by_scope(url: str, *, allowed_roots: tuple[str, ...], denied_pat
         return False
     if any(re.search(pattern, url, flags=re.IGNORECASE) for pattern in denied_patterns):
         return False
+    url_path = (parsed.path or "/") or "/"
+    for channel in proof_channels:
+        channel_text = channel.strip()
+        if not channel_text:
+            continue
+        channel_parsed = urllib.parse.urlparse(channel_text)
+        channel_host = (channel_parsed.hostname or channel_text).lower().strip(".")
+        channel_path = channel_parsed.path or "/"
+        if not channel_path.startswith("/"):
+            channel_path = "/" + channel_path
+        if host == channel_host and (
+            channel_path == "/"
+            or url_path == channel_path
+            or url_path.startswith(channel_path.rstrip("/") + "/")
+        ):
+            return True
     root_hosts = []
     for root in allowed_roots:
         root_text = root.strip()
