@@ -288,7 +288,9 @@ export function TaskCenterPage({
                           <Title level={5}>{projectDisplayTitle(project)}</Title>
                           <Badge tone="processing">{projTaskTitle(project)}</Badge>
                         </Flex>
-                        <Text type="secondary">{projTaskTitle(project)} · {project.engagement_id}</Text>
+                        <Tooltip title={project.engagement_id}>
+                          <Text type="secondary" style={{ cursor: "help" }}>{projTaskTitle(project)}</Text>
+                        </Tooltip>
                         <Space size={14} wrap className="mission-card-meta">
                           <Badge tone="neutral">{project.current_phase}</Badge>
                           <Badge tone="neutral">{riskModeLabel(project.scope_snapshot?.risk_mode)}</Badge>

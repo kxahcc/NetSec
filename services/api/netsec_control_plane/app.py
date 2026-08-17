@@ -12558,6 +12558,28 @@ def create_app(
         conversations_view_cache.invalidate()
         missions_view_cache.invalidate()
         record = active_store.create_engagement(body, owner_user_id=owner)
+        # RoE is part of the project creation contract: persist an active RoE
+        # immediately so authorization exists before any worker advances.
+        try:
+            active_roe_store.upsert(
+                record.engagement_id,
+                RoECreateRequest(
+                    actor_id="operator",
+                    scope_roots=record.scope_snapshot.allowed_roots,
+                    denied_patterns=body.denied_patterns,
+                    proof_channels=record.scope_snapshot.proof_channels,
+                    allowed_methods=body.allowed_methods,
+                    destructive_max_score=body.destructive_max_score,
+                    allow_authenticated=body.allow_authenticated,
+                    allow_canary=body.allow_canary,
+                    allow_oob=body.allow_oob,
+                    time_window_start=body.time_window_start,
+                    time_window_end=body.time_window_end,
+                    notes=body.roe_notes,
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001 - scope creation must not fail because RoE persistence did.
+            print(f"[engagement] RoE persistence failed for {record.engagement_id}: {type(exc).__name__}: {exc}", flush=True)
         if not record.demo_mode:
             # Production engagements run automatically: the embedded daemon
             # polls this policy and would otherwise stay disabled forever.

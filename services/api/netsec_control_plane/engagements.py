@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -23,12 +24,25 @@ class EngagementCreateRequest(BaseModel):
     quotas: LayeredQuotas = Field(default_factory=LayeredQuotas)
     proof_channels: tuple[str, ...] = Field(default_factory=tuple)
     benchmark_mode: bool = False
+    allowed_methods: tuple[str, ...] = Field(default_factory=lambda: ("GET", "HEAD"))
+    destructive_max_score: int = Field(default=1, ge=0, le=4)
+    allow_authenticated: bool = False
+    allow_canary: bool = False
+    allow_oob: bool = False
+    time_window_start: datetime | None = None
+    time_window_end: datetime | None = None
+    roe_notes: str = Field(default="", max_length=4000)
     demo_mode: bool = False
 
     @field_validator("root_domains", "root_urls", "cidrs", "asns", "denied_patterns")
     @classmethod
     def strip_items(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         return tuple(item.strip() for item in value if item.strip())
+
+    @field_validator("allowed_methods")
+    @classmethod
+    def normalize_allowed_methods(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(item.strip().upper() for item in value if item.strip()))
 
 
 def create_scope_policy_snapshot(request: EngagementCreateRequest) -> ScopePolicySnapshot:
