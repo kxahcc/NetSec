@@ -9,6 +9,7 @@ import importlib.util
 import json
 import logging
 import os
+import re
 import threading
 import time
 from collections import deque
@@ -4741,6 +4742,22 @@ def create_app(
             },
         )
 
+    def _write_report_markdown(report: EngagementReportResponse) -> None:
+        """Archive the report markdown to disk for delivery/audit.
+
+        Reports are persisted as lifecycle events in the control-plane store;
+        this mirrors each revision to a readable .md file under
+        runtime/reports/<engagement_id>/.
+        """
+        try:
+            export_dir = Path(active_settings.report_export_dir) / report.engagement_id
+            export_dir.mkdir(parents=True, exist_ok=True)
+            token = re.sub(r"[^A-Za-z0-9_.-]+", "_", report.mission_id or "project")[:80] or "project"
+            filename = f"{report.report_level}-{token}-r{report.revision}-{report.lifecycle_status}.md"
+            (export_dir / filename).write_text(report.markdown or "", encoding="utf-8")
+        except Exception as exc:  # noqa: BLE001 - export is best-effort
+            print(f"[report-export] {report.engagement_id}: {type(exc).__name__}: {exc}", flush=True)
+
     def _create_persisted_report_draft(
         live_report: EngagementReportResponse,
         *,
@@ -4775,6 +4792,7 @@ def create_app(
             )
             _append_report_lifecycle_event(superseded, actor_id=actor_id)
         _append_report_lifecycle_event(draft, actor_id=actor_id, note=note)
+        _write_report_markdown(draft)
         return draft
 
     def _transition_persisted_report(
@@ -4812,6 +4830,7 @@ def create_app(
                 _append_report_lifecycle_event(superseded, actor_id=actor_id)
         transitioned, _ = transition_report(current, status=status, actor_id=actor_id, note=note)
         _append_report_lifecycle_event(transitioned, actor_id=actor_id, note=note)
+        _write_report_markdown(transitioned)
         return transitioned
 
     def _resolve_report_view(
