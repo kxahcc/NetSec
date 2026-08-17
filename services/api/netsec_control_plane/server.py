@@ -86,6 +86,7 @@ class ServerSettings(BaseModel):
     spa_snapshots_path: str = "runtime/state/spa-snapshots.json"
     api_contracts_path: str = "runtime/state/api-contracts.json"
     proxy_sessions_path: str = "runtime/state/proxy-sessions.json"
+    report_export_dir: str = "runtime/reports"
     interaction_callback_enabled: bool = True
     interaction_callback_host: str = "127.0.0.1"
     interaction_callback_port: int = Field(default=19090, ge=1, le=65535)
@@ -142,6 +143,7 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
             "spa_snapshots_path": resolve_project_path(settings.spa_snapshots_path),
             "api_contracts_path": resolve_project_path(settings.api_contracts_path),
             "proxy_sessions_path": resolve_project_path(settings.proxy_sessions_path),
+            "report_export_dir": resolve_project_path(settings.report_export_dir),
             "knowledge_inbox_path": resolve_project_path(settings.knowledge_inbox_path),
             "knowledge_inbox_manifest_path": resolve_project_path(settings.knowledge_inbox_manifest_path),
         }
