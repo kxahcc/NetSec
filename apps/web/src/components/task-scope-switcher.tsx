@@ -13,13 +13,21 @@ export type MissionOption = {
   primary_conversation_id?: string;
 };
 
+type EngagementOption = {
+  engagement_id: string;
+  scope_snapshot?: { allowed_roots?: string[]; title?: string };
+  current_phase?: string;
+};
+
 export function TaskScopeSwitcher({
   selectedMissionId,
   onSelectMission,
+  onSelectEngagement,
   missionTypes,
 }: {
   selectedMissionId: string;
   onSelectMission: (mission: MissionOption) => void;
+  onSelectEngagement?: (engagementId: string) => void;
   missionTypes?: string[];
 }) {
   const { L } = useI18n();
@@ -28,20 +36,42 @@ export function TaskScopeSwitcher({
     queryFn: () => api.missions() as Promise<{ missions: MissionOption[] }>,
     staleTime: 30_000,
   });
+  const engagementsQuery = useQuery({
+    queryKey: ["netsec", "engagements"],
+    queryFn: () => api.listEngagements() as Promise<{ engagements?: EngagementOption[] }>,
+    staleTime: 30_000,
+  });
   const allMissions = missionsQuery.data?.missions || [];
+  const engagements = engagementsQuery.data?.engagements || [];
   const missions = missionTypes?.length
     ? allMissions.filter((mission) => missionTypes.includes(mission.mission_type))
     : allMissions;
-  if (missions.length === 0) {
+  if (missions.length === 0 && engagements.length === 0) {
     return null;
   }
-  const options = missions.map((mission) => ({
-    value: mission.mission_id,
-    label: mission.title,
-  }));
-  const current = missions.find((mission) => mission.mission_id === selectedMissionId) || missions[0];
-  const change = (missionId: string) => {
-    const mission = missions.find((item) => item.mission_id === missionId);
+  const options = [
+    ...engagements.map((engagement) => ({
+      value: engagement.engagement_id,
+      label: `${projLabel(engagement)} ? ${engagement.current_phase || "project"}`,
+      group: "project",
+    })),
+    ...missions.map((mission) => ({
+      value: mission.mission_id,
+      label: mission.title,
+      group: "task",
+    })),
+  ];
+  const currentMission = missions.find((mission) => mission.mission_id === selectedMissionId) || null;
+  const current = currentMission
+    ? { id: currentMission.mission_id, title: currentMission.title, type: currentMission.mission_type }
+    : null;
+  const change = (value: string) => {
+    const engagement = engagements.find((item) => item.engagement_id === value);
+    if (engagement && onSelectEngagement) {
+      onSelectEngagement(engagement.engagement_id);
+      return;
+    }
+    const mission = missions.find((item) => item.mission_id === value);
     if (mission) onSelectMission(mission);
   };
   return (
@@ -50,17 +80,17 @@ export function TaskScopeSwitcher({
         <Space size={10} style={{ minWidth: 0, flex: "1 1 auto" }}>
           <SwapOutlined style={{ color: "var(--ant-color-primary, #1677ff)", fontSize: 15 }} />
           <span className="muted" style={{ whiteSpace: "nowrap" }}>{L("generated.currentTask")}</span>
-          <Tag color="blue" style={{ marginRight: 0, flexShrink: 0 }}>{current.mission_type}</Tag>
-          <Tooltip title={current.title}>
+          {current ? <Tag color="blue" style={{ marginRight: 0, flexShrink: 0 }}>{current.type}</Tag> : null}
+          <Tooltip title={current ? current.title : L("generated.noCurrentTask")}>
             <Typography.Text strong style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {current.title}
+              {current ? current.title : L("generated.noCurrentTask")}
             </Typography.Text>
           </Tooltip>
         </Space>
         <Select
           size="middle"
-          style={{ width: 360, flexShrink: 0 }}
-          value={current.mission_id}
+          style={{ width: 380, flexShrink: 0 }}
+          value={current ? current.id : undefined}
           options={options}
           onChange={change}
           showSearch
@@ -70,4 +100,10 @@ export function TaskScopeSwitcher({
       </div>
     </div>
   );
+}
+
+function projLabel(engagement: EngagementOption): string {
+  const roots = engagement.scope_snapshot?.allowed_roots || [];
+  const target = roots.length ? roots[0].replace(/^https?:\/\//, "").replace(/\/$/, "") : engagement.engagement_id;
+  return `Proj ? ${target}`;
 }

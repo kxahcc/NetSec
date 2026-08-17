@@ -5220,6 +5220,17 @@ def create_app(
         engagement_id, conversation, _projection = locate_conversation(conversation_id)
         if not title.strip():
             raise ContractViolation("conversation title must not be empty")
+        mission_row = next(
+            (item for item in _projection.missions if item.mission_id == conversation.mission_id),
+            None,
+        )
+        mission_type = str(getattr(mission_row, "mission_type", "") or "")
+        expected_prefix = "ASM" if mission_type == "web_asset" else "Host" if mission_type == "host_pentest" else ""
+        normalized_title = title.strip()
+        if expected_prefix and not normalized_title.startswith(expected_prefix):
+            raise ContractViolation(
+                f"conversation title must keep its type prefix '{expected_prefix}' (e.g. '{expected_prefix} ? <name>')"
+            )
         conversations_view_cache.invalidate()
         missions_view_cache.invalidate()
         active_store.append_event(

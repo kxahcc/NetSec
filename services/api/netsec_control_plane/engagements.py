@@ -13,6 +13,7 @@ class EngagementCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     engagement_id: str = Field(default_factory=lambda: f"eng_{uuid4().hex}", min_length=1)
+    title: str = Field(default="", max_length=200)
     root_domains: tuple[str, ...] = Field(default_factory=tuple)
     root_urls: tuple[str, ...] = Field(default_factory=tuple)
     cidrs: tuple[str, ...] = Field(default_factory=tuple)
@@ -43,6 +44,7 @@ def create_scope_policy_snapshot(request: EngagementCreateRequest) -> ScopePolic
         quotas=request.quotas,
         proof_channels=tuple(sorted(set(item.strip() for item in request.proof_channels if item.strip()))),
         benchmark_mode=request.benchmark_mode,
+        title=request.title.strip(),
     )
 
 

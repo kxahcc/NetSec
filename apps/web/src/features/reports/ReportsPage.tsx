@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ComponentProps } from "react";
-import { Button, Segmented, Space, Typography } from "antd";
+import { Button, Segmented, Space, Tabs, Typography } from "antd";
 
 import { AuditEventsPanel, EvidenceExplorerPanel, ReportPanel } from "../../components/report-audit-board";
 import { ReportLifecyclePanel } from "../../components/report-lifecycle-panel";
+import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
 import type { EvidenceReference, Mission, ReportResponse } from "../../types";
 import { Badge, Empty, Panel } from "../../components/ui";
@@ -33,6 +34,8 @@ export function ReportsPage({
   onOpenWorkspace,
   onDistillSkill,
   onRefresh,
+  onSelectMission,
+  onSelectEngagement,
   reportProps,
   auditEventsProps,
 }: {
@@ -55,6 +58,8 @@ export function ReportsPage({
   onOpenWorkspace?: (workspace: "cockpit" | "settings" | "runtime" | "assets" | "host" | "reports" | "knowledge" | "skills") => void;
   onDistillSkill: () => void;
   onRefresh: () => void;
+  onSelectMission: (mission: { mission_id: string; mission_type: string; title: string; engagement_id?: string; primary_conversation_id?: string }) => void;
+  onSelectEngagement: (engagementId: string) => void;
   reportProps: ReportPanelProps;
   auditEventsProps: AuditEventsPanelProps;
 }) {
@@ -120,7 +125,18 @@ export function ReportsPage({
         liveReport={liveReport}
         onSelectReport={selectLifecycleReport}
       />
-      <ReportPanel {...reportProps} report={selectedLifecycleReport || liveReport} />
+      <TaskScopeSwitcher
+        selectedMissionId={selectedMissionId}
+        onSelectMission={onSelectMission}
+        onSelectEngagement={onSelectEngagement}
+      />
+      <Tabs
+        className="report-view-tabs span-12"
+        items={[
+          { key: "report", label: L("generated.testReport"), children: <ReportPanel {...reportProps} report={selectedLifecycleReport || liveReport} group="report" /> },
+          { key: "audit", label: L("generated.reportAuditDetails"), children: <ReportPanel {...reportProps} report={selectedLifecycleReport || liveReport} group="audit" /> },
+        ]}
+      />
       <AdvancedSection
         title={L("generated.evidenceAndAuditDetails")}
         description={L("generated.openOnlyWhenInspectingRawEvidenceEventsAndProvenance")}

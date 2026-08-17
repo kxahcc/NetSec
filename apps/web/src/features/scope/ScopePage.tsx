@@ -61,6 +61,7 @@ export function ScopePage({
   notice,
   runAction,
   onBackToCockpit,
+  onOpenTasks,
   onRefresh,
   selectExistingEngagement,
   createEngagement,
@@ -86,6 +87,7 @@ export function ScopePage({
   notice: string;
   runAction: RunAction;
   onBackToCockpit: () => void;
+  onOpenTasks: () => void;
   onRefresh: () => void;
   selectExistingEngagement: (engagementId: string) => Promise<unknown> | unknown;
   createEngagement: () => Promise<unknown> | unknown;
@@ -95,6 +97,7 @@ export function ScopePage({
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
 
+  const [projectName, setProjectName] = useState("");
   const [targetUrls, setTargetUrls] = useState("");
   const [proofChannels, setProofChannels] = useState("");
   const [benchmarkMode, setBenchmarkMode] = useState(false);
@@ -137,10 +140,15 @@ export function ScopePage({
       setCreateError(L("scope.createRequiresTarget"));
       return;
     }
+    if (!projectName.trim()) {
+      setCreateError(L("scope.projectNameRequired"));
+      return;
+    }
     setCreating(true);
     try {
       const payload = (await api.createEngagement({
-        engagement_id: engagementForm.engagementId || undefined,
+        engagement_id: engagementForm.engagementId.trim() || undefined,
+        title: projectName.trim() || undefined,
         root_domains: csv(engagementForm.rootDomains),
         root_urls: urls,
         cidrs: csv(engagementForm.cidrs),
@@ -223,11 +231,18 @@ export function ScopePage({
                     onChange={(value) => value && runAction(() => selectExistingEngagement(value), L("generated.loadEngagementFailed"))}
                     options={engagements.map((engagement) => ({
                       value: engagement.engagement_id,
-                      label: `${engagementDisplayTitle(engagement)}${engagement.demo_mode ? L("ui.demoSuffix") : ""} ? ${engagement.current_phase}`,
+                      label: `${projTaskTitle(engagement)}${engagement.demo_mode ? L("ui.demoSuffix") : ""} ? ${engagement.current_phase}`,
                     }))}
                   />
                 </Form.Item>
-                <Form.Item label="Engagement ID">
+                <Form.Item label={L("scope.projectName")} required>
+                  <Input
+                    placeholder={L("scope.projectNamePlaceholder")}
+                    value={projectName}
+                    onChange={(event) => setProjectName(event.target.value)}
+                  />
+                </Form.Item>
+                <Form.Item label={L("scope.engagementIdOptional")}>
                   <Input
                     placeholder={L("scope.idPlaceholder")}
                     value={engagementForm.engagementId}
@@ -368,10 +383,13 @@ export function ScopePage({
               <>
                 <div className="soft-result-card" style={{ marginBottom: 12 }}>
                   <Space direction="vertical" size={4} style={{ width: "100%" }}>
+                    <Typography.Text strong style={{ fontSize: 15 }}>{projectDisplayTitle(activeEngagement)}</Typography.Text>
+                    <Typography.Text style={{ fontSize: 13, color: "var(--ant-color-text-secondary, #555)" }}>
+                      {projTaskTitle(activeEngagement)}
+                    </Typography.Text>
                     <Tooltip title={activeEngagement.engagement_id}>
-                      <Typography.Text strong style={{ fontSize: 15 }}>{engagementDisplayTitle(activeEngagement)}</Typography.Text>
+                      <Typography.Text type="secondary" style={{ fontSize: 11 }}>{activeEngagement.engagement_id}</Typography.Text>
                     </Tooltip>
-                    <Typography.Text type="secondary" style={{ fontSize: 11 }}>{activeEngagement.engagement_id}</Typography.Text>
                     <Space wrap>
                       <Tag color="blue">{activeEngagement.current_phase}</Tag>
                       <Tag>{riskModeLabel(activeEngagement.scope_snapshot?.risk_mode)}</Tag>
@@ -387,9 +405,14 @@ export function ScopePage({
                     )}
                   </Space>
                 </div>
-                <Button icon={<CheckCircleOutlined />} onClick={() => runAction(() => selectExistingEngagement(activeEngagement.engagement_id), L("generated.loadEngagementFailed"))}>
-                  {L("scope.selectThis")}
-                </Button>
+                <Space wrap>
+                  <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => runAction(() => selectExistingEngagement(activeEngagement.engagement_id), L("generated.loadEngagementFailed"))}>
+                    {L("scope.selectThis")}
+                  </Button>
+                  <Button onClick={onOpenTasks}>
+                    {L("scope.openInTaskCenter")}
+                  </Button>
+                </Space>
               </>
             ) : (
               <Alert type="info" showIcon message={L("scope.noProject")} />
@@ -451,11 +474,17 @@ function splitLines(value: string): string[] {
     .filter(Boolean);
 }
 
-function engagementDisplayTitle(engagement: { engagement_id: string; scope_snapshot?: { allowed_roots?: string[] } }): string {
+function projectDisplayTitle(engagement: { engagement_id: string; scope_snapshot?: { allowed_roots?: string[]; title?: string } }): string {
+  const title = engagement.scope_snapshot?.title?.trim();
+  if (title) return title;
+  return projTaskTitle(engagement);
+}
+
+function projTaskTitle(engagement: { engagement_id: string; scope_snapshot?: { allowed_roots?: string[] } }): string {
   const roots = engagement.scope_snapshot?.allowed_roots || [];
   if (roots.length) {
     const first = roots[0].replace(/^https?:\/\//, "").replace(/\/$/, "");
-    return first || engagement.engagement_id;
+    return `Proj ? ${first}`;
   }
-  return engagement.engagement_id;
+  return `Proj ? ${engagement.engagement_id}`;
 }
