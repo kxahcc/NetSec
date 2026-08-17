@@ -37,6 +37,8 @@ type QuotaFormState = {
 type RunAction = (action: () => Promise<unknown> | unknown, label?: string) => void;
 
 const ROE_METHOD_OPTIONS = ["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"];
+const DEFAULT_ROE_METHODS = [...ROE_METHOD_OPTIONS];
+const DEFAULT_DESTRUCTIVE_MAX = 4;
 const DESTRUCTIVE_LEVELS = [0, 1, 2, 3, 4];
 
 export function ScopePage({
@@ -99,11 +101,11 @@ export function ScopePage({
   const [targetUrls, setTargetUrls] = useState("");
   const [proofChannels, setProofChannels] = useState("");
   const [benchmarkMode, setBenchmarkMode] = useState(false);
-  const [createRoeMethods, setCreateRoeMethods] = useState<string[]>(["GET", "HEAD"]);
-  const [createRoeDestructive, setCreateRoeDestructive] = useState(1);
-  const [createRoeAuth, setCreateRoeAuth] = useState(false);
-  const [createRoeCanary, setCreateRoeCanary] = useState(false);
-  const [createRoeOob, setCreateRoeOob] = useState(false);
+  const [createRoeMethods, setCreateRoeMethods] = useState<string[]>(DEFAULT_ROE_METHODS);
+  const [createRoeDestructive, setCreateRoeDestructive] = useState(DEFAULT_DESTRUCTIVE_MAX);
+  const [createRoeAuth, setCreateRoeAuth] = useState(true);
+  const [createRoeCanary, setCreateRoeCanary] = useState(true);
+  const [createRoeOob, setCreateRoeOob] = useState(true);
   const [createRoeDenied, setCreateRoeDenied] = useState("");
   const [createRoeNotes, setCreateRoeNotes] = useState("");
   const [creating, setCreating] = useState(false);
@@ -111,11 +113,11 @@ export function ScopePage({
 
   const [roeScopeRoots, setRoeScopeRoots] = useState("");
   const [roeDenied, setRoeDenied] = useState("");
-  const [roeMethods, setRoeMethods] = useState<string[]>(["GET", "HEAD"]);
-  const [roeDestructive, setRoeDestructive] = useState(1);
-  const [roeAuth, setRoeAuth] = useState(false);
-  const [roeCanary, setRoeCanary] = useState(false);
-  const [roeOob, setRoeOob] = useState(false);
+  const [roeMethods, setRoeMethods] = useState<string[]>(DEFAULT_ROE_METHODS);
+  const [roeDestructive, setRoeDestructive] = useState(DEFAULT_DESTRUCTIVE_MAX);
+  const [roeAuth, setRoeAuth] = useState(true);
+  const [roeCanary, setRoeCanary] = useState(true);
+  const [roeOob, setRoeOob] = useState(true);
   const [roeProofChannels, setRoeProofChannels] = useState("");
   const [roeNotes, setRoeNotes] = useState("");
   const [roeSaving, setRoeSaving] = useState(false);
@@ -136,6 +138,21 @@ export function ScopePage({
     setRoeScopeRoots(roots.join("\n"));
     setRoeProofChannels(currentProofChannels.join("\n"));
     setRoeMessage("");
+    void api.getRoe(activeEngagement.engagement_id).then((response) => {
+      const roe = (response as { roe?: Record<string, unknown> | null }).roe;
+      if (!roe) return;
+      const methods = Array.isArray(roe.allowed_methods)
+        ? (roe.allowed_methods as unknown[]).map(String).filter(Boolean)
+        : DEFAULT_ROE_METHODS;
+      setRoeMethods(methods);
+      setRoeDestructive(Number(roe.destructive_max_score ?? DEFAULT_DESTRUCTIVE_MAX));
+      setRoeAuth(Boolean(roe.allow_authenticated ?? true));
+      setRoeCanary(Boolean(roe.allow_canary ?? true));
+      setRoeOob(Boolean(roe.allow_oob ?? true));
+      setRoeDenied(Array.isArray(roe.denied_patterns) ? (roe.denied_patterns as string[]).join("\n") : "");
+      setRoeNotes(String(roe.notes || ""));
+      setRoeProofChannels(Array.isArray(roe.proof_channels) ? (roe.proof_channels as string[]).join("\n") : "");
+    }).catch(() => undefined);
   }, [activeEngagement, currentProofChannels]);
 
   async function handleCreate() {
@@ -274,7 +291,7 @@ export function ScopePage({
               {L("scope.createHint")}
             </Typography.Paragraph>
             <Form layout="vertical" component="div" className="settings-antd-form">
-              <div className="form-grid one-col antd-form-grid">
+              <div className="form-grid two-col antd-form-grid">
                 <Form.Item label={L("scope.projectName")} required>
                   <Input
                     placeholder={L("scope.projectNamePlaceholder")}
@@ -282,14 +299,21 @@ export function ScopePage({
                     onChange={(event) => setProjectName(event.target.value)}
                   />
                 </Form.Item>
+                <Form.Item label={L("generated.riskMode")}>
+                  <Select
+                    value={engagementForm.riskMode}
+                    onChange={(value) => setEngagementForm({ ...engagementForm, riskMode: value })}
+                    options={riskModes.map((mode) => ({ value: mode, label: riskModeLabel(mode) }))}
+                  />
+                </Form.Item>
                 <Form.Item label={<Tooltip title={L("scope.targetUrlsHint")}>
                       <Space size={4}>
                         <span>{L("scope.targetUrls")}</span>
                         <QuestionCircleOutlined style={{ color: "var(--ant-color-text-quaternary, #bfbfbf)", cursor: "help" }} />
                       </Space>
-                    </Tooltip>}>
+                    </Tooltip>} style={{ gridColumn: "1 / -1" }}>
                   <Input.TextArea
-                    rows={4}
+                    rows={3}
                     placeholder={"http://192.168.78.1:19390/\nhttps://example.com/app"}
                     value={targetUrls}
                     onChange={(event) => setTargetUrls(event.target.value)}
@@ -304,13 +328,6 @@ export function ScopePage({
                 <Form.Item label="ASN">
                   <Input value={engagementForm.asns} onChange={(event) => setEngagementForm({ ...engagementForm, asns: event.target.value })} />
                 </Form.Item>
-                <Form.Item label={L("generated.riskMode")}>
-                  <Select
-                    value={engagementForm.riskMode}
-                    onChange={(value) => setEngagementForm({ ...engagementForm, riskMode: value })}
-                    options={riskModes.map((mode) => ({ value: mode, label: riskModeLabel(mode) }))}
-                  />
-                </Form.Item>
                 <Form.Item label={<Tooltip title={L("scope.benchmarkHint")}>
                       <Space size={4}>
                         <span>{L("scope.benchmarkMode")}</span>
@@ -324,7 +341,7 @@ export function ScopePage({
                         <span>{L("scope.proofChannels")}</span>
                         <QuestionCircleOutlined style={{ color: "var(--ant-color-text-quaternary, #bfbfbf)", cursor: "help" }} />
                       </Space>
-                    </Tooltip>}>
+                    </Tooltip>} style={{ gridColumn: "1 / -1" }}>
                   <Input.TextArea
                     rows={2}
                     placeholder={"http://192.168.78.1:19391/upload"}
@@ -332,43 +349,46 @@ export function ScopePage({
                     onChange={(event) => setProofChannels(event.target.value)}
                   />
                 </Form.Item>
-                <div className="roe-create-box">
+                <div className="roe-create-box" style={{ gridColumn: "1 / -1" }}>
                   <Typography.Text strong>{L("scope.roeTitle")}</Typography.Text>
                   <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
                     {L("scope.roeCreateHint")}
                   </Typography.Paragraph>
-                  <Form.Item label={L("scope.roeDenied")}>
-                    <Input.TextArea rows={2} value={createRoeDenied} onChange={(event) => setCreateRoeDenied(event.target.value)} />
-                  </Form.Item>
-                  <Form.Item label={L("scope.roeMethods")}>
-                    <Select
-                      mode="multiple"
-                      value={createRoeMethods}
-                      onChange={setCreateRoeMethods}
-                      options={ROE_METHOD_OPTIONS.map((method) => ({ value: method, label: method }))}
-                    />
-                  </Form.Item>
-                  <Form.Item label={L("scope.roeDestructive")}>
-                    <Select
-                      value={createRoeDestructive}
-                      onChange={setCreateRoeDestructive}
-                      options={DESTRUCTIVE_LEVELS.map((level) => ({ value: level, label: L(`scope.destructive.level${level}`) }))}
-                    />
-                  </Form.Item>
-                  <Form.Item label={L("scope.roePermissions")}>
-                    <Space direction="vertical">
-                      <Space><Switch size="small" checked={createRoeAuth} onChange={setCreateRoeAuth} /><span>{L("scope.roeAllowAuth")}</span></Space>
-                      <Space><Switch size="small" checked={createRoeCanary} onChange={setCreateRoeCanary} /><span>{L("scope.roeAllowCanary")}</span></Space>
-                      <Space><Switch size="small" checked={createRoeOob} onChange={setCreateRoeOob} /><span>{L("scope.roeAllowOob")}</span></Space>
-                    </Space>
-                  </Form.Item>
-                  <Form.Item label={L("scope.roeNotes")}>
-                    <Input.TextArea rows={2} value={createRoeNotes} onChange={(event) => setCreateRoeNotes(event.target.value)} />
-                  </Form.Item>
+                  <div className="form-grid two-col antd-form-grid">
+                    <Form.Item label={L("scope.roeDenied")}>
+                      <Input.TextArea rows={2} value={createRoeDenied} onChange={(event) => setCreateRoeDenied(event.target.value)} />
+                    </Form.Item>
+                    <Form.Item label={L("scope.roeMethods")}>
+                      <Select
+                        mode="multiple"
+                        value={createRoeMethods}
+                        onChange={setCreateRoeMethods}
+                        options={ROE_METHOD_OPTIONS.map((method) => ({ value: method, label: method }))}
+                      />
+                    </Form.Item>
+                    <Form.Item label={L("scope.roeDestructive")}>
+                      <Select
+                        value={createRoeDestructive}
+                        onChange={setCreateRoeDestructive}
+                        options={DESTRUCTIVE_LEVELS.map((level) => ({ value: level, label: L(`scope.destructive.level${level}`) }))}
+                      />
+                    </Form.Item>
+                    <Form.Item label={L("scope.roePermissions")}>
+                      <Space direction="vertical">
+                        <Space><Switch size="small" checked={createRoeAuth} onChange={setCreateRoeAuth} /><span>{L("scope.roeAllowAuth")}</span></Space>
+                        <Space><Switch size="small" checked={createRoeCanary} onChange={setCreateRoeCanary} /><span>{L("scope.roeAllowCanary")}</span></Space>
+                        <Space><Switch size="small" checked={createRoeOob} onChange={setCreateRoeOob} /><span>{L("scope.roeAllowOob")}</span></Space>
+                      </Space>
+                    </Form.Item>
+                    <Form.Item label={L("scope.roeNotes")} style={{ gridColumn: "1 / -1" }}>
+                      <Input.TextArea rows={2} value={createRoeNotes} onChange={(event) => setCreateRoeNotes(event.target.value)} />
+                    </Form.Item>
+                  </div>
                 </div>
                 <Collapse
                   ghost
                   size="small"
+                  style={{ gridColumn: "1 / -1" }}
                   items={[
                     {
                       key: "advanced",

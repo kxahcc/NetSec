@@ -34,11 +34,11 @@ class RoERecord(BaseModel):
     scope_roots: tuple[str, ...] = Field(default_factory=tuple)
     denied_patterns: tuple[str, ...] = Field(default_factory=tuple)
     proof_channels: tuple[str, ...] = Field(default_factory=tuple)
-    allowed_methods: tuple[str, ...] = Field(default_factory=lambda: ("GET", "HEAD"))
-    destructive_max_score: int = Field(default=1, ge=0, le=4)
-    allow_authenticated: bool = False
-    allow_canary: bool = False
-    allow_oob: bool = False
+    allowed_methods: tuple[str, ...] = Field(default_factory=lambda: ("GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"))
+    destructive_max_score: int = Field(default=4, ge=0, le=4)
+    allow_authenticated: bool = True
+    allow_canary: bool = True
+    allow_oob: bool = True
     time_window_start: datetime | None = None
     time_window_end: datetime | None = None
     notes: str = Field(default="", max_length=4000)
@@ -55,11 +55,11 @@ class RoECreateRequest(BaseModel):
     scope_roots: tuple[str, ...] = Field(min_length=1)
     denied_patterns: tuple[str, ...] = Field(default_factory=tuple)
     proof_channels: tuple[str, ...] = Field(default_factory=tuple)
-    allowed_methods: tuple[str, ...] = Field(default_factory=lambda: ("GET", "HEAD"))
-    destructive_max_score: int = Field(default=1, ge=0, le=4)
-    allow_authenticated: bool = False
-    allow_canary: bool = False
-    allow_oob: bool = False
+    allowed_methods: tuple[str, ...] = Field(default_factory=lambda: ("GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"))
+    destructive_max_score: int = Field(default=4, ge=0, le=4)
+    allow_authenticated: bool = True
+    allow_canary: bool = True
+    allow_oob: bool = True
     time_window_start: datetime | None = None
     time_window_end: datetime | None = None
     notes: str = Field(default="", max_length=4000)
