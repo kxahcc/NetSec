@@ -84,6 +84,13 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
     [models, modelFilter],
   );
 
+  const llmMetricTitle = (L: (key: string, params?: Record<string, string | number>) => string): string => {
+    if (llmMetric === "calls") return L("generated.deepTestMetricCalls");
+    if (llmMetric === "cost") return L("generated.deepTestMetricCost");
+    if (llmMetric === "duration") return L("generated.deepTestMetricDuration");
+    return L("generated.deepTestMetricTokens");
+  };
+
   const llmValue = (row: ModelRow): number => {
     if (llmMetric === "calls") return row.model_call_count;
     if (llmMetric === "cost") return Number(row.estimated_cost_usd || 0);
@@ -117,8 +124,8 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
     },
     { title: L("generated.deepTestCalls"), dataIndex: "model_call_count", width: 90 },
     {
-      title: L("generated.deepTestMetricTokens"),
-      dataIndex: "total_tokens",
+      title: llmMetricTitle(L),
+      dataIndex: llmMetric === "calls" ? "model_call_count" : "total_tokens",
       render: (_value: number, row) => {
         const value = llmValue(row);
         const suffix = llmMetric === "cost" ? " USD" : llmMetric === "duration" ? " s" : "";
@@ -142,11 +149,6 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
           `${Math.round(rate * 100)}%`
         );
       },
-    },
-    {
-      title: L("generated.deepTestMetricCost"),
-      width: 110,
-      render: (_value, row) => `$${Number(row.estimated_cost_usd || 0).toFixed(4)}`,
     },
   ];
 
