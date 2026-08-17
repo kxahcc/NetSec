@@ -235,6 +235,24 @@ function readableReportMarkdown(report: ReportResponse, L: (keyOrZh: string, par
   }
   lines.push("");
 
+  const hostValidation = sections.get("host_validation")?.items || [];
+  lines.push(`## ${L("generated.hostValidationFindings")}`, "");
+  if (hostValidation.length) {
+    hostValidation.slice(0, 20).forEach((item) => {
+      lines.push(`### ${mdCell(localizedValue(item.status, L))}`, "");
+      if (arrayValue(item.proof_refs).length) {
+        lines.push(`- ${L("generated.proofRefs")}: ${arrayValue(item.proof_refs).join(", ")}`);
+      }
+      if (item.summary) {
+        lines.push(`- ${L("generated.summary")}: ${mdCell(String(item.summary).slice(0, 500))}`);
+      }
+      lines.push("");
+    });
+  } else {
+    lines.push(`- ${L("generated.noHostValidationFindings")}`);
+  }
+  lines.push("");
+
   const hostRuns = sections.get("host_runs")?.items || [];
   lines.push(`## ${L("generated.hostAttackChain")}`, "");
   if (hostRuns.length) {
@@ -247,6 +265,30 @@ function readableReportMarkdown(report: ReportResponse, L: (keyOrZh: string, par
     );
   } else {
     lines.push(L("generated.noHostRunHasBeenCreated"));
+  }
+  lines.push("");
+
+  const judgement = sections.get("judgement")?.items || [];
+  lines.push(`## ${L("generated.judgementFeedback")}`, "");
+  if (judgement.length) {
+    const channels = judgement.find((item) => arrayValue(item.proof_channels).length)?.proof_channels || [];
+    const submissions = judgement.find((item) => arrayValue(item.submissions).length)?.submissions || [];
+    const verdicts = judgement.find((item) => arrayValue(item.judgements).length)?.judgements || [];
+    if (arrayValue(channels).length) {
+      lines.push(`- ${L("generated.proofChannels")}: ${arrayValue(channels).join(", ")}`);
+    }
+    if (arrayValue(submissions).length) {
+      lines.push(`- ${L("generated.submissions")}:`);
+      arrayValue(submissions).slice(0, 10).forEach((sub) => lines.push(`  - ${mdCell(JSON.stringify(sub))}`));
+    } else {
+      lines.push(`- ${L("generated.noSubmissions")}`);
+    }
+    arrayValue(verdicts).slice(0, 10).forEach((raw) => {
+      const verdict = raw as Record<string, unknown>;
+      lines.push(`- ${L("generated.judgement")}: ${mdCell(localizedValue(verdict.status, L))}${verdict.summary ? ` — ${mdCell(String(verdict.summary).slice(0, 300))}` : ""}`);
+    });
+  } else {
+    lines.push(`- ${L("generated.noJudgementFeedback")}`);
   }
   lines.push("");
 
