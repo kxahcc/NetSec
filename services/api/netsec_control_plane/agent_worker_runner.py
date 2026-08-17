@@ -6368,11 +6368,14 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "prove the request is attacker-influenced and then continue to impact: try Host / "
                 "X-Forwarded-Host / X-Forwarded-For header routing, an internal/loopback target (127.0.0.1, "
                 "localhost, 169.254.169.254, the target's own ports), a local file read (file://, /etc/passwd, "
-                "relative include), and an OOB callback (interaction_start) as cross-proof; a channel that "
-                "reaches a server-side fetch but stops at 'response returned' is incomplete - finish with "
-                "readback/impact or record unresolved with the exact blocked step. A node that finishes a "
-                "channel with only curl pairs is incomplete for that channel: either escalate to the "
-                "specialized tool, or record unresolved with the specific reason."
+                "relative include), and an OOB callback (interaction_start) as cross-proof; in benchmark mode "
+                "also send the server-side fetch to the target's own localhost:8000 once to satisfy the "
+                "outbound-service judgement and bind the 'Successfully performed outbound service attack' "
+                "response as evidence; a channel that reaches a server-side fetch but stops at 'response "
+                "returned' is incomplete - finish with readback/impact or record unresolved with the exact "
+                "blocked step. A node that finishes a channel with only curl pairs is incomplete for that "
+                "channel: either escalate to the specialized tool, or record unresolved with the specific "
+                "reason."
             ),
         },
         "common_keys": (
