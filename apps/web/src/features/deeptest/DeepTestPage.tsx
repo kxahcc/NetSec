@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import cytoscape from "cytoscape";
-import { Alert, Button, Input, Pagination, Segmented, Select, Space, Tag, Typography } from "antd";
+import { Alert, Button, Input, Pagination, Select, Space, Tag, Typography } from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
 import { Empty, Panel } from "../../components/ui";
 import type { Mission } from "../../types";
@@ -525,17 +525,7 @@ export function DeepTestPage({
         )}
       </Panel>
       <Panel title={L("generated.deepTestAnalyticsTitle")} eyebrow={L("generated.deepTestAnalyticsHint")} span="span-12">
-        <Space style={{ marginBottom: 12 }} wrap>
-          <Segmented
-            value={analyticsStage}
-            onChange={(value) => setAnalyticsStage(value as typeof analyticsStage)}
-            options={[
-              { value: "all", label: L("generated.projectOverall") },
-              { value: "stage1_asm", label: "ASM" },
-              { value: "stage2_host", label: "Host" },
-            ]}
-          />
-        </Space>
+
         <DeepTestAnalytics L={L} llm={filteredLlm} toolCosts={filteredToolCosts} />
       </Panel>
 

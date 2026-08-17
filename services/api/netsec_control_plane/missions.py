@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Any
 
@@ -130,6 +131,64 @@ def _renamed_mission_titles(events: tuple[AgentEvent, ...]) -> dict[str, str]:
     return titles
 
 
+def _runtime_loaded_skill_refs(events: tuple[AgentEvent, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Skills actually loaded at runtime via the skill_load tool.
+
+    Context selection events (agent_context.skills_selected) are not always
+    emitted, so the product counter must also read tool start events. The
+    started event carries arguments_preview.name with the exact skill name and
+    an agent_role/task prefix for stage bucketing.
+    """
+    asm: list[str] = []
+    host: list[str] = []
+    for event in events:
+        if event.event_type != "agent_runtime.tool_call_started":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if str(payload.get("tool_id") or "") != "skill_load":
+            continue
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        preview = metadata.get("arguments_preview") if isinstance(metadata.get("arguments_preview"), dict) else {}
+        name = str(preview.get("name") or "").strip()
+        if not name:
+            name = _skill_name_from_command(metadata.get("requested_command"))
+        if not name:
+            continue
+        task_id = str(payload.get("task_id") or "")
+        agent_role = str(payload.get("agent_role") or "")
+        is_host = "host_pentest" in task_id or agent_role == "host_pentest"
+        bucket = host if is_host else asm
+        if name not in bucket:
+            bucket.append(name)
+    return tuple(asm), tuple(host)
+
+
+def _skill_name_from_command(command: Any) -> str:
+    if not isinstance(command, (list, tuple)):
+        return ""
+    for part in command:
+        text = str(part)
+        if text.startswith("name="):
+            return text.split("=", 1)[1].strip().strip('"').strip("'")
+    return ""
+
+
+def _skill_name_from_summary(summary: str) -> str:
+    try:
+        data = json.loads(summary)
+        skill = data.get("skill") or {}
+        return str(skill.get("name") or "").strip()
+    except Exception:  # noqa: BLE001 - display-only best effort
+        return ""
+def _skill_name_from_summary(summary: str) -> str:
+    try:
+        data = json.loads(summary)
+        skill = data.get("skill") or {}
+        return str(skill.get("name") or "").strip()
+    except Exception:  # noqa: BLE001 - display-only best effort
+        return ""
+
+
 def build_mission_control_projection(
     *,
     engagement: Any,
@@ -151,6 +210,7 @@ def build_mission_control_projection(
     missions: list[Mission] = []
     conversations: list[ConversationRecord] = []
     graph_runs: list[AgentGraphRunRecord] = []
+    runtime_asm_skills, runtime_host_skills = _runtime_loaded_skill_refs(events)
 
     primary_stage1 = _primary_session(stage1_sessions)
     # A direct IP/service request becomes a Host mission as soon as its Host
@@ -180,12 +240,19 @@ def build_mission_control_projection(
                     mission_id=stage1_id,
                     conversation_id=primary_conversation_id,
                 ),
-                skill_refs=_selection_refs(
-                    events,
-                    event_type="agent_context.skills_selected",
-                    key="skill_refs",
-                    mission_id=stage1_id,
-                    conversation_id=primary_conversation_id,
+                skill_refs=tuple(
+                    dict.fromkeys(
+                        (
+                            *_selection_refs(
+                                events,
+                                event_type="agent_context.skills_selected",
+                                key="skill_refs",
+                                mission_id=stage1_id,
+                                conversation_id=primary_conversation_id,
+                            ),
+                            *runtime_asm_skills,
+                        )
+                    )
                 ),
                 evidence_refs=_session_evidence_refs(stage1_conversations),
                 **_mission_report_projection_fields(
@@ -264,6 +331,7 @@ def build_mission_control_projection(
                                 mission_id=mission_id,
                                 conversation_id=primary_conversation_id,
                             ),
+                            *runtime_host_skills,
                         )
                     )
                 ),
