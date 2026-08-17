@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import cytoscape from "cytoscape";
-import { Alert, Button, Input, Pagination, Select, Space, Tag } from "antd";
+import { Alert, Button, Input, Pagination, Select, Space, Tag, Typography } from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
 import { Empty, Panel } from "../../components/ui";
 import { WorkspaceOverview } from "../../components/product-workspace";
@@ -177,6 +177,9 @@ export function DeepTestPage({
   const [intruding, setIntruding] = useState(false);
   const [generatingLearning, setGeneratingLearning] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const [proofChannels, setProofChannels] = useState<string[]>([]);
+  const [judgementEvents, setJudgementEvents] = useState<{ created_at?: string; tool_id?: string; summary?: string }[]>([]);
+
 
   const refresh = useCallback(
     async (initial = false) => {
@@ -221,6 +224,32 @@ export function DeepTestPage({
   useEffect(() => {
     void refresh(true);
   }, [refresh, refreshToken]);
+  useEffect(() => {
+    if (!engagementId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const engs = (await api.listEngagements()) as { engagements?: { engagement_id: string; scope_snapshot?: { proof_channels?: string[] } }[] };
+        const eng = engs.engagements?.find((item) => item.engagement_id === engagementId);
+        if (!cancelled) setProofChannels(eng?.scope_snapshot?.proof_channels || []);
+        const payload = (await api.engagementEvents(engagementId, "")) as { events?: { created_at?: string; event_type?: string; payload?: { tool_id?: string; summary?: string; command?: unknown } }[] };
+        const keywords = ["outbound service attack", "successfully performed", "upload", "proof", "judgement"];
+        const rows = (payload.events || [])
+          .filter((event) => event.event_type?.startsWith("agent_runtime.tool_call"))
+          .map((event) => {
+            const p = event.payload || {};
+            const text = `${p.tool_id || ""} ${p.summary || ""} ${Array.isArray(p.command) ? p.command.join(" ") : p.command || ""}`.toLowerCase();
+            return { created_at: event.created_at, tool_id: p.tool_id, summary: p.summary, hit: keywords.some((k) => text.includes(k)) };
+          })
+          .filter((row) => row.hit)
+          .slice(-8);
+        if (!cancelled) setJudgementEvents(rows);
+      } catch {
+        // judgement card is best-effort
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [engagementId, refreshToken]);
 
   useEffect(() => {
     const timer = window.setInterval(() => void refresh(false), 15000);
@@ -417,6 +446,30 @@ export function DeepTestPage({
         selectedMissionId={selectedMissionId}
         onSelectMission={onSelectMission}
       />
+
+      <Panel title={L("generated.deepTestJudgement")} eyebrow={L("generated.deepTestJudgementHint")} span="span-12">
+        {proofChannels.length === 0 && judgementEvents.length === 0 ? (
+          <Typography.Text type="secondary">{L("generated.deepTestNoJudgement")}</Typography.Text>
+        ) : (
+          <Space direction="vertical" size={8} style={{ width: "100%" }}>
+            {proofChannels.length > 0 && (
+              <Space wrap>
+                <span className="muted">{L("generated.proofChannels")}</span>
+                {proofChannels.map((channel) => <Tag color="green" key={channel}>{channel}</Tag>)}
+              </Space>
+            )}
+            {judgementEvents.map((row, index) => (
+              <div key={`${row.created_at}-${index}`} className="soft-result-card" style={{ padding: "0.55rem 0.7rem" }}>
+                <Space size={8} wrap>
+                  {row.created_at ? <Typography.Text type="secondary" style={{ fontSize: 12 }}>{row.created_at}</Typography.Text> : null}
+                  {row.tool_id ? <Tag>{row.tool_id}</Tag> : null}
+                  <Typography.Text style={{ fontSize: 13 }}>{row.summary || "-"}</Typography.Text>
+                </Space>
+              </div>
+            ))}
+          </Space>
+        )}
+      </Panel>
       <Panel title={L("generated.deepTestAnalyticsTitle")} eyebrow={L("generated.deepTestAnalyticsHint")} span="span-12">
         <DeepTestAnalytics L={L} llm={llm} toolCosts={analytics?.tool_costs} />
       </Panel>

@@ -108,6 +108,7 @@ def build_engagement_report(
         _web_surface_section(assessment),
         _finding_section(candidate_findings),
         _host_validation_section(events),
+        _judgement_section(engagement.scope_snapshot, events),
         _evidence_section(all_evidence_refs),
         _host_run_section(host_runs, events=events, host_syncs_by_run=host_syncs_by_run),
         _host_tool_runtime_section(host_runs, events=events),
@@ -592,6 +593,78 @@ def _host_validation_section(events: tuple[AgentEvent, ...]) -> ReportSection:
             "feedback-control and impact validation evidence from the Host proof loop."
         ),
         items=findings,
+    )
+
+
+def _judgement_section(scope: Any, events: tuple[AgentEvent, ...]) -> ReportSection:
+    """Operator-facing proof/judgement feedback for benchmark-style runs.
+
+    Reports which proof channels were authorized, which submissions/outbound
+    judgement responses were recorded, and what the machine-verifiable
+    verdict looked like. For ordinary engagements the section lists the
+    (usually empty) proof channels and no judgement rows.
+    """
+    proof_channels = tuple(str(item) for item in (getattr(scope, "proof_channels", ()) or ()))
+    channel_targets = []
+    for channel in proof_channels:
+        try:
+            from urllib.parse import urlparse
+            parsed = urlparse(channel)
+            host = (parsed.hostname or channel).lower()
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        except Exception:  # noqa: BLE001
+            host = channel.lower()
+            port = None
+        channel_targets.append(f"{host}:{port}" if port else host)
+    keywords = ("outbound service attack", "successfully performed", "proof", "upload", "judgement", "flag")
+    submission_rows: list[dict[str, Any]] = []
+    for event in events:
+        if not str(event.event_type or "").startswith("agent_runtime.tool_call"):
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        command = " ".join(str(item) for item in _strings_from_any(payload.get("command")))
+        summary = str(payload.get("summary") or "")
+        text = f"{command} {summary}".lower()
+        if not any(target and target in text for target in channel_targets):
+            continue
+        submission_rows.append(
+            {
+                "tool_id": str(payload.get("tool_id") or ""),
+                "event_type": event.event_type,
+                "summary": _compact_text(summary, 300),
+                "observed_at": event.created_at.isoformat(),
+            }
+        )
+    judgement_rows: list[dict[str, Any]] = []
+    for finding in _host_validation_findings(events):
+        text = f"{json.dumps(finding.get('proof_refs') or [], ensure_ascii=False)} {finding.get('summary') or ''}".lower()
+        if any(keyword in text for keyword in keywords):
+            judgement_rows.append(
+                {
+                    "task_id": str(finding.get("task_id") or ""),
+                    "status": str(finding.get("status") or ""),
+                    "proof_refs": finding.get("proof_refs") or [],
+                    "summary": _compact_text(str(finding.get("summary") or ""), 400),
+                }
+            )
+    if not proof_channels and not judgement_rows:
+        return ReportSection(
+            section_id="judgement",
+            title="Proof & judgement",
+            summary="No proof channels were declared and no machine-verifiable judgement response was recorded.",
+        )
+    return ReportSection(
+        section_id="judgement",
+        title="Proof & judgement",
+        summary=(
+            f"{len(proof_channels)} proof channel(s) declared; "
+            f"{len(submission_rows)} submission request(s) and {len(judgement_rows)} judgement row(s) found."
+        ),
+        items=(
+            {"proof_channels": list(proof_channels), "proof_channels_count": len(proof_channels)},
+            {"submissions": submission_rows, "submission_count": len(submission_rows)},
+            {"judgements": judgement_rows, "judgement_count": len(judgement_rows)},
+        ),
     )
 
 
