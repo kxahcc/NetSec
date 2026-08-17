@@ -128,6 +128,7 @@ export function ReportsPage({
       <TaskScopeSwitcher
         selectedMissionId={selectedMissionId}
         onSelectMission={onSelectMission}
+        selectedEngagementId={currentEngagementId}
         onSelectEngagement={onSelectEngagement}
       />
       <Tabs

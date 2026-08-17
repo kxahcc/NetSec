@@ -5227,9 +5227,9 @@ def create_app(
         mission_type = str(getattr(mission_row, "mission_type", "") or "")
         expected_prefix = "ASM" if mission_type == "web_asset" else "Host" if mission_type == "host_pentest" else ""
         normalized_title = title.strip()
-        if expected_prefix and not normalized_title.startswith(expected_prefix):
+        if expected_prefix and not normalized_title.startswith(f"{expected_prefix} \u00b7 "):
             raise ContractViolation(
-                f"conversation title must keep its type prefix '{expected_prefix}' (e.g. '{expected_prefix} ? <name>')"
+                f"conversation title must keep its type prefix '{expected_prefix} \u00b7 ' (e.g. '{expected_prefix} \u00b7 <name>')"
             )
         conversations_view_cache.invalidate()
         missions_view_cache.invalidate()
@@ -12589,6 +12589,35 @@ def create_app(
         return EngagementResponse(
             engagement_id=record.engagement_id,
             scope_snapshot=record.scope_snapshot,
+            created_at=record.created_at,
+            demo_mode=record.demo_mode,
+        )
+
+    @app.post("/engagements/{engagement_id}:rename", response_model=EngagementResponse)
+    def rename_engagement(
+        engagement_id: str,
+        title: str = Query(min_length=1, max_length=200),
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> EngagementResponse:
+        record = active_store.get_engagement(engagement_id)
+        if not title.strip():
+            raise ContractViolation("engagement title must not be empty")
+        engagements_view_cache.invalidate()
+        missions_view_cache.invalidate()
+        active_store.append_event(
+            engagement_id,
+            event_type="engagement.renamed",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.engagement_rename/1",
+                "engagement_id": engagement_id,
+                "title": title.strip(),
+                "actor_id": actor_id,
+            },
+        )
+        return EngagementResponse(
+            engagement_id=record.engagement_id,
+            scope_snapshot=record.scope_snapshot.model_copy(update={"title": title.strip()}),
             created_at=record.created_at,
             demo_mode=record.demo_mode,
         )
@@ -32253,9 +32282,22 @@ def _engagement_summary(
         model_provider=model_provider,
         events=events,
     )
+    renamed_title = ""
+    for event in reversed(events):
+        if event.event_type == "engagement.renamed":
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            renamed_title = str(payload.get("title") or "").strip()
+            if renamed_title:
+                break
+    scope_snapshot = record.scope_snapshot
+    if renamed_title:
+        try:
+            scope_snapshot = record.scope_snapshot.model_copy(update={"title": renamed_title})
+        except Exception:  # noqa: BLE001 - display-only fallback
+            scope_snapshot = record.scope_snapshot
     return EngagementSummary(
         engagement_id=record.engagement_id,
-        scope_snapshot=record.scope_snapshot,
+        scope_snapshot=scope_snapshot,
         created_at=record.created_at,
         current_phase=flow_state.current_phase,
         ready_for_handoff=flow_state.ready_for_handoff,

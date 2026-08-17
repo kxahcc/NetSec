@@ -7,7 +7,7 @@ import {
   PlusOutlined,
 } from "@ant-design/icons";
 import { Conversations } from "@ant-design/x";
-import { App as AntdApp, Button, Input, Tooltip } from "antd";
+import { App as AntdApp, Button, Input, Space, Tooltip, Typography } from "antd";
 import { useMemo } from "react";
 
 import { useI18n } from "../../i18n";
@@ -129,11 +129,40 @@ export function ConversationSidebar({
               if (key === "rename") {
                 modal.confirm({
                   title: L("generated.renameConversation"),
-                  content: <Input defaultValue={conversationProductTitle(conversation, L, branchOrdinalById.get(conversation.conversation_id) || 1)} maxLength={200} id="conversation-rename-input" />,
+                  content: (() => {
+                    const full = conversationProductTitle(
+                      conversation,
+                      L,
+                      branchOrdinalById.get(conversation.conversation_id) || 1,
+                    );
+                    const match = full.match(/^(ASM|Host)\s*·\s*(.*)$/);
+                    const prefix = match ? match[1] : "";
+                    const rest = match ? match[2] : full;
+                    return (
+                      <>
+                        <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
+                          {L("generated.renamePrefixLocked")}
+                        </Typography.Paragraph>
+                        <Space.Compact style={{ width: "100%" }}>
+                          <Input disabled value={prefix ? `${prefix} ·` : ""} style={{ width: prefix ? 92 : 0 }} />
+                          <Input defaultValue={rest} maxLength={200} id="conversation-rename-input" />
+                        </Space.Compact>
+                      </>
+                    );
+                  })(),
+                  okText: L("generated.confirmAction"),
+                  cancelText: L("common.cancel"),
                   onOk: async () => {
                     const input = document.getElementById("conversation-rename-input") as HTMLInputElement | null;
-                    const nextTitle = input?.value?.trim();
-                    if (!nextTitle) return;
+                    const rest = input?.value?.trim();
+                    if (!rest) return;
+                    const full = conversationProductTitle(
+                      conversation,
+                      L,
+                      branchOrdinalById.get(conversation.conversation_id) || 1,
+                    );
+                    const match = full.match(/^(ASM|Host)\s*·\s*/);
+                    const nextTitle = match ? `${match[1]} · ${rest}` : rest;
                     await api.renameConversation(conversation.conversation_id, nextTitle);
                     onRenamed();
                   },

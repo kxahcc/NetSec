@@ -9,7 +9,8 @@ import {
   SaveOutlined,
   RadarChartOutlined,
 } from "@ant-design/icons";
-import { Alert, Button, Form, Input, InputNumber, Select, Space, Switch, Tag, Tooltip, Typography } from "antd";
+import { Alert, Button, Form, Input, InputNumber, Modal, Select, Space, Switch, Tag, Tooltip, Typography } from "antd";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { Panel } from "../../components/ui";
@@ -33,13 +34,7 @@ type QuotaFormState = {
 type RunAction = (action: () => Promise<unknown> | unknown, label?: string) => void;
 
 const ROE_METHOD_OPTIONS = ["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"];
-const DESTRUCTIVE_OPTIONS = [
-  { value: 0, label: "0 ? ??" },
-  { value: 1, label: "1 ? ???" },
-  { value: 2, label: "2 ? ???" },
-  { value: 3, label: "3 ? ???" },
-  { value: 4, label: "4 ? ???" },
-];
+const DESTRUCTIVE_LEVELS = [0, 1, 2, 3, 4];
 
 export function ScopePage({
   L,
@@ -87,7 +82,7 @@ export function ScopePage({
   notice: string;
   runAction: RunAction;
   onBackToCockpit: () => void;
-  onOpenTasks: () => void;
+  onOpenTasks: (engagementId?: string) => void;
   onRefresh: () => void;
   selectExistingEngagement: (engagementId: string) => Promise<unknown> | unknown;
   createEngagement: () => Promise<unknown> | unknown;
@@ -95,6 +90,7 @@ export function ScopePage({
   adjustEngagementQuotas: () => Promise<unknown> | unknown;
 }) {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const isAdmin = user?.role === "admin";
 
   const [projectName, setProjectName] = useState("");
@@ -193,6 +189,38 @@ export function ScopePage({
     }
   }
 
+  function handleRenameProject(engagement: EngagementSummary) {
+    Modal.confirm({
+      title: L("scope.renameProject"),
+      content: <Input defaultValue={projectDisplayTitle(engagement)} maxLength={200} id="project-rename-input" />,
+      okText: L("generated.confirmAction"),
+      cancelText: L("common.cancel"),
+      onOk: async () => {
+        const input = document.getElementById("project-rename-input") as HTMLInputElement | null;
+        const nextTitle = input?.value?.trim();
+        if (!nextTitle) return;
+        await api.renameEngagement(engagement.engagement_id, nextTitle);
+        await queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
+        await onRefresh();
+      },
+    });
+  }
+
+  function handleDeleteProject(engagement: EngagementSummary) {
+    Modal.confirm({
+      title: L("scope.deleteProject"),
+      content: `${engagement.engagement_id} (${projectDisplayTitle(engagement)})`,
+      okButtonProps: { danger: true },
+      okText: L("generated.delete"),
+      cancelText: L("generated.cancel.68f563da"),
+      onOk: async () => {
+        await api.deleteEngagement(engagement.engagement_id);
+        await queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
+        await onRefresh();
+      },
+    });
+  }
+
   return (
     <>
       <WorkspaceOverview
@@ -223,18 +251,6 @@ export function ScopePage({
             </Typography.Paragraph>
             <Form layout="vertical" component="div" className="settings-antd-form">
               <div className="form-grid one-col antd-form-grid">
-                <Form.Item label={L("scope.existingProjects")}>
-                  <Select
-                    allowClear
-                    placeholder={L("generated.createOrSelect")}
-                    value={currentEngagementId}
-                    onChange={(value) => value && runAction(() => selectExistingEngagement(value), L("generated.loadEngagementFailed"))}
-                    options={engagements.map((engagement) => ({
-                      value: engagement.engagement_id,
-                      label: `${projTaskTitle(engagement)}${engagement.demo_mode ? L("ui.demoSuffix") : ""} ? ${engagement.current_phase}`,
-                    }))}
-                  />
-                </Form.Item>
                 <Form.Item label={L("scope.projectName")} required>
                   <Input
                     placeholder={L("scope.projectNamePlaceholder")}
@@ -347,7 +363,11 @@ export function ScopePage({
                     />
                   </Form.Item>
                   <Form.Item label={L("scope.roeDestructive")}>
-                    <Select value={roeDestructive} onChange={setRoeDestructive} options={DESTRUCTIVE_OPTIONS} />
+                    <Select
+                      value={roeDestructive}
+                      onChange={setRoeDestructive}
+                      options={DESTRUCTIVE_LEVELS.map((level) => ({ value: level, label: L(`scope.destructive.level${level}`) }))}
+                    />
                   </Form.Item>
                   <Form.Item label={L("scope.roePermissions")}>
                     <Space direction="vertical">
@@ -379,41 +399,42 @@ export function ScopePage({
           )}
 
           <Panel title={L("scope.myProjects")} eyebrow={L("scope.projectsEyebrow")} span="span-5">
-            {activeEngagement ? (
-              <>
-                <div className="soft-result-card" style={{ marginBottom: 12 }}>
-                  <Space direction="vertical" size={4} style={{ width: "100%" }}>
-                    <Typography.Text strong style={{ fontSize: 15 }}>{projectDisplayTitle(activeEngagement)}</Typography.Text>
-                    <Typography.Text style={{ fontSize: 13, color: "var(--ant-color-text-secondary, #555)" }}>
-                      {projTaskTitle(activeEngagement)}
-                    </Typography.Text>
-                    <Tooltip title={activeEngagement.engagement_id}>
-                      <Typography.Text type="secondary" style={{ fontSize: 11 }}>{activeEngagement.engagement_id}</Typography.Text>
-                    </Tooltip>
-                    <Space wrap>
-                      <Tag color="blue">{activeEngagement.current_phase}</Tag>
-                      <Tag>{riskModeLabel(activeEngagement.scope_snapshot?.risk_mode)}</Tag>
-                      {currentBenchmark && <Tag color="gold"><RadarChartOutlined /> Benchmark</Tag>}
-                    </Space>
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      {L("scope.allowedRootsCount", { count: activeEngagement.scope_snapshot?.allowed_roots?.length || 0 })}
-                    </Typography.Text>
-                    {currentProofChannels.length > 0 && (
-                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        {L("scope.proofChannelsCount", { count: currentProofChannels.length })}
+            {engagements.length ? (
+              <div className="scope-project-list" style={{ display: "grid", gap: 10, maxHeight: 560, overflow: "auto" }}>
+                {engagements.map((engagement) => (
+                  <div key={engagement.engagement_id} className="soft-result-card" style={{ padding: "0.7rem 0.8rem" }}>
+                    <Space direction="vertical" size={4} style={{ width: "100%" }}>
+                      <Typography.Text strong style={{ fontSize: 14 }}>{projectDisplayTitle(engagement)}</Typography.Text>
+                      <Typography.Text style={{ fontSize: 13, color: "var(--ant-color-text-secondary, #555)" }}>
+                        {projTaskTitle(engagement)}
                       </Typography.Text>
-                    )}
-                  </Space>
-                </div>
-                <Space wrap>
-                  <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => runAction(() => selectExistingEngagement(activeEngagement.engagement_id), L("generated.loadEngagementFailed"))}>
-                    {L("scope.selectThis")}
-                  </Button>
-                  <Button onClick={onOpenTasks}>
-                    {L("scope.openInTaskCenter")}
-                  </Button>
-                </Space>
-              </>
+                      <Typography.Text type="secondary" style={{ fontSize: 11 }}>{engagement.engagement_id}</Typography.Text>
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                        {L("scope.projectCreatedAt")}: {formatCreatedAt(engagement.created_at)}
+                      </Typography.Text>
+                      <Space wrap>
+                        <Tag color="blue">{engagement.current_phase}</Tag>
+                        <Tag>{riskModeLabel(engagement.scope_snapshot?.risk_mode)}</Tag>
+                        {Boolean(engagement.scope_snapshot?.benchmark_mode) && <Tag color="gold">Benchmark</Tag>}
+                      </Space>
+                      <Space wrap>
+                        <Button size="small" type="primary" icon={<CheckCircleOutlined />} onClick={() => runAction(() => selectExistingEngagement(engagement.engagement_id), L("generated.loadEngagementFailed"))}>
+                          {L("scope.selectThis")}
+                        </Button>
+                        <Button size="small" onClick={() => onOpenTasks(engagement.engagement_id)}>
+                          {L("scope.openInTaskCenter")}
+                        </Button>
+                        <Button size="small" onClick={() => handleRenameProject(engagement)}>
+                          {L("scope.renameProject")}
+                        </Button>
+                        <Button size="small" danger onClick={() => handleDeleteProject(engagement)}>
+                          {L("scope.deleteProject")}
+                        </Button>
+                      </Space>
+                    </Space>
+                  </div>
+                ))}
+              </div>
             ) : (
               <Alert type="info" showIcon message={L("scope.noProject")} />
             )}
@@ -484,7 +505,13 @@ function projTaskTitle(engagement: { engagement_id: string; scope_snapshot?: { a
   const roots = engagement.scope_snapshot?.allowed_roots || [];
   if (roots.length) {
     const first = roots[0].replace(/^https?:\/\//, "").replace(/\/$/, "");
-    return `Proj ? ${first}`;
+    return `Proj \u00b7 ${first}`;
   }
-  return `Proj ? ${engagement.engagement_id}`;
+  return `Proj \u00b7 ${engagement.engagement_id}`;
+}
+
+function formatCreatedAt(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString();
 }

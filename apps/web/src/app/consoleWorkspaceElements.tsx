@@ -86,6 +86,8 @@ export type ConsoleWorkspaceElementsContext = ConsoleLocalState &
   responseLanguage: string;
   runAction: RunAction;
   setActiveWorkspace: (workspace: WorkspaceId) => void;
+  taskCenterProjectFilter: string;
+  setTaskCenterProjectFilter: (value: string) => void;
   refreshGlobal: (options?: { attemptApiFallback?: boolean }) => Promise<void>;
   refreshMission: (missionId?: string, conversationId?: string) => Promise<void>;
   refreshEngagement: (engagementId?: string, options?: { silent?: boolean; includeEvents?: boolean }) => Promise<void>;
@@ -328,7 +330,13 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         notice={ctx.notice}
         runAction={runAction}
         onBackToCockpit={() => ctx.setActiveWorkspace("cockpit")}
-        onOpenTasks={() => openWorkspace("runtime")}
+        onOpenTasks={(engagementId) => {
+          if (engagementId) {
+            ctx.setTaskCenterProjectFilter(engagementId);
+            void ctx.selectEngagementInPlace(engagementId).catch(() => undefined);
+          }
+          openWorkspace("runtime");
+        }}
         onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("generated.refreshEngagementFailed.a71dd421"))}
         selectExistingEngagement={ctx.selectExistingEngagement}
         createEngagement={ctx.createEngagement}
@@ -348,6 +356,10 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         agentGraphRuns={ctx.agentFrameworkRuns}
         latestAgentGraphRun={ctx.agentFrameworkRuns[0] || null}
         selectedRuntimeSession={ctx.selectedRuntimeSession}
+        projectFilter={ctx.taskCenterProjectFilter}
+        onProjectFilterChange={ctx.setTaskCenterProjectFilter}
+        onSelectEngagement={ctx.selectEngagementInPlace}
+        riskModeLabel={ctx.riskModeLabel}
         onRefresh={() => runAction(ctx.refreshGlobal, L("generated.refreshMissionsFailed"))}
         onOpenCockpit={() => ctx.setActiveWorkspace("cockpit")}
         onSelectMission={ctx.selectMission}
@@ -514,6 +526,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onOpenSettings={() => openWorkspace("settings")}
         onOpenReports={() => openWorkspace("reports")}
         selectedMissionId={ctx.selectedMissionId}
+        engagementId={ctx.currentEngagementId}
         onSelectMission={(mission) => ctx.selectMissionInPlace(mission as never)}
         onSelectEngagement={ctx.selectEngagementInPlace}
         onRefresh={() =>
