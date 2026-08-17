@@ -9,14 +9,18 @@ import {
 import { Conversations } from "@ant-design/x";
 import { App as AntdApp, Button, Input, Space, Tooltip, Typography } from "antd";
 import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 
 import { useI18n } from "../../i18n";
-import type { AgentConversationSummary } from "../../types";
+import type { AgentConversationSummary, EngagementSummary } from "../../types";
 import { api } from "../../api";
 import { compact } from "../../ui-format";
 import { conversationProductTitle } from "../../product/mission-presentation";
 
-const DEFAULT_EXPANDED_CONVERSATION_GROUPS = ["recent", "host", "branches"];
+function sidebarRank(conversation: AgentConversationSummary): number {
+  if (conversation.is_branch) return 2;
+  return conversation.mission_type === "host_pentest" ? 1 : 0;
+}
 
 export function ConversationSidebar({
   locale,
@@ -46,11 +50,29 @@ export function ConversationSidebar({
     [conversations],
   );
   const branchOrdinalById = useMemo(() => buildBranchOrdinals(conversations), [conversations]);
+  const { data: engagementsData } = useQuery({
+    queryKey: ["netsec", "engagements"],
+    queryFn: () => api.listEngagements() as Promise<{ engagements?: EngagementSummary[] }>,
+    staleTime: 30_000,
+  });
+  const projectTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const engagement of engagementsData?.engagements || []) {
+      map.set(engagement.engagement_id, projectDisplayTitle(engagement));
+    }
+    return map;
+  }, [engagementsData]);
+  const expandedGroups = useMemo(
+    () => [...new Set(conversations.map((conversation) => conversation.engagement_id || "unassigned"))],
+    [conversations],
+  );
   const items = useMemo(
     () =>
-      conversations.map((conversation) => ({
+      [...conversations]
+        .sort((left, right) => sidebarRank(left) - sidebarRank(right) || String(left.conversation_id).localeCompare(String(right.conversation_id)))
+        .map((conversation) => ({
         key: conversation.conversation_id,
-        group: conversation.mission_type === "host_pentest" ? "host" : conversation.is_branch ? "branches" : "recent",
+        group: conversation.engagement_id || "unassigned",
         icon: conversation.is_branch ? <BranchesOutlined /> : <MessageOutlined />,
         label: (
           <Tooltip title={conversationProductTitle(conversation, L, branchOrdinalById.get(conversation.conversation_id) || 1)} placement="right">
@@ -90,13 +112,10 @@ export function ConversationSidebar({
           }}
           groupable={{
             collapsible: true,
-            defaultExpandedKeys: DEFAULT_EXPANDED_CONVERSATION_GROUPS,
+            defaultExpandedKeys: expandedGroups,
             label: (group) =>
-              group === "host"
-                ? L("generated.hostMissions")
-                : group === "branches"
-                  ? L("generated.branches")
-                  : L("generated.stage1"),
+              projectTitleById.get(String(group)) ||
+              (String(group) === "unassigned" ? L("generated.conversations") : L("generated.stage1")),
           }}
           onActiveChange={(key) => {
             const conversation = byId.get(String(key));
@@ -243,4 +262,19 @@ function conversationPhaseLabel(
     return L("generated.running");
   }
   return L("generated.planning.69c112f8");
+}
+
+function projectDisplayTitle(engagement: EngagementSummary): string {
+  const title = engagement.scope_snapshot?.title?.trim();
+  if (title) return title;
+  return projTaskTitle(engagement);
+}
+
+function projTaskTitle(engagement: EngagementSummary): string {
+  const roots = engagement.scope_snapshot?.allowed_roots || [];
+  if (roots.length) {
+    const first = roots[0].replace(/^https?:\/\//, "").replace(/\/$/, "");
+    return `Proj \u00b7 ${first}`;
+  }
+  return `Proj \u00b7 ${engagement.engagement_id}`;
 }
