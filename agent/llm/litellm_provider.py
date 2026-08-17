@@ -6,6 +6,7 @@ from typing import Any
 
 from agent.core.models import LLMConfig
 from agent.llm.base import LLMResult, LLMStreamChunk, extract_message_and_tool_calls, extract_usage
+from agent.llm.stream_guard import bounded_stream
 
 
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")

@@ -16,6 +16,7 @@ from agent.llm.base import (
     post_json,
     streamed_openai_chunks,
 )
+from agent.llm.stream_guard import bounded_stream
 
 MAX_PROVIDER_RETRIES = 5
 
