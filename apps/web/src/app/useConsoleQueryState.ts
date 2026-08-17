@@ -80,14 +80,15 @@ export function useConsoleQueryState({
   const isScope = activeWorkspace === "scope";
   const needsToolAvailability = isSettings || isAssets;
   const needsKnowledgeCatalog = isSettings || isKnowledge;
-  // The global Mission projection scans every historical Engagement.  The
-  // Cockpit already has an engagement-scoped Mission detail, so fetching this
-  // catalog there only adds latency and duplicate requests. Task Center is
-  // the one workspace that actually needs the cross-engagement list.
-  const needsGlobalMissionCatalog = isRuntime || isDeepTest;
-  const needsMissionDetail = isCockpit || isRuntime || isHost || isReports;
+  // Invariant: every workspace that renders TaskScopeSwitcher or resolves a
+  // selected mission (mission_type) must be able to read the mission catalog.
+  // Runtime, DeepTest, Assets, Host and Reports all consume selectedMissionId;
+  // if one is missed, that page silently falls back to project-wide data.
+  const taskWorkspaces = isRuntime || isDeepTest || isAssets || isHost || isReports;
+  const needsGlobalMissionCatalog = taskWorkspaces;
+  const needsMissionDetail = isCockpit || taskWorkspaces;
   const needsConversationState = isCockpit || isAssets || isHost || isReports;
-  const needsTaskCatalog = isCockpit || isRuntime || isAssets || isHost || isReports;
+  const needsTaskCatalog = isCockpit || taskWorkspaces;
 
   const health = useSafeQuery(global.health, () => api.health() as Promise<HealthStatus>);
   const systemStatus = useSafeQuery(
