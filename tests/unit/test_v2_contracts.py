@@ -344,3 +344,18 @@ def test_url_allowed_by_scope_proof_channel() -> None:
         denied_patterns=(),
         proof_channels=("http://proof:9091/upload",),
     ) is False
+
+
+def test_scope_snapshot_benchmark_mode_roundtrip() -> None:
+    from netsec_v2_contracts import ScopePolicySnapshot
+
+    scope = ScopePolicySnapshot(
+        snapshot_id="scope_1",
+        engagement_id="eng_1",
+        allowed_roots=("http://target:9090/",),
+        proof_channels=("http://proof:9091/upload",),
+        benchmark_mode=True,
+    )
+    assert scope.benchmark_mode is True
+    dumped = scope.model_dump(mode="json")
+    assert dumped["benchmark_mode"] is True

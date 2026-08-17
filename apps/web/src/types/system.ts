@@ -365,6 +365,8 @@ export interface ScopeSnapshotSummary {
   denied_patterns: string[];
   risk_mode: string;
   quotas: LayeredQuotas;
+  proof_channels?: string[];
+  benchmark_mode?: boolean;
   created_at: string;
 }
 
