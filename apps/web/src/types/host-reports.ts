@@ -505,6 +505,8 @@ export interface AgentActionRetryResponse {
 
 export interface ReportResponse {
   engagement_id?: string;
+  report_level?: "mission_asm" | "mission_host" | "project";
+  aggregates_from?: string[];
   mission_id?: string;
   conversation_id?: string;
   report_id: string;

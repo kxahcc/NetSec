@@ -26,6 +26,9 @@ export function ReportPanel({
       {report ? (
         <>
           <div className="summary-strip report-lifecycle-summary">
+            <Badge tone={report.report_level === "project" ? "proj" : report.report_level === "mission_asm" ? "asm" : "host"}>
+              {L(`report.level.${report.report_level || "project"}`)}
+            </Badge>
             <Badge tone={report.lifecycle_status === "final" ? "ok" : report.lifecycle_status === "in_review" ? "warn" : report.lifecycle_status === "live_summary" ? "neutral" : "ready"}>
               {report.lifecycle_status === "live_summary"
                 ? L("report.lifecycle.live")
@@ -201,8 +204,23 @@ function readableReportMarkdown(report: ReportResponse, L: (keyOrZh: string, par
         const suffix = [item.param, item.method].filter(Boolean).join(", ");
         lines.push(`- ${L("generated.target")}: ${mdCell(item.target)}${suffix ? ` (${mdCell(suffix)})` : ""}`);
       }
+      if (item.description) {
+        lines.push(`- ${L("generated.description")}: ${mdCell(item.description)}`);
+      }
+      if (item.impact) {
+        lines.push(`- ${L("generated.impact")}: ${mdCell(item.impact)}`);
+      }
+      if (item.poc) {
+        lines.push(`- PoC: \`${mdCell(item.poc)}\``);
+      }
+      if (item.repro) {
+        lines.push(`- ${L("generated.reproSteps")}: ${mdCell(item.repro)}`);
+      }
       if (item.test_tool) {
         lines.push(`- ${L("generated.testMethod")}: ${mdCell(item.test_tool)}${item.test_command ? ` — \`${mdCell(item.test_command)}\`` : ""}`);
+      }
+      if (item.remediation) {
+        lines.push(`- ${L("generated.remediation")}: ${mdCell(item.remediation)}`);
       }
       if (arrayValue(item.evidence_ids).length) {
         lines.push(`- ${L("generated.evidence.fe46ceba")}: ${arrayValue(item.evidence_ids).join(", ")}`);

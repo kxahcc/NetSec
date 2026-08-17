@@ -4602,6 +4602,14 @@ def create_app(
             readiness=readiness,
             offline_eval=_offline_eval_for_engagement(engagement),
         )
+        aggregates_from = tuple(
+            dict.fromkeys(
+                (
+                    stage1_mission_id(engagement.engagement_id),
+                    *(run.mission_id or host_mission_id(engagement.engagement_id, run.run_id) for run in host_runs),
+                )
+            )
+        )
         return build_engagement_report(
             engagement=engagement,
             assets=assets,
@@ -4612,6 +4620,8 @@ def create_app(
             readiness=readiness,
             conformance=conformance,
             response_language=response_language,
+            report_level="project",
+            aggregates_from=aggregates_from,
         )
 
     def current_mission_report(
@@ -4679,6 +4689,7 @@ def create_app(
             readiness=None,
             conformance=None,
             response_language=response_language,
+            report_level="mission_host" if mission.mission_type is MissionType.HOST_PENTEST else "mission_asm",
             mission_id=mission_id,
             conversation_id=selected_conversation_id,
             mission_title=(
@@ -11169,6 +11180,63 @@ def create_app(
     ) -> EngagementAgentGraphRunResponse:
         return _execute_engagement_agent_graph(engagement_id, request)
 
+    def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system") -> None:
+        """Auto-maintain report drafts when a stage completes.
+
+        Reports are projections of durable state. At stage boundaries the
+        system freezes a draft so the operator can review/finalize it; a
+        second stage completion updates the live summary but does not spam new
+        draft revisions while one is already open.
+        """
+        try:
+            projection = current_mission_projection(engagement_id)
+            events = active_store.list_events(engagement_id)
+            for mission in projection.missions:
+                if mission.report_status:
+                    continue
+                if mission.status != "completed":
+                    continue
+                conversation_id = mission.primary_conversation_id or ""
+                lifecycle = _report_lifecycle_projection(
+                    engagement_id=engagement_id,
+                    mission_id=mission.mission_id,
+                    conversation_id=conversation_id,
+                    document_id=report_document_id(engagement_id, mission.mission_id, conversation_id, "en-US"),
+                )
+                if any(item.status in {"draft", "in_review"} for item in lifecycle.revisions):
+                    continue
+                live = current_mission_report(
+                    mission.mission_id,
+                    conversation_id=conversation_id,
+                    response_language="en-US",
+                )
+                _create_persisted_report_draft(
+                    live,
+                    actor_id=actor_id,
+                    note="Auto draft after stage completion",
+                )
+            # Project-level draft once the engagement has produced at least one
+            # persisted child report.
+            project_lifecycle = _report_lifecycle_projection(
+                engagement_id=engagement_id,
+                mission_id="",
+                conversation_id="",
+                document_id=report_document_id(engagement_id, "", "", "en-US"),
+            )
+            if any(item.status in {"draft", "in_review"} for item in project_lifecycle.revisions):
+                return
+            child_reports = sum(1 for mission in projection.missions if mission.report_status)
+            if child_reports == 0:
+                return
+            live = current_engagement_report(engagement_id, response_language="en-US")
+            _create_persisted_report_draft(
+                live,
+                actor_id=actor_id,
+                note="Auto project draft after stage reports",
+            )
+        except Exception as exc:  # noqa: BLE001 - report maintenance is best-effort
+            print(f"[auto-report] {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
+
     def _execute_engagement_agent_graph(
         engagement_id: str,
         request: EngagementAgentGraphRunRequest,
@@ -11204,6 +11272,7 @@ def create_app(
             request=request,
             graph_response=graph_response,
         )
+        _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id)
         if host_stage_materializations:
             return graph_response.model_copy(
                 update={
