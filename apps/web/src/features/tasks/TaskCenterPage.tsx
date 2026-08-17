@@ -177,12 +177,10 @@ export function TaskCenterPage({
     Modal.confirm({
       title: L("scope.renameProject"),
       content: (
-        <>
-          <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
-            {L("scope.projectRenameHint")}
-          </Typography.Paragraph>
-          <Input defaultValue={currentTitle} placeholder={projTaskTitle(engagement)} maxLength={200} id="task-project-rename-input" />
-        </>
+        <Space.Compact style={{ width: "100%" }}>
+          <Input disabled value="Proj ·" style={{ width: 92 }} />
+          <Input defaultValue={currentTitle} placeholder={L("scope.projectName")} maxLength={200} id="task-project-rename-input" />
+        </Space.Compact>
       ),
       okText: L("generated.confirmAction"),
       cancelText: L("common.cancel"),
