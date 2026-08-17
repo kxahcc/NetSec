@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import cytoscape from "cytoscape";
-import { Alert, Button, Input, Pagination, Select, Space, Tag, Typography } from "antd";
+import { Alert, Button, Input, Pagination, Segmented, Select, Space, Tag, Typography } from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
 import { Empty, Panel } from "../../components/ui";
+import type { Mission } from "../../types";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { api } from "../../api";
 import { DeepTestAnalytics } from "./DeepTestAnalytics";
@@ -70,6 +71,7 @@ export type ToolCostRow = {
   total_duration_ms: number;
   avg_duration_ms: number;
   success_rate: number;
+  worker_kinds?: string[];
 };
 type SpanRow = {
   span_id: string;
@@ -136,6 +138,7 @@ export function DeepTestPage({
   engagementId,
   runAction,
   selectedMissionId,
+  missions,
   onSelectMission,
   onSelectEngagement,
 }: {
@@ -143,6 +146,7 @@ export function DeepTestPage({
   engagementId: string | null;
   runAction: RunAction;
   selectedMissionId: string;
+  missions: Mission[];
   onSelectMission: (mission: { mission_id: string; mission_type: string; title: string; engagement_id?: string; primary_conversation_id?: string }) => void;
   onSelectEngagement: (engagementId: string) => void;
 }) {
@@ -156,6 +160,16 @@ export function DeepTestPage({
     recommendations?: { recommendation_id: string; failure_mode: string; channel_count: number; suggested_skill_ids: string[] }[];
   }>({});
   const [analytics, setAnalytics] = useState<{ llm_usage?: LlmUsage; tool_costs?: ToolCostRow[] } | null>(null);
+  const [analyticsStage, setAnalyticsStage] = useState<"all" | "stage1_asm" | "stage2_host">("all");
+  const selectedMission = missions.find((mission) => mission.mission_id === selectedMissionId) || null;
+  useEffect(() => {
+    if (!selectedMission) {
+      setAnalyticsStage("all");
+      return;
+    }
+    setAnalyticsStage(selectedMission.mission_type === "host_pentest" ? "stage2_host" : "stage1_asm");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedMission?.mission_id]);
   const [spans, setSpans] = useState<{ runs?: SpanRow[]; executions?: SpanRow[]; turns?: SpanRow[]; tools?: SpanRow[] }>({});
   const [playbooks, setPlaybooks] = useState<{ playbook_id: string; name: string; steps: unknown[] }[]>([]);
   const [regressionCases, setRegressionCases] = useState<{ case_id: string; name: string; target: string }[]>([]);
@@ -394,6 +408,42 @@ export function DeepTestPage({
     label: `${template.method} ${template.url}`,
   }));
 
+  const stageKinds: Record<string, string[]> = {
+    stage1_asm: ["passive_recon", "dns_ownership", "web_surface", "technology_waf", "safe_validation", "attack_correlator"],
+    stage2_host: ["host_pentest", "supervisor", "subagent"],
+  };
+  const filteredLlm = useMemo<LlmUsage | undefined>(() => {
+    const base = analytics?.llm_usage;
+    if (!base || analyticsStage === "all") return base;
+    const kinds = stageKinds[analyticsStage] || [];
+    const rows = (base.by_worker_kind || []).filter((row) => kinds.includes(String(row.worker_kind || "")));
+    const sum = (key: string) => rows.reduce((acc, row) => acc + Number((row as Record<string, unknown>)[key] || 0), 0);
+    return {
+      ...base,
+      model_call_count: sum("model_call_count"),
+      completed_calls: sum("completed_calls"),
+      failed_calls: sum("failed_calls"),
+      prompt_tokens: sum("prompt_tokens"),
+      completion_tokens: sum("completion_tokens"),
+      total_tokens: sum("total_tokens"),
+      cached_prompt_tokens: sum("cached_prompt_tokens"),
+      uncached_prompt_tokens: sum("uncached_prompt_tokens"),
+      duration_ms: sum("duration_ms"),
+      estimated_cost_usd: sum("estimated_cost_usd"),
+      by_worker_kind: rows,
+      by_model: [],
+      by_provider: [],
+      by_day: [],
+      by_hour: [],
+    } as LlmUsage;
+  }, [analytics, analyticsStage]);
+  const filteredToolCosts = useMemo(() => {
+    const costs = analytics?.tool_costs || [];
+    if (analyticsStage === "all") return costs;
+    const kinds = stageKinds[analyticsStage] || [];
+    return costs.filter((row) => (row.worker_kinds || []).some((kind) => kinds.includes(kind)));
+  }, [analytics, analyticsStage]);
+
   return (
     <>
       <WorkspaceOverview
@@ -475,7 +525,18 @@ export function DeepTestPage({
         )}
       </Panel>
       <Panel title={L("generated.deepTestAnalyticsTitle")} eyebrow={L("generated.deepTestAnalyticsHint")} span="span-12">
-        <DeepTestAnalytics L={L} llm={llm} toolCosts={analytics?.tool_costs} />
+        <Space style={{ marginBottom: 12 }} wrap>
+          <Segmented
+            value={analyticsStage}
+            onChange={(value) => setAnalyticsStage(value as typeof analyticsStage)}
+            options={[
+              { value: "all", label: L("generated.projectOverall") },
+              { value: "stage1_asm", label: "ASM" },
+              { value: "stage2_host", label: "Host" },
+            ]}
+          />
+        </Space>
+        <DeepTestAnalytics L={L} llm={filteredLlm} toolCosts={filteredToolCosts} />
       </Panel>
 
       <Panel title={L("generated.deepTestTrafficTools")} eyebrow={L("generated.deepTestTrafficToolsEyebrow")} span="span-8">

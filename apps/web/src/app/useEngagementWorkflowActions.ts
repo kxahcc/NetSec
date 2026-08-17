@@ -274,6 +274,12 @@ export function useEngagementWorkflowActions({
 
   async function selectEngagementInPlace(engagementId: string) {
     setCurrentEngagementId(engagementId);
+    // Selecting a project is a container-level switch: clear the previously
+    // selected task so pages (reports, assets, host, deep-test) render the
+    // project-level view instead of a stale ASM/Host mission.
+    setSelectedMissionId("");
+    setSelectedConversationId("");
+    setPreferredConversationSessionId("");
     setNotice(L("generated.activeEngagement") + ": " + engagementId);
     void refreshEngagement(engagementId).catch(() => undefined);
   }

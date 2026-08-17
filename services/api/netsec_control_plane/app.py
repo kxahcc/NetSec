@@ -1210,6 +1210,12 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
         tool_id = str(payload.get("tool_id") or payload.get("tool") or "unknown")
         status = str(payload.get("status") or "completed")
         duration_ms = max(0, int(payload.get("duration_ms") or 0))
+        task_id = str(payload.get("task_id") or "")
+        worker_kind = str(
+            payload.get("worker_kind")
+            or ((tasks.get(task_id) or {}).get("worker_kind") if task_id else "")
+            or "unknown"
+        )
         row = tool_costs.setdefault(
             tool_id,
             {
@@ -1221,8 +1227,11 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
                 "total_duration_ms": 0,
                 "avg_duration_ms": 0.0,
                 "success_rate": 0.0,
+                "worker_kinds": [],
             },
         )
+        if worker_kind not in row["worker_kinds"]:
+            row["worker_kinds"].append(worker_kind)
         row["call_count"] += 1
         row["total_duration_ms"] += duration_ms
         if status == "completed":
