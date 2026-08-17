@@ -1246,6 +1246,26 @@ def parse_httpx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
             for discovered_url in discovered_urls:
                 urls.append(discovered_url)
                 classification = _classify_web_url(discovered_url)
+                # URL-path classification misses API specs served at the root
+                # (e.g. Spin/OpenAPI apps return application/json from "/").
+                # Promote JSON responses to API endpoints so Stage 1 records a
+                # candidate instead of reporting zero findings for API-only
+                # targets. Only promote 2xx JSON bodies; HTML/asset responses
+                # keep their existing classification.
+                content_type = str(
+                    document.get("content_type")
+                    or document.get("content-type")
+                    or document.get("contentType")
+                    or ""
+                ).lower()
+                status_code = int(document.get("status_code") or 0)
+                if (
+                    not classification["api_endpoints"]
+                    and "json" in content_type
+                    and 200 <= status_code < 300
+                ):
+                    classification["api_endpoints"].append(discovered_url)
+                    classification["exposure_signals"].append("api_schema_json_response")
                 observed_paths.extend(classification["observed_paths"])
                 api_endpoints.extend(classification["api_endpoints"])
                 admin_interfaces.extend(classification["admin_interfaces"])

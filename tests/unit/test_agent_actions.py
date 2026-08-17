@@ -249,3 +249,49 @@ def test_find_reusable_scope_amendment_matches_by_candidate_asset_ids() -> None:
         conversation_id="conv-1",
     )
     assert found is not None
+
+
+def test_host_knowledge_skill_failure_retries_automatically_not_awaiting_user() -> None:
+    from netsec_control_plane.agent_actions import _runtime_requires_user_confirmation, _runtime_retry_after_action, _runtime_auto_retry_eligible
+
+    metadata = {
+        "failure_category": "knowledge_skill",
+        "repair_actions": ["emit_structured_hypothesis_refs"],
+    }
+    task = AgentRuntimeTask(
+        task_id="task.host.l2",
+        engagement_id="eng-test",
+        mission_id="",
+        conversation_id="conv-host",
+        graph_run_id="",
+        agent_role="host_pentest",
+        title="Host L2 hypothesis generation",
+        objective="Generate hypotheses",
+        worker_kind="host_pentest",
+        status="deferred",
+        phase="l2_hypothesis_generation",
+        metadata=metadata,
+    )
+    assert _runtime_requires_user_confirmation(task, "knowledge_skill", "deferred", metadata) is False
+    assert _runtime_retry_after_action(task, "knowledge_skill", metadata) is True
+    assert _runtime_auto_retry_eligible(task, "knowledge_skill", metadata, False, True) is True
+
+
+def test_host_operator_gate_still_requires_user() -> None:
+    from netsec_control_plane.agent_actions import _runtime_requires_user_confirmation
+
+    task = AgentRuntimeTask(
+        task_id="task.host.gate",
+        engagement_id="eng-test",
+        mission_id="",
+        conversation_id="conv-host",
+        graph_run_id="",
+        agent_role="host_pentest",
+        title="Host gate",
+        objective="Gate",
+        worker_kind="host_pentest",
+        status="blocked",
+        phase="host_high_risk_gate",
+        metadata={"failure_category": "operator_gate"},
+    )
+    assert _runtime_requires_user_confirmation(task, "operator_gate", "blocked", {"failure_category": "operator_gate"}) is True
