@@ -26,6 +26,21 @@ AGENT_ACTION_DECISION_EVENTS = {
 }
 _RUNTIME_ACTIONABLE_REPORT_STATUSES = {"waiting_user", "blocked", "deferred", "failed"}
 _WEB_SAFE_RUNTIME_WORKERS = {"passive_recon", "dns_ownership", "web_surface", "technology_waf", "safe_validation"}
+
+# Host model-contract failures (missing structured refs, evidence gaps,
+# malformed output) are self-healable with bounded retries: the daemon
+# already terminates retry chains after the attempt cap. Only genuinely
+# safety-relevant host categories (scope, operator gate, environment,
+# provider, quota) wait for a human; otherwise every benchmark run would
+# stall on an awaiting_user action.
+_SELF_HEALABLE_HOST_CATEGORIES = frozenset(
+    {
+        "knowledge_skill",
+        "evidence_gap",
+        "output_contract",
+        "runtime_retry",
+    }
+)
 _HOST_RUNTIME_WORKERS = {"host_pentest"}
 # Stage-1 workers can self-heal these categories: the platform requeues the
 # same task with bounded attempts and only then exposes a retry candidate.
@@ -475,7 +490,7 @@ def _runtime_retry_after_action(task: AgentRuntimeTask, category: str, metadata:
     if explicit is not None:
         return _truthy(explicit)
     if task.agent_role == "host_pentest" or task.worker_kind in _HOST_RUNTIME_WORKERS or category == "host_runtime":
-        return False
+        return category in _SELF_HEALABLE_HOST_CATEGORIES
     return category not in {"scope_policy", "operator_gate"}
 
 
@@ -489,7 +504,9 @@ def _runtime_requires_user_confirmation(
     if explicit is not None:
         return _truthy(explicit)
     if task.agent_role == "host_pentest" or task.worker_kind in _HOST_RUNTIME_WORKERS or category == "host_runtime":
-        return True
+        if status == "waiting_user":
+            return True
+        return category not in _SELF_HEALABLE_HOST_CATEGORIES
     if task.agent_role == "web_asset_intelligence" and task.worker_kind in _WEB_SAFE_RUNTIME_WORKERS:
         # LLM/output/evidence problems on Stage-1 workers are self-healable:
         # the platform requeues with bounded attempts and only surfaces a
@@ -524,13 +541,12 @@ def _runtime_auto_retry_eligible(
     explicit = metadata.get("auto_retry_eligible")
     if explicit is not None:
         return _truthy(explicit) and not requires_user_confirmation and retry_after_action
-    return (
-        not requires_user_confirmation
-        and retry_after_action
-        and task.agent_role == "web_asset_intelligence"
-        and task.worker_kind in _WEB_SAFE_RUNTIME_WORKERS
-        and category in _SELF_HEALABLE_WEB_CATEGORIES
-    )
+    if not requires_user_confirmation and retry_after_action:
+        if (task.agent_role == "host_pentest" or task.worker_kind in _HOST_RUNTIME_WORKERS) and category in _SELF_HEALABLE_HOST_CATEGORIES:
+            return True
+        if task.agent_role == "web_asset_intelligence" and task.worker_kind in _WEB_SAFE_RUNTIME_WORKERS and category in _SELF_HEALABLE_WEB_CATEGORIES:
+            return True
+    return False
 
 
 def _runtime_candidate_status(
