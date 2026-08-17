@@ -223,7 +223,7 @@ export function ScopePage({
   }
 
   function handleRenameProject(engagement: EngagementSummary) {
-    const currentTitle = engagement.scope_snapshot?.title?.trim() || "";
+    const currentTitle = stripProjectPrefix(engagement.scope_snapshot?.title?.trim() || "");
     Modal.confirm({
       title: L("scope.renameProject"),
       content: (
@@ -236,7 +236,7 @@ export function ScopePage({
       cancelText: L("common.cancel"),
       onOk: async () => {
         const input = document.getElementById("project-rename-input") as HTMLInputElement | null;
-        const nextTitle = input?.value?.trim();
+        const nextTitle = stripProjectPrefix(input?.value?.trim() || "");
         if (!nextTitle) return;
         await api.renameEngagement(engagement.engagement_id, nextTitle);
         await queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
@@ -594,4 +594,11 @@ function formatCreatedAt(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleString();
+}
+
+function stripProjectPrefix(value: string): string {
+  return value
+    .replace(/^\s*Proj\s*[·\u00b7\-\u2013]\s*/i, "")
+    .replace(/^\s*Proj\s+/i, "")
+    .trim();
 }

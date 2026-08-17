@@ -173,7 +173,7 @@ export function TaskCenterPage({
   }
 
   function handleRenameProject(engagement: EngagementSummary) {
-    const currentTitle = engagement.scope_snapshot?.title?.trim() || "";
+    const currentTitle = stripProjectPrefix(engagement.scope_snapshot?.title?.trim() || "");
     Modal.confirm({
       title: L("scope.renameProject"),
       content: (
@@ -186,7 +186,7 @@ export function TaskCenterPage({
       cancelText: L("common.cancel"),
       onOk: async () => {
         const input = document.getElementById("task-project-rename-input") as HTMLInputElement | null;
-        const nextTitle = input?.value?.trim();
+        const nextTitle = stripProjectPrefix(input?.value?.trim() || "");
         if (!nextTitle) return;
         await api.renameEngagement(engagement.engagement_id, nextTitle);
         await queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
@@ -328,7 +328,8 @@ export function TaskCenterPage({
                       <span className="task-center-project-nav-name">{projectDisplayTitle(project)}</span>
                       <span className="task-center-project-nav-meta">{projTaskTitle(project)}</span>
                       <span className="task-center-project-nav-status">
-                        {projectStatusLabel(projectMissions, L)} · {projectMissions.length} {L("generated.missions")}
+                        <Badge tone={runtimeTaskTone(projectStatus(projectMissions))}>{projectStatusLabel(projectMissions, L)}</Badge>
+                        <span> · {projectMissions.length} {L("generated.missions")}</span>
                       </span>
                     </button>
                   );
@@ -345,11 +346,14 @@ export function TaskCenterPage({
                   <Flex className="mission-card-layout" justify="space-between" align="center" gap={16} wrap>
                     <div style={{ minWidth: 0, flex: "1 1 auto" }}>
                       <Title level={5} style={{ marginBottom: 4 }}>{projectDisplayTitle(activeProject)}</Title>
-                      <Tooltip title={activeProject.engagement_id}>
-                        <Text type="secondary" style={{ cursor: "help" }}>{projTaskTitle(activeProject)}</Text>
-                      </Tooltip>
+                      <Space size={6} wrap>
+                        <Badge tone="proj">Proj</Badge>
+                        <Tooltip title={activeProject.engagement_id}>
+                          <Text type="secondary" style={{ cursor: "help" }}>{projTaskTitle(activeProject)}</Text>
+                        </Tooltip>
+                      </Space>
                       <Space size={12} wrap className="mission-card-meta" style={{ marginTop: 6 }}>
-                        <Badge tone="neutral">{projectStatusLabel(activeProjectMissions, L)}</Badge>
+                        <Badge tone={runtimeTaskTone(projectStatus(activeProjectMissions))}>{projectStatusLabel(activeProjectMissions, L)}</Badge>
                         <Badge tone="neutral">{riskModeLabel(activeProject.scope_snapshot?.risk_mode)}</Badge>
                         {Boolean(activeProject.scope_snapshot?.benchmark_mode) ? <Badge tone="warn">Benchmark</Badge> : null}
                         <Text type="secondary">{L("scope.projectCreatedAt")}: {formatTime(activeProject.created_at)}</Text>
@@ -390,7 +394,7 @@ export function TaskCenterPage({
                                 <Flex align="center" gap={10} wrap>
                                   <Title level={5}>{compact(missionProductTitle(mission, L), 96)}</Title>
                                   <Badge tone={runtimeTaskTone(mission.status)}>{shortStatusLabel(mission.status)}</Badge>
-                                  <Badge tone={mission.mission_type === "host_pentest" ? "ready" : "neutral"}>
+                                  <Badge tone={mission.mission_type === "host_pentest" ? "host" : "asm"}>
                                     {mission.mission_type === "host_pentest" ? L("generated.hostPentest") : L("generated.assetsWeb")}
                                   </Badge>
                                 </Flex>
@@ -398,7 +402,9 @@ export function TaskCenterPage({
                                 <Space size={14} wrap className="mission-card-meta">
                                   <Text type="secondary">{formatTime(mission.updated_at)}</Text>
                                   <Text type="secondary">{L("generated.evidence.04705257", { value1: mission.evidence_refs.length })}</Text>
-                                  <Text type="secondary">{L("generated.skills.2d0474f0", { value1: mission.skill_refs.length })}</Text>
+                                  <Tooltip title={L("generated.loadedSkillsHint")}>
+                                    <Text type="secondary">{L("generated.loadedSkills", { value1: mission.skill_refs.length })}</Text>
+                                  </Tooltip>
                                   {missionPending ? <Text type="warning">{L("generated.awaitingReview", { value1: missionPending })}</Text> : null}
                                 </Space>
                               </Button>
@@ -421,7 +427,7 @@ export function TaskCenterPage({
                                 }}>
                                   {L("generated.results")}
                                 </Button>
-                                <Button icon={<FileTextOutlined />} disabled={!mission.report_id} onClick={() => runAction(() => onOpenReport(mission), L("generated.openReportViewFailed"))}>
+                                <Button icon={<FileTextOutlined />} onClick={() => runAction(() => onOpenReport(mission), L("generated.openReportViewFailed"))}>
                                   {L("generated.reportView")}
                                 </Button>
                                 <Button icon={<EditOutlined />} onClick={() => handleRenameMission(mission)}>
@@ -544,4 +550,18 @@ function projectStatusLabel(
     return L("generated.completed");
   }
   return L("generated.notStarted.0537d507");
+}
+function projectStatus(projectMissions: Mission[]): string {
+  if (projectMissions.some((mission) => mission.status === "waiting_user")) return "waiting_user";
+  if (projectMissions.some((mission) => mission.status === "running")) return "running";
+  if (projectMissions.some((mission) => mission.status === "failed")) return "failed";
+  if (projectMissions.length && projectMissions.every((mission) => mission.status === "completed")) return "completed";
+  return "";
+}
+
+function stripProjectPrefix(value: string): string {
+  return value
+    .replace(/^\s*Proj\s*[·\u00b7\-\u2013]\s*/i, "")
+    .replace(/^\s*Proj\s+/i, "")
+    .trim();
 }

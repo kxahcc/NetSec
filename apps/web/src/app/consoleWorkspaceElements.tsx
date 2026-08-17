@@ -436,6 +436,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         engagementId={ctx.currentEngagementId}
         runAction={runAction}
         selectedMissionId={ctx.selectedMissionId}
+        missions={ctx.missions}
         onSelectMission={(mission) => ctx.selectMissionInPlace(mission as never)}
         onSelectEngagement={ctx.selectEngagementInPlace}
       />

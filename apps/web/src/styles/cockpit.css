@@ -1819,3 +1819,18 @@
     padding-right: 0;
   }
 }
+
+.badge.proj {
+  background: #eef4ff;
+  color: #1677ff;
+}
+
+.badge.asm {
+  background: #e6fffb;
+  color: #08979c;
+}
+
+.badge.host {
+  background: #f9f0ff;
+  color: #722ed1;
+}

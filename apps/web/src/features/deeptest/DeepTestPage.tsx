@@ -3,6 +3,7 @@ import cytoscape from "cytoscape";
 import { Alert, Button, Input, Pagination, Segmented, Select, Space, Tag, Typography } from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
 import { Empty, Panel } from "../../components/ui";
+import type { Mission } from "../../types";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { api } from "../../api";
 import { DeepTestAnalytics } from "./DeepTestAnalytics";
@@ -137,6 +138,7 @@ export function DeepTestPage({
   engagementId,
   runAction,
   selectedMissionId,
+  missions,
   onSelectMission,
   onSelectEngagement,
 }: {
@@ -144,6 +146,7 @@ export function DeepTestPage({
   engagementId: string | null;
   runAction: RunAction;
   selectedMissionId: string;
+  missions: Mission[];
   onSelectMission: (mission: { mission_id: string; mission_type: string; title: string; engagement_id?: string; primary_conversation_id?: string }) => void;
   onSelectEngagement: (engagementId: string) => void;
 }) {
@@ -158,6 +161,15 @@ export function DeepTestPage({
   }>({});
   const [analytics, setAnalytics] = useState<{ llm_usage?: LlmUsage; tool_costs?: ToolCostRow[] } | null>(null);
   const [analyticsStage, setAnalyticsStage] = useState<"all" | "stage1_asm" | "stage2_host">("all");
+  const selectedMission = missions.find((mission) => mission.mission_id === selectedMissionId) || null;
+  useEffect(() => {
+    if (!selectedMission) {
+      setAnalyticsStage("all");
+      return;
+    }
+    setAnalyticsStage(selectedMission.mission_type === "host_pentest" ? "stage2_host" : "stage1_asm");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedMission?.mission_id]);
   const [spans, setSpans] = useState<{ runs?: SpanRow[]; executions?: SpanRow[]; turns?: SpanRow[]; tools?: SpanRow[] }>({});
   const [playbooks, setPlaybooks] = useState<{ playbook_id: string; name: string; steps: unknown[] }[]>([]);
   const [regressionCases, setRegressionCases] = useState<{ case_id: string; name: string; target: string }[]>([]);
