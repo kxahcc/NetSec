@@ -504,6 +504,8 @@ from .report_lifecycle import (
 )
 from .reporting import (
     EngagementReportResponse,
+    apply_report_narrative,
+    build_deterministic_narrative,
     build_engagement_report,
     create_report_draft,
     markdown_report_filename,
@@ -4611,6 +4613,22 @@ def create_app(
                 )
             )
         )
+        child_mission_reports: list[dict[str, Any]] = []
+        try:
+            projection = current_mission_projection(engagement_id)
+            for mission in projection.missions:
+                child_mission_reports.append(
+                    {
+                        "mission_id": mission.mission_id,
+                        "mission_type": str(getattr(mission, "mission_type", "") or ""),
+                        "title": str(getattr(mission, "title", "") or ""),
+                        "report_status": str(getattr(mission, "report_status", "") or "none"),
+                        "report_id": str(getattr(mission, "report_id", "") or ""),
+                        "report_revision": int(getattr(mission, "report_revision", 0) or 0),
+                    }
+                )
+        except Exception:  # noqa: BLE001 - roll-up is best-effort
+            child_mission_reports = []
         return build_engagement_report(
             engagement=engagement,
             assets=assets,
@@ -4623,6 +4641,7 @@ def create_app(
             response_language=response_language,
             report_level="project",
             aggregates_from=aggregates_from,
+            child_mission_reports=tuple(child_mission_reports),
         )
 
     def current_mission_report(
@@ -4645,16 +4664,15 @@ def create_app(
         engagement = active_store.get_engagement(engagement_id)
         all_assets = active_store.list_assets(engagement_id)
         all_host_runs = active_store.list_host_runs(engagement_id)
+        assessment = active_store.get_web_assessment(engagement_id)
         if mission.mission_type is MissionType.HOST_PENTEST:
             host_run_ids = set(mission.host_run_ids)
             host_runs = tuple(run for run in all_host_runs if run.run_id in host_run_ids)
             target_asset_ids = {run.handoff.target.asset_id for run in host_runs}
             assets = tuple(asset for asset in all_assets if asset.asset_id in target_asset_ids)
-            assessment = None
         else:
             host_runs = ()
             assets = all_assets
-            assessment = active_store.get_web_assessment(engagement_id)
         host_run_ids = set(mission.host_run_ids)
         events = tuple(
             event
@@ -4672,12 +4690,16 @@ def create_app(
                 and event.graph_run_id is None
             )
         )
+        try:
+            model_provider = active_model_config_store.get_role_status("host_pentest")
+        except ValueError:
+            model_provider = None
         flow_state = _build_flow_state(
             engagement_id,
             assets=assets,
             assessment=assessment,
             host_runs=host_runs,
-            model_provider=None,
+            model_provider=model_provider,
             events=events,
         )
         return build_engagement_report(
@@ -4758,6 +4780,107 @@ def create_app(
         except Exception as exc:  # noqa: BLE001 - export is best-effort
             print(f"[report-export] {report.engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
+    def _report_narrative_facts(report: EngagementReportResponse) -> dict[str, Any]:
+        """Build the fact bundle for the report narrative from the live report only."""
+        by_id = {section.section_id: section for section in report.sections}
+        highest_risk = "none"
+        candidate_count = 0
+        confirmed_count = 0
+        summary_section = by_id.get("summary")
+        if summary_section is not None and summary_section.items:
+            row = summary_section.items[0]
+            highest_risk = str(row.get("highest_risk_level") or "none")
+            candidate_count = int(row.get("candidate_finding_count") or 0)
+            confirmed_count = int(row.get("confirmed_finding_count") or 0)
+        top_findings: list[dict[str, Any]] = []
+        for section_id in ("web_findings", "host_validation"):
+            section = by_id.get(section_id)
+            if section is None:
+                continue
+            for item in section.items[:6]:
+                top_findings.append(
+                    {
+                        "title": str(
+                            item.get("title")
+                            or item.get("summary")
+                            or item.get("proof_refs")
+                            or "unnamed finding"
+                        )[:120],
+                        "risk_level": str(item.get("risk_level") or item.get("status") or "info"),
+                    }
+                )
+        return {
+            "target_label": report.mission_id or report.engagement_id,
+            "confirmed_count": confirmed_count,
+            "candidate_count": candidate_count,
+            "highest_risk": highest_risk,
+            "evidence_count": int(report.metrics.get("evidence_ref_count") or 0),
+            "host_run_count": int(report.metrics.get("host_run_count") or 0),
+            "completed_host_run_count": int(report.metrics.get("completed_host_run_count") or 0),
+            "top_findings": tuple(top_findings),
+        }
+
+    def _with_report_narrative(live_report: EngagementReportResponse) -> EngagementReportResponse:
+        """Attach a factual LLM findings-narrative to a report before persisting.
+
+        The LLM is allowed to rephrase facts but not to invent vulnerabilities,
+        severities, PoCs or results; any failure falls back to deterministic
+        fact-only prose so report creation never blocks or fabricates.
+        """
+        facts = _report_narrative_facts(live_report)
+        if os.environ.get("NETSEC_REPORT_NARRATIVE") == "0":
+            return apply_report_narrative(
+                live_report,
+                build_deterministic_narrative(
+                    response_language=live_report.response_language,
+                    **facts,
+                ),
+            )
+        try:
+            status = active_model_config_store.get_role_status("host_pentest")
+            if not getattr(status, "configured", False):
+                raise RuntimeError("model provider not configured")
+            config = LLMConfig(
+                provider=status.provider,
+                base_url=status.base_url or "",
+                api_path=status.api_path or "/chat/completions",
+                model=status.model,
+                auth_env=status.auth_env or "",
+                backend=status.backend or "auto",
+                timeout_seconds=60.0,
+            )
+            provider = build_provider(config)
+            facts_json = json.dumps(facts, ensure_ascii=False)[:4000]
+            messages = [
+                {
+                    "role": "system",
+                    "content": (
+                        "You write the findings-narrative section of a penetration-test report. "
+                        "Use ONLY the supplied structured facts and evidence counts; never invent "
+                        "vulnerabilities, severity, PoCs or results. Output 3-5 concise paragraphs "
+                        "in the report language. Do not add recommendations or remediation content."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": f"Report language: {live_report.response_language}\n\nStructured facts:\n{facts_json}",
+                },
+            ]
+            result = provider.chat(messages, temperature=0.2)
+            text = str((result.message or {}).get("content") or "").strip()
+            if not text:
+                raise RuntimeError("empty narrative from LLM")
+            return apply_report_narrative(live_report, text)
+        except Exception as exc:  # noqa: BLE001 - narrative must never break report creation
+            print(f"[report-narrative] fallback: {type(exc).__name__}: {exc}", flush=True)
+            return apply_report_narrative(
+                live_report,
+                build_deterministic_narrative(
+                    response_language=live_report.response_language,
+                    **facts,
+                ),
+            )
+
     def _create_persisted_report_draft(
         live_report: EngagementReportResponse,
         *,
@@ -4774,8 +4897,9 @@ def create_app(
         next_report_id = report_revision_id(live_report.document_id, revision)
         open_revisions = tuple(item for item in projection.revisions if item.status in {"draft", "in_review"})
         supersedes_report_id = open_revisions[0].report_id if open_revisions else ""
+        narrative_report = _with_report_narrative(live_report)
         draft, _lifecycle = create_report_draft(
-            live_report,
+            narrative_report,
             revision=revision,
             actor_id=actor_id,
             note=note,
@@ -21237,40 +21361,14 @@ def create_app(
                 str(task.metadata.get("host_stage_node") or "") == "host_report_recovery"
                 and projected_report["status"] == "completed"
             ):
-                try:
-                    if task.mission_id:
-                        live_report = current_mission_report(
-                            task.mission_id,
-                            conversation_id=task.conversation_id or "",
-                            response_language="en-US",
-                        )
-                    else:
-                        live_report = current_engagement_report(engagement_id)
-                    persisted_report = _create_persisted_report_draft(
-                        live_report,
-                        actor_id=request.actor_id,
-                        note="Automatic draft created when the Host run reached report recovery.",
-                    )
-                    projected_report["metadata"] = {
-                        **projected_report["metadata"],
-                        "report_id": persisted_report.report_id,
-                        "report_sha256": persisted_report.markdown_sha256,
-                    }
-                except Exception as exc:  # noqa: BLE001 - persistence must not fail the turn commit.
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="agent_runtime.host_report_persist_failed",
-                        actor=str(request.actor_id or "system"),
-                        run_id=task.host_run_id or "",
-                        mission_id=task.mission_id or None,
-                        conversation_id=task.conversation_id or None,
-                        graph_run_id=task.graph_run_id or None,
-                        payload={
-                            "schema_version": "netsec.host_report_persist/1",
-                            "error_type": type(exc).__name__,
-                            "error": str(exc)[:800],
-                        },
-                    )
+                # The persisted draft is created only after the Host run reaches
+                # a terminal state (see _maybe_auto_report_drafts after
+                # complete_host_run), so the snapshot reflects final evidence
+                # instead of a pre-completion summary.
+                projected_report["metadata"] = {
+                    **projected_report["metadata"],
+                    "report_pending_terminal_draft": True,
+                }
             coordination_execution: AgentRuntimeDispatchExecution | None = None
             if task.worker_kind == "host_handoff" and projected_report["status"] == "completed":
                 # A model response may decide that the handoff is ready, but it
@@ -25055,6 +25153,7 @@ def create_app(
                 # The run may already be terminal or not yet execution-requested;
                 # the normal completed branch remains authoritative.
                 pass
+            _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id)
             return HostStageRunResponse(
                 engagement_id=engagement_id,
                 run_id=run_id,
@@ -25523,6 +25622,7 @@ def create_app(
                 run_id=run_id,
                 actor_id=request.actor_id,
             )
+            _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id)
         return HostStageRunResponse(
             engagement_id=engagement_id,
             run_id=run_id,

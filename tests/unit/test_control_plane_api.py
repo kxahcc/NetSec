@@ -8183,7 +8183,7 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
         assert "## Host Pentest handoff and runs" in response.json()["markdown"]
         assert "## Remediation and next actions" in response.json()["markdown"]
         assert "## Flow state and gate guidance" in response.json()["markdown"]
-        assert "## Conformance and implementation gaps" in response.json()["markdown"]
+        assert "## Conformance and implementation gaps" not in response.json()["markdown"]
         assert response.json()["metrics"]["conformance_overall_status"] in {"aligned", "partially_aligned", "at_risk"}
         assert response.json()["metrics"]["conformance_alignment_score"] >= 0
         assert "secret-from-web" not in response.text
