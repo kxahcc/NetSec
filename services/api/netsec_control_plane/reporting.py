@@ -72,6 +72,7 @@ class EngagementReportResponse(BaseModel):
     response_language: ResponseLanguage = "en-US"
     title: str
     executive_summary: str
+    narrative: str = ""
     safety_boundary: tuple[str, ...]
     source_sha256: str
     markdown_sha256: str
@@ -93,6 +94,7 @@ def build_engagement_report(
     response_language: ResponseLanguage = "en-US",
     report_level: Literal["mission_asm", "mission_host", "project"] = "project",
     aggregates_from: tuple[str, ...] = (),
+    child_mission_reports: tuple[dict[str, Any], ...] = (),
     mission_id: str = "",
     conversation_id: str = "",
     mission_title: str = "",
@@ -108,8 +110,14 @@ def build_engagement_report(
     agent_actions = collect_agent_action_candidates(events)
     dispatch_decisions = _runtime_dispatch_decisions(events)
     host_validation_findings = _host_validation_findings(events)
+    stage_reports_section = (
+        _stage_reports_section(child_mission_reports, response_language=response_language)
+        if report_level == "project" and child_mission_reports
+        else None
+    )
     report_sections = _localize_sections((
         _summary_section(candidate_findings, host_validation_findings, events),
+        *( (stage_reports_section,) if stage_reports_section is not None else () ),
         _scope_section(engagement.scope_snapshot),
         _asset_section(assets),
         _web_surface_section(assessment),
@@ -232,6 +240,18 @@ def build_engagement_report(
     )
     markdown = _markdown_report(response)
     return response.model_copy(
+        update={
+            "markdown": markdown,
+            "markdown_sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
+        }
+    )
+
+
+def apply_report_narrative(report: EngagementReportResponse, narrative: str) -> EngagementReportResponse:
+    """Return a copy of the report with the narrative set and markdown re-rendered."""
+    updated = report.model_copy(update={"narrative": narrative})
+    markdown = _markdown_report(updated)
+    return updated.model_copy(
         update={
             "markdown": markdown,
             "markdown_sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
@@ -458,6 +478,114 @@ def _localize_sections(
         title, summary = zh
         localized.append(section.model_copy(update={"title": title, "summary": summary}))
     return tuple(localized)
+
+
+def _stage_reports_section(
+    child_reports: tuple[dict[str, Any], ...],
+    *,
+    response_language: ResponseLanguage = "en-US",
+) -> ReportSection:
+    """Project-level roll-up of the ASM/Host stage reports (B3)."""
+    zh = response_language == "zh-CN"
+    rows = []
+    for item in child_reports:
+        rows.append(
+            {
+                "mission_id": str(item.get("mission_id") or ""),
+                "mission_type": str(item.get("mission_type") or ""),
+                "title": str(item.get("title") or ""),
+                "report_status": str(item.get("report_status") or "none"),
+                "report_id": str(item.get("report_id") or ""),
+                "report_revision": int(item.get("report_revision") or 0),
+            }
+        )
+    return ReportSection(
+        section_id="stage_reports",
+        title=("Stage reports" if not zh else "阶段报告"),
+        summary=(
+            "Project-level roll-up of the ASM and Host stage reports."
+            if not zh
+            else "项目级聚合 ASM 与 Host 阶段报告的状态与编号。"
+        ),
+        items=_bounded_items(tuple(rows)),
+    )
+
+
+def _finding_description(finding: Any, response_language: ResponseLanguage = "en-US") -> str:
+    zh = response_language == "zh-CN"
+    target = str(finding.url or "") if getattr(finding, "url", None) else ""
+    param = str(finding.param or "") if getattr(finding, "param", None) else ""
+    detail = " ".join(str(item) for item in _strings_from_any(getattr(finding, "detail", "") or getattr(finding, "notes", "") or "")).strip()
+    if zh:
+        text = f"目标 {target or '未知'}上发现了‬{getattr(finding, 'title', '') or '未命名发现'}。"
+        if param:
+            text += f"参数：{param}。"
+        if detail:
+            text += f" 详情：{_compact_text(detail, 300)}"
+        return text
+    text = f"{getattr(finding, 'title', '') or 'Unnamed finding'} on target {target or 'unknown'}."
+    if param:
+        text += f" Parameter: {param}."
+    if detail:
+        text += f" Detail: {_compact_text(detail, 300)}"
+    return text
+
+
+def _impact_for_category(category: str, response_language: ResponseLanguage = "en-US") -> str:
+    zh = response_language == "zh-CN"
+    impact = {
+        "sqli": ("Database compromise, data exfiltration or unauthorized access through injected SQL." if not zh else "数据库注入可能导致数据泄露、未授权访问或数据篡改。"),
+        "xss": ("Execution of attacker-controlled script in the victim browser session." if not zh else "攻击者代码可在用户浏览器会话中执行。"),
+        "auth": ("Credential exposure or account takeover risk." if not zh else "凭证泄露或账号被控风险。"),
+        "access control": ("Unauthorized access to protected resources or administrative surfaces." if not zh else "未授权访问保护资源或管理界面的风险。"),
+        "info disclosure": ("Sensitive information exposed to unauthenticated or low-privilege parties." if not zh else "敏感信息向未认证或低权限人员暴露。"),
+        "security misconfiguration": ("Weak security posture from missing headers, exposed backups or unsafe defaults." if not zh else "缺失安全头、披露备份或不安全默认配置等弱化防线的问题。"),
+    }
+    return impact.get(str(category or "").lower(), impact.get("security misconfiguration"))
+
+
+def build_deterministic_narrative(
+    *,
+    response_language: ResponseLanguage = "en-US",
+    target_label: str = "",
+    confirmed_count: int = 0,
+    candidate_count: int = 0,
+    highest_risk: str = "none",
+    top_findings: tuple[dict[str, Any], ...] = (),
+    evidence_count: int = 0,
+    host_run_count: int = 0,
+    completed_host_run_count: int = 0,
+) -> str:
+    """Fact-only fallback narrative used when the LLM narrative is disabled or unavailable."""
+    zh = response_language == "zh-CN"
+    if zh:
+        lines = [
+            f"目标 {target_label or '未命名'} 的本次评估已完成："
+            f"确认发现 {confirmed_count} 项，候选发现 {candidate_count} 项，"
+            f"最高风险等级为 {highest_risk or 'none'}。"
+            f"共引用 {evidence_count} 条目标绑定证据，"
+            f"Host run 完成 {completed_host_run_count}/{host_run_count} 个。"
+        ]
+        if top_findings:
+            names = "；".join(
+                f"{item.get('title') or '未命名发现'}(风险{item.get('risk_level') or 'info'})"
+                for item in top_findings[:5]
+            )
+            lines.append(f"主要发现：{names}。")
+        return " ".join(lines)
+    lines = [
+        f"The assessment of {target_label or 'the target'} completed with {confirmed_count} confirmed "
+        f"and {candidate_count} candidate finding(s); the highest risk level is {highest_risk or 'none'}. "
+        f"The report references {evidence_count} target-bound evidence record(s); "
+        f"{completed_host_run_count} of {host_run_count} Host run(s) completed."
+    ]
+    if top_findings:
+        names = "; ".join(
+            f"{item.get('title') or 'unnamed finding'} ({item.get('risk_level') or 'info'})"
+            for item in top_findings[:5]
+        )
+        lines.append(f"Key findings: {names}.")
+    return " ".join(lines)
 
 
 def _scope_section(scope: ScopePolicySnapshot) -> ReportSection:
@@ -736,8 +864,8 @@ def _finding_section(findings: tuple[Any, ...], response_language: ResponseLangu
                     "method": finding.method or "",
                     "test_tool": str((finding.validation_plan or {}).get("tool") or ""),
                     "test_command": str((finding.validation_plan or {}).get("command") or ""),
-                    "description": "",
-                    "impact": "",
+                    "description": _finding_description(finding, response_language),
+                    "impact": _impact_for_category(finding.category, response_language),
                     "poc": "",
                     "repro": "",
                     "remediation": _remediation_for_category(finding.category, response_language),
@@ -763,6 +891,7 @@ def _host_validation_findings(events: tuple[AgentEvent, ...]) -> tuple[dict[str,
         payload = event.payload if isinstance(event.payload, dict) else {}
         metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
         refs: list[str] = []
+        channels: list[str] = []
         for key in (
             "l3_candidate_refs",
             "command_primitive_refs",
@@ -773,6 +902,7 @@ def _host_validation_findings(events: tuple[AgentEvent, ...]) -> tuple[dict[str,
                 if ref and ref not in seen_refs:
                     seen_refs.add(ref)
                     refs.append(ref)
+                    channels.append(key[:-5])
         if not refs:
             continue
         summary = str(payload.get("summary") or payload.get("thought_summary") or "")
@@ -780,7 +910,10 @@ def _host_validation_findings(events: tuple[AgentEvent, ...]) -> tuple[dict[str,
             {
                 "task_id": str(payload.get("task_id") or ""),
                 "status": str(payload.get("status") or ""),
+                "channel": ",".join(dict.fromkeys(channels)),
                 "proof_refs": refs,
+                "evidence_refs": _strings_from_any(payload.get("evidence_ref_ids") or payload.get("evidence_refs")),
+                "artifact_uris": _strings_from_any(payload.get("artifact_uris") or payload.get("tool_result_resource_refs")),
                 "summary": _compact_text(summary, 600),
             }
         )
@@ -1650,6 +1783,11 @@ def _markdown_report(report: EngagementReportResponse) -> str:
         "",
         report.executive_summary,
         "",
+        *(
+            ["## 发现叙述" if zh else "## Findings narrative", "", report.narrative, ""]
+            if report.narrative
+            else []
+        ),
         "## 安全边界" if zh else "## Safety boundary",
         "",
         *[f"- {item}" for item in report.safety_boundary],
