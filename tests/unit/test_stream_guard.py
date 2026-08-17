@@ -1,0 +1,21 @@
+import time
+
+import pytest
+
+from agent.llm.stream_guard import bounded_stream
+
+
+def test_bounded_stream_finishes_in_time():
+    items = list(bounded_stream(iter([1, 2, 3]), timeout_seconds=2.0))
+    assert items == [1, 2, 3]
+
+
+def test_bounded_stream_raises_when_stalled():
+    def stalled():
+        yield 1
+        time.sleep(2.0)
+        yield 2
+
+    with pytest.raises(TimeoutError):
+        for _ in bounded_stream(stalled(), timeout_seconds=0.2):
+            pass

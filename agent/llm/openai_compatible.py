@@ -104,7 +104,10 @@ class OpenAICompatibleProvider:
         for attempt in range(1, MAX_PROVIDER_RETRIES + 1):
             yielded_any = False
             try:
-                for chunk in streamed_openai_chunks(url, payload, headers=headers):
+                for chunk in bounded_stream(
+                    streamed_openai_chunks(url, payload, headers=headers),
+                    timeout_seconds=float(getattr(self.config, "timeout_seconds", None) or 180.0),
+                ):
                     yielded_any = True
                     yield chunk
                     if chunk.done:
