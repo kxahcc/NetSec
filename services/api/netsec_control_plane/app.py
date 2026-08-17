@@ -825,7 +825,17 @@ def _coerce_web_surface_service_observations(
     return raw_assessment
 
 
-def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[str, Any]:
+_ANALYTICS_STAGE_KINDS: dict[str, set[str]] = {
+    "stage1_asm": {"passive_recon", "dns_ownership", "web_surface", "technology_waf", "safe_validation", "attack_correlator"},
+    "stage2_host": {"host_pentest", "supervisor", "subagent"},
+}
+
+
+def _engagement_run_analytics_payload(
+    events: tuple[AgentEvent, ...],
+    *,
+    stage: str = "all",
+) -> dict[str, Any]:
     """Aggregate per-worker-kind runtime cost/progress from durable events."""
 
     tasks: dict[str, dict[str, Any]] = {}
@@ -997,9 +1007,9 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
         },
     }
     by_stage: list[dict[str, Any]] = []
-    for stage, kinds in stage_groups.items():
+    for stage_name, kinds in stage_groups.items():
         bucket: dict[str, Any] = {
-            "stage": stage,
+            "stage": stage_name,
             "worker_kinds": sorted(kinds),
             "task_count": 0,
             "completed": 0,
@@ -1064,6 +1074,8 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
         provider = str(payload.get("provider") or "unknown")
         model = str(payload.get("model") or "unknown")
         worker_kind = str(payload.get("worker_kind") or "unknown")
+        if stage != "all" and worker_kind not in _ANALYTICS_STAGE_KINDS.get(stage, set()):
+            continue
         usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
         total = max(0, int(usage.get("total_tokens") or 0)) or (
             max(0, int(usage.get("prompt_tokens") or 0)) + max(0, int(usage.get("completion_tokens") or 0))
@@ -1100,6 +1112,7 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
                 "cache_hit_rate": 0.0,
                 "duration_ms": 0,
                 "estimated_cost_usd": 0.0,
+                "worker_kinds": [],
             },
         )
         kind_bucket = by_llm_worker_kind.setdefault(
@@ -1135,6 +1148,7 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
                 "cache_hit_rate": 0.0,
                 "duration_ms": 0,
                 "estimated_cost_usd": 0.0,
+                "worker_kinds": [],
             },
         )
         cost_usd = estimate_llm_cost(provider, model, prompt, completion, cached_tokens=cached)
@@ -1158,6 +1172,9 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
             bucket["uncached_prompt_tokens"] += uncached
             bucket["duration_ms"] += duration
             bucket["estimated_cost_usd"] = round(float(bucket["estimated_cost_usd"]) + cost_usd, 6)
+        for bucket in (provider_bucket, model_bucket):
+            if worker_kind not in bucket["worker_kinds"]:
+                bucket["worker_kinds"].append(worker_kind)
         model_totals["estimated_cost_usd"] = round(
             float(model_totals["estimated_cost_usd"]) + cost_usd,
             6,
@@ -1181,6 +1198,7 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
                         "uncached_prompt_tokens": 0,
                         "duration_ms": 0,
                         "estimated_cost_usd": 0.0,
+                        "worker_kinds": [],
                     },
                 )
                 bucket["model_call_count"] += 1
@@ -1195,6 +1213,8 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
                     float(bucket["estimated_cost_usd"]) + cost_usd,
                     6,
                 )
+                if worker_kind not in bucket["worker_kinds"]:
+                    bucket["worker_kinds"].append(worker_kind)
     for bucket in (model_totals, *by_provider.values(), *by_llm_worker_kind.values(), *by_model.values(), *by_day.values(), *by_hour.values()):
         cached_total = int(bucket.get("cached_prompt_tokens") or 0)
         uncached_total = int(bucket.get("uncached_prompt_tokens") or 0)
@@ -1216,6 +1236,8 @@ def _engagement_run_analytics_payload(events: tuple[AgentEvent, ...]) -> dict[st
             or ((tasks.get(task_id) or {}).get("worker_kind") if task_id else "")
             or "unknown"
         )
+        if stage != "all" and worker_kind not in _ANALYTICS_STAGE_KINDS.get(stage, set()):
+            continue
         row = tool_costs.setdefault(
             tool_id,
             {
@@ -17507,15 +17529,20 @@ def create_app(
         return result
 
     @app.get("/engagements/{engagement_id}/analytics")
-    def engagement_run_analytics(engagement_id: str) -> dict[str, Any]:
+    def engagement_run_analytics(
+        engagement_id: str,
+        stage: Literal["all", "stage1_asm", "stage2_host"] = "all",
+    ) -> dict[str, Any]:
         active_store.get_engagement(engagement_id)
-        cached = analytics_view_cache.get(engagement_id)
+        cache_key = f"{engagement_id}:{stage}"
+        cached = analytics_view_cache.get(cache_key)
         if cached is not None:
             return cached
         payload = _engagement_run_analytics_payload(
-            active_store.list_recent_events(engagement_id, limit=5000)
+            active_store.list_recent_events(engagement_id, limit=5000),
+            stage=stage,
         )
-        analytics_view_cache.set(engagement_id, payload)
+        analytics_view_cache.set(cache_key, payload)
         return payload
 
     @app.get("/engagements/{engagement_id}/spans")

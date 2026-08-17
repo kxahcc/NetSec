@@ -161,6 +161,7 @@ export function DeepTestPage({
   }>({});
   const [analytics, setAnalytics] = useState<{ llm_usage?: LlmUsage; tool_costs?: ToolCostRow[] } | null>(null);
   const [analyticsStage, setAnalyticsStage] = useState<"all" | "stage1_asm" | "stage2_host">("all");
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const selectedMission = missions.find((mission) => mission.mission_id === selectedMissionId) || null;
   useEffect(() => {
     if (!selectedMission) {
@@ -211,7 +212,7 @@ export function DeepTestPage({
             api.webTrafficIntruderRuns(engagementId),
             api.channelGraph(engagementId),
             api.learningRecommendations(engagementId),
-            api.engagementAnalytics(engagementId),
+            api.engagementAnalytics(engagementId, analyticsStage),
             api.engagementSpans(engagementId),
             api.playbooks(),
             api.regression(),
@@ -234,11 +235,12 @@ export function DeepTestPage({
         if (initial) setLoading(false);
       }
     },
-    [engagementId],
+    [engagementId, analyticsStage],
   );
 
   useEffect(() => {
-    void refresh(true);
+    setAnalyticsLoading(true);
+    void refresh(true).finally(() => setAnalyticsLoading(false));
   }, [refresh, refreshToken]);
   useEffect(() => {
     if (!engagementId) return;
@@ -418,6 +420,10 @@ export function DeepTestPage({
     const kinds = stageKinds[analyticsStage] || [];
     const rows = (base.by_worker_kind || []).filter((row) => kinds.includes(String(row.worker_kind || "")));
     const sum = (key: string) => rows.reduce((acc, row) => acc + Number((row as Record<string, unknown>)[key] || 0), 0);
+    const filterRows = (list: unknown[] | undefined): unknown[] =>
+      (list || []).filter((row) =>
+        (((row as Record<string, unknown>).worker_kinds as string[] | undefined) || []).some((kind) => kinds.includes(kind)),
+      );
     return {
       ...base,
       model_call_count: sum("model_call_count"),
@@ -431,10 +437,10 @@ export function DeepTestPage({
       duration_ms: sum("duration_ms"),
       estimated_cost_usd: sum("estimated_cost_usd"),
       by_worker_kind: rows,
-      by_model: base.by_model,
-      by_provider: base.by_provider,
-      by_day: base.by_day,
-      by_hour: base.by_hour,
+      by_model: filterRows(base.by_model),
+      by_provider: filterRows(base.by_provider),
+      by_day: filterRows(base.by_day),
+      by_hour: filterRows(base.by_hour),
     } as LlmUsage;
   }, [analytics, analyticsStage]);
   const filteredToolCosts = useMemo(() => {
