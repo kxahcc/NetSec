@@ -120,6 +120,76 @@ def test_summary_section_reflects_completed_stages_and_l5_risk() -> None:
     assert row["confirmed_finding_count"] == 1
 
 
+
+def test_host_validation_rows_carry_structured_fields() -> None:
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from netsec_control_plane.reporting import _host_validation_findings
+    from netsec_control_plane.store import AgentEventView
+
+    candidate = SimpleNamespace(
+        finding_id="candidate:dvwa-config-backup",
+        title="Config backup credential exposure",
+        category="info_disclosure",
+        severity_signal="high",
+        url="http://192.168.78.1:9100/config/config.inc.php.bak",
+        param="",
+        method="GET",
+    )
+    events = (
+        AgentEventView(
+            event_id="evt_h",
+            event_type="agent_runtime.tool_loop_turn_recorded",
+            actor="host",
+            created_at=datetime.now(timezone.utc),
+            payload={
+                "task_id": "task.host",
+                "status": "completed",
+                "summary": "L5 impact proven: GET /config/config.inc.php.bak returned 200 with plaintext creds.",
+                "metadata": {"l5_impact_refs": ["l5_impact:candidate:dvwa-config-backup"]},
+            },
+        ),
+    )
+    rows = _host_validation_findings(events, candidate_findings=(candidate,))
+    assert rows, "expected one host validation row"
+    row = rows[0]
+    assert row["title"] == "Config backup credential exposure"
+    assert row["category"] == "info_disclosure"
+    from netsec_control_plane.reporting import _cwe_for_category
+    assert row["cwe"] == _cwe_for_category("info_disclosure")
+    assert row["risk_level"] == "high"
+    assert "GET /config/config.inc.php.bak" in row["poc"]
+
+
+def test_web_finding_marked_verified_by_host() -> None:
+    from types import SimpleNamespace
+
+    from netsec_control_plane.reporting import _finding_section
+
+    finding = SimpleNamespace(
+        finding_id="candidate:dvwa-config-backup",
+        title="Config backup credential exposure",
+        category="info_disclosure",
+        severity_signal="high",
+        stage_cap="l3_candidate",
+        url="http://192.168.78.1:9100/config/config.inc.php.bak",
+        param="",
+        method="GET",
+        validation_plan={"tool": "curl_http_probe", "command": "curl -i http://192.168.78.1:9100/config/config.inc.php.bak"},
+        evidence_refs=(),
+    )
+    host_rows = (
+        {
+            "proof_refs": ["l5_impact:candidate:dvwa-config-backup"],
+            "summary": "L5 impact proven: GET /config/config.inc.php.bak returned 200.",
+        },
+    )
+    section = _finding_section((finding,), host_validation_findings=host_rows)
+    item = section.items[0]
+    assert item["verified_by_host"] is True
+    assert item["host_proof_refs"] == ["l5_impact:candidate:dvwa-config-backup"]
+    assert "curl -i http://192.168.78.1:9100/config/config.inc.php.bak" in item["repro"]
 def test_judgement_section_includes_machine_verdict() -> None:
     from datetime import datetime, timezone
     from types import SimpleNamespace

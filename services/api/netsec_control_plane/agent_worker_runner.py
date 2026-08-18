@@ -6377,6 +6377,19 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "channel: either escalate to the specialized tool, or record unresolved with the specific "
                 "reason."
             ),
+            "lab_target_coverage": (
+                "Lab/CTF-style targets often expose a module index (e.g. /vulnerabilities/ or /challenges/) "
+                "where each page isolates one vulnerability class. When such an index is observed, enumerate "
+                "its entries with bounded content discovery and validate EVERY module with at least one "
+                "bounded request pair per class, then record a per-module verdict "
+                "(confirmed/refuted/unresolved) with evidence: SQL injection (id/order/search params), "
+                "reflected and stored XSS, command injection, file upload (content-type/extension "
+                "validation), local/remote file inclusion, CSRF (state-changing POST without token), brute "
+                "force / weak credentials, weak session IDs, insecure CAPTCHA, CSP bypass, JavaScript/DOM "
+                "sinks, open redirect, and server-side request fetch (SSRF). Do not stop after the first "
+                "confirmed class; coverage of the remaining classes is part of the node's completion "
+                "standard, and refuted classes must be recorded as refuted with their negative evidence."
+            ),
         },
         "common_keys": (
             "status",
