@@ -880,33 +880,34 @@ export const api = {
     ),
   hostEvidenceSyncDetail: (engagementId: string, syncId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/evidence-syncs/${encodeURIComponent(syncId)}`),
-  report: (engagementId: string, options: { language?: string; view?: "live" | "latest" | "final" } = {}) => {
+  report: (engagementId: string, options: { language?: string; view?: "live" | "latest" | "final"; kind?: "results" | "audit" } = {}) => {
     const params = new URLSearchParams();
-    if (options.language) {
-      params.set("language", options.language);
-    }
+    if (options.language) params.set("language", options.language);
     if (options.view) params.set("view", options.view);
+    if (options.kind) params.set("kind", options.kind);
     const suffix = params.toString() ? `?${params.toString()}` : "";
     return requestJson(`/engagements/${encodeURIComponent(engagementId)}/report${suffix}`);
   },
-  missionReport: (missionId: string, options: { language?: string; conversationId?: string; view?: "live" | "latest" | "final" } = {}) => {
+  missionReport: (missionId: string, options: { language?: string; conversationId?: string; view?: "live" | "latest" | "final"; kind?: "results" | "audit" } = {}) => {
     const params = new URLSearchParams();
     if (options.language) params.set("language", options.language);
     if (options.conversationId) params.set("conversation_id", options.conversationId);
     if (options.view) params.set("view", options.view);
+    if (options.kind) params.set("kind", options.kind);
     const suffix = params.toString() ? `?${params.toString()}` : "";
     return requestJson(`/missions/${encodeURIComponent(missionId)}/report${suffix}`);
   },
-  engagementReports: (engagementId: string, language = "en-US") =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/reports?language=${encodeURIComponent(language)}`),
+  engagementReports: (engagementId: string, language = "en-US", kind: "results" | "audit" = "results") =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/reports?language=${encodeURIComponent(language)}&kind=${kind}`),
   createEngagementReportDraft: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/reports:draft`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  missionReports: (missionId: string, conversationId = "", language = "en-US") => {
+  missionReports: (missionId: string, conversationId = "", language = "en-US", kind: "results" | "audit" = "results") => {
     const params = new URLSearchParams({ language });
     if (conversationId) params.set("conversation_id", conversationId);
+    params.set("kind", kind);
     return requestJson(`/missions/${encodeURIComponent(missionId)}/reports?${params.toString()}`);
   },
   createMissionReportDraft: (missionId: string, body: unknown) =>
