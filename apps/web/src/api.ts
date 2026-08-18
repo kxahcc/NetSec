@@ -899,6 +899,16 @@ export const api = {
   },
   engagementReports: (engagementId: string, language = "en-US", kind: "results" | "audit" = "results") =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/reports?language=${encodeURIComponent(language)}&kind=${kind}`),
+  runReportWriter: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/report-writer:run`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  readEngagementResource: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/resources:read`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   createEngagementReportDraft: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/reports:draft`, {
       method: "POST",

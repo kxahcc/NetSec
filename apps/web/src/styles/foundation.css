@@ -1710,3 +1710,75 @@ h3 {
   background: #fff7ed;
   color: var(--warn);
 }
+
+
+/* ---- Report maturity / audit / evidence UI ---- */
+.report-maturity-placeholder {
+  margin-top: 0.8rem;
+}
+
+.event-list-paged {
+  display: grid;
+  gap: 0.55rem;
+  margin-top: 0.7rem;
+  padding: 0;
+  list-style: none;
+  max-height: 52vh;
+  overflow: auto;
+}
+
+.event-row-main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.event-row-summary {
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.audit-event-filters {
+  margin-top: 0.65rem;
+}
+
+.audit-pagination,
+.evidence-pagination {
+  margin-top: 0.8rem;
+  text-align: right;
+}
+
+.event-detail-json,
+.evidence-detail-text {
+  max-height: 55vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.75rem;
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: 12px;
+  padding: 0.75rem;
+  margin-top: 0.6rem;
+}
+
+.evidence-explorer-filters {
+  margin-top: 0.65rem;
+}
+
+.evidence-ref-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  align-items: flex-start;
+  grid-column: 1 / -1;
+}
+
+.evidence-ref-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.8rem;
+  font-size: 0.75rem;
+  grid-column: 1 / -1;
+}

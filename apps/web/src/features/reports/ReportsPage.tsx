@@ -270,7 +270,7 @@ function AuditReportTab({
       />
       <ReportPanel {...({ report, responseLanguage } as ReportPanelProps)} report={report} group="audit" />
       <div className="report-audit-side">
-        <EvidenceExplorerPanel evidenceRefs={evidenceRefs} />
+        <EvidenceExplorerPanel evidenceRefs={evidenceRefs} engagementId={engagementId} />
         <AuditEventsPanel {...auditEventsProps} />
       </div>
     </div>

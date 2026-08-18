@@ -1,6 +1,9 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Button, Form, Select, Space, Switch } from "antd";
+import { Alert, Button, Form, Input, Modal, Pagination, Select, Space, Switch, Tag, Typography } from "antd";
+import { useState } from "react";
+
+import { api } from "../api";
 
 import { Badge, Empty, Panel } from "./ui";
 import { AdvancedSection } from "./product-workspace";
@@ -21,6 +24,7 @@ export function ReportPanel({
   group?: "report" | "audit";
 }) {
   const { locale, t, L } = useI18n();
+  const mature = Boolean(report?.markdown) && String(report?.report_id || "").startsWith("reportdoc_");
   return (
     <Panel title={t("report.title")} eyebrow={t("report.eyebrow")} span="span-8">
       {report ? (
@@ -37,9 +41,19 @@ export function ReportPanel({
             {report.revision > 0 ? <span>{L("report.lifecycle.revision", { revision: report.revision })}</span> : null}
             {!report.is_source_current ? <Badge tone="warn">{L("report.lifecycle.sourceChanged")}</Badge> : null}
           </div>
-          <article className="report-markdown">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{report.markdown}</ReactMarkdown>
-          </article>
+          {mature ? (
+            <article className="report-markdown">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>{report.markdown}</ReactMarkdown>
+            </article>
+          ) : (
+            <Alert
+              type="info"
+              showIcon
+              className="report-maturity-placeholder"
+              message={L("generated.reportNotMature")}
+              description={L("generated.reportNotMatureHint")}
+            />
+          )}
         </>
       ) : (
         <Empty>{t("report.empty")}</Empty>
@@ -401,6 +415,14 @@ export function AuditEventsPanel({
   pollEngagementEvents: () => Promise<unknown> | unknown;
 }) {
   const { locale, t, L } = useI18n();
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [page, setPage] = useState(1);
+  const [selectedEvent, setSelectedEvent] = useState<AgentEvent | null>(null);
+  const pageSize = 12;
+  const eventTypes = Array.from(new Set(events.map((event) => event.event_type))).sort();
+  const filtered = typeFilter === "all" ? events : events.filter((event) => event.event_type === typeFilter);
+  const sorted = [...filtered].sort((left, right) => String(right.created_at || "").localeCompare(String(left.created_at || "")));
+  const paged = sorted.slice((page - 1) * pageSize, page * pageSize);
   const transportLabel =
     eventFeedTransport === "websocket"
       ? eventStreamConnected
@@ -421,7 +443,7 @@ export function AuditEventsPanel({
   return (
     <Panel title={t("audit.title")} eyebrow={t("audit.eyebrow")} span="span-4">
       <div className="summary-strip">
-        <span>{t("audit.shown", { shown: events.length, total: eventFeedStatus.totalEventCount || events.length })}</span>
+        <span>{t("audit.shown", { shown: sorted.length, total: eventFeedStatus.totalEventCount || events.length })}</span>
         <span>{t("audit.new", { count: eventFeedStatus.lastNewEventCount })}</span>
         <Badge tone={liveEventsEnabled && !eventFeedStatus.error ? "ok" : eventFeedStatus.error ? "danger" : "neutral"}>
           {liveEventsEnabled ? t("audit.live") : t("audit.paused")}
@@ -444,16 +466,16 @@ export function AuditEventsPanel({
         </div>
         <Form layout="vertical" className="compact-antd-form">
           <Form.Item label={L("generated.eventFeedTransport")}>
-          <Select
-            value={eventFeedTransport}
-            onChange={(value) => setEventFeedTransport(value as EventFeedTransport)}
-            aria-label={L("generated.eventFeedTransport")}
-            options={[
-              { value: "websocket", label: "WebSocket" },
-              { value: "sse", label: "SSE" },
-              { value: "poll", label: L("generated.poll") },
-            ]}
-          />
+            <Select
+              value={eventFeedTransport}
+              onChange={(value) => setEventFeedTransport(value as EventFeedTransport)}
+              aria-label={L("generated.eventFeedTransport")}
+              options={[
+                { value: "websocket", label: "WebSocket" },
+                { value: "sse", label: "SSE" },
+                { value: "poll", label: L("generated.poll") },
+              ]}
+            />
           </Form.Item>
         </Form>
         <p className="muted">
@@ -461,39 +483,131 @@ export function AuditEventsPanel({
           {eventFeedStatus.error ? ` · ${eventFeedStatus.error}` : ""}
         </p>
       </AdvancedSection>
-      <ol className="event-list">
-        {events
-          .slice(-12)
-          .reverse()
-          .map((event) => (
-            <li key={event.event_id}>
-              <strong>{eventLabel(event.event_type, L)}</strong>
+      <Space className="audit-event-filters" wrap>
+        <Select
+          style={{ minWidth: 220 }}
+          value={typeFilter}
+          onChange={(value) => {
+            setTypeFilter(String(value));
+            setPage(1);
+          }}
+          options={[
+            { value: "all", label: L("generated.allEventTypes") },
+            ...eventTypes.map((eventType) => ({ value: eventType, label: eventLabel(eventType, L) })),
+          ]}
+        />
+      </Space>
+      <ol className="event-list event-list-paged">
+        {paged.map((event) => (
+          <li key={event.event_id}>
+            <div className="event-row-main">
+              <Tag color={eventTone(event.event_type)}>{eventLabel(event.event_type, L)}</Tag>
               <span>{actorLabel(event.actor, L)}</span>
-              <small>{new Date(event.created_at).toLocaleTimeString()}</small>
-            </li>
-          ))}
+              <small>{new Date(event.created_at).toLocaleString()}</small>
+              <Button type="link" size="small" onClick={() => setSelectedEvent(event)}>
+                {L("generated.viewDetails")}
+              </Button>
+            </div>
+            <div className="event-row-summary muted">{eventPayloadSummary(event, L)}</div>
+          </li>
+        ))}
       </ol>
-      {!events.length && <Empty>{t("audit.noEvents")}</Empty>}
+      {!paged.length && <Empty>{t("audit.noEvents")}</Empty>}
+      {filtered.length > pageSize && (
+        <Pagination
+          className="audit-pagination"
+          current={page}
+          pageSize={pageSize}
+          total={filtered.length}
+          showSizeChanger={false}
+          onChange={setPage}
+        />
+      )}
+      <Modal
+        open={Boolean(selectedEvent)}
+        onCancel={() => setSelectedEvent(null)}
+        footer={null}
+        title={selectedEvent ? eventLabel(selectedEvent.event_type, L) : ""}
+        width={720}
+      >
+        <div className="summary-strip">
+          <span>{selectedEvent ? actorLabel(selectedEvent.actor, L) : ""}</span>
+          <span>{selectedEvent ? new Date(selectedEvent.created_at).toLocaleString() : ""}</span>
+          <span>{selectedEvent ? compact(selectedEvent.event_id, 40) : ""}</span>
+        </div>
+        <pre className="event-detail-json">{selectedEvent ? JSON.stringify(selectedEvent.payload ?? {}, null, 2) : ""}</pre>
+      </Modal>
     </Panel>
   );
 }
 
-export function EvidenceExplorerPanel({ evidenceRefs }: { evidenceRefs: EvidenceReference[] }) {
+export function EvidenceExplorerPanel({
+  evidenceRefs,
+  engagementId,
+}: {
+  evidenceRefs: EvidenceReference[];
+  engagementId: string;
+}) {
   const { locale, L } = useI18n();
-  const stageCounts = evidenceRefs.reduce<Record<string, number>>((counts, ref) => {
-    const stage = String(ref.stage || "unknown");
-    counts[stage] = (counts[stage] || 0) + 1;
-    return counts;
-  }, {});
-  const strongest = [...evidenceRefs].sort((left, right) => Number(right.confidence || 0) - Number(left.confidence || 0)).slice(0, 8);
+  const [stageFilter, setStageFilter] = useState("all");
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [detail, setDetail] = useState<EvidenceReference | null>(null);
+  const [content, setContent] = useState<{ busy: boolean; text: string; error: string }>({ busy: false, text: "", error: "" });
+  const pageSize = 8;
+  const stages = Array.from(new Set(evidenceRefs.map((ref) => String(ref.stage || "unknown")))).sort();
+  const types = Array.from(new Set(evidenceRefs.map((ref) => String(ref.evidence_type || "unknown")))).sort();
+  const needle = query.trim().toLowerCase();
+  const filtered = evidenceRefs.filter((ref) => {
+    if (stageFilter !== "all" && String(ref.stage || "") !== stageFilter) return false;
+    if (typeFilter !== "all" && String(ref.evidence_type || "") !== typeFilter) return false;
+    if (needle) {
+      const haystack = [ref.evidence_id, ref.artifact_uri, ref.artifact_hash, JSON.stringify(ref.target_binding || {})].join(" ").toLowerCase();
+      if (!haystack.includes(needle)) return false;
+    }
+    return true;
+  });
+  const sorted = [...filtered].sort(
+    (left, right) =>
+      Number(right.confidence || 0) - Number(left.confidence || 0) ||
+      String(right.observed_at || "").localeCompare(String(left.observed_at || "")),
+  );
+  const paged = sorted.slice((page - 1) * pageSize, page * pageSize);
+  const openDetail = (ref: EvidenceReference) => {
+    setDetail(ref);
+    setContent({ busy: true, text: "", error: "" });
+    (api.readEngagementResource(engagementId, {
+      uri: ref.artifact_uri,
+      mode: "head",
+      max_chars: 5000,
+      reason: "evidence review",
+    }) as Promise<{ status?: string; text?: string; error?: string }>)
+      .then((result) => {
+        setContent({
+          busy: false,
+          text: String(result?.text || ""),
+          error: result?.status && result.status !== "ok" ? String(result.status) : result?.error || "",
+        });
+      })
+      .catch((reason: unknown) => {
+        setContent({ busy: false, text: "", error: reason instanceof Error ? reason.message : String(reason) });
+      });
+  };
 
   return (
     <Panel title={L("generated.evidenceExplorer")} eyebrow={L("generated.evidenceSummary")} span="span-4">
       <div className="summary-strip">
         <span>
-          {evidenceRefs.length} {L("generated.refs.1fdab213")}
+          {filtered.length} / {evidenceRefs.length} {L("generated.refs.1fdab213")}
         </span>
-        {Object.entries(stageCounts)
+        {Object.entries(
+          evidenceRefs.reduce<Record<string, number>>((counts, ref) => {
+            const stage = String(ref.stage || "unknown");
+            counts[stage] = (counts[stage] || 0) + 1;
+            return counts;
+          }, {}),
+        )
           .slice(0, 4)
           .map(([stage, count]) => (
             <span key={stage}>
@@ -501,32 +615,146 @@ export function EvidenceExplorerPanel({ evidenceRefs }: { evidenceRefs: Evidence
             </span>
           ))}
       </div>
-      {strongest.length ? (
-        <div className="evidence-explorer-list">
-          {strongest.map((ref) => (
-            <article className="evidence-ref-card" key={ref.evidence_id}>
+      <Space className="evidence-explorer-filters" wrap>
+        <Select
+          style={{ minWidth: 150 }}
+          value={stageFilter}
+          onChange={(value) => {
+            setStageFilter(String(value));
+            setPage(1);
+          }}
+          options={[
+            { value: "all", label: L("generated.allStages") },
+            ...stages.map((stage) => ({ value: stage, label: stageLabel(stage, L) })),
+          ]}
+        />
+        <Select
+          style={{ minWidth: 170 }}
+          value={typeFilter}
+          onChange={(value) => {
+            setTypeFilter(String(value));
+            setPage(1);
+          }}
+          options={[
+            { value: "all", label: L("generated.allTypes") },
+            ...types.map((type) => ({ value: type, label: evidenceTypeLabel(type, L) })),
+          ]}
+        />
+        <Input
+          allowClear
+          style={{ width: 190 }}
+          placeholder={L("generated.searchEvidence")}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setPage(1);
+          }}
+        />
+      </Space>
+      <div className="evidence-explorer-list">
+        {paged.map((ref) => (
+          <article className="evidence-ref-card" key={ref.evidence_id}>
+            <div className="evidence-ref-header">
               <div>
                 <strong>{evidenceTypeLabel(ref.evidence_type, L)}</strong>
-                <small>{stageLabel(ref.stage, L)} · {targetBindingLabel(ref.target_binding, L)}</small>
+                <small>
+                  {stageLabel(ref.stage, L)} · {targetBindingLabel(ref.target_binding, L)}
+                </small>
               </div>
               <Badge tone={confidenceTone(ref.confidence)}>{Math.round(Number(ref.confidence || 0) * 100)}%</Badge>
-              <AdvancedSection title={L("generated.referenceAndArtifact")} className="report-meta-details compact compact-advanced">
-                <p className="muted">
-                  Evidence {compact(ref.evidence_id, 26)}
-                  <br />
-                  {L("generated.artifact.4c07fe22")} {compact(ref.artifact_uri, 74)}
-                  <br />
-                  {L("generated.hash")} {compact(ref.artifact_hash || "-", 38)}
-                </p>
-              </AdvancedSection>
-            </article>
-          ))}
-        </div>
-      ) : (
-        <Empty>{L("generated.noEvidenceYetAgentExecutionWillSummarizeEvidenceByStageTargetAnd")}</Empty>
+            </div>
+            <div className="evidence-ref-meta muted">
+              <span>{ref.observed_at ? new Date(ref.observed_at).toLocaleString() : "-"}</span>
+              <span>Evidence {compact(ref.evidence_id, 22)}</span>
+              <span>{compact(ref.artifact_uri, 48)}</span>
+            </div>
+            <Space wrap>
+              <Button size="small" onClick={() => openDetail(ref)}>
+                {L("generated.viewContent")}
+              </Button>
+              <Button
+                size="small"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(ref.evidence_id);
+                }}
+              >
+                {L("generated.copyRef")}
+              </Button>
+            </Space>
+          </article>
+        ))}
+      </div>
+      {!paged.length && <Empty>{L("generated.noEvidenceYetAgentExecutionWillSummarizeEvidenceByStageTargetAnd")}</Empty>}
+      {filtered.length > pageSize && (
+        <Pagination
+          className="evidence-pagination"
+          current={page}
+          pageSize={pageSize}
+          total={filtered.length}
+          showSizeChanger={false}
+          onChange={setPage}
+        />
       )}
+      <Modal
+        open={Boolean(detail)}
+        onCancel={() => setDetail(null)}
+        footer={null}
+        title={detail ? evidenceTypeLabel(detail.evidence_type, L) : ""}
+        width={760}
+      >
+        {detail ? (
+          <div className="evidence-detail">
+            <div className="summary-strip">
+              <span>{stageLabel(detail.stage, L)}</span>
+              <span>{targetBindingLabel(detail.target_binding, L)}</span>
+              <span>{detail.observed_at ? new Date(detail.observed_at).toLocaleString() : "-"}</span>
+            </div>
+            <p className="muted">
+              Evidence {detail.evidence_id}
+              <br />
+              {detail.artifact_uri}
+              <br />
+              {detail.artifact_hash || "-"}
+            </p>
+            {content.busy ? <Alert type="info" showIcon message={L("generated.loadingEvidence")} /> : null}
+            {content.error ? <Alert type="error" showIcon message={content.error} /> : null}
+            {content.text ? <pre className="evidence-detail-text">{content.text}</pre> : null}
+          </div>
+        ) : null}
+      </Modal>
     </Panel>
   );
+}
+
+function eventTone(value: string): string {
+  const normalized = String(value || "").toLowerCase();
+  if (normalized.includes("error") || normalized.includes("failed") || normalized.includes("blocked") || normalized.includes("rejected")) return "danger";
+  if (normalized.includes("completed") || normalized.includes("approved") || normalized.includes("accepted") || normalized.includes("confirmed")) return "ok";
+  if (normalized.includes("wait") || normalized.includes("pending") || normalized.includes("paused")) return "warn";
+  return "neutral";
+}
+
+function eventPayloadSummary(event: AgentEvent, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const payload = event.payload && typeof event.payload === "object" ? event.payload : {};
+  const bits: string[] = [];
+  for (const key of ["summary", "message", "status", "tool_id", "command", "worker_kind", "task_id", "host_stage_node"]) {
+    const value = payload[key];
+    if (value !== undefined && value !== null && String(value).trim()) {
+      bits.push(`${key.replace(/_/g, " ")}: ${compact(String(value), 170)}`);
+    }
+  }
+  const metadata = payload.metadata && typeof payload.metadata === "object" ? (payload.metadata as Record<string, unknown>) : {};
+  const entrypoint = metadata.entrypoint;
+  if (entrypoint && String(entrypoint).trim()) {
+    bits.push(`node: ${compact(String(entrypoint), 90)}`);
+  }
+  const lifecycle = payload.lifecycle && typeof payload.lifecycle === "object" ? (payload.lifecycle as Record<string, unknown>) : {};
+  const reportMeta = payload.report && typeof payload.report === "object" ? (payload.report as Record<string, unknown>) : {};
+  if (lifecycle.report_id && String(lifecycle.report_id)) bits.push(`report: ${compact(String(lifecycle.report_id), 34)}`);
+  if (lifecycle.revision !== undefined && lifecycle.revision !== null) bits.push(`revision: ${lifecycle.revision}`);
+  if (reportMeta.report_kind && String(reportMeta.report_kind)) bits.push(`kind: ${String(reportMeta.report_kind)}`);
+  if (payload.note && String(payload.note).trim()) bits.push(`note: ${compact(String(payload.note), 130)}`);
+  if (!bits.length) return L("generated.noAdditionalDetails");
+  return bits.join(" · ");
 }
 
 function eventLabel(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
@@ -562,6 +790,18 @@ function eventLabel(value: string, L: (keyOrZh: string, params?: Record<string, 
     "agent.action.approved": "generated.operatorActionApproved",
     "agent.action.rejected": "generated.operatorActionRejected",
     "agent.action.completed": "generated.operatorActionCompleted",
+    "report.draft_created": "generated.reportDraftCreated",
+    "report.review_submitted": "generated.reportReviewSubmitted",
+    "report.finalized": "generated.reportFinalized",
+    "report.superseded": "generated.reportSuperseded",
+    "report.deleted": "generated.reportDeleted",
+    "report.live_summary": "generated.reportLiveSummary",
+    "agent_runtime.report_writer_completed": "generated.reportWriterCompleted",
+    "agent_runtime.benchmark_verdict": "generated.benchmarkVerdict",
+    "agent_runtime.host_stage_tool_loop_progress": "generated.toolLoopProgress",
+    "agent_runtime.host_stage_run_completed": "generated.hostStageRunCompleted",
+    "agent_runtime.evidence_recorded": "generated.evidenceRecorded",
+    "agent_runtime.memory_snapshot_recorded": "generated.memorySnapshotRecorded",
   };
   if (labels[normalized]) return L(labels[normalized]);
   return normalized.replace(/_/g, " ");
@@ -621,6 +861,9 @@ function actorLabel(value: string, L: (keyOrZh: string, params?: Record<string, 
     worker_pool: "generated.maintenanceExecution",
     control_plane: "generated.controlPlane",
     tool_runtime: "generated.toolRuntime",
+    "embedded agent worker": "generated.embeddedAgentWorker",
+    embedded_agent_worker: "generated.embeddedAgentWorker",
+    report_writer: "generated.reportWriter",
   };
   if (labels[normalized]) return L(labels[normalized]);
   return value.replace(/_/g, " ");

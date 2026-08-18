@@ -11857,6 +11857,13 @@ def create_app(
             _finding_readable(item, index)
             for index, item in enumerate(dossier.get("candidate_findings", []), start=1)
         ]
+
+        def _risk_counts(items: list[dict[str, Any]]) -> dict[str, int]:
+            counts: dict[str, int] = {}
+            for item in items:
+                level = str(item.get("原始风险等级") or item.get("风险") or "info").lower()
+                counts[level] = counts.get(level, 0) + 1
+            return counts
         judgements = []
         for row in dossier.get("judgement_rows", []):
             summary = str(row.get("summary") or "")
@@ -11873,6 +11880,10 @@ def create_app(
             "提交次数": len(dossier.get("submission_rows", [])),
             "已确认漏洞": confirmed,
             "候选发现与观察": candidates,
+            "风险统计": {
+                "已确认": _risk_counts(confirmed),
+                "候选": _risk_counts(candidates),
+            },
             "判定反馈": judgements,
         }
 
@@ -11898,7 +11909,10 @@ def create_app(
                 "You are a senior penetration-test report writer. Produce a COMPLETE, professional "
                 "security assessment report in Simplified Chinese Markdown. The report must contain "
                 "exactly these sections in order: ## 执行摘要, ## 范围与授权, "
-                "## 漏洞发现, ## 判定反馈, ## 修复建议汇总. "
+                "## 测试方法与限制, ## 漏洞发现, ## 判定反馈, ## 修复建议汇总. "
+                "In 执行摘要, include a severity count (critical/high/medium/low/info) from the 风险统计 facts; never invent counts. "
+                "In 测试方法与限制, describe the black-box methods, tools, OOB channels and quotas from dossier facts, and list assumptions/limits "
+                "(e.g., unverified candidates, no credentials) without inventing details. "
                 "## 漏洞发现 must contain two subsections. "
                 "### 已确认漏洞: only entries whose 状态 is 已由 Host 验证 and with solid verification evidence; "
                 "order by risk from high to low. For every confirmed finding provide: "
@@ -11919,7 +11933,7 @@ def create_app(
                 "confirmed exploitable issue, use professional judgement to raise the severity and briefly note the basis."
             )
             user = "可用事实（请只使用这些内容）：\n" + _json_dumps_readable(_readable_results_dossier(dossier))
-            required = ["## 执行摘要", "## 范围与授权", "## 漏洞发现", "## 判定反馈", "## 修复建议汇总"]
+            required = ["## 执行摘要", "## 范围与授权", "## 测试方法与限制", "## 漏洞发现", "## 判定反馈", "## 修复建议汇总"]
         else:
             system = (
                 "You are the audit report writer of a security assessment platform. Produce a COMPLETE "
