@@ -813,6 +813,9 @@ def test_embedded_agent_worker_isolates_engagement_failures(monkeypatch) -> None
     deadline = time.monotonic() + 2.0
     while len(attempted) < 4 and time.monotonic() < deadline:
         time.sleep(0.02)
+    # The poll-interval guard is per-process wall-clock state; clear it so a
+    # direct second poll reaps the completed worker futures deterministically.
+    daemon._engagement_last_poll_at.clear()
     daemon._poll_once(_FakeControlPlaneClient())
     deadline = time.monotonic() + 2.0
     while len(attempted) < 4 and time.monotonic() < deadline:

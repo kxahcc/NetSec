@@ -4901,7 +4901,8 @@ def test_control_plane_api_worker_pool_is_maintenance_only_and_cannot_compete_wi
     assert report_payload["metrics"]["runtime_dispatch_decision_count"] >= 1
     assert report_payload["metrics"]["latest_runtime_dispatch_decision_severity"] in {"ok", "idle", "review"}
     assert "runtime_dispatch_decisions" in {section["section_id"] for section in report_payload["sections"]}
-    assert "Worker Pool dispatch decisions" in report_payload["markdown"]
+    audit = client.get("/engagements/eng-readiness-api-1/report?kind=audit")
+    assert "Worker Pool dispatch decisions" in audit.json()["markdown"]
     assert paused["desired_state"] == "paused"
     assert paused_tick["executed"] is False
     assert paused_tick["skipped_reason"] == "worker_pool_paused"
@@ -5097,7 +5098,7 @@ def test_control_plane_api_readiness_and_report_include_worker_pool_runner_state
     assert runner_online_check["metadata"]["online_runner_ids"] == ["kali-readiness-runner-1"]
     assert heartbeat_event["payload"]["runner_id"] == "kali-readiness-runner-1"
     assert report.status_code == 200
-    assert "Worker pool runners" in report.json()["markdown"]
+    assert "Worker pool runners" not in report.json()["markdown"]
 
 
 def test_control_plane_api_creates_agent_action_from_blocked_runtime_worker_report() -> None:
@@ -5177,8 +5178,9 @@ def test_control_plane_api_creates_agent_action_from_blocked_runtime_worker_repo
     assert report.status_code == 200
     assert report.json()["metrics"]["agent_action_count"] == 1
     assert report.json()["metrics"]["runtime_worker_action_count"] == 1
-    assert "## Agent action queue" in report.json()["markdown"]
-    assert "repair_runtime_environment" in report.json()["markdown"]
+    audit = client.get("/engagements/eng-agent-runtime-report-action-1/report?kind=audit")
+    assert "## Agent action queue" in audit.json()["markdown"]
+    assert "repair_runtime_environment" in audit.json()["markdown"]
     assert readiness.status_code == 200
     assert readiness.json()["metrics"]["open_agent_action_count"] == 1
     assert readiness.json()["metrics"]["open_runtime_worker_action_count"] == 1
@@ -7064,8 +7066,9 @@ def test_control_plane_api_syncs_host_evidence_into_evidence_and_report() -> Non
         assert sync_history_filtered.json()["syncs"][0]["sync_id"] == sync.json()["sync"]["sync_id"]
         assert sync_history_filtered.json()["syncs"][0]["artifacts"]
         assert any(ref["stage"] == "host_pentest" for ref in evidence.json()["evidence_refs"])
-        assert "## Host evidence sync" in report.json()["markdown"]
-        assert "host_pentest" in report.json()["markdown"]
+        audit = client.get(f"/engagements/{engagement.engagement_id}/report?kind=audit")
+        assert "## Host evidence sync" in audit.json()["markdown"]
+        assert "host_pentest" in audit.json()["markdown"]
 
 
 def test_host_evidence_sync_collects_observation_evidence_without_accepted_claim() -> None:
@@ -8170,7 +8173,7 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
         response = client.get("/engagements/eng-report-api-1/report")
 
         assert response.status_code == 200
-        assert response.json()["title"] == "NetSec Agent V2 Engagement Report: eng-report-api-1"
+        assert response.json()["title"] == "eng-report-api-1 Test Report"
         assert response.json()["schema_version"] == "netsec.report/1"
         assert response.json()["report_id"].startswith("rpt_")
         assert response.json()["lifecycle_status"] == "live_summary"
@@ -8180,11 +8183,11 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
         assert "## Executive summary" in response.json()["markdown"]
         assert "## Safety boundary" in response.json()["markdown"]
         assert "## Web attack surface" in response.json()["markdown"]
-        assert "## Host Pentest handoff and runs" in response.json()["markdown"]
-        assert "## Remediation and next actions" in response.json()["markdown"]
-        assert "## Flow state and gate guidance" in response.json()["markdown"]
+        assert "## Vulnerability findings" in response.json()["markdown"]
+        assert "## Host Pentest handoff and runs" not in response.json()["markdown"]
+        assert "## Flow state and gate guidance" not in response.json()["markdown"]
         assert "## Conformance and implementation gaps" not in response.json()["markdown"]
-        assert response.json()["metrics"]["conformance_overall_status"] in {"aligned", "partially_aligned", "at_risk"}
+        assert response.json()["metrics"]["conformance_overall_status"] == "unavailable"
         assert response.json()["metrics"]["conformance_alignment_score"] >= 0
         assert "secret-from-web" not in response.text
         assert "report-model" in response.json()["markdown"]
@@ -8242,7 +8245,7 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
         zh_response = client.get("/engagements/eng-report-api-1/report?language=zh-CN")
         assert zh_response.status_code == 200
         assert zh_response.json()["response_language"] == "zh-CN"
-        assert zh_response.json()["title"] == "NetSec Agent V2 测试报告：eng-report-api-1"
+        assert zh_response.json()["title"] == "eng-report-api-1 测试报告"
         assert "## 执行摘要" in zh_response.json()["markdown"]
         assert "## 安全边界" in zh_response.json()["markdown"]
         assert "## Web 攻击面" in zh_response.json()["markdown"]
@@ -9838,7 +9841,7 @@ def test_control_plane_api_reports_engagement_readiness_without_returning_secret
         assert "secret-from-web" not in readiness.text
 
         assert report.status_code == 200
-        assert "## Readiness and Kali validation" in report.json()["markdown"]
+        assert "## Readiness and Kali validation" not in report.json()["markdown"]
         assert "readiness-model" in report.json()["markdown"]
         assert "secret-from-web" not in report.text
 

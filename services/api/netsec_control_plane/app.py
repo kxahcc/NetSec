@@ -4576,79 +4576,100 @@ def create_app(
                     _readiness_cache.pop(key, None)
         return result
 
-    def current_engagement_report(engagement_id: str, *, response_language: ResponseLanguage = "en-US") -> EngagementReportResponse:
+    def _live_report_cached(
+        cache_key: str,
+        signature: str,
+        builder,
+    ) -> EngagementReportResponse:
+        now = time.monotonic()
+        cached = _live_report_cache.get(cache_key)
+        if cached is not None and cached[1] == signature and now - cached[0] <= 10.0:
+            return cached[2]
+        report = builder()
+        _live_report_cache[cache_key] = (now, signature, report)
+        if len(_live_report_cache) > 128:
+            for key in list(_live_report_cache)[:64]:
+                _live_report_cache.pop(key, None)
+        return report
+
+    def current_engagement_report(
+        engagement_id: str,
+        *,
+        response_language: ResponseLanguage = "en-US",
+        report_kind: Literal["results", "audit"] = "results",
+    ) -> EngagementReportResponse:
         engagement = active_store.get_engagement(engagement_id)
         assets = active_store.list_assets(engagement_id)
         assessment = active_store.get_web_assessment(engagement_id)
         host_runs = active_store.list_host_runs(engagement_id)
         events = active_store.list_events(engagement_id)
-        try:
-            model_provider = active_model_config_store.get_role_status("host_pentest")
-        except ValueError:
-            model_provider = None
-        flow_state = _build_flow_state(
-            engagement_id,
-            assets=assets,
-            assessment=assessment,
-            host_runs=host_runs,
-            model_provider=model_provider,
-            events=events,
+        cache_key = f"report:{engagement_id}:::{response_language}:{report_kind}"
+        signature = (
+            f"{_stateful_event_signature(events)}|{len(host_runs)}|{len(assets)}|"
+            f"{len(assessment.candidate_findings) if assessment else 0}"
         )
-        readiness = current_engagement_readiness(engagement_id)
-        conformance = build_conformance_report(
-            engagement=engagement,
-            assets=assets,
-            assessment=assessment,
-            host_runs=host_runs,
-            events=events,
-            flow_state=flow_state,
-            readiness=readiness,
-            offline_eval=_offline_eval_for_engagement(engagement),
-        )
-        aggregates_from = tuple(
-            dict.fromkeys(
-                (
-                    stage1_mission_id(engagement.engagement_id),
-                    *(run.mission_id or host_mission_id(engagement.engagement_id, run.run_id) for run in host_runs),
+
+        def _build() -> EngagementReportResponse:
+            try:
+                model_provider = active_model_config_store.get_role_status("host_pentest")
+            except ValueError:
+                model_provider = None
+            flow_state = _build_flow_state(
+                engagement_id,
+                assets=assets,
+                assessment=assessment,
+                host_runs=host_runs,
+                model_provider=model_provider,
+                events=events,
+            )
+            aggregates_from = tuple(
+                dict.fromkeys(
+                    (
+                        stage1_mission_id(engagement.engagement_id),
+                        *(run.mission_id or host_mission_id(engagement.engagement_id, run.run_id) for run in host_runs),
+                    )
                 )
             )
-        )
-        child_mission_reports: list[dict[str, Any]] = []
-        try:
-            projection = current_mission_projection(engagement_id)
-            for mission in projection.missions:
-                child_mission_reports.append(
-                    {
-                        "mission_id": mission.mission_id,
-                        "mission_type": str(getattr(mission, "mission_type", "") or ""),
-                        "title": str(getattr(mission, "title", "") or ""),
-                        "report_status": str(getattr(mission, "report_status", "") or "none"),
-                        "report_id": str(getattr(mission, "report_id", "") or ""),
-                        "report_revision": int(getattr(mission, "report_revision", 0) or 0),
-                    }
-                )
-        except Exception:  # noqa: BLE001 - roll-up is best-effort
-            child_mission_reports = []
-        return build_engagement_report(
-            engagement=engagement,
-            assets=assets,
-            assessment=assessment,
-            host_runs=host_runs,
-            events=events,
-            flow_state=flow_state,
-            readiness=readiness,
-            conformance=conformance,
-            response_language=response_language,
-            report_level="project",
-            aggregates_from=aggregates_from,
-            child_mission_reports=tuple(child_mission_reports),
-        )
+            child_mission_reports: list[dict[str, Any]] = []
+            try:
+                projection = current_mission_projection(engagement_id)
+                for mission in projection.missions:
+                    child_mission_reports.append(
+                        {
+                            "mission_id": mission.mission_id,
+                            "mission_type": str(getattr(mission, "mission_type", "") or ""),
+                            "title": str(getattr(mission, "title", "") or ""),
+                            "report_status": str(getattr(mission, "report_status", "") or "none"),
+                            "report_id": str(getattr(mission, "report_id", "") or ""),
+                            "report_revision": int(getattr(mission, "report_revision", 0) or 0),
+                        }
+                    )
+            except Exception:  # noqa: BLE001 - roll-up is best-effort
+                child_mission_reports = []
+            return build_engagement_report(
+                engagement=engagement,
+                assets=assets,
+                assessment=assessment,
+                host_runs=host_runs,
+                events=events,
+                flow_state=flow_state,
+                readiness=None,
+                conformance=None,
+                response_language=response_language,
+                report_level="project",
+                report_kind=report_kind,
+                aggregates_from=aggregates_from,
+                child_mission_reports=tuple(child_mission_reports),
+            )
+
+        return _live_report_cached(cache_key, signature, _build)
 
     def current_mission_report(
         mission_id: str,
         *,
         conversation_id: str = "",
         response_language: ResponseLanguage = "en-US",
+        report_kind: Literal["results", "audit"] = "results",
     ) -> EngagementReportResponse:
         engagement_id, mission, projection = locate_mission(mission_id)
         selected_conversation_id = _mission_conversation_id(
@@ -4702,25 +4723,31 @@ def create_app(
             model_provider=model_provider,
             events=events,
         )
-        return build_engagement_report(
-            engagement=engagement,
-            assets=assets,
-            assessment=assessment,
-            host_runs=host_runs,
-            events=events,
-            flow_state=flow_state,
-            readiness=None,
-            conformance=None,
-            response_language=response_language,
-            report_level="mission_host" if mission.mission_type is MissionType.HOST_PENTEST else "mission_asm",
-            mission_id=mission_id,
-            conversation_id=selected_conversation_id,
-            mission_title=(
-                f"NetSec Agent V2 任务报告：{mission.title}"
-                if response_language == "zh-CN"
-                else f"NetSec Agent V2 Mission Report: {mission.title}"
-            ),
+        cache_key = f"report:{engagement_id}:{mission_id}:{selected_conversation_id}:{response_language}:{report_kind}"
+        signature = (
+            f"{_stateful_event_signature(events)}|{len(host_runs)}|{len(assets)}|"
+            f"{len(assessment.candidate_findings) if assessment else 0}"
         )
+
+        def _build() -> EngagementReportResponse:
+            return build_engagement_report(
+                engagement=engagement,
+                assets=assets,
+                assessment=assessment,
+                host_runs=host_runs,
+                events=events,
+                flow_state=flow_state,
+                readiness=None,
+                conformance=None,
+                response_language=response_language,
+                report_level="mission_host" if mission.mission_type is MissionType.HOST_PENTEST else "mission_asm",
+                report_kind=report_kind,
+                mission_id=mission_id,
+                conversation_id=selected_conversation_id,
+                mission_title=str(getattr(mission, "title", "") or ""),
+            )
+
+        return _live_report_cached(cache_key, signature, _build)
 
     def _report_lifecycle_projection(
         *,
@@ -4867,19 +4894,36 @@ def create_app(
             )
             provider = build_provider(config)
             facts_json = json.dumps(facts, ensure_ascii=False)[:4000]
+            if live_report.report_kind == "audit":
+                system_narrative = (
+                    "You write the process-overview section of a security assessment audit report. "
+                    "Use ONLY the supplied structured facts; summarize the execution scope, work "
+                    "volume, evidence coverage and outcome in 2-4 concise paragraphs. Do not invent "
+                    "findings or results."
+                )
+            else:
+                system_narrative = (
+                    "You are a senior penetration-test report writer. Write the executive summary "
+                    "and vulnerability overview of a security assessment report using ONLY the "
+                    "supplied structured facts: confirmed/candidate counts, highest risk, target, "
+                    "evidence volume and the key findings. Never invent vulnerabilities, severities, "
+                    "PoCs or results. Output 4-6 concise paragraphs; do not add remediation or "
+                    "recommendation content."
+                )
+            language_instruction = (
+                    "Write in Simplified Chinese with professional security-report wording; keep "
+                    "technical terms (CWE, PoC, HTTP methods) in English where conventional."
+                    if live_report.response_language == "zh-CN"
+                    else "Write in English."
+                )
             messages = [
                 {
                     "role": "system",
-                    "content": (
-                        "You write the findings-narrative section of a penetration-test report. "
-                        "Use ONLY the supplied structured facts and evidence counts; never invent "
-                        "vulnerabilities, severity, PoCs or results. Output 3-5 concise paragraphs "
-                        "in the report language. Do not add recommendations or remediation content."
-                    ),
+                    "content": f"{system_narrative}\n{language_instruction}",
                 },
                 {
                     "role": "user",
-                    "content": f"Report language: {live_report.response_language}\n\nStructured facts:\n{facts_json}",
+                    "content": f"Report kind: {live_report.report_kind}\nReport language: {live_report.response_language}\n\nStructured facts:\n{facts_json}",
                 },
             ]
             result = provider.chat(messages, temperature=0.2)
@@ -11332,6 +11376,13 @@ def create_app(
         )
 
     @app.post(
+        "/engagements/{engagement_id}/report-writer:run",
+        response_model=dict,
+    )
+    def run_report_writer(engagement_id: str, request: AgentRuntimeDispatchRequest) -> dict[str, Any]:
+        return _run_report_writer(engagement_id, actor_id=request.actor_id)
+
+    @app.post(
         "/engagements/{engagement_id}/agent-framework/graph:run",
         response_model=EngagementAgentGraphRunResponse,
     )
@@ -11414,6 +11465,275 @@ def create_app(
             )
         except Exception as exc:  # noqa: BLE001 - verdict probing is best-effort
             print(f"[benchmark-verdict] {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
+
+    def _enqueue_report_writer(engagement_id: str, actor_id: str = "system") -> None:
+        """Queue the dedicated report-writing stage as a ready runtime task.
+
+        The report writer is a first-class orchestration role: it runs after
+        the Host run reaches a terminal state and the evidence is synced, then
+        the daemon dispatches /report-writer:run to generate and persist the
+        mature results + audit reports from the evidence dossier."""
+        try:
+            task_id = f"task.report.writer.{engagement_id}"
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.task_created",
+                actor=actor_id,
+                payload={
+                    "task_id": task_id,
+                    "status": "ready",
+                    "worker_kind": "report_writer",
+                    "agent_role": "report_writer",
+                    "metadata": {
+                        "source": "report_writer",
+                        "report_writer": True,
+                        "engagement_id": engagement_id,
+                    },
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - best-effort queue
+            print(f"[report-writer] enqueue failed {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
+
+    def _report_writer_dossier(
+        engagement_id: str,
+        response_language: ResponseLanguage,
+    ) -> dict[str, Any]:
+        results = current_engagement_report(
+            engagement_id,
+            response_language=response_language,
+            report_kind="results",
+        )
+        audit = current_engagement_report(
+            engagement_id,
+            response_language=response_language,
+            report_kind="audit",
+        )
+        findings: list[dict[str, Any]] = []
+        evidence_ids: list[str] = []
+        for section in results.sections:
+            if section.section_id == "vulnerability_findings":
+                for item in section.items:
+                    findings.append(
+                        {
+                            "finding_id": str(item.get("finding_id") or ""),
+                            "title": str(item.get("title") or ""),
+                            "category": str(item.get("category") or ""),
+                            "category_label": str(item.get("category_label") or ""),
+                            "cwe": str(item.get("cwe") or ""),
+                            "risk_level": str(item.get("risk_level") or ""),
+                            "target": str(item.get("target") or ""),
+                            "param": str(item.get("param") or ""),
+                            "method": str(item.get("method") or ""),
+                            "evidence_ids": list(item.get("evidence_ids") or []),
+                            "poc": str(item.get("poc") or ""),
+                            "repro": str(item.get("repro") or ""),
+                            "verified": bool(item.get("verified")),
+                        }
+                    )
+                    evidence_ids.extend(item.get("evidence_ids") or [])
+        return {
+            "project_name": (results.title or "").replace(" 测试报告", "").replace(" Test Report", ""),
+            "executive_summary_draft": results.executive_summary,
+            "confirmed_count": int(results.metrics.get("host_validation_finding_count") or 0),
+            "candidate_count": len(findings),
+            "highest_risk": str(
+                next(
+                    (item.get("highest_risk_level") for section in results.sections if section.section_id == "summary" for item in section.items),
+                    "none",
+                )
+            ),
+            "targets": list(dict.fromkeys(str(item.get("target") or "") for item in findings)),
+            "findings": findings,
+            "evidence_ids": list(dict.fromkeys(evidence_ids)),
+            "audit_metrics": dict(audit.metrics),
+            "audit_sections": [
+                {"section_id": section.section_id, "title": section.title, "item_count": len(section.items)}
+                for section in audit.sections
+            ],
+        }
+
+    def _run_report_writer(engagement_id: str, actor_id: str = "system") -> dict[str, Any]:
+        """Run the report-writing stage: LLM generates mature Chinese reports
+        from the evidence dossier, validated and persisted as drafts."""
+        existing = active_store.list_events(engagement_id)
+        if any(
+            str(event.event_type or "") == "agent_runtime.report_writer_completed"
+            for event in existing
+        ):
+            return {"status": "already_completed", "engagement_id": engagement_id}
+        try:
+            status = active_model_config_store.get_role_status("report_writer")
+            if not getattr(status, "configured", False):
+                status = active_model_config_store.get_role_status("host_pentest")
+            for secret_key, secret_value in active_model_config_store.secret_environment().items():
+                os.environ.setdefault(secret_key, secret_value)
+            config = LLMConfig(
+                provider=status.provider,
+                base_url=status.base_url or "",
+                api_path=status.api_path or "/chat/completions",
+                model=status.model,
+                auth_env=status.auth_env or "",
+                backend=status.backend or "auto",
+                timeout_seconds=120.0,
+            )
+            provider = build_provider(config)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[report-writer] model config unavailable: {type(exc).__name__}: {exc}", flush=True)
+            return {"status": "skipped_no_model", "engagement_id": engagement_id}
+
+        response_language: ResponseLanguage = "zh-CN"
+        dossier = _report_writer_dossier(engagement_id, response_language)
+        results_report = current_engagement_report(
+            engagement_id,
+            response_language=response_language,
+            report_kind="results",
+        )
+        audit_report = current_engagement_report(
+            engagement_id,
+            response_language=response_language,
+            report_kind="audit",
+        )
+
+        findings_schema = {
+            "finding_id": "exact id from dossier",
+            "description": "1-3 sentence Chinese description of the vulnerability and how it manifests on the target",
+            "impact": "1-2 sentence Chinese business/security impact",
+            "poc": "exact request/payload snippet from dossier evidence if present, else empty string",
+            "repro": "step-by-step Chinese reproduction, or the exact command from dossier if present, else empty string",
+            "remediation": "1-2 sentence Chinese remediation guidance",
+        }
+        results_prompt = {
+            "task": "Write the executive summary and vulnerability overview, and refine each finding's description/impact/poc/repro/remediation, for a professional security assessment report in Simplified Chinese. Use ONLY the dossier facts and evidence ids; never invent findings, severities, PoCs or evidence.",
+            "language": "Simplified Chinese; keep technical terms (CWE, PoC, HTTP methods) in English where conventional.",
+            "report_title": f"{dossier['project_name']} 测试报告",
+            "executive_summary_draft": dossier["executive_summary_draft"],
+            "confirmed_count": dossier["confirmed_count"],
+            "candidate_count": dossier["candidate_count"],
+            "highest_risk": dossier["highest_risk"],
+            "targets": dossier["targets"],
+            "findings_schema": findings_schema,
+            "findings": dossier["findings"],
+        }
+        audit_prompt = {
+            "task": "Write the process overview for a security assessment process-audit report in Simplified Chinese. Summarize execution scope, work volume, model/tool usage, evidence coverage and outcome using ONLY the supplied metrics.",
+            "language": "Simplified Chinese.",
+            "audit_metrics": dossier["audit_metrics"],
+            "audit_sections": dossier["audit_sections"],
+        }
+
+        try:
+            results_json = _report_writer_llm_json(provider, results_prompt)
+            audit_json = _report_writer_llm_json(provider, audit_prompt)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[report-writer] generation failed: {type(exc).__name__}: {exc}", flush=True)
+            return {"status": "generation_failed", "engagement_id": engagement_id}
+
+        results_report = _apply_report_writer_results(results_report, results_json, dossier)
+        audit_report = _apply_report_writer_audit(audit_report, audit_json)
+        results_draft = _create_persisted_report_draft(
+            results_report,
+            actor_id=actor_id,
+            note="Report Writer Agent generated results report (LLM).",
+        )
+        audit_draft = _create_persisted_report_draft(
+            audit_report,
+            actor_id=actor_id,
+            note="Report Writer Agent generated audit report (LLM).",
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.report_writer_completed",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.report_writer/1",
+                "results_report_id": results_draft.report_id,
+                "audit_report_id": audit_draft.report_id,
+                "language": response_language,
+            },
+        )
+        return {
+            "status": "completed",
+            "engagement_id": engagement_id,
+            "results_report_id": results_draft.report_id,
+            "audit_report_id": audit_draft.report_id,
+        }
+
+    def _report_writer_llm_json(provider: Any, prompt: dict[str, Any]) -> dict[str, Any]:
+        import json as _json
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are the report-writing Agent of a security assessment platform. "
+                    "Return ONLY a compact JSON object matching the requested schema. "
+                    "Use only the supplied facts and evidence ids. Never invent findings, "
+                    "severities, PoCs, evidence or metrics."
+                ),
+            },
+            {"role": "user", "content": _json.dumps(prompt, ensure_ascii=False)[:14000]},
+        ]
+        result = provider.chat(messages, temperature=0.2)
+        text = str((result.message or {}).get("content") or "").strip()
+        start = text.find("{")
+        end = text.rfind("}")
+        if start < 0 or end <= start:
+            raise ValueError("report writer returned no JSON object")
+        parsed = _json.loads(text[start : end + 1])
+        if not isinstance(parsed, dict):
+            raise ValueError("report writer JSON is not an object")
+        return parsed
+
+    def _apply_report_writer_results(
+        report: EngagementReportResponse,
+        generated: dict[str, Any],
+        dossier: dict[str, Any],
+    ) -> EngagementReportResponse:
+        from netsec_control_plane.reporting import apply_report_narrative
+        narrative = str(generated.get("vulnerability_overview") or generated.get("executive_summary") or "").strip()
+        updated = apply_report_narrative(report, narrative) if narrative else report
+        by_id = {str(item.get("finding_id") or ""): item for item in dossier["findings"]}
+        sections = list(updated.sections)
+        for index, section in enumerate(sections):
+            if section.section_id != "vulnerability_findings":
+                continue
+            items = list(section.items)
+            enriched = []
+            for item in items:
+                finding_id = str(item.get("finding_id") or "")
+                source = by_id.get(finding_id, {})
+                llm_row = next(
+                    (row for row in generated.get("findings", []) if str(row.get("finding_id") or "") == finding_id),
+                    {},
+                )
+                enriched.append(
+                    {
+                        **item,
+                        "description": str(
+                            llm_row.get("description")
+                            or source.get("description")
+                            or item.get("description")
+                            or ""
+                        ),
+                        "impact": str(llm_row.get("impact") or item.get("impact") or ""),
+                        "poc": str(llm_row.get("poc") or source.get("poc") or item.get("poc") or ""),
+                        "repro": str(llm_row.get("repro") or source.get("repro") or item.get("repro") or ""),
+                        "remediation": str(
+                            llm_row.get("remediation")
+                            or item.get("remediation")
+                            or ""
+                        ),
+                    }
+                )
+            sections[index] = section.model_copy(update={"items": tuple(enriched)})
+        return updated.model_copy(update={"sections": tuple(sections)})
+
+    def _apply_report_writer_audit(
+        report: EngagementReportResponse,
+        generated: dict[str, Any],
+    ) -> EngagementReportResponse:
+        from netsec_control_plane.reporting import apply_report_narrative
+        narrative = str(generated.get("process_overview") or generated.get("overview") or "").strip()
+        return apply_report_narrative(report, narrative) if narrative else report
 
     def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system") -> None:
         """Auto-maintain report drafts when a stage completes.
@@ -13305,14 +13625,28 @@ def create_app(
         engagement_id: str,
         after_event_id: str | None = None,
         limit: int = Query(default=1000, ge=1, le=5000),
+        event_types: str = Query(default="", max_length=2000),
     ) -> EventListResponse:
         active_store.get_engagement(engagement_id)
         total_event_count = active_store.count_events(engagement_id)
+        wanted_types = tuple(
+            item.strip() for item in event_types.split(",") if item.strip()
+        )
+
+        def _filter(events: list[Any]) -> list[Any]:
+            if not wanted_types:
+                return events
+            return [
+                event
+                for event in events
+                if str(getattr(event, "event_type", "") or "") in wanted_types
+            ]
+
         cursor_found = True
         if after_event_id:
             cursor_found = active_store.event_exists(engagement_id, after_event_id)
             if not cursor_found:
-                selected_events = active_store.list_recent_events(engagement_id, limit=limit)
+                selected_events = _filter(active_store.list_recent_events(engagement_id, limit=limit))
                 has_more = total_event_count > len(selected_events)
                 truncated = has_more
                 return EventListResponse(
@@ -13326,11 +13660,11 @@ def create_app(
                     has_more=has_more,
                     truncated=truncated,
                 )
-        selected_events = active_store.list_events_after(
+        selected_events = _filter(active_store.list_events_after(
             engagement_id,
             after_event_id=after_event_id,
             limit=limit,
-        )
+        ))
         has_more = len(selected_events) == limit
         truncated = has_more
         return EventListResponse(
@@ -13914,9 +14248,14 @@ def create_app(
     def get_engagement_report(
         engagement_id: str,
         language: str = Query("en-US"),
+        kind: Literal["results", "audit"] = Query("results"),
         view: Literal["live", "latest", "final"] = Query("live"),
     ) -> EngagementReportResponse:
-        live = current_engagement_report(engagement_id, response_language=normalize_response_language(language))
+        live = current_engagement_report(
+            engagement_id,
+            response_language=normalize_response_language(language),
+            report_kind=kind,
+        )
         return _resolve_report_view(live, view=view)
 
     @app.get("/engagements/{engagement_id}/reports", response_model=ReportLifecycleListResponse)
@@ -13936,7 +14275,11 @@ def create_app(
         engagement_id: str,
         request: ReportDraftRequest,
     ) -> EngagementReportResponse:
-        live = current_engagement_report(engagement_id, response_language=request.response_language)
+        live = current_engagement_report(
+            engagement_id,
+            response_language=request.response_language,
+            report_kind=request.report_kind,
+        )
         return _create_persisted_report_draft(live, actor_id=request.actor_id, note=request.note)
 
     @app.get("/engagements/{engagement_id}/report.md", response_class=PlainTextResponse)
@@ -13967,12 +14310,14 @@ def create_app(
         mission_id: str,
         language: str = Query("en-US"),
         conversation_id: str = Query(default="", max_length=180),
+        kind: Literal["results", "audit"] = Query("results"),
         view: Literal["live", "latest", "final"] = Query("live"),
     ) -> EngagementReportResponse:
         live = current_mission_report(
             mission_id,
             conversation_id=conversation_id,
             response_language=normalize_response_language(language),
+            report_kind=kind,
         )
         return _resolve_report_view(live, view=view)
 
@@ -14009,6 +14354,7 @@ def create_app(
             mission_id,
             conversation_id=request.conversation_id,
             response_language=request.response_language,
+            report_kind=request.report_kind,
         )
         return _create_persisted_report_draft(live, actor_id=request.actor_id, note=request.note)
 
@@ -25282,6 +25628,7 @@ def create_app(
                 pass
             _benchmark_verdict_probe(engagement_id, actor_id=request.actor_id)
             _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id)
+            _enqueue_report_writer(engagement_id, actor_id=request.actor_id)
             return HostStageRunResponse(
                 engagement_id=engagement_id,
                 run_id=run_id,
@@ -25752,6 +26099,7 @@ def create_app(
             )
             _benchmark_verdict_probe(engagement_id, actor_id=request.actor_id)
             _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id)
+            _enqueue_report_writer(engagement_id, actor_id=request.actor_id)
         return HostStageRunResponse(
             engagement_id=engagement_id,
             run_id=run_id,
@@ -37245,6 +37593,7 @@ _readiness_cache_lock = threading.Lock()
 _READINESS_CACHE_MAX_AGE_SECONDS = 5.0
 _agent_runtime_cache: dict[str, tuple[float, str, AgentRuntimeSnapshot]] = {}
 _agent_runtime_cache_lock = threading.Lock()
+_live_report_cache: dict[str, tuple[float, str, EngagementReportResponse]] = {}
 # G28: incrementally maintained explicit-task projection (read-model).  Keyed
 # by engagement; the watermark is the last applied event id.  Snapshot
 # rebuilds replay only events after the watermark instead of the full history.

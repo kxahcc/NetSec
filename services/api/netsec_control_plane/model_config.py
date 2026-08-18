@@ -28,6 +28,7 @@ ModelAgentRole = Literal[
     "skill_distiller",
     "skill_reviewer",
     "evidence_judge",
+    "report_writer",
 ]
 MODEL_AGENT_ROLES: tuple[ModelAgentRole, ...] = (
     "supervisor",
@@ -37,6 +38,7 @@ MODEL_AGENT_ROLES: tuple[ModelAgentRole, ...] = (
     "skill_distiller",
     "skill_reviewer",
     "evidence_judge",
+    "report_writer",
 )
 
 MODEL_PROVIDER_BACKENDS: tuple[str, ...] = (
@@ -1174,6 +1176,14 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
             "per_run_token_budget": 300000,
             "max_tool_calls": 16,
             "notes": "Separates banner/attempted/candidate from proven Command Primitive, L4, and L5 evidence.",
+        },
+        "report_writer": {
+            "temperature": 0.2,
+            "max_context_tokens": 65536,
+            "max_output_tokens": 8192,
+            "per_run_token_budget": 400000,
+            "max_tool_calls": 0,
+            "notes": "Generates the mature results and process-audit reports from the evidence dossier using a strong model; never invents findings.",
         },
     }
     values = defaults[role_name]

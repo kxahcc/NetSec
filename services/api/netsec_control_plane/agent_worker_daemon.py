@@ -566,6 +566,15 @@ class AgentWorkerDaemon:
         except Exception:  # noqa: BLE001 - snapshot preflight is best-effort.
             snapshot = {}
         tasks = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
+        if isinstance(tasks, list):
+            report_writer_tasks = [
+                item for item in tasks if isinstance(item, dict) and _is_report_writer_task(item) and str(item.get("status") or "").lower() == "ready"
+            ]
+            for report_task in report_writer_tasks[:1]:
+                self._dispatch_report_writer_task(client, engagement_id=engagement_id, task=report_task)
+            tasks = tuple(
+                item for item in tasks if not (isinstance(item, dict) and _is_report_writer_task(item))
+            )
         try:
             client.post_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-runtime:reap-expired-leases",
@@ -723,6 +732,52 @@ class AgentWorkerDaemon:
         # caller can reuse them for idle graph advance without a second HTTP
         # round-trip (and without cross-poll stale-cache bugs).
         return completed, tasks
+
+    def _dispatch_report_writer_task(
+        self,
+        client: UrlLibJsonHttpClient,
+        *,
+        engagement_id: str,
+        task: dict[str, Any],
+    ) -> None:
+        task_id = str(task.get("task_id") or "")
+        if not task_id:
+            return
+        try:
+            result = client.post_json(
+                f"/engagements/{quote(engagement_id, safe='')}/report-writer:run",
+                {
+                    "actor_id": "embedded_agent_worker",
+                    "reason": "dedicated report-writing stage after Host run completion",
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - one failure must not break the poll.
+            print(
+                f"[daemon] report-writer {engagement_id}: {type(exc).__name__}: {exc}",
+                flush=True,
+            )
+            return
+        status = str((result or {}).get("status") or "")
+        if status in {"completed", "already_completed", "skipped_no_model"}:
+            try:
+                client.post_json(
+                    f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/tasks/{quote(task_id, safe='')}:update",
+                    {
+                        "actor_id": "embedded_agent_worker",
+                        "status": "completed",
+                        "metadata": {
+                            "report_writer_completed": True,
+                            "report_writer_status": status,
+                        },
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001
+                print(
+                    f"[daemon] report-writer mark-complete {task_id}: {type(exc).__name__}: {exc}",
+                    flush=True,
+                )
+        else:
+            print(f"[daemon] report-writer {engagement_id}: status={status}", flush=True)
 
     def _release_overdue_run_agent(
         self,
@@ -1426,6 +1481,13 @@ def _rows_latest_activity(rows: list[dict[str, Any]]) -> float:
         except Exception:
             continue
     return latest
+
+
+def _is_report_writer_task(task: dict[str, Any]) -> bool:
+    metadata = _runtime_task_metadata(task)
+    if bool(metadata.get("report_writer")):
+        return True
+    return str(task.get("worker_kind") or "").strip() == "report_writer"
 
 
 def _runtime_task_metadata(task: dict[str, Any]) -> dict[str, Any]:
