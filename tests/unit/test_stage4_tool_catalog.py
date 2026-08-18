@@ -113,6 +113,36 @@ def test_every_host_phase_keeps_required_tools_under_inflated_catalog() -> None:
         assert len(tools) <= 64 + 32, f"{phase}: catalog grew past the hard ceiling: {len(tools)}"
 
 
+
+def test_auxiliary_workers_get_bounded_direct_catalog() -> None:
+    # Knowledge/skill loaders and evidence judges do not need the Host
+    # workhorse schemas; their direct catalog stays small while required
+    # tools (not present here) would still bypass the cap.
+    for worker_kind, expected_cap in (
+        ("knowledge_retriever", 10),
+        ("skill_loader", 10),
+        ("evidence_judge", 14),
+    ):
+        catalog = [
+            {
+                "tool_id": tool_id,
+                "title": tool_id,
+                "callable": True,
+                "visible_to_llm": True,
+                "phases": ("host_context_bootstrap",),
+                "source": "native_adapter",
+                "input_schema": {},
+            }
+            for tool_id in EXTRA_TOOLS
+        ]
+        envelope = {
+            "agent_role": "host_pentest",
+            "worker_kind": worker_kind,
+            "node_phase": "host_context_bootstrap",
+            "tool_catalog": {"callable_tools": catalog},
+        }
+        tools = _direct_model_tools(envelope=envelope, registry=None, cap=64)
+        assert len(tools) <= expected_cap, (worker_kind, len(tools))
 def test_run_agent_node_model_hint_fast_vs_strong() -> None:
     # 评审/收尾节点走快模型路线；深测/执行节点走强模型路线。
     assert _run_agent_node_model_hint("host_evidence_judge") == "fast"
