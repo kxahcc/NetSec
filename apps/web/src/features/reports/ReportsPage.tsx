@@ -167,10 +167,11 @@ function ResultsReportTab({
   reportScope: "mission" | "engagement";
   responseLanguage: string;
 }) {
+  const effectiveScope: "mission" | "engagement" = reportScope === "engagement" || !missionId ? "engagement" : "mission";
   const results = useQuery({
-    queryKey: ["netsec", "reports", "results-latest", reportScope, engagementId, missionId, conversationId, responseLanguage],
+    queryKey: ["netsec", "reports", "results-latest", effectiveScope, engagementId, missionId, conversationId, responseLanguage],
     queryFn: () =>
-      (reportScope === "engagement"
+      (effectiveScope === "engagement"
         ? api.report(engagementId, { language: responseLanguage, view: "latest", kind: "results" })
         : api.missionReport(missionId, {
             language: responseLanguage,
@@ -178,7 +179,8 @@ function ResultsReportTab({
             view: "latest",
             kind: "results",
           })) as Promise<ReportResponse>,
-    enabled: Boolean(reportScope === "engagement" ? engagementId : (missionId || conversationId)),
+    enabled: Boolean(effectiveScope === "engagement" ? engagementId : missionId),
+    retry: 1,
   });
   const [selected, setSelected] = useState<ReportResponse | null>(null);
   const report = selected || results.data || null;
@@ -217,10 +219,11 @@ function AuditReportTab({
   evidenceRefs: EvidenceReference[];
   auditEventsProps: AuditEventsPanelProps;
 }) {
+  const effectiveScope: "mission" | "engagement" = reportScope === "engagement" || !missionId ? "engagement" : "mission";
   const audit = useQuery({
-    queryKey: ["netsec", "reports", "audit-live", reportScope, engagementId, missionId, conversationId, responseLanguage],
+    queryKey: ["netsec", "reports", "audit-live", effectiveScope, engagementId, missionId, conversationId, responseLanguage],
     queryFn: () =>
-      (reportScope === "engagement"
+      (effectiveScope === "engagement"
         ? api.report(engagementId, { language: responseLanguage, view: "latest", kind: "audit" })
         : api.missionReport(missionId, {
             language: responseLanguage,
@@ -228,7 +231,8 @@ function AuditReportTab({
             view: "latest",
             kind: "audit",
           })) as Promise<ReportResponse>,
-    enabled: Boolean(reportScope === "engagement" ? engagementId : (missionId || conversationId)),
+    enabled: Boolean(effectiveScope === "engagement" ? engagementId : missionId),
+    retry: 1,
   });
   const [selected, setSelected] = useState<ReportResponse | null>(null);
   const report = selected || audit.data || null;
