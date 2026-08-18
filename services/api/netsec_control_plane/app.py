@@ -11552,6 +11552,24 @@ def create_app(
             None,
         )
         scope_item = scope_section.items[0] if scope_section and scope_section.items else {}
+        process_stats: list[dict[str, Any]] = []
+        for section in audit.sections:
+            if section.section_id == "process_stats":
+                process_stats = [dict(item) for item in section.items]
+        aggregated_stats: dict[str, Any] = {}
+        for bucket in process_stats:
+            for key in ("model_call_count", "completed_calls", "failed_calls", "tool_call_count", "total_tokens", "cached_prompt_tokens", "uncached_prompt_tokens"):
+                aggregated_stats[key] = int(aggregated_stats.get(key) or 0) + int(bucket.get(key) or 0)
+        cached = int(aggregated_stats.get("cached_prompt_tokens") or 0)
+        uncached = int(aggregated_stats.get("uncached_prompt_tokens") or 0)
+        aggregated_stats["cache_hit_rate"] = round(cached / (cached + uncached), 4) if cached + uncached > 0 else 0.0
+        for item in findings:
+            evidence_count = len(item.get("evidence_ids") or [])
+            item["evidence_note"] = (
+                f"{evidence_count} 条目标绑定证据（详见审计报告）"
+                if evidence_count
+                else "暂无已绑定证据（保持候选）"
+            )
         return {
             "project_name": (results.title or "").replace(" 测试报告", "").replace(" Test Report", ""),
             "executive_summary_draft": results.executive_summary,
@@ -11568,6 +11586,7 @@ def create_app(
             "findings": findings,
             "judgement_rows": judgement_rows,
             "evidence_ids": list(dict.fromkeys(evidence_ids)),
+            "aggregated_stats": aggregated_stats,
             "audit_metrics": dict(audit.metrics),
             "audit_sections": [
                 {"section_id": section.section_id, "title": section.title, "item_count": len(section.items)}
@@ -11672,7 +11691,7 @@ def create_app(
                     "现有描述": str(item.get("description") or "")[:400],
                     "现有 PoC": str(item.get("poc") or "")[:400],
                     "现有复现": str(item.get("repro") or "")[:400],
-                    "证据数量": len(item.get("evidence_ids") or []),
+                    "证据说明": str(item.get("evidence_note") or ""),
                 }
             )
         judgements = []
@@ -11693,15 +11712,16 @@ def create_app(
 
     def _readable_audit_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
         metrics = dossier.get("audit_metrics", {})
+        stats = dossier.get("aggregated_stats", {})
         return {
             "项目名": dossier.get("project_name", ""),
             "目标数": int(metrics.get("asset_count") or 0),
             "发现数": int(metrics.get("candidate_finding_count") or 0),
             "证据数": int(metrics.get("evidence_ref_count") or 0),
-            "模型调用数": int(metrics.get("model_call_count") or 0),
-            "工具调用数": int(metrics.get("tool_call_count") or 0),
-            "Token 总量": int(metrics.get("total_tokens") or 0),
-            "缓存命中率": str(metrics.get("cache_hit_rate") or ""),
+            "模型调用数": int(stats.get("model_call_count") or 0),
+            "工具调用数": int(stats.get("tool_call_count") or 0),
+            "Token 总量": int(stats.get("total_tokens") or 0),
+            "缓存命中率": f"{float(stats.get('cache_hit_rate') or 0) * 100:.1f}%",
             "阶段单元": dossier.get("audit_sections", []),
         }
 
