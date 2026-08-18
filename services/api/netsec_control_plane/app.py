@@ -11504,6 +11504,36 @@ def create_app(
         except Exception as exc:  # noqa: BLE001 - best-effort queue
             print(f"[report-writer] enqueue failed {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
+    def _mission_report_scope_path() -> Path:
+        return Path("runtime/state/mission-report-scopes.json")
+
+    def _load_mission_report_scopes() -> dict[str, dict[str, str]]:
+        try:
+            raw = _mission_report_scope_path().read_text(encoding="utf-8")
+            payload = json.loads(raw)
+            return {str(k): {str(kk): str(vv) for kk, vv in dict(v).items()} for k, v in dict(payload).items()}
+        except Exception:  # noqa: BLE001 - best-effort cache
+            return {}
+
+    def _remember_mission_report_scope(
+        mission_id: str,
+        engagement_id: str,
+        conversation_id: str,
+    ) -> None:
+        try:
+            data = _load_mission_report_scopes()
+            data[str(mission_id)] = {
+                "engagement_id": str(engagement_id),
+                "conversation_id": str(conversation_id),
+            }
+            _mission_report_scope_path().parent.mkdir(parents=True, exist_ok=True)
+            _mission_report_scope_path().write_text(
+                json.dumps(data, ensure_ascii=False, indent=1),
+                encoding="utf-8",
+            )
+        except Exception as exc:  # noqa: BLE001 - cache write is best-effort
+            print(f"[report-scope-cache] {mission_id}: {type(exc).__name__}: {exc}", flush=True)
+
     def _zh_report_stage_label(node: str) -> str:
         value = str(node or "").strip()
         mapping = {
@@ -11526,17 +11556,31 @@ def create_app(
     def _report_writer_dossier(
         engagement_id: str,
         response_language: ResponseLanguage,
+        mission_id: str = "",
     ) -> dict[str, Any]:
-        results = current_engagement_report(
-            engagement_id,
-            response_language=response_language,
-            report_kind="results",
-        )
-        audit = current_engagement_report(
-            engagement_id,
-            response_language=response_language,
-            report_kind="audit",
-        )
+        if mission_id:
+            results = current_mission_report(
+                mission_id,
+                response_language=response_language,
+                report_kind="results",
+            )
+            audit = current_mission_report(
+                mission_id,
+                response_language=response_language,
+                report_kind="audit",
+            )
+            engagement_id = results.engagement_id
+        else:
+            results = current_engagement_report(
+                engagement_id,
+                response_language=response_language,
+                report_kind="results",
+            )
+            audit = current_engagement_report(
+                engagement_id,
+                response_language=response_language,
+                report_kind="audit",
+            )
         findings: list[dict[str, Any]] = []
         evidence_ids: list[str] = []
         for section in results.sections:
@@ -11711,14 +11755,67 @@ def create_app(
             actor_id=actor_id,
             note="Report Writer Agent generated full audit report (LLM).",
         )
+        mission_report_ids: list[dict[str, Any]] = []
+        try:
+            projection = current_mission_projection(engagement_id)
+            missions = tuple(projection.missions)
+        except Exception as exc:  # noqa: BLE001 - best-effort mission reports
+            print(f"[report-writer] mission projection unavailable: {type(exc).__name__}: {exc}", flush=True)
+            missions = ()
+        for mission in missions:
+            mission_id = str(getattr(mission, "mission_id", "") or "")
+            if not mission_id:
+                continue
+            try:
+                mission_dossier = _report_writer_dossier(engagement_id, response_language, mission_id=mission_id)
+                mission_results = current_mission_report(
+                    mission_id,
+                    response_language=response_language,
+                    report_kind="results",
+                )
+                mission_audit = current_mission_report(
+                    mission_id,
+                    response_language=response_language,
+                    report_kind="audit",
+                )
+                mission_results_md = _report_writer_full_markdown(provider, mission_dossier, "results")
+                mission_audit_md = _report_writer_full_markdown(provider, mission_dossier, "audit")
+                mission_results = _report_with_full_markdown(mission_results, mission_results_md)
+                mission_audit = _report_with_full_markdown(mission_audit, mission_audit_md)
+                mission_results_draft = _create_persisted_report_draft(
+                    mission_results,
+                    actor_id=actor_id,
+                    note="Report Writer Agent generated full mission results report (LLM).",
+                )
+                mission_audit_draft = _create_persisted_report_draft(
+                    mission_audit,
+                    actor_id=actor_id,
+                    note="Report Writer Agent generated full mission audit report (LLM).",
+                )
+                _remember_mission_report_scope(
+                    mission_id,
+                    mission_results.engagement_id,
+                    mission_results.conversation_id,
+                )
+                mission_report_ids.append(
+                    {
+                        "mission_id": mission_id,
+                        "mission_type": str(getattr(mission, "mission_type", "") or ""),
+                        "results_report_id": mission_results_draft.report_id,
+                        "audit_report_id": mission_audit_draft.report_id,
+                    }
+                )
+            except Exception as exc:  # noqa: BLE001 - one mission failure must not drop the project reports
+                print(f"[report-writer] mission {mission_id} generation failed: {type(exc).__name__}: {exc}", flush=True)
         active_store.append_event(
             engagement_id,
             event_type="agent_runtime.report_writer_completed",
             actor=actor_id,
             payload={
-                "schema_version": "netsec.report_writer/2",
+                "schema_version": "netsec.report_writer/3",
                 "results_report_id": results_draft.report_id,
                 "audit_report_id": audit_draft.report_id,
+                "mission_report_ids": mission_report_ids,
                 "language": response_language,
             },
         )
@@ -11727,6 +11824,7 @@ def create_app(
             "engagement_id": engagement_id,
             "results_report_id": results_draft.report_id,
             "audit_report_id": audit_draft.report_id,
+            "mission_report_ids": mission_report_ids,
         }
 
     def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
@@ -14552,12 +14650,19 @@ def create_app(
         view: Literal["live", "latest", "final"] = Query("live"),
     ) -> EngagementReportResponse:
         response_language = normalize_response_language(language)
-        engagement_id, mission, projection = locate_mission(mission_id)
-        selected_conversation_id = _mission_conversation_id(
-            mission=mission,
-            projection=projection,
-            requested_conversation_id=conversation_id,
-        )
+        cached_scope = _load_mission_report_scopes().get(mission_id)
+        if cached_scope and cached_scope.get("engagement_id") and cached_scope.get("conversation_id"):
+            engagement_id = cached_scope["engagement_id"]
+            selected_conversation_id = cached_scope["conversation_id"]
+            mission = None
+            projection = None
+        else:
+            engagement_id, mission, projection = locate_mission(mission_id)
+            selected_conversation_id = _mission_conversation_id(
+                mission=mission,
+                projection=projection,
+                requested_conversation_id=conversation_id,
+            )
         document_id = report_document_id(
             engagement_id,
             mission_id,
@@ -14603,12 +14708,17 @@ def create_app(
         language: str = Query("en-US"),
         kind: Literal["results", "audit"] = Query("results"),
     ) -> ReportLifecycleListResponse:
-        engagement_id, mission, projection = locate_mission(mission_id)
-        selected_conversation_id = _mission_conversation_id(
-            mission=mission,
-            projection=projection,
-            requested_conversation_id=conversation_id,
-        )
+        cached_scope = _load_mission_report_scopes().get(mission_id)
+        if cached_scope and cached_scope.get("engagement_id") and cached_scope.get("conversation_id"):
+            engagement_id = cached_scope["engagement_id"]
+            selected_conversation_id = cached_scope["conversation_id"]
+        else:
+            engagement_id, mission, projection = locate_mission(mission_id)
+            selected_conversation_id = _mission_conversation_id(
+                mission=mission,
+                projection=projection,
+                requested_conversation_id=conversation_id,
+            )
         return _report_lifecycle_projection(
             engagement_id=engagement_id,
             mission_id=mission_id,

@@ -486,7 +486,7 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 报告对象按产品层级分为三级：ASM 任务报告、Host 任务报告、项目汇总报告；每一级都拆「测试结果报告」与「过程审计报告」两个 document 族（`results` / `audit`）。
 
 - 事实源唯一：资产、发现、证据、判定、运行统计事件是唯一事实源；报告由专门的 **Report Writer 角色**基于「证据 Dossier」与报告 schema 生成，不是主测试 Agent 顺手写的快照，也不是纯模板拼接。
-- Report Writer 编排：Host run 终态且证据同步后，系统自动把 `report_writer` 任务加入编排，daemon 认领执行；该角色可配置独立模型路由（设置 > 模型），默认继承 Host Pentest。
+- Report Writer 编排：Host run 终态且证据同步后，系统自动把 `report_writer` 任务加入编排，daemon 认领执行；除项目汇总报告外，同时为 ASM/Host 子任务生成各自的测试结果报告与过程审计报告草稿。该角色可配置独立模型路由（设置 > 模型），默认继承 Host Pentest。
 - 受控输入 Dossier：结构化 findings、证据索引（id/uri/hash/type，不嵌原文）、工具与成本统计、阶段时间线摘要，预算 ≤20K tokens；需要原文时 report_writer 用 resource_read 按需读取。
 - 两阶段 LLM 生成：结果报告（执行摘要、授权与资产上下文、逐条漏洞含风险/CWE/影响/PoC/复现/测试方式/证据/修复、Benchmark/CTF 判定反馈、修复建议汇总；已验证漏洞与候选观察分组）与审计报告（过程概述、阶段时间线含关键里程碑、模型调用/Token/缓存/耗时、工具调用统计、证据与产物、Host run、Agent 动作与审计事件）；中文为主，专业术语保留英文。
 - 证据校验器：生成结果校验必填字段、证据引用必须存在于索引、风险枚举、无编造即留空；校验失败有界重试，最终回退确定性模板。
@@ -738,6 +738,7 @@ flowchart LR
 | Knowledge | 任意阶段的检索增强 | Query Rewrite、知识检索、图谱候选提取 | 子 Agent Profile knowledge_deep_dive 使用该角色 |
 | Evidence Judge | 节点边界 | 证据等级判定、降级、修复路由、独立复核 | 独立裁判，不并入 Run Agent 的自我汇总 |
 | Skill Distiller / Reviewer | 经验沉淀 | 从成功任务提取、审核测试经验 | 独立 worker，不占 Run Agent 槽位 |
+| Report Writer | Host 终态后的报告边界 | 基于证据 Dossier 生成项目/ASM/Host 的测试结果报告与过程审计报告 | 独立报告角色，不参与 Host run 推进 |
 | **Run Agent（有界编排者）** | Stage 2 每个 Host Run | 持有一个 Run 的 checkpoint、租约与滚动上下文，串行推进该 Run 的节点，多 Run 并行 | **不是可配置的模型角色**：它是 Stage 2 的执行编排机制；设置→模型中的角色列表不需要、也不应该出现它 |
 
 系统内置 8 个可被 `agent_spawn(profile=...)` 引用的专家 Profile；Profile 决定“专家如何组装”（角色、worker 契约、工具集、轮次上限、完成契约与独立预算），模型仍负责“是否拆、拆什么、具体任务”：
