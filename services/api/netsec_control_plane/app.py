@@ -11529,6 +11529,7 @@ def create_app(
             graph_response=graph_response,
         )
         _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id)
+        _benchmark_verdict_probe(engagement_id, actor_id=request.actor_id)
         if host_stage_materializations:
             return graph_response.model_copy(
                 update={
