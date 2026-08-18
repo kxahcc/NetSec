@@ -86,6 +86,68 @@ def test_project_report_stage_rollup_and_narrative_fallback(monkeypatch) -> None
     assert "Findings narrative" in draft_payload["markdown"]
 
 
+
+def test_summary_section_reflects_completed_stages_and_l5_risk() -> None:
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from netsec_control_plane.reporting import _summary_section
+    from netsec_control_plane.store import AgentEventView
+
+    finding = SimpleNamespace(severity_signal="medium")
+    events = (
+        AgentEventView(
+            event_id="evt_1",
+            event_type="web_surface.assessed",
+            actor="system",
+            created_at=datetime.now(timezone.utc),
+        ),
+    )
+    host_runs = (object(),)
+    host_validation = (
+        {
+            "task_id": "task",
+            "status": "completed",
+            "proof_refs": ["l5_impact:config-source-disclosure"],
+            "summary": "L5 impact proven",
+        },
+    )
+    section = _summary_section((finding,), host_validation, events, host_runs=host_runs)
+    row = section.items[0]
+    assert row["stage1_asm_completed"] is True
+    assert row["stage2_host_started"] is True
+    assert row["highest_risk_level"] == "high"
+    assert row["confirmed_finding_count"] == 1
+
+
+def test_judgement_section_includes_machine_verdict() -> None:
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from netsec_control_plane.reporting import _judgement_section
+    from netsec_control_plane.store import AgentEventView
+
+    scope = SimpleNamespace(proof_channels=("http://192.168.78.1:19391/upload",))
+    events = (
+        AgentEventView(
+            event_id="evt_v",
+            event_type="agent_runtime.benchmark_verdict",
+            actor="system",
+            created_at=datetime.now(timezone.utc),
+            payload={
+                "proof_channel": "http://192.168.78.1:19391/upload",
+                "status": True,
+                "message": "Outbound service successful",
+                "source": "proof_service_done",
+            },
+        ),
+    )
+    section = _judgement_section(scope, events)
+    judgement_items = []
+    for item in section.items:
+        judgement_items.extend(item.get("judgements") or [])
+    assert any("Machine verdict" in str(item.get("summary") or "") for item in judgement_items)
+    assert any(item.get("status") == "completed" for item in judgement_items)
 def test_host_mission_report_includes_web_assessment_context(monkeypatch) -> None:
     monkeypatch.setenv("NETSEC_REPORT_NARRATIVE", "0")
     client = TestClient(create_app())
