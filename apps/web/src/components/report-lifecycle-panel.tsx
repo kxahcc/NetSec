@@ -90,11 +90,33 @@ export function ReportLifecyclePanel({
     ]);
   };
 
+  const patchLifecycleCache = (report: ReportResponse) => {
+    const patch = (old: ReportLifecycleListResponse | undefined) => {
+      if (!old) return old;
+      return {
+        ...old,
+        revisions: old.revisions.map((revision) =>
+          revision.report_id === report.report_id
+            ? {
+                ...revision,
+                status: report.lifecycle_status,
+                submitted_at: report.submitted_at,
+                reviewed_at: report.reviewed_at,
+                finalized_at: report.finalized_at,
+              }
+            : revision,
+        ),
+      };
+    };
+    queryClient.setQueryData(lifecycleKey, patch);
+    queryClient.setQueryData(lifecycleKeyOther, patch);
+  };
+
   const generateReport = useMutation({
     mutationFn: () => api.runReportWriter(engagementId, { actor_id: "operator" }) as Promise<{ status: string }>,
     onSuccess: async () => {
       setError("");
-      await invalidate();
+      void invalidate();
     },
     onError: (reason) => setError((reason as Error).message),
   });
@@ -109,7 +131,7 @@ export function ReportLifecyclePanel({
       setError("");
       setSelectedReportId(report.report_id);
       onSelectReport(report);
-      await invalidate();
+      void invalidate();
     },
     onError: (reason) => setError((reason as Error).message),
   });
@@ -119,7 +141,8 @@ export function ReportLifecyclePanel({
       setError("");
       setSelectedReportId(report.report_id);
       onSelectReport(report);
-      await invalidate();
+      patchLifecycleCache(report);
+      void invalidate();
     },
     onError: (reason) => setError((reason as Error).message),
   });
@@ -129,7 +152,8 @@ export function ReportLifecyclePanel({
       setError("");
       setSelectedReportId(report.report_id);
       onSelectReport(report);
-      await invalidate();
+      patchLifecycleCache(report);
+      void invalidate();
     },
     onError: (reason) => setError((reason as Error).message),
   });
@@ -139,7 +163,8 @@ export function ReportLifecyclePanel({
       setError("");
       setSelectedReportId(report.report_id);
       onSelectReport(report);
-      await invalidate();
+      patchLifecycleCache(report);
+      void invalidate();
     },
     onError: (reason) => setError((reason as Error).message),
   });
@@ -149,7 +174,7 @@ export function ReportLifecyclePanel({
       setError("");
       setSelectedReportId("");
       onSelectReport(null);
-      await invalidate();
+      void invalidate();
     },
     onError: (reason) => setError((reason as Error).message),
   });
@@ -195,7 +220,7 @@ export function ReportLifecyclePanel({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lifecycle.data?.revisions, lifecycleOther.data?.revisions, selectedReportId]);
-  const busy = createDraft.isPending || submit.isPending || finalize.isPending || reopen.isPending || removeRevision.isPending;
+  const busy = createDraft.isPending || generateReport.isPending || submit.isPending || finalize.isPending || reopen.isPending || removeRevision.isPending;
   const published = revisions.filter((revision) => revision.status === "final");
   const drafts = revisions.filter((revision) => revision.status === "draft" || revision.status === "in_review");
   const archived = revisions.filter((revision) => revision.status === "superseded" || revision.status === "deleted");

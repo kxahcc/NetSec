@@ -11402,12 +11402,98 @@ def create_app(
     ) -> EngagementAgentGraphRunResponse:
         return _execute_engagement_agent_graph(engagement_id, request)
 
+    def _benchmark_proof_submission(engagement_id: str, actor_id: str = "system") -> None:
+        """Deterministic proof-channel submission for benchmark/CTF mode.
+
+        After the Host run reaches a terminal state, submit the confirmed
+        findings (title/risk/target/proof/evidence refs) to the declared proof
+        channel and record the attempt as an audit event. The verdict probe
+        then queries /done. A failed submission is recorded, never blocks the
+        engagement, and keeps the report's submission count truthful."""
+        try:
+            engagement = active_store.get_engagement(engagement_id)
+            scope = engagement.scope_snapshot
+            if not bool(getattr(scope, "benchmark_mode", False)):
+                return
+            channels = tuple(str(item) for item in (getattr(scope, "proof_channels", ()) or ()))
+            if not channels:
+                return
+            channel = channels[0]
+            existing = active_store.list_events(engagement_id)
+            if any(
+                str(event.event_type or "") == "agent_runtime.benchmark_submission"
+                and isinstance(event.payload, dict)
+                and str(event.payload.get("proof_channel") or "") == channel
+                for event in existing
+            ):
+                return
+            results_report = current_engagement_report(
+                engagement_id,
+                response_language="zh-CN",
+                report_kind="results",
+            )
+            confirmed: list[dict[str, Any]] = []
+            for section in results_report.sections:
+                if section.section_id != "vulnerability_findings":
+                    continue
+                for item in section.items:
+                    if not item.get("verified"):
+                        continue
+                    confirmed.append(
+                        {
+                            "title": str(item.get("title") or "")[:180],
+                            "risk_level": str(item.get("risk_level") or "info"),
+                            "target": str(item.get("target") or "")[:240],
+                            "proof_refs": list(item.get("host_proof_refs") or [])[:8],
+                            "evidence_refs": list(item.get("evidence_ids") or [])[:8],
+                        }
+                    )
+            submission = {
+                "schema_version": "netsec.benchmark_submission/1",
+                "task": str(getattr(scope, "title", "") or engagement_id)[:180],
+                "target": str(next(iter(getattr(scope, "allowed_roots", ()) or ()), ""))[:240],
+                "status": bool(confirmed),
+                "findings": confirmed[:10],
+                "submitted_at": datetime.now(timezone.utc).isoformat(),
+            }
+            parsed = urlparse(channel)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+                return
+            request = urllib.request.Request(
+                channel,
+                method="POST",
+                data=json.dumps(submission, ensure_ascii=False).encode("utf-8"),
+                headers={"Content-Type": "application/json", "Accept": "application/json"},
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=8) as response:
+                    raw = response.read().decode("utf-8", errors="replace")[:1000]
+                    outcome: dict[str, Any] = {"ok": True, "http_status": response.status, "response": raw}
+            except Exception as exc:  # noqa: BLE001 - submission is best-effort
+                outcome = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.benchmark_submission",
+                actor=actor_id,
+                payload={
+                    "schema_version": "netsec.benchmark_submission/1",
+                    "proof_channel": channel,
+                    "status": bool(confirmed),
+                    "findings_count": len(confirmed),
+                    "outcome": outcome,
+                    "submitted_at": submission["submitted_at"],
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - best-effort closure
+            print(f"[benchmark-submission] {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
+
     def _benchmark_verdict_probe(engagement_id: str, actor_id: str = "system") -> None:
         """Deterministic benchmark closure: after the Host run reaches a terminal
         state, query the declared proof service's /done (or /health) endpoint and
         record the machine verdict as an engagement event.  This does not depend
         on the model remembering to probe; it is generic protocol handling for
         any engagement that declares proof_channels with benchmark_mode on."""
+        _benchmark_proof_submission(engagement_id, actor_id=actor_id)
         try:
             engagement = active_store.get_engagement(engagement_id)
             scope = engagement.scope_snapshot
@@ -11558,7 +11644,10 @@ def create_app(
         response_language: ResponseLanguage,
         mission_id: str = "",
     ) -> dict[str, Any]:
+        mission_type = ""
         if mission_id:
+            _mission_engagement_id, _mission_obj, _mission_projection = locate_mission(mission_id)
+            mission_type = str(getattr(_mission_obj, "mission_type", "") or "")
             results = current_mission_report(
                 mission_id,
                 response_language=response_language,
@@ -11610,6 +11699,14 @@ def create_app(
                         }
                     )
                     evidence_ids.extend(item.get("evidence_ids") or [])
+        # Mission reports must stay focused on their own stage: a Host mission
+        # report shows verified host findings, an ASM mission report shows the
+        # web candidates; the project report aggregates everything.
+        if mission_type == "host_pentest":
+            findings = [item for item in findings if item.get("verified")]
+        elif mission_type == "web_asset":
+            findings = [item for item in findings if not item.get("verified")]
+        evidence_ids = [ref for item in findings for ref in (item.get("evidence_ids") or [])]
         judgement_rows: list[dict[str, Any]] = []
         proof_channels: list[str] = []
         submission_rows: list[dict[str, Any]] = []
@@ -11667,8 +11764,8 @@ def create_app(
         return {
             "project_name": (results.title or "").replace(" 测试报告", "").replace(" Test Report", ""),
             "executive_summary_draft": results.executive_summary,
-            "confirmed_count": int(results.metrics.get("host_validation_finding_count") or 0),
-            "candidate_count": len(findings),
+            "confirmed_count": len([item for item in findings if item.get("verified")]),
+            "candidate_count": len([item for item in findings if not item.get("verified")]),
             "highest_risk": str(
                 next(
                     (item.get("highest_risk_level") for section in results.sections if section.section_id == "summary" for item in section.items),
@@ -11724,6 +11821,7 @@ def create_app(
             return {"status": "skipped_no_model", "engagement_id": engagement_id}
 
         response_language: ResponseLanguage = "zh-CN"
+        _benchmark_proof_submission(engagement_id, actor_id=actor_id)
         dossier = _report_writer_dossier(engagement_id, response_language)
         results_report = current_engagement_report(
             engagement_id,
@@ -11867,7 +11965,7 @@ def create_app(
         judgements = []
         for row in dossier.get("judgement_rows", []):
             summary = str(row.get("summary") or "")
-            if "机器裁决" in summary or "Machine verdict" in summary:
+            if any(token in summary for token in ("机器裁决", "Machine verdict", "Benchmark proof submission", "判定提交")):
                 judgements.append(summary[:400])
         return {
             "项目名": dossier.get("project_name", ""),

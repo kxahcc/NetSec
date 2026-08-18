@@ -173,8 +173,9 @@ function ResultsReportTab({
   useEffect(() => {
     let alive = true;
     const target = effectiveScope === "engagement" ? engagementId : missionId;
+    setLatest(null);
+    setSelected(null);
     if (!target) {
-      setLatest(null);
       return () => {
         alive = false;
       };
@@ -235,8 +236,9 @@ function AuditReportTab({
   useEffect(() => {
     let alive = true;
     const target = effectiveScope === "engagement" ? engagementId : missionId;
+    setLatest(null);
+    setSelected(null);
     if (!target) {
-      setLatest(null);
       return () => {
         alive = false;
       };

@@ -194,13 +194,13 @@ function BatchApproveButton({
   onApprove: () => void;
   L: (key: string, params?: Record<string, string | number | boolean>) => string;
 }) {
-  if (selectedCount === 0) return null;
   return (
     <Popconfirm
       title={L("intel.batchApproveConfirm", { count: selectedCount })}
       onConfirm={onApprove}
+      disabled={selectedCount === 0}
     >
-      <Button size="small" type="primary" icon={<CheckOutlined />}>
+      <Button size="small" type="primary" icon={<CheckOutlined />} disabled={selectedCount === 0}>
         {L("intel.batchApprove", { count: selectedCount })}
       </Button>
     </Popconfirm>
@@ -216,13 +216,13 @@ function BatchRejectButton({
   onReject: () => void;
   L: (key: string, params?: Record<string, string | number | boolean>) => string;
 }) {
-  if (selectedCount === 0) return null;
   return (
     <Popconfirm
       title={L("intel.batchRejectConfirm", { count: selectedCount })}
       onConfirm={onReject}
+      disabled={selectedCount === 0}
     >
-      <Button size="small" danger icon={<CloseOutlined />}>
+      <Button size="small" danger icon={<CloseOutlined />} disabled={selectedCount === 0}>
         {L("intel.batchReject", { count: selectedCount })}
       </Button>
     </Popconfirm>
@@ -527,12 +527,40 @@ export function IntelligenceGovernancePanel() {
     preserveSelectedRowKeys: true,
     getCheckboxProps: (row: LearnedPayloadEntry) => ({ disabled: (row.status || "candidate") === "approved" }),
   };
-  const paginationProps = {
-    pageSize: 8,
-    showSizeChanger: true,
-    pageSizeOptions: [8, 20, 50, 100],
-    showTotal: (total: number) => L("intel.totalCount", { count: total }),
-  };
+  const [cvePage, setCvePage] = useState(1);
+  const [cvePageSize, setCvePageSize] = useState(8);
+  const [payloadPage, setPayloadPage] = useState(1);
+  const [payloadPageSize, setPayloadPageSize] = useState(8);
+  const cvePagination = useMemo(
+    () => ({
+      current: cvePage,
+      pageSize: cvePageSize,
+      showSizeChanger: true,
+      pageSizeOptions: [8, 20, 50, 100],
+      showTotal: (total: number) => L("intel.totalCount", { count: total }),
+      onChange: (page: number) => setCvePage(page),
+      onShowSizeChange: (_: number, size: number) => {
+        setCvePageSize(size);
+        setCvePage(1);
+      },
+    }),
+    [cvePage, cvePageSize, L],
+  );
+  const payloadPagination = useMemo(
+    () => ({
+      current: payloadPage,
+      pageSize: payloadPageSize,
+      showSizeChanger: true,
+      pageSizeOptions: [8, 20, 50, 100],
+      showTotal: (total: number) => L("intel.totalCount", { count: total }),
+      onChange: (page: number) => setPayloadPage(page),
+      onShowSizeChange: (_: number, size: number) => {
+        setPayloadPageSize(size);
+        setPayloadPage(1);
+      },
+    }),
+    [payloadPage, payloadPageSize, L],
+  );
 
   return (
     <Space direction="vertical" style={{ width: "100%" }} size="middle">
@@ -588,7 +616,7 @@ export function IntelligenceGovernancePanel() {
             size="small"
             columns={cveColumns}
             dataSource={cveEntries}
-            pagination={paginationProps}
+            pagination={cvePagination}
             rowSelection={cveRowSelection}
             expandable={{
               expandedRowRender: (row) => (
@@ -704,7 +732,7 @@ export function IntelligenceGovernancePanel() {
             size="small"
             columns={payloadColumns}
             dataSource={payloadEntries}
-            pagination={paginationProps}
+            pagination={payloadPagination}
             rowSelection={payloadRowSelection}
             expandable={{
               expandedRowRender: (row) => (
