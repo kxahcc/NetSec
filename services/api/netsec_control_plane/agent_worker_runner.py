@@ -7122,7 +7122,15 @@ def _direct_model_tools(
     # small phase-scoped remainder. Wider catalogs made every model call pay
     # ~25K tokens of tool schemas before any context; tool_search remains the
     # long-tail discovery path for the rest.
-    effective_cap = 40 if role == "host_pentest" else min(cap, 20)
+    worker_kind = str(envelope.get("worker_kind") or "").strip().lower()
+    if worker_kind in {"knowledge_retriever", "skill_loader"}:
+        # Auxiliary metadata workers only need the discovery/required subset;
+        # the heavy scanning/validation schemas belong to the Host loop.
+        effective_cap = 10
+    elif worker_kind == "evidence_judge":
+        effective_cap = 14
+    else:
+        effective_cap = 40 if role == "host_pentest" else min(cap, 20)
 
     def _phase_overlap(row: dict[str, Any]) -> bool:
         if not current_phase:
@@ -7430,7 +7438,9 @@ def _initial_messages(
         ),
         "test_identities": list(test_identities),
         "channel_journal": channel_journal_summary or {},
-        "conversation_memory": list(envelope.get("conversation_memory") or [])[:12],
+        "conversation_memory": list(envelope.get("conversation_memory") or [])[
+            : 4 if str(task.get("worker_kind") or "").lower() in {"knowledge_retriever", "skill_loader", "evidence_judge"} else 12
+        ],
         "project_memory": list(envelope.get("project_memory") or [])[:4],
         "knowledge_retrieval_policy": {
             "must_retrieve": (
