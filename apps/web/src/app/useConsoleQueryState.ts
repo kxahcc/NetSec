@@ -180,6 +180,7 @@ export function useConsoleQueryState({
       api.missionReport(selectedMissionId, {
         language: responseLanguage,
         conversationId: selectedConversationId,
+        view: "latest",
       }) as Promise<ReportResponse>,
     hasMission && hasConversation && isReports,
   );
@@ -296,7 +297,7 @@ export function useConsoleQueryState({
   );
   const report = useSafeQuery(
     engagement.report(currentEngagementId, responseLanguage),
-    () => api.report(currentEngagementId, { language: responseLanguage }) as Promise<ReportResponse>,
+    () => api.report(currentEngagementId, { language: responseLanguage, view: "latest" }) as Promise<ReportResponse>,
     hasEngagement && isReports,
   );
   const operatorIntake = useSafeQuery(
