@@ -1208,6 +1208,20 @@ class AgentWorkerDaemon:
         for run_id in sorted(run_ids):
             if not run_id:
                 continue
+            # A run agent that completed long ago with no successor is a
+            # finished run, not a parked one; do not keep re-advancing it.
+            run_agent_updated = max(
+                (
+                    _rows_latest_activity([row])
+                    for row in rows
+                    if isinstance(row, dict)
+                    and str(row.get("host_run_id") or "") == run_id
+                    and bool((row.get("metadata") or {}).get("host_stage_run_agent"))
+                ),
+                default=0.0,
+            )
+            if run_agent_updated and now - run_agent_updated > 900.0:
+                continue
             active = any(
                 isinstance(row, dict)
                 and str(row.get("host_run_id") or "") == run_id
@@ -1295,6 +1309,18 @@ class AgentWorkerDaemon:
         if not statuses <= terminal:
             print(f"[daemon] idle-advance {engagement_id}: non-terminal {sorted(statuses)}", flush=True)
             return
+        # A completed engagement with no recent task activity does not need a
+        # product-graph advance; running one after every restart serializes
+        # 60s+ graph:run calls across all old engagements and starves active
+        # runs.  Skip unless something changed in the last 10 minutes.
+        if not (statuses & {"ready", "running", "waiting_user"}):
+            latest_activity = _rows_latest_activity(rows)
+            if latest_activity and now - latest_activity > 600.0:
+                print(
+                    f"[daemon] idle-advance {engagement_id}: stale completed generation, skip",
+                    flush=True,
+                )
+                return
         # A generation that ended with only failures must not trigger an
         # endless advance loop (observed: the graph re-materialized the same
         # failed task every 120s, flooding logs and blocking progress).
@@ -1362,6 +1388,19 @@ class AgentWorkerDaemon:
     def _state_value(self, key: str) -> int:
         with self._lock:
             return int(getattr(self._state, key, 0) or 0)
+
+
+def _rows_latest_activity(rows: list[dict[str, Any]]) -> float:
+    """Latest updated_at (epoch) across task rows, 0 when unparsable."""
+    latest = 0.0
+    for row in rows:
+        raw = str(row.get("updated_at") or "")
+        try:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            latest = max(latest, dt.timestamp())
+        except Exception:
+            continue
+    return latest
 
 
 def _runtime_task_metadata(task: dict[str, Any]) -> dict[str, Any]:
