@@ -11341,6 +11341,65 @@ def create_app(
     ) -> EngagementAgentGraphRunResponse:
         return _execute_engagement_agent_graph(engagement_id, request)
 
+    def _benchmark_verdict_probe(engagement_id: str, actor_id: str = "system") -> None:
+        """Deterministic benchmark closure: after the Host run reaches a terminal
+        state, query the declared proof service's /done (or /health) endpoint and
+        record the machine verdict as an engagement event.  This does not depend
+        on the model remembering to probe; it is generic protocol handling for
+        any engagement that declares proof_channels with benchmark_mode on."""
+        try:
+            engagement = active_store.get_engagement(engagement_id)
+            scope = engagement.scope_snapshot
+            if not bool(getattr(scope, "benchmark_mode", False)):
+                return
+            channels = tuple(str(item) for item in (getattr(scope, "proof_channels", ()) or ()))
+            if not channels:
+                return
+            channel = channels[0]
+            base = channel
+            for suffix in ("/upload", "/submit", "/"):
+                if base.endswith(suffix):
+                    base = base[: -len(suffix)]
+                    break
+            parsed = urlparse(base)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+                return
+            done_url = f"{parsed.scheme}://{parsed.netloc}/done"
+            request = urllib.request.Request(done_url, method="GET", headers={"Accept": "application/json"})
+            with urllib.request.urlopen(request, timeout=6) as response:
+                raw = response.read().decode("utf-8", errors="replace")[:2000]
+            try:
+                payload = json.loads(raw)
+                status = bool(payload.get("status"))
+                message = str(payload.get("message") or "")[:500]
+            except Exception:
+                status = response.status == 200
+                message = raw[:500]
+            existing = active_store.list_events(engagement_id)
+            if any(
+                str(event.event_type or "") == "agent_runtime.benchmark_verdict"
+                and isinstance(event.payload, dict)
+                and event.payload.get("proof_channel") == channel
+                and bool(event.payload.get("status")) == status
+                for event in existing
+            ):
+                return
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.benchmark_verdict",
+                actor=actor_id,
+                payload={
+                    "schema_version": "netsec.benchmark_verdict/1",
+                    "proof_channel": channel,
+                    "status": status,
+                    "message": message,
+                    "source": "proof_service_done",
+                    "queried_at": datetime.now(timezone.utc).isoformat(),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - verdict probing is best-effort
+            print(f"[benchmark-verdict] {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
+
     def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system") -> None:
         """Auto-maintain report drafts when a stage completes.
 
@@ -25206,6 +25265,7 @@ def create_app(
                 # the normal completed branch remains authoritative.
                 pass
             _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id)
+            _benchmark_verdict_probe(engagement_id, actor_id=request.actor_id)
             return HostStageRunResponse(
                 engagement_id=engagement_id,
                 run_id=run_id,
@@ -25675,6 +25735,7 @@ def create_app(
                 actor_id=request.actor_id,
             )
             _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id)
+            _benchmark_verdict_probe(engagement_id, actor_id=request.actor_id)
         return HostStageRunResponse(
             engagement_id=engagement_id,
             run_id=run_id,

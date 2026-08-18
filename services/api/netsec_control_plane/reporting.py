@@ -116,7 +116,7 @@ def build_engagement_report(
         else None
     )
     report_sections = _localize_sections((
-        _summary_section(candidate_findings, host_validation_findings, events),
+        _summary_section(candidate_findings, host_validation_findings, events, host_runs=host_runs),
         *( (stage_reports_section,) if stage_reports_section is not None else () ),
         _scope_section(engagement.scope_snapshot),
         _asset_section(assets),
@@ -752,6 +752,7 @@ def _summary_section(
     candidate_findings: tuple[Any, ...],
     host_validation_findings: tuple[dict[str, Any], ...],
     events: tuple[AgentEvent, ...],
+    host_runs: tuple[Any, ...] = (),
 ) -> ReportSection:
     confirmed = len(host_validation_findings)
     highest = "none"
@@ -761,11 +762,20 @@ def _summary_section(
             highest = level
     for item in host_validation_findings:
         status = str(item.get("status") or "").lower()
-        if status in {"succeeded", "confirmed", "ok"} and _risk_rank("high") > _risk_rank(highest):
-            highest = "high"
+        refs = " ".join(str(ref) for ref in _strings_from_any(item.get("proof_refs")))
+        # completed tool-loop rows carry the same evidential weight as
+        # succeeded/confirmed; an L5 impact ref raises the ceiling to high.
+        if status in {"completed", "succeeded", "confirmed", "ok"}:
+            if "l5_impact" in refs:
+                if _risk_rank("high") > _risk_rank(highest):
+                    highest = "high"
+            elif _risk_rank("medium") > _risk_rank(highest):
+                highest = "medium"
     stages = {
-        "stage1_asm_completed": any(event.event_type == "web_surface.assessed" for event in events),
-        "stage2_host_started": any(
+        "stage1_asm_completed": bool(candidate_findings) or any(
+            event.event_type == "web_surface.assessed" for event in events
+        ),
+        "stage2_host_started": bool(host_runs) or any(
             event.event_type in {"host_run.created", "host_runs.prepared", "host_stage.materialized"} for event in events
         ),
     }
@@ -990,6 +1000,25 @@ def _judgement_section(scope: Any, events: tuple[AgentEvent, ...]) -> ReportSect
                     "summary": _compact_text(str(finding.get("summary") or ""), 400),
                 }
             )
+    for event in events:
+        if str(event.event_type or "") != "agent_runtime.benchmark_verdict":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        status = "completed" if bool(payload.get("status")) else "failed"
+        message = str(payload.get("message") or "")
+        verdict_summary = (
+            f"Machine verdict: {payload.get('status')} - {message}"
+            if message
+            else f"Machine verdict: {payload.get('status')}"
+        )
+        judgement_rows.append(
+            {
+                "task_id": "system:benchmark_verdict",
+                "status": status,
+                "proof_refs": [str(payload.get("proof_channel") or "")],
+                "summary": f"{verdict_summary} (source={payload.get('source')})",
+            }
+        )
     if not proof_channels and not judgement_rows:
         return ReportSection(
             section_id="judgement",
