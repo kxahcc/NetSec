@@ -294,7 +294,7 @@ Kali 控制面默认监听回环。Windows 浏览器通过 SSH tunnel 访问：`
 
 ### 19.3 模型和 API Key
 
-配置默认 Provider（LiteLLM）、Base URL、模型 ID 与 API Key，执行连接测试；需要时覆盖角色模型。API Key 写入 `runtime/secrets`，不回显。
+配置默认 Provider（LiteLLM）、Base URL、模型 ID 与 API Key，执行连接测试；需要时覆盖角色模型（含 Report Writer，建议用较强模型）。API Key 写入 `runtime/secrets`，不回显。
 
 ## 20. Web 检查 Knowledge 配置
 
@@ -362,7 +362,7 @@ curl -s -X POST http://127.0.0.1:8000/engagements -H 'Content-Type: application/
 
 ### 27.5 报告
 
-确认实时摘要 → 草稿 → 审核 → 最终报告；高等级结论可跳转 observation/evidence。
+确认实时摘要 → 确定性草稿 → Report Writer 生成双报告草稿（测试结果报告 / 过程审计报告，各自独立文档族）→ 审核 → 最终报告；报告页两个标签页均可正常加载与切换（live 报告带签名缓存，审计页懒加载）。高等级结论可跳转 observation/evidence。
 
 ### 27.6 Skill 沉淀和复用
 
@@ -451,7 +451,7 @@ curl -s -X POST http://127.0.0.1:8000/engagements -H 'Content-Type: application/
 | 治理 | RoE 拒绝越界动作，破坏性指数与回滚审计可见 |
 | 阶段门 | 不满足判据时任务停留本阶段并给出 blocker |
 | 恢复 | pause/continue/fork/resume/跨重启恢复全部通过 |
-| 报告 | 生命周期与证据跳转正确 |
+| 报告 | 生命周期与证据跳转正确；results/audit 双文档族独立；Report Writer 自动生成成熟草稿 |
 | 学习 | Experience Skill 与学习推荐可审核、可发布 |
 
 ## 36. 三条路径检查清单

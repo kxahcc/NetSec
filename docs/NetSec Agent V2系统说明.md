@@ -95,7 +95,7 @@ sequenceDiagram
     W->>LG: 提交节点观察
     LG->>LG: 推进后继节点（连续 advance）
     LG->>EJ: Evidence Judge 评审（聚焦证据子集）
-    LG->>R: 报告 Recovery 落库（mission 级草稿）
+    LG->>R: 报告 Recovery 收拢证据并触发 Report Writer（results/audit 双族草稿）
     R-->>W: 审核、提交、定稿
 ```
 
@@ -112,7 +112,7 @@ Web 界面由九个主要工作区组成：
 | 资产 | 审核候选资产、查看关系与 Web 攻击面、准备 Host Handoff、查看通道状态 |
 | Host | 查看主机阶段 L1-L5、Evidence Judge、Checkpoint、攻击链与恢复状态 |
 | 深测看板 | 运行分析总览（模型/Token/成本/工具统计/失败）、Span 链路回放、探测工作台、ChannelGraph：通道状态、难度与共享 blocker、Agent 位置、结构化转向（深测入口） |
-| 报告 | 统一输出（实时摘要）、创建草稿、审核与发布、版本管理与证据跳转 |
+| 报告 | 测试结果 / 审计详情双标签、创建草稿、审核与发布、Report Writer 自动生成、证据跳转 |
 | Knowledge | 维护文档、URL、检索索引、引用、最近索引运行和知识图谱 |
 | Skills | 管理技能插件、测试经验与学习推荐，向新任务加载 Skill |
 | 设置 | 配置模型、风险模式、数据后端、Embedding、MCP、工具环境、RoE、治理与自动化与运行统计 |
@@ -247,6 +247,7 @@ Host Mission 按单个批准目标隔离，使服务观察、漏洞假设、工�
 | Evidence Judge | 判断 attempted、candidate、validated、Command Primitive、L4 和 L5 |
 | Skill Distiller | 从成功任务提取可复用测试经验 |
 | Skill Reviewer | 辅助检查 Skill 的证据、脱敏、适用条件和发布质量 |
+| Report Writer | 基于证据 Dossier 与报告 schema 生成成熟的测试结果报告与过程审计报告；LLM 撰写，证据校验防编造 |
 
 所有角色可以继承默认模型，也可以在 Web 中配置独立 provider、模型和高级参数。模型调用统一经过 LiteLLM 路由。
 
@@ -410,12 +411,11 @@ MCP 用于接入系统外部的工具服务。默认 Kali 配置准备 GitHub Se
 | Evidence Judge 独立复核 | accepted 判定通过 artifact 复核（sha256+可读性）与 canary confirmed 校验，可选结构化差分 | 自动降级 needs_evidence 并记录原因 |
 | PoC 契约 | 声明输入与成功判据（canary/状态码/正则/长度/OOB），判据命中才升级 | 未命中保持候选，不进入报告 |
 
-报告生命周期为：`live_summary -> draft -> in_review -> final -> superseded`。报告草稿按 Mission 作用域持久化，与“审核与发布”面板默认视图一致；报告页的“统一输出”展示实时摘要，“创建草稿”把当前摘要固化为草稿进入审核生命周期，两者不是同一状态。最终报告包含 Scope、资产路径、Web Surface、Host 攻击链、Evidence、工具产物、修复建议和审计记录。报告是对持久 Evidence、资产关系、Handoff 和判定状态的阅读投影，避免模型在报告阶段重新解释事实。
+报告由专门的 **Report Writer 角色（报告生成 Agent）** 生成：Host 终态且证据同步后，系统自动将 `report_writer` 任务加入编排，daemon 认领执行。报告生成 Agent 接收受控的「证据 Dossier」（结构化 findings、证据索引、工具与成本统计、阶段时间线，不塞入全量事件），依据报告 schema 分两阶段由 LLM 撰写：**测试结果报告**（执行摘要、范围与授权、逐条漏洞发现含风险/CWE/影响/PoC/复现步骤/测试方式/证据引用/修复建议、Benchmark/CTF 判定反馈、修复建议汇总）与**过程审计报告**（过程概述、阶段时间线、模型调用/Token/缓存/耗时、工具调用统计、证据与产物、Host run 记录、Agent 动作与审计事件）。生成结果经证据校验器校验（证据引用必须存在于索引、风险枚举、无编造即留空），校验失败有界重试，最终回退确定性模板。
 
+结果报告与审计报告分别落在独立的 document 族（`results` / `audit`），各自走 `live_summary -> draft -> in_review -> final -> superseded` 生命周期；报告页用「测试报告 / 审计详情」两个标签页分别展示与审核发布。实时摘要随执行更新；阶段完成时系统先固化确定性草稿，Report Writer 再基于最终证据生成成熟草稿，人工审核后定稿，final 冻结 source 快照。
 
-报告页提供两个视图：**测试报告**（授权范围、攻击面、候选与确认发现、证明与判定反馈、修复建议）与**报告审计详情**（执行过程、阶段、时间与 Token 消耗、工具调用、事件流与证据引用）。实时摘要与持久化草稿/审核/发布版本仍按 Mission 管理；测试报告中不包含系统开发类内容，Benchmark/CTF 判定通道的提交反馈在“证明与判定”小节体现。
-
-报告分三级：ASM 任务报告、Host 任务报告、项目汇总报告；每一级拆「测试报告（结果）」与「审计详情（过程）」两视图。报告是持久化状态的事件投影：Agent 的证据/发现/判定驱动内容，实时摘要随执行更新；阶段完成后系统自动把实时摘要固化为草稿，人工审核后定稿，final 冻结 source 快照不再随测试变化。
+报告分三级：ASM 任务报告、Host 任务报告、项目汇总报告；每一级均拆「测试结果报告」与「过程审计报告」两形态。测试结果报告只包含漏洞结果与修复建议，不包含系统开发/测试过程内容；过程审计报告只包含执行、成本、工具与证据，两者由同一证据体系派生，保持可追溯一致。报告页 live 报告带签名缓存（约 10s），events 接口支持类型过滤，保证切换与加载即时性。
 ## 7. 关键设计亮点
 
 | 亮点 | 一句话说明 | 详细位置 |
