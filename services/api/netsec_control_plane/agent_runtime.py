@@ -24,6 +24,7 @@ AgentRuntimeRole = Literal[
     "skill_distiller",
     "skill_reviewer",
     "evidence_judge",
+    "report_writer",
     "subagent",
 ]
 AgentRuntimeTaskStatus = Literal[
@@ -53,6 +54,7 @@ AgentRuntimeWorkerKind = Literal[
     "skill_distiller",
     "skill_reviewer",
     "evidence_judge",
+    "report_writer",
     "subagent",
 ]
 
