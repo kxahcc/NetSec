@@ -141,7 +141,6 @@ def build_engagement_report(
                 response_language=response_language,
             ),
             _judgement_section(engagement.scope_snapshot, events),
-            _evidence_section(all_evidence_refs),
             _remediation_section(assessment, flow, response_language=response_language),
         ), response_language=response_language)
     metrics = {
@@ -445,6 +444,7 @@ def _safety_boundary(response_language: ResponseLanguage) -> tuple[str, ...]:
 
 
 _ZH_SECTION_TEXT: dict[str, tuple[str, str]] = {
+    "summary": ("测试结论", "确认发现、候选发现、最高风险等级与阶段进度。"),
     "scope": ("授权范围与边界", "Stage 1 和 Stage 2 共用的不可变授权快照。"),
     "assets": ("资产清单", "当前 Engagement 中发现、归一化和审批后的资产。"),
     "web_surface": ("Web 攻击面", "Web Asset Intelligence Agent 发现的 URL、技术栈、WAF/CDN 与入口信号。"),
@@ -455,7 +455,7 @@ _ZH_SECTION_TEXT: dict[str, tuple[str, str]] = {
     "host_evidence": ("Host 证据同步", "从 Host Agent run 同步回平台的证据包。"),
     "agent_actions": ("Agent 动作队列", "等待用户审批、重试、修复或恢复的 Agent 动作。"),
     "runtime_dispatch_decisions": ("运行时调度决策", "Agent Runtime dispatcher 对任务、阻塞点和重试机会的结构化判断。"),
-    "remediation": ("修复建议", "基于当前候选发现、证据和流程状态生成的修复与下一步建议。"),
+    "remediation": ("修复建议汇总", "基于当前候选发现、证据和流程状态生成的修复与下一步建议。"),
     "flow_state": ("流程状态", "两阶段 Agent 流程的当前阶段、阻塞点和推荐动作。"),
     "readiness": ("就绪度", "迁移到 Kali 或进入真实工具/模型执行前的就绪检查。"),
     "conformance": ("实现符合度", "当前实现与 V2 成熟 Agent 目标之间的符合度、差距和下一步。"),
@@ -2201,6 +2201,17 @@ def _markdown_section(section: ReportSection, *, response_language: ResponseLang
         return lines
     if section.section_id == "vulnerability_findings":
         return _markdown_findings_blocks(section, response_language=response_language)
+    if section.section_id == "summary" and response_language == "zh-CN" and section.items:
+        row = section.items[0]
+        lines.extend([
+            f"- 确认发现：{row.get('confirmed_finding_count', 0)} 项",
+            f"- 候选发现：{row.get('candidate_finding_count', 0)} 项",
+            f"- 最高风险等级：{row.get('highest_risk_level', 'none')}",
+            f"- Stage 1 ASM 已完成：{'是' if row.get('stage1_asm_completed') else '否'}",
+            f"- Stage 2 Host 已启动：{'是' if row.get('stage2_host_started') else '否'}",
+            "",
+        ])
+        return lines
     keys = _section_keys(section.items)
     lines.append(_markdown_table(keys, section.items))
     lines.append("")

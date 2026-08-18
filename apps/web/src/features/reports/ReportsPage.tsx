@@ -124,19 +124,13 @@ export function ReportsPage({
             key: "report",
             label: L("generated.testReport"),
             children: (
-              <div className="report-tab-grid">
-                <ReportLifecyclePanel
-                  engagementId={currentEngagementId}
-                  missionId={selectedMissionId}
-                  conversationId={selectedConversationId}
-                  reportScope={reportScope}
-                  responseLanguage={responseLanguage}
-                  liveReport={liveReport}
-                  onSelectReport={selectLifecycleReport}
-                  reportKind="results"
-                />
-                <ReportPanel {...reportProps} report={selectedLifecycleReport || liveReport} group="report" />
-              </div>
+              <ResultsReportTab
+                engagementId={currentEngagementId}
+                missionId={selectedMissionId}
+                conversationId={selectedConversationId}
+                reportScope={reportScope}
+                responseLanguage={responseLanguage}
+              />
             ),
           },
           {
@@ -159,6 +153,52 @@ export function ReportsPage({
     </>
   );
 }
+
+function ResultsReportTab({
+  engagementId,
+  missionId,
+  conversationId,
+  reportScope,
+  responseLanguage,
+}: {
+  engagementId: string;
+  missionId: string;
+  conversationId: string;
+  reportScope: "mission" | "engagement";
+  responseLanguage: string;
+}) {
+  const results = useQuery({
+    queryKey: ["netsec", "reports", "results-latest", reportScope, engagementId, missionId, conversationId, responseLanguage],
+    queryFn: () =>
+      (reportScope === "engagement"
+        ? api.report(engagementId, { language: responseLanguage, view: "latest", kind: "results" })
+        : api.missionReport(missionId, {
+            language: responseLanguage,
+            conversationId,
+            view: "latest",
+            kind: "results",
+          })) as Promise<ReportResponse>,
+    enabled: Boolean(reportScope === "engagement" ? engagementId : (missionId || conversationId)),
+  });
+  const [selected, setSelected] = useState<ReportResponse | null>(null);
+  const report = selected || results.data || null;
+  return (
+    <div className="report-tab-grid">
+      <ReportLifecyclePanel
+        engagementId={engagementId}
+        missionId={missionId}
+        conversationId={conversationId}
+        reportScope={reportScope}
+        responseLanguage={responseLanguage}
+        liveReport={report}
+        onSelectReport={setSelected}
+        reportKind="results"
+      />
+      <ReportPanel {...({ report, responseLanguage } as ReportPanelProps)} report={report} group="report" />
+    </div>
+  );
+}
+
 
 function AuditReportTab({
   engagementId,
@@ -190,7 +230,8 @@ function AuditReportTab({
           })) as Promise<ReportResponse>,
     enabled: Boolean(reportScope === "engagement" ? engagementId : (missionId || conversationId)),
   });
-  const report = audit.data || null;
+  const [selected, setSelected] = useState<ReportResponse | null>(null);
+  const report = selected || audit.data || null;
   return (
     <div className="report-tab-grid">
       <ReportLifecyclePanel
@@ -200,7 +241,7 @@ function AuditReportTab({
         reportScope={reportScope}
         responseLanguage={responseLanguage}
         liveReport={report}
-        onSelectReport={() => undefined}
+        onSelectReport={setSelected}
         reportKind="audit"
       />
       <ReportPanel {...({ report, responseLanguage } as ReportPanelProps)} report={report} group="audit" />
