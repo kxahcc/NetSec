@@ -11738,7 +11738,10 @@ def create_app(
                 "Rules: write for business/operations readers; use ONLY dossier facts; never invent findings, "
                 "severities, PoCs or evidence; do NOT show internal identifiers (finding_id, evidence_id, "
                 "task_id, eng_..., host_stage...); avoid log-like tables; keep technical terms such as CWE, "
-                "PoC, HTTP methods in English where conventional."
+                "PoC, HTTP methods in English where conventional. For EVERY finding write a Chinese title "
+                "(keep technical tokens such as /proxy, SSRF); derive the PoC strictly from the dossier's "
+                "reproduction command/request fragment (curl, Host header) when present, otherwise state "
+                "\"no standalone PoC; see reproduction steps\"."
             )
             user = "可用事实（请只使用这些内容）：\n" + _json_dumps_readable(_readable_results_dossier(dossier))
             required = ["## 执行摘要", "## 范围与授权", "## 漏洞发现", "## 判定反馈", "## 修复建议汇总"]
