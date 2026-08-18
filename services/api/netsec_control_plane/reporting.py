@@ -121,8 +121,8 @@ def build_engagement_report(
         _scope_section(engagement.scope_snapshot),
         _asset_section(assets),
         _web_surface_section(assessment),
-        _finding_section(candidate_findings, response_language),
-        _host_validation_section(events),
+        _finding_section(candidate_findings, response_language, host_validation_findings=host_validation_findings),
+        _host_validation_section(events, candidate_findings=candidate_findings),
         _judgement_section(engagement.scope_snapshot, events),
         _evidence_section(all_evidence_refs),
         _remediation_section(assessment, flow, response_language=response_language),
@@ -855,7 +855,59 @@ def _process_stats_section(events: tuple[AgentEvent, ...]) -> ReportSection:
     )
 
 
-def _finding_section(findings: tuple[Any, ...], response_language: ResponseLanguage = "en-US") -> ReportSection:
+def _candidate_host_proof_refs(
+    finding: Any,
+    host_validation_findings: tuple[dict[str, Any], ...],
+) -> list[str]:
+    """Return Host proof refs that cite this candidate finding."""
+    finding_id = str(getattr(finding, "finding_id", "") or "")
+    title = str(getattr(finding, "title", "") or "")
+    refs: list[str] = []
+    for row in host_validation_findings:
+        for ref in _strings_from_any(row.get("proof_refs")):
+            if finding_id and (ref == finding_id or ref.endswith(f":{finding_id}") or finding_id in ref):
+                refs.append(ref)
+            elif title and title in ref:
+                refs.append(ref)
+    return list(dict.fromkeys(refs))[:8]
+
+
+def _candidate_verified_by_host(
+    finding: Any,
+    host_validation_findings: tuple[dict[str, Any], ...],
+) -> bool:
+    refs = _candidate_host_proof_refs(finding, host_validation_findings)
+    return any("l4_control" in ref or "l5_impact" in ref or "command_primitive" in ref for ref in refs)
+
+
+def _finding_poc_from_host_validation(
+    finding: Any,
+    host_validation_findings: tuple[dict[str, Any], ...],
+) -> str:
+    """Extract a bounded PoC/request snippet from Host validation summaries that
+    cite this candidate.  Empty when no Host proof recorded the request."""
+    refs = _candidate_host_proof_refs(finding, host_validation_findings)
+    if not refs:
+        return ""
+    for row in host_validation_findings:
+        if not any(r in _strings_from_any(row.get("proof_refs")) for r in refs):
+            continue
+        summary = str(row.get("summary") or "")
+        lines = [
+            line.strip()
+            for line in summary.splitlines()
+            if any(token in line for token in ("GET ", "POST ", "Host:", "Cookie:", "curl ", "sqlmap", "ffuf", "payload", "/vulnerabilities/", "url="))
+        ]
+        if lines:
+            return _compact_text(" | ".join(lines), 500)
+    return ""
+
+
+def _finding_section(
+    findings: tuple[Any, ...],
+    response_language: ResponseLanguage = "en-US",
+    host_validation_findings: tuple[dict[str, Any], ...] = (),
+) -> ReportSection:
     return ReportSection(
         section_id="web_findings",
         title="Web security findings",
@@ -876,11 +928,13 @@ def _finding_section(findings: tuple[Any, ...], response_language: ResponseLangu
                     "test_command": str((finding.validation_plan or {}).get("command") or ""),
                     "description": _finding_description(finding, response_language),
                     "impact": _impact_for_category(finding.category, response_language),
-                    "poc": "",
-                    "repro": "",
+                    "poc": _finding_poc_from_host_validation(finding, host_validation_findings),
+                    "repro": str((finding.validation_plan or {}).get("command") or ""),
                     "remediation": _remediation_for_category(finding.category, response_language),
                     "evidence_ids": [ref.evidence_id for ref in finding.evidence_refs],
                     "artifact_uris": [ref.artifact_uri for ref in finding.evidence_refs if ref.artifact_uri],
+                    "verified_by_host": _candidate_verified_by_host(finding, host_validation_findings),
+                    "host_proof_refs": _candidate_host_proof_refs(finding, host_validation_findings),
                 }
                 for finding in findings
             ]
@@ -888,7 +942,10 @@ def _finding_section(findings: tuple[Any, ...], response_language: ResponseLangu
     )
 
 
-def _host_validation_findings(events: tuple[AgentEvent, ...]) -> tuple[dict[str, Any], ...]:
+def _host_validation_findings(
+    events: tuple[AgentEvent, ...],
+    candidate_findings: tuple[Any, ...] = (),
+) -> tuple[dict[str, Any], ...]:
     """Extract Stage 2 validated proof refs (L3/command primitive/L4/L5) from
     tool-loop turns so a successful Host run surfaces its verified findings
     in the report instead of only showing Stage 1 candidates."""
@@ -916,22 +973,76 @@ def _host_validation_findings(events: tuple[AgentEvent, ...]) -> tuple[dict[str,
         if not refs:
             continue
         summary = str(payload.get("summary") or payload.get("thought_summary") or "")
-        items.append(
-            {
-                "task_id": str(payload.get("task_id") or ""),
-                "status": str(payload.get("status") or ""),
-                "channel": ",".join(dict.fromkeys(channels)),
-                "proof_refs": refs,
-                "evidence_refs": _strings_from_any(payload.get("evidence_ref_ids") or payload.get("evidence_refs")),
-                "artifact_uris": _strings_from_any(payload.get("artifact_uris") or payload.get("tool_result_resource_refs")),
-                "summary": _compact_text(summary, 600),
-            }
-        )
+        row: dict[str, Any] = {
+            "task_id": str(payload.get("task_id") or ""),
+            "status": str(payload.get("status") or ""),
+            "channel": ",".join(dict.fromkeys(channels)),
+            "proof_refs": refs,
+            "evidence_refs": _strings_from_any(payload.get("evidence_ref_ids") or payload.get("evidence_refs")),
+            "artifact_uris": _strings_from_any(payload.get("artifact_uris") or payload.get("tool_result_resource_refs")),
+            "summary": _compact_text(summary, 600),
+            "poc": _host_validation_poc(summary),
+            "repro": _compact_text(summary, 400),
+        }
+        _enrich_host_validation_from_candidates(row, refs, candidate_findings)
+        items.append(row)
     return tuple(items)
 
 
-def _host_validation_section(events: tuple[AgentEvent, ...]) -> ReportSection:
-    findings = _host_validation_findings(events)
+def _host_validation_poc(summary: str) -> str:
+    """Bounded PoC/request snippet from a Host validation summary (fact-only)."""
+    lines = [
+        line.strip()
+        for line in summary.splitlines()
+        if any(token in line for token in ("GET ", "POST ", "Host:", "Cookie:", "curl ", "sqlmap", "ffuf", "payload", "/vulnerabilities/", "url="))
+    ]
+    return _compact_text(" | ".join(lines), 500) if lines else ""
+
+
+def _enrich_host_validation_from_candidates(
+    row: dict[str, Any],
+    refs: list[str],
+    candidate_findings: tuple[Any, ...],
+) -> None:
+    matched = None
+    for ref in refs:
+        candidate = next(
+            (
+                item
+                for item in candidate_findings
+                if str(getattr(item, "finding_id", "") or "") in ref
+                or str(getattr(item, "title", "") or "") in ref
+            ),
+            None,
+        )
+        if candidate is not None:
+            matched = candidate
+            break
+    if matched is not None:
+        row["finding_id"] = str(getattr(matched, "finding_id", "") or "")
+        row["title"] = str(getattr(matched, "title", "") or "")
+        row["category"] = str(getattr(matched, "category", "") or "")
+        row["cwe"] = _cwe_for_category(str(getattr(matched, "category", "") or ""))
+        row["risk_level"] = _risk_level(str(getattr(matched, "severity_signal", "") or ""))
+        row["target"] = str(getattr(matched, "url", "") or "")
+        row["param"] = str(getattr(matched, "param", "") or "")
+        row["method"] = str(getattr(matched, "method", "") or "")
+    else:
+        row["finding_id"] = refs[0] if refs else ""
+        row["title"] = row.get("summary", "")[:80]
+        row["category"] = ""
+        row["cwe"] = ""
+        row["risk_level"] = "medium" if any("l5_impact" in ref for ref in refs) else "info"
+        row["target"] = ""
+        row["param"] = ""
+        row["method"] = ""
+
+
+def _host_validation_section(
+    events: tuple[AgentEvent, ...],
+    candidate_findings: tuple[Any, ...] = (),
+) -> ReportSection:
+    findings = _host_validation_findings(events, candidate_findings=candidate_findings)
     if not findings:
         return ReportSection(
             section_id="host_validation",
