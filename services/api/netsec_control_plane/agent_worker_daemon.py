@@ -408,6 +408,23 @@ class AgentWorkerDaemon:
         engagements_payload = client.get_json("/engagements")
         engagements = engagements_payload.get("engagements") if isinstance(engagements_payload, dict) else []
         rows = [item for item in engagements if isinstance(item, dict)] if isinstance(engagements, list) else []
+        # Active runs first: a ready/running Host run must never wait behind a
+        # long tail of old/completed engagements whose snapshot rebuilds
+        # serialize the whole poll cycle.  Completed engagements are still
+        # processed (idle advance / lease reap) but only after active work.
+        _ACTIVE_PHASES = {
+            "stage2_handoff", "web_surface_assessment", "host_pentest_running",
+            "host_run_review", "reporting",
+        }
+
+        def _activity_key(row: dict[str, Any]) -> tuple[int, int, str]:
+            metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
+            running = int(metrics.get("running_host_run_count") or 0)
+            phase = str(row.get("current_phase") or "")
+            active = running > 0 or phase in _ACTIVE_PHASES
+            return (0 if active else 1, -running, str(row.get("created_at") or ""))
+
+        rows.sort(key=_activity_key)
         self._set_state(
             status="running",
             last_poll_at=_utc_now(),
