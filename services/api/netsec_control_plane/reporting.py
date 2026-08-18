@@ -48,6 +48,7 @@ class EngagementReportResponse(BaseModel):
     schema_version: str = Field(default=REPORT_SCHEMA_VERSION)
     engagement_id: str
     report_level: Literal["mission_asm", "mission_host", "project"] = "project"
+    report_kind: Literal["results", "audit"] = "results"
     aggregates_from: tuple[str, ...] = Field(default_factory=tuple)
     mission_id: str = ""
     conversation_id: str = ""
@@ -93,6 +94,7 @@ def build_engagement_report(
     conformance: ConformanceReportResponse | None = None,
     response_language: ResponseLanguage = "en-US",
     report_level: Literal["mission_asm", "mission_host", "project"] = "project",
+    report_kind: Literal["results", "audit"] = "results",
     aggregates_from: tuple[str, ...] = (),
     child_mission_reports: tuple[dict[str, Any], ...] = (),
     mission_id: str = "",
@@ -115,46 +117,33 @@ def build_engagement_report(
         if report_level == "project" and child_mission_reports
         else None
     )
-    report_sections = _localize_sections((
-        _summary_section(candidate_findings, host_validation_findings, events, host_runs=host_runs),
-        *( (stage_reports_section,) if stage_reports_section is not None else () ),
-        _scope_section(engagement.scope_snapshot),
-        _asset_section(assets),
-        _web_surface_section(assessment),
-        _finding_section(candidate_findings, response_language, host_validation_findings=host_validation_findings),
-        _host_validation_section(events, candidate_findings=candidate_findings),
-        _judgement_section(engagement.scope_snapshot, events),
-        _evidence_section(all_evidence_refs),
-        _remediation_section(assessment, flow, response_language=response_language),
-    ), response_language=response_language)
-    audit_sections = _localize_sections((
-        _host_run_section(host_runs, events=events, host_syncs_by_run=host_syncs_by_run),
-        _host_tool_runtime_section(host_runs, events=events),
-        _host_evidence_section(host_evidence_syncs),
-        _agent_action_section(agent_actions),
-        _runtime_dispatch_decision_section(dispatch_decisions),
-        _flow_section(flow, response_language=response_language),
-        _readiness_section(readiness, response_language=response_language),
-        _process_stats_section(events),
-        _audit_section(events),
-    ), response_language=response_language)
-    sections = tuple(
-        section.model_copy(update={"group": "audit"})
-        for section in (*report_sections, *audit_sections)
-        if section.section_id in {
-            "host_runs", "host_tool_runtime", "host_evidence", "agent_actions",
-            "runtime_dispatch_decisions", "flow_state", "readiness", "process_stats", "audit",
-        }
-    )
-    # System-development content (conformance) is deliberately excluded from
-    # the product report; it stays in the developer diagnostics workspace.
-    sections = (
-        *(section for section in report_sections if section.section_id not in {
-            "host_runs", "host_tool_runtime", "host_evidence", "agent_actions",
-            "runtime_dispatch_decisions", "flow_state", "readiness", "audit",
-        }),
-        *sections,
-    )
+    if report_kind == "audit":
+        sections = _localize_sections((
+            _process_timeline_section(events),
+            _process_stats_section(events),
+            _host_run_section(host_runs, events=events, host_syncs_by_run=host_syncs_by_run),
+            _host_tool_runtime_section(host_runs, events=events),
+            _host_evidence_section(host_evidence_syncs),
+            _agent_action_section(agent_actions),
+            _runtime_dispatch_decision_section(dispatch_decisions),
+            _audit_section(events),
+        ), response_language=response_language)
+    else:
+        sections = _localize_sections((
+            _summary_section(candidate_findings, host_validation_findings, events, host_runs=host_runs),
+            *( (stage_reports_section,) if stage_reports_section is not None else () ),
+            _scope_section(engagement.scope_snapshot),
+            _asset_section(assets),
+            _web_surface_section(assessment),
+            _vulnerability_findings_section(
+                candidate_findings,
+                host_validation_findings,
+                response_language=response_language,
+            ),
+            _judgement_section(engagement.scope_snapshot, events),
+            _evidence_section(all_evidence_refs),
+            _remediation_section(assessment, flow, response_language=response_language),
+        ), response_language=response_language)
     metrics = {
         **{key: value for key, value in flow.get("metrics", {}).items() if isinstance(value, (int, bool, str))},
         "event_count": len(events),
@@ -209,14 +198,25 @@ def build_engagement_report(
             "sections": [section.model_dump(mode="json") for section in sections],
         }
     )
-    title = mission_title or (
-        f"NetSec Agent V2 测试报告：{engagement.engagement_id}"
-        if response_language == "zh-CN"
-        else f"NetSec Agent V2 Engagement Report: {engagement.engagement_id}"
-    )
+    project_name = (engagement.scope_snapshot.title or "").strip() or engagement.engagement_id
+    raw_mission_title = (mission_title or "").strip()
+    base_title = raw_mission_title or project_name
+    if report_kind == "audit":
+        title = (
+            f"{base_title} 过程审计报告"
+            if response_language == "zh-CN"
+            else f"{base_title} Process Audit Report"
+        )
+    else:
+        title = (
+            f"{base_title} 测试报告"
+            if response_language == "zh-CN"
+            else f"{base_title} Test Report"
+        )
     response = EngagementReportResponse(
         engagement_id=engagement.engagement_id,
         report_level=report_level,
+        report_kind=report_kind,
         aggregates_from=aggregates_from,
         mission_id=mission_id,
         conversation_id=conversation_id,
@@ -901,6 +901,177 @@ def _finding_poc_from_host_validation(
         if lines:
             return _compact_text(" | ".join(lines), 500)
     return ""
+
+
+_ZH_RISK_LABELS = {
+    "critical": "严重",
+    "high": "高",
+    "medium": "中",
+    "low": "低",
+    "info": "信息",
+    "none": "无",
+}
+
+_ZH_CATEGORY_LABELS = {
+    "sqli": "SQL 注入",
+    "xss": "跨站脚本",
+    "rce": "命令注入/远程代码执行",
+    "ssrf": "服务端请求伪造",
+    "file_upload": "文件上传",
+    "file_inclusion": "文件包含",
+    "csrf": "跨站请求伪造",
+    "auth": "认证/弱口令",
+    "brute_force": "暴力破解",
+    "weak_session": "弱会话",
+    "captcha": "验证码绕过",
+    "csp": "CSP 绕过",
+    "open_redirect": "开放重定向",
+    "info_disclosure": "信息泄露",
+    "information_disclosure": "信息泄露",
+    "security_misconfiguration": "安全配置",
+    "misconfiguration": "安全配置",
+    "access_control": "访问控制",
+    "login-interface": "登录入口",
+    "api-endpoint": "API 端点",
+    "content_discovery": "内容发现",
+}
+
+
+def _zh_risk_label(level: str) -> str:
+    return _ZH_RISK_LABELS.get(str(level or "").lower(), str(level or ""))
+
+
+def _zh_category_label(category: str) -> str:
+    key = str(category or "").strip()
+    if key in _ZH_CATEGORY_LABELS:
+        return _ZH_CATEGORY_LABELS[key]
+    normalized = key.lower().replace("-", "_").replace(" ", "_")
+    if normalized in _ZH_CATEGORY_LABELS:
+        return _ZH_CATEGORY_LABELS[normalized]
+    return key or "其他"
+
+
+def _candidate_finding_row(
+    finding: Any,
+    response_language: ResponseLanguage,
+    host_validation_findings: tuple[dict[str, Any], ...],
+) -> dict[str, Any]:
+    return {
+        "finding_id": getattr(finding, "finding_id", "") or "",
+        "title": str(getattr(finding, "title", "") or ""),
+        "category": str(getattr(finding, "category", "") or ""),
+        "category_label": _zh_category_label(str(getattr(finding, "category", "") or "")),
+        "cwe": _cwe_for_category(str(getattr(finding, "category", "") or "")),
+        "risk_level": _risk_level(str(getattr(finding, "severity_signal", "") or "")),
+        "risk_label": _zh_risk_label(_risk_level(str(getattr(finding, "severity_signal", "") or ""))),
+        "target": str(getattr(finding, "url", "") or ""),
+        "param": str(getattr(finding, "param", "") or ""),
+        "method": str(getattr(finding, "method", "") or ""),
+        "description": _finding_description(finding, response_language),
+        "impact": _impact_for_category(str(getattr(finding, "category", "") or ""), response_language),
+        "poc": _finding_poc_from_host_validation(finding, host_validation_findings),
+        "repro": str((getattr(finding, "validation_plan", None) or {}).get("command") or ""),
+        "test_tool": str((getattr(finding, "validation_plan", None) or {}).get("tool") or ""),
+        "test_command": str((getattr(finding, "validation_plan", None) or {}).get("command") or ""),
+        "remediation": _remediation_for_category(str(getattr(finding, "category", "") or ""), response_language),
+        "evidence_ids": [ref.evidence_id for ref in (getattr(finding, "evidence_refs", None) or ())],
+        "artifact_uris": [ref.artifact_uri for ref in (getattr(finding, "evidence_refs", None) or ()) if ref.artifact_uri],
+        "verified": _candidate_verified_by_host(finding, host_validation_findings),
+        "host_proof_refs": _candidate_host_proof_refs(finding, host_validation_findings),
+    }
+
+
+def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) -> dict[str, Any]:
+    category = str(row.get("category") or "")
+    return {
+        "finding_id": str(row.get("finding_id") or ""),
+        "title": str(row.get("title") or ""),
+        "category": category,
+        "category_label": _zh_category_label(category),
+        "cwe": str(row.get("cwe") or _cwe_for_category(category)),
+        "risk_level": str(row.get("risk_level") or "info"),
+        "risk_label": _zh_risk_label(str(row.get("risk_level") or "info")),
+        "target": str(row.get("target") or ""),
+        "param": str(row.get("param") or ""),
+        "method": str(row.get("method") or ""),
+        "description": str(row.get("summary") or "")[:300],
+        "impact": _impact_for_category(category, response_language),
+        "poc": str(row.get("poc") or ""),
+        "repro": str(row.get("repro") or ""),
+        "test_tool": "",
+        "test_command": "",
+        "remediation": _remediation_for_category(category, response_language),
+        "evidence_ids": list(_strings_from_any(row.get("evidence_refs"))),
+        "artifact_uris": list(_strings_from_any(row.get("artifact_uris"))),
+        "verified": True,
+        "host_proof_refs": list(_strings_from_any(row.get("proof_refs"))),
+    }
+
+
+def _vulnerability_findings_section(
+    candidate_findings: tuple[Any, ...],
+    host_validation_findings: tuple[dict[str, Any], ...],
+    response_language: ResponseLanguage = "en-US",
+) -> ReportSection:
+    zh = response_language == "zh-CN"
+    rows: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for row in host_validation_findings:
+        if str(row.get("status") or "").lower() not in {"completed", "succeeded", "confirmed", "ok"}:
+            continue
+        if not str(row.get("title") or "").strip():
+            continue
+        key = (str(row.get("category") or "").lower(), str(row.get("target") or "").lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append(_host_finding_row(row, response_language))
+    for finding in candidate_findings:
+        key = (str(getattr(finding, "category", "") or "").lower(), str(getattr(finding, "url", "") or "").lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append(_candidate_finding_row(finding, response_language, host_validation_findings))
+    rows.sort(key=lambda item: -_risk_rank(str(item.get("risk_level") or "info")))
+    confirmed = sum(1 for item in rows if item.get("verified"))
+    return ReportSection(
+        section_id="vulnerability_findings",
+        title=("漏洞发现" if zh else "Vulnerability findings"),
+        summary=(
+            f"共 {len(rows)} 项发现，其中 {confirmed} 项已通过 Host 验证。"
+            if zh
+            else f"{len(rows)} finding(s); {confirmed} verified by the Host proof loop."
+        ),
+        items=_bounded_items(tuple(rows)),
+    )
+
+
+def _process_timeline_section(events: tuple[AgentEvent, ...]) -> ReportSection:
+    rows: list[dict[str, Any]] = []
+    for event in events:
+        if event.event_type not in {"agent_runtime.host_stage_run_completed", "agent_runtime.host_stage_tool_loop_progress"}:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        rows.append(
+            {
+                "node": str(payload.get("entrypoint") or payload.get("host_stage_node") or ""),
+                "status": str(payload.get("status") or ""),
+                "executed_node_ids": list(_strings_from_any(payload.get("executed_node_ids")))[:12],
+                "observed_at": event.created_at.isoformat(),
+            }
+        )
+    if not rows:
+        return ReportSection(
+            section_id="process_timeline",
+            title="过程时间线" if False else "Process timeline",
+            summary="No stage timeline events recorded yet.",
+        )
+    return ReportSection(
+        section_id="process_timeline",
+        title="Process timeline",
+        summary="Host stage advancement timeline (node, status and executed node ids).",
+        items=_bounded_items(tuple(rows[:40])),
+    )
 
 
 def _finding_section(
@@ -1924,7 +2095,14 @@ def _markdown_report(report: EngagementReportResponse) -> str:
         report.executive_summary,
         "",
         *(
-            ["## 发现叙述" if zh else "## Findings narrative", "", report.narrative, ""]
+            [
+                ("## 漏洞总述" if zh else "## Vulnerability overview")
+                if report.report_kind != "audit"
+                else ("## 过程概述" if zh else "## Process overview"),
+                "",
+                report.narrative,
+                "",
+            ]
             if report.narrative
             else []
         ),
@@ -1947,6 +2125,69 @@ def _report_model_label(metrics: dict[str, Any]) -> str:
     return provider or model
 
 
+def _markdown_findings_blocks(
+    section: ReportSection,
+    *,
+    response_language: ResponseLanguage = "en-US",
+) -> list[str]:
+    zh = response_language == "zh-CN"
+    lines: list[str] = []
+    for item in section.items:
+        title = str(item.get("title") or item.get("category_label") or item.get("finding_id") or "finding")
+        risk = str(item.get("risk_label") or item.get("risk_level") or "")
+        category = str(item.get("category_label") or item.get("category") or "")
+        cwe = str(item.get("cwe") or "")
+        verified = bool(item.get("verified"))
+        lines.extend([
+            f"### {title}",
+            "",
+        ])
+        if zh:
+            status = "已验证" if verified else "候选"
+            lines.append(f"- 风险等级：{risk}  |  状态：{status}")
+            if category or cwe:
+                lines.append(f"- 类别/CWE：{category}{' / ' + cwe if cwe else ''}")
+            if item.get("target"):
+                lines.append(f"- 目标：{item.get('target')}{' (' + str(item.get('method') or '') + ')' if item.get('method') else ''}")
+            if item.get("param"):
+                lines.append(f"- 参数：{item.get('param')}")
+            if item.get("impact"):
+                lines.append(f"- 影响：{item.get('impact')}")
+            if item.get("repro"):
+                lines.append(f"- 复现步骤：`{item.get('repro')}`")
+            if item.get("poc"):
+                lines.append(f"- PoC：`{item.get('poc')}`")
+            if item.get("test_tool") or item.get("test_command"):
+                lines.append(f"- 测试方式：{item.get('test_tool') or ''}{' — ' + str(item.get('test_command')) if item.get('test_command') else ''}")
+            if item.get("evidence_ids"):
+                lines.append(f"- 证据：{', '.join(map(str, item.get('evidence_ids')[:8]))}")
+            if item.get("remediation"):
+                lines.append(f"- 修复建议：{item.get('remediation')}")
+        else:
+            status = "verified" if verified else "candidate"
+            lines.append(f"- Risk: {risk} | Status: {status}")
+            if category or cwe:
+                lines.append(f"- Category/CWE: {category}{' / ' + cwe if cwe else ''}")
+            if item.get("target"):
+                lines.append(f"- Target: {item.get('target')}{' (' + str(item.get('method') or '') + ')' if item.get('method') else ''}")
+            if item.get("param"):
+                lines.append(f"- Parameter: {item.get('param')}")
+            if item.get("impact"):
+                lines.append(f"- Impact: {item.get('impact')}")
+            if item.get("repro"):
+                lines.append(f"- Reproduction: `{item.get('repro')}`")
+            if item.get("poc"):
+                lines.append(f"- PoC: `{item.get('poc')}`")
+            if item.get("test_tool") or item.get("test_command"):
+                lines.append(f"- Test method: {item.get('test_tool') or ''}{' - ' + str(item.get('test_command')) if item.get('test_command') else ''}")
+            if item.get("evidence_ids"):
+                lines.append(f"- Evidence: {', '.join(map(str, item.get('evidence_ids')[:8]))}")
+            if item.get("remediation"):
+                lines.append(f"- Remediation: {item.get('remediation')}")
+        lines.append("")
+    return lines
+
+
 def _markdown_section(section: ReportSection, *, response_language: ResponseLanguage = "en-US") -> list[str]:
     lines = [
         f"## {section.title}",
@@ -1957,6 +2198,8 @@ def _markdown_section(section: ReportSection, *, response_language: ResponseLang
     if not section.items:
         lines.extend(["暂无记录。", ""] if response_language == "zh-CN" else ["No items recorded.", ""])
         return lines
+    if section.section_id == "vulnerability_findings":
+        return _markdown_findings_blocks(section, response_language=response_language)
     keys = _section_keys(section.items)
     lines.append(_markdown_table(keys, section.items))
     lines.append("")

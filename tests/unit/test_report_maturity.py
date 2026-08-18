@@ -83,7 +83,7 @@ def test_project_report_stage_rollup_and_narrative_fallback(monkeypatch) -> None
     draft_payload = draft.json()
     assert draft_payload["lifecycle_status"] == "draft"
     assert draft_payload["narrative"]
-    assert "Findings narrative" in draft_payload["markdown"]
+    assert "Vulnerability overview" in draft_payload["markdown"]
 
 
 
@@ -239,6 +239,6 @@ def test_host_mission_report_includes_web_assessment_context(monkeypatch) -> Non
     payload = live.json()
     sections = {section["section_id"]: section for section in payload["sections"]}
     assert "web_surface" in sections, list(sections)
-    assert "web_findings" in sections, list(sections)
+    assert "vulnerability_findings" in sections, list(sections)
     assert any("www.example.test" in str(item) for item in sections["web_surface"]["items"])
     assert payload["metrics"].get("model_provider") or payload["metrics"].get("model")

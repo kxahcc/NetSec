@@ -31,6 +31,7 @@ export const MODEL_AGENT_ROLES: ModelAgentRole[] = [
   "skill_distiller",
   "skill_reviewer",
   "evidence_judge",
+  "report_writer",
 ];
 
 export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
@@ -242,6 +243,7 @@ export const ROLE_LABELS: Record<ModelAgentRole, string> = {
   skill_distiller: "Skill Distiller",
   skill_reviewer: "Skill Reviewer",
   evidence_judge: "Evidence Judge",
+  report_writer: "Report Writer",
 };
 
 export function roleLabel(role: ModelAgentRole, L: Localizer) {

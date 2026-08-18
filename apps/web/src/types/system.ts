@@ -209,7 +209,8 @@ export type ModelAgentRole =
   | "knowledge"
   | "skill_distiller"
   | "skill_reviewer"
-  | "evidence_judge";
+  | "evidence_judge"
+  | "report_writer";
 
 
 export interface ModelPricingEntry {

@@ -77,6 +77,7 @@ class ReportDraftRequest(BaseModel):
     note: str = Field(default="", max_length=2000)
     response_language: Literal["zh-CN", "en-US"] = "en-US"
     conversation_id: str = Field(default="", max_length=180)
+    report_kind: Literal["results", "audit"] = "results"
 
 
 class ReportReviewRequest(BaseModel):
@@ -91,8 +92,9 @@ def report_document_id(
     mission_id: str = "",
     conversation_id: str = "",
     response_language: str = "en-US",
+    report_kind: str = "results",
 ) -> str:
-    scope = f"{engagement_id}\n{mission_id}\n{conversation_id}\n{response_language}".encode("utf-8")
+    scope = f"{engagement_id}\n{mission_id}\n{conversation_id}\n{response_language}\n{report_kind}".encode("utf-8")
     return f"reportdoc_{hashlib.sha256(scope).hexdigest()[:20]}"
 
 
