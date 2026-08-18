@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+
+import { api } from "../../api";
 import type { ComponentProps } from "react";
 import { Button, Segmented, Space, Tabs } from "antd";
 
@@ -114,15 +117,6 @@ export function ReportsPage({
         onSelectEngagement={onSelectEngagement}
       />
 
-      <ReportLifecyclePanel
-        engagementId={currentEngagementId}
-        missionId={selectedMissionId}
-        conversationId={selectedConversationId}
-        reportScope={reportScope}
-        responseLanguage={responseLanguage}
-        liveReport={liveReport}
-        onSelectReport={selectLifecycleReport}
-      />
       <Tabs
         className="report-view-tabs span-12"
         items={[
@@ -131,6 +125,16 @@ export function ReportsPage({
             label: L("generated.testReport"),
             children: (
               <div className="report-tab-grid">
+                <ReportLifecyclePanel
+                  engagementId={currentEngagementId}
+                  missionId={selectedMissionId}
+                  conversationId={selectedConversationId}
+                  reportScope={reportScope}
+                  responseLanguage={responseLanguage}
+                  liveReport={liveReport}
+                  onSelectReport={selectLifecycleReport}
+                  reportKind="results"
+                />
                 <ReportPanel {...reportProps} report={selectedLifecycleReport || liveReport} group="report" />
               </div>
             ),
@@ -139,17 +143,71 @@ export function ReportsPage({
             key: "audit",
             label: L("generated.reportAuditDetails"),
             children: (
-              <div className="report-tab-grid">
-                <ReportPanel {...reportProps} report={selectedLifecycleReport || liveReport} group="audit" />
-                <div className="report-audit-side">
-                  <EvidenceExplorerPanel evidenceRefs={evidenceRefs} />
-                  <AuditEventsPanel {...auditEventsProps} />
-                </div>
-              </div>
+              <AuditReportTab
+                engagementId={currentEngagementId}
+                missionId={selectedMissionId}
+                conversationId={selectedConversationId}
+                reportScope={reportScope}
+                responseLanguage={responseLanguage}
+                evidenceRefs={evidenceRefs}
+                auditEventsProps={auditEventsProps}
+              />
             ),
           },
         ]}
       />
     </>
+  );
+}
+
+function AuditReportTab({
+  engagementId,
+  missionId,
+  conversationId,
+  reportScope,
+  responseLanguage,
+  evidenceRefs,
+  auditEventsProps,
+}: {
+  engagementId: string;
+  missionId: string;
+  conversationId: string;
+  reportScope: "mission" | "engagement";
+  responseLanguage: string;
+  evidenceRefs: EvidenceReference[];
+  auditEventsProps: AuditEventsPanelProps;
+}) {
+  const audit = useQuery({
+    queryKey: ["netsec", "reports", "audit-live", reportScope, engagementId, missionId, conversationId, responseLanguage],
+    queryFn: () =>
+      (reportScope === "engagement"
+        ? api.report(engagementId, { language: responseLanguage, view: "live", kind: "audit" })
+        : api.missionReport(missionId, {
+            language: responseLanguage,
+            conversationId,
+            view: "live",
+            kind: "audit",
+          })) as Promise<ReportResponse>,
+    enabled: Boolean(reportScope === "engagement" ? engagementId : missionId),
+  });
+  const report = audit.data || null;
+  return (
+    <div className="report-tab-grid">
+      <ReportLifecyclePanel
+        engagementId={engagementId}
+        missionId={missionId}
+        conversationId={conversationId}
+        reportScope={reportScope}
+        responseLanguage={responseLanguage}
+        liveReport={report}
+        onSelectReport={() => undefined}
+        reportKind="audit"
+      />
+      <ReportPanel {...({ report, responseLanguage } as ReportPanelProps)} report={report} group="audit" />
+      <div className="report-audit-side">
+        <EvidenceExplorerPanel evidenceRefs={evidenceRefs} />
+        <AuditEventsPanel {...auditEventsProps} />
+      </div>
+    </div>
   );
 }

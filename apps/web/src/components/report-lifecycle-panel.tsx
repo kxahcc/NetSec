@@ -20,6 +20,7 @@ export function ReportLifecyclePanel({
   responseLanguage,
   liveReport,
   onSelectReport,
+  reportKind = "results",
 }: {
   engagementId: string;
   missionId: string;
@@ -28,6 +29,7 @@ export function ReportLifecyclePanel({
   responseLanguage: string;
   liveReport: ReportResponse | null;
   onSelectReport: (report: ReportResponse | null) => void;
+  reportKind?: "results" | "audit";
 }) {
   const { L } = useI18n();
   const queryClient = useQueryClient();
@@ -36,15 +38,15 @@ export function ReportLifecyclePanel({
   const [error, setError] = useState("");
   const scopeReady = reportScope === "engagement" ? Boolean(engagementId) : Boolean(missionId && conversationId);
   const lifecycleKey = reportScope === "engagement"
-    ? netsecQueryKeys.engagement.reportLifecycle(engagementId, responseLanguage)
-    : netsecQueryKeys.mission.reportLifecycle(missionId, conversationId, responseLanguage);
+    ? netsecQueryKeys.engagement.reportLifecycle(engagementId, responseLanguage, reportKind)
+    : netsecQueryKeys.mission.reportLifecycle(missionId, conversationId, responseLanguage, reportKind);
 
   const lifecycle = useQuery({
     queryKey: lifecycleKey,
     queryFn: () => (
       reportScope === "engagement"
-        ? api.engagementReports(engagementId, responseLanguage)
-        : api.missionReports(missionId, conversationId, responseLanguage)
+        ? api.engagementReports(engagementId, responseLanguage, reportKind)
+        : api.missionReports(missionId, conversationId, responseLanguage, reportKind)
     ) as Promise<ReportLifecycleListResponse>,
     enabled: scopeReady,
   });
@@ -53,14 +55,14 @@ export function ReportLifecyclePanel({
   // and merge, so the review panel never shows "no drafts" just because the
   // operator switched the UI language.
   const lifecycleKeyOther = reportScope === "engagement"
-    ? netsecQueryKeys.engagement.reportLifecycle(engagementId, otherLanguage)
-    : netsecQueryKeys.mission.reportLifecycle(missionId, conversationId, otherLanguage);
+    ? netsecQueryKeys.engagement.reportLifecycle(engagementId, otherLanguage, reportKind)
+    : netsecQueryKeys.mission.reportLifecycle(missionId, conversationId, otherLanguage, reportKind);
   const lifecycleOther = useQuery({
     queryKey: lifecycleKeyOther,
     queryFn: () => (
       reportScope === "engagement"
-        ? api.engagementReports(engagementId, otherLanguage)
-        : api.missionReports(missionId, conversationId, otherLanguage)
+        ? api.engagementReports(engagementId, otherLanguage, reportKind)
+        : api.missionReports(missionId, conversationId, otherLanguage, reportKind)
     ) as Promise<ReportLifecycleListResponse>,
     enabled: scopeReady,
   });
@@ -90,7 +92,7 @@ export function ReportLifecyclePanel({
 
   const createDraft = useMutation({
     mutationFn: () => {
-      const body = { actor_id: "operator", response_language: responseLanguage, conversation_id: conversationId };
+      const body = { actor_id: "operator", response_language: responseLanguage, conversation_id: conversationId, report_kind: reportKind };
       return (reportScope === "engagement"
         ? api.createEngagementReportDraft(engagementId, body)
         : api.createMissionReportDraft(missionId, body)) as Promise<ReportResponse>;
