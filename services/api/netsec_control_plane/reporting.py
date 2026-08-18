@@ -226,6 +226,7 @@ def build_engagement_report(
             mission_id,
             conversation_id,
             response_language,
+            report_kind,
         ),
         generated_at=generated_at,
         response_language=response_language,

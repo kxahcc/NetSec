@@ -11379,8 +11379,12 @@ def create_app(
         "/engagements/{engagement_id}/report-writer:run",
         response_model=dict,
     )
-    def run_report_writer(engagement_id: str, request: AgentRuntimeDispatchRequest) -> dict[str, Any]:
-        return _run_report_writer(engagement_id, actor_id=request.actor_id)
+    def run_report_writer(
+        engagement_id: str,
+        request: AgentRuntimeDispatchRequest,
+        regenerate: bool = Query(False),
+    ) -> dict[str, Any]:
+        return _run_report_writer(engagement_id, actor_id=request.actor_id, regenerate=regenerate)
 
     @app.post(
         "/engagements/{engagement_id}/agent-framework/graph:run",
@@ -11552,15 +11556,16 @@ def create_app(
             ],
         }
 
-    def _run_report_writer(engagement_id: str, actor_id: str = "system") -> dict[str, Any]:
+    def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenerate: bool = False) -> dict[str, Any]:
         """Run the report-writing stage: LLM generates mature Chinese reports
         from the evidence dossier, validated and persisted as drafts."""
-        existing = active_store.list_events(engagement_id)
-        if any(
-            str(event.event_type or "") == "agent_runtime.report_writer_completed"
-            for event in existing
-        ):
-            return {"status": "already_completed", "engagement_id": engagement_id}
+        if not regenerate:
+            existing = active_store.list_events(engagement_id)
+            if any(
+                str(event.event_type or "") == "agent_runtime.report_writer_completed"
+                for event in existing
+            ):
+                return {"status": "already_completed", "engagement_id": engagement_id}
         try:
             status = active_model_config_store.get_role_status("report_writer")
             if not getattr(status, "configured", False):
