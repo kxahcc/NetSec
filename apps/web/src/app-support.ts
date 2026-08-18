@@ -137,6 +137,7 @@ export const ROLE_LABELS: Record<ModelAgentRole, string> = {
   skill_distiller: "Skill Distiller",
   skill_reviewer: "Skill Reviewer",
   evidence_judge: "Evidence Judge",
+  report_writer: "Report Writer",
 };
 
 export const QUOTA_KEYS: Array<keyof LayeredQuotas> = [
