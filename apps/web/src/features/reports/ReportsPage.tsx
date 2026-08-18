@@ -181,11 +181,11 @@ function AuditReportTab({
     queryKey: ["netsec", "reports", "audit-live", reportScope, engagementId, missionId, conversationId, responseLanguage],
     queryFn: () =>
       (reportScope === "engagement"
-        ? api.report(engagementId, { language: responseLanguage, view: "live", kind: "audit" })
+        ? api.report(engagementId, { language: responseLanguage, view: "latest", kind: "audit" })
         : api.missionReport(missionId, {
             language: responseLanguage,
             conversationId,
-            view: "live",
+            view: "latest",
             kind: "audit",
           })) as Promise<ReportResponse>,
     enabled: Boolean(reportScope === "engagement" ? engagementId : (missionId || conversationId)),
