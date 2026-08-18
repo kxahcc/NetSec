@@ -38,27 +38,8 @@ export function ReportPanel({
             {!report.is_source_current ? <Badge tone="warn">{L("report.lifecycle.sourceChanged")}</Badge> : null}
           </div>
           <article className="report-markdown">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>
-              {group === "audit" ? auditReportMarkdown(report, L) : readableReportMarkdown(report, L)}
-            </ReactMarkdown>
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{report.markdown}</ReactMarkdown>
           </article>
-          {group === "audit" ? (
-            <AdvancedSection
-              title={L("generated.rawReportMarkdown")}
-              description={L("generated.openWhenYouNeedRawFieldsFingerprintsOrCompleteAuditTables")}
-              className=""
-            >
-              <div className="summary-strip">
-                <span>{L("generated.report")} {compact(report.report_id, 24)}</span>
-                <span>{L("generated.sourceFingerprint")} {compact(report.source_sha256, 16)}</span>
-                <span>{L("generated.markdownFingerprint")} {compact(report.markdown_sha256, 16)}</span>
-                <span>{t("agent.responseLanguage")}: {report.response_language || responseLanguage}</span>
-              </div>
-              <article className="report-markdown">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{report.markdown}</ReactMarkdown>
-              </article>
-            </AdvancedSection>
-          ) : null}
         </>
       ) : (
         <Empty>{t("report.empty")}</Empty>
