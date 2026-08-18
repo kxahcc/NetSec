@@ -188,7 +188,7 @@ function AuditReportTab({
             view: "live",
             kind: "audit",
           })) as Promise<ReportResponse>,
-    enabled: Boolean(reportScope === "engagement" ? engagementId : missionId),
+    enabled: Boolean(reportScope === "engagement" ? engagementId : (missionId || conversationId)),
   });
   const report = audit.data || null;
   return (
