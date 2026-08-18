@@ -173,7 +173,7 @@ sequenceDiagram
     W->>LG: 提交节点观察
     LG->>LG: 推进后继节点（连续 advance）
     LG->>EJ: Evidence Judge 评审（聚焦证据子集）
-    LG->>R: 报告 Recovery 落库（mission 级草稿）
+    LG->>R: 报告 Recovery 收拢证据并触发 Report Writer（results/audit 双族草稿）
     R-->>W: 审核、提交、定稿
 ```
 
@@ -481,14 +481,17 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 
 `interaction_start` 按协议返回 `callback_url`（HTTP）、`ldap_callback_url`（LDAP）与可选的 DNS 回调域；Agent 按漏洞类自主选择协议构造 payload（JNDI 注入用 `ldap://<host>:<port>/<token>`），目标触发后监听器按 method/path/query/来源 IP/请求体摘要记录，`interaction_poll` 以 token 精确匹配取回回调作为证据。监听器有界（token 与记录数量上限、请求体截断、不落盘敏感内容）。跨主机靶场（目标在其它宿主机/容器）通过部署参数把监听绑定到可路由地址并声明公共 URL（见部署指南 OOB 回调服务章节）。
 
-### 6.5 报告：三级对象与渐进维护
+### 6.5 报告：三级对象与报告生成 Agent
 
-报告对象按产品层级分为三级：ASM 任务报告、Host 任务报告、项目汇总报告；每一级都拆「测试报告（结果）」与「审计详情（过程）」两视图。
+报告对象按产品层级分为三级：ASM 任务报告、Host 任务报告、项目汇总报告；每一级都拆「测试结果报告」与「过程审计报告」两个 document 族（`results` / `audit`）。
 
-- 事实源唯一：资产、发现、证据、判定、运行统计事件是唯一事实源，报告是按当前状态即时重建的投影，不是 Agent 手写快照。
-- 渐进维护：实时摘要随执行更新；阶段完成（ASM 完成、Host 完成、项目子级报告齐备）时系统自动将实时摘要固化为草稿，人工负责审核与最终定稿；final 报告冻结 `source_sha256` 快照，后续测试变化不再改写已定稿内容。
-- 结果报告：执行摘要（确认/候选/最高风险）、授权与资产上下文、逐条漏洞（风险/CWE/目标参数/PoC/复现/测试方式/证据/修复）、Host 证明链、Benchmark/CTF 判定反馈、修复建议汇总。
-- 审计报告：分阶段过程统计（模型调用/Token/缓存/工具）、Host run 与产物、Agent 动作、调度决策、就绪度、全部证据引用、审计事件流；conformance 等系统开发内容仅管理员诊断区可见。
+- 事实源唯一：资产、发现、证据、判定、运行统计事件是唯一事实源；报告由专门的 **Report Writer 角色**基于「证据 Dossier」与报告 schema 生成，不是主测试 Agent 顺手写的快照，也不是纯模板拼接。
+- Report Writer 编排：Host run 终态且证据同步后，系统自动把 `report_writer` 任务加入编排，daemon 认领执行；该角色可配置独立模型路由（设置 > 模型），默认继承 Host Pentest。
+- 受控输入 Dossier：结构化 findings、证据索引（id/uri/hash/type，不嵌原文）、工具与成本统计、阶段时间线摘要，预算 ≤20K tokens；需要原文时 report_writer 用 resource_read 按需读取。
+- 两阶段 LLM 生成：结果报告（执行摘要、授权与资产上下文、逐条漏洞含风险/CWE/影响/PoC/复现/测试方式/证据/修复、Benchmark/CTF 判定反馈、修复建议汇总）与审计报告（过程概述、阶段时间线、模型调用/Token/缓存/耗时、工具调用统计、证据与产物、Host run、Agent 动作与审计事件）；中文为主，专业术语保留英文。
+- 证据校验器：生成结果校验必填字段、证据引用必须存在于索引、风险枚举、无编造即留空；校验失败有界重试，最终回退确定性模板。
+- 生命周期与渐进维护：live_summary 随执行更新；阶段完成先固化确定性草稿，Report Writer 生成成熟草稿后进入 `draft -> in_review -> final`，final 冻结 `source_sha256`；results/audit 各自独立文档族，互不串扰。
+- 性能：live 报告按签名缓存（约 10s），events 接口支持类型过滤；报告页双标签页展示，审计页懒加载。
 - 项目报告通过 `aggregates_from` 关联其聚合的 ASM/Host 子任务及其报告版本。
 ## 7. 语义化流量与浏览器 harness
 
@@ -658,6 +661,7 @@ MCP 是外部能力边界，接入与治理路线：
 | `evidence_judge` | Evidence Judge | 等级校准、降级、修复或接受 |
 | `skill_distiller` | Skill Distiller | 测试经验草稿 |
 | `report_recovery` | Supervisor/Report | 报告生命周期、恢复信息和终态 |
+| eport_writer | Report Writer | 基于证据 Dossier 生成测试结果报告与过程审计报告，证据校验防编造 |
 
 图在同一线程上以 Worker 代际为单位推进；服务处理器异常会保留 `handler_mode` 审计信息，路由据此停留在失败节点而不是跳转。
 
