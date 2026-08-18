@@ -2515,18 +2515,40 @@ def _run_claimed_task_impl(
             )
         elif within_total_budget:
             next_auto_continue = auto_continue_count + 1
-            final_status = "ready"
-            final_summary = _localized(
-                envelope,
-                f"达到单次轮次上限，Agent 持续执行当前节点（第 {next_auto_continue} 段；任务总轮次 {total_turns_consumed}/{config.max_total_turns_per_task}）。{progress_note}",
-                f"Per-claim turn cap reached; the Agent keeps executing this node (segment {next_auto_continue}; task turns {total_turns_consumed}/{config.max_total_turns_per_task}). {progress_note}",
+            node_phase = str(task_metadata.get("phase") or task.get("phase") or "")
+            repeated_proof_gap = (
+                node_phase in {"l4_control_validation", "l5_impact_validation"}
+                and auto_continue_count >= 2
             )
-            final_next_action = _localized(
-                envelope,
-                "已自动进入下一段执行，Agent 将携带已有观测继续当前节点。",
-                "The Agent automatically continues this node with existing observations.",
-            )
-            final_blocker = "max_turns_reached_auto_continue"
+            if repeated_proof_gap:
+                # Do not let the run agent replay a proof-loop node forever when
+                # the target cannot produce L4/L5 evidence. Degrade the node to
+                # a limited conclusion and release it so the graph advances.
+                final_status = "completed"
+                final_summary = _localized(
+                    envelope,
+                    f"证据缺口重试超过阈值（第 {next_auto_continue} 段；任务总轮次 {total_turns_consumed}/{config.max_total_turns_per_task}），当前节点降级为受限结论并推进后续阶段。{progress_note}",
+                    f"Proof-loop evidence gap retried past threshold (segment {next_auto_continue}; task turns {total_turns_consumed}/{config.max_total_turns_per_task}); node degraded to a limited conclusion and the run proceeds. {progress_note}",
+                )
+                final_next_action = _localized(
+                    envelope,
+                    "节点已以降级结论完成，继续证据裁判与报告阶段；L4/L5 未证明项在报告中如实标注。",
+                    "Node completed as degraded; proceed to evidence judge and reporting. Unproven L4/L5 items are recorded truthfully in the report.",
+                )
+                final_blocker = "evidence_gap_degraded"
+            else:
+                final_status = "ready"
+                final_summary = _localized(
+                    envelope,
+                    f"达到单次轮次上限，Agent 持续执行当前节点（第 {next_auto_continue} 段；任务总轮次 {total_turns_consumed}/{config.max_total_turns_per_task}）。{progress_note}",
+                    f"Per-claim turn cap reached; the Agent keeps executing this node (segment {next_auto_continue}; task turns {total_turns_consumed}/{config.max_total_turns_per_task}). {progress_note}",
+                )
+                final_next_action = _localized(
+                    envelope,
+                    "已自动进入下一段执行，Agent 将携带已有观测继续当前节点。",
+                    "The Agent automatically continues this node with existing observations.",
+                )
+                final_blocker = "max_turns_reached_auto_continue"
             _post_tool_loop_turn(
                 client,
                 config,
@@ -2547,8 +2569,10 @@ def _run_claimed_task_impl(
                 metadata={
                     "provider": provider_meta,
                     "runner_id": runner_id,
-                    "failure_category": "max_turns_reached",
-                    "auto_continue_reason": "max_turns_reached_auto_continue",
+                    "failure_category": "evidence_gap_degraded" if repeated_proof_gap else "max_turns_reached",
+                    "auto_continue_reason": "evidence_gap_degraded" if repeated_proof_gap else "max_turns_reached_auto_continue",
+                    "degraded": True if repeated_proof_gap else False,
+                    "degradation_reason": "proof_loop_evidence_gap_after_retries" if repeated_proof_gap else "",
                     "auto_continue_count": next_auto_continue,
                     "total_turns_consumed": total_turns_consumed,
                     "max_total_turns_per_task": config.max_total_turns_per_task,

@@ -11570,22 +11570,48 @@ def create_app(
         the daemon dispatches /report-writer:run to generate and persist the
         mature results + audit reports from the evidence dossier."""
         try:
+            # Only enqueue after the Host run reaches a terminal state; the
+            # ASM stage's graph completions must not trigger a premature
+            # report-writer run that would freeze a partial report forever.
+            host_runs = active_store.list_host_runs(engagement_id)
+            if not any(
+                str(run.status or "").lower() in {"completed", "succeeded", "failed", "cancelled"}
+                for run in host_runs
+            ):
+                return
             task_id = f"task.report.writer.{engagement_id}"
+            existing = active_store.list_events(engagement_id)
+            if any(
+                str(event.event_type or "") == "agent_runtime.report_writer_completed"
+                for event in existing
+            ):
+                return
+            task_payload = {
+                "task_id": task_id,
+                "engagement_id": engagement_id,
+                "agent_role": "report_writer",
+                "title": "Report Writer: mature results/audit reports",
+                "objective": "Generate mature results and audit reports for the project and its ASM/Host missions from the evidence dossier.",
+                "status": "ready",
+                "phase": "report_writer",
+                "worker_kind": "report_writer",
+                "session_id": f"session.{engagement_id}.report_writer.main",
+                "conversation_id": f"session.{engagement_id}.report_writer.main",
+                "priority": 90,
+                "metadata": {
+                    "source": "report_writer",
+                    "report_writer": True,
+                    "engagement_id": engagement_id,
+                },
+            }
             active_store.append_event(
                 engagement_id,
                 event_type="agent_runtime.task_created",
                 actor=actor_id,
-                payload={
-                    "task_id": task_id,
-                    "status": "ready",
-                    "worker_kind": "report_writer",
-                    "agent_role": "report_writer",
-                    "metadata": {
-                        "source": "report_writer",
-                        "report_writer": True,
-                        "engagement_id": engagement_id,
-                    },
-                },
+                mission_id=task_payload.get("mission_id") or None,
+                conversation_id=task_payload.get("conversation_id") or None,
+                graph_run_id=task_payload.get("graph_run_id") or None,
+                payload={"task": task_payload},
             )
         except Exception as exc:  # noqa: BLE001 - best-effort queue
             print(f"[report-writer] enqueue failed {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
@@ -12289,6 +12315,7 @@ def create_app(
         )
         _benchmark_verdict_probe(engagement_id, actor_id=request.actor_id)
         _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id)
+        _enqueue_report_writer(engagement_id, actor_id=request.actor_id)
         if host_stage_materializations:
             return graph_response.model_copy(
                 update={
@@ -28885,6 +28912,33 @@ def create_app(
                     metrics={**context_summary, "l4_control_ref_count": len(stage_state.l4_control_refs)},
                     metadata={"l4_control_refs": list(stage_state.l4_control_refs)},
                 )
+            l4_deferred_count = sum(
+                1
+                for event in active_store.list_events(engagement_id)
+                if str(event.event_type or "") == "agent_runtime.host_stage_node_executed"
+                and isinstance(event.payload, dict)
+                and str(event.payload.get("node_id") or "") == node_id
+                and str(event.payload.get("status") or "") == "deferred"
+            )
+            if l4_deferred_count >= 3:
+                return emit(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="completed",
+                    summary="L4 control validation could not be proven on this target; degraded to a limited conclusion after repeated evidence gaps.",
+                    next_action="Proceed to L5 only if impact is provable; otherwise route to Evidence Judge and report with the limited conclusion.",
+                    blockers=("l4_control_evidence_missing",),
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "l4_deferred_count": l4_deferred_count},
+                    metadata={
+                        "failure_category": "evidence_gap_degraded",
+                        "degraded": True,
+                        "degradation_reason": "l4_evidence_gap_after_retries",
+                        "l4_control_refs": list(stage_state.l4_control_refs),
+                    },
+                )
             return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
@@ -28934,6 +28988,33 @@ def create_app(
                     evidence_refs=stage_state.evidence_refs,
                     metrics={**context_summary, "l5_impact_ref_count": len(stage_state.l5_impact_refs)},
                     metadata={"l5_impact_refs": list(stage_state.l5_impact_refs)},
+                )
+            l5_deferred_count = sum(
+                1
+                for event in active_store.list_events(engagement_id)
+                if str(event.event_type or "") == "agent_runtime.host_stage_node_executed"
+                and isinstance(event.payload, dict)
+                and str(event.payload.get("node_id") or "") == node_id
+                and str(event.payload.get("status") or "") == "deferred"
+            )
+            if l5_deferred_count >= 3:
+                return emit(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="completed",
+                    summary="L5 impact validation could not be proven on this target; degraded to a limited conclusion after repeated evidence gaps.",
+                    next_action="Route to Evidence Judge and report with the limited conclusion and explicit scope notes.",
+                    blockers=("l5_impact_evidence_missing",),
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "l5_deferred_count": l5_deferred_count},
+                    metadata={
+                        "failure_category": "evidence_gap_degraded",
+                        "degraded": True,
+                        "degradation_reason": "l5_evidence_gap_after_retries",
+                        "l5_impact_refs": list(stage_state.l5_impact_refs),
+                    },
                 )
             return emit(
                 engagement_id=engagement_id,
