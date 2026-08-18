@@ -31954,6 +31954,12 @@ def _build_agent_context_response_impl(
         ),
         embedding_provider=knowledge_embedding_provider,
     )
+    aux_worker_kind = str(effective_request.worker_kind or "").strip().lower()
+    envelope_limit = 24
+    if aux_worker_kind in {"knowledge_retriever", "skill_loader"}:
+        envelope_limit = 8
+    elif aux_worker_kind == "evidence_judge":
+        envelope_limit = 10
     tool_result_envelopes = _collect_tool_result_envelopes(
         events,
         mission_id=mission_id,
@@ -31961,7 +31967,7 @@ def _build_agent_context_response_impl(
         graph_run_id=graph_run_id,
         target_asset_ids=tuple(asset.asset_id for asset in target_assets),
         host_run_id=host_run.run_id if host_run else None,
-        limit=24,
+        limit=envelope_limit,
     )
     web_assessment = _agent_scoped_web_assessment_response(
         engagement_id,
