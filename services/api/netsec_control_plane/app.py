@@ -4957,7 +4957,13 @@ def create_app(
         next_report_id = report_revision_id(live_report.document_id, revision)
         open_revisions = tuple(item for item in projection.revisions if item.status in {"draft", "in_review"})
         supersedes_report_id = open_revisions[0].report_id if open_revisions else ""
-        narrative_report = _with_report_narrative(live_report)
+        # A full LLM-authored report (report_writer) carries its own markdown
+        # and empty sections; do not overwrite it with the generic narrative.
+        narrative_report = (
+            live_report
+            if not live_report.sections
+            else _with_report_narrative(live_report)
+        )
         draft, _lifecycle = create_report_draft(
             narrative_report,
             revision=revision,
