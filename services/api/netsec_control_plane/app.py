@@ -11535,6 +11535,17 @@ def create_app(
                         }
                     )
                     evidence_ids.extend(item.get("evidence_ids") or [])
+        judgement_rows: list[dict[str, Any]] = []
+        for section in results.sections:
+            if section.section_id != "judgement":
+                continue
+            for item in section.items:
+                judgement_rows.extend(item.get("judgements") or [])
+        scope_section = next(
+            (section for section in results.sections if section.section_id == "scope"),
+            None,
+        )
+        scope_item = scope_section.items[0] if scope_section and scope_section.items else {}
         return {
             "project_name": (results.title or "").replace(" 测试报告", "").replace(" Test Report", ""),
             "executive_summary_draft": results.executive_summary,
@@ -11547,7 +11558,9 @@ def create_app(
                 )
             ),
             "targets": list(dict.fromkeys(str(item.get("target") or "") for item in findings)),
+            "scope": scope_item,
             "findings": findings,
+            "judgement_rows": judgement_rows,
             "evidence_ids": list(dict.fromkeys(evidence_ids)),
             "audit_metrics": dict(audit.metrics),
             "audit_sections": [
@@ -11599,58 +11612,31 @@ def create_app(
             report_kind="audit",
         )
 
-        findings_schema = {
-            "finding_id": "exact id from dossier",
-            "description": "1-3 sentence Chinese description of the vulnerability and how it manifests on the target",
-            "impact": "1-2 sentence Chinese business/security impact",
-            "poc": "exact request/payload snippet from dossier evidence if present, else empty string",
-            "repro": "step-by-step Chinese reproduction, or the exact command from dossier if present, else empty string",
-            "remediation": "1-2 sentence Chinese remediation guidance",
-        }
-        results_prompt = {
-            "task": "Write the executive summary and vulnerability overview, and refine each finding's description/impact/poc/repro/remediation, for a professional security assessment report in Simplified Chinese. Use ONLY the dossier facts and evidence ids; never invent findings, severities, PoCs or evidence.",
-            "language": "Simplified Chinese; keep technical terms (CWE, PoC, HTTP methods) in English where conventional.",
-            "report_title": f"{dossier['project_name']} 测试报告",
-            "executive_summary_draft": dossier["executive_summary_draft"],
-            "confirmed_count": dossier["confirmed_count"],
-            "candidate_count": dossier["candidate_count"],
-            "highest_risk": dossier["highest_risk"],
-            "targets": dossier["targets"],
-            "findings_schema": findings_schema,
-            "findings": dossier["findings"],
-        }
-        audit_prompt = {
-            "task": "Write the process overview for a security assessment process-audit report in Simplified Chinese. Summarize execution scope, work volume, model/tool usage, evidence coverage and outcome using ONLY the supplied metrics.",
-            "language": "Simplified Chinese.",
-            "audit_metrics": dossier["audit_metrics"],
-            "audit_sections": dossier["audit_sections"],
-        }
-
         try:
-            results_json = _report_writer_llm_json(provider, results_prompt)
-            audit_json = _report_writer_llm_json(provider, audit_prompt)
+            results_markdown = _report_writer_full_markdown(provider, dossier, "results")
+            audit_markdown = _report_writer_full_markdown(provider, dossier, "audit")
         except Exception as exc:  # noqa: BLE001
             print(f"[report-writer] generation failed: {type(exc).__name__}: {exc}", flush=True)
             return {"status": "generation_failed", "engagement_id": engagement_id}
 
-        results_report = _apply_report_writer_results(results_report, results_json, dossier)
-        audit_report = _apply_report_writer_audit(audit_report, audit_json)
+        results_report = _report_with_full_markdown(results_report, results_markdown)
+        audit_report = _report_with_full_markdown(audit_report, audit_markdown)
         results_draft = _create_persisted_report_draft(
             results_report,
             actor_id=actor_id,
-            note="Report Writer Agent generated results report (LLM).",
+            note="Report Writer Agent generated full results report (LLM).",
         )
         audit_draft = _create_persisted_report_draft(
             audit_report,
             actor_id=actor_id,
-            note="Report Writer Agent generated audit report (LLM).",
+            note="Report Writer Agent generated full audit report (LLM).",
         )
         active_store.append_event(
             engagement_id,
             event_type="agent_runtime.report_writer_completed",
             actor=actor_id,
             payload={
-                "schema_version": "netsec.report_writer/1",
+                "schema_version": "netsec.report_writer/2",
                 "results_report_id": results_draft.report_id,
                 "audit_report_id": audit_draft.report_id,
                 "language": response_language,
@@ -11662,6 +11648,121 @@ def create_app(
             "results_report_id": results_draft.report_id,
             "audit_report_id": audit_draft.report_id,
         }
+
+    def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
+        findings: list[dict[str, Any]] = []
+        for index, item in enumerate(dossier.get("findings", []), start=1):
+            findings.append(
+                {
+                    "序号": index,
+                    "标题": str(item.get("title") or ""),
+                    "类别": str(item.get("category_label") or item.get("category") or ""),
+                    "CWE": str(item.get("cwe") or ""),
+                    "风险": str(item.get("risk_level") or ""),
+                    "目标": str(item.get("target") or ""),
+                    "参数": str(item.get("param") or ""),
+                    "方法": str(item.get("method") or ""),
+                    "状态": "已由 Host 验证" if item.get("verified") else "候选",
+                    "现有描述": str(item.get("description") or "")[:400],
+                    "现有 PoC": str(item.get("poc") or "")[:400],
+                    "现有复现": str(item.get("repro") or "")[:400],
+                    "证据数量": len(item.get("evidence_ids") or []),
+                }
+            )
+        judgements = []
+        for row in dossier.get("judgement_rows", []):
+            summary = str(row.get("summary") or "")
+            if "机器裁决" in summary or "Machine verdict" in summary:
+                judgements.append(summary[:300])
+        return {
+            "项目名": dossier.get("project_name", ""),
+            "确认发现数": dossier.get("confirmed_count", 0),
+            "候选发现数": dossier.get("candidate_count", 0),
+            "最高风险": dossier.get("highest_risk", "none"),
+            "目标": dossier.get("targets", []),
+            "授权范围": dossier.get("scope", {}),
+            "漏洞清单": findings,
+            "判定反馈": judgements,
+        }
+
+    def _readable_audit_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
+        metrics = dossier.get("audit_metrics", {})
+        return {
+            "项目名": dossier.get("project_name", ""),
+            "目标数": int(metrics.get("asset_count") or 0),
+            "发现数": int(metrics.get("candidate_finding_count") or 0),
+            "证据数": int(metrics.get("evidence_ref_count") or 0),
+            "模型调用数": int(metrics.get("model_call_count") or 0),
+            "工具调用数": int(metrics.get("tool_call_count") or 0),
+            "Token 总量": int(metrics.get("total_tokens") or 0),
+            "缓存命中率": str(metrics.get("cache_hit_rate") or ""),
+            "阶段单元": dossier.get("audit_sections", []),
+        }
+
+    def _report_writer_full_markdown(provider: Any, dossier: dict[str, Any], kind: str) -> str:
+        if kind == "results":
+            system = (
+                "You are a senior penetration-test report writer. Produce a COMPLETE, professional "
+                "security assessment report in Simplified Chinese Markdown. The report must contain "
+                "exactly these sections in order: ## 执行摘要, ## 范围与授权, "
+                "## 漏洞发现, ## 判定反馈, ## 修复建议汇总. "
+                "Under 漏洞发现 list EVERY finding from the dossier as a numbered block with: "
+                "名称, 风险等级, CWE/类别, 影响, 目标与参数, PoC, "
+                "复现步骤, 测试方式, 证据（用人可读的说明）, 修复建议. "
+                "Rules: write for business/operations readers; use ONLY dossier facts; never invent findings, "
+                "severities, PoCs or evidence; do NOT show internal identifiers (finding_id, evidence_id, "
+                "task_id, eng_..., host_stage...); avoid log-like tables; keep technical terms such as CWE, "
+                "PoC, HTTP methods in English where conventional."
+            )
+            user = "可用事实（请只使用这些内容）：\n" + _json_dumps_readable(_readable_results_dossier(dossier))
+            required = ["## 执行摘要", "## 范围与授权", "## 漏洞发现", "## 判定反馈", "## 修复建议汇总"]
+        else:
+            system = (
+                "You are the audit report writer of a security assessment platform. Produce a COMPLETE "
+                "process-audit report in Simplified Chinese Markdown with exactly these sections in order: "
+                "## 过程概述, ## 执行时间线, ## 模型与成本, "
+                "## 证据与产物. Use ONLY the supplied metrics and facts; write for "
+                "operations/audit readers; do NOT show internal identifiers (task_id, eng_..., "
+                "host_stage..., artifact absolute paths); avoid log-like tables."
+            )
+            user = "可用过程事实：\n" + _json_dumps_readable(_readable_audit_dossier(dossier))
+            required = ["## 过程概述", "## 执行时间线", "## 模型与成本", "## 证据与产物"]
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user[:12000]},
+        ]
+        result = provider.chat(messages, temperature=0.2)
+        markdown = str((result.message or {}).get("content") or "").strip()
+        if not markdown:
+            raise ValueError("empty report markdown")
+        for section in required:
+            if section not in markdown:
+                raise ValueError(f"missing required section {section}")
+        forbidden = ("finding_id", "evidence_id", "task_id", "host_stage", "eng_", "confirmed_finding_count", "candidate_finding_count")
+        for token in forbidden:
+            if token in markdown:
+                raise ValueError(f"internal identifier leaked in report: {token}")
+        return markdown
+
+    def _report_with_full_markdown(report: EngagementReportResponse, markdown: str) -> EngagementReportResponse:
+        first_line = ""
+        for line in markdown.splitlines():
+            stripped = line.strip()
+            if stripped and not stripped.startswith("#"):
+                first_line = stripped
+                break
+        return report.model_copy(
+            update={
+                "sections": (),
+                "narrative": "",
+                "executive_summary": first_line[:600],
+                "markdown": markdown,
+                "markdown_sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
+            }
+        )
+
+    def _json_dumps_readable(payload: dict[str, Any]) -> str:
+        return json.dumps(payload, ensure_ascii=False, indent=1, default=str)
 
     def _report_writer_llm_json(provider: Any, prompt: dict[str, Any]) -> dict[str, Any]:
         import json as _json
