@@ -1314,6 +1314,25 @@ def _judgement_section(scope: Any, events: tuple[AgentEvent, ...]) -> ReportSect
                 }
             )
     for event in events:
+        if str(event.event_type or "") != "agent_runtime.benchmark_submission":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        outcome = payload.get("outcome") if isinstance(payload.get("outcome"), dict) else {}
+        ok = bool(outcome.get("ok"))
+        channel_label = str(payload.get("proof_channel") or "")
+        outcome_label = "ok" if ok else f"failed: {str(outcome.get('error') or '')}"
+        judgement_rows.append(
+            {
+                "task_id": "system:benchmark_submission",
+                "status": "completed" if ok else "failed",
+                "proof_refs": [channel_label],
+                "summary": (
+                    f"Benchmark proof submission: {int(payload.get('findings_count') or 0)} finding(s) "
+                    f"submitted to {channel_label} -> {outcome_label}"
+                ),
+            }
+        )
+    for event in events:
         if str(event.event_type or "") != "agent_runtime.benchmark_verdict":
             continue
         payload = event.payload if isinstance(event.payload, dict) else {}
