@@ -267,7 +267,7 @@ export function ScopePage({
         title={L("nav.scope")}
         description={L("nav.scope.desc")}
         metrics={[
-          { label: L("generated.currentEngagement"), value: currentEngagementId || L("generated.none.7bc15827") },
+          { label: L("generated.currentEngagement"), value: activeEngagement ? projectDisplayTitle(activeEngagement) : (currentEngagementId || L("generated.none.7bc15827")) },
           { label: L("generated.allowedRoots.f774fbd5"), value: String(activeEngagement?.scope_snapshot?.allowed_roots?.length || 0) },
           { label: L("generated.riskMode"), value: riskModeLabel(engagementForm.riskMode) },
           { label: L("generated.quotaChanges"), value: String(quotaState?.adjustment_count || 0) },
@@ -416,7 +416,7 @@ export function ScopePage({
             </Space>
             <div className="soft-result-card">
               <strong>
-                {L("generated.current.aadf8eae")}: {currentEngagementId || L("generated.none")}
+                {L("generated.current.aadf8eae")}: {activeEngagement ? projectDisplayTitle(activeEngagement) : (currentEngagementId || L("generated.none"))}
               </strong>
               <span>{notice}</span>
             </div>
