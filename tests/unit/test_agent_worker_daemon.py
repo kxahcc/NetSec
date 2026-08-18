@@ -59,6 +59,69 @@ def test_daemon_watchdog_releases_overdue_run_agent_lease() -> None:
     assert payload["metadata"]["watchdog_reclaimed"] is True
 
 
+
+def test_daemon_idle_host_advance_recovers_parked_run() -> None:
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    posts: list[tuple[str, dict[str, object]]] = []
+
+    class _HostIdleClient:
+        def get_json(self, path: str) -> dict[str, object]:
+            if path.endswith("/agent-runtime?lightweight=1"):
+                return {
+                    "tasks": [
+                        {
+                            "task_id": "run-agent-1",
+                            "host_run_id": "host-run-1",
+                            "status": "completed",
+                            "metadata": {"host_stage_run_agent": True, "lease_status": "released"},
+                        }
+                    ]
+                }
+            raise AssertionError(path)
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            posts.append((path, payload))
+            return {"status": "waiting_worker", "metrics": {"executed_node_count": 1}}
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
+    daemon._continue_idle_host_graph(_HostIdleClient(), engagement_id="eng-parked-1")
+    assert len(posts) == 1
+    path, payload = posts[0]
+    assert path.endswith("/host-runs/host-run-1/agent-framework:run")
+    assert payload["start_node"] == "auto"
+    assert payload["include_terminal_nodes"] is True
+
+
+def test_daemon_idle_host_advance_skips_active_run() -> None:
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    class _ActiveClient:
+        def get_json(self, path: str) -> dict[str, object]:
+            if path.endswith("/agent-runtime?lightweight=1"):
+                return {
+                    "tasks": [
+                        {
+                            "task_id": "run-agent-1",
+                            "host_run_id": "host-run-1",
+                            "status": "completed",
+                            "metadata": {"host_stage_run_agent": True},
+                        },
+                        {
+                            "task_id": "run-agent-1-next",
+                            "host_run_id": "host-run-1",
+                            "status": "ready",
+                            "metadata": {"host_stage_run_agent": True, "host_stage_node": "web_access_validation"},
+                        },
+                    ]
+                }
+            raise AssertionError(path)
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            raise AssertionError("must not advance while a successor is ready")
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
+    daemon._continue_idle_host_graph(_ActiveClient(), engagement_id="eng-active-1")
 def test_daemon_auto_retries_repairable_deferred_task() -> None:
     from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 
