@@ -111,50 +111,6 @@ export function ScopePage({
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
 
-  const [roeScopeRoots, setRoeScopeRoots] = useState("");
-  const [roeDenied, setRoeDenied] = useState("");
-  const [roeMethods, setRoeMethods] = useState<string[]>(DEFAULT_ROE_METHODS);
-  const [roeDestructive, setRoeDestructive] = useState(DEFAULT_DESTRUCTIVE_MAX);
-  const [roeAuth, setRoeAuth] = useState(true);
-  const [roeCanary, setRoeCanary] = useState(true);
-  const [roeOob, setRoeOob] = useState(true);
-  const [roeProofChannels, setRoeProofChannels] = useState("");
-  const [roeNotes, setRoeNotes] = useState("");
-  const [roeSaving, setRoeSaving] = useState(false);
-  const [roeMessage, setRoeMessage] = useState("");
-
-  const currentProofChannels = useMemo(
-    () =>
-      (activeEngagement?.scope_snapshot?.proof_channels as string[] | undefined) || [],
-    [activeEngagement],
-  );
-  const currentBenchmark = Boolean(
-    (activeEngagement?.scope_snapshot as Record<string, unknown> | undefined)?.benchmark_mode,
-  );
-
-  useEffect(() => {
-    if (!activeEngagement) return;
-    const roots = (activeEngagement.scope_snapshot?.allowed_roots as string[] | undefined) || [];
-    setRoeScopeRoots(roots.join("\n"));
-    setRoeProofChannels(currentProofChannels.join("\n"));
-    setRoeMessage("");
-    void api.getRoe(activeEngagement.engagement_id).then((response) => {
-      const roe = (response as { roe?: Record<string, unknown> | null }).roe;
-      if (!roe) return;
-      const methods = Array.isArray(roe.allowed_methods)
-        ? (roe.allowed_methods as unknown[]).map(String).filter(Boolean)
-        : DEFAULT_ROE_METHODS;
-      setRoeMethods(methods);
-      setRoeDestructive(Number(roe.destructive_max_score ?? DEFAULT_DESTRUCTIVE_MAX));
-      setRoeAuth(Boolean(roe.allow_authenticated ?? true));
-      setRoeCanary(Boolean(roe.allow_canary ?? true));
-      setRoeOob(Boolean(roe.allow_oob ?? true));
-      setRoeDenied(Array.isArray(roe.denied_patterns) ? (roe.denied_patterns as string[]).join("\n") : "");
-      setRoeNotes(String(roe.notes || ""));
-      setRoeProofChannels(Array.isArray(roe.proof_channels) ? (roe.proof_channels as string[]).join("\n") : "");
-    }).catch(() => undefined);
-  }, [activeEngagement, currentProofChannels]);
-
   async function handleCreate() {
     setCreateError("");
     const urls = splitLines(targetUrls);
@@ -191,34 +147,6 @@ export function ScopePage({
       setCreateError(error instanceof Error ? error.message : String(error));
     } finally {
       setCreating(false);
-    }
-  }
-
-  async function handleSaveRoe() {
-    if (!currentEngagementId) {
-      setRoeMessage(L("scope.roeNeedsProject"));
-      return;
-    }
-    setRoeSaving(true);
-    setRoeMessage("");
-    try {
-      await api.upsertRoe(currentEngagementId, {
-        actor_id: user?.username || "operator",
-        scope_roots: splitLines(roeScopeRoots),
-        denied_patterns: splitLines(roeDenied),
-        proof_channels: splitLines(roeProofChannels),
-        allowed_methods: roeMethods,
-        destructive_max_score: roeDestructive,
-        allow_authenticated: roeAuth,
-        allow_canary: roeCanary,
-        allow_oob: roeOob,
-        notes: roeNotes,
-      });
-      setRoeMessage(L("scope.roeSaved"));
-    } catch (error) {
-      setRoeMessage(error instanceof Error ? error.message : String(error));
-    } finally {
-      setRoeSaving(false);
     }
   }
 
@@ -466,61 +394,6 @@ export function ScopePage({
               <Alert type="info" showIcon message={L("scope.noProject")} />
             )}
           </Panel>
-          <Panel title={L("scope.roeTitle")} eyebrow="RoE" span="span-7">
-              <Typography.Paragraph type="secondary">
-                {L("scope.roeHint")}
-              </Typography.Paragraph>
-              <Form layout="vertical" component="div" className="settings-antd-form">
-                <div className="form-grid one-col antd-form-grid">
-                  <Form.Item label={L("scope.roeScopeRoots")}>
-                    <Input.TextArea rows={3} value={roeScopeRoots} onChange={(event) => setRoeScopeRoots(event.target.value)} />
-                  </Form.Item>
-                  <Form.Item label={L("scope.roeDenied")}>
-                    <Input value={roeDenied} onChange={(event) => setRoeDenied(event.target.value)} />
-                  </Form.Item>
-                  <Form.Item label={L("scope.roeMethods")}>
-                    <Select
-                      mode="multiple"
-                      value={roeMethods}
-                      onChange={setRoeMethods}
-                      options={ROE_METHOD_OPTIONS.map((method) => ({ value: method, label: method }))}
-                    />
-                  </Form.Item>
-                  <Form.Item label={L("scope.roeDestructive")}>
-                    <Select
-                      value={roeDestructive}
-                      onChange={setRoeDestructive}
-                      options={DESTRUCTIVE_LEVELS.map((level) => ({ value: level, label: L(`scope.destructive.level${level}`) }))}
-                    />
-                  </Form.Item>
-                  <Form.Item label={L("scope.roePermissions")}>
-                    <Space direction="vertical">
-                      <Space><Switch size="small" checked={roeAuth} onChange={setRoeAuth} /><span>{L("scope.roeAllowAuth")}</span></Space>
-                      <Space><Switch size="small" checked={roeCanary} onChange={setRoeCanary} /><span>{L("scope.roeAllowCanary")}</span></Space>
-                      <Space><Switch size="small" checked={roeOob} onChange={setRoeOob} /><span>{L("scope.roeAllowOob")}</span></Space>
-                    </Space>
-                  </Form.Item>
-                  <Form.Item label={L("scope.proofChannels")}>
-                    <Input.TextArea rows={2} value={roeProofChannels} onChange={(event) => setRoeProofChannels(event.target.value)} />
-                  </Form.Item>
-                  <Form.Item label={L("scope.roeNotes")}>
-                    <Input.TextArea rows={2} value={roeNotes} onChange={(event) => setRoeNotes(event.target.value)} />
-                  </Form.Item>
-                </div>
-              </Form>
-              {roeMessage && (
-                <Alert
-                  type={roeMessage === L("scope.roeSaved") ? "success" : "error"}
-                  showIcon
-                  message={roeMessage}
-                  style={{ marginBottom: 12 }}
-                />
-              )}
-              <Button type="primary" icon={<SaveOutlined />} loading={roeSaving} onClick={() => runAction(handleSaveRoe, L("scope.roeSaveFailed"))}>
-                {L("scope.roeSave")}
-              </Button>
-            </Panel>
-
           <Panel title={L("generated.runtimeQuotas")} eyebrow={L("generated.activeProbingLimits")} span="span-5">
             <Form layout="vertical" component="div" className="settings-antd-form">
               <div className="quota-grid antd-form-grid">
