@@ -90,6 +90,14 @@ export function ReportLifecyclePanel({
     ]);
   };
 
+  const generateReport = useMutation({
+    mutationFn: () => api.runReportWriter(engagementId, { actor_id: "operator" }) as Promise<{ status: string }>,
+    onSuccess: async () => {
+      setError("");
+      await invalidate();
+    },
+    onError: (reason) => setError((reason as Error).message),
+  });
   const createDraft = useMutation({
     mutationFn: () => {
       const body = { actor_id: "operator", response_language: responseLanguage, conversation_id: conversationId, report_kind: reportKind };
@@ -207,6 +215,18 @@ export function ReportLifecyclePanel({
             {L("report.lifecycle.live")}
           </Button>
         </Tooltip>
+        {reportScope === "engagement" && engagementId ? (
+          <Tooltip title={L("report.lifecycle.generateMatureTitle")}>
+            <Button
+              icon={<FileAddOutlined />}
+              onClick={() => generateReport.mutate()}
+              loading={generateReport.isPending}
+              disabled={!scopeReady || busy}
+            >
+              {L("report.lifecycle.generateMature")}
+            </Button>
+          </Tooltip>
+        ) : null}
         <Tooltip title={L("report.lifecycle.liveReadyDescription")}>
           <Button
             icon={<FileAddOutlined />}
