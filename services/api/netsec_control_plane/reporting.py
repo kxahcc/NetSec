@@ -730,6 +730,15 @@ def _cwe_for_category(category: str) -> str:
         "misconfiguration": "CWE-16",
         "security misconfiguration": "CWE-16",
         "content discovery": "CWE-538",
+        "api": "CWE-200",
+        "api endpoint": "CWE-200",
+        "api-endpoint": "CWE-200",
+        "login interface": "CWE-287",
+        "login-interface": "CWE-287",
+        "weak session": "CWE-384",
+        "captcha": "CWE-307",
+        "file upload": "CWE-434",
+        "brute force": "CWE-307",
         "directory listing": "CWE-548",
     }
     for key, cwe in cwes.items():
@@ -1166,9 +1175,16 @@ def _host_validation_poc(summary: str) -> str:
     lines = [
         line.strip()
         for line in summary.splitlines()
-        if any(token in line for token in ("GET ", "POST ", "Host:", "Cookie:", "curl ", "sqlmap", "ffuf", "payload", "/vulnerabilities/", "url="))
+        if any(token in line for token in ("GET ", "POST ", "Host:", "Host ", "Cookie:", "curl ", "sqlmap", "ffuf", "payload", "/vulnerabilities/", "url="))
     ]
-    return _compact_text(" | ".join(lines), 500) if lines else ""
+    if lines:
+        return _compact_text(" | ".join(lines), 500)
+    for marker in ("Host:", "Host ", "curl ", "GET ", "POST "):
+        index = summary.find(marker)
+        if index >= 0:
+            window = summary[max(0, index - 40): index + 160]
+            return _compact_text(window.strip(), 300)
+    return ""
 
 
 def _enrich_host_validation_from_candidates(
