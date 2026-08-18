@@ -11384,10 +11384,24 @@ def create_app(
                 for event in existing
             ):
                 return
+            lineage = {}
+            host_runs = active_store.list_host_runs(engagement_id)
+            if host_runs:
+                latest = host_runs[-1]
+                lineage = {
+                    "run_id": latest.run_id,
+                    "mission_id": latest.mission_id or "",
+                    "conversation_id": latest.conversation_id or "",
+                    "graph_run_id": latest.graph_run_id or "",
+                }
             active_store.append_event(
                 engagement_id,
                 event_type="agent_runtime.benchmark_verdict",
                 actor=actor_id,
+                run_id=lineage.get("run_id") or None,
+                mission_id=lineage.get("mission_id") or None,
+                conversation_id=lineage.get("conversation_id") or None,
+                graph_run_id=lineage.get("graph_run_id") or None,
                 payload={
                     "schema_version": "netsec.benchmark_verdict/1",
                     "proof_channel": channel,
@@ -11528,8 +11542,8 @@ def create_app(
             request=request,
             graph_response=graph_response,
         )
-        _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id)
         _benchmark_verdict_probe(engagement_id, actor_id=request.actor_id)
+        _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id)
         if host_stage_materializations:
             return graph_response.model_copy(
                 update={
@@ -25265,8 +25279,8 @@ def create_app(
                 # The run may already be terminal or not yet execution-requested;
                 # the normal completed branch remains authoritative.
                 pass
-            _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id)
             _benchmark_verdict_probe(engagement_id, actor_id=request.actor_id)
+            _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id)
             return HostStageRunResponse(
                 engagement_id=engagement_id,
                 run_id=run_id,
@@ -25735,8 +25749,8 @@ def create_app(
                 run_id=run_id,
                 actor_id=request.actor_id,
             )
-            _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id)
             _benchmark_verdict_probe(engagement_id, actor_id=request.actor_id)
+            _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id)
         return HostStageRunResponse(
             engagement_id=engagement_id,
             run_id=run_id,
