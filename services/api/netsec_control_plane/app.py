@@ -11381,6 +11381,7 @@ def create_app(
                 and isinstance(event.payload, dict)
                 and event.payload.get("proof_channel") == channel
                 and bool(event.payload.get("status")) == status
+                and event.run_id
                 for event in existing
             ):
                 return
