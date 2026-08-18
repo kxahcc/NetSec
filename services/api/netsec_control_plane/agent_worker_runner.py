@@ -7118,7 +7118,7 @@ def _direct_model_tools(
     # loop) and already gets a 64-tool catalog; other roles keep a bounded
     # direct set so the preflight token estimate stays low while role-required
     # tools still bypass the cap below.
-    # Host pentest keeps a 40-tool catalog: the required workhorses plus a
+    # Host pentest keeps a 34-tool catalog: the required workhorses plus a
     # small phase-scoped remainder. Wider catalogs made every model call pay
     # ~25K tokens of tool schemas before any context; tool_search remains the
     # long-tail discovery path for the rest.
@@ -7130,7 +7130,7 @@ def _direct_model_tools(
     elif worker_kind == "evidence_judge":
         effective_cap = 14
     else:
-        effective_cap = 40 if role == "host_pentest" else min(cap, 20)
+        effective_cap = 34 if role == "host_pentest" else min(cap, 20)
 
     def _phase_overlap(row: dict[str, Any]) -> bool:
         if not current_phase:
