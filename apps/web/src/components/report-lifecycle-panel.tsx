@@ -31,6 +31,7 @@ export function ReportLifecyclePanel({
 }) {
   const { L } = useI18n();
   const queryClient = useQueryClient();
+  const otherLanguage = responseLanguage === "zh-CN" ? "en-US" : "zh-CN";
   const [selectedReportId, setSelectedReportId] = useState("");
   const [error, setError] = useState("");
   const scopeReady = reportScope === "engagement" ? Boolean(engagementId) : Boolean(missionId && conversationId);
@@ -47,6 +48,22 @@ export function ReportLifecyclePanel({
     ) as Promise<ReportLifecycleListResponse>,
     enabled: scopeReady,
   });
+  // Auto-generated drafts are persisted under the document language chosen at
+  // creation time (the daemon uses en-US).  Query the other language as well
+  // and merge, so the review panel never shows "no drafts" just because the
+  // operator switched the UI language.
+  const lifecycleKeyOther = reportScope === "engagement"
+    ? netsecQueryKeys.engagement.reportLifecycle(engagementId, otherLanguage)
+    : netsecQueryKeys.mission.reportLifecycle(missionId, conversationId, otherLanguage);
+  const lifecycleOther = useQuery({
+    queryKey: lifecycleKeyOther,
+    queryFn: () => (
+      reportScope === "engagement"
+        ? api.engagementReports(engagementId, otherLanguage)
+        : api.missionReports(missionId, conversationId, otherLanguage)
+    ) as Promise<ReportLifecycleListResponse>,
+    enabled: scopeReady,
+  });
   const persistedReport = useQuery({
     queryKey: ["netsec", "reports", selectedReportId],
     queryFn: () => api.persistedReport(selectedReportId) as Promise<ReportResponse>,
@@ -60,6 +77,7 @@ export function ReportLifecyclePanel({
   const invalidate = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: lifecycleKey }),
+      queryClient.invalidateQueries({ queryKey: lifecycleKeyOther }),
       queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.missions }),
       engagementId
         ? queryClient.invalidateQueries({ queryKey: netsecQueryKeys.engagement.root(engagementId) })
@@ -126,7 +144,19 @@ export function ReportLifecyclePanel({
     onError: (reason) => setError((reason as Error).message),
   });
 
-  const revisions = useMemo(() => lifecycle.data?.revisions || [], [lifecycle.data?.revisions]);
+  const revisions = useMemo(() => {
+    const seen = new Set<string>();
+    const rows: ReportLifecycleRevision[] = [];
+    for (const item of [
+      ...(lifecycle.data?.revisions || []),
+      ...(lifecycleOther.data?.revisions || []),
+    ]) {
+      if (seen.has(item.report_id)) continue;
+      seen.add(item.report_id);
+      rows.push(item);
+    }
+    return rows;
+  }, [lifecycle.data?.revisions, lifecycleOther.data?.revisions]);
   const busy = createDraft.isPending || submit.isPending || finalize.isPending || reopen.isPending || removeRevision.isPending;
   const published = revisions.filter((revision) => revision.status === "final");
   const drafts = revisions.filter((revision) => revision.status === "draft" || revision.status === "in_review");
