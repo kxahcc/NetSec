@@ -159,6 +159,21 @@ export function ReportLifecyclePanel({
     }
     return rows;
   }, [lifecycle.data?.revisions, lifecycleOther.data?.revisions]);
+
+  // Auto-select the newest draft/in-review revision so the report body
+  // renders immediately without requiring an extra fetch or a manual click.
+  useEffect(() => {
+    if (selectedReportId) return;
+    const active = revisions
+      .filter((revision) => revision.status === "draft" || revision.status === "in_review")
+      .sort((a, b) => b.revision - a.revision);
+    const fallback = revisions
+      .filter((revision) => revision.status === "final")
+      .sort((a, b) => b.revision - a.revision);
+    const candidate = active[0] || fallback[0] || null;
+    if (candidate) setSelectedReportId(candidate.report_id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lifecycle.data?.revisions, lifecycleOther.data?.revisions, selectedReportId]);
   const busy = createDraft.isPending || submit.isPending || finalize.isPending || reopen.isPending || removeRevision.isPending;
   const published = revisions.filter((revision) => revision.status === "final");
   const drafts = revisions.filter((revision) => revision.status === "draft" || revision.status === "in_review");
