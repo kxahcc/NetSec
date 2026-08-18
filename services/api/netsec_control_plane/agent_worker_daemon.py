@@ -287,6 +287,8 @@ class AgentWorkerDaemon:
         # Idle graph advance state is per-engagement: a no-op advance in one
         # engagement must never block another engagement's generation close.
         self._last_idle_graph_advance_at: dict[str, float] = {}
+        self._last_idle_host_advance_at: dict[str, float] = {}
+        self._last_idle_host_terminal_at: dict[str, float] = {}
         self._last_progress_watchdog_at: dict[str, float] = {}
         self._last_idle_failed_advance_at: dict[str, float] = {}
         self._last_idle_graph_advance_noop: dict[str, bool] = {}
@@ -451,6 +453,7 @@ class AgentWorkerDaemon:
                 with self._graph_advance_lock:
                     for summary in summaries:
                         self._continue_authoritative_graphs(client, engagement_id=engagement_id, tasks=summary.tasks)
+                    self._continue_idle_host_graph(client, engagement_id=engagement_id)
                     self._continue_idle_global_graph(
                         client, engagement_id=engagement_id, tasks=poll_tasks
                     )
@@ -1165,6 +1168,89 @@ class AgentWorkerDaemon:
                     flush=True,
                 )
 
+    def _continue_idle_host_graph(
+        self,
+        client: UrlLibJsonHttpClient,
+        *,
+        engagement_id: str,
+    ) -> None:
+        """Recover a parked Host LangGraph run (real-test finding).
+
+        The normal host advance runs only when a worker report is reaped in
+        the same poll.  If a run-agent completion lands without being reaped
+        (process restart between claim and report, report path that skipped the
+        summary), the Host subgraph stays parked at the completed node while
+        the global idle-advance loops the product graph forever.  This closes
+        that window: when a run agent is terminal, its lease is released, and
+        no Host graph task is active, ask the Host run to consume the node and
+        release its successor.  Debounced per run and latched when the run is
+        genuinely terminal so a finished run is not re-advanced every poll.
+        """
+        try:
+            snapshot = client.get_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
+            )
+        except Exception:  # noqa: BLE001 - best-effort
+            return
+        rows = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
+        if not isinstance(rows, list):
+            return
+        terminal = {"completed", "failed", "cancelled"}
+        now = time.monotonic()
+        run_ids = {
+            str(row.get("host_run_id") or "")
+            for row in rows
+            if isinstance(row, dict)
+            and bool((row.get("metadata") or {}).get("host_stage_run_agent"))
+            and str(row.get("status") or "").strip().lower() in terminal
+            and str(row.get("host_run_id") or "").strip()
+        }
+        for run_id in sorted(run_ids):
+            if not run_id:
+                continue
+            active = any(
+                isinstance(row, dict)
+                and str(row.get("host_run_id") or "") == run_id
+                and _is_host_graph_runtime_task(row)
+                and str(row.get("status") or "").strip().lower() in {"ready", "running", "waiting_user"}
+                for row in rows
+            )
+            if active:
+                continue
+            if now - self._last_idle_host_terminal_at.get(run_id, 0.0) < 600.0:
+                continue
+            if now - self._last_idle_host_advance_at.get(run_id, 0.0) < 20.0:
+                continue
+            self._last_idle_host_advance_at[run_id] = now
+            # One node per poll: consume the parked completed node and release
+            # exactly one successor, which the next poll claims as a normal
+            # run-agent.  Advancing further here would execute the successor
+            # without its LLM run agent.
+            try:
+                host_graph = client.post_json(
+                    f"/engagements/{quote(engagement_id, safe='')}/host-runs/{quote(run_id, safe='')}/agent-framework:run",
+                    {
+                        "actor_id": "embedded_agent_worker",
+                        "max_nodes": 2,
+                        "require_langgraph": True,
+                        "start_node": "auto",
+                        "include_completed": False,
+                        "include_terminal_nodes": True,
+                        "approved_gate_ids": [],
+                        "reason": "recover parked Host LangGraph after run-agent completion",
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - best-effort
+                print(
+                    f"[daemon] idle-host-advance {engagement_id}/{run_id}: {type(exc).__name__}: {exc}",
+                    flush=True,
+                )
+                continue
+            metrics = host_graph.get("metrics") if isinstance(host_graph, dict) else None
+            executed = int((metrics or {}).get("executed_node_count") or 0) if isinstance(metrics, dict) else 0
+            if executed <= 0 and str(host_graph.get("status") or "") == "completed":
+                self._last_idle_host_terminal_at[run_id] = now
+
     def _continue_idle_global_graph(
         self,
         client: UrlLibJsonHttpClient,
@@ -1262,7 +1348,10 @@ class AgentWorkerDaemon:
                 for item in materializations
                 if isinstance(item, dict)
             )
-        self._last_idle_graph_advance_noop[engagement_id] = executed <= 0 and created <= 0
+        # Materializing new tasks is the only real progress signal.  A graph
+        # that keeps "executing" already-completed nodes is a no-op and must
+        # fall back to the long cooldown instead of spinning every 15s.
+        self._last_idle_graph_advance_noop[engagement_id] = created <= 0
 
     def _set_state(self, **changes: Any) -> None:
         with self._lock:
