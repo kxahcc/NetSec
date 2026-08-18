@@ -488,10 +488,10 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 - 事实源唯一：资产、发现、证据、判定、运行统计事件是唯一事实源；报告由专门的 **Report Writer 角色**基于「证据 Dossier」与报告 schema 生成，不是主测试 Agent 顺手写的快照，也不是纯模板拼接。
 - Report Writer 编排：Host run 终态且证据同步后，系统自动把 `report_writer` 任务加入编排，daemon 认领执行；该角色可配置独立模型路由（设置 > 模型），默认继承 Host Pentest。
 - 受控输入 Dossier：结构化 findings、证据索引（id/uri/hash/type，不嵌原文）、工具与成本统计、阶段时间线摘要，预算 ≤20K tokens；需要原文时 report_writer 用 resource_read 按需读取。
-- 两阶段 LLM 生成：结果报告（执行摘要、授权与资产上下文、逐条漏洞含风险/CWE/影响/PoC/复现/测试方式/证据/修复、Benchmark/CTF 判定反馈、修复建议汇总）与审计报告（过程概述、阶段时间线、模型调用/Token/缓存/耗时、工具调用统计、证据与产物、Host run、Agent 动作与审计事件）；中文为主，专业术语保留英文。
+- 两阶段 LLM 生成：结果报告（执行摘要、授权与资产上下文、逐条漏洞含风险/CWE/影响/PoC/复现/测试方式/证据/修复、Benchmark/CTF 判定反馈、修复建议汇总；已验证漏洞与候选观察分组）与审计报告（过程概述、阶段时间线含关键里程碑、模型调用/Token/缓存/耗时、工具调用统计、证据与产物、Host run、Agent 动作与审计事件）；中文为主，专业术语保留英文。
 - 证据校验器：生成结果校验必填字段、证据引用必须存在于索引、风险枚举、无编造即留空；校验失败有界重试，最终回退确定性模板。
 - 生命周期与渐进维护：live_summary 随执行更新；阶段完成先固化确定性草稿，Report Writer 生成成熟草稿后进入 `draft -> in_review -> final`，final 冻结 `source_sha256`；results/audit 各自独立文档族，互不串扰。
-- 性能：live 报告按签名缓存（约 10s），events 接口支持类型过滤；报告页双标签页展示，审计页懒加载。
+- 性能：live 报告按签名缓存（约 10s），events 接口支持类型过滤；报告页双标签页展示，审计页懒加载；`view=latest/final` 命中已生成持久草稿时走快路径直接返回，不重复重建 live 报告。
 - 项目报告通过 `aggregates_from` 关联其聚合的 ASM/Host 子任务及其报告版本。
 ## 7. 语义化流量与浏览器 harness
 
@@ -661,7 +661,8 @@ MCP 是外部能力边界，接入与治理路线：
 | `evidence_judge` | Evidence Judge | 等级校准、降级、修复或接受 |
 | `skill_distiller` | Skill Distiller | 测试经验草稿 |
 | `report_recovery` | Supervisor/Report | 报告生命周期、恢复信息和终态 |
-| eport_writer | Report Writer | 基于证据 Dossier 生成测试结果报告与过程审计报告，证据校验防编造 |
+| 
+eport_writer | Report Writer | 基于证据 Dossier 生成测试结果报告与过程审计报告，证据校验防编造 |
 
 图在同一线程上以 Worker 代际为单位推进；服务处理器异常会保留 `handler_mode` 审计信息，路由据此停留在失败节点而不是跳转。
 

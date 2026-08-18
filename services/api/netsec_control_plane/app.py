@@ -11504,6 +11504,25 @@ def create_app(
         except Exception as exc:  # noqa: BLE001 - best-effort queue
             print(f"[report-writer] enqueue failed {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
+    def _zh_report_stage_label(node: str) -> str:
+        value = str(node or "").strip()
+        mapping = {
+            "asm": "Web 资产情报",
+            "web_asset_intelligence": "Web 资产情报",
+            "web": "Web 资产情报",
+            "host": "Host 渗透测试",
+            "host_pentest": "Host 渗透测试",
+            "host_stage_start": "Host 阶段启动",
+            "host_stage_review": "Host 证据复核",
+            "host_stage_tool_loop": "Host 工具循环",
+            "report_writer": "报告生成",
+            "report": "报告生成",
+        }
+        if value in mapping:
+            return mapping[value]
+        lowered = value.lower().replace("_", " ").replace("-", " ")
+        return lowered[:1].upper() + lowered[1:] if lowered else "未知阶段"
+
     def _report_writer_dossier(
         engagement_id: str,
         response_language: ResponseLanguage,
@@ -11537,16 +11556,28 @@ def create_app(
                             "evidence_ids": list(item.get("evidence_ids") or []),
                             "poc": str(item.get("poc") or ""),
                             "repro": str(item.get("repro") or ""),
+                            "description": str(item.get("description") or "")[:500],
+                            "impact": str(item.get("impact") or "")[:400],
+                            "remediation": str(item.get("remediation") or "")[:500],
+                            "test_tool": str(item.get("test_tool") or ""),
+                            "test_command": str(item.get("test_command") or "")[:400],
+                            "host_proof_refs": list(item.get("host_proof_refs") or []),
                             "verified": bool(item.get("verified")),
                         }
                     )
                     evidence_ids.extend(item.get("evidence_ids") or [])
         judgement_rows: list[dict[str, Any]] = []
+        proof_channels: list[str] = []
+        submission_rows: list[dict[str, Any]] = []
         for section in results.sections:
             if section.section_id != "judgement":
                 continue
             for item in section.items:
                 judgement_rows.extend(item.get("judgements") or [])
+                if item.get("proof_channels"):
+                    proof_channels = list(item.get("proof_channels") or [])
+                if item.get("submissions"):
+                    submission_rows = list(item.get("submissions") or [])
         scope_section = next(
             (section for section in results.sections if section.section_id == "scope"),
             None,
@@ -11570,6 +11601,25 @@ def create_app(
                 if evidence_count
                 else "暂无已绑定证据（保持候选）"
             )
+            if item.get("verified"):
+                item["verification_summary"] = str(item.get("description") or item.get("repro") or "")[:600]
+        timeline_rows: list[dict[str, Any]] = []
+        for section in audit.sections:
+            if section.section_id != "process_timeline":
+                continue
+            for item in section.items:
+                node = str(item.get("node") or "").strip()
+                if not node:
+                    continue
+                timeline_rows.append(
+                    {
+                        "阶段": _zh_report_stage_label(node),
+                        "状态": str(item.get("status") or ""),
+                        "时间": str(item.get("observed_at") or "")[:19],
+                    }
+                )
+                if len(timeline_rows) >= 24:
+                    break
         return {
             "project_name": (results.title or "").replace(" 测试报告", "").replace(" Test Report", ""),
             "executive_summary_draft": results.executive_summary,
@@ -11584,7 +11634,11 @@ def create_app(
             "targets": list(dict.fromkeys(str(item.get("target") or "") for item in findings)),
             "scope": scope_item,
             "findings": findings,
+            "verified_findings": [item for item in findings if item.get("verified")],
+            "candidate_findings": [item for item in findings if not item.get("verified")],
             "judgement_rows": judgement_rows,
+            "proof_channels": proof_channels,
+            "submission_rows": submission_rows,
             "evidence_ids": list(dict.fromkeys(evidence_ids)),
             "aggregated_stats": aggregated_stats,
             "audit_metrics": dict(audit.metrics),
@@ -11592,6 +11646,7 @@ def create_app(
                 {"section_id": section.section_id, "title": section.title, "item_count": len(section.items)}
                 for section in audit.sections
             ],
+            "timeline_rows": timeline_rows,
         }
 
     def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenerate: bool = False) -> dict[str, Any]:
@@ -11675,38 +11730,51 @@ def create_app(
         }
 
     def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
-        findings: list[dict[str, Any]] = []
-        for index, item in enumerate(dossier.get("findings", []), start=1):
-            findings.append(
-                {
-                    "序号": index,
-                    "标题": str(item.get("title") or ""),
-                    "类别": str(item.get("category_label") or item.get("category") or ""),
-                    "CWE": str(item.get("cwe") or ""),
-                    "风险": str(item.get("risk_level") or ""),
-                    "目标": str(item.get("target") or ""),
-                    "参数": str(item.get("param") or ""),
-                    "方法": str(item.get("method") or ""),
-                    "状态": "已由 Host 验证" if item.get("verified") else "候选",
-                    "现有描述": str(item.get("description") or "")[:400],
-                    "现有 PoC": str(item.get("poc") or "")[:400],
-                    "现有复现": str(item.get("repro") or "")[:400],
-                    "证据说明": str(item.get("evidence_note") or ""),
-                }
-            )
+        def _finding_readable(item: dict[str, Any], index: int) -> dict[str, Any]:
+            status = "已由 Host 验证" if item.get("verified") else "候选"
+            return {
+                "序号": index,
+                "标题": str(item.get("title") or ""),
+                "类别": str(item.get("category_label") or item.get("category") or ""),
+                "CWE": str(item.get("cwe") or ""),
+                "原始风险等级": str(item.get("risk_level") or ""),
+                "目标": str(item.get("target") or ""),
+                "参数": str(item.get("param") or ""),
+                "方法": str(item.get("method") or ""),
+                "状态": status,
+                "现有描述": str(item.get("description") or "")[:500],
+                "影响": str(item.get("impact") or "")[:400],
+                "现有 PoC": str(item.get("poc") or "")[:400],
+                "现有复现": str(item.get("repro") or "")[:400],
+                "验证摘要": str(item.get("verification_summary") or "")[:600],
+                "证据说明": str(item.get("evidence_note") or ""),
+                "修复建议": str(item.get("remediation") or "")[:500],
+            }
+
+        confirmed = [
+            _finding_readable(item, index)
+            for index, item in enumerate(dossier.get("verified_findings", []), start=1)
+        ]
+        candidates = [
+            _finding_readable(item, index)
+            for index, item in enumerate(dossier.get("candidate_findings", []), start=1)
+        ]
         judgements = []
         for row in dossier.get("judgement_rows", []):
             summary = str(row.get("summary") or "")
             if "机器裁决" in summary or "Machine verdict" in summary:
-                judgements.append(summary[:300])
+                judgements.append(summary[:400])
         return {
             "项目名": dossier.get("project_name", ""),
             "确认发现数": dossier.get("confirmed_count", 0),
-            "候选发现数": dossier.get("candidate_count", 0),
+            "候选发现数": len(candidates),
             "最高风险": dossier.get("highest_risk", "none"),
             "目标": dossier.get("targets", []),
             "授权范围": dossier.get("scope", {}),
-            "漏洞清单": findings,
+            "证明通道": dossier.get("proof_channels", []),
+            "提交次数": len(dossier.get("submission_rows", [])),
+            "已确认漏洞": confirmed,
+            "候选发现与观察": candidates,
             "判定反馈": judgements,
         }
 
@@ -11722,6 +11790,7 @@ def create_app(
             "工具调用数": int(stats.get("tool_call_count") or 0),
             "Token 总量": int(stats.get("total_tokens") or 0),
             "缓存命中率": f"{float(stats.get('cache_hit_rate') or 0) * 100:.1f}%",
+            "关键时间线": dossier.get("timeline_rows", [])[:24],
             "阶段单元": dossier.get("audit_sections", []),
         }
 
@@ -11732,16 +11801,24 @@ def create_app(
                 "security assessment report in Simplified Chinese Markdown. The report must contain "
                 "exactly these sections in order: ## 执行摘要, ## 范围与授权, "
                 "## 漏洞发现, ## 判定反馈, ## 修复建议汇总. "
-                "Under 漏洞发现 list EVERY finding from the dossier as a numbered block with: "
-                "名称, 风险等级, CWE/类别, 影响, 目标与参数, PoC, "
-                "复现步骤, 测试方式, 证据（用人可读的说明）, 修复建议. "
+                "## 漏洞发现 must contain two subsections. "
+                "### 已确认漏洞: only entries whose 状态 is 已由 Host 验证 and with solid verification evidence; "
+                "order by risk from high to low. For every confirmed finding provide: "
+                "名称, 风险等级（根据验证证据由你专业评估，例如确认可利用的 SSRF 应评估为高；不要照抄“原始风险等级”中的 info/low）, "
+                "CWE/类别, 影响, 目标与参数, PoC（给出可实际复现的请求要点，例如可控 Host 头与目标端点；若只有验证摘要没有完整命令，就写出建议的复现请求结构并注明需在授权环境执行）, "
+                "复现步骤, 测试方式, 证据说明（用中文概括，禁止粘贴原始工具输出、日志或英文长句）, 修复建议. "
+                "### 候选发现与观察: for entries whose 状态 is 候选, consolidate/merge duplicates about the same endpoint or issue; "
+                "each observation is a concise block with: 名称, 风险等级, CWE/类别, 影响, 目标与参数, 待验证项, 修复建议; "
+                "do not write fields like 未提供 for candidates; use 待进一步验证 when reproduction/test details are not yet available. "
                 "Rules: write for business/operations readers; use ONLY dossier facts; never invent findings, "
                 "severities, PoCs or evidence; do NOT show internal identifiers (finding_id, evidence_id, "
-                "task_id, eng_..., host_stage...); avoid log-like tables; keep technical terms such as CWE, "
-                "PoC, HTTP methods in English where conventional. For EVERY finding write a Chinese title "
-                "(keep technical tokens such as /proxy, SSRF); derive the PoC strictly from the dossier's "
-                "reproduction command/request fragment (curl, Host header) when present, otherwise state "
-                "\"no standalone PoC; see reproduction steps\"."
+                "task_id, eng_..., host_stage..., reportdoc_, mission_, conversation_id, rpt_); do NOT mention "
+                "internal tool names such as cve_lookup or tool_id; avoid log-like tables; keep technical terms "
+                "such as CWE, PoC, HTTP methods in English where conventional. Write Chinese titles for every finding "
+                "(keep technical tokens such as /proxy, SSRF). If an English verification conclusion exists in the dossier, "
+                "translate and summarize it in Chinese instead of quoting it verbatim. "
+                "If a source finding record has an obviously low raw risk level (info) but the verification evidence shows a "
+                "confirmed exploitable issue, use professional judgement to raise the severity and briefly note the basis."
             )
             user = "可用事实（请只使用这些内容）：\n" + _json_dumps_readable(_readable_results_dossier(dossier))
             required = ["## 执行摘要", "## 范围与授权", "## 漏洞发现", "## 判定反馈", "## 修复建议汇总"]
@@ -11752,7 +11829,9 @@ def create_app(
                 "## 过程概述, ## 执行时间线, ## 模型与成本, "
                 "## 证据与产物. Use ONLY the supplied metrics and facts; write for "
                 "operations/audit readers; do NOT show internal identifiers (task_id, eng_..., "
-                "host_stage..., artifact absolute paths); avoid log-like tables."
+                "host_stage..., reportdoc_, mission_, conversation_id, rpt_, artifact absolute paths); avoid log-like tables. "
+                "In 执行时间线, use the 关键时间线 facts to list the main milestones (时间、阶段、状态) as a readable Chinese list; "
+                "if the timeline facts are empty, describe the phase summaries instead. Do not expose internal node ids."
             )
             user = "可用过程事实：\n" + _json_dumps_readable(_readable_audit_dossier(dossier))
             required = ["## 过程概述", "## 执行时间线", "## 模型与成本", "## 证据与产物"]
@@ -11767,7 +11846,7 @@ def create_app(
         for section in required:
             if section not in markdown:
                 raise ValueError(f"missing required section {section}")
-        forbidden = ("finding_id", "evidence_id", "task_id", "host_stage", "eng_", "confirmed_finding_count", "candidate_finding_count")
+        forbidden = ("finding_id", "evidence_id", "task_id", "host_stage", "eng_", "reportdoc_", "mission_", "conversation_id", "rpt_", "cve_lookup", "tool_id", "proof_refs", "evidence_refs", "confirmed_finding_count", "candidate_finding_count")
         for token in forbidden:
             if token in markdown:
                 raise ValueError(f"internal identifier leaked in report: {token}")
@@ -14386,9 +14465,32 @@ def create_app(
         kind: Literal["results", "audit"] = Query("results"),
         view: Literal["live", "latest", "final"] = Query("live"),
     ) -> EngagementReportResponse:
+        response_language = normalize_response_language(language)
+        document_id = report_document_id(engagement_id, response_language=response_language, report_kind=kind)
+        if view != "live":
+            events = active_store.list_events(engagement_id)
+            projection = project_report_lifecycle(
+                events,
+                engagement_id=engagement_id,
+                document_id=document_id,
+            )
+            selected = projection.latest_final if view == "final" else projection.latest
+            if selected is not None:
+                payload = lifecycle_report_payload(events, selected.report_id)
+                if payload is not None:
+                    report = EngagementReportResponse.model_validate(payload)
+                    is_current = True
+                    for event in events:
+                        if event.created_at <= report.generated_at:
+                            continue
+                        if str(event.event_type or "").startswith(("report.", "agent_runtime.report_")):
+                            continue
+                        is_current = False
+                        break
+                    return report.model_copy(update={"is_source_current": is_current})
         live = current_engagement_report(
             engagement_id,
-            response_language=normalize_response_language(language),
+            response_language=response_language,
             report_kind=kind,
         )
         return _resolve_report_view(live, view=view)
@@ -14397,12 +14499,13 @@ def create_app(
     def list_engagement_reports(
         engagement_id: str,
         language: str = Query("en-US"),
+        kind: Literal["results", "audit"] = Query("results"),
     ) -> ReportLifecycleListResponse:
         active_store.get_engagement(engagement_id)
         response_language = normalize_response_language(language)
         return _report_lifecycle_projection(
             engagement_id=engagement_id,
-            document_id=report_document_id(engagement_id, response_language=response_language),
+            document_id=report_document_id(engagement_id, response_language=response_language, report_kind=kind),
         )
 
     @app.post("/engagements/{engagement_id}/reports:draft", response_model=EngagementReportResponse)
@@ -14448,10 +14551,47 @@ def create_app(
         kind: Literal["results", "audit"] = Query("results"),
         view: Literal["live", "latest", "final"] = Query("live"),
     ) -> EngagementReportResponse:
+        response_language = normalize_response_language(language)
+        engagement_id, mission, projection = locate_mission(mission_id)
+        selected_conversation_id = _mission_conversation_id(
+            mission=mission,
+            projection=projection,
+            requested_conversation_id=conversation_id,
+        )
+        document_id = report_document_id(
+            engagement_id,
+            mission_id,
+            selected_conversation_id,
+            response_language,
+            report_kind=kind,
+        )
+        if view != "live":
+            events = active_store.list_events(engagement_id)
+            projection_reports = project_report_lifecycle(
+                events,
+                engagement_id=engagement_id,
+                mission_id=mission_id,
+                conversation_id=selected_conversation_id,
+                document_id=document_id,
+            )
+            selected = projection_reports.latest_final if view == "final" else projection_reports.latest
+            if selected is not None:
+                payload = lifecycle_report_payload(events, selected.report_id)
+                if payload is not None:
+                    report = EngagementReportResponse.model_validate(payload)
+                    is_current = True
+                    for event in events:
+                        if event.created_at <= report.generated_at:
+                            continue
+                        if str(event.event_type or "").startswith(("report.", "agent_runtime.report_")):
+                            continue
+                        is_current = False
+                        break
+                    return report.model_copy(update={"is_source_current": is_current})
         live = current_mission_report(
             mission_id,
             conversation_id=conversation_id,
-            response_language=normalize_response_language(language),
+            response_language=response_language,
             report_kind=kind,
         )
         return _resolve_report_view(live, view=view)
@@ -14461,6 +14601,7 @@ def create_app(
         mission_id: str,
         conversation_id: str = Query(default="", max_length=180),
         language: str = Query("en-US"),
+        kind: Literal["results", "audit"] = Query("results"),
     ) -> ReportLifecycleListResponse:
         engagement_id, mission, projection = locate_mission(mission_id)
         selected_conversation_id = _mission_conversation_id(
@@ -14477,6 +14618,7 @@ def create_app(
                 mission_id,
                 selected_conversation_id,
                 normalize_response_language(language),
+                report_kind=kind,
             ),
         )
 

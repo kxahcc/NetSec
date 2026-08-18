@@ -168,22 +168,32 @@ function ResultsReportTab({
   responseLanguage: string;
 }) {
   const effectiveScope: "mission" | "engagement" = reportScope === "engagement" || !missionId ? "engagement" : "mission";
-  const results = useQuery({
-    queryKey: ["netsec", "reports", "results-latest", effectiveScope, engagementId, missionId, conversationId, responseLanguage],
-    queryFn: () =>
-      (effectiveScope === "engagement"
-        ? api.report(engagementId, { language: responseLanguage, view: "latest", kind: "results" })
-        : api.missionReport(missionId, {
-            language: responseLanguage,
-            conversationId,
-            view: "latest",
-            kind: "results",
-          })) as Promise<ReportResponse>,
-    enabled: Boolean(effectiveScope === "engagement" ? engagementId : missionId),
-    retry: 1,
-  });
+  const [latest, setLatest] = useState<ReportResponse | null>(null);
   const [selected, setSelected] = useState<ReportResponse | null>(null);
-  const report = selected || results.data || null;
+  useEffect(() => {
+    let alive = true;
+    const target = effectiveScope === "engagement" ? engagementId : missionId;
+    if (!target) {
+      setLatest(null);
+      return () => {
+        alive = false;
+      };
+    }
+    const url =
+      effectiveScope === "engagement"
+        ? `/engagements/${encodeURIComponent(engagementId)}/report?language=${encodeURIComponent(responseLanguage)}&view=latest&kind=results`
+        : `/missions/${encodeURIComponent(missionId)}/report?language=${encodeURIComponent(responseLanguage)}&conversation_id=${encodeURIComponent(conversationId)}&view=latest&kind=results`;
+    fetch(url, { headers: { Accept: "application/json" } })
+      .then((response) => response.json())
+      .then((data) => {
+        if (alive && data && data.markdown) setLatest(data as ReportResponse);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [effectiveScope, engagementId, missionId, conversationId, responseLanguage]);
+  const report = selected || latest || null;
   return (
     <div className="report-tab-grid">
       <ReportLifecyclePanel
@@ -220,22 +230,32 @@ function AuditReportTab({
   auditEventsProps: AuditEventsPanelProps;
 }) {
   const effectiveScope: "mission" | "engagement" = reportScope === "engagement" || !missionId ? "engagement" : "mission";
-  const audit = useQuery({
-    queryKey: ["netsec", "reports", "audit-live", effectiveScope, engagementId, missionId, conversationId, responseLanguage],
-    queryFn: () =>
-      (effectiveScope === "engagement"
-        ? api.report(engagementId, { language: responseLanguage, view: "latest", kind: "audit" })
-        : api.missionReport(missionId, {
-            language: responseLanguage,
-            conversationId,
-            view: "latest",
-            kind: "audit",
-          })) as Promise<ReportResponse>,
-    enabled: Boolean(effectiveScope === "engagement" ? engagementId : missionId),
-    retry: 1,
-  });
+  const [latest, setLatest] = useState<ReportResponse | null>(null);
   const [selected, setSelected] = useState<ReportResponse | null>(null);
-  const report = selected || audit.data || null;
+  useEffect(() => {
+    let alive = true;
+    const target = effectiveScope === "engagement" ? engagementId : missionId;
+    if (!target) {
+      setLatest(null);
+      return () => {
+        alive = false;
+      };
+    }
+    const url =
+      effectiveScope === "engagement"
+        ? `/engagements/${encodeURIComponent(engagementId)}/report?language=${encodeURIComponent(responseLanguage)}&view=latest&kind=audit`
+        : `/missions/${encodeURIComponent(missionId)}/report?language=${encodeURIComponent(responseLanguage)}&conversation_id=${encodeURIComponent(conversationId)}&view=latest&kind=audit`;
+    fetch(url, { headers: { Accept: "application/json" } })
+      .then((response) => response.json())
+      .then((data) => {
+        if (alive && data && data.markdown) setLatest(data as ReportResponse);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [effectiveScope, engagementId, missionId, conversationId, responseLanguage]);
+  const report = selected || latest || null;
   return (
     <div className="report-tab-grid">
       <ReportLifecyclePanel
@@ -256,3 +276,4 @@ function AuditReportTab({
     </div>
   );
 }
+

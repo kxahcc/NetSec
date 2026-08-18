@@ -162,16 +162,29 @@ export function ReportLifecyclePanel({
 
   // Auto-select the newest draft/in-review revision so the report body
   // renders immediately without requiring an extra fetch or a manual click.
+  // Prefer the revision from the current response language; the other-language
+  // query is only a fallback so the panel never shows an empty list.
   useEffect(() => {
-    if (selectedReportId) return;
-    const active = revisions
-      .filter((revision) => revision.status === "draft" || revision.status === "in_review")
-      .sort((a, b) => b.revision - a.revision);
-    const fallback = revisions
-      .filter((revision) => revision.status === "final")
-      .sort((a, b) => b.revision - a.revision);
-    const candidate = active[0] || fallback[0] || null;
-    if (candidate) setSelectedReportId(candidate.report_id);
+    const primaryRevisions = lifecycle.data?.revisions || [];
+    const secondaryRevisions = lifecycleOther.data?.revisions || [];
+    const pickBest = (rows: ReportLifecycleRevision[]) =>
+      rows
+        .filter((revision) => revision.status === "draft" || revision.status === "in_review" || revision.status === "final")
+        .sort((a, b) => b.revision - a.revision)[0] || null;
+    const primaryBest = pickBest(primaryRevisions);
+    const secondaryBest = pickBest(secondaryRevisions);
+    const best = primaryBest || secondaryBest;
+    if (!best) return;
+    const selectedIsPrimary = Boolean(selectedReportId && primaryRevisions.some((revision) => revision.report_id === selectedReportId));
+    if (!selectedReportId) {
+      setSelectedReportId(best.report_id);
+      return;
+    }
+    // If the current selection is from the other language while a draft in the
+    // current language exists, switch so the rendered report matches the UI.
+    if (primaryBest && !selectedIsPrimary) {
+      setSelectedReportId(primaryBest.report_id);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lifecycle.data?.revisions, lifecycleOther.data?.revisions, selectedReportId]);
   const busy = createDraft.isPending || submit.isPending || finalize.isPending || reopen.isPending || removeRevision.isPending;
