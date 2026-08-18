@@ -289,6 +289,7 @@ class AgentWorkerDaemon:
         self._last_idle_graph_advance_at: dict[str, float] = {}
         self._last_idle_host_advance_at: dict[str, float] = {}
         self._last_idle_host_terminal_at: dict[str, float] = {}
+        self._last_worker_completion_at: dict[str, float] = {}
         self._last_progress_watchdog_at: dict[str, float] = {}
         self._last_idle_failed_advance_at: dict[str, float] = {}
         self._last_idle_graph_advance_noop: dict[str, bool] = {}
@@ -438,6 +439,12 @@ class AgentWorkerDaemon:
                     engagement_id=engagement_id,
                     demo_mode=bool(row.get("demo_mode")),
                 )
+                if any(
+                    int(getattr(item, "completed_count", 0) or 0) > 0
+                    or int(getattr(item, "failed_count", 0) or 0) > 0
+                    for item in summaries
+                ):
+                    self._last_worker_completion_at[engagement_id] = time.monotonic()
                 self._release_progress_stalled_tasks(client, engagement_id=engagement_id)
                 had_work = self._engagement_has_active_work(engagement_id, poll_tasks)
                 self._engagement_poll_interval[engagement_id] = (
@@ -1309,15 +1316,16 @@ class AgentWorkerDaemon:
         if not statuses <= terminal:
             print(f"[daemon] idle-advance {engagement_id}: non-terminal {sorted(statuses)}", flush=True)
             return
-        # A completed engagement with no recent task activity does not need a
-        # product-graph advance; running one after every restart serializes
-        # 60s+ graph:run calls across all old engagements and starves active
-        # runs.  Skip unless something changed in the last 10 minutes.
+        # A completed generation only needs an idle graph advance when a
+        # worker actually finished in this process recently (the parked-
+        # generation window).  Old/completed engagements must never serialize
+        # 60s+ graph:run calls on every poll or after a restart; they would
+        # starve active runs.  Task updated_at is refreshed by lease sweeps,
+        # so the authoritative signal is the in-process completion tracker.
         if not (statuses & {"ready", "running", "waiting_user"}):
-            latest_activity = _rows_latest_activity(rows)
-            if latest_activity and now - latest_activity > 600.0:
+            if now - self._last_worker_completion_at.get(engagement_id, 0.0) > 300.0:
                 print(
-                    f"[daemon] idle-advance {engagement_id}: stale completed generation, skip",
+                    f"[daemon] idle-advance {engagement_id}: no recent worker completion, skip",
                     flush=True,
                 )
                 return

@@ -914,7 +914,8 @@ def test_daemon_idle_global_graph_advance_closes_stalled_generation() -> None:
             }
 
     daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
-    # All terminal: the idle advance should fire.
+    # A worker finished in this process moments ago: the idle advance should fire.
+    daemon._last_worker_completion_at["eng-idle-1"] = time.monotonic()
     daemon._continue_idle_global_graph(_Client(["completed", "completed"]), engagement_id="eng-idle-1")
     assert len(posts) == 1
     path, payload = posts[0]
