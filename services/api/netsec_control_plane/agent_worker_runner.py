@@ -7715,6 +7715,32 @@ def _initial_messages(
                 ),
             }
         )
+    host_stage_guidance = task_metadata.get("host_stage_guidance")
+    if isinstance(host_stage_guidance, dict):
+        feedback = str(host_stage_guidance.get("feedback") or "").strip()
+        workbench = host_stage_guidance.get("workbench")
+        if feedback or isinstance(workbench, dict):
+            guidance_lines = []
+            if feedback:
+                guidance_lines.append(feedback)
+            if isinstance(workbench, dict) and workbench.get("channels"):
+                import json as _json
+                guidance_lines.append(
+                    "已知通道工作台（供你决策，不是强制清单）："
+                    + _json.dumps(workbench.get("channels"), ensure_ascii=False)[:2500]
+                )
+            if guidance_lines:
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "== Host 阶段引导（来自控制面，供你决策） ==\n"
+                            + "\n\n".join(guidance_lines)
+                            + "\n== End of Host stage guidance ==\n"
+                            "基于以上信息继续：选择通道、构造差异证据、切换工具，或声明 downgrade_to_evidence_only。"
+                        ),
+                    }
+                )
     inbox_messages = _agent_inbox_messages_from_task(task)
     if inbox_messages:
         messages.append(

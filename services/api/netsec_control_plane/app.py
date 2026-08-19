@@ -11646,6 +11646,120 @@ def create_app(
         except Exception as exc:  # noqa: BLE001 - cache write is best-effort
             print(f"[report-scope-cache] {mission_id}: {type(exc).__name__}: {exc}", flush=True)
 
+    def _host_stage_guidance(
+        engagement_id: str,
+        run_id: str,
+        node_id: str,
+        stage_state: Any,
+        events: list[Any],
+    ) -> dict[str, Any]:
+        """Build concrete, model-actionable guidance for proof-loop nodes.
+
+        This is context/feedback, not a decision: the model still chooses the
+        channel, the tool, whether to construct a difference pair, or whether
+        to declare downgrade_to_evidence_only."""
+        channels: list[dict[str, Any]] = []
+        assessment = active_store.get_web_assessment(engagement_id)
+        findings = getattr(assessment, "candidate_findings", ()) if assessment is not None else ()
+        seen_titles: set[str] = set()
+        for finding in findings:
+            title = str(getattr(finding, "title", "") or "")
+            if not title or title in seen_titles:
+                continue
+            seen_titles.add(title)
+            channels.append(
+                {
+                    "title": title[:160],
+                    "category": str(getattr(finding, "category", "") or ""),
+                    "url": str(getattr(finding, "url", "") or "")[:240],
+                    "param": str(getattr(finding, "param", "") or ""),
+                    "method": str(getattr(finding, "method", "") or ""),
+                    "severity": str(getattr(finding, "severity_signal", "") or ""),
+                }
+            )
+        recent_tools: list[dict[str, Any]] = []
+        repair_actions: list[str] = []
+        for event in reversed(events):
+            if len(recent_tools) >= 6 and repair_actions:
+                break
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            if str(event.event_type or "") == "agent_runtime.tool_call_completed" and len(recent_tools) < 6:
+                recent_tools.append(
+                    {
+                        "tool": str(payload.get("tool_id") or ""),
+                        "status": str(payload.get("status") or ""),
+                        "summary": str(payload.get("summary") or "")[:140],
+                    }
+                )
+            if str(event.event_type or "") == "agent_runtime.tool_loop_turn_recorded":
+                metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+                repair_actions = [
+                    str(item) for item in (_strings_from_any(metadata.get("repair_actions")) or ())
+                ] or repair_actions
+        if not recent_tools and not channels:
+            return {"feedback": "", "workbench": {}}
+        feedback_lines = [
+            f"上一轮 {node_id} 未能完成：缺少 {node_id} 需要的结构化证明 refs。",
+        ]
+        if recent_tools:
+            feedback_lines.append(
+                "最近工具调用：" + "; ".join(f"{item['tool']} ({item['status']})" for item in recent_tools[:5]) + "。"
+            )
+        if repair_actions:
+            feedback_lines.append("上一轮修复动作：" + "; ".join(repair_actions[:4]) + "。")
+        if node_id in {"l4_control_validation", "l5_impact_validation"}:
+            feedback_lines.append(
+                "提示（供你决策）：L4 需要同一通道在两个不同输入下产生可区分响应（或唯一 canary/OOB）；"
+                "命令注入可用两个不同 ip 值对比输出，SQLi 可对比布尔/报错差异，认证通道可对比未认证/已认证响应。"
+                "若该发现属于信息泄露/配置/默认凭据类，你可以在 repair_actions 输出 "
+                "downgrade_to_evidence_only:<channel-id>，系统将按 evidence_only 进报告，不需要强制 L4/L5。"
+            )
+        return {
+            "feedback": "\n".join(feedback_lines),
+            "workbench": {"channels": channels[:20], "recent_tool_calls": recent_tools},
+        }
+
+    def _publish_host_stage_guidance(
+        engagement_id: str,
+        run_id: str,
+        node_id: str,
+        stage_state: Any,
+        events: list[Any],
+        *,
+        actor_id: str,
+    ) -> None:
+        guidance = _host_stage_guidance(engagement_id, run_id, node_id, stage_state, events)
+        if not guidance["feedback"]:
+            return
+        run_agent_task_id = ""
+        for event in events:
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            if str(event.event_type or "") != "agent_runtime.task_created":
+                continue
+            task_id = str(payload.get("task_id") or "")
+            if task_id.startswith(f"host_stage.{run_id}.") and task_id.endswith(".run_agent"):
+                run_agent_task_id = task_id
+                break
+        if not run_agent_task_id:
+            return
+        try:
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.task_updated",
+                actor=actor_id,
+                run_id=run_id,
+                payload={
+                    "task_id": run_agent_task_id,
+                    "update": {
+                        "status": "ready",
+                        "next_action": guidance["feedback"][:900],
+                        "metadata": {"host_stage_guidance": guidance},
+                    },
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - guidance is best-effort
+            print(f"[host-guidance] {run_id}: {type(exc).__name__}: {exc}", flush=True)
+
     def _zh_report_stage_label(node: str) -> str:
         value = str(node or "").strip()
         mapping = {
@@ -28963,6 +29077,14 @@ def create_app(
                         "l4_control_refs": list(stage_state.l4_control_refs),
                     },
                 )
+            _publish_host_stage_guidance(
+                engagement_id,
+                run_id,
+                node_id,
+                stage_state,
+                active_store.list_events(engagement_id),
+                actor_id=actor_id,
+            )
             return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
@@ -29064,6 +29186,14 @@ def create_app(
                         "l5_impact_refs": list(stage_state.l5_impact_refs),
                     },
                 )
+            _publish_host_stage_guidance(
+                engagement_id,
+                run_id,
+                node_id,
+                stage_state,
+                active_store.list_events(engagement_id),
+                actor_id=actor_id,
+            )
             return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
