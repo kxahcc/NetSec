@@ -1,4 +1,4 @@
-import { UserManagementPanel } from "../auth/UserManagementPanel";
+﻿import { UserManagementPanel } from "../auth/UserManagementPanel";
 import { useAuth } from "../auth/auth-context";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -15,6 +15,7 @@ import {
   KaliToolRuntimeSettings,
   McpConnectorSettings,
   ModelProviderSettings,
+  ReportSettings,
   RiskModeSettings,
   RoleModelSettings,
   SubagentSettings,
@@ -141,6 +142,13 @@ export function SettingsPage(props: SettingsPageProps) {
       ready: Boolean(engagementForm.riskMode),
       status: riskModeLabel(engagementForm.riskMode),
       detail: riskModeLabel(engagementForm.riskMode),
+    },
+    {
+      id: "settings-report",
+      title: L("settings.report.navTitle"),
+      ready: true,
+      status: "",
+      detail: L("settings.report.navDetail"),
     },
     {
       id: "settings-mcp",
@@ -290,6 +298,7 @@ export function SettingsPage(props: SettingsPageProps) {
             {activeSection === "settings-model" ? <ModelProviderSettings {...props} /> : null}
             {activeSection === "settings-roles" ? <RoleModelSettings {...props} /> : null}
             {activeSection === "settings-risk" ? <RiskModeSettings {...props} /> : null}
+            {activeSection === "settings-report" ? <ReportSettings L={L} t={t} /> : null}
             {activeSection === "settings-mcp" ? <McpConnectorSettings {...props} /> : null}
             {activeSection === "settings-data" ? <RuntimeDataSettings {...props} /> : null}
             {activeSection === "settings-tools" ? <KaliToolRuntimeSettings {...props} /> : null}
