@@ -1517,6 +1517,12 @@ def mcp_prompt_descriptors(*, config_path: str | Path, tools_path: str | Path) -
             "description": "Explain the capability-level Kali tool service, registration templates, and policy boundaries.",
             "arguments": [],
         },
+        {
+            "name": "netsec-evidence-judge-brief",
+            "title": "NetSec evidence judge brief",
+            "description": "Evidence level taxonomy and judging rules for the unified evidence judge.",
+            "arguments": [],
+        },
     ]
 
 
@@ -1572,6 +1578,36 @@ def mcp_prompt_content(
                                 include_registered=True,
                                 require_available=False,
                             ),
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                }
+            ],
+        }
+    if name == "netsec-evidence-judge-brief":
+        return {
+            "name": name,
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "role": "evidence_judge",
+                            "taxonomy": {
+                                "banner": "Service banner or fingerprint only; low confidence, no interaction proof.",
+                                "attempted": "Request/payload delivered but no target-side confirmation.",
+                                "callback": "Out-of-band callback/interaction observed from the target.",
+                                "readback": "Target response reflects input or state controlled by the probe.",
+                                "session": "Authenticated session or state established on the target.",
+                                "success": "Full exploitation/impact confirmed with target-bound evidence.",
+                            },
+                            "rules": [
+                                "Level each evidence_ref independently; never promote a ref without target-bound proof.",
+                                "Do not invent ids; if a ref is missing from the index, keep it needs_evidence and report the gap.",
+                                "Readback/callback/session refs can support L4/L5; banner-only refs stay evidence_only.",
+                                "Output a JSON array of verdicts with ref id, level, reason, and evidence_ids.",
+                            ],
                         },
                         ensure_ascii=False,
                         indent=2,

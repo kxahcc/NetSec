@@ -2508,7 +2508,10 @@ def test_chain_validation_tools_registered_and_built() -> None:
 
     browser_tool = registry.get("browser_verify")
     browser_plan = _build_browser_verify(browser_tool, {"url": "https://x.test/login"})
-    assert browser_plan.argv[0] == "python3"
+    # The adapter runs the helper with the active interpreter (venv on Kali)
+    # so the project's playwright wheel (with bundled node driver) is used
+    # instead of the broken system apt playwright.
+    assert browser_plan.argv[0] == sys.executable
     assert "browser_verify.py" in browser_plan.argv[1]
 
     hydra_tool = registry.get("hydra_wordlist_brute")

@@ -186,6 +186,7 @@ def _run(
             browser.close()
     except Exception as exc:  # noqa: BLE001 - report browser failures to the agent.
         result["error"] = f"{type(exc).__name__}: {exc}"
+        result["hint"] = _browser_driver_hint(exc)
     return result
 
 
@@ -275,7 +276,23 @@ def _run_challenge(
             browser.close()
     except Exception as exc:  # noqa: BLE001 - report browser failures to the agent.
         result["error"] = f"{type(exc).__name__}: {exc}"
+        result["hint"] = _browser_driver_hint(exc)
     return result
+
+
+def _browser_driver_hint(exc: Exception) -> str:
+    text = f"{type(exc).__name__}: {exc}"
+    if "playwright" in text.lower() and any(
+        token in text.lower()
+        for token in ("cli.js", "driver", "module_not_found", "node:", "executable doesn't exist", "chromium")
+    ):
+        return (
+            "Kali browser driver is missing/broken. Repair once: "
+            "python3 -m playwright install chromium "
+            "(or: pip install --upgrade playwright && python3 -m playwright install chromium). "
+            "Then rerun this tool; do not fall back to curl for DOM/JS behavior."
+        )
+    return "Retry the tool once with the same arguments; if it still fails, fix the reported driver/script error before switching methods."
 
 
 def main() -> int:

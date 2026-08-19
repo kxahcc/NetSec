@@ -153,7 +153,12 @@ class ToolExecutor:
             return output
 
         arguments = normalize_tool_arguments(tool, decision.modified_arguments or decision.tool_call.arguments)
-        if tool.id in {"python_probe_runner", "local_file_write_artifact"}:
+        if tool.id in {
+            "python_probe_runner",
+            "local_file_write_artifact",
+            "local_file_read",
+            "local_file_list",
+        }:
             arguments = {**arguments, "_run_dir": str(self.evidence_store.run_dir)}
         if tool.id in {"local_shell_command", "kali_bash_exec", "target_shell_command"}:
             arguments = _materialize_multiline_interpreter_command(
@@ -694,14 +699,22 @@ class ToolExecutor:
                         }
                     )
             elif tool.id == "local_file_read":
-                path = _resolve_local_path(_required(arguments, "path"), allow_artifact_write=False)
+                path = _resolve_local_path(
+                    _required(arguments, "path"),
+                    allow_artifact_write=False,
+                    run_dir=self.evidence_store.run_dir,
+                )
                 max_chars = _bounded_int(arguments.get("max_chars"), default=12000, minimum=1, maximum=200000)
                 stdout = path.read_text(encoding="utf-8", errors="replace")[:max_chars]
                 stderr = ""
                 returncode = 0
                 status = "success"
             elif tool.id == "local_file_list":
-                path = _resolve_local_path(_required(arguments, "path"), allow_artifact_write=False)
+                path = _resolve_local_path(
+                    _required(arguments, "path"),
+                    allow_artifact_write=False,
+                    run_dir=self.evidence_store.run_dir,
+                )
                 max_entries = _bounded_int(arguments.get("max_entries"), default=80, minimum=1, maximum=500)
                 if not path.is_dir():
                     raise ToolExecutionError(f"Path is not a directory: {path}")
@@ -1302,11 +1315,50 @@ class ToolExecutor:
                 }
             )
         except MetasploitRPCError as exc:
+            fallback_error = redact_text(str(exc))
             stdout = ""
-            stderr = redact_text(str(exc))
+            stderr = fallback_error
             status = "failed"
             returncode = 1
             rpc_state.update({"kind": "rpc_error", "status": status, "error": stderr})
+            if fallback_command:
+                try:
+                    resolved_binary = shutil.which(fallback_command[0])
+                    if resolved_binary is None:
+                        raise ToolExecutionError(f"Binary not found: {fallback_command[0]}")
+                    completed = subprocess.run(
+                        [resolved_binary, *fallback_command[1:]],
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                        start_new_session=True,
+                        timeout=_effective_tool_timeout(tool, arguments),
+                        encoding="utf-8",
+                        errors="replace",
+                        stdin=subprocess.DEVNULL,
+                    )
+                    stdout = clean_metasploit_output(redact_text(completed.stdout))
+                    stderr_console = redact_text(completed.stderr)
+                    stderr = clean_metasploit_output(stderr_console)
+                    status = "success" if completed.returncode == 0 else "failed"
+                    returncode = completed.returncode
+                    command = tuple(fallback_command)
+                    rpc_state.update(
+                        {
+                            "kind": "rpc_unavailable_console_fallback",
+                            "status": status,
+                            "returncode": returncode,
+                            "fallback_error": fallback_error,
+                            "console_command": list(fallback_command),
+                        }
+                    )
+                    if status == "failed" and stderr_console:
+                        stderr = f"{fallback_error}\nconsole fallback: {stderr_console}"
+                except (ToolExecutionError, subprocess.TimeoutExpired, OSError) as fallback_exc:
+                    stderr = f"{fallback_error}\nconsole fallback also failed: {fallback_exc}"
+                    status = "failed"
+                    returncode = 1
+                    rpc_state["fallback_error_detail"] = redact_text(str(fallback_exc))
 
         artifact_paths = []
         stdout_path = self.evidence_store.write_tool_artifact(tool.id, "rpc.stdout", stdout)
@@ -1907,7 +1959,7 @@ def _build_browser_verify(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     url = _required(args, "url")
     script = args.get("script")
     helper = Path(__file__).resolve().parents[2] / "services" / "web-intel-agent" / "netsec_web_intel_agent" / "browser_verify.py"
-    command = ["python3", str(helper), "--url", url]
+    command = [sys.executable, str(helper), "--url", url]
     if script:
         command.extend(["--script", json.dumps(script, ensure_ascii=False)])
     load_jar = str(args.get("load_cookie_jar_path") or args.get("cookie_jar_path") or "").strip()
@@ -1930,7 +1982,7 @@ def _build_browser_challenge_solve(tool: ToolSpec, args: dict[str, Any]) -> Comm
         minimum=3,
         maximum=45,
     )
-    command = ["python3", str(helper), "--url", url, "--mode", "challenge", "--challenge-wait", str(max_wait)]
+    command = [sys.executable, str(helper), "--url", url, "--mode", "challenge", "--challenge-wait", str(max_wait)]
     cookie_jar = str(args.get("cookie_jar_path") or "").strip()
     if cookie_jar:
         _require_agent_cookie_jar_path(cookie_jar)
@@ -2110,8 +2162,25 @@ def _build_nikto_web_scan(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
 
 
 def _build_nuclei_safe_templates(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
-    command = ["nuclei", "-target", _required(args, "target"), "-jsonl", "-silent"]
+    command = [
+        "nuclei",
+        "-target",
+        _required(args, "target"),
+        "-jsonl",
+        "-silent",
+        "-duc",
+        "-ni",
+        "-no-stdin",
+        "-retries",
+        "0",
+        "-timeout",
+        "15",
+        "-max-host-error",
+        "5",
+    ]
     severity = args.get("severity_allowlist")
+    if not severity:
+        severity = ["info", "low"]
     if severity:
         command.extend(["-severity", _csv(severity)])
     tags = args.get("tags")
@@ -2395,12 +2464,14 @@ def _latest_job_for_session(jobs: dict[str, Any], session_id: str) -> dict[str, 
 
 
 def _build_local_file_read(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
-    path = _resolve_local_path(_required(args, "path"), allow_artifact_write=False)
+    run_dir = Path(args["_run_dir"]) if args.get("_run_dir") else None
+    path = _resolve_local_path(_required(args, "path"), allow_artifact_write=False, run_dir=run_dir)
     return CommandPlan(argv=["internal-local-file-read", str(path)])
 
 
 def _build_local_file_list(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
-    path = _resolve_local_path(_required(args, "path"), allow_artifact_write=False)
+    run_dir = Path(args["_run_dir"]) if args.get("_run_dir") else None
+    path = _resolve_local_path(_required(args, "path"), allow_artifact_write=False, run_dir=run_dir)
     return CommandPlan(argv=["internal-local-file-list", str(path)])
 
 
@@ -3026,10 +3097,16 @@ def _safe_template_value(key: str, value: str, *, shell_metachar_exempt: frozens
     # fields such as sqlmap --data legitimately contain '&'. Only keys the
     # tool policy explicitly exempts may carry those characters; everything
     # else keeps the strict shell-metacharacter guard.
-    if key not in shell_metachar_exempt and any(
-        token in value for token in ("\x00", "\n", "\r", ";", "&", "|", "`", "$(", ">", "<")
-    ):
-        raise ToolExecutionError(f"Unsafe template value for {key}")
+    url_like = (
+        key in {"url", "target", "url_template", "base_url"}
+        and str(value).lstrip().lower().startswith(("http://", "https://"))
+    )
+    if key not in shell_metachar_exempt:
+        strict_tokens = ("\x00", "\n", "\r", ";", "|", "`", "$(", ">", "<")
+        if any(token in value for token in strict_tokens):
+            raise ToolExecutionError(f"Unsafe template value for {key}")
+        if not url_like and "&" in value:
+            raise ToolExecutionError(f"Unsafe template value for {key}")
     if key in {"level", "risk", "depth", "rate_limit", "hash_mode"}:
         try:
             int(value)
@@ -3319,7 +3396,7 @@ def _resolve_local_cwd(value: Any) -> Path:
     return path
 
 
-def _resolve_local_path(value: str, *, allow_artifact_write: bool) -> Path:
+def _resolve_local_path(value: str, *, allow_artifact_write: bool, run_dir: Path | None = None) -> Path:
     path = Path(value).expanduser()
     if not path.is_absolute():
         path = Path.cwd() / path
@@ -3327,9 +3404,35 @@ def _resolve_local_path(value: str, *, allow_artifact_write: bool) -> Path:
     roots = _allowed_local_roots(include_tool_roots=not allow_artifact_write)
     if allow_artifact_write:
         roots = roots + (Path.cwd().resolve() / "artifacts",)
-    if not _is_relative_to_any(path, roots):
-        raise ToolExecutionError(f"Local path is outside approved project/artifact roots: {path}")
-    return path
+    if _is_relative_to_any(path, roots):
+        return path
+    if run_dir is not None and _run_created_tmp_file_allowed(run_dir, path):
+        return path
+    raise ToolExecutionError(f"Local path is outside approved project/artifact roots: {path}")
+
+
+def _run_created_tmp_file_allowed(run_dir: Path, path: Path) -> bool:
+    if os.name == "nt":
+        return False
+    try:
+        relative = path.relative_to(Path("/tmp").resolve())
+    except ValueError:
+        return False
+    if not relative.parts or any(part in {".", ".."} for part in relative.parts):
+        return False
+    try:
+        if not path.is_file():
+            return False
+        stat = path.stat()
+    except OSError:
+        return False
+    if stat.st_size > 20_000_000:
+        return False
+    try:
+        run_created = run_dir.stat().st_mtime
+    except OSError:
+        return False
+    return (run_created - 900.0) <= stat.st_mtime <= (datetime.now(timezone.utc).timestamp() + 300.0)
 
 
 def _resolve_artifact_write_path(run_dir: Path, value: str) -> Path:
