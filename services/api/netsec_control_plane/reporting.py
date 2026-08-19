@@ -1045,7 +1045,14 @@ def _vulnerability_findings_section(
             continue
         if not str(row.get("title") or "").strip():
             continue
-        key = (str(row.get("category") or "").lower(), str(row.get("target") or "").lower())
+        # Host validation rows that did not match an ASM candidate have empty
+        # category/target; dedupe on (category, target, title) so two L5 impact
+        # refs (e.g. SQLi readback + command-injection readback) both surface.
+        key = (
+            str(row.get("category") or "").lower(),
+            str(row.get("target") or "").lower(),
+            str(row.get("title") or "").lower(),
+        )
         if key in seen:
             continue
         seen.add(key)
