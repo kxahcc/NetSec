@@ -37869,6 +37869,30 @@ class ReportConfigUpdateRequest(BaseModel):
     language: Literal["zh-CN", "en-US"]
 
 
+_REPORT_CONFIG_PATH = Path("runtime/config/report-config.json")
+
+
+def _load_report_language() -> str:
+    """Configured report generation language (zh-CN default, en-US option)."""
+    try:
+        raw = _REPORT_CONFIG_PATH.read_text(encoding="utf-8")
+        data = json.loads(raw)
+        language = str(data.get("language") or "zh-CN")
+        return language if language in {"zh-CN", "en-US"} else "zh-CN"
+    except Exception:  # noqa: BLE001 - default on missing/unreadable config
+        return "zh-CN"
+
+
+def _save_report_language(language: str) -> None:
+    if language not in {"zh-CN", "en-US"}:
+        raise ValueError("report language must be zh-CN or en-US")
+    _REPORT_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    _REPORT_CONFIG_PATH.write_text(
+        json.dumps({"language": language}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
 def _downgrade_action_parts(action: str) -> tuple[str, str]:
     """Split a model-declared downgrade repair action into (channel, reason).
 
