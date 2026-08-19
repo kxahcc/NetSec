@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+﻿import { useQueryClient } from "@tanstack/react-query";
 import { Suspense, useEffect } from "react";
 
 import { useI18n } from "../i18n";
@@ -101,11 +101,14 @@ export default function App() {
     deleteConversation,
   } = engagementWorkflowActions;
 
-  const eventFeedEngagementId = remoteState.engagements.some(
-    (engagement) => engagement.engagement_id === currentEngagementId,
-  )
-    ? currentEngagementId
-    : "";
+  // The reports workspace reads audit events lazily inside its audit tab;
+  // subscribing to the live event stream there pulled multi-MB payloads for
+  // large projects on every first paint.  Cockpit/assets/host keep live events.
+  const eventFeedEngagementId =
+    activeWorkspace !== "reports" &&
+    remoteState.engagements.some((engagement) => engagement.engagement_id === currentEngagementId)
+      ? currentEngagementId
+      : "";
   const selectedProductConversation = remoteState.missionDetail?.conversations.find(
     (conversation) => conversation.conversation_id === localState.selectedConversationId,
   );

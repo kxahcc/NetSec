@@ -139,7 +139,16 @@ export function useConsoleLifecycleEffects({
     setSelectedHostRunId("");
     setSelectedRuntimeSessionId("");
     setSelectedRuntimeTaskId("");
-    setCurrentEngagementId(engagements[0]?.engagement_id || "");
+    // Prefer the newest project: the default was engagements[0], which is the
+    // oldest created project. Old large projects (many events) made the report
+    // and dashboard first paint slow (observed: R10-D4 with 7MB event stream).
+    const newest =
+      engagements.length > 1
+        ? engagements.reduce((best, item) =>
+            new Date(item.created_at).getTime() > new Date(best.created_at).getTime() ? item : best,
+          )
+        : engagements[0];
+    setCurrentEngagementId(newest?.engagement_id || "");
   }, [
     currentEngagementId,
     engagementCatalogLoaded,

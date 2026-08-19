@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+﻿import { useQuery } from "@tanstack/react-query";
 
 import { api } from "../api";
 import { netsecQueryKeys } from "../product/query-keys";
@@ -285,10 +285,13 @@ export function useConsoleQueryState({
     () => api.hostRuns(currentEngagementId) as Promise<{ host_runs: HostRunRecord[] }>,
     hasEngagement && (isCockpit || isAssets || isHost || isReports),
   );
+  // Full event lists are heavy for large projects (hundreds of KB to MBs).
+  // The cockpit needs them live; the reports audit tab fetches its own bounded
+  // event page lazily instead of paying this cost on every report first paint.
   const events = useSafeQuery(
     engagement.events(currentEngagementId),
     () => api.events(currentEngagementId) as Promise<EventListResponse>,
-    hasEngagement && (isCockpit || isReports),
+    hasEngagement && isCockpit,
   );
   const agentActions = useSafeQuery(
     engagement.agentActions(currentEngagementId),
