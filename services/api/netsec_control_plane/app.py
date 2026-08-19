@@ -12440,6 +12440,57 @@ def create_app(
             "阶段单元": dossier.get("audit_sections", []),
         }
 
+    def _findings_section_markdown(dossier: dict[str, Any]) -> str:
+        """Deterministic Chinese findings block (已确认漏洞 + 候选发现与观察).
+
+        The Report Writer LLM is only asked to write the narrative sections
+        around this block; the block itself is generated from structured facts
+        so confirmed findings can never be lost, merged away or demoted by an
+        unstable model output."""
+        lines: list[str] = ["### 已确认漏洞", ""]
+        verified = dossier.get("verified_findings") or []
+        for index, item in enumerate(verified, start=1):
+            title = str(item.get("title") or f"已确认漏洞 {index}")
+            lines.append(f"#### {index}. {title}")
+            lines.append("")
+            for key, label in (
+                ("risk_level", "风险等级"),
+                ("category_label", "类别"),
+                ("cwe", "CWE"),
+                ("target", "目标"),
+                ("param", "参数"),
+                ("method", "方法"),
+                ("description", "影响/描述"),
+                ("poc", "PoC"),
+                ("repro", "复现"),
+                ("verification_summary", "证据说明"),
+                ("remediation", "修复建议"),
+            ):
+                value = str(item.get(key) or "").strip()
+                if value and value.lower() != "none":
+                    lines.append(f"- **{label}**：{value}")
+            lines.append("")
+        lines.append("### 候选发现与观察")
+        lines.append("")
+        candidates = dossier.get("candidate_findings") or []
+        for index, item in enumerate(candidates, start=1):
+            title = str(item.get("title") or f"候选 {index}")
+            lines.append(f"#### {index}. {title}")
+            lines.append("")
+            for key, label in (
+                ("risk_level", "风险等级"),
+                ("category_label", "类别"),
+                ("target", "目标"),
+                ("param", "参数"),
+                ("verification_summary", "待验证项"),
+                ("remediation", "修复建议"),
+            ):
+                value = str(item.get(key) or "").strip()
+                if value and value.lower() != "none":
+                    lines.append(f"- **{label}**：{value}")
+            lines.append("")
+        return "\n".join(lines).replace("\n{3,}", "\n\n").strip()
+
     def _report_writer_full_markdown(provider: Any, dossier: dict[str, Any], kind: str) -> str:
         if kind == "results":
             system = (
@@ -12469,8 +12520,19 @@ def create_app(
                 "If a source finding record has an obviously low raw risk level (info) but the verification evidence shows a "
                 "confirmed exploitable issue, use professional judgement to raise the severity and briefly note the basis."
             )
-            user = "可用事实（请只使用这些内容）：\n" + _json_dumps_readable(_readable_results_dossier(dossier))
+            findings_block = _findings_section_markdown(dossier)
+            user = (
+                "可用事实（请只使用这些内容）：\n"
+                + _json_dumps_readable(_readable_results_dossier(dossier))
+                + "\n\n【漏洞发现内容（系统生成，必须原样嵌入）】\n"
+                + findings_block
+            )
             required = ["## 执行摘要", "## 范围与授权", "## 测试方法与限制", "## 漏洞发现", "## 判定反馈", "## 修复建议汇总"]
+            findings_titles = tuple(
+                line.strip()
+                for line in findings_block.splitlines()
+                if line.strip().startswith("#### ")
+            )
         else:
             system = (
                 "You are the audit report writer of a security assessment platform. Produce a COMPLETE "
@@ -12515,6 +12577,7 @@ def create_app(
             confirmed_classes.add(matched)
         expected_confirmed = max(1, len(confirmed_classes))
         required_confirmed = max(1, int(round(len(confirmed_classes) * 0.8)))
+        _confirmed_titles: tuple[str, ...] = ()
 
         def _validate(markdown: str) -> None:
             if not markdown:
@@ -12545,6 +12608,12 @@ def create_app(
                     raise ValueError(
                         f"confirmed findings incomplete: expected {required_confirmed} classes (of {expected_confirmed}), got {item_count} entries"
                     )
+            # The deterministic findings block must be embedded verbatim: every
+            # confirmed title from the system-generated block has to appear in
+            # the final markdown.
+            for title in _confirmed_titles:
+                if title not in markdown:
+                    raise ValueError(f"confirmed finding title missing from report: {title}")
 
         last_error = ""
         for attempt in range(3):
