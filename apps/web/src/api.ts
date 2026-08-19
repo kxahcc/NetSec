@@ -71,7 +71,7 @@ function migrateLegacyDefaultApiBase(): void {
   window.localStorage.setItem(API_BASE_MIGRATION_KEY, "1");
 }
 
-function apiUrl(path: string): string {
+export function apiUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) {
     return path;
   }
@@ -804,6 +804,10 @@ export const api = {
     } = {},
   ) => {
     const params = new URLSearchParams();
+    const token = getAccessToken();
+    if (token) {
+      params.set("access_token", token);
+    }
     if (options.afterEventId) {
       params.set("after_event_id", options.afterEventId);
     }

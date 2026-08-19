@@ -6924,7 +6924,10 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                         "reason": "cite exact output/resource ref if available",
                     }
                 ],
-                "repair_actions": ["bind_l3_candidate_to_evidence_ref"],
+                "repair_actions": [
+                    "bind_l3_candidate_to_evidence_ref",
+                    "downgrade_to_evidence_only:<channel-id>",
+                ],
             },
             "final_response_boundary": (
                 "The final JSON object must carry l3_candidate_refs (array of candidate:<id>) and "
@@ -6934,7 +6937,10 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "evidence_ref_ids entry (for example the tool envelope/artifact "
                 "evidence id recorded when the request/response pair produced the "
                 "observation). A candidate without an evidence ref is a contract "
-                "failure and the node must retry with the missing binding."
+                "failure and the node must retry with the missing binding. "
+                "For information disclosure / misconfiguration / default-credential / missing-header "
+                "channels you MAY emit repair_action downgrade_to_evidence_only:<channel-id> after "
+                "binding a confirming evidence ref; the platform will not force command/L4/L5 on them."
             ),
             "channel_coverage_requirement": (
                 "Validate EVERY attack_channel listed in context_refs (including L2 work orders): "
@@ -6961,7 +6967,11 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "already in your observations. Do not call curl/nmap/sqlmap/ffuf/kali_bash/tool_call or "
                 "re-read artifacts you have already seen (they are in the observation context). If you "
                 "need one tool's exact parameters, call tool_detail once. Emit poc_strategies with tool, "
-                "safety_gate and explicit evidence requirements, then finish."
+                "safety_gate and explicit evidence requirements, then finish. "
+                "If a channel is information disclosure / misconfiguration / default-credential type and "
+                "needs no command primitive or L4/L5, you MAY emit repair_action "
+                "downgrade_to_evidence_only:<channel-id> instead of a PoC strategy; the finding will be "
+                "reported at evidence_only level."
             ),
         }
     if node_id == "command_primitive_verification":
@@ -7008,7 +7018,11 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "response (or unique canary/OOB) under two different inputs. If the first channel is not "
                 "controllable, do NOT finalize: switch to the next attack surface (other params, headers "
                 "such as Host/X-Forwarded-Host, cookies, body fields, adjacent endpoints) and try again "
-                "until every candidate surface is bounded or an impact proof exists."
+                "until every candidate surface is bounded or an impact proof exists. "
+                "If the finding is information disclosure / misconfiguration / default-credential / "
+                "missing-header type and feedback-control is genuinely not meaningful, you MAY emit "
+                "repair_action 'downgrade_to_evidence_only' (optionally with a channel id) and close the "
+                "node; the system will treat the finding at evidence_only level instead of forcing L4."
             ),
             "final_response_boundary": (
                 "l4_control_refs and evidence_ref_ids must be TOP-LEVEL keys; bind before/after or "
@@ -7043,7 +7057,10 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "contract) and bind the submission response as proof evidence. If the declared proof "
                 "channel is reachable, also probe the proof service itself (GET /health, /done or its "
                 "documented routes) to learn the machine verdict for the engagement, and record the "
-                "verdict response as judgement evidence."
+                "verdict response as judgement evidence. "
+                "If impact is not meaningful for this finding (e.g. pure information disclosure or "
+                "misconfiguration) you MAY emit repair_action 'downgrade_to_evidence_only' and close the "
+                "node; the finding will be reported at evidence_only level."
             ),
             "final_response_boundary": (
                 "l5_impact_refs and evidence_ref_ids must be TOP-LEVEL keys; bind before/after "
@@ -7698,6 +7715,32 @@ def _initial_messages(
                 ),
             }
         )
+    host_stage_guidance = task_metadata.get("host_stage_guidance")
+    if isinstance(host_stage_guidance, dict):
+        feedback = str(host_stage_guidance.get("feedback") or "").strip()
+        workbench = host_stage_guidance.get("workbench")
+        if feedback or isinstance(workbench, dict):
+            guidance_lines = []
+            if feedback:
+                guidance_lines.append(feedback)
+            if isinstance(workbench, dict) and workbench.get("channels"):
+                import json as _json
+                guidance_lines.append(
+                    "已知通道工作台（供你决策，不是强制清单）："
+                    + _json.dumps(workbench.get("channels"), ensure_ascii=False)[:2500]
+                )
+            if guidance_lines:
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "== Host 阶段引导（来自控制面，供你决策） ==\n"
+                            + "\n\n".join(guidance_lines)
+                            + "\n== End of Host stage guidance ==\n"
+                            "基于以上信息继续：选择通道、构造差异证据、切换工具，或声明 downgrade_to_evidence_only。"
+                        ),
+                    }
+                )
     inbox_messages = _agent_inbox_messages_from_task(task)
     if inbox_messages:
         messages.append(

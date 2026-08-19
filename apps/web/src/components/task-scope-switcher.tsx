@@ -4,6 +4,7 @@ import { SwapOutlined } from "@ant-design/icons";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
+import { netsecQueryKeys } from "../product/query-keys";
 
 export type MissionOption = {
   mission_id: string;
@@ -34,12 +35,12 @@ export function TaskScopeSwitcher({
 }) {
   const { L } = useI18n();
   const missionsQuery = useQuery({
-    queryKey: ["netsec", "missions"],
+    queryKey: netsecQueryKeys.global.missions,
     queryFn: () => api.missions() as Promise<{ missions: MissionOption[] }>,
     staleTime: 30_000,
   });
   const engagementsQuery = useQuery({
-    queryKey: ["netsec", "engagements"],
+    queryKey: netsecQueryKeys.global.engagements,
     queryFn: () => api.listEngagements() as Promise<{ engagements?: EngagementOption[] }>,
     staleTime: 30_000,
   });

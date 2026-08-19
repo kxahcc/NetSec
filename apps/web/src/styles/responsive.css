@@ -78,7 +78,8 @@
   .span-5,
   .span-6,
   .span-7,
-  .span-8 {
+  .span-8,
+  .scope-side-column {
     grid-column: 1 / -1;
   }
 

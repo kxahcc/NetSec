@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Popconfirm, Skeleton, Space, Tooltip, Typography } from "antd";
 import { CheckCircleOutlined, DeleteOutlined, FileAddOutlined, SendOutlined, UndoOutlined } from "@ant-design/icons";
@@ -63,6 +63,23 @@ export function ReportLifecyclePanel({
       reportScope === "engagement"
         ? api.engagementReports(engagementId, otherLanguage, reportKind)
         : api.missionReports(missionId, conversationId, otherLanguage, reportKind)
+    ) as Promise<ReportLifecycleListResponse>,
+    enabled: scopeReady,
+  });
+  // The sibling document family (results <-> audit) is shown side by side so
+  // an operator always sees e.g. "results=draft, audit=final" instead of only
+  // the tab they happen to be on.
+  const siblingKind: "results" | "audit" = reportKind === "results" ? "audit" : "results";
+  const siblingLifecycleKey =
+    reportScope === "engagement"
+      ? netsecQueryKeys.engagement.reportLifecycle(engagementId, responseLanguage, siblingKind)
+      : netsecQueryKeys.mission.reportLifecycle(missionId, conversationId, responseLanguage, siblingKind);
+  const siblingLifecycle = useQuery({
+    queryKey: siblingLifecycleKey,
+    queryFn: () => (
+      reportScope === "engagement"
+        ? api.engagementReports(engagementId, responseLanguage, siblingKind)
+        : api.missionReports(missionId, conversationId, responseLanguage, siblingKind)
     ) as Promise<ReportLifecycleListResponse>,
     enabled: scopeReady,
   });
@@ -193,6 +210,28 @@ export function ReportLifecyclePanel({
     return rows;
   }, [lifecycle.data?.revisions, lifecycleOther.data?.revisions]);
 
+  // Open revisions are deduplicated per document family (language x kind) and
+  // the current UI language wins.  The daemon's legacy en-US template family
+  // can otherwise sit next to the mature Report Writer family and both look
+  // "open" in the review panel.
+  const openRevisions = useMemo(() => {
+    const open = revisions
+      .filter((revision) => revision.status === "draft" || revision.status === "in_review")
+      .sort((a, b) => b.revision - a.revision);
+    const byDocument = new Map<string, ReportLifecycleRevision>();
+    for (const revision of open) {
+      const current = byDocument.get(revision.document_id);
+      if (!current || revision.revision > current.revision) byDocument.set(revision.document_id, revision);
+    }
+    const rows = [...byDocument.values()].sort((a, b) => {
+      const aPrimary = a.response_language === responseLanguage ? 0 : 1;
+      const bPrimary = b.response_language === responseLanguage ? 0 : 1;
+      if (aPrimary !== bPrimary) return aPrimary - bPrimary;
+      return b.revision - a.revision;
+    });
+    return rows;
+  }, [revisions, responseLanguage]);
+
   // Auto-select the newest draft/in-review revision so the report body
   // renders immediately without requiring an extra fetch or a manual click.
   // Prefer the revision from the current response language; the other-language
@@ -220,10 +259,23 @@ export function ReportLifecyclePanel({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lifecycle.data?.revisions, lifecycleOther.data?.revisions, selectedReportId]);
+  const [showAllArchived, setShowAllArchived] = useState(false);
   const busy = createDraft.isPending || generateReport.isPending || submit.isPending || finalize.isPending || reopen.isPending || removeRevision.isPending;
   const published = revisions.filter((revision) => revision.status === "final");
-  const drafts = revisions.filter((revision) => revision.status === "draft" || revision.status === "in_review");
+  const drafts = openRevisions;
+  const latestStatusFor = (
+    list: ReportLifecycleListResponse | undefined,
+  ): "final" | "in_review" | "draft" | "none" => {
+    const rows = list?.revisions || [];
+    for (const status of ["final", "in_review", "draft"] as const) {
+      if (rows.some((revision) => revision.status === status)) return status;
+    }
+    return "none";
+  };
+  const resultsStatus = latestStatusFor(reportKind === "results" ? lifecycle.data : siblingLifecycle.data);
+  const auditStatus = latestStatusFor(reportKind === "audit" ? lifecycle.data : siblingLifecycle.data);
   const archived = revisions.filter((revision) => revision.status === "superseded" || revision.status === "deleted");
+  const visibleArchived = showAllArchived ? archived : archived.slice(0, 15);
 
   return (
     <Panel title={L("report.lifecycle.title")} eyebrow={L("report.lifecycle.eyebrow")} span="span-6">
@@ -263,6 +315,20 @@ export function ReportLifecyclePanel({
           </Button>
         </Tooltip>
       </Space>
+      <div className="report-lifecycle-sibling" role="status">
+        <span>
+          {L("report.lifecycle.results")}:
+          <Badge tone={reportLifecycleTone(resultsStatus)}>
+            {L(resultsStatus === "none" ? "report.lifecycle.none" : `report.lifecycle.status.${resultsStatus}`)}
+          </Badge>
+        </span>
+        <span>
+          {L("report.lifecycle.audit")}:
+          <Badge tone={reportLifecycleTone(auditStatus)}>
+            {L(auditStatus === "none" ? "report.lifecycle.none" : `report.lifecycle.status.${auditStatus}`)}
+          </Badge>
+        </span>
+      </div>
       {liveReport && !selectedReportId ? (
         <Alert
           type="info"
@@ -304,12 +370,22 @@ export function ReportLifecyclePanel({
           </div>
           {archived.length ? (
             <div className="report-lifecycle-group report-lifecycle-archived">
-              <h4 className="report-lifecycle-group-title">{L("report.lifecycle.status.superseded")} / {L("report.lifecycle.status.deleted")}</h4>
+              <h4 className="report-lifecycle-group-title">
+                {L("report.lifecycle.status.superseded")} / {L("report.lifecycle.status.deleted")}
+                <span className="report-lifecycle-archived-count"> ({archived.length})</span>
+              </h4>
               <div className="report-lifecycle-list" role="list">
-                {archived.map((revision) =>
+                {visibleArchived.map((revision) =>
                   renderLifecycleRow(revision, L, selectedReportId, setSelectedReportId, reopen, busy, undefined, undefined, removeRevision, true),
                 )}
               </div>
+              {archived.length > 15 ? (
+                <Button type="link" size="small" onClick={() => setShowAllArchived((current) => !current)}>
+                  {showAllArchived
+                    ? L("report.lifecycle.collapseArchived")
+                    : L("report.lifecycle.showAllArchived", { count: archived.length })}
+                </Button>
+              ) : null}
             </div>
           ) : null}
         </>
@@ -342,6 +418,8 @@ function renderLifecycleRow(
         <span>
           <Typography.Text strong>{L("report.lifecycle.revision", { revision: revision.revision })}</Typography.Text>
           <Typography.Text type="secondary">{compact(revision.created_at, 19)}</Typography.Text>
+          <Badge tone="neutral">{revision.response_language}</Badge>
+          {revision.review_notes?.includes("Report Writer Agent") ? <Badge tone="ok">{L("report.lifecycle.mature")}</Badge> : null}
         </span>
         <Badge tone={reportLifecycleTone(revision.status)}>{L(`report.lifecycle.status.${revision.status}`)}</Badge>
       </Button>
@@ -403,7 +481,7 @@ function renderLifecycleRow(
   );
 }
 
-function reportLifecycleTone(status: ReportLifecycleRevision["status"]): string {
+function reportLifecycleTone(status: ReportLifecycleRevision["status"] | "none"): string {
   if (status === "final") return "ok";
   if (status === "in_review") return "warn";
   if (status === "superseded") return "neutral";

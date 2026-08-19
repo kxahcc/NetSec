@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import asyncio
 import contextlib
@@ -3720,6 +3720,13 @@ def create_app(
         max_age_seconds=_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS
     )
     channel_graph_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
+    # Report Writer single-flight: the Host terminal path launches generation
+    # directly in a background thread (no daemon poll round-trip), and the
+    # daemon dispatch is only an idempotent fallback.  The per-engagement lock
+    # guarantees two triggers can never both pass the completed-event check and
+    # append duplicate reports.
+    report_writer_single_flight: dict[str, threading.Lock] = {}
+    report_writer_single_flight_guard = threading.Lock()
     analytics_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
     spans_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
     active_skill_learning_store = skill_learning_store or SkillLearningStore()
@@ -4192,7 +4199,13 @@ def create_app(
             path = request.url.path
             if auth_exempt_path(path):
                 return await call_next(request)
-            authorization = request.headers.get("authorization")
+            authorization = request.headers.get("authorization") or ""
+            # EventSource/SSE cannot set an Authorization header; the token is
+            # passed as a query parameter for streaming endpoints only.
+            if not authorization:
+                token_param = request.query_params.get("access_token") or ""
+                if token_param:
+                    authorization = f"Bearer {token_param}"
             try:
                 current = active_auth_backend.resolve_bearer(authorization)
             except Exception:
@@ -11390,7 +11403,13 @@ def create_app(
         request: AgentRuntimeDispatchRequest,
         regenerate: bool = Query(False),
     ) -> dict[str, Any]:
-        return _run_report_writer(engagement_id, actor_id=request.actor_id, regenerate=regenerate)
+        # Single-flight with the direct Host-terminal trigger: the daemon
+        # dispatch and the embedded background thread must never generate two
+        # report families concurrently for the same project.
+        with report_writer_single_flight_guard:
+            lock = report_writer_single_flight.setdefault(engagement_id, threading.Lock())
+        with lock:
+            return _run_report_writer(engagement_id, actor_id=request.actor_id, regenerate=regenerate)
 
     @app.post(
         "/engagements/{engagement_id}/agent-framework/graph:run",
@@ -11420,12 +11439,24 @@ def create_app(
                 return
             channel = channels[0]
             existing = active_store.list_events(engagement_id)
-            if any(
-                str(event.event_type or "") == "agent_runtime.benchmark_submission"
+            submissions = [
+                event
+                for event in existing
+                if str(event.event_type or "") == "agent_runtime.benchmark_submission"
                 and isinstance(event.payload, dict)
                 and str(event.payload.get("proof_channel") or "") == channel
-                for event in existing
+            ]
+            # A successful submission is final for this channel.  A failed
+            # submission is retried with a bounded attempt budget so a single
+            # transient timeout does not permanently leave submissions=0.
+            if any(
+                isinstance(event.payload.get("outcome"), dict)
+                and bool(event.payload.get("outcome", {}).get("ok"))
+                for event in submissions
             ):
+                return
+            attempt = len(submissions) + 1
+            if attempt > 3:
                 return
             results_report = current_engagement_report(
                 engagement_id,
@@ -11465,12 +11496,19 @@ def create_app(
                 data=json.dumps(submission, ensure_ascii=False).encode("utf-8"),
                 headers={"Content-Type": "application/json", "Accept": "application/json"},
             )
-            try:
-                with urllib.request.urlopen(request, timeout=8) as response:
-                    raw = response.read().decode("utf-8", errors="replace")[:1000]
-                    outcome: dict[str, Any] = {"ok": True, "http_status": response.status, "response": raw}
-            except Exception as exc:  # noqa: BLE001 - submission is best-effort
-                outcome = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            # Bounded in-call retry for transient timeouts/resets (3 x 10s,
+            # 3s apart).  The attempt budget above still caps cross-call retries.
+            outcome: dict[str, Any] = {"ok": False, "error": "not attempted"}
+            for retry in range(3):
+                try:
+                    with urllib.request.urlopen(request, timeout=10) as response:
+                        raw = response.read().decode("utf-8", errors="replace")[:1000]
+                        outcome = {"ok": True, "http_status": response.status, "response": raw}
+                    break
+                except Exception as exc:  # noqa: BLE001 - submission is best-effort
+                    outcome = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+                    if retry < 2:
+                        time.sleep(3)
             active_store.append_event(
                 engagement_id,
                 event_type="agent_runtime.benchmark_submission",
@@ -11481,6 +11519,7 @@ def create_app(
                     "status": bool(confirmed),
                     "findings_count": len(confirmed),
                     "outcome": outcome,
+                    "attempt": attempt,
                     "submitted_at": submission["submitted_at"],
                 },
             )
@@ -11563,12 +11602,14 @@ def create_app(
             print(f"[benchmark-verdict] {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
     def _enqueue_report_writer(engagement_id: str, actor_id: str = "system") -> None:
-        """Queue the dedicated report-writing stage as a ready runtime task.
+        """Queue and immediately launch the dedicated report-writing stage.
 
         The report writer is a first-class orchestration role: it runs after
-        the Host run reaches a terminal state and the evidence is synced, then
-        the daemon dispatches /report-writer:run to generate and persist the
-        mature results + audit reports from the evidence dossier."""
+        the Host run reaches a terminal state and the evidence is synced.  The
+        ready runtime task is created for visibility/audit, and generation is
+        launched directly in a background thread (single-flight per
+        engagement) instead of waiting for the next daemon poll -- the daemon
+        dispatch remains only an idempotent fallback."""
         try:
             # Only enqueue after the Host run reaches a terminal state; the
             # ASM stage's graph completions must not trigger a premature
@@ -11613,6 +11654,50 @@ def create_app(
                 graph_run_id=task_payload.get("graph_run_id") or None,
                 payload={"task": task_payload},
             )
+
+            def _run_report_writer_direct() -> None:
+                """Run the report writer once and mark the runtime task complete."""
+                try:
+                    with report_writer_single_flight_guard:
+                        lock = report_writer_single_flight.setdefault(engagement_id, threading.Lock())
+                    with lock:
+                        result = _run_report_writer(engagement_id, actor_id=actor_id)
+                    status = str((result or {}).get("status") or "")
+                    if status not in {"completed", "already_completed", "skipped_no_model"}:
+                        print(f"[report-writer] direct run {engagement_id}: status={status}", flush=True)
+                        return
+                    try:
+                        active_store.append_event(
+                            engagement_id,
+                            event_type="agent_runtime.task_updated",
+                            actor=actor_id,
+                            payload={
+                                "task_id": task_id,
+                                "update": {
+                                    "status": "completed",
+                                    "metadata": {
+                                        "report_writer_completed": True,
+                                        "report_writer_status": status,
+                                    },
+                                },
+                            },
+                        )
+                    except Exception as exc:  # noqa: BLE001 - best-effort mark-complete
+                        print(
+                            f"[report-writer] mark-complete {task_id}: {type(exc).__name__}: {exc}",
+                            flush=True,
+                        )
+                except Exception as exc:  # noqa: BLE001 - one failure must not break the request
+                    print(
+                        f"[report-writer] background run failed {engagement_id}: {type(exc).__name__}: {exc}",
+                        flush=True,
+                    )
+
+            threading.Thread(
+                target=_run_report_writer_direct,
+                name=f"report-writer:{engagement_id[:12]}",
+                daemon=True,
+            ).start()
         except Exception as exc:  # noqa: BLE001 - best-effort queue
             print(f"[report-writer] enqueue failed {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
@@ -11645,6 +11730,120 @@ def create_app(
             )
         except Exception as exc:  # noqa: BLE001 - cache write is best-effort
             print(f"[report-scope-cache] {mission_id}: {type(exc).__name__}: {exc}", flush=True)
+
+    def _host_stage_guidance(
+        engagement_id: str,
+        run_id: str,
+        node_id: str,
+        stage_state: Any,
+        events: list[Any],
+    ) -> dict[str, Any]:
+        """Build concrete, model-actionable guidance for proof-loop nodes.
+
+        This is context/feedback, not a decision: the model still chooses the
+        channel, the tool, whether to construct a difference pair, or whether
+        to declare downgrade_to_evidence_only."""
+        channels: list[dict[str, Any]] = []
+        assessment = active_store.get_web_assessment(engagement_id)
+        findings = getattr(assessment, "candidate_findings", ()) if assessment is not None else ()
+        seen_titles: set[str] = set()
+        for finding in findings:
+            title = str(getattr(finding, "title", "") or "")
+            if not title or title in seen_titles:
+                continue
+            seen_titles.add(title)
+            channels.append(
+                {
+                    "title": title[:160],
+                    "category": str(getattr(finding, "category", "") or ""),
+                    "url": str(getattr(finding, "url", "") or "")[:240],
+                    "param": str(getattr(finding, "param", "") or ""),
+                    "method": str(getattr(finding, "method", "") or ""),
+                    "severity": str(getattr(finding, "severity_signal", "") or ""),
+                }
+            )
+        recent_tools: list[dict[str, Any]] = []
+        repair_actions: list[str] = []
+        for event in reversed(events):
+            if len(recent_tools) >= 6 and repair_actions:
+                break
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            if str(event.event_type or "") == "agent_runtime.tool_call_completed" and len(recent_tools) < 6:
+                recent_tools.append(
+                    {
+                        "tool": str(payload.get("tool_id") or ""),
+                        "status": str(payload.get("status") or ""),
+                        "summary": str(payload.get("summary") or "")[:140],
+                    }
+                )
+            if str(event.event_type or "") == "agent_runtime.tool_loop_turn_recorded":
+                metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+                repair_actions = [
+                    str(item) for item in (_strings_from_any(metadata.get("repair_actions")) or ())
+                ] or repair_actions
+        if not recent_tools and not channels:
+            return {"feedback": "", "workbench": {}}
+        feedback_lines = [
+            f"上一轮 {node_id} 未能完成：缺少 {node_id} 需要的结构化证明 refs。",
+        ]
+        if recent_tools:
+            feedback_lines.append(
+                "最近工具调用：" + "; ".join(f"{item['tool']} ({item['status']})" for item in recent_tools[:5]) + "。"
+            )
+        if repair_actions:
+            feedback_lines.append("上一轮修复动作：" + "; ".join(repair_actions[:4]) + "。")
+        if node_id in {"l4_control_validation", "l5_impact_validation"}:
+            feedback_lines.append(
+                "提示（供你决策）：L4 需要同一通道在两个不同输入下产生可区分响应（或唯一 canary/OOB）；"
+                "命令注入可用两个不同 ip 值对比输出，SQLi 可对比布尔/报错差异，认证通道可对比未认证/已认证响应。"
+                "若该发现属于信息泄露/配置/默认凭据类，你可以在 repair_actions 输出 "
+                "downgrade_to_evidence_only:<channel-id>，系统将按 evidence_only 进报告，不需要强制 L4/L5。"
+            )
+        return {
+            "feedback": "\n".join(feedback_lines),
+            "workbench": {"channels": channels[:20], "recent_tool_calls": recent_tools},
+        }
+
+    def _publish_host_stage_guidance(
+        engagement_id: str,
+        run_id: str,
+        node_id: str,
+        stage_state: Any,
+        events: list[Any],
+        *,
+        actor_id: str,
+    ) -> None:
+        guidance = _host_stage_guidance(engagement_id, run_id, node_id, stage_state, events)
+        if not guidance["feedback"]:
+            return
+        run_agent_task_id = ""
+        for event in events:
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            if str(event.event_type or "") != "agent_runtime.task_created":
+                continue
+            task_id = str(payload.get("task_id") or "")
+            if task_id.startswith(f"host_stage.{run_id}.") and task_id.endswith(".run_agent"):
+                run_agent_task_id = task_id
+                break
+        if not run_agent_task_id:
+            return
+        try:
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.task_updated",
+                actor=actor_id,
+                run_id=run_id,
+                payload={
+                    "task_id": run_agent_task_id,
+                    "update": {
+                        "status": "ready",
+                        "next_action": guidance["feedback"][:900],
+                        "metadata": {"host_stage_guidance": guidance},
+                    },
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - guidance is best-effort
+            print(f"[host-guidance] {run_id}: {type(exc).__name__}: {exc}", flush=True)
 
     def _zh_report_stage_label(node: str) -> str:
         value = str(node or "").strip()
@@ -11816,6 +12015,75 @@ def create_app(
             "timeline_rows": timeline_rows,
         }
 
+    def _supersede_legacy_template_revisions(
+        *,
+        engagement_id: str,
+        mission_id: str,
+        conversation_id: str,
+        mature_document_id: str,
+        superseded_by: str,
+        actor_id: str,
+    ) -> int:
+        """Archive legacy deterministic-template drafts after a mature Report
+        Writer revision lands in a different document family.
+
+        The daemon auto-drafts are persisted under en-US document families
+        ("Auto draft after stage completion").  The mature Report Writer family
+        is created under the operator/UI language.  Both families stay open in
+        the Web lifecycle unless the template family is superseded, which made
+        the review panel show old template drafts next to the mature report
+        (observed: R10-D4 en-US results r1..r102).  Only auto-generated
+        template drafts are archived; operator drafts/in-review revisions are
+        never touched."""
+        archived = 0
+        for language in ("zh-CN", "en-US"):
+            for kind in ("results", "audit"):
+                document_id = report_document_id(
+                    engagement_id,
+                    mission_id,
+                    conversation_id,
+                    language,
+                    kind,
+                )
+                if document_id == mature_document_id:
+                    continue
+                try:
+                    projection = _report_lifecycle_projection(
+                        engagement_id=engagement_id,
+                        mission_id=mission_id,
+                        conversation_id=conversation_id,
+                        document_id=document_id,
+                    )
+                except Exception:  # noqa: BLE001 - best-effort archive
+                    continue
+                for revision in projection.revisions:
+                    if revision.status not in {"draft", "in_review"}:
+                        continue
+                    created_by = str(revision.created_by or "")
+                    if created_by not in {"embedded_agent_worker", "system"}:
+                        continue
+                    try:
+                        current = _report_snapshot_by_id(revision.report_id)
+                    except Exception:  # noqa: BLE001 - best-effort archive
+                        continue
+                    try:
+                        superseded, _ = transition_report(
+                            current,
+                            status="superseded",
+                            actor_id=actor_id,
+                            note=f"Superseded by mature Report Writer report {superseded_by}.",
+                            superseded_by=superseded_by,
+                        )
+                        _append_report_lifecycle_event(superseded, actor_id=actor_id)
+                        archived += 1
+                    except Exception as exc:  # noqa: BLE001 - one failure is isolated
+                        print(
+                            f"[report-writer] archive template draft {revision.report_id}: "
+                            f"{type(exc).__name__}: {exc}",
+                            flush=True,
+                        )
+        return archived
+
     def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenerate: bool = False) -> dict[str, Any]:
         """Run the report-writing stage: LLM generates mature Chinese reports
         from the evidence dossier, validated and persisted as drafts."""
@@ -11879,6 +12147,26 @@ def create_app(
             actor_id=actor_id,
             note="Report Writer Agent generated full audit report (LLM).",
         )
+        # Archive the daemon's deterministic en-US template families now that
+        # mature LLM drafts exist in the UI-language families.  The template
+        # families would otherwise keep an open draft visible next to the
+        # mature report (and 100+ old revisions in the Web list).
+        _supersede_legacy_template_revisions(
+            engagement_id=engagement_id,
+            mission_id="",
+            conversation_id="",
+            mature_document_id=results_draft.document_id,
+            superseded_by=results_draft.report_id,
+            actor_id=actor_id,
+        )
+        _supersede_legacy_template_revisions(
+            engagement_id=engagement_id,
+            mission_id="",
+            conversation_id="",
+            mature_document_id=audit_draft.document_id,
+            superseded_by=audit_draft.report_id,
+            actor_id=actor_id,
+        )
         mission_report_ids: list[dict[str, Any]] = []
         try:
             projection = current_mission_projection(engagement_id)
@@ -11915,6 +12203,22 @@ def create_app(
                     mission_audit,
                     actor_id=actor_id,
                     note="Report Writer Agent generated full mission audit report (LLM).",
+                )
+                _supersede_legacy_template_revisions(
+                    engagement_id=engagement_id,
+                    mission_id=mission_id,
+                    conversation_id=str(getattr(mission_results, "conversation_id", "") or ""),
+                    mature_document_id=mission_results_draft.document_id,
+                    superseded_by=mission_results_draft.report_id,
+                    actor_id=actor_id,
+                )
+                _supersede_legacy_template_revisions(
+                    engagement_id=engagement_id,
+                    mission_id=mission_id,
+                    conversation_id=str(getattr(mission_audit, "conversation_id", "") or ""),
+                    mature_document_id=mission_audit_draft.document_id,
+                    superseded_by=mission_audit_draft.report_id,
+                    actor_id=actor_id,
                 )
                 _remember_mission_report_scope(
                     mission_id,
@@ -13614,7 +13918,12 @@ def create_app(
     @app.get("/engagements", response_model=EngagementListResponse)
     def list_engagements(request: Request) -> EngagementListResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
-        cache_key = f"{owner or 'system'}:{active_store.mutation_version}"
+        # Fixed-key TTL cache: engagement summaries refresh at most every
+        # max_age_seconds even while an active run continuously appends events.
+        # A mutation-versioned key made every poll rebuild all 14 summaries
+        # (~25s) and stalled the whole console. Project create/delete still
+        # invalidate the cache explicitly.
+        cache_key = f"engagements:{owner or 'system'}"
         cached = engagements_view_cache.get(cache_key)
         if cached is not None:
             return cached
@@ -14356,6 +14665,7 @@ def create_app(
         candidates = _actionable_agent_action_candidates(
             engagement_id,
             collect_agent_action_candidates(active_store.list_events(engagement_id)),
+            host_runs=active_store.list_host_runs(engagement_id),
         )
         return AgentActionCandidateListResponse(
             engagement_id=engagement_id,
@@ -28912,6 +29222,30 @@ def create_app(
                     metrics={**context_summary, "l4_control_ref_count": len(stage_state.l4_control_refs)},
                     metadata={"l4_control_refs": list(stage_state.l4_control_refs)},
                 )
+            downgrade_actions_l4 = tuple(
+                action
+                for action in _strings_from_any(stage_state.repair_actions)
+                if str(action).startswith("downgrade_to_evidence_only") or str(action).startswith("skip_l4_control")
+            )
+            if downgrade_actions_l4:
+                return emit(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="completed",
+                    summary="L4 control validation skipped by model-declared downgrade to evidence_only.",
+                    next_action="Route to Evidence Judge and report the finding at its declared evidence level.",
+                    blockers=(),
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "l4_downgraded": True},
+                    metadata={
+                        "failure_category": "model_declared_downgrade",
+                        "degraded": True,
+                        "degradation_reason": "model_declared_evidence_only",
+                        "downgrade_actions": list(downgrade_actions_l4),
+                    },
+                )
             l4_deferred_count = sum(
                 1
                 for event in active_store.list_events(engagement_id)
@@ -28939,6 +29273,14 @@ def create_app(
                         "l4_control_refs": list(stage_state.l4_control_refs),
                     },
                 )
+            _publish_host_stage_guidance(
+                engagement_id,
+                run_id,
+                node_id,
+                stage_state,
+                active_store.list_events(engagement_id),
+                actor_id=actor_id,
+            )
             return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
@@ -28989,6 +29331,30 @@ def create_app(
                     metrics={**context_summary, "l5_impact_ref_count": len(stage_state.l5_impact_refs)},
                     metadata={"l5_impact_refs": list(stage_state.l5_impact_refs)},
                 )
+            downgrade_actions_l5 = tuple(
+                action
+                for action in _strings_from_any(stage_state.repair_actions)
+                if str(action).startswith("downgrade_to_evidence_only") or str(action).startswith("skip_l5_impact")
+            )
+            if downgrade_actions_l5:
+                return emit(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="completed",
+                    summary="L5 impact validation skipped by model-declared downgrade to evidence_only.",
+                    next_action="Route to Evidence Judge and report the finding at its declared evidence level.",
+                    blockers=(),
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "l5_downgraded": True},
+                    metadata={
+                        "failure_category": "model_declared_downgrade",
+                        "degraded": True,
+                        "degradation_reason": "model_declared_evidence_only",
+                        "downgrade_actions": list(downgrade_actions_l5),
+                    },
+                )
             l5_deferred_count = sum(
                 1
                 for event in active_store.list_events(engagement_id)
@@ -29016,6 +29382,14 @@ def create_app(
                         "l5_impact_refs": list(stage_state.l5_impact_refs),
                     },
                 )
+            _publish_host_stage_guidance(
+                engagement_id,
+                run_id,
+                node_id,
+                stage_state,
+                active_store.list_events(engagement_id),
+                actor_id=actor_id,
+            )
             return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
@@ -31656,6 +32030,8 @@ def _coverage_from_web_assessment_events(events: tuple[AgentEvent, ...]) -> tupl
 def _actionable_agent_action_candidates(
     engagement_id: str,
     candidates: tuple[AgentActionCandidate, ...],
+    *,
+    host_runs: tuple[Any, ...] = (),
 ) -> tuple[AgentActionCandidate, ...]:
     """Hide repair candidates whose source runtime task is no longer actionable.
 
@@ -31670,6 +32046,9 @@ def _actionable_agent_action_candidates(
         AgentActionCandidateStatus.AWAITING_USER,
         AgentActionCandidateStatus.READY_FOR_RETRY,
     }
+    all_host_runs_succeeded = bool(host_runs) and all(
+        str(getattr(run.status, "value", run.status)) == "succeeded" for run in host_runs
+    )
     try:
         snapshot = current_engagement_agent_runtime(engagement_id, lightweight=True)
     except Exception:  # noqa: BLE001 - never let a projection failure resurface stale cards as errors.
@@ -31677,6 +32056,17 @@ def _actionable_agent_action_candidates(
     tasks_by_id = {task.task_id: task for task in snapshot.tasks} if snapshot is not None else {}
     kept: list[AgentActionCandidate] = []
     for candidate in candidates:
+        # After every Host run succeeded, an operator gate raised while the
+        # proof-loop was still running (e.g. l4/l5 operator_gate deferred) is no
+        # longer actionable: the run is over and there is nothing to resume
+        # from inside it.  Keep the card only for failed/cancelled runs where
+        # resume/recovery still matters.
+        if all_host_runs_succeeded and candidate.status in actionable_statuses:
+            updates = candidate.suggested_profile_updates or {}
+            blocker_category = str(updates.get("runtime.blocker_category") or "")
+            action_type = str(candidate.action_type or "")
+            if blocker_category == "operator_gate" or action_type == "inspect_host_runtime":
+                continue
         task_id = str((candidate.suggested_profile_updates or {}).get("runtime.task_id") or "")
         task = tasks_by_id.get(task_id) if task_id else None
         if task is None:

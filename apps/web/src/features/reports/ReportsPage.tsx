@@ -180,12 +180,16 @@ function ResultsReportTab({
         alive = false;
       };
     }
-    const url =
+    const load =
       effectiveScope === "engagement"
-        ? `/engagements/${encodeURIComponent(engagementId)}/report?language=${encodeURIComponent(responseLanguage)}&view=latest&kind=results`
-        : `/missions/${encodeURIComponent(missionId)}/report?language=${encodeURIComponent(responseLanguage)}&conversation_id=${encodeURIComponent(conversationId)}&view=latest&kind=results`;
-    fetch(url, { headers: { Accept: "application/json" } })
-      .then((response) => response.json())
+        ? (api.report(engagementId, { language: responseLanguage, view: "latest", kind: "results" }) as Promise<ReportResponse>)
+        : (api.missionReport(missionId, {
+            language: responseLanguage,
+            conversationId,
+            view: "latest",
+            kind: "results",
+          }) as Promise<ReportResponse>);
+    load
       .then((data) => {
         if (alive && data && data.markdown) setLatest(data as ReportResponse);
       })
@@ -243,12 +247,16 @@ function AuditReportTab({
         alive = false;
       };
     }
-    const url =
+    const load =
       effectiveScope === "engagement"
-        ? `/engagements/${encodeURIComponent(engagementId)}/report?language=${encodeURIComponent(responseLanguage)}&view=latest&kind=audit`
-        : `/missions/${encodeURIComponent(missionId)}/report?language=${encodeURIComponent(responseLanguage)}&conversation_id=${encodeURIComponent(conversationId)}&view=latest&kind=audit`;
-    fetch(url, { headers: { Accept: "application/json" } })
-      .then((response) => response.json())
+        ? (api.report(engagementId, { language: responseLanguage, view: "latest", kind: "audit" }) as Promise<ReportResponse>)
+        : (api.missionReport(missionId, {
+            language: responseLanguage,
+            conversationId,
+            view: "latest",
+            kind: "audit",
+          }) as Promise<ReportResponse>);
+    load
       .then((data) => {
         if (alive && data && data.markdown) setLatest(data as ReportResponse);
       })

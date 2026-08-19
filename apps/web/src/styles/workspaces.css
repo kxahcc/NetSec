@@ -1,4 +1,4 @@
-.intake-summary {
+﻿.intake-summary {
   display: grid;
   gap: 0.75rem;
 }
@@ -1818,6 +1818,24 @@ tr.row-selected td {
 
 .host-gate-card {
   border-color: rgba(180, 83, 9, 0.24);
+}
+
+.report-lifecycle-sibling {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem 1.2rem;
+  align-items: center;
+  margin-bottom: 0.6rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 10px;
+  background: var(--panel-soft, rgba(246, 249, 252, 0.72));
+  font-size: 13px;
+}
+
+.report-lifecycle-sibling > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
 }
 
 .report-lifecycle-list {
