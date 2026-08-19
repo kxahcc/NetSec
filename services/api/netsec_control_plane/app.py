@@ -12060,7 +12060,18 @@ def create_app(
                     if revision.status not in {"draft", "in_review"}:
                         continue
                     created_by = str(revision.created_by or "")
+                    review_notes = str(revision.review_notes or "")
+                    # Only archive deterministic template drafts ("Auto draft").
+                    # The Report Writer's mature revisions are also created by
+                    # system/embedded_agent_worker, so created_by alone is not
+                    # sufficient -- archiving them would make results/audit
+                    # mature families supersede each other (observed in DVWA
+                    # regression run after B1).
+                    if "Report Writer Agent" in review_notes:
+                        continue
                     if created_by not in {"embedded_agent_worker", "system"}:
+                        continue
+                    if "Auto draft" not in review_notes:
                         continue
                     try:
                         current = _report_snapshot_by_id(revision.report_id)
