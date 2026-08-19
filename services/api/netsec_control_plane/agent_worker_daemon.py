@@ -575,6 +575,28 @@ class AgentWorkerDaemon:
             tasks = tuple(
                 item for item in tasks if not (isinstance(item, dict) and _is_report_writer_task(item))
             )
+        # Single Host-run concurrency guard: when any engagement is already
+        # running a Host proof-loop and this engagement is not the owner, do not
+        # claim Host proof-loop tasks in this poll. Web/ASM work still proceeds.
+        try:
+            all_engagements = client.get_json("/engagements")
+        except Exception:  # noqa: BLE001 - best-effort preflight
+            all_engagements = {}
+        eng_rows = (all_engagements or {}).get("engagements") or []
+        global_running_hosts = sum(
+            int((item.get("metrics") or {}).get("running_host_run_count") or 0)
+            for item in eng_rows
+            if isinstance(item, dict)
+        )
+        own_running_hosts = sum(
+            1
+            for item in eng_rows
+            if isinstance(item, dict)
+            and str(item.get("engagement_id") or "") == engagement_id
+            and int((item.get("metrics") or {}).get("running_host_run_count") or 0) > 0
+        )
+        if global_running_hosts >= 1 and own_running_hosts == 0:
+            tasks = tuple(item for item in tasks if not _is_host_proof_task(item))
         try:
             client.post_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-runtime:reap-expired-leases",
@@ -1481,6 +1503,34 @@ def _rows_latest_activity(rows: list[dict[str, Any]]) -> float:
         except Exception:
             continue
     return latest
+
+
+def _is_host_proof_task(task: dict[str, Any]) -> bool:
+    """True for Host proof-loop tasks (run agent, host stages, command/L4/L5).
+
+    Used by the single Host-run concurrency guard. Web/ASM and report_writer
+    tasks are never filtered by this helper."""
+    if not isinstance(task, dict):
+        return False
+    worker_kind = str(task.get("worker_kind") or "")
+    if worker_kind == "host_pentest":
+        return True
+    task_id = str(task.get("task_id") or "").lower()
+    return any(
+        token in task_id
+        for token in (
+            "host_stage.",
+            "run_agent",
+            "host_pentest",
+            "command_primit",
+            "l4_control",
+            "l5_impact",
+            "host_evidence_judge",
+            "host_repair_reflection",
+            "host_checkpoint_resume",
+            "host_report_recovery",
+        )
+    )
 
 
 def _is_report_writer_task(task: dict[str, Any]) -> bool:

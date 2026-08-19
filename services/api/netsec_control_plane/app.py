@@ -28912,6 +28912,30 @@ def create_app(
                     metrics={**context_summary, "l4_control_ref_count": len(stage_state.l4_control_refs)},
                     metadata={"l4_control_refs": list(stage_state.l4_control_refs)},
                 )
+            downgrade_actions_l4 = tuple(
+                action
+                for action in _strings_from_any(stage_state.repair_actions)
+                if str(action).startswith("downgrade_to_evidence_only") or str(action).startswith("skip_l4_control")
+            )
+            if downgrade_actions_l4:
+                return emit(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="completed",
+                    summary="L4 control validation skipped by model-declared downgrade to evidence_only.",
+                    next_action="Route to Evidence Judge and report the finding at its declared evidence level.",
+                    blockers=(),
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "l4_downgraded": True},
+                    metadata={
+                        "failure_category": "model_declared_downgrade",
+                        "degraded": True,
+                        "degradation_reason": "model_declared_evidence_only",
+                        "downgrade_actions": list(downgrade_actions_l4),
+                    },
+                )
             l4_deferred_count = sum(
                 1
                 for event in active_store.list_events(engagement_id)
@@ -28988,6 +29012,30 @@ def create_app(
                     evidence_refs=stage_state.evidence_refs,
                     metrics={**context_summary, "l5_impact_ref_count": len(stage_state.l5_impact_refs)},
                     metadata={"l5_impact_refs": list(stage_state.l5_impact_refs)},
+                )
+            downgrade_actions_l5 = tuple(
+                action
+                for action in _strings_from_any(stage_state.repair_actions)
+                if str(action).startswith("downgrade_to_evidence_only") or str(action).startswith("skip_l5_impact")
+            )
+            if downgrade_actions_l5:
+                return emit(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="completed",
+                    summary="L5 impact validation skipped by model-declared downgrade to evidence_only.",
+                    next_action="Route to Evidence Judge and report the finding at its declared evidence level.",
+                    blockers=(),
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "l5_downgraded": True},
+                    metadata={
+                        "failure_category": "model_declared_downgrade",
+                        "degraded": True,
+                        "degradation_reason": "model_declared_evidence_only",
+                        "downgrade_actions": list(downgrade_actions_l5),
+                    },
                 )
             l5_deferred_count = sum(
                 1
