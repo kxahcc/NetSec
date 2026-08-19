@@ -427,6 +427,11 @@ function useSafeQuery<T>(
     queryKey,
     enabled,
     queryFn,
+    // Defaults keep page loads/navigation fast and avoid refetch storms from
+    // window focus.  Explicit callers override with their own options; the
+    // event feed and imperative refresh actions are the freshness source.
+    staleTime: 15_000,
+    refetchOnWindowFocus: false,
     ...options,
   });
 }

@@ -110,10 +110,22 @@ export function TaskCenterPage({
   });
   const engagements = engagementsData?.engagements || [];
   const leftProjects = engagements.filter((project) => {
-    if (missionTypeFilter === "all" || missionTypeFilter === "proj") return true;
-    return missions.some(
-      (mission) => mission.engagement_id === project.engagement_id && mission.mission_type === missionTypeFilter,
-    );
+    if (missionTypeFilter !== "all" && missionTypeFilter !== "proj") {
+      if (
+        !missions.some(
+          (mission) => mission.engagement_id === project.engagement_id && mission.mission_type === missionTypeFilter,
+        )
+      ) {
+        return false;
+      }
+    }
+    // Progress screening is project-level: it filters the project list by the
+    // aggregate project status, not the missions inside the active project.
+    if (missionStatusFilter !== "all") {
+      const projectMissions = missions.filter((mission) => mission.engagement_id === project.engagement_id);
+      if (projectStatus(projectMissions) !== missionStatusFilter) return false;
+    }
+    return true;
   });
   const activeProjectId = projectFilter !== "all" ? projectFilter : leftProjects[0]?.engagement_id || "";
   const activeProject = engagements.find((engagement) => engagement.engagement_id === activeProjectId) || null;
@@ -304,8 +316,10 @@ export function TaskCenterPage({
               { value: "all", label: L("generated.allProgress") },
               { value: "running", label: L("generated.running") },
               { value: "waiting_user", label: L("generated.needsReview.a45e4822") },
+              { value: "paused", label: L("settings.status.paused") },
               { value: "completed", label: L("generated.completed") },
               { value: "failed", label: L("generated.failed") },
+              { value: "not_started", label: L("settings.status.not_started") },
             ]}
           />
         </Space>
@@ -545,18 +559,20 @@ function projectStatusLabel(
 ): string {
   if (projectMissions.some((mission) => mission.status === "waiting_user")) return L("generated.needsReview.a45e4822");
   if (projectMissions.some((mission) => mission.status === "running")) return L("generated.running");
+  if (projectMissions.some((mission) => mission.status === "paused")) return L("settings.status.paused");
   if (projectMissions.some((mission) => mission.status === "failed")) return L("generated.failed");
   if (projectMissions.length && projectMissions.every((mission) => mission.status === "completed")) {
     return L("generated.completed");
   }
-  return L("generated.notStarted.0537d507");
+  return L("settings.status.not_started");
 }
 function projectStatus(projectMissions: Mission[]): string {
   if (projectMissions.some((mission) => mission.status === "waiting_user")) return "waiting_user";
   if (projectMissions.some((mission) => mission.status === "running")) return "running";
+  if (projectMissions.some((mission) => mission.status === "paused")) return "paused";
   if (projectMissions.some((mission) => mission.status === "failed")) return "failed";
   if (projectMissions.length && projectMissions.every((mission) => mission.status === "completed")) return "completed";
-  return "";
+  return "not_started";
 }
 
 function stripProjectPrefix(value: string): string {

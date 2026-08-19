@@ -1,6 +1,9 @@
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { getAccessToken } from "../auth";
+import { apiUrl } from "../api";
+
 /** Global browser notifications (G57).
  *
  * The control plane pushes notification rows over `/notifications/stream`;
@@ -24,7 +27,13 @@ export function useGlobalNotifications() {
     };
     window.addEventListener("pointerdown", requestOnGesture, { once: true });
     window.addEventListener("keydown", requestOnGesture, { once: true });
-    const source = new EventSource("/notifications/stream");
+    // EventSource cannot send an Authorization header; the control plane
+    // accepts the access token as a query parameter for streaming endpoints.
+    const token = getAccessToken() || "";
+    const streamUrl = apiUrl("/notifications/stream");
+    const source = new EventSource(
+      token ? `${streamUrl}${streamUrl.includes("?") ? "&" : "?"}access_token=${encodeURIComponent(token)}` : streamUrl,
+    );
     source.onmessage = (event) => {
       try {
         const row = JSON.parse(event.data) as { event_type?: string; message?: string };

@@ -855,6 +855,22 @@ h3 {
   grid-column: span 8;
 }
 
+/* Scope page right column: keep project management and active-probing quota
+   stacked beside the tall create-project panel instead of flowing under the
+   left column. Responsive stylesheet resets these to full width on small
+   screens (it loads after foundation.css). */
+.scope-side-column {
+  grid-column: 8 / 13;
+  display: flex;
+  flex-direction: column;
+  gap: 0.82rem;
+  min-width: 0;
+}
+
+.scope-side-column > .panel {
+  grid-column: auto;
+}
+
 .span-12 {
   grid-column: 1 / -1;
 }

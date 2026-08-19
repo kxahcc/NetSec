@@ -352,6 +352,7 @@ export function ScopePage({
 
 
 
+          <div className="scope-side-column">
           <Panel title={L("scope.myProjects")} eyebrow={L("scope.projectsEyebrow")} span="span-5">
             {engagements.length ? (
               <div className="scope-project-list" style={{ display: "grid", gap: 10, maxHeight: 560, overflow: "auto" }}>
@@ -427,6 +428,7 @@ export function ScopePage({
               {L("generated.saveQuotas")}
             </Button>
           </Panel>
+          </div>
     </>
   );
 }

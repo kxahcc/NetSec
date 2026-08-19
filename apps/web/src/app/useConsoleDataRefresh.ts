@@ -268,16 +268,38 @@ async function refetchQueries(queryClient: QueryClient, queryKeys: QueryKey[]): 
   );
 }
 
+const ENGAGEMENT_NAVIGATION_DOMAINS = new Set([
+  "missions",
+  "conversations",
+  "flow",
+  "runtime",
+  "host-runs",
+  "evidence",
+  "assets",
+  "web-assessment",
+  "asset-graph",
+]);
+
 async function refetchEngagementDomain(
   queryClient: QueryClient,
   engagementId: string,
   includeEvents: boolean,
 ): Promise<void> {
-  const eventKey = JSON.stringify(netsecQueryKeys.engagement.events(engagementId));
+  // Navigation/refresh refetches a bounded, cheap domain set instead of every
+  // active query under the engagement root.  Heavy read-models (events,
+  // readiness, conformance, framework state, worker-pool, memory, audit,
+  // lifecycle) are owned by their workspaces and by the event feed, which
+  // invalidates exactly the affected keys per event.  Refetching them all on
+  // every task switch was the main source of slow page loads and stale
+  // "nothing changed" switches.
   await queryClient.refetchQueries({
     queryKey: netsecQueryKeys.engagement.root(engagementId),
     type: "active",
-    predicate: (query) => includeEvents || JSON.stringify(query.queryKey) !== eventKey,
+    predicate: (query) => {
+      const domain = String((query.queryKey[3] as string) || "");
+      if (!includeEvents && domain === "events") return false;
+      return ENGAGEMENT_NAVIGATION_DOMAINS.has(domain);
+    },
   });
 }
 

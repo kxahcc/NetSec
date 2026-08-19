@@ -293,6 +293,17 @@ class AgentWorkerDaemon:
         self._last_progress_watchdog_at: dict[str, float] = {}
         self._last_idle_failed_advance_at: dict[str, float] = {}
         self._last_idle_graph_advance_noop: dict[str, bool] = {}
+        # Structurally finished engagements (every Host run terminal) are
+        # short-circuited out of the worker loop for a long interval.  They
+        # must never be auto-advanced, auto-retried or re-probed after the
+        # project reached host_run_review with all runs terminal.
+        self._finished_engagements: dict[str, float] = {}
+        self._FINISHED_ENGAGEMENT_RECHECK_INTERVAL = 300.0
+        # Host runs whose LangGraph consumed the parked terminal node and
+        # returned "completed with no executed nodes" are latched for the
+        # daemon lifetime so a finished run is never re-advanced on later
+        # polls (the old code retried every ~600s forever).
+        self._host_run_terminal_latched: set[str] = set()
         # Paused/disabled worker pools are short-circuited for a full TTL so
         # the daemon does not hammer archived engagements every poll cycle.
         self._last_pool_policy: dict[str, tuple[bool, bool, float]] = {}
@@ -417,8 +428,8 @@ class AgentWorkerDaemon:
         # serialize the whole poll cycle.  Completed engagements are still
         # processed (idle advance / lease reap) but only after active work.
         _ACTIVE_PHASES = {
-            "stage2_handoff", "web_surface_assessment", "host_pentest_running",
-            "reporting",
+            "stage2_handoff", "web_surface_assessment", "host_run_start",
+            "host_pentest_running", "reporting",
         }
 
         def _activity_key(row: dict[str, Any]) -> tuple[int, int, str]:
@@ -457,6 +468,15 @@ class AgentWorkerDaemon:
             metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
             running_hosts = int(metrics.get("running_host_run_count") or 0)
             phase = str(row.get("current_phase") or "")
+            # A structurally finished project that was already confirmed clean
+            # is short-circuited for a long interval: no snapshot, no worker
+            # claim, no graph advance.  The latch expires so the daemon still
+            # re-checks cheaply (report lifecycle or an operator resume becomes
+            # visible), but a finished project must never hold the poll queue.
+            finished_latch_at = self._finished_engagements.get(engagement_id, 0.0)
+            if finished_latch_at and now - finished_latch_at < self._FINISHED_ENGAGEMENT_RECHECK_INTERVAL:
+                self._engagement_poll_interval[engagement_id] = self._FINISHED_ENGAGEMENT_RECHECK_INTERVAL
+                continue
             # First poll for a completed/idle engagement can be skipped: no
             # active work exists and a full lightweight snapshot (~8s) should
             # not hold up active projects. They are revisited on the idle
@@ -522,6 +542,7 @@ class AgentWorkerDaemon:
         demo_mode: bool = False,
         global_running_host_runs: int = 0,
         own_running_host_runs: int = 0,
+        structurally_finished: bool = False,
     ) -> list[Any]:
         """Claim and run tasks for one engagement without blocking on stragglers.
 
@@ -593,7 +614,8 @@ class AgentWorkerDaemon:
             )
         except Exception:  # noqa: BLE001 - reap is best-effort per poll.
             pass
-        self._auto_retry_repairable_tasks(client, engagement_id=engagement_id, tasks=tasks)
+        if not structurally_finished:
+            self._auto_retry_repairable_tasks(client, engagement_id=engagement_id, tasks=tasks)
         (
             max_tasks,
             max_parallel,
@@ -684,45 +706,50 @@ class AgentWorkerDaemon:
             }
             active_lane_count = len(active)
             has_ready = any(_is_real_ready_task(task) for task in tasks)
-            # Same run stays serial (one run-worker per run); different runs
-            # and stage-1 lanes share the remaining slots up to max_parallel.
-            specs = plan_worker_submissions(
-                tasks=tasks,
-                active_run_ids=active_run_ids,
-                active_lane_count=active_lane_count,
-                max_parallel=max_parallel,
-            )
-            if specs and self._pool is None:
-                self._pool = ThreadPoolExecutor(
-                    max_workers=max(4, self.config.max_parallel_tasks_per_engagement),
-                    thread_name_prefix="netsec-agent-worker-pool",
-                )
-            for spec in specs:
-                future = self._pool.submit(
-                    self._run_single_worker,
-                    UrlLibJsonHttpClient(
-                        self.config.control_plane_url,
-                        timeout_seconds=self.config.http_timeout_seconds,
-                        bearer_token=self.config.auth_bearer_token,
-                    ),
-                    engagement_id=engagement_id,
-                    runner_index=spec.runner_index,
-                    max_tasks=max_tasks,
+            # A structurally finished project must not claim leftover worker
+            # tasks: doing so re-opened completed runs, burned tokens and kept
+            # old projects in the poll queue forever.  Report writer is handled
+            # separately (direct trigger + idempotent daemon fallback).
+            if not structurally_finished:
+                # Same run stays serial (one run-worker per run); different runs
+                # and stage-1 lanes share the remaining slots up to max_parallel.
+                specs = plan_worker_submissions(
+                    tasks=tasks,
+                    active_run_ids=active_run_ids,
+                    active_lane_count=active_lane_count,
                     max_parallel=max_parallel,
-                    max_turns=max_turns,
-                    max_total_turns=max_total_turns,
-                    host_run_id=spec.host_run_id,
-                    worker_kinds=("host_pentest",) if spec.kind == "run" else (),
-                    force_single_task=(spec.kind == "run"),
-                    demo_mode=demo_mode,
                 )
-                if spec.kind == "run":
-                    key = (engagement_id, spec.host_run_id)
-                    self._run_futures[key] = future
-                    self._run_future_submitted_at[key] = now
-                else:
-                    active.add(future)
-                    self._lane_future_submitted_at[id(future)] = now
+                if specs and self._pool is None:
+                    self._pool = ThreadPoolExecutor(
+                        max_workers=max(4, self.config.max_parallel_tasks_per_engagement),
+                        thread_name_prefix="netsec-agent-worker-pool",
+                    )
+                for spec in specs:
+                    future = self._pool.submit(
+                        self._run_single_worker,
+                        UrlLibJsonHttpClient(
+                            self.config.control_plane_url,
+                            timeout_seconds=self.config.http_timeout_seconds,
+                            bearer_token=self.config.auth_bearer_token,
+                        ),
+                        engagement_id=engagement_id,
+                        runner_index=spec.runner_index,
+                        max_tasks=max_tasks,
+                        max_parallel=max_parallel,
+                        max_turns=max_turns,
+                        max_total_turns=max_total_turns,
+                        host_run_id=spec.host_run_id,
+                        worker_kinds=("host_pentest",) if spec.kind == "run" else (),
+                        force_single_task=(spec.kind == "run"),
+                        demo_mode=demo_mode,
+                    )
+                    if spec.kind == "run":
+                        key = (engagement_id, spec.host_run_id)
+                        self._run_futures[key] = future
+                        self._run_future_submitted_at[key] = now
+                    else:
+                        active.add(future)
+                        self._lane_future_submitted_at[id(future)] = now
             self._set_state(
                 active_run_count=len(active_run_ids),
                 active_lane_count=active_lane_count,
@@ -801,6 +828,7 @@ class AgentWorkerDaemon:
         if self._stop.is_set():
             return {"claimed_ids": claimed, "errors": errors, "success": success}
         self._set_state(active_engagement_id=engagement_id)
+        structurally_finished = _row_structurally_finished(row)
         try:
             summaries, poll_tasks = self._run_engagement_workers(
                 client,
@@ -808,6 +836,7 @@ class AgentWorkerDaemon:
                 demo_mode=bool(row.get("demo_mode")),
                 global_running_host_runs=global_running_hosts,
                 own_running_host_runs=int((row.get("metrics") or {}).get("running_host_run_count") or 0),
+                structurally_finished=structurally_finished,
             )
             if any(
                 int(getattr(item, "completed_count", 0) or 0) > 0
@@ -816,22 +845,39 @@ class AgentWorkerDaemon:
             ):
                 self._last_worker_completion_at[engagement_id] = time.monotonic()
             self._release_progress_stalled_tasks(client, engagement_id=engagement_id)
-            had_work = self._engagement_has_active_work(engagement_id, poll_tasks)
-            self._engagement_poll_interval[engagement_id] = (
-                self.config.poll_interval_seconds
-                if had_work
-                else self._ENGAGEMENT_IDLE_POLL_INTERVAL
-            )
+            if structurally_finished:
+                # A structurally finished project is never auto-advanced.  It
+                # may still dispatch report_writer (idempotent fallback) and
+                # reap stale leases, but it must not claim leftover workers or
+                # re-run LangGraph.  Once the runtime snapshot is cleanly
+                # terminal, latch it so later polls skip the whole worker loop
+                # for a long interval.
+                clean = _runtime_tasks_cleanly_terminal(poll_tasks)
+                if clean:
+                    self._finished_engagements[engagement_id] = time.monotonic()
+                self._engagement_poll_interval[engagement_id] = (
+                    self._FINISHED_ENGAGEMENT_RECHECK_INTERVAL
+                    if clean
+                    else self._ENGAGEMENT_IDLE_POLL_INTERVAL
+                )
+            else:
+                had_work = self._engagement_has_active_work(engagement_id, poll_tasks)
+                self._engagement_poll_interval[engagement_id] = (
+                    self.config.poll_interval_seconds
+                    if had_work
+                    else self._ENGAGEMENT_IDLE_POLL_INTERVAL
+                )
             self._set_state(
                 claimed_count=self._state_value("claimed_count") + sum(item.claimed_count for item in summaries),
                 completed_count=self._state_value("completed_count") + sum(item.completed_count for item in summaries),
                 failed_count=self._state_value("failed_count") + sum(item.failed_count for item in summaries),
             )
             with self._graph_advance_lock:
-                for summary in summaries:
-                    self._continue_authoritative_graphs(client, engagement_id=engagement_id, tasks=summary.tasks)
-                self._continue_idle_host_graph(client, engagement_id=engagement_id)
-                self._continue_idle_global_graph(client, engagement_id=engagement_id, tasks=poll_tasks)
+                if not structurally_finished:
+                    for summary in summaries:
+                        self._continue_authoritative_graphs(client, engagement_id=engagement_id, tasks=summary.tasks)
+                    self._continue_idle_host_graph(client, engagement_id=engagement_id)
+                    self._continue_idle_global_graph(client, engagement_id=engagement_id, tasks=poll_tasks)
             for summary in summaries:
                 for task in getattr(summary, "tasks", ()) or ():
                     task_id = str(getattr(task, "task_id", "") or "")
@@ -1346,6 +1392,10 @@ class AgentWorkerDaemon:
             return
         terminal = {"completed", "failed", "cancelled"}
         now = time.monotonic()
+        # run_agent_updated is an epoch timestamp; comparing it against
+        # monotonic time was always negative, so "completed long ago" never
+        # matched and finished runs were re-advanced on every poll cycle.
+        now_wall = time.time()
         run_ids = {
             str(row.get("host_run_id") or "")
             for row in rows
@@ -1356,6 +1406,8 @@ class AgentWorkerDaemon:
         }
         for run_id in sorted(run_ids):
             if not run_id:
+                continue
+            if run_id in self._host_run_terminal_latched:
                 continue
             # A run agent that completed long ago with no successor is a
             # finished run, not a parked one; do not keep re-advancing it.
@@ -1369,7 +1421,7 @@ class AgentWorkerDaemon:
                 ),
                 default=0.0,
             )
-            if run_agent_updated and now - run_agent_updated > 900.0:
+            if run_agent_updated and now_wall - run_agent_updated > 900.0:
                 continue
             active = any(
                 isinstance(row, dict)
@@ -1413,6 +1465,9 @@ class AgentWorkerDaemon:
             executed = int((metrics or {}).get("executed_node_count") or 0) if isinstance(metrics, dict) else 0
             if executed <= 0 and str(host_graph.get("status") or "") == "completed":
                 self._last_idle_host_terminal_at[run_id] = now
+                # The run graph is genuinely terminal: latch for the daemon
+                # lifetime so a finished run is never re-advanced again.
+                self._host_run_terminal_latched.add(run_id)
 
     def _continue_idle_global_graph(
         self,
@@ -1551,6 +1606,40 @@ def _rows_latest_activity(rows: list[dict[str, Any]]) -> float:
         except Exception:
             continue
     return latest
+
+
+def _row_structurally_finished(row: dict[str, Any]) -> bool:
+    """True when the engagement row shows every Host run terminal.
+
+    A structurally finished project must never be auto-advanced, auto-retried
+    or re-probed by the daemon.  Operator actions (continue/fork/retry from the
+    Web) prepare a new Host run first, which makes the row non-finished again.
+    """
+    phase = str(row.get("current_phase") or "").strip()
+    metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
+    host_run_count = _safe_int(metrics.get("host_run_count"), default=0)
+    running = _safe_int(metrics.get("running_host_run_count"), default=0)
+    prepared = _safe_int(metrics.get("prepared_host_run_count"), default=0)
+    completed = _safe_int(metrics.get("completed_host_run_count"), default=0)
+    if host_run_count <= 0:
+        return False
+    return phase == "host_run_review" and running == 0 and prepared == 0 and completed == host_run_count
+
+
+def _runtime_tasks_cleanly_terminal(tasks: Any) -> bool:
+    """True when no non-report-writer runtime task needs daemon attention.
+
+    report_writer tasks are excluded: their generation is launched directly at
+    Host terminal and must not keep a finished project inside the worker loop.
+    """
+    rows = [item for item in tasks if isinstance(item, dict)] if isinstance(tasks, list) else []
+    for row in rows:
+        if _is_report_writer_task(row):
+            continue
+        status = str(row.get("status") or "").strip().lower()
+        if status in {"ready", "running", "waiting_user", "deferred", "failed", "blocked"}:
+            return False
+    return True
 
 
 def _is_host_proof_task(task: dict[str, Any]) -> bool:

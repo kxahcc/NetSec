@@ -3720,6 +3720,13 @@ def create_app(
         max_age_seconds=_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS
     )
     channel_graph_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
+    # Report Writer single-flight: the Host terminal path launches generation
+    # directly in a background thread (no daemon poll round-trip), and the
+    # daemon dispatch is only an idempotent fallback.  The per-engagement lock
+    # guarantees two triggers can never both pass the completed-event check and
+    # append duplicate reports.
+    report_writer_single_flight: dict[str, threading.Lock] = {}
+    report_writer_single_flight_guard = threading.Lock()
     analytics_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
     spans_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
     active_skill_learning_store = skill_learning_store or SkillLearningStore()
@@ -4192,7 +4199,13 @@ def create_app(
             path = request.url.path
             if auth_exempt_path(path):
                 return await call_next(request)
-            authorization = request.headers.get("authorization")
+            authorization = request.headers.get("authorization") or ""
+            # EventSource/SSE cannot set an Authorization header; the token is
+            # passed as a query parameter for streaming endpoints only.
+            if not authorization:
+                token_param = request.query_params.get("access_token") or ""
+                if token_param:
+                    authorization = f"Bearer {token_param}"
             try:
                 current = active_auth_backend.resolve_bearer(authorization)
             except Exception:
@@ -11390,7 +11403,13 @@ def create_app(
         request: AgentRuntimeDispatchRequest,
         regenerate: bool = Query(False),
     ) -> dict[str, Any]:
-        return _run_report_writer(engagement_id, actor_id=request.actor_id, regenerate=regenerate)
+        # Single-flight with the direct Host-terminal trigger: the daemon
+        # dispatch and the embedded background thread must never generate two
+        # report families concurrently for the same project.
+        with report_writer_single_flight_guard:
+            lock = report_writer_single_flight.setdefault(engagement_id, threading.Lock())
+        with lock:
+            return _run_report_writer(engagement_id, actor_id=request.actor_id, regenerate=regenerate)
 
     @app.post(
         "/engagements/{engagement_id}/agent-framework/graph:run",
@@ -11563,12 +11582,14 @@ def create_app(
             print(f"[benchmark-verdict] {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
     def _enqueue_report_writer(engagement_id: str, actor_id: str = "system") -> None:
-        """Queue the dedicated report-writing stage as a ready runtime task.
+        """Queue and immediately launch the dedicated report-writing stage.
 
         The report writer is a first-class orchestration role: it runs after
-        the Host run reaches a terminal state and the evidence is synced, then
-        the daemon dispatches /report-writer:run to generate and persist the
-        mature results + audit reports from the evidence dossier."""
+        the Host run reaches a terminal state and the evidence is synced.  The
+        ready runtime task is created for visibility/audit, and generation is
+        launched directly in a background thread (single-flight per
+        engagement) instead of waiting for the next daemon poll -- the daemon
+        dispatch remains only an idempotent fallback."""
         try:
             # Only enqueue after the Host run reaches a terminal state; the
             # ASM stage's graph completions must not trigger a premature
@@ -11613,6 +11634,50 @@ def create_app(
                 graph_run_id=task_payload.get("graph_run_id") or None,
                 payload={"task": task_payload},
             )
+
+            def _run_report_writer_direct() -> None:
+                """Run the report writer once and mark the runtime task complete."""
+                try:
+                    with report_writer_single_flight_guard:
+                        lock = report_writer_single_flight.setdefault(engagement_id, threading.Lock())
+                    with lock:
+                        result = _run_report_writer(engagement_id, actor_id=actor_id)
+                    status = str((result or {}).get("status") or "")
+                    if status not in {"completed", "already_completed", "skipped_no_model"}:
+                        print(f"[report-writer] direct run {engagement_id}: status={status}", flush=True)
+                        return
+                    try:
+                        active_store.append_event(
+                            engagement_id,
+                            event_type="agent_runtime.task_updated",
+                            actor=actor_id,
+                            payload={
+                                "task_id": task_id,
+                                "update": {
+                                    "status": "completed",
+                                    "metadata": {
+                                        "report_writer_completed": True,
+                                        "report_writer_status": status,
+                                    },
+                                },
+                            },
+                        )
+                    except Exception as exc:  # noqa: BLE001 - best-effort mark-complete
+                        print(
+                            f"[report-writer] mark-complete {task_id}: {type(exc).__name__}: {exc}",
+                            flush=True,
+                        )
+                except Exception as exc:  # noqa: BLE001 - one failure must not break the request
+                    print(
+                        f"[report-writer] background run failed {engagement_id}: {type(exc).__name__}: {exc}",
+                        flush=True,
+                    )
+
+            threading.Thread(
+                target=_run_report_writer_direct,
+                name=f"report-writer:{engagement_id[:12]}",
+                daemon=True,
+            ).start()
         except Exception as exc:  # noqa: BLE001 - best-effort queue
             print(f"[report-writer] enqueue failed {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
