@@ -13728,7 +13728,12 @@ def create_app(
     @app.get("/engagements", response_model=EngagementListResponse)
     def list_engagements(request: Request) -> EngagementListResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
-        cache_key = f"{owner or 'system'}:{active_store.mutation_version}"
+        # Fixed-key TTL cache: engagement summaries refresh at most every
+        # max_age_seconds even while an active run continuously appends events.
+        # A mutation-versioned key made every poll rebuild all 14 summaries
+        # (~25s) and stalled the whole console. Project create/delete still
+        # invalidate the cache explicitly.
+        cache_key = f"engagements:{owner or 'system'}"
         cached = engagements_view_cache.get(cache_key)
         if cached is not None:
             return cached

@@ -408,13 +408,17 @@ class AgentWorkerDaemon:
         engagements_payload = client.get_json("/engagements")
         engagements = engagements_payload.get("engagements") if isinstance(engagements_payload, dict) else []
         rows = [item for item in engagements if isinstance(item, dict)] if isinstance(engagements, list) else []
+        global_running_hosts = sum(
+            int((item.get("metrics") or {}).get("running_host_run_count") or 0)
+            for item in rows
+        )
         # Active runs first: a ready/running Host run must never wait behind a
         # long tail of old/completed engagements whose snapshot rebuilds
         # serialize the whole poll cycle.  Completed engagements are still
         # processed (idle advance / lease reap) but only after active work.
         _ACTIVE_PHASES = {
             "stage2_handoff", "web_surface_assessment", "host_pentest_running",
-            "host_run_review", "reporting",
+            "reporting",
         }
 
         def _activity_key(row: dict[str, Any]) -> tuple[int, int, str]:
@@ -436,6 +440,7 @@ class AgentWorkerDaemon:
         engagement_errors: list[str] = []
         claimed_ids: list[str] = []
         now = time.monotonic()
+        eligible_rows = []
         for row in rows:
             if self._stop.is_set():
                 return
@@ -449,53 +454,42 @@ class AgentWorkerDaemon:
             if now - last_poll < interval:
                 continue
             self._engagement_last_poll_at[engagement_id] = now
-            self._set_state(active_engagement_id=engagement_id)
-            try:
-                summaries, poll_tasks = self._run_engagement_workers(
-                    client,
-                    engagement_id=engagement_id,
-                    demo_mode=bool(row.get("demo_mode")),
-                )
-                if any(
-                    int(getattr(item, "completed_count", 0) or 0) > 0
-                    or int(getattr(item, "failed_count", 0) or 0) > 0
-                    for item in summaries
-                ):
-                    self._last_worker_completion_at[engagement_id] = time.monotonic()
-                self._release_progress_stalled_tasks(client, engagement_id=engagement_id)
-                had_work = self._engagement_has_active_work(engagement_id, poll_tasks)
-                self._engagement_poll_interval[engagement_id] = (
-                    self.config.poll_interval_seconds
-                    if had_work
-                    else self._ENGAGEMENT_IDLE_POLL_INTERVAL
-                )
-                self._set_state(
-                    claimed_count=self._state_value("claimed_count") + sum(item.claimed_count for item in summaries),
-                    completed_count=self._state_value("completed_count") + sum(item.completed_count for item in summaries),
-                    failed_count=self._state_value("failed_count") + sum(item.failed_count for item in summaries),
-                )
-                with self._graph_advance_lock:
-                    for summary in summaries:
-                        self._continue_authoritative_graphs(client, engagement_id=engagement_id, tasks=summary.tasks)
-                    self._continue_idle_host_graph(client, engagement_id=engagement_id)
-                    self._continue_idle_global_graph(
-                        client, engagement_id=engagement_id, tasks=poll_tasks
+            metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
+            running_hosts = int(metrics.get("running_host_run_count") or 0)
+            phase = str(row.get("current_phase") or "")
+            # First poll for a completed/idle engagement can be skipped: no
+            # active work exists and a full lightweight snapshot (~8s) should
+            # not hold up active projects. They are revisited on the idle
+            # interval (report_writer/cleanup still get picked up there).
+            if (
+                last_poll == 0.0
+                and running_hosts == 0
+                and phase not in _ACTIVE_PHASES
+            ):
+                self._engagement_poll_interval[engagement_id] = self._ENGAGEMENT_IDLE_POLL_INTERVAL
+                continue
+            eligible_rows.append(row)
+        # Parallel engagement processing: worker claims/snapshots dominate poll
+        # latency and a serial loop makes active projects wait minutes behind
+        # old/completed engagements. Graph advancement stays serialized by
+        # _graph_advance_lock inside _process_engagement_once.
+        max_parallel = min(3, max(1, len(eligible_rows) or 1))
+        if eligible_rows:
+            with ThreadPoolExecutor(max_workers=max_parallel) as pool:
+                results = list(
+                    pool.map(
+                        lambda row: self._process_engagement_once(
+                            client,
+                            row,
+                            global_running_hosts=global_running_hosts,
+                        ),
+                        eligible_rows,
                     )
-                for summary in summaries:
-                    for task in getattr(summary, "tasks", ()) or ():
-                        task_id = str(getattr(task, "task_id", "") or "")
-                        if task_id:
-                            claimed_ids.append(task_id)
-                successful_engagement_count += 1
-            except Exception as exc:  # noqa: BLE001 - isolate one broken engagement from the global daemon.
-                detail = f"{engagement_id}: {type(exc).__name__}: {exc}"[:1200]
-                engagement_errors.append(detail)
-                self._set_state(
-                    engagement_error_count=self._state_value("engagement_error_count") + 1,
-                    last_failed_engagement_id=engagement_id,
-                    last_error_at=_utc_now(),
-                    last_error=detail,
                 )
+            for result in results:
+                claimed_ids.extend(result["claimed_ids"])
+                engagement_errors.extend(result["errors"])
+                successful_engagement_count += result["success"]
         self._set_state(claimed_task_ids=tuple(dict.fromkeys(claimed_ids)))
         if engagement_errors:
             self._set_state(
@@ -526,6 +520,8 @@ class AgentWorkerDaemon:
         *,
         engagement_id: str,
         demo_mode: bool = False,
+        global_running_host_runs: int = 0,
+        own_running_host_runs: int = 0,
     ) -> list[Any]:
         """Claim and run tasks for one engagement without blocking on stragglers.
 
@@ -578,24 +574,10 @@ class AgentWorkerDaemon:
         # Single Host-run concurrency guard: when any engagement is already
         # running a Host proof-loop and this engagement is not the owner, do not
         # claim Host proof-loop tasks in this poll. Web/ASM work still proceeds.
-        try:
-            all_engagements = client.get_json("/engagements")
-        except Exception:  # noqa: BLE001 - best-effort preflight
-            all_engagements = {}
-        eng_rows = (all_engagements or {}).get("engagements") or []
-        global_running_hosts = sum(
-            int((item.get("metrics") or {}).get("running_host_run_count") or 0)
-            for item in eng_rows
-            if isinstance(item, dict)
-        )
-        own_running_hosts = sum(
-            1
-            for item in eng_rows
-            if isinstance(item, dict)
-            and str(item.get("engagement_id") or "") == engagement_id
-            and int((item.get("metrics") or {}).get("running_host_run_count") or 0) > 0
-        )
-        if global_running_hosts >= 1 and own_running_hosts == 0:
+        # The global count is computed once per daemon poll in _poll_once (the
+        # full /engagements response is expensive and must not be re-fetched
+        # per engagement).
+        if global_running_host_runs >= 1 and own_running_host_runs == 0:
             tasks = tuple(item for item in tasks if not _is_host_proof_task(item))
         try:
             client.post_json(
@@ -800,6 +782,72 @@ class AgentWorkerDaemon:
                 )
         else:
             print(f"[daemon] report-writer {engagement_id}: status={status}", flush=True)
+
+    def _process_engagement_once(
+        self,
+        client: UrlLibJsonHttpClient,
+        row: dict[str, Any],
+        *,
+        global_running_hosts: int,
+    ) -> dict[str, Any]:
+        """Process one engagement inside a parallel poll wave.
+
+        Returns claimed task ids, per-engagement errors and success flag; the
+        caller aggregates them in the main daemon thread."""
+        engagement_id = str(row.get("engagement_id") or "").strip()
+        claimed: list[str] = []
+        errors: list[str] = []
+        success = 0
+        if self._stop.is_set():
+            return {"claimed_ids": claimed, "errors": errors, "success": success}
+        self._set_state(active_engagement_id=engagement_id)
+        try:
+            summaries, poll_tasks = self._run_engagement_workers(
+                client,
+                engagement_id=engagement_id,
+                demo_mode=bool(row.get("demo_mode")),
+                global_running_host_runs=global_running_hosts,
+                own_running_host_runs=int((row.get("metrics") or {}).get("running_host_run_count") or 0),
+            )
+            if any(
+                int(getattr(item, "completed_count", 0) or 0) > 0
+                or int(getattr(item, "failed_count", 0) or 0) > 0
+                for item in summaries
+            ):
+                self._last_worker_completion_at[engagement_id] = time.monotonic()
+            self._release_progress_stalled_tasks(client, engagement_id=engagement_id)
+            had_work = self._engagement_has_active_work(engagement_id, poll_tasks)
+            self._engagement_poll_interval[engagement_id] = (
+                self.config.poll_interval_seconds
+                if had_work
+                else self._ENGAGEMENT_IDLE_POLL_INTERVAL
+            )
+            self._set_state(
+                claimed_count=self._state_value("claimed_count") + sum(item.claimed_count for item in summaries),
+                completed_count=self._state_value("completed_count") + sum(item.completed_count for item in summaries),
+                failed_count=self._state_value("failed_count") + sum(item.failed_count for item in summaries),
+            )
+            with self._graph_advance_lock:
+                for summary in summaries:
+                    self._continue_authoritative_graphs(client, engagement_id=engagement_id, tasks=summary.tasks)
+                self._continue_idle_host_graph(client, engagement_id=engagement_id)
+                self._continue_idle_global_graph(client, engagement_id=engagement_id, tasks=poll_tasks)
+            for summary in summaries:
+                for task in getattr(summary, "tasks", ()) or ():
+                    task_id = str(getattr(task, "task_id", "") or "")
+                    if task_id:
+                        claimed.append(task_id)
+            success = 1
+        except Exception as exc:  # noqa: BLE001 - isolate one broken engagement from the global daemon.
+            detail = f"{engagement_id}: {type(exc).__name__}: {exc}"[:1200]
+            errors.append(detail)
+            self._set_state(
+                engagement_error_count=self._state_value("engagement_error_count") + 1,
+                last_failed_engagement_id=engagement_id,
+                last_error_at=_utc_now(),
+                last_error=detail,
+            )
+        return {"claimed_ids": claimed, "errors": errors, "success": success}
 
     def _release_overdue_run_agent(
         self,
