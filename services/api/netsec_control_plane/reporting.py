@@ -1159,35 +1159,34 @@ def _host_validation_findings(
             continue
         payload = event.payload if isinstance(event.payload, dict) else {}
         metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-        refs: list[str] = []
-        channels: list[str] = []
+        summary = _clean_host_validation_summary(str(payload.get("summary") or payload.get("thought_summary") or ""))
         for key in (
             "l3_candidate_refs",
             "command_primitive_refs",
             "l4_control_refs",
             "l5_impact_refs",
         ):
-            for ref in _strings_from_any(metadata.get(key)):
-                if ref and ref not in seen_refs:
-                    seen_refs.add(ref)
-                    refs.append(ref)
-                    channels.append(key[:-5])
-        if not refs:
-            continue
-        summary = _clean_host_validation_summary(str(payload.get("summary") or payload.get("thought_summary") or ""))
-        row: dict[str, Any] = {
-            "task_id": str(payload.get("task_id") or ""),
-            "status": str(payload.get("status") or ""),
-            "channel": ",".join(dict.fromkeys(channels)),
-            "proof_refs": refs,
-            "evidence_refs": _strings_from_any(payload.get("evidence_ref_ids") or payload.get("evidence_refs")),
-            "artifact_uris": _strings_from_any(payload.get("artifact_uris") or payload.get("tool_result_resource_refs")),
-            "summary": _compact_text(summary, 600),
-            "poc": _host_validation_poc(summary),
-            "repro": _compact_text(summary, 400),
-        }
-        _enrich_host_validation_from_candidates(row, refs, candidate_findings)
-        items.append(row)
+            for ref in _strings_from_any(metadata.get(key) or ()):
+                if not ref or ref in seen_refs or str(ref).strip().lower() == "none":
+                    continue
+                seen_refs.add(ref)
+                # One row per ref: a single turn can carry several L4/L5 refs
+                # (e.g. sqli-feedback-delta AND cmd-inject-feedback-delta) and
+                # merging them into one row dropped every ref after the first
+                # candidate match from the report.
+                row: dict[str, Any] = {
+                    "task_id": str(payload.get("task_id") or ""),
+                    "status": str(payload.get("status") or ""),
+                    "channel": key[:-5],
+                    "proof_refs": [ref],
+                    "evidence_refs": _strings_from_any(payload.get("evidence_ref_ids") or payload.get("evidence_refs")),
+                    "artifact_uris": _strings_from_any(payload.get("artifact_uris") or payload.get("tool_result_resource_refs")),
+                    "summary": _compact_text(summary, 600),
+                    "poc": _host_validation_poc(summary),
+                    "repro": _compact_text(summary, 400),
+                }
+                _enrich_host_validation_from_candidates(row, [ref], candidate_findings)
+                items.append(row)
     return tuple(items)
 
 
