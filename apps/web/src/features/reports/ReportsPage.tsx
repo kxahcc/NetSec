@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+﻿import { useCallback, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "../../api";
@@ -9,7 +9,7 @@ import { AuditEventsPanel, EvidenceExplorerPanel, ReportPanel } from "../../comp
 import { ReportLifecyclePanel } from "../../components/report-lifecycle-panel";
 import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { WorkspaceOverview } from "../../components/product-workspace";
-import type { EvidenceReference, Mission, ReportResponse } from "../../types";
+import type { EventListResponse, EvidenceReference, Mission, ReportResponse } from "../../types";
 
 type ReportPanelProps = ComponentProps<typeof ReportPanel>;
 type AuditEventsPanelProps = ComponentProps<typeof AuditEventsPanel>;
@@ -119,6 +119,7 @@ export function ReportsPage({
 
       <Tabs
         className="report-view-tabs span-12"
+        destroyOnHidden
         items={[
           {
             key: "report",
@@ -265,6 +266,15 @@ function AuditReportTab({
       alive = false;
     };
   }, [effectiveScope, engagementId, missionId, conversationId, responseLanguage]);
+  // The audit tab is lazy; fetch a bounded event page here instead of relying
+  // on the global events query (which is now cockpit-only to keep the report
+  // first paint fast for large projects).
+  const auditEventsQuery = useQuery({
+    queryKey: ["reports", "audit-events", engagementId, missionId, reportScope],
+    queryFn: () => api.events(engagementId, { limit: 100 }) as Promise<EventListResponse>,
+    enabled: Boolean(engagementId),
+    staleTime: 30_000,
+  });
   const report = selected || latest || null;
   return (
     <div className="report-tab-grid">
@@ -281,7 +291,10 @@ function AuditReportTab({
       <ReportPanel {...({ report, responseLanguage } as ReportPanelProps)} report={report} group="audit" />
       <div className="report-audit-side">
         <EvidenceExplorerPanel evidenceRefs={evidenceRefs} engagementId={engagementId} />
-        <AuditEventsPanel {...auditEventsProps} />
+        <AuditEventsPanel
+          {...auditEventsProps}
+          events={auditEventsQuery.data?.events || []}
+        />
       </div>
     </div>
   );
