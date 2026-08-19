@@ -1,7 +1,12 @@
 ﻿import pytest
 
 from netsec_control_plane.app import _downgrade_action_parts
-from netsec_control_plane.reporting import _clean_host_validation_summary, _ref_human_label
+from netsec_control_plane.reporting import (
+    _clean_host_validation_summary,
+    _host_validation_poc,
+    _host_validation_repro,
+    _ref_human_label,
+)
 
 
 def test_downgrade_action_parts_extracts_channel_and_reason():
@@ -30,6 +35,24 @@ def test_clean_host_validation_summary_handles_truncated_json_and_repr():
     assert "thought_summary" not in cleaned
     repr_text = "{'thought_summary': 'Command primitive verification node', 'chosen_action': 'emit_contract'}"
     assert _clean_host_validation_summary(repr_text).startswith("Command primitive verification node")
+
+
+def test_host_validation_poc_and_repro_extract_command_lines_only():
+    summary = (
+        "web_access_validation node complete for http://192.168.78.1:9100. "
+        "Login chain succeeded with admin/password (302 index.php).\n"
+        "curl -sS -X POST 'http://192.168.78.1:9100/vulnerabilities/exec/' --data-urlencode 'ip=127.0.0.1;id'\n"
+        "sqlmap -u http://192.168.78.1:9100/vulnerabilities/sqli/ -p id --batch --level 1 --risk 1\n"
+        "final verdict: confirmed"
+    )
+    poc = _host_validation_poc(summary)
+    assert "curl -sS" in poc
+    assert "sqlmap -u" in poc
+    assert "web_access_validation node complete" not in poc
+    assert _host_validation_repro(summary) == (
+        "curl -sS -X POST 'http://192.168.78.1:9100/vulnerabilities/exec/' --data-urlencode 'ip=127.0.0.1;id'"
+    )
+    assert _host_validation_poc("no command here, only prose") == ""
 
 
 def test_ref_human_label_readable():

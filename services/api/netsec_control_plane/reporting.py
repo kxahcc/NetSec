@@ -1019,7 +1019,7 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
         "target": str(row.get("target") or ""),
         "param": str(row.get("param") or ""),
         "method": str(row.get("method") or ""),
-        "description": str(row.get("summary") or "")[:300],
+        "description": _compact_text(str(row.get("summary") or ""), 220),
         "impact": _impact_for_category(category, response_language),
         "poc": str(row.get("poc") or ""),
         "repro": str(row.get("repro") or ""),
@@ -1184,7 +1184,7 @@ def _host_validation_findings(
                     "artifact_uris": _strings_from_any(payload.get("artifact_uris") or payload.get("tool_result_resource_refs")),
                     "summary": _compact_text(summary, 600),
                     "poc": _host_validation_poc(summary),
-                    "repro": _compact_text(summary, 400),
+                    "repro": _host_validation_repro(summary),
                 }
                 _enrich_host_validation_from_candidates(row, [ref], candidate_findings)
                 items.append(row)
@@ -1247,20 +1247,47 @@ def _ref_human_label(ref: str) -> str:
 
 
 def _host_validation_poc(summary: str) -> str:
-    """Bounded PoC/request snippet from a Host validation summary (fact-only)."""
+    """Bounded PoC/request snippet from a Host validation summary (fact-only).
+
+    Only lines that actually look like commands/requests are returned; the
+    generic node prose is intentionally excluded so report PoC fields do not
+    repeat the whole thought_summary text.
+    """
     lines = [
         line.strip()
         for line in summary.splitlines()
-        if any(token in line for token in ("GET ", "POST ", "Host:", "Host ", "Cookie:", "curl ", "sqlmap", "ffuf", "payload", "/vulnerabilities/", "url="))
+        if _looks_like_command_line(line)
     ]
     if lines:
         return _compact_text(" | ".join(lines), 500)
-    for marker in ("Host:", "Host ", "curl ", "GET ", "POST "):
-        index = summary.find(marker)
-        if index >= 0:
-            window = summary[max(0, index - 40): index + 160]
-            return _compact_text(window.strip(), 300)
     return ""
+
+
+def _host_validation_repro(summary: str) -> str:
+    """First command-like line usable as a reproduction step."""
+    for line in summary.splitlines():
+        stripped = line.strip()
+        if _looks_like_command_line(stripped):
+            return _compact_text(stripped, 400)
+    return ""
+
+
+def _looks_like_command_line(line: str) -> bool:
+    text = str(line or "").strip()
+    lowered = text.lower()
+    starts = (
+        "curl ", "sqlmap ", "ffuf ", "nuclei ", "hydra ", "wpscan ", "nikto ",
+        "gobuster ", "feroxbuster ", "arjun ", "katana ", "whatweb ", "httpx ",
+        "python ", "python3 ", "bash ", "echo ", "wget ", "nmap ", "msfconsole ",
+        "get ", "post ", "put ", "delete ", "head ", "options ", "http://", "https://",
+    )
+    if lowered.startswith(starts):
+        return True
+    # Short evidence lines (request pair, readback marker) count even when the
+    # summary packs them inline; long prose paragraphs do not.
+    if len(text) <= 250 and any(token in lowered for token in ("get ", "post ", "url=", "--data", "--cookie", "/vulnerabilities/", "->")):
+        return True
+    return False
 
 
 def _enrich_host_validation_from_candidates(
