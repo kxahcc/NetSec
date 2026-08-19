@@ -1310,7 +1310,7 @@ def _group_summaries(capabilities: tuple[AgentToolCapability, ...]) -> tuple[Age
 
 def _prompt_instructions(agent_role: AgentToolRole) -> tuple[str, ...]:
     common = (
-        "Prefer Tool Runtime discovery over memorized tool names: tool_search -> tool_detail -> tool_call.",
+        "Specialist tools (sqlmap/ffuf/nuclei/zap/hydra/browser/arjun/katana/nmap/fscan) are exposed directly; call them by name with exact arguments. Use tool_search/tool_detail only for long-tail tools or exact schema review.",
         "Do not repeat failed tool calls without changing target, parameters, tool, timeout, or evidence objective.",
         "Missing tools should produce a repair/action candidate or local setup recommendation, not silent stopping.",
     )
@@ -1321,6 +1321,7 @@ def _prompt_instructions(agent_role: AgentToolRole) -> tuple[str, ...]:
         )
     if agent_role == "host_pentest":
         return common + (
+            "Focus each turn on one subtask with 3-6 related specialist tools at once; use curl/kali_bash only as supplement or after a specialist tool failed with a clear reason.",
             "Refresh service facts before PoC selection; treat Metasploit/PoC attempts as attempted until target-side evidence proves success.",
             "Use sessions, readback, callbacks, or before/after state for Command Primitive/L4/L5 transitions.",
         )
