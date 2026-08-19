@@ -12494,40 +12494,29 @@ def create_app(
     def _report_writer_full_markdown(provider: Any, dossier: dict[str, Any], kind: str) -> str:
         if kind == "results":
             system = (
-                "You are a senior penetration-test report writer. Produce a COMPLETE, professional "
-                "security assessment report in Simplified Chinese Markdown. The report must contain "
-                "exactly these sections in order: ## 执行摘要, ## 范围与授权, "
-                "## 测试方法与限制, ## 漏洞发现, ## 判定反馈, ## 修复建议汇总. "
+                "You are the narrative writer of a penetration-test report. Produce the NARRATIVE "
+                "sections in Simplified Chinese Markdown, exactly in this order (do NOT write the "
+                "vulnerability findings section; the system appends it verbatim afterwards): "
+                "## 执行摘要, ## 范围与授权, ## 测试方法与限制, ## 判定反馈, ## 修复建议汇总. "
                 "In 执行摘要, include a severity count (critical/high/medium/low/info) from the 风险统计 facts; never invent counts. "
                 "In 测试方法与限制, describe the black-box methods, tools, OOB channels and quotas from dossier facts, and list assumptions/limits "
                 "(e.g., unverified candidates, no credentials) without inventing details. "
-                "## 漏洞发现 must contain two subsections. "
-                "### 已确认漏洞: only entries whose 状态 is 已由 Host 验证 and with solid verification evidence; "
-                "order by risk from high to low. For every confirmed finding provide: "
-                "名称, 风险等级（根据验证证据由你专业评估，例如确认可利用的 SSRF 应评估为高；不要照抄“原始风险等级”中的 info/low）, "
-                "CWE/类别, 影响, 目标与参数, PoC（给出可实际复现的请求要点，例如可控 Host 头与目标端点；若只有验证摘要没有完整命令，就写出建议的复现请求结构并注明需在授权环境执行）, "
-                "复现步骤, 测试方式, 证据说明（用中文概括，禁止粘贴原始工具输出、日志或英文长句）, 修复建议. "
-                "### 候选发现与观察: for entries whose 状态 is 候选, consolidate/merge duplicates about the same endpoint or issue; "
-                "each observation is a concise block with: 名称, 风险等级, CWE/类别, 影响, 目标与参数, 待验证项, 修复建议; "
-                "do not write fields like 未提供 for candidates; use 待进一步验证 when reproduction/test details are not yet available. "
+                "In 判定反馈, summarize the proof/judgement facts (proof channels, submission attempts, machine verdicts) in Chinese. "
+                "In 修复建议汇总, prioritize remediation across the confirmed/candidate findings from the facts. "
                 "Rules: write for business/operations readers; use ONLY dossier facts; never invent findings, "
                 "severities, PoCs or evidence; do NOT show internal identifiers (finding_id, evidence_id, "
                 "task_id, eng_..., host_stage..., reportdoc_, mission_, conversation_id, rpt_); do NOT mention "
                 "internal tool names such as cve_lookup or tool_id; avoid log-like tables; keep technical terms "
-                "such as CWE, PoC, HTTP methods in English where conventional. Write Chinese titles for every finding "
-                "(keep technical tokens such as /proxy, SSRF). If an English verification conclusion exists in the dossier, "
-                "translate and summarize it in Chinese instead of quoting it verbatim. "
-                "If a source finding record has an obviously low raw risk level (info) but the verification evidence shows a "
-                "confirmed exploitable issue, use professional judgement to raise the severity and briefly note the basis."
+                "such as CWE, PoC, HTTP methods in English where conventional. "
+                "If an English verification conclusion exists in the dossier, translate and summarize it in "
+                "Chinese instead of quoting it verbatim. "
+                "If a source finding record has an obviously low raw risk level (info) but the verification "
+                "evidence shows a confirmed exploitable issue, use professional judgement to raise the "
+                "severity in 执行摘要 and briefly note the basis."
             )
             findings_block = _findings_section_markdown(dossier)
-            user = (
-                "可用事实（请只使用这些内容）：\n"
-                + _json_dumps_readable(_readable_results_dossier(dossier))
-                + "\n\n【漏洞发现内容（系统生成，必须原样嵌入）】\n"
-                + findings_block
-            )
-            required = ["## 执行摘要", "## 范围与授权", "## 测试方法与限制", "## 漏洞发现", "## 判定反馈", "## 修复建议汇总"]
+            user = "可用事实（请只使用这些内容）：\n" + _json_dumps_readable(_readable_results_dossier(dossier))
+            required = ["## 执行摘要", "## 范围与授权", "## 测试方法与限制", "## 判定反馈", "## 修复建议汇总"]
             findings_titles = tuple(
                 line.strip()
                 for line in findings_block.splitlines()
@@ -12635,6 +12624,9 @@ def create_app(
             ]
             result = provider.chat(messages, temperature=0.2)
             markdown = str((result.message or {}).get("content") or "").strip()
+            if kind == "results" and markdown:
+                title = dossier.get("project_name") or "安全评估报告"
+                markdown = f"# {title}\n\n{markdown}\n\n## 漏洞发现\n\n{findings_block}"
             try:
                 _validate(markdown)
                 return markdown
