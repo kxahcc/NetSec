@@ -37,6 +37,14 @@ def test_clean_host_validation_summary_handles_truncated_json_and_repr():
     assert _clean_host_validation_summary(repr_text).startswith("Command primitive verification node")
 
 
+def test_clean_host_validation_summary_preserves_chinese_in_truncated_json():
+    truncated = '{"status":"completed","thought_summary":"command_primitive_verification ??????????????????admin/password ? 302 Location: index.php ? ??? 200?cookie jar ???? artifacts/dvwa_session_verified.cookies?'
+    cleaned = _clean_host_validation_summary(truncated)
+    assert "????" in cleaned
+    assert "cookie jar" in cleaned
+    assert "thought_summary" not in cleaned
+
+
 def test_host_validation_poc_and_repro_extract_command_lines_only():
     summary = (
         "web_access_validation node complete for http://192.168.78.1:9100. "

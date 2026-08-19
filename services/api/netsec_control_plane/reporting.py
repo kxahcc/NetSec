@@ -1228,11 +1228,14 @@ def _extract_thought_summary_from_broken_json(text: str) -> str:
         match = pattern.search(text)
         if match:
             value = match.group(1)
+            # unicode_escape would decode UTF-8 bytes as Latin-1 and corrupt
+            # non-ASCII text; json.loads on the quoted value is the correct
+            # unescape for both \uXXXX and \n/\" sequences.
             try:
-                value = bytes(value, "utf-8").decode("unicode_escape")
+                value = json.loads('"' + value + '"')
             except Exception:
                 pass
-            return value.strip()
+            return str(value).strip()
     return ""
 
 
