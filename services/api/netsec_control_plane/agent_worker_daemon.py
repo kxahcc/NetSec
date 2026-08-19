@@ -710,50 +710,57 @@ class AgentWorkerDaemon:
             }
             active_lane_count = len(active)
             has_ready = any(_is_real_ready_task(task) for task in tasks)
-            # A structurally finished project must not claim leftover worker
-            # tasks: doing so re-opened completed runs, burned tokens and kept
-            # old projects in the poll queue forever.  Report writer is handled
-            # separately (direct trigger + idempotent daemon fallback).
+            # A structurally finished project must not claim leftover Host
+            # proof-loop workers (that re-opened completed runs, burned tokens
+            # and kept old projects in the poll queue forever).  Completion
+            # closure tasks -- project-level Evidence Judge and report
+            # recovery -- are still claimable: they promote validated tool
+            # evidence into confirmed findings and must not be left ready
+            # forever.  Report writer is handled separately (direct trigger +
+            # idempotent daemon fallback).
             if not structurally_finished:
                 # Same run stays serial (one run-worker per run); different runs
                 # and stage-1 lanes share the remaining slots up to max_parallel.
-                specs = plan_worker_submissions(
-                    tasks=tasks,
-                    active_run_ids=active_run_ids,
-                    active_lane_count=active_lane_count,
-                    max_parallel=max_parallel,
+                claim_tasks = tasks
+            else:
+                claim_tasks = tuple(task for task in tasks if _is_closure_task(task))
+            specs = plan_worker_submissions(
+                tasks=claim_tasks,
+                active_run_ids=active_run_ids,
+                active_lane_count=active_lane_count,
+                max_parallel=max_parallel,
+            )
+            if specs and self._pool is None:
+                self._pool = ThreadPoolExecutor(
+                    max_workers=max(4, self.config.max_parallel_tasks_per_engagement),
+                    thread_name_prefix="netsec-agent-worker-pool",
                 )
-                if specs and self._pool is None:
-                    self._pool = ThreadPoolExecutor(
-                        max_workers=max(4, self.config.max_parallel_tasks_per_engagement),
-                        thread_name_prefix="netsec-agent-worker-pool",
-                    )
-                for spec in specs:
-                    future = self._pool.submit(
-                        self._run_single_worker,
-                        UrlLibJsonHttpClient(
-                            self.config.control_plane_url,
-                            timeout_seconds=self.config.http_timeout_seconds,
-                            bearer_token=self.config.auth_bearer_token,
-                        ),
-                        engagement_id=engagement_id,
-                        runner_index=spec.runner_index,
-                        max_tasks=max_tasks,
-                        max_parallel=max_parallel,
-                        max_turns=max_turns,
-                        max_total_turns=max_total_turns,
-                        host_run_id=spec.host_run_id,
-                        worker_kinds=("host_pentest",) if spec.kind == "run" else (),
-                        force_single_task=(spec.kind == "run"),
-                        demo_mode=demo_mode,
-                    )
-                    if spec.kind == "run":
-                        key = (engagement_id, spec.host_run_id)
-                        self._run_futures[key] = future
-                        self._run_future_submitted_at[key] = now
-                    else:
-                        active.add(future)
-                        self._lane_future_submitted_at[id(future)] = now
+            for spec in specs:
+                future = self._pool.submit(
+                    self._run_single_worker,
+                    UrlLibJsonHttpClient(
+                        self.config.control_plane_url,
+                        timeout_seconds=self.config.http_timeout_seconds,
+                        bearer_token=self.config.auth_bearer_token,
+                    ),
+                    engagement_id=engagement_id,
+                    runner_index=spec.runner_index,
+                    max_tasks=max_tasks,
+                    max_parallel=max_parallel,
+                    max_turns=max_turns,
+                    max_total_turns=max_total_turns,
+                    host_run_id=spec.host_run_id,
+                    worker_kinds=("host_pentest",) if spec.kind == "run" else (),
+                    force_single_task=(spec.kind == "run"),
+                    demo_mode=demo_mode,
+                )
+                if spec.kind == "run":
+                    key = (engagement_id, spec.host_run_id)
+                    self._run_futures[key] = future
+                    self._run_future_submitted_at[key] = now
+                else:
+                    active.add(future)
+                    self._lane_future_submitted_at[id(future)] = now
             self._set_state(
                 active_run_count=len(active_run_ids),
                 active_lane_count=active_lane_count,
@@ -1644,6 +1651,33 @@ def _runtime_tasks_cleanly_terminal(tasks: Any) -> bool:
         if status in {"ready", "running", "waiting_user", "deferred", "failed", "blocked"}:
             return False
     return True
+
+
+def _is_closure_task(task: dict[str, Any]) -> bool:
+    """True for run-completion closure tasks that must still run after every
+    Host run reached a terminal state.
+
+    A structurally finished project must never re-open the Host proof-loop, but
+    the project-level Evidence Judge and report recovery are part of the normal
+    completion chain: they promote validated tool evidence into confirmed
+    findings and close the report.  Blocking them (observed after the finished
+    short-circuit landed) left L4/L5-validated DVWA findings out of the report.
+    """
+    if not isinstance(task, dict):
+        return False
+    metadata = _runtime_task_metadata(task)
+    worker_kind = str(task.get("worker_kind") or "")
+    task_id = str(task.get("task_id") or "").lower()
+    if worker_kind == "evidence_judge" or worker_kind == "report_writer":
+        return True
+    if bool(metadata.get("host_stage_run_agent")):
+        return False
+    if bool(str(metadata.get("host_stage_node") or "").strip()):
+        # Host stage nodes that are part of the closure (evidence judge and
+        # report recovery) are allowed; proof-loop nodes are not.
+        node = str(metadata.get("host_stage_node") or "").lower()
+        return any(token in node for token in ("evidence_judge", "report_recovery"))
+    return any(token in task_id for token in ("evidence.judge", "evidence_judge", "report_recovery"))
 
 
 def _is_host_proof_task(task: dict[str, Any]) -> bool:
