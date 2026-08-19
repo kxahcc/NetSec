@@ -12169,24 +12169,36 @@ def create_app(
             report_kind="audit",
         )
 
+        results_markdown = ""
+        audit_markdown = ""
+        llm_generation_ok = False
         try:
             results_markdown = _report_writer_full_markdown(provider, dossier, "results")
             audit_markdown = _report_writer_full_markdown(provider, dossier, "audit")
+            llm_generation_ok = True
         except Exception as exc:  # noqa: BLE001
-            print(f"[report-writer] generation failed: {type(exc).__name__}: {exc}", flush=True)
-            return {"status": "generation_failed", "engagement_id": engagement_id}
+            print(f"[report-writer] LLM generation failed: {type(exc).__name__}: {exc}", flush=True)
+        results_note = "Report Writer Agent generated full results report (LLM)."
+        audit_note = "Report Writer Agent generated full audit report (LLM)."
+        if not llm_generation_ok:
+            # Deterministic fact-only fallback so a large dossier never blocks
+            # the report lifecycle or produces an empty/incorrect draft.
+            results_markdown = results_markdown or _sections_markdown_fallback(results_report)
+            audit_markdown = audit_markdown or _sections_markdown_fallback(audit_report)
+            results_note = "Report Writer deterministic fallback (LLM generation failed); fact-only structured report."
+            audit_note = "Report Writer deterministic fallback (LLM generation failed); fact-only structured report."
 
         results_report = _report_with_full_markdown(results_report, results_markdown)
         audit_report = _report_with_full_markdown(audit_report, audit_markdown)
         results_draft = _create_persisted_report_draft(
             results_report,
             actor_id=actor_id,
-            note="Report Writer Agent generated full results report (LLM).",
+            note=results_note,
         )
         audit_draft = _create_persisted_report_draft(
             audit_report,
             actor_id=actor_id,
-            note="Report Writer Agent generated full audit report (LLM).",
+            note=audit_note,
         )
         # Archive the daemon's deterministic en-US template families now that
         # mature LLM drafts exist in the UI-language families.  The template
@@ -12297,8 +12309,23 @@ def create_app(
         }
 
     def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
-        def _finding_readable(item: dict[str, Any], index: int) -> dict[str, Any]:
+        def _finding_readable(item: dict[str, Any], index: int, *, candidate: bool = False) -> dict[str, Any]:
             status = "已由 Host 验证" if item.get("verified") else "候选"
+            if candidate:
+                # Candidates are compressed so the full confirmed list always
+                # fits inside the bounded prompt context (truncation previously
+                # dropped verified findings, producing reports with only two
+                # confirmed entries).
+                return {
+                    "序号": index,
+                    "标题": str(item.get("title") or ""),
+                    "类别": str(item.get("category_label") or item.get("category") or ""),
+                    "风险等级": str(item.get("risk_level") or ""),
+                    "目标": str(item.get("target") or ""),
+                    "参数": str(item.get("param") or ""),
+                    "状态": status,
+                    "待验证项": str(item.get("verification_summary") or item.get("description") or "")[:240],
+                }
             return {
                 "序号": index,
                 "标题": str(item.get("title") or ""),
@@ -12309,21 +12336,62 @@ def create_app(
                 "参数": str(item.get("param") or ""),
                 "方法": str(item.get("method") or ""),
                 "状态": status,
-                "现有描述": str(item.get("description") or "")[:500],
-                "影响": str(item.get("impact") or "")[:400],
-                "现有 PoC": str(item.get("poc") or "")[:400],
-                "现有复现": str(item.get("repro") or "")[:400],
-                "验证摘要": str(item.get("verification_summary") or "")[:600],
-                "证据说明": str(item.get("evidence_note") or ""),
-                "修复建议": str(item.get("remediation") or "")[:500],
+                "现有描述": str(item.get("description") or "")[:300],
+                "影响": str(item.get("impact") or "")[:260],
+                "现有 PoC": str(item.get("poc") or "")[:260],
+                "现有复现": str(item.get("repro") or "")[:260],
+                "验证摘要": str(item.get("verification_summary") or "")[:360],
+                "证据说明": str(item.get("evidence_note") or "")[:200],
+                "修复建议": str(item.get("remediation") or "")[:300],
             }
 
+        # Merge same-class confirmed findings (e.g. dvwa sqli + sqli blind +
+        # sqli feedback delta are one SQLi class).  A 20-entry confirmed list
+        # overflowed the prompt and made LLM generation unstable/truncated.
+        verified_findings = dossier.get("verified_findings", [])
+        confirmed_merged: dict[tuple[str, str], dict[str, Any]] = {}
+        for item in verified_findings:
+            cls = _vuln_class_for_title(str(item.get("title") or ""))
+            target = str(item.get("target") or "").split("?")[0][:80]
+            key = (cls, target)
+            if key not in confirmed_merged:
+                confirmed_merged[key] = {
+                    "title": f"{cls}（{target or '目标'}）",
+                    "category": str(item.get("category_label") or item.get("category") or ""),
+                    "cwe": str(item.get("cwe") or ""),
+                    "risk_level": str(item.get("risk_level") or ""),
+                    "target": target,
+                    "param": str(item.get("param") or ""),
+                    "method": str(item.get("method") or ""),
+                    "verified": True,
+                    "description": str(item.get("description") or "")[:240],
+                    "impact": str(item.get("impact") or "")[:220],
+                    "poc": str(item.get("poc") or "")[:220],
+                    "repro": str(item.get("repro") or "")[:220],
+                    "verification_summary": str(item.get("verification_summary") or "")[:260],
+                    "evidence_note": str(item.get("evidence_note") or "")[:160],
+                    "remediation": str(item.get("remediation") or "")[:260],
+                }
+            else:
+                row = confirmed_merged[key]
+                summary = str(item.get("verification_summary") or "")
+                if summary and summary not in row["verification_summary"]:
+                    row["verification_summary"] = (row["verification_summary"] + "；" + summary)[:340]
+                evidence = str(item.get("evidence_note") or "")
+                if evidence and evidence not in row["evidence_note"]:
+                    row["evidence_note"] = (row["evidence_note"] + "；" + evidence)[:240]
+                poc = str(item.get("poc") or "")
+                if poc and poc not in row["poc"]:
+                    row["poc"] = (row["poc"] + "；" + poc)[:320]
+                repro = str(item.get("repro") or "")
+                if repro and repro not in row["repro"]:
+                    row["repro"] = (row["repro"] + "；" + repro)[:320]
         confirmed = [
             _finding_readable(item, index)
-            for index, item in enumerate(dossier.get("verified_findings", []), start=1)
+            for index, item in enumerate(confirmed_merged.values(), start=1)
         ]
         candidates = [
-            _finding_readable(item, index)
+            _finding_readable(item, index, candidate=True)
             for index, item in enumerate(dossier.get("candidate_findings", []), start=1)
         ]
 
@@ -12416,22 +12484,155 @@ def create_app(
             )
             user = "可用过程事实：\n" + _json_dumps_readable(_readable_audit_dossier(dossier))
             required = ["## 过程概述", "## 执行时间线", "## 模型与成本", "## 证据与产物"]
-        messages = [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user[:12000]},
-        ]
-        result = provider.chat(messages, temperature=0.2)
-        markdown = str((result.message or {}).get("content") or "").strip()
-        if not markdown:
-            raise ValueError("empty report markdown")
-        for section in required:
-            if section not in markdown:
-                raise ValueError(f"missing required section {section}")
-        forbidden = ("finding_id", "evidence_id", "task_id", "host_stage", "eng_", "reportdoc_", "mission_", "conversation_id", "rpt_", "cve_lookup", "tool_id", "proof_refs", "evidence_refs", "confirmed_finding_count", "candidate_finding_count")
-        for token in forbidden:
-            if token in markdown:
-                raise ValueError(f"internal identifier leaked in report: {token}")
-        return markdown
+        import re as _re
+        # Deduplicate confirmed findings by vulnerability class so the LLM can
+        # merge same-class entries (e.g. dvwa sqli + sqli blind + sqli feedback
+        # delta are one SQLi class) while still covering every class.
+        _VULN_CLASS_KEYWORDS = {
+            "sql": "SQL注入",
+            "sqli": "SQL注入",
+            "xss": "XSS",
+            "command": "命令注入",
+            "cmd": "命令注入",
+            "lfi": "LFI",
+            "upload": "文件上传",
+            "csrf": "CSRF",
+            "credential": "默认凭据",
+            "creds": "默认凭据",
+            "config": "配置泄露",
+            "phpinfo": "phpinfo 泄露",
+            "login": "登录/会话",
+            "session": "登录/会话",
+            "plaintext": "明文传输",
+            "header": "安全头缺失",
+            "banner": "版本披露",
+        }
+        verified_findings = dossier.get("verified_findings") or []
+        confirmed_classes: set[str] = set()
+        for item in verified_findings:
+            title = str(item.get("title") or "").lower()
+            matched = next((label for token, label in _VULN_CLASS_KEYWORDS.items() if token in title), "其他")
+            confirmed_classes.add(matched)
+        expected_confirmed = max(1, len(confirmed_classes))
+        required_confirmed = max(1, int(round(len(confirmed_classes) * 0.8)))
+
+        def _validate(markdown: str) -> None:
+            if not markdown:
+                raise ValueError("empty report markdown")
+            for section in required:
+                if section not in markdown:
+                    raise ValueError(f"missing required section {section}")
+            forbidden = ("finding_id", "evidence_id", "task_id", "host_stage", "eng_", "reportdoc_", "mission_", "conversation_id", "rpt_", "cve_lookup", "tool_id", "proof_refs", "evidence_refs", "confirmed_finding_count", "candidate_finding_count")
+            for token in forbidden:
+                if token in markdown:
+                    raise ValueError(f"internal identifier leaked in report: {token}")
+            # Confirmed-finding coverage: the LLM must list the confirmed
+            # classes (Reg-03 truncated the user context and only surfaced two
+            # confirmed entries while SQLi/command injection were demoted to
+            # candidates).  Count entries between 已确认漏洞 and 候选 blocks,
+            # tolerating several common list formats.
+            if expected_confirmed > 0:
+                confirmed_block = markdown.split("### 已确认漏洞", 1)[1] if "### 已确认漏洞" in markdown else ""
+                confirmed_block = confirmed_block.split("### 候选发现与观察", 1)[0]
+                item_count = len(_re.findall(r"^####\s", confirmed_block, _re.M))
+                if item_count == 0:
+                    item_count = len(_re.findall(r"^###\s*[0-9]+\.", confirmed_block, _re.M))
+                if item_count == 0:
+                    item_count = len(_re.findall(r"^\*\*[0-9]+\.", confirmed_block, _re.M))
+                if item_count == 0:
+                    item_count = len(_re.findall(r"^[-*]\s*\*\*[0-9]+\.", confirmed_block, _re.M))
+                if item_count < required_confirmed:
+                    raise ValueError(
+                        f"confirmed findings incomplete: expected {required_confirmed} classes (of {expected_confirmed}), got {item_count} entries"
+                    )
+
+        last_error = ""
+        for attempt in range(3):
+            # Keep the dossier JSON complete: truncating it (previously 12000)
+            # corrupted the JSON and the model stopped emitting confirmed
+            # findings.  DeepSeek-class contexts handle ~40K chars fine; only
+            # guard against pathological inputs.
+            effective_user = user
+            if len(effective_user) > 60000:
+                effective_user = effective_user[:60000]
+            if last_error:
+                effective_user += (
+                    f"\n\n上一轮生成未通过校验：{last_error}。"
+                    "请重新生成完整报告：已确认漏洞必须逐条列出全部条目，不得合并、省略或降级为候选。"
+                )
+            messages = [
+                {"role": "system", "content": system},
+                {"role": "user", "content": effective_user},
+            ]
+            result = provider.chat(messages, temperature=0.2)
+            markdown = str((result.message or {}).get("content") or "").strip()
+            try:
+                _validate(markdown)
+                return markdown
+            except ValueError as exc:  # noqa: BLE001 - retried below
+                last_error = str(exc)
+        if markdown:
+            print(
+                f"[report-writer] generation failed after retries: {last_error}; "
+                f"last markdown head: {markdown[:240]!r}",
+                flush=True,
+            )
+        raise ValueError(f"report generation failed after retries: {last_error}")
+
+    def _sections_markdown_fallback(report: EngagementReportResponse) -> str:
+        """Deterministic Chinese markdown from the structured live sections.
+
+        Used when the Report Writer LLM generation fails (observed: large
+        dossiers make DeepSeek emit the audit layout for the results report or
+        hang).  The fallback is fact-only -- every confirmed/candidate finding,
+        PoC, repro, evidence and remediation comes from the durable sections --
+        so the report is complete even without LLM narrative."""
+        zh = report.response_language == "zh-CN"
+        lines: list[str] = []
+        title = report.title or ("安全评估报告" if zh else "Security assessment report")
+        lines.append(f"# {title}")
+        lines.append("")
+        for section in report.sections:
+            lines.append(f"## {section.title}")
+            if section.summary:
+                lines.append("")
+                lines.append(section.summary)
+            lines.append("")
+            for item in section.items:
+                if section.section_id in {"scope", "assets", "web_surface", "summary"}:
+                    if isinstance(item, dict):
+                        for key, value in item.items():
+                            if value not in (None, "", (), []):
+                                lines.append(f"- **{key}**：{value}")
+                elif section.section_id == "vulnerability_findings":
+                    title_value = str(item.get("title") or "")
+                    verified = bool(item.get("verified"))
+                    lines.append(f"### {title_value}")
+                    lines.append("")
+                    for key, label in (
+                        ("risk_level", "风险等级"),
+                        ("category", "类别"),
+                        ("cwe", "CWE"),
+                        ("target", "目标"),
+                        ("param", "参数"),
+                        ("method", "方法"),
+                        ("description", "影响/描述"),
+                        ("poc", "PoC"),
+                        ("repro", "复现"),
+                        ("evidence_ids", "证据"),
+                        ("remediation", "修复建议"),
+                    ):
+                        value = item.get(key)
+                        if value not in (None, "", (), []):
+                            lines.append(f"- **{label}**：{value}")
+                    lines.append("")
+                elif isinstance(item, dict):
+                    for key, value in item.items():
+                        if value not in (None, "", (), []):
+                            lines.append(f"- **{key}**：{value}")
+            if lines and lines[-1] != "":
+                lines.append("")
+        return "\n".join(lines).replace("\n{3,}", "\n\n").strip()
 
     def _report_with_full_markdown(report: EngagementReportResponse, markdown: str) -> EngagementReportResponse:
         first_line = ""
@@ -37870,6 +38071,34 @@ class ReportConfigUpdateRequest(BaseModel):
 
 
 _REPORT_CONFIG_PATH = Path("runtime/config/report-config.json")
+
+_VULN_CLASS_KEYWORDS = {
+    "sql": "SQL注入",
+    "sqli": "SQL注入",
+    "xss": "XSS",
+    "command": "命令注入",
+    "cmd": "命令注入",
+    "lfi": "LFI",
+    "upload": "文件上传",
+    "csrf": "CSRF",
+    "credential": "默认凭据",
+    "creds": "默认凭据",
+    "config": "配置泄露",
+    "phpinfo": "phpinfo 泄露",
+    "login": "登录/会话",
+    "session": "登录/会话",
+    "plaintext": "明文传输",
+    "header": "安全头缺失",
+    "banner": "版本披露",
+}
+
+
+def _vuln_class_for_title(title: str) -> str:
+    lowered = str(title or "").lower()
+    for token, label in _VULN_CLASS_KEYWORDS.items():
+        if token in lowered:
+            return label
+    return "其他"
 
 
 def _load_report_language() -> str:
