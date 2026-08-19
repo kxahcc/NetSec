@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import sys
 from pathlib import Path
@@ -216,7 +216,8 @@ def test_judgement_section_includes_machine_verdict() -> None:
     judgement_items = []
     for item in section.items:
         judgement_items.extend(item.get("judgements") or [])
-    assert any("Machine verdict" in str(item.get("summary") or "") for item in judgement_items)
+    assert any("机器判定（权威）" in str(item.get("summary") or "") for item in judgement_items)
+    assert any(item.get("authoritative") is True for item in judgement_items)
     assert any(item.get("status") == "completed" for item in judgement_items)
 def test_host_mission_report_includes_web_assessment_context(monkeypatch) -> None:
     monkeypatch.setenv("NETSEC_REPORT_NARRATIVE", "0")

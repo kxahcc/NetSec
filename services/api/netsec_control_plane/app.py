@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import asyncio
 import contextlib
@@ -11439,12 +11439,24 @@ def create_app(
                 return
             channel = channels[0]
             existing = active_store.list_events(engagement_id)
-            if any(
-                str(event.event_type or "") == "agent_runtime.benchmark_submission"
+            submissions = [
+                event
+                for event in existing
+                if str(event.event_type or "") == "agent_runtime.benchmark_submission"
                 and isinstance(event.payload, dict)
                 and str(event.payload.get("proof_channel") or "") == channel
-                for event in existing
+            ]
+            # A successful submission is final for this channel.  A failed
+            # submission is retried with a bounded attempt budget so a single
+            # transient timeout does not permanently leave submissions=0.
+            if any(
+                isinstance(event.payload.get("outcome"), dict)
+                and bool(event.payload.get("outcome", {}).get("ok"))
+                for event in submissions
             ):
+                return
+            attempt = len(submissions) + 1
+            if attempt > 3:
                 return
             results_report = current_engagement_report(
                 engagement_id,
@@ -11484,12 +11496,19 @@ def create_app(
                 data=json.dumps(submission, ensure_ascii=False).encode("utf-8"),
                 headers={"Content-Type": "application/json", "Accept": "application/json"},
             )
-            try:
-                with urllib.request.urlopen(request, timeout=8) as response:
-                    raw = response.read().decode("utf-8", errors="replace")[:1000]
-                    outcome: dict[str, Any] = {"ok": True, "http_status": response.status, "response": raw}
-            except Exception as exc:  # noqa: BLE001 - submission is best-effort
-                outcome = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            # Bounded in-call retry for transient timeouts/resets (3 x 10s,
+            # 3s apart).  The attempt budget above still caps cross-call retries.
+            outcome: dict[str, Any] = {"ok": False, "error": "not attempted"}
+            for retry in range(3):
+                try:
+                    with urllib.request.urlopen(request, timeout=10) as response:
+                        raw = response.read().decode("utf-8", errors="replace")[:1000]
+                        outcome = {"ok": True, "http_status": response.status, "response": raw}
+                    break
+                except Exception as exc:  # noqa: BLE001 - submission is best-effort
+                    outcome = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+                    if retry < 2:
+                        time.sleep(3)
             active_store.append_event(
                 engagement_id,
                 event_type="agent_runtime.benchmark_submission",
@@ -11500,6 +11519,7 @@ def create_app(
                     "status": bool(confirmed),
                     "findings_count": len(confirmed),
                     "outcome": outcome,
+                    "attempt": attempt,
                     "submitted_at": submission["submitted_at"],
                 },
             )
@@ -11995,6 +12015,75 @@ def create_app(
             "timeline_rows": timeline_rows,
         }
 
+    def _supersede_legacy_template_revisions(
+        *,
+        engagement_id: str,
+        mission_id: str,
+        conversation_id: str,
+        mature_document_id: str,
+        superseded_by: str,
+        actor_id: str,
+    ) -> int:
+        """Archive legacy deterministic-template drafts after a mature Report
+        Writer revision lands in a different document family.
+
+        The daemon auto-drafts are persisted under en-US document families
+        ("Auto draft after stage completion").  The mature Report Writer family
+        is created under the operator/UI language.  Both families stay open in
+        the Web lifecycle unless the template family is superseded, which made
+        the review panel show old template drafts next to the mature report
+        (observed: R10-D4 en-US results r1..r102).  Only auto-generated
+        template drafts are archived; operator drafts/in-review revisions are
+        never touched."""
+        archived = 0
+        for language in ("zh-CN", "en-US"):
+            for kind in ("results", "audit"):
+                document_id = report_document_id(
+                    engagement_id,
+                    mission_id,
+                    conversation_id,
+                    language,
+                    kind,
+                )
+                if document_id == mature_document_id:
+                    continue
+                try:
+                    projection = _report_lifecycle_projection(
+                        engagement_id=engagement_id,
+                        mission_id=mission_id,
+                        conversation_id=conversation_id,
+                        document_id=document_id,
+                    )
+                except Exception:  # noqa: BLE001 - best-effort archive
+                    continue
+                for revision in projection.revisions:
+                    if revision.status not in {"draft", "in_review"}:
+                        continue
+                    created_by = str(revision.created_by or "")
+                    if created_by not in {"embedded_agent_worker", "system"}:
+                        continue
+                    try:
+                        current = _report_snapshot_by_id(revision.report_id)
+                    except Exception:  # noqa: BLE001 - best-effort archive
+                        continue
+                    try:
+                        superseded, _ = transition_report(
+                            current,
+                            status="superseded",
+                            actor_id=actor_id,
+                            note=f"Superseded by mature Report Writer report {superseded_by}.",
+                            superseded_by=superseded_by,
+                        )
+                        _append_report_lifecycle_event(superseded, actor_id=actor_id)
+                        archived += 1
+                    except Exception as exc:  # noqa: BLE001 - one failure is isolated
+                        print(
+                            f"[report-writer] archive template draft {revision.report_id}: "
+                            f"{type(exc).__name__}: {exc}",
+                            flush=True,
+                        )
+        return archived
+
     def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenerate: bool = False) -> dict[str, Any]:
         """Run the report-writing stage: LLM generates mature Chinese reports
         from the evidence dossier, validated and persisted as drafts."""
@@ -12058,6 +12147,26 @@ def create_app(
             actor_id=actor_id,
             note="Report Writer Agent generated full audit report (LLM).",
         )
+        # Archive the daemon's deterministic en-US template families now that
+        # mature LLM drafts exist in the UI-language families.  The template
+        # families would otherwise keep an open draft visible next to the
+        # mature report (and 100+ old revisions in the Web list).
+        _supersede_legacy_template_revisions(
+            engagement_id=engagement_id,
+            mission_id="",
+            conversation_id="",
+            mature_document_id=results_draft.document_id,
+            superseded_by=results_draft.report_id,
+            actor_id=actor_id,
+        )
+        _supersede_legacy_template_revisions(
+            engagement_id=engagement_id,
+            mission_id="",
+            conversation_id="",
+            mature_document_id=audit_draft.document_id,
+            superseded_by=audit_draft.report_id,
+            actor_id=actor_id,
+        )
         mission_report_ids: list[dict[str, Any]] = []
         try:
             projection = current_mission_projection(engagement_id)
@@ -12094,6 +12203,22 @@ def create_app(
                     mission_audit,
                     actor_id=actor_id,
                     note="Report Writer Agent generated full mission audit report (LLM).",
+                )
+                _supersede_legacy_template_revisions(
+                    engagement_id=engagement_id,
+                    mission_id=mission_id,
+                    conversation_id=str(getattr(mission_results, "conversation_id", "") or ""),
+                    mature_document_id=mission_results_draft.document_id,
+                    superseded_by=mission_results_draft.report_id,
+                    actor_id=actor_id,
+                )
+                _supersede_legacy_template_revisions(
+                    engagement_id=engagement_id,
+                    mission_id=mission_id,
+                    conversation_id=str(getattr(mission_audit, "conversation_id", "") or ""),
+                    mature_document_id=mission_audit_draft.document_id,
+                    superseded_by=mission_audit_draft.report_id,
+                    actor_id=actor_id,
                 )
                 _remember_mission_report_scope(
                     mission_id,
@@ -14540,6 +14665,7 @@ def create_app(
         candidates = _actionable_agent_action_candidates(
             engagement_id,
             collect_agent_action_candidates(active_store.list_events(engagement_id)),
+            host_runs=active_store.list_host_runs(engagement_id),
         )
         return AgentActionCandidateListResponse(
             engagement_id=engagement_id,
@@ -31904,6 +32030,8 @@ def _coverage_from_web_assessment_events(events: tuple[AgentEvent, ...]) -> tupl
 def _actionable_agent_action_candidates(
     engagement_id: str,
     candidates: tuple[AgentActionCandidate, ...],
+    *,
+    host_runs: tuple[Any, ...] = (),
 ) -> tuple[AgentActionCandidate, ...]:
     """Hide repair candidates whose source runtime task is no longer actionable.
 
@@ -31918,6 +32046,9 @@ def _actionable_agent_action_candidates(
         AgentActionCandidateStatus.AWAITING_USER,
         AgentActionCandidateStatus.READY_FOR_RETRY,
     }
+    all_host_runs_succeeded = bool(host_runs) and all(
+        str(getattr(run.status, "value", run.status)) == "succeeded" for run in host_runs
+    )
     try:
         snapshot = current_engagement_agent_runtime(engagement_id, lightweight=True)
     except Exception:  # noqa: BLE001 - never let a projection failure resurface stale cards as errors.
@@ -31925,6 +32056,17 @@ def _actionable_agent_action_candidates(
     tasks_by_id = {task.task_id: task for task in snapshot.tasks} if snapshot is not None else {}
     kept: list[AgentActionCandidate] = []
     for candidate in candidates:
+        # After every Host run succeeded, an operator gate raised while the
+        # proof-loop was still running (e.g. l4/l5 operator_gate deferred) is no
+        # longer actionable: the run is over and there is nothing to resume
+        # from inside it.  Keep the card only for failed/cancelled runs where
+        # resume/recovery still matters.
+        if all_host_runs_succeeded and candidate.status in actionable_statuses:
+            updates = candidate.suggested_profile_updates or {}
+            blocker_category = str(updates.get("runtime.blocker_category") or "")
+            action_type = str(candidate.action_type or "")
+            if blocker_category == "operator_gate" or action_type == "inspect_host_runtime":
+                continue
         task_id = str((candidate.suggested_profile_updates or {}).get("runtime.task_id") or "")
         task = tasks_by_id.get(task_id) if task_id else None
         if task is None:

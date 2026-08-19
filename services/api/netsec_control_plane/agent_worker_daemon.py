@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import socket
 import sys
@@ -477,14 +477,18 @@ class AgentWorkerDaemon:
             if finished_latch_at and now - finished_latch_at < self._FINISHED_ENGAGEMENT_RECHECK_INTERVAL:
                 self._engagement_poll_interval[engagement_id] = self._FINISHED_ENGAGEMENT_RECHECK_INTERVAL
                 continue
-            # First poll for a completed/idle engagement can be skipped: no
-            # active work exists and a full lightweight snapshot (~8s) should
+            # First poll for a structurally finished engagement can be skipped:
+            # no active work exists and a full lightweight snapshot (~8s) should
             # not hold up active projects. They are revisited on the idle
             # interval (report_writer/cleanup still get picked up there).
+            # Rows without phase/metrics (unknown state) are NEVER skipped:
+            # skipping them would delay brand-new projects behind the idle
+            # interval.
             if (
                 last_poll == 0.0
                 and running_hosts == 0
                 and phase not in _ACTIVE_PHASES
+                and _row_structurally_finished(row)
             ):
                 self._engagement_poll_interval[engagement_id] = self._ENGAGEMENT_IDLE_POLL_INTERVAL
                 continue

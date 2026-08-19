@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+﻿import { useEffect } from "react";
 
 import { type Locale } from "../i18n";
 import type { WorkspaceId } from "../product/workspaces";
@@ -125,12 +125,15 @@ export function useConsoleLifecycleEffects({
   }, [selectedConversationId]);
 
   useEffect(() => {
-    if (!engagementCatalogLoaded || !currentEngagementId) return;
-    if (engagements.some((engagement) => engagement.engagement_id === currentEngagementId)) return;
+    if (!engagementCatalogLoaded) return;
+    // Keep a valid persisted selection (it may outlive an in-memory control
+    // plane restart).  With no selection, or when the stored engagement no
+    // longer exists, fall back to the most recent project so report/assets/
+    // host/deep-test pages open with data instead of a blank "no task"
+    // placeholder.  Pages that need a specific mission resolve it from the
+    // mission catalog themselves.
+    if (currentEngagementId && engagements.some((engagement) => engagement.engagement_id === currentEngagementId)) return;
 
-    // A local selection can outlive an in-memory control plane restart. Reset
-    // the dependent navigation together so cached conversation data cannot
-    // masquerade as a live task from the newly started service.
     setSelectedConversationId("");
     setSelectedMissionId("");
     setSelectedHostRunId("");

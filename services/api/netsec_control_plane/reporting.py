@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import hashlib
 import json
@@ -1313,56 +1313,71 @@ def _judgement_section(scope: Any, events: tuple[AgentEvent, ...]) -> ReportSect
                     "summary": _compact_text(str(finding.get("summary") or ""), 400),
                 }
             )
-    for event in events:
-        if str(event.event_type or "") != "agent_runtime.benchmark_submission":
-            continue
+    # Submission result: only the latest attempt is the operator-facing result.
+    submission_events = [
+        event
+        for event in events
+        if str(event.event_type or "") == "agent_runtime.benchmark_submission"
+    ]
+    if submission_events:
+        event = submission_events[-1]
         payload = event.payload if isinstance(event.payload, dict) else {}
         outcome = payload.get("outcome") if isinstance(payload.get("outcome"), dict) else {}
         ok = bool(outcome.get("ok"))
         channel_label = str(payload.get("proof_channel") or "")
-        outcome_label = "ok" if ok else f"failed: {str(outcome.get('error') or '')}"
+        outcome_label = "成功" if ok else f"失败：{str(outcome.get('error') or '')[:200]}"
+        attempt = int(payload.get("attempt") or 1)
         judgement_rows.append(
             {
                 "task_id": "system:benchmark_submission",
                 "status": "completed" if ok else "failed",
                 "proof_refs": [channel_label],
+                "authoritative": True,
                 "summary": (
-                    f"Benchmark proof submission: {int(payload.get('findings_count') or 0)} finding(s) "
-                    f"submitted to {channel_label} -> {outcome_label}"
+                    f"证明通道提交（第 {attempt} 次尝试）：{int(payload.get('findings_count') or 0)} 条发现 "
+                    f"提交至 {channel_label} → {outcome_label}"
                 ),
             }
         )
-    for event in events:
-        if str(event.event_type or "") != "agent_runtime.benchmark_verdict":
-            continue
+    # Machine verdict: the proof service /done is authoritative.  Keep only the
+    # latest verdict so a transient "outbound success" observation never sits
+    # next to an older contradictory machine verdict.
+    verdict_events = [
+        event
+        for event in events
+        if str(event.event_type or "") == "agent_runtime.benchmark_verdict"
+    ]
+    if verdict_events:
+        event = verdict_events[-1]
         payload = event.payload if isinstance(event.payload, dict) else {}
         status = "completed" if bool(payload.get("status")) else "failed"
         message = str(payload.get("message") or "")
         verdict_summary = (
-            f"Machine verdict: {payload.get('status')} - {message}"
+            f"机器判定（权威）：{'成功' if bool(payload.get('status')) else '未成功'} - {message}"
             if message
-            else f"Machine verdict: {payload.get('status')}"
+            else f"机器判定（权威）：{'成功' if bool(payload.get('status')) else '未成功'}"
         )
         judgement_rows.append(
             {
                 "task_id": "system:benchmark_verdict",
                 "status": status,
                 "proof_refs": [str(payload.get("proof_channel") or "")],
-                "summary": f"{verdict_summary} (source={payload.get('source')})",
+                "authoritative": True,
+                "summary": verdict_summary,
             }
         )
     if not proof_channels and not judgement_rows:
         return ReportSection(
             section_id="judgement",
-            title="Proof & judgement",
-            summary="No proof channels were declared and no machine-verifiable judgement response was recorded.",
+            title="判定反馈",
+            summary="未声明证明通道，也未记录可机器验证的判定结果。",
         )
     return ReportSection(
         section_id="judgement",
-        title="Proof & judgement",
+        title="判定反馈",
         summary=(
-            f"{len(proof_channels)} proof channel(s) declared; "
-            f"{len(submission_rows)} submission request(s) and {len(judgement_rows)} judgement row(s) found."
+            f"已声明 {len(proof_channels)} 个证明通道；记录 {len(submission_rows)} 条通道探测记录、"
+            f"{len(judgement_rows)} 条判定结果（机器判定为权威）。"
         ),
         items=(
             {"proof_channels": list(proof_channels), "proof_channels_count": len(proof_channels)},
