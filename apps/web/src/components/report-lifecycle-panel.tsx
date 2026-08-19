@@ -1,6 +1,6 @@
 ﻿import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Popconfirm, Skeleton, Space, Tooltip, Typography } from "antd";
+import { Alert, Button, Checkbox, Popconfirm, Skeleton, Space, Tooltip, Typography } from "antd";
 import { CheckCircleOutlined, DeleteOutlined, FileAddOutlined, SendOutlined, UndoOutlined } from "@ant-design/icons";
 
 import { api } from "../api";
@@ -35,6 +35,8 @@ export function ReportLifecyclePanel({
   const queryClient = useQueryClient();
   const otherLanguage = responseLanguage === "zh-CN" ? "en-US" : "zh-CN";
   const [selectedReportId, setSelectedReportId] = useState("");
+  const [selectedDraftIds, setSelectedDraftIds] = useState<string[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
   const [error, setError] = useState("");
   const scopeReady = reportScope === "engagement" ? Boolean(engagementId) : Boolean(missionId && conversationId);
   const lifecycleKey = reportScope === "engagement"
@@ -195,6 +197,34 @@ export function ReportLifecyclePanel({
     },
     onError: (reason) => setError((reason as Error).message),
   });
+
+  const toggleDraftSelection = (reportId: string, checked: boolean) => {
+    setSelectedDraftIds((current) =>
+      checked ? [...current, reportId] : current.filter((id) => id !== reportId),
+    );
+  };
+
+  const runBatch = async (kind: "submit" | "delete", ids: string[]) => {
+    setBatchBusy(true);
+    let ok = 0;
+    let failed = 0;
+    for (const reportId of ids) {
+      try {
+        if (kind === "submit") {
+          await api.submitReport(reportId, { actor_id: "operator" });
+        } else {
+          await api.deleteReportRevision(reportId, { actor_id: "operator" });
+        }
+        ok += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    setSelectedDraftIds([]);
+    setError(L("report.lifecycle.batchResult", { ok, failed }));
+    void invalidate();
+    setBatchBusy(false);
+  };
 
   const revisions = useMemo(() => {
     const seen = new Set<string>();
@@ -359,11 +389,48 @@ export function ReportLifecyclePanel({
           <div className="report-lifecycle-group">
             <h4 className="report-lifecycle-group-title">{L("report.lifecycle.drafts")}</h4>
             {drafts.length ? (
-              <div className="report-lifecycle-list" role="list">
-                {drafts.map((revision) =>
-                  renderLifecycleRow(revision, L, selectedReportId, setSelectedReportId, reopen, busy, submit, finalize, removeRevision),
-                )}
-              </div>
+              <>
+                <Space wrap style={{ marginBottom: 8 }}>
+                  <Checkbox
+                    indeterminate={selectedDraftIds.length > 0 && selectedDraftIds.length < drafts.length}
+                    checked={selectedDraftIds.length === drafts.length}
+                    onChange={(event) =>
+                      setSelectedDraftIds(event.target.checked ? drafts.map((revision) => revision.report_id) : [])
+                    }
+                  >
+                    {L("report.lifecycle.selectAllDrafts")}
+                  </Checkbox>
+                  <Button
+                    size="small"
+                    type="primary"
+                    icon={<SendOutlined />}
+                    disabled={!selectedDraftIds.length || batchBusy}
+                    loading={batchBusy}
+                    onClick={() => void runBatch("submit", selectedDraftIds)}
+                  >
+                    {L("report.lifecycle.batchSubmit", { count: selectedDraftIds.length })}
+                  </Button>
+                  <Popconfirm
+                    title={L("report.lifecycle.batchDeleteConfirm")}
+                    onConfirm={() => void runBatch("delete", selectedDraftIds)}
+                  >
+                    <Button size="small" danger icon={<DeleteOutlined />} disabled={!selectedDraftIds.length || batchBusy}>
+                      {L("report.lifecycle.batchDelete", { count: selectedDraftIds.length })}
+                    </Button>
+                  </Popconfirm>
+                </Space>
+                <div className="report-lifecycle-list" role="list">
+                  {drafts.map((revision) => (
+                    <div key={revision.report_id} className="report-lifecycle-item-with-select">
+                      <Checkbox
+                        checked={selectedDraftIds.includes(revision.report_id)}
+                        onChange={(event) => toggleDraftSelection(revision.report_id, event.target.checked)}
+                      />
+                      {renderLifecycleRow(revision, L, selectedReportId, setSelectedReportId, reopen, busy, submit, finalize, removeRevision)}
+                    </div>
+                  ))}
+                </div>
+              </>
             ) : (
               <Empty>{L("report.lifecycle.noDrafts")}</Empty>
             )}
@@ -379,13 +446,23 @@ export function ReportLifecyclePanel({
                   renderLifecycleRow(revision, L, selectedReportId, setSelectedReportId, reopen, busy, undefined, undefined, removeRevision, true),
                 )}
               </div>
-              {archived.length > 15 ? (
-                <Button type="link" size="small" onClick={() => setShowAllArchived((current) => !current)}>
-                  {showAllArchived
-                    ? L("report.lifecycle.collapseArchived")
-                    : L("report.lifecycle.showAllArchived", { count: archived.length })}
-                </Button>
-              ) : null}
+              <Space wrap style={{ marginTop: 6 }}>
+                {archived.length > 15 ? (
+                  <Button type="link" size="small" onClick={() => setShowAllArchived((current) => !current)}>
+                    {showAllArchived
+                      ? L("report.lifecycle.collapseArchived")
+                      : L("report.lifecycle.showAllArchived", { count: archived.length })}
+                  </Button>
+                ) : null}
+                <Popconfirm
+                  title={L("report.lifecycle.cleanupArchivedConfirm", { count: archived.length })}
+                  onConfirm={() => void runBatch("delete", archived.map((revision) => revision.report_id))}
+                >
+                  <Button size="small" danger disabled={batchBusy} loading={batchBusy}>
+                    {L("report.lifecycle.cleanupArchived", { count: archived.length })}
+                  </Button>
+                </Popconfirm>
+              </Space>
             </div>
           ) : null}
         </>

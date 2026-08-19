@@ -1,4 +1,4 @@
-:root {
+﻿:root {
   color-scheme: light;
   --bg: #f7f8fa;
   --ink: #101828;
@@ -1525,6 +1525,14 @@ h3 {
   font-weight: 800;
 }
 
+.report-export-pdf-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
 .report-markdown {
   max-height: 72vh;
   padding: 1rem;
@@ -1581,20 +1589,46 @@ h3 {
 }
 
 .report-markdown table {
-  border-collapse: collapse;
-  margin: 0.7rem 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  margin: 0.8rem 0;
   width: 100%;
+  overflow: hidden;
+  border: 1px solid #d8dee6;
+  border-radius: 12px;
 }
 
 .report-markdown th,
 .report-markdown td {
-  border: 1px solid #d0d7de;
-  padding: 0.4rem 0.65rem;
+  border-right: 1px solid #e4e9ef;
+  border-bottom: 1px solid #e4e9ef;
+  padding: 0.5rem 0.7rem;
   text-align: left;
+  vertical-align: top;
+}
+
+.report-markdown th:last-child,
+.report-markdown td:last-child {
+  border-right: none;
+}
+
+.report-markdown tr:last-child td {
+  border-bottom: none;
 }
 
 .report-markdown th {
-  background: #f6f8fa;
+  background: linear-gradient(180deg, #f3f6f9, #e9eef4);
+  color: #1f2937;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.report-markdown tbody tr:nth-child(even) td {
+  background: #fafbfc;
+}
+
+.report-markdown tbody tr:hover td {
+  background: #f0f6ff;
 }
 
 @media print {

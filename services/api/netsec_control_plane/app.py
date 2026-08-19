@@ -10767,6 +10767,15 @@ def create_app(
             ),
         }
 
+    @app.get("/settings/report-config")
+    def get_report_config() -> dict[str, Any]:
+        return {"language": _load_report_language()}
+
+    @app.put("/settings/report-config")
+    def update_report_config(request: ReportConfigUpdateRequest) -> dict[str, Any]:
+        _save_report_language(request.language)
+        return {"language": _load_report_language()}
+
     @app.get("/runtime-config")
     def get_runtime_config() -> dict[str, Any]:
         return runtime_config_snapshot()
@@ -11773,7 +11782,7 @@ def create_app(
                     {
                         "tool": str(payload.get("tool_id") or ""),
                         "status": str(payload.get("status") or ""),
-                        "summary": str(payload.get("summary") or "")[:140],
+                        "summary": str(payload.get("summary") or "")[:400],
                     }
                 )
             if str(event.event_type or "") == "agent_runtime.tool_loop_turn_recorded":
@@ -11783,9 +11792,28 @@ def create_app(
                 ] or repair_actions
         if not recent_tools and not channels:
             return {"feedback": "", "workbench": {}}
+        # Detect endpoints the model probed but never registered as channels.
+        # Without registration the probed surface never reaches L4/L5 or the
+        # report (observed: DVWA /vulnerabilities/sqli|exec|upload were tested
+        # with tools, but only config-class ASM candidates were handed off).
+        registered_urls = {str(item.get("url") or "").rstrip("/") for item in channels}
+        probed_urls: list[str] = []
+        for item in recent_tools:
+            summary = str(item.get("summary") or "")
+            for match in re.finditer(r"https?://[^\s\"'<>]+", summary):
+                candidate_url = match.group(0).rstrip(".,;:)]}").split("?")[0]
+                if candidate_url not in registered_urls and candidate_url not in probed_urls:
+                    probed_urls.append(candidate_url)
         feedback_lines = [
             f"上一轮 {node_id} 未能完成：缺少 {node_id} 需要的结构化证明 refs。",
         ]
+        if probed_urls:
+            feedback_lines.append(
+                "你最近探测了以下尚未登记为通道的端点：" + "、".join(probed_urls[:5])
+                + "。请为每个新端点登记 work_order/channel（例如 SQLi 通道用 sqlmap_safe_probe 或请求对验证、"
+                "命令注入用 canary 对比、文件上传用可访问 marker 证明），并在结构化输出中绑定 target-bound 证据；"
+                "只有登记后的通道才能进入 L4/L5 与最终报告。"
+            )
         if recent_tools:
             feedback_lines.append(
                 "最近工具调用：" + "; ".join(f"{item['tool']} ({item['status']})" for item in recent_tools[:5]) + "。"
@@ -11795,9 +11823,11 @@ def create_app(
         if node_id in {"l4_control_validation", "l5_impact_validation"}:
             feedback_lines.append(
                 "提示（供你决策）：L4 需要同一通道在两个不同输入下产生可区分响应（或唯一 canary/OOB）；"
-                "命令注入可用两个不同 ip 值对比输出，SQLi 可对比布尔/报错差异，认证通道可对比未认证/已认证响应。"
-                "若该发现属于信息泄露/配置/默认凭据类，你可以在 repair_actions 输出 "
-                "downgrade_to_evidence_only:<channel-id>，系统将按 evidence_only 进报告，不需要强制 L4/L5。"
+                "L5 需要目标可观察影响证据（canary 回显、文件内容、数据库行、OOB 回调、before/after 差异对）。"
+                "**如果该通道已经产生可区分响应/canary/OOB/报错差异，必须输出 l4_control_refs / l5_impact_refs "
+                "声明 confirmed，不得降级。** 降级仅适用于信息泄露/配置/默认凭据/缺失安全头这类反馈控制或影响证明"
+                "本无意义的通道，且必须在 repair_actions 中携带理由："
+                "downgrade_to_evidence_only:<channel-id>:reason=<为什么不需要 L4/L5>；无理由的降级会被拒绝。"
             )
         return {
             "feedback": "\n".join(feedback_lines),
@@ -12125,7 +12155,7 @@ def create_app(
             print(f"[report-writer] model config unavailable: {type(exc).__name__}: {exc}", flush=True)
             return {"status": "skipped_no_model", "engagement_id": engagement_id}
 
-        response_language: ResponseLanguage = "zh-CN"
+        response_language = _load_report_language()
         _benchmark_proof_submission(engagement_id, actor_id=actor_id)
         dossier = _report_writer_dossier(engagement_id, response_language)
         results_report = current_engagement_report(
@@ -12517,7 +12547,7 @@ def create_app(
                     engagement_id=engagement_id,
                     mission_id=mission.mission_id,
                     conversation_id=conversation_id,
-                    document_id=report_document_id(engagement_id, mission.mission_id, conversation_id, "en-US"),
+                    document_id=report_document_id(engagement_id, mission.mission_id, conversation_id, _load_report_language()),
                 )
                 open_revisions = tuple(item for item in lifecycle.revisions if item.status in {"draft", "in_review"})
                 if open_revisions:
@@ -12529,7 +12559,7 @@ def create_app(
                     live_refresh = current_mission_report(
                         mission.mission_id,
                         conversation_id=conversation_id,
-                        response_language="en-US",
+                        response_language=_load_report_language(),
                     )
                     if _report_result_signature(prior) == _report_result_signature(live_refresh):
                         continue
@@ -12559,7 +12589,7 @@ def create_app(
                 live = current_mission_report(
                     mission.mission_id,
                     conversation_id=conversation_id,
-                    response_language="en-US",
+                    response_language=_load_report_language(),
                 )
                 _create_persisted_report_draft(
                     live,
@@ -12572,19 +12602,19 @@ def create_app(
                 engagement_id=engagement_id,
                 mission_id="",
                 conversation_id="",
-                document_id=report_document_id(engagement_id, "", "", "en-US"),
+                document_id=report_document_id(engagement_id, "", "", _load_report_language()),
             )
             open_project_revisions = tuple(item for item in project_lifecycle.revisions if item.status in {"draft", "in_review"})
             if open_project_revisions:
                 prior = _report_snapshot_by_id(open_project_revisions[0].report_id)
-                live = current_engagement_report(engagement_id, response_language="en-US")
+                live = current_engagement_report(engagement_id, response_language=_load_report_language())
                 if _report_result_signature(prior) == _report_result_signature(live):
                     return
             else:
                 child_reports = sum(1 for mission in projection.missions if mission.report_status)
                 if child_reports == 0:
                     return
-                live = current_engagement_report(engagement_id, response_language="en-US")
+                live = current_engagement_report(engagement_id, response_language=_load_report_language())
             _create_persisted_report_draft(
                 live,
                 actor_id=actor_id,
@@ -29239,13 +29269,52 @@ def create_app(
                 if str(action).startswith("downgrade_to_evidence_only") or str(action).startswith("skip_l4_control")
             )
             if downgrade_actions_l4:
+                downgrade_reasons: dict[str, str] = {}
+                for action in downgrade_actions_l4:
+                    channel, reason = _downgrade_action_parts(action)
+                    downgrade_reasons[channel or "unknown"] = reason
+                # A downgrade without an explicit reason is rejected: the
+                # model must justify why feedback-control proof is not
+                # meaningful for the channel (config/info/default-credential)
+                # instead of silently skipping L4.
+                if not all(downgrade_reasons.values()):
+                    _publish_host_stage_guidance(
+                        engagement_id,
+                        run_id,
+                        node_id,
+                        stage_state,
+                        active_store.list_events(engagement_id),
+                        actor_id=actor_id,
+                    )
+                    return emit(
+                        engagement_id=engagement_id,
+                        run_id=run_id,
+                        node_id=node_id,
+                        actor_id=actor_id,
+                        status="deferred",
+                        summary=(
+                            "L4 downgrade request rejected: downgrade_to_evidence_only must include an explicit "
+                            "reason (downgrade_to_evidence_only:<channel>:reason=<why L4 is not meaningful>). "
+                            "If the channel already produced a distinguishable response/canary/OOB delta, emit "
+                            "l4_control_refs instead."
+                        ),
+                        next_action="Re-declare the downgrade with a reason, or emit l4_control_refs for channels with response deltas.",
+                        blockers=("downgrade_requires_reason",),
+                        evidence_refs=stage_state.evidence_refs,
+                        metrics={**context_summary, "l4_downgrade_rejected": True},
+                        metadata={
+                            "failure_category": "downgrade_requires_reason",
+                            "downgrade_actions": list(downgrade_actions_l4),
+                            "downgrade_reasons": downgrade_reasons,
+                        },
+                    )
                 return emit(
                     engagement_id=engagement_id,
                     run_id=run_id,
                     node_id=node_id,
                     actor_id=actor_id,
                     status="completed",
-                    summary="L4 control validation skipped by model-declared downgrade to evidence_only.",
+                    summary="L4 control validation skipped by model-declared downgrade to evidence_only (with reason).",
                     next_action="Route to Evidence Judge and report the finding at its declared evidence level.",
                     blockers=(),
                     evidence_refs=stage_state.evidence_refs,
@@ -29255,6 +29324,7 @@ def create_app(
                         "degraded": True,
                         "degradation_reason": "model_declared_evidence_only",
                         "downgrade_actions": list(downgrade_actions_l4),
+                        "downgrade_reasons": downgrade_reasons,
                     },
                 )
             l4_deferred_count = sum(
@@ -29348,13 +29418,48 @@ def create_app(
                 if str(action).startswith("downgrade_to_evidence_only") or str(action).startswith("skip_l5_impact")
             )
             if downgrade_actions_l5:
+                downgrade_reasons: dict[str, str] = {}
+                for action in downgrade_actions_l5:
+                    channel, reason = _downgrade_action_parts(action)
+                    downgrade_reasons[channel or "unknown"] = reason
+                if not all(downgrade_reasons.values()):
+                    _publish_host_stage_guidance(
+                        engagement_id,
+                        run_id,
+                        node_id,
+                        stage_state,
+                        active_store.list_events(engagement_id),
+                        actor_id=actor_id,
+                    )
+                    return emit(
+                        engagement_id=engagement_id,
+                        run_id=run_id,
+                        node_id=node_id,
+                        actor_id=actor_id,
+                        status="deferred",
+                        summary=(
+                            "L5 downgrade request rejected: downgrade_to_evidence_only must include an explicit "
+                            "reason (downgrade_to_evidence_only:<channel>:reason=<why impact proof is not meaningful>). "
+                            "If the channel already produced target-observable impact evidence (canary readback, "
+                            "file content, DB rows, OOB callback, before/after pair), emit l5_impact_refs instead."
+                        ),
+                        next_action="Re-declare the downgrade with a reason, or emit l5_impact_refs for channels with impact evidence.",
+                        blockers=("downgrade_requires_reason",),
+                        evidence_refs=stage_state.evidence_refs,
+                        metrics={**context_summary, "l5_downgrade_rejected": True},
+                        metadata={
+                            "failure_category": "downgrade_requires_reason",
+                            "downgrade_actions": list(downgrade_actions_l5),
+                            "downgrade_reasons": downgrade_reasons,
+                        },
+                    )
                 return emit(
                     engagement_id=engagement_id,
                     run_id=run_id,
                     node_id=node_id,
                     actor_id=actor_id,
                     status="completed",
-                    summary="L5 impact validation skipped by model-declared downgrade to evidence_only.",
+                    summary="L5 impact validation skipped by model-declared downgrade to evidence_only (with reason).",
                     next_action="Route to Evidence Judge and report the finding at its declared evidence level.",
                     blockers=(),
                     evidence_refs=stage_state.evidence_refs,
@@ -29364,6 +29469,7 @@ def create_app(
                         "degraded": True,
                         "degradation_reason": "model_declared_evidence_only",
                         "downgrade_actions": list(downgrade_actions_l5),
+                        "downgrade_reasons": downgrade_reasons,
                     },
                 )
             l5_deferred_count = sum(
@@ -29678,7 +29784,7 @@ def create_app(
                 live_report = current_mission_report(
                     host_run.mission_id,
                     conversation_id=host_run.conversation_id or "",
-                    response_language="en-US",
+                    response_language=_load_report_language(),
                 )
             else:
                 live_report = report
@@ -37755,6 +37861,41 @@ def _apply_action_request_control_plane_effects(
 def _safe_task_part(value: str) -> str:
     cleaned = "".join(char if char.isalnum() or char in {"-", "_", "."} else "_" for char in value.strip())
     return cleaned[:80] or "x"
+
+
+class ReportConfigUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    language: Literal["zh-CN", "en-US"]
+
+
+def _downgrade_action_parts(action: str) -> tuple[str, str]:
+    """Split a model-declared downgrade repair action into (channel, reason).
+
+    Accepted forms:
+      downgrade_to_evidence_only:<channel-id>
+      downgrade_to_evidence_only:<channel-id>:reason=<free text>
+      skip_l4_control:<channel-id>:reason=<free text>
+    A downgrade without an explicit reason is rejected by the control plane so
+    the model cannot silently skip L4/L5 for channels it already verified.
+    """
+    raw = str(action or "").strip()
+    lowered = raw.lower()
+    channel = ""
+    reason = ""
+    if (
+        lowered.startswith("downgrade_to_evidence_only:")
+        or lowered.startswith("skip_l4_control:")
+        or lowered.startswith("skip_l5_impact:")
+    ):
+        rest = raw.split(":", 1)[1]
+        if ":reason=" in rest.lower():
+            head, reason = rest.split(":reason=", 1)
+            channel = head
+            reason = reason.strip()
+        else:
+            channel = rest
+    return channel, reason
 
 
 def _strings_from_any(value: Any) -> list[str]:

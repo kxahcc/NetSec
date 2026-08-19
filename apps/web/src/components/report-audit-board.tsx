@@ -1,4 +1,4 @@
-import ReactMarkdown from "react-markdown";
+﻿import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Alert, Button, Form, Input, Modal, Pagination, Select, Space, Switch, Tag, Typography } from "antd";
 import { FilePdfOutlined } from "@ant-design/icons";
@@ -41,7 +41,7 @@ export function ReportPanel({
             </Badge>
             {report.revision > 0 ? <span>{L("report.lifecycle.revision", { revision: report.revision })}</span> : null}
             {!report.is_source_current ? <Badge tone="warn">{L("report.lifecycle.sourceChanged")}</Badge> : null}
-            <Button size="small" icon={<FilePdfOutlined />} onClick={() => window.print()} disabled={!mature}>
+            <Button type="default" size="small" className="report-export-pdf-btn" icon={<FilePdfOutlined />} onClick={() => window.print()} disabled={!mature}>
               {L("generated.exportPdf")}
             </Button>
           </div>

@@ -1,4 +1,4 @@
-import { getAccessToken, refreshSession } from "./auth";
+﻿import { getAccessToken, refreshSession } from "./auth";
 const API_BASE_STORAGE_KEY = "netsec.v2.apiBase";
 const API_BASE_MIGRATION_KEY = "netsec.v2.apiBase.default-port-migrated";
 export const API_BASE_CHANGED_EVENT = "netsec:v2-api-base-changed";
@@ -884,6 +884,9 @@ export const api = {
     ),
   hostEvidenceSyncDetail: (engagementId: string, syncId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/evidence-syncs/${encodeURIComponent(syncId)}`),
+  reportConfig: () => requestJson("/settings/report-config") as Promise<{ language: "zh-CN" | "en-US" }>,
+  updateReportConfig: (body: { language: "zh-CN" | "en-US" }) =>
+    requestJson("/settings/report-config", { method: "PUT", body: JSON.stringify(body) }) as Promise<{ language: "zh-CN" | "en-US" }>,
   report: (engagementId: string, options: { language?: string; view?: "live" | "latest" | "final"; kind?: "results" | "audit" } = {}) => {
     const params = new URLSearchParams();
     if (options.language) params.set("language", options.language);

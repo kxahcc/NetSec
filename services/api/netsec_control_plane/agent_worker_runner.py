@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import json
 import os
@@ -6939,8 +6939,12 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "observation). A candidate without an evidence ref is a contract "
                 "failure and the node must retry with the missing binding. "
                 "For information disclosure / misconfiguration / default-credential / missing-header "
-                "channels you MAY emit repair_action downgrade_to_evidence_only:<channel-id> after "
-                "binding a confirming evidence ref; the platform will not force command/L4/L5 on them."
+                "channels you MAY emit repair_action downgrade_to_evidence_only:<channel-id>:reason=<why "
+                "L4/L5 is not meaningful> after binding a confirming evidence ref; the platform will not "
+                "force command/L4/L5 on them. A downgrade WITHOUT an explicit reason is rejected and the "
+                "node is deferred. If the channel already produced a distinguishable response/canary/OOB/"
+                "error delta, you MUST declare the finding (l3_candidate_refs + evidence_ref_ids) instead "
+                "of downgrading."
             ),
             "channel_coverage_requirement": (
                 "Validate EVERY attack_channel listed in context_refs (including L2 work orders): "
@@ -6970,8 +6974,10 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "safety_gate and explicit evidence requirements, then finish. "
                 "If a channel is information disclosure / misconfiguration / default-credential type and "
                 "needs no command primitive or L4/L5, you MAY emit repair_action "
-                "downgrade_to_evidence_only:<channel-id> instead of a PoC strategy; the finding will be "
-                "reported at evidence_only level."
+                "downgrade_to_evidence_only:<channel-id>:reason=<why no command primitive is needed> "
+                "instead of a PoC strategy; the finding will be reported at evidence_only level. A "
+                "downgrade WITHOUT an explicit reason is rejected. Channels with a distinguishable "
+                "response/canary/OOB/error delta must be declared as findings, not downgraded."
             ),
         }
     if node_id == "command_primitive_verification":
@@ -7021,8 +7027,11 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "until every candidate surface is bounded or an impact proof exists. "
                 "If the finding is information disclosure / misconfiguration / default-credential / "
                 "missing-header type and feedback-control is genuinely not meaningful, you MAY emit "
-                "repair_action 'downgrade_to_evidence_only' (optionally with a channel id) and close the "
-                "node; the system will treat the finding at evidence_only level instead of forcing L4."
+                "repair_action 'downgrade_to_evidence_only:<channel-id>:reason=<why feedback control is "
+                "not meaningful>' and close the node; the system will treat the finding at evidence_only "
+                "level instead of forcing L4. A downgrade WITHOUT an explicit reason is rejected. If the "
+                "channel already produced a distinguishable response/canary/OOB/error delta, you MUST "
+                "declare it as a confirmed l4_control_ref instead of downgrading."
             ),
             "final_response_boundary": (
                 "l4_control_refs and evidence_ref_ids must be TOP-LEVEL keys; bind before/after or "
@@ -7059,8 +7068,12 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "documented routes) to learn the machine verdict for the engagement, and record the "
                 "verdict response as judgement evidence. "
                 "If impact is not meaningful for this finding (e.g. pure information disclosure or "
-                "misconfiguration) you MAY emit repair_action 'downgrade_to_evidence_only' and close the "
-                "node; the finding will be reported at evidence_only level."
+                "misconfiguration) you MAY emit repair_action "
+                "'downgrade_to_evidence_only:<channel-id>:reason=<why impact proof is not meaningful>' and "
+                "close the node; the finding will be reported at evidence_only level. A downgrade WITHOUT "
+                "an explicit reason is rejected. If the channel already produced target-observable impact "
+                "evidence (canary readback, file content, DB rows, OOB callback, before/after pair), you "
+                "MUST declare it as an l5_impact_ref instead of downgrading."
             ),
             "final_response_boundary": (
                 "l5_impact_refs and evidence_ref_ids must be TOP-LEVEL keys; bind before/after "

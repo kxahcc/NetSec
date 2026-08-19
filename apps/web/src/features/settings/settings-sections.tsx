@@ -1,4 +1,8 @@
-import { Button, Form, Input, Segmented, Space, Tabs } from "antd";
+﻿import { Button, Form, Input, Segmented, Select, Space, Tabs, message } from "antd";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { api } from "../../api";
 
 import { Badge, Panel } from "../../components/ui";
 import {
@@ -548,6 +552,46 @@ function DeprecatedKnowledgeRuntimeSettings({
           </Button>
         </Space>
       </div>
+    </Panel>
+  );
+}
+
+export function ReportSettings({ L, t }: { L: L10n; t: (key: string) => string }) {
+  const queryClient = useQueryClient();
+  const [saving, setSaving] = useState(false);
+  const config = useQuery({
+    queryKey: ["settings", "report-config"],
+    queryFn: () => api.reportConfig(),
+  });
+  const change = async (language: "zh-CN" | "en-US") => {
+    setSaving(true);
+    try {
+      await api.updateReportConfig({ language });
+      await queryClient.invalidateQueries({ queryKey: ["settings", "report-config"] });
+      message.success(L("settings.report.saved"));
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Panel id="settings-report" title={L("settings.report.navTitle")} eyebrow={L("settings.report.eyebrow")} span="span-12">
+      <Space wrap>
+        <span>{L("settings.report.languageLabel")}</span>
+        <Select
+          value={config.data?.language || "zh-CN"}
+          loading={config.isLoading}
+          disabled={saving}
+          onChange={(value) => void change(value as "zh-CN" | "en-US")}
+          style={{ width: 180 }}
+          options={[
+            { value: "zh-CN", label: "中文" },
+            { value: "en-US", label: "English" },
+          ]}
+        />
+        <span className="muted">{L("settings.report.languageHint")}</span>
+      </Space>
     </Panel>
   );
 }

@@ -1167,7 +1167,7 @@ def _host_validation_findings(
                     channels.append(key[:-5])
         if not refs:
             continue
-        summary = str(payload.get("summary") or payload.get("thought_summary") or "")
+        summary = _clean_host_validation_summary(str(payload.get("summary") or payload.get("thought_summary") or ""))
         row: dict[str, Any] = {
             "task_id": str(payload.get("task_id") or ""),
             "status": str(payload.get("status") or ""),
@@ -1182,6 +1182,34 @@ def _host_validation_findings(
         _enrich_host_validation_from_candidates(row, refs, candidate_findings)
         items.append(row)
     return tuple(items)
+
+
+def _clean_host_validation_summary(raw: str) -> str:
+    """Strip node-metadata JSON (thought_summary) from Host validation rows.
+
+    Some tool-loop turns carry the coordinator's reasoning JSON as summary;
+    using it verbatim polluted the report with titles like
+    '{"thought_summary":"Command primitive verification node..."}'.
+    """
+    text = str(raw or "").strip()
+    if text.startswith("{"):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict) and "thought_summary" in parsed:
+                text = str(parsed.get("thought_summary") or "").strip()
+        except Exception:
+            pass
+    return _compact_text(text, 600)
+
+
+def _ref_human_label(ref: str) -> str:
+    """Turn 'l4_control:dvwa-login-default-credential' into a readable label."""
+    label = str(ref or "").strip()
+    for prefix in ("l5_impact:", "l4_control:", "command_primitive:", "l3_candidate:", "candidate:", "work_order:", "finding:"):
+        if label.startswith(prefix):
+            label = label[len(prefix):]
+            break
+    return label.replace("-", " ").replace("_", " ").strip()[:120] or str(ref or "")[:120]
 
 
 def _host_validation_poc(summary: str) -> str:
@@ -1231,7 +1259,7 @@ def _enrich_host_validation_from_candidates(
         row["method"] = str(getattr(matched, "method", "") or "")
     else:
         row["finding_id"] = refs[0] if refs else ""
-        row["title"] = row.get("summary", "")[:80]
+        row["title"] = _ref_human_label(refs[0]) if refs else ""
         row["category"] = ""
         row["cwe"] = ""
         row["risk_level"] = "medium" if any("l5_impact" in ref for ref in refs) else "info"

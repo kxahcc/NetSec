@@ -1852,6 +1852,14 @@ tr.row-selected td {
   padding: 0.45rem 0;
 }
 
+.report-lifecycle-item-with-select {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.35rem;
+  padding: 0.25rem 0;
+}
+
 .report-lifecycle-actions:empty {
   display: none;
 }
@@ -1867,9 +1875,12 @@ tr.row-selected td {
 }
 
 .report-lifecycle-row > span:first-child {
-  display: grid;
-  gap: 0.28rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.28rem 0.55rem;
   min-width: 0;
+  line-height: 1.55;
 }
 
 .report-lifecycle-actions {
