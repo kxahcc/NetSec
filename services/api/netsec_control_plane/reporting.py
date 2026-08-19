@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -1196,16 +1197,43 @@ def _clean_host_validation_summary(raw: str) -> str:
     Some tool-loop turns carry the coordinator's reasoning JSON as summary;
     using it verbatim polluted the report with titles like
     '{"thought_summary":"Command primitive verification node..."}'.
+    The JSON is often truncated by the runner's bounded summary, so the
+    cleanup must also handle malformed JSON and Python-repr dictionaries.
     """
     text = str(raw or "").strip()
     if text.startswith("{"):
         try:
             parsed = json.loads(text)
-            if isinstance(parsed, dict) and "thought_summary" in parsed:
-                text = str(parsed.get("thought_summary") or "").strip()
+            if isinstance(parsed, dict):
+                text = str(parsed.get("thought_summary") or parsed.get("summary") or "").strip()
         except Exception:
-            pass
+            extracted = _extract_thought_summary_from_broken_json(text)
+            if extracted:
+                text = extracted
     return _compact_text(text, 600)
+
+
+def _extract_thought_summary_from_broken_json(text: str) -> str:
+    """Recover thought_summary from truncated JSON or Python-repr dicts.
+
+    The runner stores the model's JSON payload under a bounded summary field;
+    deepseek-v4-flash can exceed the cap, which cuts the JSON before the
+    closing brace and makes json.loads fail.  A regex over the first
+    thought_summary value is still safe because the value itself is escaped.
+    """
+    for pattern in (
+        re.compile(r'"thought_summary"\s*:\s*"((?:[^"\\]|\\.)*)(")?'),
+        re.compile(r"'thought_summary'\s*:\s*'((?:[^'\\]|\\.)*)(')?"),
+    ):
+        match = pattern.search(text)
+        if match:
+            value = match.group(1)
+            try:
+                value = bytes(value, "utf-8").decode("unicode_escape")
+            except Exception:
+                pass
+            return value.strip()
+    return ""
 
 
 def _ref_human_label(ref: str) -> str:

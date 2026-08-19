@@ -23,6 +23,15 @@ def test_clean_host_validation_summary_strips_thought_summary_json():
     assert _clean_host_validation_summary("plain summary") == "plain summary"
 
 
+def test_clean_host_validation_summary_handles_truncated_json_and_repr():
+    truncated = '{"thought_summary":"web_access_validation node complete for http://192.168.78.1:9100 (DVWA 1.10 dev, PHP). All stage-1 channels validated with request pairs and specialized tools: config backup credential disclosure, default creds, SQLi via sqlmap (id, BETU), reflected+stored XSS, command injection (uid=33 www-data), unr'
+    cleaned = _clean_host_validation_summary(truncated)
+    assert cleaned.startswith("web_access_validation node complete")
+    assert "thought_summary" not in cleaned
+    repr_text = "{'thought_summary': 'Command primitive verification node', 'chosen_action': 'emit_contract'}"
+    assert _clean_host_validation_summary(repr_text).startswith("Command primitive verification node")
+
+
 def test_ref_human_label_readable():
     assert _ref_human_label("l4_control:dvwa-login-default-credential") == "dvwa login default credential"
     assert _ref_human_label("candidate:dvwa-sqli") == "dvwa sqli"
