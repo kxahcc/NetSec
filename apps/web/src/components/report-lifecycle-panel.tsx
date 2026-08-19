@@ -304,7 +304,10 @@ export function ReportLifecyclePanel({
   };
   const resultsStatus = latestStatusFor(reportKind === "results" ? lifecycle.data : siblingLifecycle.data);
   const auditStatus = latestStatusFor(reportKind === "audit" ? lifecycle.data : siblingLifecycle.data);
-  const archived = revisions.filter((revision) => revision.status === "superseded" || revision.status === "deleted");
+  // Superseded revisions are actionable (can be cleaned up); deleted revisions
+  // are already cleaned and kept only for audit, so they are hidden from the
+  // review panel to avoid a long list of "已删除" rows.
+  const archived = revisions.filter((revision) => revision.status === "superseded");
   const visibleArchived = showAllArchived ? archived : archived.slice(0, 15);
 
   return (
