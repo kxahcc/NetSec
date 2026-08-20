@@ -1036,6 +1036,9 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
         "remediation": _remediation_for_category(category, response_language),
         "evidence_ids": list(dict.fromkeys(_strings_from_any(row.get("evidence_refs")))),
         "artifact_uris": list(dict.fromkeys(_strings_from_any(row.get("artifact_uris")))),
+        "evidence_notes": list(dict.fromkeys(str(x) for x in (row.get("evidence_notes") or ()))),
+        "evidence_targets": list(dict.fromkeys(str(x) for x in (row.get("evidence_targets") or ()))),
+        "evidence_methods": list(dict.fromkeys(str(x) for x in (row.get("evidence_methods") or ()))),
         "verified": True,
         "host_proof_refs": list(dict.fromkeys(_strings_from_any(row.get("proof_refs")))),
     }
@@ -1262,6 +1265,17 @@ def _bounded_sentences(text: str, limit: int) -> str:
     return text[:limit].rstrip() + "……"
 
 
+def _derive_methods_from_notes(notes: list[str]) -> list[str]:
+    """Infer HTTP methods from per-ref evidence notes (fact-only)."""
+    methods: list[str] = []
+    for note in notes:
+        upper = str(note or "").upper()
+        for method in ("POST", "GET", "PUT", "DELETE", "PATCH"):
+            if method in upper and method not in methods:
+                methods.append(method)
+    return methods
+
+
 def _parse_proof_ref(raw_ref: Any) -> dict[str, str]:
     """Normalize a proof ref that may be a dict, a Python-repr dict string
     (e.g. "{'id': 'command_primitive:...', 'proof_type': 'readback', ...}"),
@@ -1440,6 +1454,9 @@ def _host_validation_findings(
                 "proof_refs": item["proof_refs"],
                 "evidence_refs": item["evidence_refs"],
                 "artifact_uris": item["artifact_uris"],
+                "evidence_notes": list(dict.fromkeys(item.get("notes") or [])),
+                "evidence_targets": list(dict.fromkeys(item.get("ref_targets") or [])),
+                "evidence_methods": _derive_methods_from_notes(item.get("notes") or []),
                 "summary": summary,
                 "poc": poc,
                 "repro": repro,
