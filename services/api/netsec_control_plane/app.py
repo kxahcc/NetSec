@@ -12087,17 +12087,19 @@ def create_app(
             if section.section_id != "process_timeline":
                 continue
             for item in section.items:
-                node = str(item.get("node") or "").strip()
-                if not node:
+                stage = str(item.get("阶段") or item.get("node") or "").strip()
+                if not stage:
                     continue
                 timeline_rows.append(
                     {
-                        "阶段": _zh_report_stage_label(node),
-                        "状态": str(item.get("status") or ""),
-                        "时间": str(item.get("observed_at") or "")[:19],
+                        "阶段": _zh_report_stage_label(stage),
+                        "推进次数": str(item.get("推进次数") or item.get("count") or ""),
+                        "状态分布": str(item.get("状态分布") or item.get("statuses") or ""),
+                        "起止": str(item.get("起止") or ""),
+                        "耗时": str(item.get("耗时") or item.get("duration") or ""),
                     }
                 )
-                if len(timeline_rows) >= 24:
+                if len(timeline_rows) >= 30:
                     break
         evidence_material_index = _build_evidence_material_index(engagement_id)
         for item in findings:

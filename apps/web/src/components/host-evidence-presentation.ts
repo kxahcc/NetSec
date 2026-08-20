@@ -75,8 +75,8 @@ export function hostStatusLabel(value: string | null | undefined, L: (keyOrZh: s
   const normalized = String(value || "unknown").toLowerCase();
   const labels: Record<string, string> = {
     unknown: "generated.unknown",
-    planned: "generated.planned.ce62d42c",
-    ready: "generated.ready.a30bca2a",
+    planned: "generated.notExecuted",
+    ready: "generated.notExecuted",
     running: "generated.running.145ef09c",
     // The graph has released this node to the Agent Worker. It is active work,
     // not an operator gate or a degraded runtime state.
