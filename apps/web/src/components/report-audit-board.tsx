@@ -548,13 +548,16 @@ export function AuditEventsPanel({
 export function EvidenceExplorerPanel({
   evidenceRefs,
   engagementId,
+  events = [],
 }: {
   evidenceRefs: EvidenceReference[];
   engagementId: string;
+  events?: AgentEvent[];
 }) {
   const { locale, L } = useI18n();
   const [stageFilter, setStageFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
+  const [toolFilter, setToolFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const [detail, setDetail] = useState<EvidenceReference | null>(null);
@@ -562,12 +565,39 @@ export function EvidenceExplorerPanel({
   const pageSize = 8;
   const stages = Array.from(new Set(evidenceRefs.map((ref) => String(ref.stage || "unknown")))).sort();
   const types = Array.from(new Set(evidenceRefs.map((ref) => String(ref.evidence_type || "unknown")))).sort();
+  // Enrich evidence ids with tool/method/url/summary from tool envelopes so the
+  // explorer is indexable (tool filter + readable snippet) instead of a wall of
+  // raw_output entries.
+  const evidenceMeta = new Map<string, { tool_id: string; method: string; url: string; summary: string }>();
+  for (const event of events || []) {
+    const payload = (event.payload && typeof event.payload === "object" ? event.payload : {}) as Record<string, unknown>;
+    const envelopes = Array.isArray(payload.tool_result_envelopes) ? (payload.tool_result_envelopes as Record<string, unknown>[]) : [];
+    for (const env of envelopes) {
+      const refs = Array.isArray(env.evidence_refs) ? (env.evidence_refs as Record<string, unknown>[]) : [];
+      if (!refs.length) continue;
+      const args = (env.request_arguments && typeof env.request_arguments === "object" ? env.request_arguments : {}) as Record<string, unknown>;
+      const method = String(args.method || "").toUpperCase();
+      const url = String(args.url || "");
+      const summary = String(env.summary || "").replace(/\s+/g, " ").slice(0, 220);
+      for (const ref of refs) {
+        const eid = String(ref.evidence_id || "");
+        if (eid && !evidenceMeta.has(eid)) {
+          evidenceMeta.set(eid, { tool_id: String(env.tool_id || ""), method, url, summary });
+        }
+      }
+    }
+  }
+  const tools = Array.from(new Set(Array.from(evidenceMeta.values()).map((m) => m.tool_id).filter(Boolean))).sort();
   const needle = query.trim().toLowerCase();
   const filtered = evidenceRefs.filter((ref) => {
     if (stageFilter !== "all" && String(ref.stage || "") !== stageFilter) return false;
     if (typeFilter !== "all" && String(ref.evidence_type || "") !== typeFilter) return false;
+    const meta = evidenceMeta.get(ref.evidence_id);
+    if (toolFilter !== "all" && String(meta?.tool_id || "") !== toolFilter) return false;
     if (needle) {
-      const haystack = [ref.evidence_id, ref.artifact_uri, ref.artifact_hash, JSON.stringify(ref.target_binding || {})].join(" ").toLowerCase();
+      const haystack = [ref.evidence_id, ref.artifact_uri, ref.artifact_hash, JSON.stringify(ref.target_binding || {}), meta?.tool_id || "", meta?.url || "", meta?.summary || ""]
+        .join(" ")
+        .toLowerCase();
       if (!haystack.includes(needle)) return false;
     }
     return true;
@@ -644,6 +674,20 @@ export function EvidenceExplorerPanel({
             ...types.map((type) => ({ value: type, label: evidenceTypeLabel(type, L) })),
           ]}
         />
+        {tools.length ? (
+          <Select
+            style={{ minWidth: 160 }}
+            value={toolFilter}
+            onChange={(value) => {
+              setToolFilter(String(value));
+              setPage(1);
+            }}
+            options={[
+              { value: "all", label: L("generated.allTools") },
+              ...tools.map((tool) => ({ value: tool, label: tool })),
+            ]}
+          />
+        ) : null}
         <Input
           allowClear
           style={{ width: 190 }}
@@ -666,6 +710,18 @@ export function EvidenceExplorerPanel({
               </div>
               <Badge tone={confidenceTone(ref.confidence)}>{Math.round(Number(ref.confidence || 0) * 100)}%</Badge>
             </div>
+            {(() => {
+              const meta = evidenceMeta.get(ref.evidence_id);
+              if (!meta) return null;
+              return (
+                <p className="evidence-ref-tool muted">
+                  <strong>{meta.tool_id || L("generated.unknownTool")}</strong>
+                  {meta.method ? ` ${meta.method}` : ""}
+                  {meta.url ? ` ${compact(meta.url, 64)}` : ""}
+                  {meta.summary ? ` - ${meta.summary}` : ""}
+                </p>
+              );
+            })()}
             <div className="evidence-ref-meta muted">
               <span>{ref.observed_at ? new Date(ref.observed_at).toLocaleString() : "-"}</span>
               <span>Evidence {compact(ref.evidence_id, 22)}</span>

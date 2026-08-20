@@ -330,7 +330,7 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                       if (["running", "waiting_worker"].includes(normalized)) return "running";
                       if (normalized === "waiting_user") return "gate";
                       if (["blocked", "deferred", "failed"].includes(normalized)) return "warn";
-                      if (["cancelled", "interrupted"].includes(normalized)) return "muted";
+                      if (["cancelled", "interrupted", "planned", "ready"].includes(normalized)) return "muted";
                       return "planned";
                     };
                     return (
@@ -491,14 +491,41 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                     </div>
                   ) : null}
                   {!materializeForSelected && !envelopeForSelected && !stageRunForSelected ? (
-                    <Empty>{L("generated.noAdvancedExecutionDetailYet")}</Empty>
+                    proofLoopTasks.some(
+                      (task: any) => !["planned", "ready"].includes(String(task.status || "").toLowerCase()),
+                    ) ? (
+                      <div className="worker-report">
+                        <div className="worker-report-head">
+                          <strong>{L("generated.agentExecutionSummary")}</strong>
+                          <Badge tone="ok">{L("generated.nodeSExecuted")}</Badge>
+                        </div>
+                        {proofLoopTasks
+                          .filter((task: any) => !["planned", "ready"].includes(String(task.status || "").toLowerCase()))
+                          .slice(0, 6)
+                          .map((task: any) => (
+                            <div className="compact-list-item" key={String(task.task_id || task.node_id)}>
+                              <p className="muted">
+                                {hostPhaseLabel(task.node_id, L)}: {hostStatusLabel(task.status, L)} ·{" "}
+                                {compact(hostNextActionSummary(task.next_action, task.node_id, L), 160)}
+                              </p>
+                              <p className="muted">
+                                {L("generated.tools.d0cfd990")} {task.tool_intent_count || 0} · {L("generated.resources")}{" "}
+                                {task.resource_read_intent_count || 0} · {L("generated.evidence.fe46ceba")}{" "}
+                                {Array.isArray(task.evidence_refs) ? task.evidence_refs.length : 0}
+                              </p>
+                            </div>
+                          ))}
+                      </div>
+                    ) : (
+                      <Empty>{L("generated.noAdvancedExecutionDetailYet")}</Empty>
+                    )
                   ) : null}
               </AdvancedSection>
             </div>
           ) : (
             <Empty>{recoveryNotice}</Empty>
           )}
-          {handoffPreview ? (
+          {handoffPreview || selectedHostRun?.handoff ? (
             <AdvancedSection
               title={L("generated.viewHostHandoffSummary")}
               className="compact-advanced"
@@ -506,7 +533,35 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
               onActiveKeyChange={(keys) => setHandoffOpen(keys.includes("content"))}
             >
               <div className="handoff-summary-view markdown-body">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{handoffPreview}</ReactMarkdown>
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  {handoffPreview ||
+                    (() => {
+                      const handoff = selectedHostRun?.handoff as
+                        | (Record<string, unknown> & {
+                            target?: Record<string, unknown>;
+                            scope_snapshot?: { allowed_roots?: string[]; risk_mode?: string };
+                            hypotheses?: Array<Record<string, unknown>>;
+                            skill_refs?: string[];
+                            evidence_refs?: unknown[];
+                          })
+                        | undefined;
+                      if (!handoff) return "";
+                      const target = handoff.target || {};
+                      const scope = handoff.scope_snapshot || {};
+                      const hyps = Array.isArray(handoff.hypotheses) ? handoff.hypotheses : [];
+                      const lines = [
+                        "## " + L("generated.viewHostHandoffSummary"),
+                        "- " + "目标" + ": " + String(target.url || target.host || target.ip || "-"),
+                        "- " + "授权范围" + ": " + ((scope.allowed_roots || []).join(", ") || "-"),
+                        "- " + "风险模式" + ": " + String(scope.risk_mode || "-"),
+                        "- " + "候选通道" + ": " + String(hyps.length),
+                        ...hyps.slice(0, 8).map((item: Record<string, unknown>) => `  - ${String(item.title || item.finding_id || "")}`),
+                        "- " + "Skills" + ": " + ((handoff.skill_refs || []).join(", ") || "-"),
+                        "- " + "证据引用" + ": " + String(Array.isArray(handoff.evidence_refs) ? handoff.evidence_refs.length : "-"),
+                      ];
+                      return lines.join("\n");
+                    })()}
+                </ReactMarkdown>
               </div>
             </AdvancedSection>
           ) : null}

@@ -271,7 +271,7 @@ function AuditReportTab({
   // first paint fast for large projects).
   const auditEventsQuery = useQuery({
     queryKey: ["reports", "audit-events", engagementId, missionId, reportScope],
-    queryFn: () => api.events(engagementId, { limit: 100 }) as Promise<EventListResponse>,
+    queryFn: () => api.events(engagementId, { limit: 500 }) as Promise<EventListResponse>,
     enabled: Boolean(engagementId),
     staleTime: 30_000,
   });
@@ -290,7 +290,7 @@ function AuditReportTab({
       />
       <ReportPanel {...({ report, responseLanguage } as ReportPanelProps)} report={report} group="audit" />
       <div className="report-audit-side">
-        <EvidenceExplorerPanel evidenceRefs={evidenceRefs} engagementId={engagementId} />
+        <EvidenceExplorerPanel evidenceRefs={evidenceRefs} engagementId={engagementId} events={auditEventsQuery.data?.events || []} />
         <AuditEventsPanel
           {...auditEventsProps}
           events={auditEventsQuery.data?.events || []}
