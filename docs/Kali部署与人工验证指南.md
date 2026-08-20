@@ -68,9 +68,22 @@
 
 参考资料目录仅用于人工查阅，不参与运行；需要进入 Knowledge 时通过 Web 上传或 URL 抓取，不直接复制到服务目录。
 
-## 6. 直接传输项目文件夹
+## 6. 代码获取与日常同步（Git 跟踪 main）
 
-推荐使用 WinSCP/SFTP 直接复制目录（保留符号链接与权限），或使用 `scp -r`。接收后检查：`configs/` 与 `skills/` 完整；`runtime/` 权限正确；`.venv` 未随传输（Kali 重建）；关键文件行尾与编码正常（UTF-8）。
+Kali 上的 `/home/kali/netsec` 是 Git 仓库，跟踪 GitHub 的 `main` 分支。Windows 侧把改动合入 main 并 push 后，Kali 直接拉取，不再逐文件 scp。
+
+```bash
+cd /home/kali/netsec
+# 首次：初始化并拉取 main（浅克隆即可）
+git init -b main
+git remote add origin git@github.com:kxahcc/NetSec_v2.git
+git fetch --depth=1 origin main
+git checkout -f -B main origin/main
+# 日常同步：Windows push main 后
+git pull --ff-only origin main
+```
+
+注意：`runtime/`、`artifacts/`、`.venv/`、`knowledge/objects/` 等由 `.gitignore` 排除，不参与 Git。首次从旧环境迁移仍可用 WinSCP/SFTP 一次性完整复制（保留符号链接与权限），但日常升级一律走 `git pull`。若工作区因手工同步产生未提交差异导致 pull 中止，先 `git stash` 或 `git reset --hard origin/main`（只覆盖跟踪文件，不影响 runtime/artifacts）。
 
 ## 7. Kali 主机建议规格
 
@@ -201,9 +214,15 @@ TEI 容器加载 `BAAI/bge-reranker-v2-m3`，监听 `127.0.0.1:8081`。首次启
 
 记录当前提交/版本、运行中的服务与端口、`runtime/config` 与 `runtime/secrets` 变更；备份 PostgreSQL 数据、Knowledge 原始对象、Evidence、已发布 Experience Skills、`runtime/state/` 与 `runtime/config`。备份后执行一次健康检查作为升级基线。
 
+### 拉取代码
+
+```bash
+cd /home/kali/netsec && git pull --ff-only origin main
+```
+
 ### 替换范围
 
-只替换代码与只读配置（`configs/`、`skills/` 按版本说明更新）；保留 `runtime/`、`knowledge/objects/` 与数据库。若升级涉及 `configs/runtime.defaults.yaml` 的默认值，先对比差异，避免覆盖 Web 已保存配置。
+`git pull` 只替换代码与只读配置（`configs/`、`skills/` 按版本说明更新）；保留 `runtime/`、`knowledge/objects/` 与数据库。若升级涉及 `configs/runtime.defaults.yaml` 的默认值，先对比差异，避免覆盖 Web 已保存配置。
 
 ### 按变更范围执行维护
 

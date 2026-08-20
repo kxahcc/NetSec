@@ -18,7 +18,7 @@
 - 双通道 Canary：≥2 个独立通道或 OOB 回调命中才确认，模型自述不作为证据；内置 HTTP/LDAP/DNS 三协议 OOB 回调服务（SSRF/XXE/盲 XSS 用 HTTP，JNDI/Log4Shell/Fastjson 用 LDAP），Agent 按漏洞类自主构造回调验证。
 - Evidence Judge 独立复核：artifact 哈希复核、canary confirmed 校验、结构化差分；单次聚焦最多 12 个证据引用，跨 Host Run 证据隔离守卫。
 - PoC 契约：每个证据升级绑定显式输入与成功判据，判据命中才升级。
-- 报告按 Mission 落库：实时摘要与持久化草稿/版本分离，过程视图不会误当最终报告。
+- 报告按 Mission 落库：实时摘要与持久化草稿/版本分离，过程视图不会误当最终报告；报告生成 Agent 基于证据生成成熟双报告（测试结果报告 / 过程审计报告），各自独立草稿→审核→定稿。
 
 **工具与情报**
 
