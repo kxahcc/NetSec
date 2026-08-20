@@ -1322,6 +1322,7 @@ tools:
       safe_mode_severity_allowlist: [info, low]
       manual_review_severity_allowlist: [info, low, medium, high]
       template_risk_preflight: dynamic_policy_decision
+      max_output_chars: 50000
 
   - id: searchsploit_lookup
     binary: searchsploit
@@ -1887,6 +1888,7 @@ tools:
     notes: SQL injection validation adapter. Pass method/data/cookie/headers so authenticated and CSRF-protected forms can be expressed; high-risk options should be explicit so PolicyEngine can classify them; safe_mode blocks target control, manual_review gates, open_mode allows scoped execution with evidence/audit.
     policy:
       command_template: [sqlmap, "-u", "{url}", "--batch", "--smart", "--level", "{level}", "--risk", "{risk}"]
+      max_output_chars: 50000
       defaults:
         level: "1"
         risk: "1"
