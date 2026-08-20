@@ -337,6 +337,42 @@ class SqlControlPlaneStore:
         )
         return self.get_engagement(engagement_id), event
 
+    def rename_engagement(
+        self,
+        engagement_id: str,
+        title: str,
+        *,
+        actor_id: str = "operator",
+        reason: str = "",
+    ) -> tuple[EngagementRecord, AgentEvent]:
+        """Persist a project title change into the stored scope snapshot.
+
+        The rename event alone is not enough: live reports and the Web project
+        list read scope_snapshot.title from the engagements table, so the
+        snapshot must be updated too or renamed projects keep their old title.
+        """
+        with self.engine.begin() as conn:
+            record = self._get_engagement(conn, engagement_id)
+            updated_snapshot = record.scope_snapshot.model_copy(update={"title": title.strip()})
+            conn.execute(
+                update(engagements)
+                .where(engagements.c.engagement_id == engagement_id)
+                .values(scope_snapshot=updated_snapshot.model_dump(mode="json"))
+            )
+        event = self.append_event(
+            engagement_id,
+            event_type="engagement.renamed",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.engagement_rename/1",
+                "engagement_id": engagement_id,
+                "title": title.strip(),
+                "actor_id": actor_id,
+                "reason": reason,
+            },
+        )
+        return self.get_engagement(engagement_id), event
+
     def delete_engagement(
         self,
         engagement_id: str,
