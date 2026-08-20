@@ -3687,6 +3687,18 @@ def _agent_is_descendant(graph: AgentGraphSnapshot, ancestor_id: str, agent_id: 
     return False
 
 
+def _report_bounded_sentences(value: Any, limit: int) -> str:
+    """Truncate at a sentence boundary instead of cutting mid-sentence."""
+    text = str(value or "").strip()
+    if len(text) <= limit:
+        return text
+    for sep in ("。", "；", ". ", "\n", " - ", "："):
+        cut = text.rfind(sep, 0, limit)
+        if cut > limit * 0.45:
+            return text[: cut + len(sep)].rstrip() + "……"
+    return text[:limit].rstrip() + "……"
+
+
 def create_app(
     *,
     store: ControlPlaneStore | None = None,
@@ -4939,7 +4951,7 @@ def create_app(
                     "content": f"Report kind: {live_report.report_kind}\nReport language: {live_report.response_language}\n\nStructured facts:\n{facts_json}",
                 },
             ]
-            result = provider.chat(messages, temperature=0.2)
+            result = provider.chat(messages, temperature=0.1)
             text = str((result.message or {}).get("content") or "").strip()
             if not text:
                 raise RuntimeError("empty narrative from LLM")
@@ -12029,8 +12041,23 @@ def create_app(
                 )
                 if len(timeline_rows) >= 24:
                     break
+        def _audit_items(section_id: str) -> list[dict[str, Any]]:
+            section = next((s for s in audit.sections if s.section_id == section_id), None)
+            if section is None:
+                return []
+            return [dict(item) for item in section.items]
+
+        audit_section_meta = [
+            {"section_id": section.section_id, "title": section.title, "item_count": len(section.items)}
+            for section in audit.sections
+        ]
+        try:
+            live_title = str(active_store.get_engagement(engagement_id).scope_snapshot.title or "").strip()
+        except Exception:  # noqa: BLE001 - title fallback is best-effort
+            live_title = ""
+        project_name = live_title or (results.title or "").replace(" 测试报告", "").replace(" Test Report", "")
         return {
-            "project_name": (results.title or "").replace(" 测试报告", "").replace(" Test Report", ""),
+            "project_name": project_name,
             "executive_summary_draft": results.executive_summary,
             "confirmed_count": len([item for item in findings if item.get("verified")]),
             "candidate_count": len([item for item in findings if not item.get("verified")]),
@@ -12051,11 +12078,14 @@ def create_app(
             "evidence_ids": list(dict.fromkeys(evidence_ids)),
             "aggregated_stats": aggregated_stats,
             "audit_metrics": dict(audit.metrics),
-            "audit_sections": [
-                {"section_id": section.section_id, "title": section.title, "item_count": len(section.items)}
-                for section in audit.sections
-            ],
+            "audit_sections": audit_section_meta,
             "timeline_rows": timeline_rows,
+            "stage_stats": _audit_items("process_stats"),
+            "host_run_rows": _audit_items("host_runs"),
+            "tool_runtime_rows": _audit_items("host_tool_runtime"),
+            "evidence_rows": _audit_items("host_evidence"),
+            "agent_action_rows": _audit_items("agent_actions"),
+            "audit_event_rows": _audit_items("audit"),
         }
 
     def _supersede_legacy_template_revisions(
@@ -12184,22 +12214,22 @@ def create_app(
 
         results_markdown = ""
         audit_markdown = ""
-        llm_generation_ok = False
         try:
             results_markdown = _report_writer_full_markdown(provider, dossier, "results")
-            audit_markdown = _report_writer_full_markdown(provider, dossier, "audit")
-            llm_generation_ok = True
+            results_note = "Report Writer Agent generated full results report (LLM)."
         except Exception as exc:  # noqa: BLE001
-            print(f"[report-writer] LLM generation failed: {type(exc).__name__}: {exc}", flush=True)
-        results_note = "Report Writer Agent generated full results report (LLM)."
-        audit_note = "Report Writer Agent generated full audit report (LLM)."
-        if not llm_generation_ok:
-            # Deterministic fact-only fallback so a large dossier never blocks
-            # the report lifecycle or produces an empty/incorrect draft.
-            results_markdown = results_markdown or _sections_markdown_fallback(results_report)
-            audit_markdown = audit_markdown or _sections_markdown_fallback(audit_report)
-            results_note = "Report Writer deterministic fallback (LLM generation failed); fact-only structured report."
-            audit_note = "Report Writer deterministic fallback (LLM generation failed); fact-only structured report."
+            print(f"[report-writer] results LLM generation failed: {type(exc).__name__}: {exc}", flush=True)
+            results_note = "Report Writer deterministic fallback (results LLM generation failed); fact-only structured report."
+        try:
+            audit_markdown = _report_writer_full_markdown(provider, dossier, "audit")
+            audit_note = "Report Writer Agent generated full audit report (LLM)."
+        except Exception as exc:  # noqa: BLE001
+            print(f"[report-writer] audit LLM generation failed: {type(exc).__name__}: {exc}", flush=True)
+            audit_note = "Report Writer deterministic fallback (audit LLM generation failed); fact-only structured report."
+        # Deterministic fact-only fallback so a failed kind never blocks the
+        # other kind or leaves an empty/incorrect draft.
+        results_markdown = results_markdown or _sections_markdown_fallback(results_report)
+        audit_markdown = audit_markdown or _sections_markdown_fallback(audit_report)
 
         results_report = _report_with_full_markdown(results_report, results_markdown)
         audit_report = _report_with_full_markdown(audit_report, audit_markdown)
@@ -12337,7 +12367,7 @@ def create_app(
                     "目标": str(item.get("target") or ""),
                     "参数": str(item.get("param") or ""),
                     "状态": status,
-                    "待验证项": str(item.get("verification_summary") or item.get("description") or "")[:240],
+                    "待验证项": _report_bounded_sentences(item.get("verification_summary") or item.get("description") or "", 240),
                 }
             return {
                 "序号": index,
@@ -12349,59 +12379,24 @@ def create_app(
                 "参数": str(item.get("param") or ""),
                 "方法": str(item.get("method") or ""),
                 "状态": status,
-                "现有描述": str(item.get("description") or "")[:300],
-                "影响": str(item.get("impact") or "")[:260],
-                "现有 PoC": str(item.get("poc") or "")[:260],
-                "现有复现": str(item.get("repro") or "")[:260],
-                "验证摘要": str(item.get("verification_summary") or "")[:360],
-                "证据说明": str(item.get("evidence_note") or "")[:200],
-                "修复建议": str(item.get("remediation") or "")[:300],
+                "现有描述": _report_bounded_sentences(item.get("description") or "", 300),
+                "影响": _report_bounded_sentences(item.get("impact") or "", 260),
+                "现有 PoC": _report_bounded_sentences(item.get("poc") or "", 260),
+                "现有复现": _report_bounded_sentences(item.get("repro") or "", 260),
+                "测试方式": str(item.get("test_tool") or ""),
+                "验证摘要": _report_bounded_sentences(item.get("verification_summary") or "", 360),
+                "证据引用": list(item.get("evidence_ids") or ())[:12],
+                "证据说明": _report_bounded_sentences(item.get("evidence_note") or "", 200),
+                "修复建议": _report_bounded_sentences(item.get("remediation") or "", 300),
             }
 
-        # Merge same-class confirmed findings (e.g. dvwa sqli + sqli blind +
-        # sqli feedback delta are one SQLi class).  A 20-entry confirmed list
-        # overflowed the prompt and made LLM generation unstable/truncated.
-        verified_findings = dossier.get("verified_findings", [])
-        confirmed_merged: dict[tuple[str, str], dict[str, Any]] = {}
-        for item in verified_findings:
-            cls = _vuln_class_for_title(str(item.get("title") or ""))
-            target = str(item.get("target") or "").split("?")[0][:80]
-            key = (cls, target)
-            if key not in confirmed_merged:
-                confirmed_merged[key] = {
-                    "title": f"{cls}（{target or '目标'}）",
-                    "category": str(item.get("category_label") or item.get("category") or ""),
-                    "cwe": str(item.get("cwe") or ""),
-                    "risk_level": str(item.get("risk_level") or ""),
-                    "target": target,
-                    "param": str(item.get("param") or ""),
-                    "method": str(item.get("method") or ""),
-                    "verified": True,
-                    "description": str(item.get("description") or "")[:240],
-                    "impact": str(item.get("impact") or "")[:220],
-                    "poc": str(item.get("poc") or "")[:220],
-                    "repro": str(item.get("repro") or "")[:220],
-                    "verification_summary": str(item.get("verification_summary") or "")[:260],
-                    "evidence_note": str(item.get("evidence_note") or "")[:160],
-                    "remediation": str(item.get("remediation") or "")[:260],
-                }
-            else:
-                row = confirmed_merged[key]
-                summary = str(item.get("verification_summary") or "")
-                if summary and summary not in row["verification_summary"]:
-                    row["verification_summary"] = (row["verification_summary"] + "；" + summary)[:340]
-                evidence = str(item.get("evidence_note") or "")
-                if evidence and evidence not in row["evidence_note"]:
-                    row["evidence_note"] = (row["evidence_note"] + "；" + evidence)[:240]
-                poc = str(item.get("poc") or "")
-                if poc and poc not in row["poc"]:
-                    row["poc"] = (row["poc"] + "；" + poc)[:320]
-                repro = str(item.get("repro") or "")
-                if repro and repro not in row["repro"]:
-                    row["repro"] = (row["repro"] + "；" + repro)[:320]
+        # Pass each confirmed finding individually with its full fields
+        # (evidence ids, target, param, method). Class-level merging produced
+        # generic titles like "其他（目标）" and dropped evidence refs.
+        verified_findings = dossier.get("verified_findings") or []
         confirmed = [
             _finding_readable(item, index)
-            for index, item in enumerate(confirmed_merged.values(), start=1)
+            for index, item in enumerate(verified_findings, start=1)
         ]
         candidates = [
             _finding_readable(item, index, candidate=True)
@@ -12440,215 +12435,224 @@ def create_app(
     def _readable_audit_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
         metrics = dossier.get("audit_metrics", {})
         stats = dossier.get("aggregated_stats", {})
+        stage_stats = dossier.get("stage_stats") or []
+        timeline = dossier.get("timeline_rows") or []
+        host_runs = dossier.get("host_run_rows") or []
+        evidence_rows = dossier.get("evidence_rows") or []
+        agent_actions = dossier.get("agent_action_rows") or []
         return {
             "项目名": dossier.get("project_name", ""),
-            "目标数": int(metrics.get("asset_count") or 0),
-            "发现数": int(metrics.get("candidate_finding_count") or 0),
-            "证据数": int(metrics.get("evidence_ref_count") or 0),
-            "模型调用数": int(stats.get("model_call_count") or 0),
-            "工具调用数": int(stats.get("tool_call_count") or 0),
-            "Token 总量": int(stats.get("total_tokens") or 0),
-            "缓存命中率": f"{float(stats.get('cache_hit_rate') or 0) * 100:.1f}%",
-            "关键时间线": dossier.get("timeline_rows", [])[:24],
-            "阶段单元": dossier.get("audit_sections", []),
+            "基础指标": {
+                "目标数": int(metrics.get("asset_count") or 0),
+                "确认发现数": int(dossier.get("confirmed_count") or 0),
+                "候选发现数": int(dossier.get("candidate_count") or 0),
+                "证据数": int(metrics.get("evidence_ref_count") or 0),
+                "Host 运行数": int(metrics.get("host_run_count") or 0),
+                "运行状态": str(metrics.get("completed_host_run_count") or 0) + " 完成",
+            },
+            "模型与成本": {
+                "模型调用数": int(stats.get("model_call_count") or 0),
+                "完成调用": int(stats.get("completed_calls") or 0),
+                "失败调用": int(stats.get("failed_calls") or 0),
+                "工具调用数": int(stats.get("tool_call_count") or 0),
+                "Token 总量": int(stats.get("total_tokens") or 0),
+                "缓存命中 Token": int(stats.get("cached_prompt_tokens") or 0),
+                "未命中 Token": int(stats.get("uncached_prompt_tokens") or 0),
+                "缓存命中率": f"{float(stats.get('cache_hit_rate') or 0) * 100:.1f}%",
+            },
+            "分阶段模型与工具统计": [
+                {
+                    "阶段": str(item.get("stage") or item.get("stage_id") or ""),
+                    "模型调用": int(item.get("model_call_count") or 0),
+                    "完成": int(item.get("completed_calls") or 0),
+                    "失败": int(item.get("failed_calls") or 0),
+                    "Token": int(item.get("total_tokens") or 0),
+                    "缓存命中": int(item.get("cached_prompt_tokens") or 0),
+                    "工具调用": int(item.get("tool_call_count") or 0),
+                }
+                for item in stage_stats
+            ],
+            "执行时间线（按阶段汇总）": [
+                {
+                    "阶段": str(item.get("阶段") or item.get("node") or ""),
+                    "推进次数": int(item.get("推进次数") or item.get("count") or 0),
+                    "状态分布": str(item.get("状态分布") or item.get("statuses") or ""),
+                    "起止": str(item.get("起止") or ""),
+                    "耗时": str(item.get("耗时") or item.get("duration") or ""),
+                }
+                for item in timeline
+            ],
+            "Host 运行记录": [
+                {
+                    "run_id": str(item.get("run_id") or ""),
+                    "状态": str(item.get("status") or ""),
+                    "目标": str(item.get("target") or ""),
+                    "Token 总量": int(item.get("llm_total_tokens") or 0),
+                    "执行入口": str(item.get("graph_entrypoint") or ""),
+                    "证据同步数": int(item.get("evidence_sync_count") or 0),
+                }
+                for item in host_runs
+            ],
+            "证据与产物": [
+                {
+                    "run_id": str(item.get("run_id") or ""),
+                    "证据引用数": int(item.get("evidence_ref_count") or 0),
+                    "产物数": int(item.get("artifact_count") or 0),
+                    "检查点数": int(item.get("checkpoint_count") or 0),
+                    "快照正常": bool(item.get("snapshot_ok")),
+                    "最新摘要": _report_bounded_sentences(item.get("latest_recap_headline") or "", 200),
+                }
+                for item in evidence_rows
+            ],
+            "Agent 动作": [
+                {
+                    "类型": str(item.get("action_type") or ""),
+                    "状态": str(item.get("status") or ""),
+                    "风险": str(item.get("risk") or ""),
+                    "建议操作": _report_bounded_sentences(item.get("operator_action") or "", 200),
+                }
+                for item in agent_actions
+            ],
+            "审计事件数": int(metrics.get("event_count") or 0),
         }
-
-    def _findings_section_markdown(dossier: dict[str, Any]) -> str:
-        """Deterministic Chinese findings block (已确认漏洞 + 候选发现与观察).
-
-        The Report Writer LLM is only asked to write the narrative sections
-        around this block; the block itself is generated from structured facts
-        so confirmed findings can never be lost, merged away or demoted by an
-        unstable model output."""
-        lines: list[str] = ["### 已确认漏洞", ""]
-        verified = dossier.get("verified_findings") or []
-        for index, item in enumerate(verified, start=1):
-            title = str(item.get("title") or f"已确认漏洞 {index}")
-            lines.append(f"#### {index}. {title}")
-            lines.append("")
-            for key, label in (
-                ("risk_level", "风险等级"),
-                ("category_label", "类别"),
-                ("cwe", "CWE"),
-                ("target", "目标"),
-                ("param", "参数"),
-                ("method", "方法"),
-                ("description", "影响/描述"),
-                ("poc", "PoC"),
-                ("repro", "复现"),
-                ("verification_summary", "证据说明"),
-                ("remediation", "修复建议"),
-            ):
-                value = str(item.get(key) or "").strip()
-                if value and value.lower() != "none":
-                    lines.append(f"- **{label}**：{value}")
-            lines.append("")
-        lines.append("### 候选发现与观察")
-        lines.append("")
-        candidates = dossier.get("candidate_findings") or []
-        for index, item in enumerate(candidates, start=1):
-            title = str(item.get("title") or f"候选 {index}")
-            lines.append(f"#### {index}. {title}")
-            lines.append("")
-            for key, label in (
-                ("risk_level", "风险等级"),
-                ("category_label", "类别"),
-                ("target", "目标"),
-                ("param", "参数"),
-                ("verification_summary", "待验证项"),
-                ("remediation", "修复建议"),
-            ):
-                value = str(item.get(key) or "").strip()
-                if value and value.lower() != "none":
-                    lines.append(f"- **{label}**：{value}")
-            lines.append("")
-        return "\n".join(lines).replace("\n{3,}", "\n\n").strip()
 
     def _report_writer_full_markdown(provider: Any, dossier: dict[str, Any], kind: str) -> str:
+        """One-shot mature report generation by the Report Writer Agent.
+
+        The agent gets a role/system prompt (report schema + writing rules) and
+        a complete factual dossier. It writes the FULL report markdown itself,
+        including the per-finding entries. The system only runs lightweight
+        feedback validation:
+          1. required sections exist,
+          2. no internal identifiers leak,
+          3. cited evidence ids are real (no fabrication),
+          4. if the agent self-reports coverage, it must match the facts.
+        Missing/fabricated items are fed back to the agent; no fragile title
+        counting or regex item counting is used.
+        """
+        evidence_set = {str(item) for item in (dossier.get("evidence_ids") or ()) if str(item)}
+        confirmed_total = len(dossier.get("verified_findings") or [])
+        candidate_total = len(dossier.get("candidate_findings") or [])
+
         if kind == "results":
             system = (
-                "You are the narrative writer of a penetration-test report. Produce the NARRATIVE "
-                "sections in Simplified Chinese Markdown, exactly in this order (do NOT write the "
-                "vulnerability findings section; the system appends it verbatim afterwards): "
-                "## 执行摘要, ## 范围与授权, ## 测试方法与限制, ## 判定反馈, ## 修复建议汇总. "
-                "In 执行摘要, include a severity count (critical/high/medium/low/info) from the 风险统计 facts; never invent counts. "
-                "In 测试方法与限制, describe the black-box methods, tools, OOB channels and quotas from dossier facts, and list assumptions/limits "
-                "(e.g., unverified candidates, no credentials) without inventing details. "
-                "In 判定反馈, summarize the proof/judgement facts (proof channels, submission attempts, machine verdicts) in Chinese. "
-                "In 修复建议汇总, prioritize remediation across the confirmed/candidate findings from the facts. "
-                "Rules: write for business/operations readers; use ONLY dossier facts; never invent findings, "
-                "severities, PoCs or evidence; do NOT show internal identifiers (finding_id, evidence_id, "
-                "task_id, eng_..., host_stage..., reportdoc_, mission_, conversation_id, rpt_); do NOT mention "
-                "internal tool names such as cve_lookup or tool_id; avoid log-like tables; keep technical terms "
-                "such as CWE, PoC, HTTP methods in English where conventional. "
-                "If an English verification conclusion exists in the dossier, translate and summarize it in "
-                "Chinese instead of quoting it verbatim. "
-                "If a source finding record has an obviously low raw risk level (info) but the verification "
-                "evidence shows a confirmed exploitable issue, use professional judgement to raise the "
-                "severity in 执行摘要 and briefly note the basis."
+                "你是资深渗透测试报告撰写者。请基于提供的事实上下文，一次性输出一份完整、专业、面向"
+                "业务/运维读者的中文测试结果报告（Markdown）。\n"
+                "第一行必须是 `# <项目名> 测试报告`，随后依次包含：\n"
+                "## 执行摘要\n## 范围与授权\n## 测试方法与限制\n## 判定反馈\n"
+                "## 漏洞发现\n## 修复建议汇总\n\n"
+                "### 漏洞发现章节要求\n"
+                "在 `## 漏洞发现` 下用 `### 已确认漏洞` 与 `### 候选发现与观察` 组织。"
+                f"事实上下文中共有 {confirmed_total} 条已确认发现、{candidate_total} 条候选发现，必须全部写入，"
+                "不得合并、省略或降级。每条发现请包含完整字段：\n"
+                "```\n#### <序号>. <标题>\n- **风险等级**：<critical/high/medium/low/info>\n"
+                "- **类别**：<类别中文>\n- **CWE**：CWE-xxx\n- **目标**：<URL>\n"
+                "- **参数**：<参数或 ->\n- **方法**：<GET/POST/...>\n"
+                "- **影响/描述**：<2-4 句专业中文说明，基于事实>\n- **PoC**：<请求/命令要点>\n"
+                "- **复现步骤**：<可执行步骤>\n- **测试方式**：<工具/验证级别>\n"
+                "- **证据引用**：<事实中该发现的证据 id，无则为 ->\n- **修复建议**：<面向运维的中文建议>\n```\n"
+                "标题可改写得更专业，但不得改变发现本身；证据引用必须使用事实中给出的 id。\n"
+                "输出末尾添加一行 HTML 注释自报覆盖：`<!-- coverage: confirmed=<已写入条数> candidate=<已写入条数> -->`。\n\n"
+                "### 写作规则\n"
+                "- 以简体中文为主，保留 CWE、PoC、HTTP 方法等约定英文术语；\n"
+                "- 只能使用提供的事实；可以润色影响描述与修复建议，但不得编造漏洞、风险等级、PoC 或证据；\n"
+                "- 禁止出现内部标识符：finding_id、evidence_id、task_id、eng_、host_stage、reportdoc_、"
+                "mission_、conversation_id、rpt_、tool_id、cve_lookup、proof_refs、evidence_refs 等；\n"
+                "- 执行摘要需包含风险统计（critical/high/medium/low/info）与最重要的结论；\n"
+                "- 判定反馈：配置了证明通道则说明提交记录与判定结果；未配置时明确写“未配置证明通道，无提交记录”。"
             )
-            findings_block = _findings_section_markdown(dossier)
-            user = "可用事实（请只使用这些内容）：\n" + _json_dumps_readable(_readable_results_dossier(dossier))
-            required = ["## 执行摘要", "## 范围与授权", "## 测试方法与限制", "## 判定反馈", "## 修复建议汇总"]
-            findings_titles = tuple(
-                line.strip()
-                for line in findings_block.splitlines()
-                if line.strip().startswith("#### ")
-            )
+            user = "完整事实上下文（请据此生成完整测试结果报告，不要遗漏任何发现）：\n" + _json_dumps_readable(_readable_results_dossier(dossier))
+            required = [
+                "## 执行摘要", "## 范围与授权", "## 测试方法与限制",
+                "## 判定反馈", "## 漏洞发现", "## 修复建议汇总",
+            ]
         else:
             system = (
-                "You are the audit report writer of a security assessment platform. Produce a COMPLETE "
-                "process-audit report in Simplified Chinese Markdown with exactly these sections in order: "
-                "## 过程概述, ## 执行时间线, ## 模型与成本, "
-                "## 证据与产物. Use ONLY the supplied metrics and facts; write for "
-                "operations/audit readers; do NOT show internal identifiers (task_id, eng_..., "
-                "host_stage..., reportdoc_, mission_, conversation_id, rpt_, artifact absolute paths); avoid log-like tables. "
-                "In 执行时间线, use the 关键时间线 facts to list the main milestones (时间、阶段、状态) as a readable Chinese list; "
-                "if the timeline facts are empty, describe the phase summaries instead. Do not expose internal node ids."
+                "你是安全评估平台的过程审计报告撰写者。请基于提供的过程事实，一次性输出一份完整、人类可读的"
+                "中文过程审计报告（Markdown）。\n"
+                "第一行必须是 `# <项目名> 过程审计报告`，随后依次包含：\n"
+                "## 过程概述\n## 执行时间线\n## 模型与成本\n## 工具调用统计\n"
+                "## 证据与产物\n## Host 运行记录\n## Agent 动作与审计事件\n\n"
+                "### 格式要求\n"
+                "- 过程概述：用一段中文说明目标、范围、Host 运行结果、模型/工具/token 总量、证据与审计规模；\n"
+                "- 执行时间线：按“阶段汇总”事实逐条列出（阶段、推进次数、状态分布、耗时），不要暴露内部节点 id；\n"
+                "- 模型与成本、工具调用统计：用 Markdown 表格呈现（阶段、模型调用、完成/失败、Token、缓存命中、工具调用）；\n"
+                "- 证据与产物、Host 运行记录：用可读表格/列表；Agent 动作用简短列表；\n"
+                "- 只能使用提供的事实，不得编造指标；不得出现日志式堆砌或原始 JSON。\n"
+                "- 禁止出现内部标识符：task_id、eng_、host_stage、reportdoc_、mission_、conversation_id、rpt_、artifact 绝对路径等。"
             )
-            user = "可用过程事实：\n" + _json_dumps_readable(_readable_audit_dossier(dossier))
-            required = ["## 过程概述", "## 执行时间线", "## 模型与成本", "## 证据与产物"]
-        import re as _re
-        # Deduplicate confirmed findings by vulnerability class so the LLM can
-        # merge same-class entries (e.g. dvwa sqli + sqli blind + sqli feedback
-        # delta are one SQLi class) while still covering every class.
-        _VULN_CLASS_KEYWORDS = {
-            "sql": "SQL注入",
-            "sqli": "SQL注入",
-            "xss": "XSS",
-            "command": "命令注入",
-            "cmd": "命令注入",
-            "lfi": "LFI",
-            "upload": "文件上传",
-            "csrf": "CSRF",
-            "credential": "默认凭据",
-            "creds": "默认凭据",
-            "config": "配置泄露",
-            "phpinfo": "phpinfo 泄露",
-            "login": "登录/会话",
-            "session": "登录/会话",
-            "plaintext": "明文传输",
-            "header": "安全头缺失",
-            "banner": "版本披露",
-        }
-        verified_findings = dossier.get("verified_findings") or []
-        confirmed_classes: set[str] = set()
-        for item in verified_findings:
-            title = str(item.get("title") or "").lower()
-            matched = next((label for token, label in _VULN_CLASS_KEYWORDS.items() if token in title), "其他")
-            confirmed_classes.add(matched)
-        expected_confirmed = max(1, len(confirmed_classes))
-        required_confirmed = max(1, int(round(len(confirmed_classes) * 0.8)))
-        _confirmed_titles: tuple[str, ...] = ()
+            user = "完整过程事实（请据此生成完整过程审计报告）：\n" + _json_dumps_readable(_readable_audit_dossier(dossier))
+            required = [
+                "## 过程概述", "## 执行时间线", "## 模型与成本", "## 工具调用统计",
+                "## 证据与产物", "## Host 运行记录", "## Agent 动作与审计事件",
+            ]
+
+        forbidden = (
+            "finding_id", "task_id", "host_stage", "eng_", "reportdoc_", "mission_",
+            "conversation_id", "rpt_", "cve_lookup", "tool_id", "proof_refs",
+            "evidence_refs", "confirmed_finding_count", "candidate_finding_count",
+            "thought_summary", "execution_envelope",
+        )
 
         def _validate(markdown: str) -> None:
+            import re as _re
             if not markdown:
-                raise ValueError("empty report markdown")
+                raise ValueError("报告为空，请重新生成完整报告")
             for section in required:
                 if section not in markdown:
-                    raise ValueError(f"missing required section {section}")
-            forbidden = ("finding_id", "evidence_id", "task_id", "host_stage", "eng_", "reportdoc_", "mission_", "conversation_id", "rpt_", "cve_lookup", "tool_id", "proof_refs", "evidence_refs", "confirmed_finding_count", "candidate_finding_count")
+                    raise ValueError(f"缺少必需章节 {section}，请补全后重新输出完整报告")
             for token in forbidden:
                 if token in markdown:
-                    raise ValueError(f"internal identifier leaked in report: {token}")
-            # Confirmed-finding coverage: the LLM must list the confirmed
-            # classes (Reg-03 truncated the user context and only surfaced two
-            # confirmed entries while SQLi/command injection were demoted to
-            # candidates).  Count entries between 已确认漏洞 and 候选 blocks,
-            # tolerating several common list formats.
-            if expected_confirmed > 0:
-                confirmed_block = markdown.split("### 已确认漏洞", 1)[1] if "### 已确认漏洞" in markdown else ""
-                confirmed_block = confirmed_block.split("### 候选发现与观察", 1)[0]
-                item_count = len(_re.findall(r"^####\s", confirmed_block, _re.M))
-                if item_count == 0:
-                    item_count = len(_re.findall(r"^###\s*[0-9]+\.", confirmed_block, _re.M))
-                if item_count == 0:
-                    item_count = len(_re.findall(r"^\*\*[0-9]+\.", confirmed_block, _re.M))
-                if item_count == 0:
-                    item_count = len(_re.findall(r"^[-*]\s*\*\*[0-9]+\.", confirmed_block, _re.M))
-                if item_count < required_confirmed:
+                    raise ValueError(f"报告中泄露内部标识符：{token}，请移除后重新输出")
+            cited = set(_re.findall(r"ev_tool_[A-Za-z0-9_]+", markdown))
+            cited.update(_re.findall(r"evidence_[A-Za-z0-9_]+", markdown))
+            fake = sorted(cid for cid in cited if cid not in evidence_set)
+            if fake:
+                raise ValueError(
+                    "报告引用了不存在于事实上下文的证据 id：" + "、".join(fake[:8]) +
+                    "，请只使用“证据引用”字段中的 id"
+                )
+            if kind == "results":
+                m = _re.search(
+                    r"<!--\s*coverage:\s*confirmed=(\d+)\s+candidate=(\d+)\s*-->",
+                    markdown,
+                )
+                if m and (int(m.group(1)) != confirmed_total or int(m.group(2)) != candidate_total):
                     raise ValueError(
-                        f"confirmed findings incomplete: expected {required_confirmed} classes (of {expected_confirmed}), got {item_count} entries"
+                        f"自报覆盖与实际不符：事实为已确认 {confirmed_total}、候选 {candidate_total}，"
+                        f"报告自报已确认 {m.group(1)}、候选 {m.group(2)}，请补全后重新输出完整报告"
                     )
-            # The deterministic findings block must be embedded verbatim: every
-            # confirmed title from the system-generated block has to appear in
-            # the final markdown.
-            for title in _confirmed_titles:
-                if title not in markdown:
-                    raise ValueError(f"confirmed finding title missing from report: {title}")
 
         last_error = ""
         for attempt in range(3):
-            # Keep the dossier JSON complete: truncating it (previously 12000)
-            # corrupted the JSON and the model stopped emitting confirmed
-            # findings.  DeepSeek-class contexts handle ~40K chars fine; only
-            # guard against pathological inputs.
             effective_user = user
             if len(effective_user) > 60000:
                 effective_user = effective_user[:60000]
             if last_error:
-                effective_user += (
-                    f"\n\n上一轮生成未通过校验：{last_error}。"
-                    "请重新生成完整报告：已确认漏洞必须逐条列出全部条目，不得合并、省略或降级为候选。"
-                )
+                effective_user += "\n\n上一轮未通过校验：" + last_error + "。请修正后重新输出完整报告。"
             messages = [
                 {"role": "system", "content": system},
                 {"role": "user", "content": effective_user},
             ]
-            result = provider.chat(messages, temperature=0.2)
+            try:
+                result = provider.chat(messages, temperature=0.1)
+            except Exception as exc:  # noqa: BLE001 - provider failure is retried
+                last_error = f"模型调用失败：{type(exc).__name__}: {exc}"
+                continue
             markdown = str((result.message or {}).get("content") or "").strip()
-            if kind == "results" and markdown:
-                title = dossier.get("project_name") or "安全评估报告"
-                markdown = f"# {title}\n\n{markdown}\n\n## 漏洞发现\n\n{findings_block}"
             try:
                 _validate(markdown)
+                print(
+                    f"[report-writer] {kind} OK attempt={attempt} md_chars={len(markdown)}",
+                    flush=True,
+                )
                 return markdown
-            except ValueError as exc:  # noqa: BLE001 - retried below
+            except ValueError as exc:  # noqa: BLE001 - feedback loop
                 last_error = str(exc)
         if markdown:
             print(
-                f"[report-writer] generation failed after retries: {last_error}; "
-                f"last markdown head: {markdown[:240]!r}",
+                f"[report-writer] {kind} generation failed after retries: {last_error}; "
+                f"head: {markdown[:160]!r}",
                 flush=True,
             )
         raise ValueError(f"report generation failed after retries: {last_error}")
@@ -12710,13 +12714,19 @@ def create_app(
 
     def _report_with_full_markdown(report: EngagementReportResponse, markdown: str) -> EngagementReportResponse:
         first_line = ""
+        title = str(report.title or "")
         for line in markdown.splitlines():
             stripped = line.strip()
-            if stripped and not stripped.startswith("#"):
+            if not stripped:
+                continue
+            if stripped.startswith("# ") and not stripped.startswith("## "):
+                title = stripped[2:].strip()
+                continue
+            if not first_line:
                 first_line = stripped
-                break
         return report.model_copy(
             update={
+                "title": title,
                 "sections": (),
                 "narrative": "",
                 "executive_summary": first_line[:600],
@@ -14389,25 +14399,19 @@ def create_app(
         title: str = Query(min_length=1, max_length=200),
         actor_id: str = Query(default="operator", min_length=1, max_length=120),
     ) -> EngagementResponse:
-        record = active_store.get_engagement(engagement_id)
         if not title.strip():
             raise ContractViolation("engagement title must not be empty")
         engagements_view_cache.invalidate()
         missions_view_cache.invalidate()
-        active_store.append_event(
+        record, _event = active_store.rename_engagement(
             engagement_id,
-            event_type="engagement.renamed",
-            actor=actor_id,
-            payload={
-                "schema_version": "netsec.engagement_rename/1",
-                "engagement_id": engagement_id,
-                "title": title.strip(),
-                "actor_id": actor_id,
-            },
+            title,
+            actor_id=actor_id,
+            reason="rename engagement from Web UI/API",
         )
         return EngagementResponse(
             engagement_id=record.engagement_id,
-            scope_snapshot=record.scope_snapshot.model_copy(update={"title": title.strip()}),
+            scope_snapshot=record.scope_snapshot,
             created_at=record.created_at,
             demo_mode=record.demo_mode,
         )

@@ -1008,6 +1008,14 @@ def _candidate_finding_row(
 
 def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) -> dict[str, Any]:
     category = str(row.get("category") or "")
+    channel = str(row.get("channel") or "")
+    tool_map = {
+        "l3_candidate": "L3 候选验证",
+        "command_primitive": "命令原语验证",
+        "l4_control": "L4 控制验证",
+        "l5_impact": "L5 影响验证",
+    }
+    test_tool = tool_map.get(channel, "Host 验证")
     return {
         "finding_id": str(row.get("finding_id") or ""),
         "title": str(row.get("title") or ""),
@@ -1019,17 +1027,17 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
         "target": str(row.get("target") or ""),
         "param": str(row.get("param") or ""),
         "method": str(row.get("method") or ""),
-        "description": _compact_text(str(row.get("summary") or ""), 220),
+        "description": _bounded_sentences(str(row.get("summary") or ""), 600),
         "impact": _impact_for_category(category, response_language),
         "poc": str(row.get("poc") or ""),
         "repro": str(row.get("repro") or ""),
-        "test_tool": "",
-        "test_command": "",
+        "test_tool": test_tool,
+        "test_command": str(row.get("repro") or ""),
         "remediation": _remediation_for_category(category, response_language),
-        "evidence_ids": list(_strings_from_any(row.get("evidence_refs"))),
-        "artifact_uris": list(_strings_from_any(row.get("artifact_uris"))),
+        "evidence_ids": list(dict.fromkeys(_strings_from_any(row.get("evidence_refs")))),
+        "artifact_uris": list(dict.fromkeys(_strings_from_any(row.get("artifact_uris")))),
         "verified": True,
-        "host_proof_refs": list(_strings_from_any(row.get("proof_refs"))),
+        "host_proof_refs": list(dict.fromkeys(_strings_from_any(row.get("proof_refs")))),
     }
 
 
@@ -1095,14 +1103,59 @@ def _process_timeline_section(events: tuple[AgentEvent, ...]) -> ReportSection:
     if not rows:
         return ReportSection(
             section_id="process_timeline",
-            title="过程时间线" if False else "Process timeline",
+            title="执行时间线" if False else "Process timeline",
             summary="No stage timeline events recorded yet.",
+        )
+    status_zh = {
+        "waiting_worker": "等待执行",
+        "running": "执行中",
+        "completed": "完成",
+        "repairing": "修复中",
+        "deferred": "延迟",
+        "blocked": "受阻",
+        "failed": "失败",
+    }
+    grouped: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for row in rows:
+        node = str(row.get("node") or "未知阶段")
+        if node not in grouped:
+            order.append(node)
+            grouped[node] = {"node": node, "count": 0, "statuses": {}, "first": row["observed_at"], "last": row["observed_at"]}
+        item = grouped[node]
+        item["count"] += 1
+        status = str(row.get("status") or "")
+        item["statuses"][status] = item["statuses"].get(status, 0) + 1
+        if row["observed_at"] < item["first"]:
+            item["first"] = row["observed_at"]
+        if row["observed_at"] > item["last"]:
+            item["last"] = row["observed_at"]
+    out: list[dict[str, Any]] = []
+    for node in order:
+        item = grouped[node]
+        statuses = "；".join(f"{status_zh.get(k, k)}×{v}" for k, v in sorted(item["statuses"].items()))
+        duration_s = 0
+        try:
+            from datetime import datetime
+            t0 = datetime.fromisoformat(item["first"])
+            t1 = datetime.fromisoformat(item["last"])
+            duration_s = max(0, int((t1 - t0).total_seconds()))
+        except Exception:
+            pass
+        out.append(
+            {
+                "阶段": node,
+                "推进次数": item["count"],
+                "状态分布": statuses,
+                "起止": f"{item['first'][11:19]} → {item['last'][11:19]}",
+                "耗时": f"{duration_s // 60} 分 {duration_s % 60} 秒",
+            }
         )
     return ReportSection(
         section_id="process_timeline",
-        title="Process timeline",
-        summary="Host stage advancement timeline (node, status and executed node ids).",
-        items=_bounded_items(tuple(rows[:40])),
+        title="执行时间线",
+        summary="Host 各阶段推进次数、状态分布与耗时（按节点汇总）。",
+        items=_bounded_items(tuple(out)),
     )
 
 
@@ -1145,49 +1198,253 @@ def _finding_section(
     )
 
 
+def _derive_host_finding_category(label: str, summary: str = "") -> str:
+    """Derive a category token for host validation rows that did not match an
+    ASM candidate, so the report never falls back to '其他' for a confirmed
+    finding. Only the proof label is used; the turn summary is shared across
+    many findings and would misclassify them (e.g. an exec finding whose
+    generic summary mentions sqli)."""
+    hay = str(label or "").lower()
+    for token, category in (
+        ("sqli", "sqli"),
+        ("sql", "sqli"),
+        ("xss", "xss"),
+        ("exec", "command_injection"),
+        ("command", "command_injection"),
+        ("cmd", "command_injection"),
+        ("rce", "command_injection"),
+        ("upload", "upload"),
+        ("lfi", "lfi"),
+        ("csrf", "csrf"),
+        ("config", "info_disclosure"),
+        ("backup", "info_disclosure"),
+        ("credential", "default_credential"),
+        ("creds", "default_credential"),
+        ("password", "default_credential"),
+        ("phpinfo", "info_disclosure"),
+        ("banner", "info_disclosure"),
+        ("version", "info_disclosure"),
+        ("autoindex", "info_disclosure"),
+        ("directory listing", "info_disclosure"),
+        ("header", "security_misconfiguration"),
+        ("hsts", "security_misconfiguration"),
+        ("csp", "security_misconfiguration"),
+        ("plaintext", "security_misconfiguration"),
+        ("session", "auth"),
+        ("login", "auth"),
+        ("setup", "access_control"),
+    ):
+        if token in hay:
+            return category
+    return "unverified"
+
+
+def _derive_host_finding_risk(channel: str, category: str) -> str:
+    """Risk fallback for host-validated rows without a matched candidate."""
+    if channel in {"l5_impact", "l4_control", "command_primitive"}:
+        if category in {"command_injection", "sqli", "upload", "lfi"}:
+            return "high"
+        if category in {"xss", "default_credential", "access_control"}:
+            return "medium"
+        return "low"
+    return "low"
+
+
+def _bounded_sentences(text: str, limit: int) -> str:
+    """Truncate at a sentence boundary instead of cutting mid-sentence."""
+    text = str(text or "").strip()
+    if len(text) <= limit:
+        return text
+    for sep in ("。", "；", "；", ". ", "\n", " - ", "："):
+        cut = text.rfind(sep, 0, limit)
+        if cut > limit * 0.45:
+            return text[: cut + len(sep)].rstrip() + "……"
+    return text[:limit].rstrip() + "……"
+
+
+def _parse_proof_ref(raw_ref: Any) -> dict[str, str]:
+    """Normalize a proof ref that may be a dict, a Python-repr dict string
+    (e.g. "{'id': 'command_primitive:...', 'proof_type': 'readback', ...}"),
+    or a plain string. Returns clean id/proof_type/note/evidence_ref."""
+    if isinstance(raw_ref, dict):
+        item = raw_ref
+    elif isinstance(raw_ref, str) and raw_ref.strip().startswith("{"):
+        try:
+            import ast
+            parsed = ast.literal_eval(raw_ref)
+            item = parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            item = {}
+    else:
+        item = {}
+    ref = str(raw_ref.get("id") or raw_ref.get("ref") or "").strip() if isinstance(raw_ref, dict) else str(raw_ref).strip()
+    if item:
+        ref = str(item.get("id") or item.get("ref") or ref).strip()
+    return {
+        "id": ref,
+        "proof_type": str(item.get("proof_type") or "").strip(),
+        "note": str(item.get("note") or "").strip(),
+        "evidence_ref": str(item.get("evidence_ref") or "").strip(),
+        "target": str(item.get("target") or "").strip(),
+    }
+
+
 def _host_validation_findings(
     events: tuple[AgentEvent, ...],
     candidate_findings: tuple[Any, ...] = (),
 ) -> tuple[dict[str, Any], ...]:
     """Extract Stage 2 validated proof refs (L3/command primitive/L4/L5) from
     tool-loop turns so a successful Host run surfaces its verified findings
-    in the report instead of only showing Stage 1 candidates."""
+    in the report instead of only showing Stage 1 candidates.
 
+    Rows are grouped by matched candidate finding (or readable proof label)
+    so one finding never repeats the same generic turn summary 5+ times and
+    every row carries a complete field set for the mature report template.
+    """
     seen_refs: set[str] = set()
-    items: list[dict[str, Any]] = []
+    raw: list[dict[str, Any]] = []
     for event in events:
         if event.event_type != "agent_runtime.tool_loop_turn_recorded":
             continue
         payload = event.payload if isinstance(event.payload, dict) else {}
         metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
         summary = _clean_host_validation_summary(str(payload.get("summary") or payload.get("thought_summary") or ""))
+        # Only proof-loop refs (command primitive / L4 / L5) become confirmed
+        # findings; l3_candidate_refs are hypotheses already covered by the
+        # candidate section and would otherwise surface as zero-evidence
+        # "confirmed" noise.
         for key in (
-            "l3_candidate_refs",
             "command_primitive_refs",
             "l4_control_refs",
             "l5_impact_refs",
         ):
-            for ref in _strings_from_any(metadata.get(key) or ()):
-                if not ref or ref in seen_refs or str(ref).strip().lower() == "none":
+            for raw_ref in (metadata.get(key) or ()):
+                parsed = _parse_proof_ref(raw_ref)
+                ref = parsed["id"]
+                proof_type = parsed["proof_type"]
+                note = parsed["note"]
+                ref_evidence = _strings_from_any((parsed["evidence_ref"],)) if parsed["evidence_ref"] else ()
+                if not ref or ref in seen_refs or ref.lower() == "none":
                     continue
                 seen_refs.add(ref)
-                # One row per ref: a single turn can carry several L4/L5 refs
-                # (e.g. sqli-feedback-delta AND cmd-inject-feedback-delta) and
-                # merging them into one row dropped every ref after the first
-                # candidate match from the report.
                 row: dict[str, Any] = {
                     "task_id": str(payload.get("task_id") or ""),
                     "status": str(payload.get("status") or ""),
                     "channel": key[:-5],
                     "proof_refs": [ref],
-                    "evidence_refs": _strings_from_any(payload.get("evidence_ref_ids") or payload.get("evidence_refs")),
+                    "proof_type": proof_type,
+                    "note": note,
+                    "ref_target": parsed["target"],
+                    "evidence_refs": list(dict.fromkeys((*ref_evidence, *_strings_from_any(payload.get("evidence_ref_ids") or payload.get("evidence_refs"))))),
                     "artifact_uris": _strings_from_any(payload.get("artifact_uris") or payload.get("tool_result_resource_refs")),
-                    "summary": _compact_text(summary, 600),
+                    "summary": _bounded_sentences(summary, 600),
                     "poc": _host_validation_poc(summary),
                     "repro": _host_validation_repro(summary),
                 }
                 _enrich_host_validation_from_candidates(row, [ref], candidate_findings)
-                items.append(row)
+                raw.append(row)
+
+    grouped: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for row in raw:
+        finding_id = str(row.get("finding_id") or "").strip()
+        ref_label = _ref_human_label(str((row.get("proof_refs") or [""])[0]))
+        key = finding_id or ref_label
+        if not key:
+            continue
+        if key not in grouped:
+            order.append(key)
+            base = dict(row)
+            title = str(row.get("title") or "").strip() or ref_label
+            category = str(row.get("category") or "").strip() or _derive_host_finding_category(ref_label, str(row.get("summary") or ""))
+            grouped[key] = {
+                "task_id": str(row.get("task_id") or ""),
+                "status": "completed",
+                "channel": str(row.get("channel") or ""),
+                "finding_id": finding_id,
+                "title": title,
+                "category": category,
+                "cwe": str(row.get("cwe") or _cwe_for_category(category)),
+                "risk_level": str(row.get("risk_level") or _derive_host_finding_risk(str(row.get("channel") or ""), category)),
+                "target": str(row.get("target") or ""),
+                "param": str(row.get("param") or ""),
+                "method": str(row.get("method") or ""),
+                "proof_refs": list(row.get("proof_refs") or ()),
+                "proof_types": [str(row.get("proof_type") or "")] if str(row.get("proof_type") or "").strip() else [],
+                "notes": [str(row.get("note") or "")] if str(row.get("note") or "").strip() else [],
+                "ref_targets": [str(row.get("ref_target") or "")] if str(row.get("ref_target") or "").strip() else [],
+                "evidence_refs": list(dict.fromkeys(row.get("evidence_refs") or ())),
+                "artifact_uris": list(dict.fromkeys(row.get("artifact_uris") or ())),
+                "summaries": [str(row.get("summary") or "")] if str(row.get("summary") or "").strip() else [],
+                "poc_refs": [str(row.get("poc") or "")] if str(row.get("poc") or "").strip() else [],
+                "repro_refs": [str(row.get("repro") or "")] if str(row.get("repro") or "").strip() else [],
+            }
+        else:
+            item = grouped[key]
+            item["proof_refs"].extend(row.get("proof_refs") or ())
+            if str(row.get("proof_type") or "").strip() and str(row.get("proof_type") or "") not in item["proof_types"]:
+                item["proof_types"].append(str(row.get("proof_type") or ""))
+            if str(row.get("note") or "").strip() and str(row.get("note") or "") not in item["notes"]:
+                item["notes"].append(str(row.get("note") or ""))
+            if str(row.get("ref_target") or "").strip() and str(row.get("ref_target") or "") not in item["ref_targets"]:
+                item["ref_targets"].append(str(row.get("ref_target") or ""))
+            item["evidence_refs"].extend(row.get("evidence_refs") or ())
+            item["artifact_uris"].extend(row.get("artifact_uris") or ())
+            if str(row.get("summary") or "").strip() and str(row.get("summary") or "") not in item["summaries"]:
+                item["summaries"].append(str(row.get("summary") or ""))
+            if str(row.get("poc") or "").strip() and str(row.get("poc") or "") not in item["poc_refs"]:
+                item["poc_refs"].append(str(row.get("poc") or ""))
+            if str(row.get("repro") or "").strip() and str(row.get("repro") or "") not in item["repro_refs"]:
+                item["repro_refs"].append(str(row.get("repro") or ""))
+
+    channel_labels = {
+        "l3_candidate": "L3 候选验证",
+        "command_primitive": "命令原语验证",
+        "l4_control": "L4 控制验证",
+        "l5_impact": "L5 影响验证",
+    }
+    items: list[dict[str, Any]] = []
+    for key in order:
+        item = grouped[key]
+        item["proof_refs"] = list(dict.fromkeys(item["proof_refs"]))
+        item["proof_types"] = list(dict.fromkeys(pt for pt in item["proof_types"] if pt))
+        item["evidence_refs"] = list(dict.fromkeys(item["evidence_refs"]))
+        item["artifact_uris"] = list(dict.fromkeys(item["artifact_uris"]))
+        poc = "；".join(dict.fromkeys(item["poc_refs"]))
+        poc = _bounded_sentences(poc, 500)
+        repro = "；".join(dict.fromkeys(item["repro_refs"]))
+        repro = _bounded_sentences(repro, 500)
+        channel_label = channel_labels.get(item["channel"], "Host 验证")
+        proof_type_txt = "；证明类型：" + "/".join(item["proof_types"]) if item["proof_types"] else ""
+        note_txt = "；".join(dict.fromkeys(item.get("notes") or []))
+        summary = f"{item['title']}：已完成{channel_label}，绑定 {len(item['evidence_refs'])} 条目标证据{proof_type_txt}。"
+        if note_txt:
+            summary += " " + _bounded_sentences(note_txt, 320)
+        target = str(item.get("target") or "").strip()
+        if not target:
+            ref_targets = list(dict.fromkeys(item.get("ref_targets") or []))
+            target = ref_targets[0] if ref_targets else ""
+        items.append(
+            {
+                "task_id": item["task_id"],
+                "status": "completed",
+                "channel": item["channel"],
+                "finding_id": item["finding_id"],
+                "title": item["title"],
+                "category": item["category"],
+                "cwe": item["cwe"],
+                "risk_level": item["risk_level"],
+                "target": target,
+                "param": item["param"],
+                "method": item["method"],
+                "proof_refs": item["proof_refs"],
+                "evidence_refs": item["evidence_refs"],
+                "artifact_uris": item["artifact_uris"],
+                "summary": summary,
+                "poc": poc,
+                "repro": repro,
+            }
+        )
     return tuple(items)
 
 
@@ -1210,6 +1467,13 @@ def _clean_host_validation_summary(raw: str) -> str:
             extracted = _extract_thought_summary_from_broken_json(text)
             if extracted:
                 text = extracted
+    # Strip a trailing embedded JSON fragment (e.g. ' {"thought_summary": "..."'),
+    # which some coordinator summaries append after the prose.
+    for marker in (' {"thought_summary"', '\n{"thought_summary"', '{"thought_summary"'):
+        cut = text.find(marker)
+        if cut > 0:
+            text = text[:cut].rstrip()
+            break
     return _compact_text(text, 600)
 
 
