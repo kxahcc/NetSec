@@ -11420,6 +11420,19 @@ def create_app(
         with lock:
             return _run_report_writer(engagement_id, actor_id=request.actor_id, regenerate=regenerate)
 
+    @app.post("/engagements/{engagement_id}/report-writer:enqueue", response_model=dict)
+    def enqueue_report_writer(
+        engagement_id: str,
+        request: AgentRuntimeDispatchRequest,
+    ) -> dict[str, Any]:
+        """Queue report writing asynchronously (background thread)."""
+        _enqueue_report_writer(engagement_id, actor_id=request.actor_id)
+        return {
+            "schema_version": "netsec.report_writer_enqueue/1",
+            "engagement_id": engagement_id,
+            "status": "queued",
+        }
+
     @app.post(
         "/engagements/{engagement_id}/agent-framework/graph:run",
         response_model=EngagementAgentGraphRunResponse,

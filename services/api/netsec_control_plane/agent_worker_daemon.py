@@ -25,6 +25,12 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+_ACTIVE_PHASES = {
+    "stage2_handoff", "web_surface_assessment", "host_run_start",
+    "host_pentest_running", "reporting",
+}
+
+
 def _safe_int(value: Any, *, default: int) -> int:
     try:
         return int(value)
@@ -428,11 +434,6 @@ class AgentWorkerDaemon:
         # long tail of old/completed engagements whose snapshot rebuilds
         # serialize the whole poll cycle.  Completed engagements are still
         # processed (idle advance / lease reap) but only after active work.
-        _ACTIVE_PHASES = {
-            "stage2_handoff", "web_surface_assessment", "host_run_start",
-            "host_pentest_running", "reporting",
-        }
-
         def _activity_key(row: dict[str, Any]) -> tuple[int, int, str]:
             metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
             running = int(metrics.get("running_host_run_count") or 0)
@@ -797,7 +798,7 @@ class AgentWorkerDaemon:
             return
         try:
             result = client.post_json(
-                f"/engagements/{quote(engagement_id, safe='')}/report-writer:run",
+                f"/engagements/{quote(engagement_id, safe='')}/report-writer:enqueue",
                 {
                     "actor_id": "embedded_agent_worker",
                     "reason": "dedicated report-writing stage after Host run completion",
@@ -810,7 +811,7 @@ class AgentWorkerDaemon:
             )
             return
         status = str((result or {}).get("status") or "")
-        if status in {"completed", "already_completed", "skipped_no_model"}:
+        if status in {"queued", "completed", "already_completed", "skipped_no_model"}:
             try:
                 client.post_json(
                     f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/tasks/{quote(task_id, safe='')}:update",
