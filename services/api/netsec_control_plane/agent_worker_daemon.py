@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import socket
 import sys
@@ -298,6 +298,7 @@ class AgentWorkerDaemon:
         # must never be auto-advanced, auto-retried or re-probed after the
         # project reached host_run_review with all runs terminal.
         self._finished_engagements: dict[str, float] = {}
+        self._idle_streak: dict[str, int] = {}
         self._FINISHED_ENGAGEMENT_RECHECK_INTERVAL = 300.0
         # Host runs whose LangGraph consumed the parked terminal node and
         # returned "completed with no executed nodes" are latched for the
@@ -314,7 +315,7 @@ class AgentWorkerDaemon:
         # the daemon cycle behind HTTP round-trips.
         self._engagement_poll_interval: dict[str, float] = {}
         self._engagement_last_poll_at: dict[str, float] = {}
-        self._ENGAGEMENT_IDLE_POLL_INTERVAL = 15.0
+        self._ENGAGEMENT_IDLE_POLL_INTERVAL = 60.0
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -537,6 +538,15 @@ class AgentWorkerDaemon:
                 ),
                 active_engagement_id="",
             )
+
+    def _escalated_idle_interval(self, engagement_id: str) -> float:
+        """Back off idle engagements 60s -> 120s -> ... capped at 5 minutes."""
+        streak = int(self._idle_streak.get(engagement_id, 0)) + 1
+        self._idle_streak[engagement_id] = streak
+        return min(
+            self._FINISHED_ENGAGEMENT_RECHECK_INTERVAL,
+            self._ENGAGEMENT_IDLE_POLL_INTERVAL * streak,
+        )
 
     def _run_engagement_workers(
         self,
@@ -866,6 +876,7 @@ class AgentWorkerDaemon:
                 clean = _runtime_tasks_cleanly_terminal(poll_tasks)
                 if clean:
                     self._finished_engagements[engagement_id] = time.monotonic()
+                    self._idle_streak[engagement_id] = 0
                 self._engagement_poll_interval[engagement_id] = (
                     self._FINISHED_ENGAGEMENT_RECHECK_INTERVAL
                     if clean
@@ -873,11 +884,15 @@ class AgentWorkerDaemon:
                 )
             else:
                 had_work = self._engagement_has_active_work(engagement_id, poll_tasks)
-                self._engagement_poll_interval[engagement_id] = (
-                    self.config.poll_interval_seconds
-                    if had_work
-                    else self._ENGAGEMENT_IDLE_POLL_INTERVAL
-                )
+                phase = str(row.get("current_phase") or "")
+                if had_work or phase in _ACTIVE_PHASES:
+                    # Active work (or an active stage) keeps the fast poll
+                    # cadence; idle projects back off so finished/quiet
+                    # engagements stop eating daemon snapshots every 10s.
+                    self._idle_streak[engagement_id] = 0
+                    self._engagement_poll_interval[engagement_id] = self.config.poll_interval_seconds
+                else:
+                    self._engagement_poll_interval[engagement_id] = self._escalated_idle_interval(engagement_id)
             self._set_state(
                 claimed_count=self._state_value("claimed_count") + sum(item.claimed_count for item in summaries),
                 completed_count=self._state_value("completed_count") + sum(item.completed_count for item in summaries),

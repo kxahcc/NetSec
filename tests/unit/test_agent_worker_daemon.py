@@ -782,6 +782,22 @@ def test_global_graph_task_bound_to_host_run_does_not_advance_host_subgraph() ->
     assert calls[0][0].endswith("/agent-framework/graph:run")
 
 
+
+
+def test_idle_engagement_interval_escalates_and_caps() -> None:
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
+    first = daemon._escalated_idle_interval("eng-idle-1")
+    second = daemon._escalated_idle_interval("eng-idle-1")
+    third = daemon._escalated_idle_interval("eng-idle-1")
+    assert first == 60.0
+    assert second == 120.0
+    assert third == 180.0
+    assert daemon._idle_streak["eng-idle-1"] == 3
+    assert daemon._ENGAGEMENT_IDLE_POLL_INTERVAL == 60.0
+
+
 def test_embedded_agent_worker_isolates_engagement_failures(monkeypatch) -> None:
     config_path = _runtime_config_path(1, 1)
     attempted: list[str] = []

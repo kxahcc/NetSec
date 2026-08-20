@@ -1193,7 +1193,7 @@ class KnowledgeSqlCatalogStore:
             entity_rows = (
                 list(
                     conn.execute(
-                        select(knowledge_graph_entities).where(knowledge_graph_entities.c.entity_id.in_(selected_ids))
+                        select(knowledge_graph_entities).where(_chunked_in(knowledge_graph_entities.c.entity_id, selected_ids))
                     ).mappings()
                 )
                 if selected_ids
@@ -1682,7 +1682,7 @@ class KnowledgeSqlCatalogStore:
                         knowledge_chunks.c.version == source.version,
                     )
                 if selected_chunk_ids is not None:
-                    chunk_query = chunk_query.where(knowledge_chunks.c.chunk_id.in_(selected_chunk_ids))
+                    chunk_query = chunk_query.where(_chunked_in(knowledge_chunks.c.chunk_id, selected_chunk_ids))
                 chunk_rows = conn.execute(chunk_query.order_by(knowledge_chunks.c.ordinal)).mappings()
                 for chunk_row in chunk_rows:
                     chunk = KnowledgeChunk.model_validate(chunk_row["chunk_json"])
@@ -1915,9 +1915,26 @@ def _embedding_select_for(
             knowledge_embeddings.c.model == embedding_provider.model,
         )
     if chunk_ids is not None:
-        statement = statement.where(knowledge_embeddings.c.chunk_id.in_(chunk_ids))
+        statement = statement.where(_chunked_in(knowledge_embeddings.c.chunk_id, chunk_ids))
     return statement
 
+
+
+
+_IN_PARAM_CHUNK_SIZE = 5000
+
+
+def _chunked_in(column: Any, values: Sequence[Any]) -> Any:
+    """IN clause chunked under the PostgreSQL 65535 parameter limit."""
+    items = list(dict.fromkeys(str(value) for value in values if value is not None))
+    if not items:
+        return column != column
+    return or_(
+        *(
+            column.in_(items[index : index + _IN_PARAM_CHUNK_SIZE])
+            for index in range(0, len(items), _IN_PARAM_CHUNK_SIZE)
+        )
+    )
 
 def _embedding_rows_by_chunk(rows: Any) -> dict[str, tuple[float, ...]]:
     embeddings: dict[str, tuple[float, ...]] = {}
