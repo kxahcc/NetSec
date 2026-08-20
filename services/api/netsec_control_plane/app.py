@@ -11919,6 +11919,60 @@ def create_app(
         lowered = value.lower().replace("_", " ").replace("-", " ")
         return lowered[:1].upper() + lowered[1:] if lowered else "未知阶段"
 
+    def _build_evidence_material_index(engagement_id: str) -> dict[str, str]:
+        """Map evidence ids to readable material from tool envelopes.
+
+        The Report Writer agent needs the actual probe/command details behind
+        each evidence id (tool, method, URL, command, result, key facts) so it
+        can write concrete PoC/repro/target fields instead of "未提供".
+        """
+        index: dict[str, str] = {}
+        try:
+            events = active_store.list_events(engagement_id)
+        except Exception:  # noqa: BLE001 - best-effort material index
+            return index
+        for event in events:
+            if str(getattr(event, "event_type", "") or "") != "agent_runtime.tool_loop_turn_recorded":
+                continue
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            for env in (payload.get("tool_result_envelopes") or ()):
+                if not isinstance(env, dict):
+                    continue
+                refs = env.get("evidence_refs") or ()
+                if not refs:
+                    continue
+                tool_id = str(env.get("tool_id") or "")
+                args = env.get("request_arguments") or {}
+                method = str(args.get("method") or "")
+                url = str(args.get("url") or "")
+                command = env.get("command")
+                if isinstance(command, list):
+                    command = " ".join(str(x) for x in command)
+                command = str(command or "").strip()[:200]
+                summary = str(env.get("summary") or "").strip().replace("\n", " ")[:260]
+                key_facts = env.get("key_facts") or ()
+                facts = "；".join(
+                    f"{str(x.get('type') or '')}={str(x.get('status') or '')}"
+                    for x in key_facts if isinstance(x, dict) and x.get("type")
+                )[:160]
+                material = tool_id
+                if method or url:
+                    material += f" 请求 {method} {url}".strip()
+                if command:
+                    material += f" | 命令: {command}"
+                if summary:
+                    material += f" | 结果: {summary}"
+                if facts:
+                    material += f" | 关键事实: {facts}"
+                material = _report_bounded_sentences(material, 420)
+                for ref in refs:
+                    if not isinstance(ref, dict):
+                        continue
+                    eid = str(ref.get("evidence_id") or "").strip()
+                    if eid and eid not in index:
+                        index[eid] = material
+        return index
+
     def _report_writer_dossier(
         engagement_id: str,
         response_language: ResponseLanguage,
@@ -11975,6 +12029,10 @@ def create_app(
                             "test_tool": str(item.get("test_tool") or ""),
                             "test_command": str(item.get("test_command") or "")[:400],
                             "host_proof_refs": list(item.get("host_proof_refs") or []),
+                            "evidence_notes": list(item.get("evidence_notes") or []),
+                            "evidence_targets": list(item.get("evidence_targets") or []),
+                            "evidence_methods": list(item.get("evidence_methods") or []),
+                            "artifact_uris": list(item.get("artifact_uris") or []),
                             "verified": bool(item.get("verified")),
                         }
                     )
@@ -12041,6 +12099,15 @@ def create_app(
                 )
                 if len(timeline_rows) >= 24:
                     break
+        evidence_material_index = _build_evidence_material_index(engagement_id)
+        for item in findings:
+            material = [
+                evidence_material_index.get(eid, "")
+                for eid in (item.get("evidence_ids") or ())
+            ]
+            material = [m for m in dict.fromkeys(material) if m][:6]
+            item["evidence_material"] = material
+
         def _audit_items(section_id: str) -> list[dict[str, Any]]:
             section = next((s for s in audit.sections if s.section_id == section_id), None)
             if section is None:
@@ -12369,24 +12436,66 @@ def create_app(
                     "状态": status,
                     "待验证项": _report_bounded_sentences(item.get("verification_summary") or item.get("description") or "", 240),
                 }
+            target = str(item.get("target") or "").strip()
+            method = str(item.get("method") or "").strip()
+            notes = list(dict.fromkeys(str(x) for x in (item.get("evidence_notes") or ())))
+            targets = list(dict.fromkeys(str(x) for x in (item.get("evidence_targets") or ())))
+            methods = list(dict.fromkeys(str(x) for x in (item.get("evidence_methods") or ())))
+            if not target and targets:
+                target = targets[0]
+            if not method:
+                method = methods[0] if methods else ""
+                if not method:
+                    for note in notes:
+                        upper = note.upper()
+                        for m in ("POST", "GET", "PUT", "DELETE", "PATCH"):
+                            if m in upper:
+                                method = m
+                                break
+                        if method:
+                            break
+            evidence_ids = list(item.get("evidence_ids") or ())[:12]
+            material = list(dict.fromkeys(_report_bounded_sentences(x, 220) for x in (item.get("evidence_material") or ())))
+            if not material:
+                for note in notes:
+                    material.append(_report_bounded_sentences(note, 180))
+            if not material:
+                material.append(_report_bounded_sentences(item.get("verification_summary") or item.get("description") or "", 300))
+            material = material[:5]
+            poc = str(item.get("poc") or "").strip()
+            repro = str(item.get("repro") or "").strip()
+            if not poc or not repro:
+                action_tokens = ("POST", "GET", "http", "curl", "sqlmap", "payload", "canary", "=", "&", "?" )
+                candidate = next((m for m in material if any(t in m.upper() or t in m for t in action_tokens)), None)
+                if not candidate:
+                    candidate = material[0] if material else ""
+                if not poc:
+                    poc = candidate
+                if not repro:
+                    repro = candidate
+            evidence_refs_readable = "、".join(f"证据 {i}" for i in range(1, len(evidence_ids) + 1))
+            if evidence_refs_readable:
+                evidence_refs_readable += "（详见证据浏览器）"
+            else:
+                evidence_refs_readable = "-"
             return {
                 "序号": index,
                 "标题": str(item.get("title") or ""),
                 "类别": str(item.get("category_label") or item.get("category") or ""),
                 "CWE": str(item.get("cwe") or ""),
                 "原始风险等级": str(item.get("risk_level") or ""),
-                "目标": str(item.get("target") or ""),
-                "参数": str(item.get("param") or ""),
-                "方法": str(item.get("method") or ""),
+                "目标": target or "-",
+                "参数": str(item.get("param") or "-"),
+                "方法": method or "-",
                 "状态": status,
                 "现有描述": _report_bounded_sentences(item.get("description") or "", 300),
                 "影响": _report_bounded_sentences(item.get("impact") or "", 260),
-                "现有 PoC": _report_bounded_sentences(item.get("poc") or "", 260),
-                "现有复现": _report_bounded_sentences(item.get("repro") or "", 260),
+                "现有 PoC": _report_bounded_sentences(poc, 260),
+                "现有复现": _report_bounded_sentences(repro, 260),
                 "测试方式": str(item.get("test_tool") or ""),
                 "验证摘要": _report_bounded_sentences(item.get("verification_summary") or "", 360),
-                "证据引用": list(item.get("evidence_ids") or ())[:12],
-                "证据说明": _report_bounded_sentences(item.get("evidence_note") or "", 200),
+                "证据引用（可读）": evidence_refs_readable,
+                "证据素材": material,
                 "修复建议": _report_bounded_sentences(item.get("remediation") or "", 300),
             }
 
@@ -12550,8 +12659,11 @@ def create_app(
                 "- **参数**：<参数或 ->\n- **方法**：<GET/POST/...>\n"
                 "- **影响/描述**：<2-4 句专业中文说明，基于事实>\n- **PoC**：<请求/命令要点>\n"
                 "- **复现步骤**：<可执行步骤>\n- **测试方式**：<工具/验证级别>\n"
-                "- **证据引用**：<事实中该发现的证据 id，无则为 ->\n- **修复建议**：<面向运维的中文建议>\n```\n"
-                "标题可改写得更专业，但不得改变发现本身；证据引用必须使用事实中给出的 id。\n"
+                "- **证据引用**：<证据 1、证据 2…，详见证据浏览器；无则为 ->\n- **修复建议**：<面向运维的中文建议>\n```\n"
+                "标题可改写得更专业，但不得改变发现本身。证据引用必须使用可读编号（证据 1、证据 2…），"
+                "禁止写 ev_tool_/evidence_ 等内部 id。PoC 与复现步骤必须基于“证据素材”写出可执行要点"
+                "（如请求方法、URL、参数、关键标记），禁止写“未提供”，除非素材确实不足；"
+                "目标/参数/方法使用事实字段与证据素材，缺失时才写“-”。\n"
                 "输出末尾添加一行 HTML 注释自报覆盖：`<!-- coverage: confirmed=<已写入条数> candidate=<已写入条数> -->`。\n\n"
                 "### 写作规则\n"
                 "- 以简体中文为主，保留 CWE、PoC、HTTP 方法等约定英文术语；\n"
@@ -12626,8 +12738,8 @@ def create_app(
         last_error = ""
         for attempt in range(3):
             effective_user = user
-            if len(effective_user) > 60000:
-                effective_user = effective_user[:60000]
+            if len(effective_user) > 90000:
+                effective_user = effective_user[:90000]
             if last_error:
                 effective_user += "\n\n上一轮未通过校验：" + last_error + "。请修正后重新输出完整报告。"
             messages = [
