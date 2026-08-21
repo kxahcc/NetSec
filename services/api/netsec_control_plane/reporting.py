@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from netsec_v2_contracts import AgentEvent, Asset, EvidenceReference, HostRunRecord, ScopePolicySnapshot
 
 from .conformance import ConformanceReportResponse
+from .evidence_signals import collect_signal_findings, merge_signal_findings
 from .host_evidence import (
     HostRunEvidenceSyncRecord,
     collect_host_evidence_refs,
@@ -112,7 +113,10 @@ def build_engagement_report(
     host_syncs_by_run = _syncs_by_run(host_evidence_syncs)
     agent_actions = collect_agent_action_candidates(events)
     dispatch_decisions = _runtime_dispatch_decisions(events)
-    host_validation_findings = _host_validation_findings(events)
+    host_validation_findings = merge_signal_findings(
+        _host_validation_findings(events),
+        collect_signal_findings(events),
+    )
     stage_reports_section = (
         _stage_reports_section(child_mission_reports, response_language=response_language)
         if report_level == "project" and child_mission_reports
@@ -150,7 +154,7 @@ def build_engagement_report(
         "host_evidence_sync_count": len(host_evidence_syncs),
         "host_evidence_ref_count": len(host_evidence_refs),
         "evidence_ref_count": len(all_evidence_refs),
-        "host_validation_finding_count": len(_host_validation_findings(events)),
+        "host_validation_finding_count": len(host_validation_findings),
         "agent_action_count": len(agent_actions),
         "agent_action_awaiting_user_count": _agent_action_status_count(agent_actions, "awaiting_user"),
         "agent_action_ready_for_retry_count": _agent_action_status_count(agent_actions, "ready_for_retry"),
