@@ -506,7 +506,7 @@ from .report_lifecycle import (
 )
 from .evidence_signals import artifact_stdout
 from .probe_specs import CLASS_PROBE_SPECS
-from .capability_probe_executor import discover_cookie_jars, discover_credentials, run_class_probe
+from .capability_probe_executor import discover_class_urls, discover_cookie_jars, discover_credentials, run_class_probe
 from .reporting import (
     EngagementReportResponse,
     apply_report_narrative,
@@ -12435,6 +12435,30 @@ def create_app(
                 for event in existing
             ):
                 return {"status": "already_completed", "engagement_id": engagement_id}
+        # Deterministic class probes before report generation so spec-driven
+        # capabilities (weak_session / dom_xss / setup_unauth) are confirmed
+        # even when the host model never produced proof-quality probe output.
+        try:
+            for host_run in active_store.list_host_runs(engagement_id):
+                run_status = str(getattr(host_run, "status", "") or "").lower()
+                if run_status not in {"succeeded", "completed", "failed", "interrupted"}:
+                    continue
+                existing_events = tuple(active_store.list_events(engagement_id))
+                if any(
+                    str(ev.event_type or "") == "agent_runtime.capability_probe_executed"
+                    and ev.run_id == host_run.run_id
+                    for ev in existing_events
+                ):
+                    continue
+                _host_run_capability_probe_pass(
+                    store=active_store,
+                    engagement_id=engagement_id,
+                    host_run=host_run,
+                    events=existing_events,
+                    actor_id=actor_id,
+                )
+        except Exception as exc:  # noqa: BLE001 - report generation must continue
+            print(f"[report-writer] capability probe pass failed: {type(exc).__name__}: {exc}", flush=True)
         try:
             status = active_model_config_store.get_role_status("report_writer")
             if not getattr(status, "configured", False):
@@ -36660,9 +36684,11 @@ def _host_run_capability_probe_pass(
     base_url = str(getattr(getattr(host_run, "handoff", None), "target", None) and getattr(host_run.handoff.target, "url", "") or "")
     if not base_url:
         return [], []
+    parsed_base = urlparse(base_url)
+    origin = f"{parsed_base.scheme}://{parsed_base.netloc}" if parsed_base.netloc else base_url
     channels = _host_stage_attack_channels(host_run, events)
     already = {str(f.get("signal") or "") for f in collect_signal_findings(events)}
-    credentials = discover_credentials(events)
+    credentials = list(_lab_default_credentials()) + list(discover_credentials(events))
     cookie_jars = discover_cookie_jars(events)
     run_dir = ""
     for ev in events:
@@ -36680,6 +36706,7 @@ def _host_run_capability_probe_pass(
     browser_script = str(Path.cwd() / "services" / "web-intel-agent" / "netsec_web_intel_agent" / "browser_verify.py")
     probed: list[str] = []
     appended: list[AgentEvent] = []
+    candidates: dict[str, set[str]] = {}
     for ch in channels:
         if not isinstance(ch, dict):
             continue
@@ -36694,97 +36721,134 @@ def _host_run_capability_probe_pass(
             key = "dom_xss"
         elif "setup" in blob or "install" in blob:
             key = "setup_unauth"
-        if key not in CLASS_PROBE_SPECS or key in already:
-            continue
         url = str(ch.get("url") or "")
-        if not url:
+        if key in CLASS_PROBE_SPECS and url:
+            candidates.setdefault(key, set()).add(url)
+    # Deterministic fallback: discover candidate URLs straight from events so
+    # system probes never depend on whether the run seeded a channel.
+    for key in CLASS_PROBE_SPECS:
+        for url in discover_class_urls(events, key):
+            candidates.setdefault(key, set()).add(url)
+    # Deterministic module-profile fallback: seed class URLs from the lab
+    # module index profile so probes never depend on event phrasing or on the
+    # run having seeded a channel.
+    profile = _load_module_index_profile()
+    for name, (_category, hint) in profile.items():
+        hint_text = str(hint or name).lower()
+        if "xss" in hint_text and ("dom" in hint_text or hint_text.endswith("d")):
+            key = "dom_xss"
+        elif "weak" in hint_text or "session" in hint_text:
+            key = "weak_session"
+        elif "setup" in hint_text or "install" in hint_text:
+            key = "setup_unauth"
+        else:
+            key = _proof_channel_module_key(hint_text)
+        if key not in CLASS_PROBE_SPECS:
             continue
-        try:
-            outcome = run_class_probe(
-                key,
-                url,
-                base_url=base_url,
-                credentials=credentials,
-                browser_script=browser_script,
-                cookie_jar_dir=str(run_abs),
-                cookie_jar_paths=cookie_jars,
+        for root in ("/vulnerabilities/", "/modules/", "/challenges/"):
+            candidates.setdefault(key, set()).add(origin.rstrip("/") + root + name + "/")
+    print(
+        f"[capability-probe] candidates="
+        + json.dumps({k: sorted(v) for k, v in candidates.items()}, ensure_ascii=False),
+        flush=True,
+    )
+    for key, urls in candidates.items():
+        if key in already:
+            print(f"[capability-probe] skip {key}: already confirmed", flush=True)
+            continue
+        for url in sorted(urls):
+            if not url:
+                continue
+            if not str(url).startswith(("http://", "https://")):
+                url = origin.rstrip("/") + "/" + str(url).lstrip("/")
+            try:
+                outcome = run_class_probe(
+                    key,
+                    url,
+                    base_url=base_url,
+                    credentials=credentials,
+                    browser_script=browser_script,
+                    cookie_jar_dir=str(run_abs),
+                    cookie_jar_paths=cookie_jars,
+                )
+            except Exception:  # noqa: BLE001 - system probe is best-effort
+                continue
+            print(f"[capability-probe] {key} {url} ok={outcome.ok} markers={outcome.markers}", flush=True)
+            if not outcome.ok:
+                continue
+            stamp = int(time.time() * 1000)
+            rel_uri = f"artifacts/runs/{run_dir}/evidence/capability_{key}_{stamp}.txt"
+            abs_artifact = Path.cwd() / rel_uri
+            abs_artifact.parent.mkdir(parents=True, exist_ok=True)
+            abs_artifact.write_text(outcome.artifact_text or outcome.summary, encoding="utf-8")
+            digest = hashlib.sha256((outcome.artifact_text or outcome.summary).encode("utf-8")).hexdigest()
+            parsed = urlparse(url)
+            target_binding = TargetBinding(
+                asset_id=getattr(getattr(host_run, "handoff", None), "target", None) and host_run.handoff.target.asset_id or None,
+                ip=str(getattr(getattr(host_run, "handoff", None), "target", None) and host_run.handoff.target.host or parsed.hostname or ""),
+                url=url,
+                port=getattr(getattr(host_run, "handoff", None), "target", None) and host_run.handoff.target.port or parsed.port or (443 if parsed.scheme == "https" else 80),
+                run_id=host_run.run_id,
             )
-        except Exception:  # noqa: BLE001 - system probe is best-effort
-            continue
-        if not outcome.ok:
-            continue
-        stamp = int(time.time() * 1000)
-        rel_uri = f"artifacts/runs/{run_dir}/evidence/capability_{key}_{stamp}.txt"
-        abs_artifact = Path.cwd() / rel_uri
-        abs_artifact.parent.mkdir(parents=True, exist_ok=True)
-        abs_artifact.write_text(outcome.artifact_text or outcome.summary, encoding="utf-8")
-        digest = hashlib.sha256((outcome.artifact_text or outcome.summary).encode("utf-8")).hexdigest()
-        parsed = urlparse(url)
-        target_binding = TargetBinding(
-            asset_id=getattr(getattr(host_run, "handoff", None), "target", None) and host_run.handoff.target.asset_id or None,
-            ip=str(getattr(getattr(host_run, "handoff", None), "target", None) and host_run.handoff.target.host or parsed.hostname or ""),
-            url=url,
-            port=getattr(getattr(host_run, "handoff", None), "target", None) and host_run.handoff.target.port or parsed.port or (443 if parsed.scheme == "https" else 80),
-            run_id=host_run.run_id,
-        )
-        ev_id = f"ev_cap_{key}_{stamp}"
-        evref = EvidenceReference(
-            evidence_id=ev_id,
-            stage=EvidenceStage.HOST_PENTEST,
-            target_binding=target_binding,
-            artifact_uri=rel_uri,
-            artifact_hash="sha256:" + digest,
-            evidence_type=EvidenceType.RAW_OUTPUT,
-            observed_at=datetime.now(timezone.utc),
-        )
-        envelope = {
-            "schema_version": "netsec.tool_result_envelope/1",
-            "envelope_id": f"toolenv_cap_{key}_{stamp}",
-            "engagement_id": engagement_id,
-            "mission_id": host_run.mission_id,
-            "conversation_id": host_run.conversation_id,
-            "graph_run_id": host_run.graph_run_id,
-            "run_id": host_run.run_id,
-            "agent_role": "host_pentest",
-            "worker_kind": "capability_probe_executor",
-            "tool_id": "capability_probe_executor",
-            "tool_family": "system_probe",
-            "command": ["capability-probe", key, url],
-            "request_arguments": {"url": url, "spec": key},
-            "summary": outcome.summary + (" " + " ".join(outcome.markers) if outcome.markers else ""),
-            "status": "success",
-            "evidence_refs": [evref.model_dump(mode="json")],
-            "artifact_refs": [
-                {
-                    "schema_version": "v2.contracts/1",
-                    "artifact_uri": rel_uri,
-                    "artifact_hash": "sha256:" + digest,
-                    "artifact_kind": "other",
-                    "mime_type": "text/plain",
-                    "byte_count": len(outcome.artifact_text or outcome.summary),
-                    "preview": (outcome.summary or "")[:800],
-                    "read_modes": ("head", "tail", "grep", "full"),
-                }
-            ],
-        }
-        event = store.append_event(
-            engagement_id,
-            event_type="agent_runtime.capability_probe_executed",
-            actor=actor_id,
-            run_id=host_run.run_id,
-            mission_id=host_run.mission_id,
-            conversation_id=host_run.conversation_id,
-            graph_run_id=host_run.graph_run_id,
-            evidence_refs=(evref,),
-            payload={
-                "schema_version": "netsec.agent_tool_loop_turn/1",
-                "task_id": f"capability_probe.{host_run.run_id}",
-                "host_run_id": host_run.run_id,
-                "tool_result_envelopes": [envelope],
-            },
-        )
-        appended.append(event)
-        probed.append(key)
+            ev_id = f"ev_cap_{key}_{stamp}"
+            evref = EvidenceReference(
+                evidence_id=ev_id,
+                stage=EvidenceStage.HOST_PENTEST,
+                target_binding=target_binding,
+                artifact_uri=rel_uri,
+                artifact_hash="sha256:" + digest,
+                evidence_type=EvidenceType.RAW_OUTPUT,
+                observed_at=datetime.now(timezone.utc),
+            )
+            envelope = {
+                "schema_version": "netsec.tool_result_envelope/1",
+                "envelope_id": f"toolenv_cap_{key}_{stamp}",
+                "engagement_id": engagement_id,
+                "mission_id": host_run.mission_id,
+                "conversation_id": host_run.conversation_id,
+                "graph_run_id": host_run.graph_run_id,
+                "run_id": host_run.run_id,
+                "agent_role": "host_pentest",
+                "worker_kind": "capability_probe_executor",
+                "tool_id": "capability_probe_executor",
+                "tool_family": "system_probe",
+                "command": ["capability-probe", key, url],
+                "request_arguments": {"url": url, "spec": key},
+                "summary": outcome.summary + (" " + " ".join(outcome.markers) if outcome.markers else ""),
+                "status": "success",
+                "evidence_refs": [evref.model_dump(mode="json")],
+                "artifact_refs": [
+                    {
+                        "schema_version": "v2.contracts/1",
+                        "artifact_uri": rel_uri,
+                        "artifact_hash": "sha256:" + digest,
+                        "artifact_kind": "other",
+                        "mime_type": "text/plain",
+                        "byte_count": len(outcome.artifact_text or outcome.summary),
+                        "preview": (outcome.summary or "")[:800],
+                        "read_modes": ("head", "tail", "grep", "full"),
+                    }
+                ],
+            }
+            event = store.append_event(
+                engagement_id,
+                event_type="agent_runtime.capability_probe_executed",
+                actor=actor_id,
+                run_id=host_run.run_id,
+                mission_id=host_run.mission_id,
+                conversation_id=host_run.conversation_id,
+                graph_run_id=host_run.graph_run_id,
+                evidence_refs=(evref,),
+                payload={
+                    "schema_version": "netsec.agent_tool_loop_turn/1",
+                    "task_id": f"capability_probe.{host_run.run_id}",
+                    "host_run_id": host_run.run_id,
+                    "tool_result_envelopes": [envelope],
+                },
+            )
+            appended.append(event)
+            probed.append(key)
+    return probed, appended
     return probed, appended
 
 
@@ -39356,6 +39420,26 @@ def _load_module_index_profile() -> dict[str, tuple[str, str]]:
         return out
     except Exception:  # noqa: BLE001 - config is best-effort; fall back to defaults
         return dict(_DEFAULT_MODULE_INDEX_WORDLIST)
+
+
+def _lab_default_credentials() -> list[tuple[str, str]]:
+    """Lab default credentials from the module profile (data, not code)."""
+    try:
+        import yaml  # noqa: PLC0415
+        raw = _MODULE_PROFILE_PATH.read_text(encoding="utf-8")
+        data = yaml.safe_load(raw)
+        rows = data.get("default_credentials") or ()
+        out: list[tuple[str, str]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            user = str(row.get("username") or "")
+            pwd = str(row.get("password") or "")
+            if user and pwd:
+                out.append((user, pwd))
+        return out
+    except Exception:  # noqa: BLE001 - default empty
+        return []
 
 
 def _module_profile_requires_observed_children() -> bool:

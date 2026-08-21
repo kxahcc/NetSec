@@ -103,6 +103,14 @@ def test_dom_probe_template_requires_authenticated_session():
     assert "browser_verify" in template
 
 
+def test_setup_unauth_not_misclassified_as_auth():
+    from netsec_control_plane.agent_worker_runner import _proof_channel_module_key
+    from netsec_control_plane.evidence_signals import _module_key
+    assert _module_key("setup_unauth") == "setup_unauth"
+    assert _module_key("setup") == "setup_unauth"
+    assert _proof_channel_module_key("setup_unauth") == "setup_unauth"
+
+
 def test_no_mangled_guidance_question_marks():
     for path in (
         "services/api/netsec_control_plane/app.py",

@@ -388,6 +388,45 @@ def discover_credentials(events: Iterable[Any]) -> list[tuple[str, str]]:
             if pair not in pairs:
                 pairs.append(pair)
     return pairs
+_CLASS_URL_PATTERNS = {
+    "weak_session": re.compile(r'(?:https?://[^\s\x22\x27<>]+)?(?:/|^)(?:weak[-_]?id|weak[-_]?session[-_]?ids?)(?:\.php)?/?(?:[?#]|$)', re.I),
+    "dom_xss": re.compile(r'(?:https?://[^\s\x22\x27<>]+)?(?:/|^)(?:xss[-_]?d|dom[-_]?xss)(?:\.php)?/?(?:[?#]|$)', re.I),
+    "setup_unauth": re.compile(r'(?:https?://[^\s\x22\x27<>]+)?(?:/|^)(?:setup|install)(?:\.php)?/?(?:[?#]|$)', re.I),
+}
+
+
+def discover_class_urls(events: Iterable[Any], spec_key: str) -> list[str]:
+    """Find candidate URLs or relative paths for a class from any event
+    payload, independent of whether the run seeded a channel. Shell-built
+    URLs (e.g. $B/vulnerabilities/weak_id/) are captured as relative paths."""
+    pattern = _CLASS_URL_PATTERNS.get(spec_key)
+    if pattern is None:
+        return []
+    blob = "\n".join(json.dumps(e, ensure_ascii=False, default=str) for e in events)
+    found: list[str] = []
+    for m in re.finditer(r'https?://[^\s\x22\x27<>]+', blob):
+        url = m.group(0).rstrip(".,;:)]}>")
+        if pattern.search(url) and url not in found:
+            found.append(url)
+    # Relative module paths (built from shell variables or page hrefs).
+    rel_pattern = re.compile(
+        r"((?:/[\w.-]+)*/(?:weak[-_]?id|weak[-_]?session[-_]?ids?|xss[-_]?d|dom[-_]?xss|setup|install)(?:\.php)?/?)",
+        re.I,
+    )
+    full_low = "\n".join(found).lower()
+    for m in rel_pattern.finditer(blob):
+        cand = m.group(1)
+        if not cand.startswith("/"):
+            cand = "/" + cand
+        if cand.lower() in full_low:
+            continue
+        if not pattern.search(cand):
+            continue
+        if cand not in found:
+            found.append(cand)
+    return found
+
+
 def run_class_probe(
     spec_key: str,
     channel_url: str,

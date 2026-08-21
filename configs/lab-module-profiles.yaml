@@ -13,6 +13,8 @@
 schema_version: netsec.lab_module_profiles/1
 enabled: true
 require_observed_children: false
+default_credentials:
+  - { username: admin, password: password }
 entries:
   - { name: brute, category: brute_force, module_hint: brute }
   - { name: captcha, category: captcha, module_hint: captcha }
