@@ -36740,6 +36740,16 @@ def _host_stage_attack_channels(host_run: HostRunRecord, events: tuple[AgentEven
         for p in observed_paths
         if str(p).strip().rstrip("/").endswith(("/vulnerabilities", "/challenges", "/modules"))
     )
+    # Derive the index root from observed child paths (e.g. /vulnerabilities/xss_d/
+    # proves the /vulnerabilities/ index exists), so lab module seeding does not
+    # depend on the model fetching the bare index page. Generic for any index
+    # root suffix; entries themselves stay data-driven via the module profile.
+    for p in observed_paths:
+        low = str(p).strip().rstrip("/").lower()
+        for suffix in ("/vulnerabilities", "/challenges", "/modules"):
+            pos = low.find(suffix + "/")
+            if pos >= 0:
+                index_urls.append(str(p).strip().rstrip("/")[: pos + len(suffix)])
     profile = _load_module_index_profile()
     profile_require_children = _module_profile_requires_observed_children()
     for index_url in sorted(set(index_urls)):
