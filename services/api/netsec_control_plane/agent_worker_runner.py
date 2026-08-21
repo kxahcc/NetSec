@@ -8837,6 +8837,54 @@ def _proof_node_coverage_problems(
     return problems
 
 
+def _l3_coverage_problems(
+    envelope: dict[str, Any],
+    parsed: dict[str, Any],
+    structured_refs: dict[str, Any],
+    repair_actions: list[str],
+) -> list[str]:
+    """L3 channels that received no verdict.
+
+    Every registered channel (attack channels, module-index seeds, discovered
+    endpoints) must end with l3_candidate_refs (confirmed), refuted_refs,
+    channel_verdicts (accepted/refuted/unresolved), or a downgrade with
+    reason. Without this, modules silently disappear before L4 and are never
+    covered."""
+    channels = _envelope_attack_channels(envelope)
+    if not channels:
+        return []
+    l3_norms = {_proof_channel_normalized_token(r) for r in _strings(structured_refs.get("l3_candidate_refs"))}
+    refuted = _strings(parsed.get("refuted_refs") or structured_refs.get("refuted_refs"))
+    refuted_norms = {_proof_channel_normalized_token(r) for r in refuted}
+    verdict_norms: set[str] = set()
+    verdict_urls: set[str] = set()
+    verdicts = parsed.get("channel_verdicts")
+    if isinstance(verdicts, list):
+        for item in verdicts:
+            if not isinstance(item, dict):
+                continue
+            status = str(item.get("status") or "").strip().lower()
+            if status not in {"accepted", "confirmed", "refuted", "unresolved", "rejected", "needs_evidence"}:
+                continue
+            cid = str(item.get("channel") or item.get("channel_id") or item.get("finding_id") or "").strip().lower()
+            if cid:
+                verdict_norms.add(_proof_channel_normalized_token(cid))
+                verdict_urls.add(cid)
+    downgrade_blob = " ".join(str(a) for a in repair_actions).lower()
+    problems: list[str] = []
+    for ch in channels:
+        fid = str(ch.get("finding_id") or "").strip().lower()
+        title = str(ch.get("title") or "").strip().lower()
+        url = str(ch.get("url") or "").strip().lower()
+        norm = _proof_channel_normalized_token(fid) or _proof_channel_normalized_token(title)
+        if norm and (norm in l3_norms or norm in refuted_norms or norm in verdict_norms or norm in downgrade_blob):
+            continue
+        if url and (url in verdict_urls or url in downgrade_blob):
+            continue
+        problems.append(fid or title or url or norm or "?")
+    return problems
+
+
 def _uncovered_attack_channels(
     channels: tuple[dict[str, Any], ...],
     work_orders: list[dict[str, Any]],
@@ -9666,6 +9714,33 @@ def _normalize_final_agent_response(
                     _dedupe_strings((*repair_actions, "emit_channel_verdict_for_every_attack_channel"))
                 )
                 blocker = blocker or "proof_channel_coverage_incomplete"
+    if node_id in {"web_access_validation", "l3_safe_validation"} and status == "completed":
+        l3_problems = _l3_coverage_problems(envelope, parsed, structured_refs, repair_actions)
+        if l3_problems:
+            status = "deferred"
+            summary = _localized(
+                envelope,
+                f"Host {node_id} ?????? L3 ???" + "?".join(l3_problems[:6]) + "?",
+                f"Host {node_id} left channels without L3 verdicts: " + "; ".join(l3_problems[:6]) + ".",
+            )
+            next_action = _localized(
+                envelope,
+                "?????????? l3_candidate_refs???????refuted_refs?????? channel_verdicts "
+                "?accepted/refuted/unresolved + ???????????????",
+                "Emit l3_candidate_refs (with bound evidence), refuted_refs (negative evidence), or channel_verdicts "
+                "(accepted/refuted/unresolved + repair plan) for every registered channel; do not skip any.",
+            )
+            failure_attribution = {
+                **failure_attribution,
+                "category": failure_attribution.get("category") or "coverage_incomplete",
+                "blockers": _dedupe_strings(
+                    (*_strings(failure_attribution.get("blockers")), "l3_channel_coverage_incomplete")
+                ),
+                "unverdict_channels": list(l3_problems[:10]),
+            }
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_l3_verdict_for_every_channel")))
+            blocker = blocker or "l3_channel_coverage_incomplete"
+
     if node_id == "host_evidence_judge":
         judge_feedback = _evidence_judge_feedback(evidence_judgements)
         if judge_feedback:

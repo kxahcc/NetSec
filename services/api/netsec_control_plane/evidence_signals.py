@@ -279,6 +279,77 @@ _SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
 )
 
 
+# Probe verdict contract: the host model emits VERDICT:<CLASS>_CONFIRMED after
+# each bounded probe; the completion layer confirms the class from the marker
+# (requiring target-bound evidence refs), independent of any specific target.
+# VERDICT:NOT_PRESENT is an explicit refute marker and never confirms anything.
+_VERDICT_MARKERS: dict[str, str | None] = {
+    "SQLI_CONFIRMED": "sqli",
+    "SQLI_PRESENT": "sqli",
+    "BLIND_SQLI_CONFIRMED": "sqli_blind",
+    "REFLECTED_XSS_CONFIRMED": "xss_reflected",
+    "STORED_XSS_CONFIRMED": "xss_stored",
+    "CMDI_CONFIRMED": "command_injection",
+    "LFI_CONFIRMED": "lfi",
+    "CSRF_CONFIRMED": "csrf",
+    "UPLOAD_CONFIRMED": "file_upload",
+    "CSP_CONFIRMED": "csp",
+    "DEFAULT_CREDS_CONFIRMED": "default_credentials",
+    "CONFIG_BACKUP_CONFIRMED": "config_backup",
+    "AUTOINDEX_CONFIRMED": "autoindex",
+    "PHPINFO_CONFIRMED": "phpinfo",
+    "BRUTE_CONFIRMED": "brute",
+    "REDIRECT_CONFIRMED": "open_redirect",
+    "CAPTCHA_BYPASS": "captcha",
+    "WEAK_SESSION_CONFIRMED": "weak_session",
+    "DOM_XSS_CONFIRMED": "dom_xss",
+    "JS_SOURCE_DISCLOSED": "javascript_src",
+    "NOT_PRESENT": None,
+}
+
+_WEAK_SESSION_SPEC: dict[str, Any] = {
+    "signal": "weak_session",
+    "patterns": (),
+    "url_hint": ("weak_session",),
+    "category": "weak_session",
+    "cwe": "CWE-331",
+    "risk_level": "low",
+    "param": "",
+    "method": "GET",
+    "title": "\u5f31\u4f1a\u8bdd\u8bc6\u522b\u7801\uff08\u4fe1\u53f7\u81ea\u52a8\u786e\u8ba4\uff09",
+    "impact": "\u4f1a\u8bdd\u8bc6\u522b\u7801\u53ef\u9884\u6d4b\uff0c\u53ef\u88ab\u7a83\u53d6\u4f1a\u8bdd\u3002",
+    "remediation": "\u4f7f\u7528\u5f3a\u968f\u673a\u4f1a\u8bdd ID\u4e0e\u5b89\u5168 Cookie \u6807\u5fd7\u3002",
+}
+
+_DOM_XSS_SPEC: dict[str, Any] = {
+    "signal": "dom_xss",
+    "patterns": (),
+    "url_hint": ("javascript",),
+    "category": "xss",
+    "cwe": "CWE-79",
+    "risk_level": "medium",
+    "param": "default",
+    "method": "GET",
+    "title": "DOM XSS\uff08\u4fe1\u53f7\u81ea\u52a8\u786e\u8ba4\uff09",
+    "impact": "\u53ef\u63a7\u8f93\u5165\u5199\u5165 DOM \u5e76\u6267\u884c\uff0c\u5f71\u54cd\u6d4f\u89c8\u5668\u7aef\u5b89\u5168\u3002",
+    "remediation": "\u5bf9\u8f93\u51fa\u6309\u4e0a\u4e0b\u6587\u7f16\u7801\uff0c\u8bbe\u7f6e CSP\u3002",
+}
+
+_JS_SOURCE_SPEC: dict[str, Any] = {
+    "signal": "javascript_src",
+    "patterns": (),
+    "url_hint": ("javascript",),
+    "category": "info_disclosure",
+    "cwe": "CWE-200",
+    "risk_level": "low",
+    "param": "",
+    "method": "GET",
+    "title": "JavaScript \u6e90\u7801\u6cc4\u9732\uff08\u4fe1\u53f7\u81ea\u52a8\u786e\u8ba4\uff09",
+    "impact": "\u7ad9\u70b9\u63a8\u9001\u672a\u52a0\u5de5\u6e90\u7801\uff0c\u52a9\u63a2\u6d4b\u5de5\u4f5c\u3002",
+    "remediation": "\u7981\u6b62\u751f\u4ea7\u73af\u5883\u63a8\u9001\u6e90\u7801\u9875\u3002",
+}
+
+
 def _module_key(value: str) -> str:
     t = str(value or "").lower().replace("_", "-")
     if "interface" in t:
@@ -369,62 +440,86 @@ def _http_urls(env: dict[str, Any]) -> list[str]:
     return urls
 
 
+_ZH_SIGNAL_PREFIX = "\u63a2\u9488\u8f93\u51fa\u4e2d\u7684\u786e\u5b9a\u6027\u4fe1\u53f7"
+_ZH_SIGNAL_SUFFIX = "\u786e\u8ba4\u8be5\u6a21\u5757\u5b58\u5728\u6f0f\u6d1e\uff0c\u8bc1\u636e\uff1a"
+_ZH_TEST_TOOL = "\u786e\u5b9a\u6027\u4fe1\u53f7\u8bc1\u636e\u5b8c\u6210\u5c42"
+_ZH_NOTE = "\u786e\u5b9a\u6027\u4fe1\u53f7"
+
+
 def collect_signal_findings(events: Iterable[Any]) -> tuple[dict[str, Any], ...]:
-    """Return evidence-grounded confirmed findings from deterministic signals."""
+    """Return evidence-grounded confirmed findings from deterministic signals
+    (raw probe patterns or the VERDICT:<CLASS>_CONFIRMED probe contract)."""
     envelopes = _collect_tool_envelopes(events)
     found: dict[str, dict[str, Any]] = {}
+    all_specs = (*_SIGNAL_PATTERNS, _WEAK_SESSION_SPEC, _DOM_XSS_SPEC, _JS_SOURCE_SPEC)
+    specs_by_signal = {spec["signal"]: spec for spec in all_specs}
+
+    def _add_finding(spec: dict[str, Any], env: dict[str, Any], refs: list[str], cmd: str, summary: str, via: str) -> None:
+        signal = spec["signal"]
+        if signal in found:
+            return
+        urls = _http_urls(env)
+        target = ""
+        for url in urls:
+            if any(hint in url.lower() for hint in spec["url_hint"]):
+                target = url
+                break
+        if not target and urls:
+            target = urls[0]
+        found[signal] = {
+            "finding_id": f"evidence_signal:{signal}",
+            "title": spec["title"],
+            "category": spec["category"],
+            "category_label": spec["category"],
+            "cwe": spec["cwe"],
+            "risk_level": spec["risk_level"],
+            "risk_label": spec["risk_level"],
+            "target": target,
+            "param": spec["param"],
+            "method": spec["method"],
+            "description": (
+                f"{_ZH_SIGNAL_PREFIX}\uff08{_signal_label(signal)}\uff09{_ZH_SIGNAL_SUFFIX}{', '.join(refs[:5])}。"
+            ),
+            "impact": spec["impact"],
+            "poc": _bounded(str(cmd or summary), 360),
+            "repro": _bounded(str(cmd or summary), 360),
+            "test_tool": _ZH_TEST_TOOL,
+            "test_command": _bounded(str(cmd or ""), 360),
+            "remediation": spec["remediation"],
+            "evidence_ids": refs[:8],
+            "artifact_uris": [str(a) for a in (env.get("artifact_refs") or ())[:4]],
+            "evidence_notes": [f"{_ZH_NOTE} {_signal_label(signal)} ({via})"],
+            "evidence_targets": [target] if target else [],
+            "evidence_methods": [spec["method"]],
+            "verified": True,
+            "host_proof_refs": [f"evidence_signal:{signal}"],
+            "signal": signal,
+        }
+
     for env in envelopes:
         summary = str(env.get("summary") or "")
         cmd = env.get("command")
         if isinstance(cmd, list):
             cmd = " ".join(str(x) for x in cmd)
         blob = (summary + "\n" + str(cmd or "")).lower()
-        for spec in _SIGNAL_PATTERNS:
+        refs = _evidence_ids(env)
+        if not refs:
+            continue
+        for spec in all_specs:
             if spec["signal"] in found:
                 continue
-            if not any(pattern.search(blob) for pattern in spec["patterns"]):
+            if not spec["patterns"]:
                 continue
-            refs = _evidence_ids(env)
-            if not refs:
+            if any(pattern.search(blob) for pattern in spec["patterns"]):
+                _add_finding(spec, env, refs, cmd, summary, "raw-signal")
+        blob_upper = (summary + "\n" + str(cmd or "")).upper()
+        for marker, signal in _VERDICT_MARKERS.items():
+            if signal is None or signal in found:
                 continue
-            urls = _http_urls(env)
-            target = ""
-            for url in urls:
-                if any(hint in url.lower() for hint in spec["url_hint"]):
-                    target = url
-                    break
-            if not target and urls:
-                target = urls[0]
-            found[spec["signal"]] = {
-                "finding_id": f"evidence_signal:{spec['signal']}",
-                "title": spec["title"],
-                "category": spec["category"],
-                "category_label": spec["category"],
-                "cwe": spec["cwe"],
-                "risk_level": spec["risk_level"],
-                "risk_label": spec["risk_level"],
-                "target": target,
-                "param": spec["param"],
-                "method": spec["method"],
-                "description": (
-                    f"探针输出中的确定性信号（{_signal_label(spec['signal'])}）确认该模块存在漏洞，"
-                    f"证据：{', '.join(refs[:5])}。"
-                ),
-                "impact": spec["impact"],
-                "poc": _bounded(str(cmd or summary), 360),
-                "repro": _bounded(str(cmd or summary), 360),
-                "test_tool": "确定性信号证据完成层",
-                "test_command": _bounded(str(cmd or ""), 360),
-                "remediation": spec["remediation"],
-                "evidence_ids": refs[:8],
-                "artifact_uris": [str(a) for a in (env.get("artifact_refs") or ())[:4]],
-                "evidence_notes": [f"确定性信号 {_signal_label(spec['signal'])}"],
-                "evidence_targets": [target] if target else [],
-                "evidence_methods": [spec["method"]],
-                "verified": True,
-                "host_proof_refs": [f"evidence_signal:{spec['signal']}"],
-                "signal": spec["signal"],
-            }
+            if marker in blob_upper:
+                spec = specs_by_signal.get(signal)
+                if spec is not None:
+                    _add_finding(spec, env, refs, cmd, summary, "verdict-marker")
     return tuple(found.values())
 
 
