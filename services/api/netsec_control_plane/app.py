@@ -15,7 +15,7 @@ import time
 from collections import deque
 from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
-from dataclasses import dataclass
+from dataclasses import dataclass, replace as _dataclass_replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sys
@@ -29956,6 +29956,44 @@ def create_app(
                 for action in downgrade_actions_l4:
                     channel, reason = _downgrade_action_parts(action)
                     downgrade_reasons[channel or "unknown"] = reason
+                exploit_channels = _host_stage_workbench_exploit_channels(stage_state.attack_channels)
+                if exploit_channels:
+                    _publish_host_stage_guidance(
+                        engagement_id,
+                        run_id,
+                        node_id,
+                        stage_state,
+                        active_store.list_events(engagement_id),
+                        actor_id=actor_id,
+                    )
+                    return emit(
+                        engagement_id=engagement_id,
+                        run_id=run_id,
+                        node_id=node_id,
+                        actor_id=actor_id,
+                        status="deferred",
+                        summary=(
+                            "L4 cannot be downgraded as a whole: the workbench still contains feedback-control "
+                            "channels (" + "?".join(exploit_channels[:6]) + ") that require confirmed "
+                            "l4_control_refs with before/after evidence, or refuted_refs with explicit negative "
+                            "evidence. Downgrade is only allowed for config/info/default-credential/missing-header "
+                            "channels."
+                        ),
+                        next_action=(
+                            "For each listed channel emit l4_control_refs with bound before/after or canary/OOB "
+                            "evidence, or refuted_refs with explicit negative evidence; downgrade only "
+                            "config/info/default-credential/missing-header channels."
+                        ),
+                        blockers=("exploit_channels_cannot_downgrade",),
+                        evidence_refs=stage_state.evidence_refs,
+                        metrics={**context_summary, "l4_downgrade_rejected": True},
+                        metadata={
+                            "failure_category": "exploit_channels_cannot_downgrade",
+                            "downgrade_actions": list(downgrade_actions_l4),
+                            "downgrade_reasons": downgrade_reasons,
+                            "exploit_channels_without_verdict": list(exploit_channels[:10]),
+                        },
+                    )
                 # A downgrade without an explicit reason is rejected: the
                 # model must justify why feedback-control proof is not
                 # meaningful for the channel (config/info/default-credential)
@@ -30105,6 +30143,44 @@ def create_app(
                 for action in downgrade_actions_l5:
                     channel, reason = _downgrade_action_parts(action)
                     downgrade_reasons[channel or "unknown"] = reason
+                exploit_channels = _host_stage_workbench_exploit_channels(stage_state.attack_channels)
+                if exploit_channels:
+                    _publish_host_stage_guidance(
+                        engagement_id,
+                        run_id,
+                        node_id,
+                        stage_state,
+                        active_store.list_events(engagement_id),
+                        actor_id=actor_id,
+                    )
+                    return emit(
+                        engagement_id=engagement_id,
+                        run_id=run_id,
+                        node_id=node_id,
+                        actor_id=actor_id,
+                        status="deferred",
+                        summary=(
+                            "L5 cannot be downgraded as a whole: the workbench still contains impact-provable "
+                            "channels (" + "?".join(exploit_channels[:6]) + ") that require confirmed "
+                            "l5_impact_refs with target-observable evidence, or refuted_refs with explicit "
+                            "negative evidence. Downgrade is only allowed for config/info/default-credential/"
+                            "missing-header channels."
+                        ),
+                        next_action=(
+                            "For each listed channel emit l5_impact_refs with target-observable evidence "
+                            "(canary/file readback/DB rows/OOB), or refuted_refs with explicit negative evidence; "
+                            "downgrade only config/info/default-credential/missing-header channels."
+                        ),
+                        blockers=("exploit_channels_cannot_downgrade",),
+                        evidence_refs=stage_state.evidence_refs,
+                        metrics={**context_summary, "l5_downgrade_rejected": True},
+                        metadata={
+                            "failure_category": "exploit_channels_cannot_downgrade",
+                            "downgrade_actions": list(downgrade_actions_l5),
+                            "downgrade_reasons": downgrade_reasons,
+                            "exploit_channels_without_verdict": list(exploit_channels[:10]),
+                        },
+                    )
                 if not all(downgrade_reasons.values()):
                     _publish_host_stage_guidance(
                         engagement_id,
@@ -30594,6 +30670,26 @@ def create_app(
         graph = build_host_pentest_graph_spec()
         return next(iter(graph.nodes))
 
+    def _host_stage_proof_evidence_channels(state: HostPentestStageState) -> tuple[dict[str, Any], ...]:
+        """Proof-loop workbench = channels the model already validated at L3.
+
+        Feeding every seeded module endpoint into L4 overwhelms the model and
+        gives it an easy "downgrade everything" escape. Only channels whose
+        finding id appears in l3_candidate_refs are carried into
+        command_primitive/L4/L5; un-evidenced seeds stay out."""
+        backed = {
+            _host_stage_finding_token(str(ref))
+            for ref in (state.l3_candidate_refs or ())
+            if str(ref).strip()
+        }
+        if not backed:
+            return tuple(state.attack_channels)
+        return tuple(
+            ch
+            for ch in state.attack_channels
+            if _host_stage_finding_token(str(ch.get("finding_id") or "")) in backed
+        )
+
     def _host_stage_agent_execution_envelope(
         *,
         node: Any,
@@ -30607,6 +30703,11 @@ def create_app(
             _runtime_task_framework_assembly_summary(agent_context) if agent_context is not None else {}
         )
         tool_catalog = agent_context.tool_catalog.model_dump(mode="json") if agent_context is not None else {}
+        proof_loop_nodes = {"command_primitive_verification", "l4_control_validation", "l5_impact_validation"}
+        if str(getattr(node, "node_id", "") or "") in proof_loop_nodes:
+            state = state.model_copy(
+                update={"attack_channels": _host_stage_proof_evidence_channels(state)}
+            )
         return build_host_node_execution_envelope(
             node=node,
             state=state,
@@ -38922,6 +39023,42 @@ def _save_report_language(language: str) -> None:
         json.dumps({"language": language}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+
+
+def _host_stage_finding_token(value: str) -> str:
+    """Normalize a finding id (candidate:dvwa-sqli-1c2cbb02 -> dvwa-sqli)."""
+    t = str(value or "").strip().lower()
+    for prefix in ("candidate:", "finding:", "work_order:"):
+        if t.startswith(prefix):
+            t = t[len(prefix):]
+            break
+    return re.sub(r"-[0-9a-f]{6,}$", "", t)
+
+
+_DOWNGRADE_OK_MODULE_KEYS = {
+    "", "config_backup", "autoindex", "missing_headers", "security_level",
+    "default_credentials", "setup_unauth", "phpinfo", "login", "known_cve",
+    "content_discovery", "version_disclosure", "headers", "info_disclosure",
+}
+
+
+def _host_stage_workbench_exploit_channels(channels: Any) -> list[str]:
+    """Feedback-control classes that must NOT be blanket-downgraded.
+
+    L4/L5 downgrade is only meaningful for config/info/default-credential/
+    missing-header channels. Exploit classes (SQLi/XSS/command injection/CSRF/
+    LFI/upload/CSP/brute/weak session/open redirect/captcha/DOM) need a
+    confirmed proof ref or an explicit refutation with evidence; a whole-node
+    downgrade would silently drop them from the report."""
+    from .agent_worker_runner import _proof_channel_module_key
+    out: list[str] = []
+    for ch in channels if isinstance(channels, (list, tuple)) else ():
+        if not isinstance(ch, dict):
+            continue
+        key = _proof_channel_module_key(str(ch.get("finding_id") or ch.get("title") or ""))
+        if key and key not in _DOWNGRADE_OK_MODULE_KEYS:
+            out.append(str(ch.get("finding_id") or ch.get("title") or key))
+    return out
 
 
 def _downgrade_action_parts(action: str) -> tuple[str, str]:
