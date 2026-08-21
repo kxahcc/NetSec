@@ -55,15 +55,41 @@ def _write_cookie_jar(path: str, cookies: list[dict]) -> str:
 
 
 def _load_cookie_jar(path: str, url: str) -> list[dict]:
-    """Load a cookie jar written by this helper (or a legacy flat map)."""
+    """Load a cookie jar written by this helper, a legacy flat map, or a
+    Netscape-format jar produced by curl -c (the format agents commonly use)."""
 
     if not path:
         return []
     jar_path = Path(path).expanduser()
     if not jar_path.is_file():
         return []
+    raw = jar_path.read_text(encoding="utf-8", errors="replace")
+    # Netscape cookie jar: comment lines (#) then tab-separated fields
+    # domain, includeSubdomains, path, secure, expiry, name, value.
+    if raw.lstrip().startswith("# Netscape HTTP Cookie File") or "\tdvwaSession\t" in raw or "\tPHPSESSID\t" in raw:
+        parsed: list[dict] = []
+        for line in raw.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            if len(parts) < 7:
+                continue
+            domain, _flag, path_field, _secure, _expiry, name, value = parts[:7]
+            domain = str(domain).strip()
+            if domain.lower().startswith("#httponly_"):
+                domain = domain[len("#HttpOnly_"):]
+            parsed.append(
+                {
+                    "name": str(name),
+                    "value": str(value),
+                    "domain": domain.lstrip(".") or (urlparse(url).hostname or "").lower(),
+                    "path": str(path_field) or "/",
+                }
+            )
+        return parsed
     try:
-        data = json.loads(jar_path.read_text(encoding="utf-8"))
+        data = json.loads(raw)
     except (OSError, json.JSONDecodeError):
         return []
     if isinstance(data, dict):

@@ -71,7 +71,8 @@ CLASS_PROBE_SPECS: dict[str, dict[str, Any]] = {
         ),
         "verdict_markers": ("SETUP_UNAUTH_CONFIRMED", "SETUP_UNAUTH_CODE=200", "SETUP_UNAUTH=1"),
         "raw_patterns": (
-            re.compile(r"setup.{0,80}(create / reset database|reset database|installation)", re.I),
+            re.compile(r"setup.{0,120}(create / reset database|reset database|installation)", re.I),
+            re.compile(r"(create / reset database|reset database|database setup)", re.I),
             re.compile(r"setup.{0,20}code[= ]+200", re.I),
         ),
         "url_hint": ("setup",),
