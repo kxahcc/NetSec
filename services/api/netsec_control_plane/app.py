@@ -11924,7 +11924,7 @@ def create_app(
         class_hints = _probe_class_hints(channels)
         if class_hints:
             feedback_lines.append(
-                "**???????????????????????? VERDICT ???**?" + class_hints
+                "**以下类别的探测模板，请按模板执行有界验证，并在工具输出中携带 VERDICT 判定标记**：" + class_hints
             )
         return {
             "feedback": "\n".join(feedback_lines),
@@ -36824,6 +36824,7 @@ _DEFAULT_MODULE_INDEX_WORDLIST: dict[str, tuple[str, str]] = {
     "sqli": ("sqli", "sqli"),
     "sqli_blind": ("sqli", "sqli_blind"),
     "upload": ("file_upload", "upload"),
+    "weak_id": ("weak_session", "weak_session_ids"),
     "weak_session_ids": ("weak_session", "weak_session_ids"),
     "xss_r": ("xss", "xss_r"),
     "xss_s": ("xss", "xss_s"),
@@ -36855,7 +36856,7 @@ def _observed_path_module(low_path: str) -> tuple[str, str] | None:
         return ("captcha", "captcha")
     if "/brute" in low_path:
         return ("brute_force", "brute")
-    if "weak_session" in low_path:
+    if "weak_session" in low_path or "weak_id" in low_path:
         return ("weak_session", "weak_session_ids")
     if "open_redirect" in low_path:
         return ("open_redirect", "open_redirect")
@@ -36935,7 +36936,7 @@ def _l3_ref_to_attack_channel(ref_id: str, observed_paths: list[str]) -> dict[st
     elif "phpinfo" in token or "php-info" in token:
         category = "info_disclosure"
         module_hint = "phpinfo"
-    elif "weak-session" in token or "weak-session" in token:
+    elif "weak-session" in token or "weak-id" in token or "weak_id" in token:
         category = "weak_session"
         module_hint = "weak_session_ids"
     elif "captcha" in token:
@@ -37008,7 +37009,7 @@ def _observed_url_for_module(module_hint: str, observed_paths: list[str]) -> str
             candidates.append(path)
         elif module_hint == "phpinfo" and "phpinfo" in low:
             candidates.append(path)
-        elif module_hint == "weak_session_ids" and "weak_session" in low:
+        elif module_hint == "weak_session_ids" and ("weak_session" in low or "weak_id" in low):
             candidates.append(path)
         elif module_hint == "captcha" and "captcha" in low:
             candidates.append(path)

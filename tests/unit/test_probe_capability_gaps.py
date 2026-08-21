@@ -1,0 +1,114 @@
+# -*- coding: utf-8 -*-
+"""Regression tests for the three class-capability gaps fixed on 2026-08-22.
+
+weak_session / dom_xss / setup_unauth must be discoverable as channels,
+render probe guidance, and confirm from bounded probe output through the
+deterministic completion layer. No target-specific branches are allowed.
+"""
+import re
+
+from netsec_control_plane.agent_worker_runner import _proof_channel_module_key
+from netsec_control_plane.app import _observed_path_module, _probe_class_hints
+from netsec_control_plane.evidence_signals import (
+    _MODULE_KEYWORD_HINTS,
+    _module_key,
+    collect_signal_findings,
+)
+from netsec_control_plane.probe_specs import CLASS_PROBE_SPECS
+
+
+class _FakeEvent:
+    def __init__(self, payload):
+        self.payload = payload
+
+
+def _envelope_event(envelopes):
+    return [_FakeEvent({"tool_result_envelopes": envelopes})]
+
+
+def _env(summary, command, tool_id):
+    return {
+        "tool_id": tool_id,
+        "command": command,
+        "summary": summary,
+        "request_arguments": {},
+        "evidence_refs": [{"evidence_id": "ev_reg_1"}],
+        "artifact_refs": [],
+    }
+
+
+def test_weak_id_path_maps_to_weak_session_channel():
+    assert _observed_path_module("/vulnerabilities/weak_id/") == ("weak_session", "weak_session_ids")
+    assert _observed_path_module("/vulnerabilities/weak_session_ids/") == ("weak_session", "weak_session_ids")
+
+
+def test_weak_id_module_keys_are_canonicalized():
+    assert _proof_channel_module_key("candidate:module-href-weak_id") == "weak_session"
+    assert _module_key("weak_id") == "weak_session"
+    assert _proof_channel_module_key("candidate:module-href-weak-id") == "weak_session"
+
+
+def test_artifact_keyword_hints_cover_three_classes():
+    for kw in ("setup", "install", "dom", "weak_id"):
+        assert kw in _MODULE_KEYWORD_HINTS
+
+
+def test_probe_class_hints_render_from_channels():
+    hints = _probe_class_hints([
+        {"title": "/vulnerabilities/weak_id/", "url": "http://x/weak_id/"},
+        {"title": "xss_d", "url": "http://x/xss_d/"},
+        {"title": "setup", "url": "http://x/setup.php"},
+    ])
+    assert "weak_session" in hints and "WEAK_SESSION_CONFIRMED" in hints
+    assert "dom_xss" in hints and "DOM_XSS_CONFIRMED" in hints
+    assert "setup_unauth" in hints and "SETUP_UNAUTH_CONFIRMED" in hints
+
+
+def test_setup_unauth_confirmed_from_probe_output():
+    env = _env(
+        "HTTP/1.1 200 OK\nDate: ...\n<html>Setup ... Create / Reset Database</html>",
+        "curl -i -sS -L --max-time 15 http://192.168.78.1:9100/setup.php",
+        "curl_http_probe",
+    )
+    found = collect_signal_findings(_envelope_event([env]))
+    signals = {f["signal"] for f in found}
+    assert "setup_unauth" in signals
+
+
+def test_weak_session_confirmed_from_verdict_marker():
+    env = _env(
+        "session_ids=100,101,102,103,104 WEAK_SESSION_SEQUENTIAL=1",
+        "curl -b jar http://192.168.78.1:9100/vulnerabilities/weak_id/",
+        "kali_bash_exec",
+    )
+    found = collect_signal_findings(_envelope_event([env]))
+    signals = {f["signal"] for f in found}
+    assert "weak_session" in signals
+
+
+def test_dom_xss_confirmed_from_verdict_marker():
+    env = _env(
+        "payload executed in DOM sink DOM_SINK_EXECUTED=1",
+        "browser_verify --url http://192.168.78.1:9100/vulnerabilities/xss_d/#<script>alert(1)</script>",
+        "browser_verify",
+    )
+    found = collect_signal_findings(_envelope_event([env]))
+    signals = {f["signal"] for f in found}
+    assert "dom_xss" in signals
+
+
+def test_dom_probe_template_requires_authenticated_session():
+    template = CLASS_PROBE_SPECS["dom_xss"]["probe_template"]
+    assert "cookie" in template.lower() or "session" in template.lower()
+    assert "browser_verify" in template
+
+
+def test_no_mangled_guidance_question_marks():
+    for path in (
+        "services/api/netsec_control_plane/app.py",
+        "services/api/netsec_control_plane/agent_worker_runner.py",
+    ):
+        text = open(path, encoding="utf-8-sig").read()
+        assert not re.search(r"[?]{6,}", text), path
+    app_text = open("services/api/netsec_control_plane/app.py", encoding="utf-8-sig").read()
+    assert "VERDICT" in app_text

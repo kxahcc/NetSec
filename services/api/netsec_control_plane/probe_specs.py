@@ -46,6 +46,7 @@ CLASS_PROBE_SPECS: dict[str, dict[str, Any]] = {
         "probe_template": (
             "对 DOM XSS 类渠道：拉取页面提取 DOM sink 参数（location.hash/query 写入 innerHTML/"
             "document.write 等），用 browser_verify 以 hash/query 注入载荷并检测执行（对话框或 DOM 突变）；"
+            "先确认浏览器携带有效认证会话（curl -b cookie-jar 访问受保护页面应返回 200/非登录跳转），无效则先完成登录再执行；"
             "执行成功输出 VERDICT:DOM_XSS_CONFIRMED，否则 VERDICT:NOT_PRESENT 并附命令。"
         ),
         "verdict_markers": ("DOM_XSS_CONFIRMED", "DOM_SINK_EXECUTED=1"),

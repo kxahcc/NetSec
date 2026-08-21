@@ -1031,13 +1031,13 @@ def _run_claimed_task_impl(
             final_status = "blocked"
             final_summary = _localized(
                 envelope,
-                f"Host run ???? run ? token ???{_safe_int((task.get('metadata') or {}).get('run_cumulative_llm_tokens'), default=0)} tokens????????????????",
+                f"Host run 已耗尽 run 级 token 预算（{_safe_int((task.get('metadata') or {}).get('run_cumulative_llm_tokens'), default=0)} tokens），已暂停等待操作员审核。",
                 f"Host run exhausted its run-level token budget "
                 f"({_safe_int((task.get('metadata') or {}).get('run_cumulative_llm_tokens'), default=0)} tokens); paused for operator review.",
             )
             final_next_action = _localized(
                 envelope,
-                "????????? run ???????????????????",
+                "请在会话中批准更高的 run 预算，或关闭本次 run 并基于当前 findings 生成报告。",
                 "Approve a higher run budget in the conversation, or close the run with a report from current findings.",
             )
             final_blocker = run_budget_blocker
@@ -8748,7 +8748,7 @@ def _proof_channel_module_key(value: str) -> str:
         return "csp"
     if "phpinfo" in t:
         return "phpinfo"
-    if "weak-session" in t:
+    if "weak-session" in t or "weak-id" in t or "weak_id" in t:
         return "weak_session"
     if "captcha" in t:
         return "captcha"
@@ -9720,13 +9720,13 @@ def _normalize_final_agent_response(
             status = "deferred"
             summary = _localized(
                 envelope,
-                f"Host {node_id} ?????? L3 ???" + "?".join(l3_problems[:6]) + "?",
+                f"Host {node_id} 有渠道未给出 L3 裁决：" + "、".join(l3_problems[:6]) + "。",
                 f"Host {node_id} left channels without L3 verdicts: " + "; ".join(l3_problems[:6]) + ".",
             )
             next_action = _localized(
                 envelope,
-                "?????????? l3_candidate_refs???????refuted_refs?????? channel_verdicts "
-                "?accepted/refuted/unresolved + ???????????????",
+                "请为每个已登记渠道输出 l3_candidate_refs（带绑定证据）、refuted_refs（负向证据），或 channel_verdicts "
+                "（accepted/refuted/unresolved + 修复计划）；不要跳过任何渠道。",
                 "Emit l3_candidate_refs (with bound evidence), refuted_refs (negative evidence), or channel_verdicts "
                 "(accepted/refuted/unresolved + repair plan) for every registered channel; do not skip any.",
             )
