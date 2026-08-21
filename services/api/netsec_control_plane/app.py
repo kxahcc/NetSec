@@ -11796,6 +11796,36 @@ def create_app(
                     "severity": str(getattr(finding, "severity_signal", "") or ""),
                 }
             )
+        # L3 candidates discovered during the run (module-level hypotheses)
+        # must also reach the workbench; otherwise the model only sees the
+        # Stage-1 handoff channels and never issues verdicts for the rest.
+        try:
+            observed_paths = list(
+                getattr(getattr(assessment, "web_surface", None), "observed_paths", ()) or ()
+            )
+        except Exception:  # noqa: BLE001 - best-effort
+            observed_paths = []
+        seen_ids = {str(ch.get("url") or str(ch.get("title") or "")).strip().lower() for ch in channels}
+        for ref in _host_stage_l3_candidate_refs(events, run_id):
+            ch = _l3_ref_to_attack_channel(str(ref or ""), observed_paths)
+            if not ch:
+                continue
+            key = str(ch.get("url") or ch.get("title") or "").strip().lower()
+            if key and key in seen_ids:
+                continue
+            seen_ids.add(key)
+            channels.append(
+                {
+                    "title": str(ch.get("title") or "")[:160],
+                    "category": str(ch.get("category") or ""),
+                    "url": str(ch.get("url") or "")[:240],
+                    "param": str(ch.get("param") or ""),
+                    "method": str(ch.get("method") or ""),
+                    "severity": str(ch.get("severity_signal") or ""),
+                    "finding_id": str(ch.get("finding_id") or ""),
+                    "source": str(ch.get("source") or ""),
+                }
+            )
         recent_tools: list[dict[str, Any]] = []
         repair_actions: list[str] = []
         for event in reversed(events):
@@ -11845,7 +11875,7 @@ def create_app(
             )
         if repair_actions:
             feedback_lines.append("上一轮修复动作：" + "; ".join(repair_actions[:4]) + "。")
-        if node_id in {"l4_control_validation", "l5_impact_validation"}:
+        if node_id in {"command_primitive_verification", "l4_control_validation", "l5_impact_validation"}:
             feedback_lines.append(
                 "提示（供你决策）：L4 需要同一通道在两个不同输入下产生可区分响应（或唯一 canary/OOB）；"
                 "L5 需要目标可观察影响证据（canary 回显、文件内容、数据库行、OOB 回调、before/after 差异对）。"
@@ -11853,6 +11883,25 @@ def create_app(
                 "声明 confirmed，不得降级。** 降级仅适用于信息泄露/配置/默认凭据/缺失安全头这类反馈控制或影响证明"
                 "本无意义的通道，且必须在 repair_actions 中携带理由："
                 "downgrade_to_evidence_only:<channel-id>:reason=<为什么不需要 L4/L5>；无理由的降级会被拒绝。"
+            )
+            feedback_lines.append(
+                "**覆盖率要求：attack_channels 中列出的每一个通道都必须有明确裁决**——confirmed "
+                "（command_primitive_refs / l4_control_refs / l5_impact_refs + 绑定证据）、refuted "
+                "（refuted_refs，需给出明确负向证据）或 downgrade_to_evidence_only:<channel-id>:reason=<理由>。"
+                "缺少裁决的通道会让本节点被判定为未完成并重试。"
+            )
+            feedback_lines.append(
+                "逐模块验证配方（先专用工具，后手动请求对）："
+                "SQLi -> sqlmap_safe_probe，且模块页在认证墙后时必须携带已登录会话 Cookie "
+                "（PHPSESSID=...; security=low），否则 sqlmap 会把登录重定向误判为“参数不动态”；"
+                "盲注同 sqlmap（带 Cookie）；反射/存储 XSS -> curl/browser 请求对（存储 XSS 提交后重新读取页面确认 payload 持久化）；"
+                "CSRF -> 无 token 的状态变更请求是否生效（如改密成功）；LFI -> page 参数包含 /etc/passwd 并回读 root 行；"
+                "文件上传 -> 上传 marker 文件后访问其路径确认可读；CAPTCHA -> 跳过验证码完成第二步；"
+                "爆破 -> hydra 有界尝试；弱会话 -> 多次登录比较会话 ID 可预测性；开放重定向 -> 构造外部 URL 看 Location；"
+                "CSP -> 页面允许注入外部 script/JSONP 回调（callback_hits）；DOM XSS -> location.hash 写入 DOM 后执行；"
+                "phpinfo/JS 源码 -> 认证后页面可达即记录。确定性确认信号一旦出现（canary 回显、"
+                "stored_payload_in_list=1、Password Changed、root:x: 读取、succesfully uploaded、"
+                "CSP_callback_hits=1、sqlmap 报告 injectable），必须声明 confirmed，不得跳过。"
             )
         return {
             "feedback": "\n".join(feedback_lines),
@@ -36482,7 +36531,186 @@ def _host_stage_attack_channels(host_run: HostRunRecord, events: tuple[AgentEven
                 "source": "l2_work_order",
             }
         )
+    # Include every L3 candidate discovered during the run (module-level
+    # hypotheses such as candidate:dvwa-sqli-blind-...). Without them the
+    # L4/L5 workbench only lists Stage-1 handoff channels and the model never
+    # issues verdicts for the remaining modules (observed: DVWA stored XSS /
+    # CSRF / LFI / upload / CSP were probed but never confirmed because they
+    # were absent from attack_channels).
+    seen_finding_ids = {str(ch.get("finding_id") or "").strip().lower() for ch in channels}
+    observed_paths: list[str] = []
+    try:
+        assessment = active_store.get_web_assessment(host_run.engagement_id)
+        observed_paths = list(
+            getattr(getattr(assessment, "web_surface", None), "observed_paths", ()) or ()
+        )
+    except Exception:  # noqa: BLE001 - observed paths are best-effort hints
+        observed_paths = []
+    for ref in _host_stage_l3_candidate_refs(events, host_run.run_id):
+        ref_id = str(ref or "").strip()
+        if not ref_id or ref_id.lower() in seen_finding_ids:
+            continue
+        channel = _l3_ref_to_attack_channel(ref_id, observed_paths)
+        if not channel:
+            continue
+        seen_finding_ids.add(ref_id.lower())
+        channels.append(channel)
     return tuple(channels)
+
+
+def _l3_ref_to_attack_channel(ref_id: str, observed_paths: list[str]) -> dict[str, Any] | None:
+    """Turn an L3 candidate ref (candidate:dvwa-sqli-blind-...) into a
+    validation channel with a derived category/url, so proof-loop nodes carry
+    every module discovered during the run.
+
+    This only derives the channel to validate from observed refs and surface
+    paths; it never declares a finding. The model still produces the verdict
+    and binds target-bound evidence."""
+    name = str(ref_id or "").strip()
+    if not name:
+        return None
+    raw = name
+    for prefix in ("candidate:", "finding:", "work_order:"):
+        if raw.startswith(prefix):
+            raw = raw[len(prefix):]
+            break
+    token = raw.lower().replace("_", "-")
+    # Strip a trailing hash-like suffix (1c2cbb02) for keyword matching.
+    token = re.sub(r"-[0-9a-f]{6,}$", "", token)
+    if not token or token in {"candidate", "finding", "work-order"}:
+        return None
+    category = "other"
+    module_hint = ""
+    if "sqli" in token and "blind" in token:
+        category = "sqli"
+        module_hint = "sqli_blind"
+    elif "sqli" in token:
+        category = "sqli"
+        module_hint = "sqli"
+    elif "xss" in token and "stored" in token:
+        category = "xss"
+        module_hint = "xss_s"
+    elif "xss" in token and ("reflect" in token or "echo" in token):
+        category = "xss"
+        module_hint = "xss_r"
+    elif "xss" in token or "dom" in token:
+        category = "xss"
+        module_hint = "xss_dom"
+    elif "command" in token or "cmdi" in token or "rce" in token or "exec" in token:
+        category = "command_injection"
+        module_hint = "exec"
+    elif "csrf" in token:
+        category = "csrf"
+        module_hint = "csrf"
+    elif "lfi" in token or "file-inclusion" in token or "path-traversal" in token:
+        category = "path_traversal"
+        module_hint = "fi"
+    elif "upload" in token:
+        category = "file_upload"
+        module_hint = "upload"
+    elif "brute" in token:
+        category = "brute_force"
+        module_hint = "brute"
+    elif "csp" in token:
+        category = "csp"
+        module_hint = "csp"
+    elif "phpinfo" in token or "php-info" in token:
+        category = "info_disclosure"
+        module_hint = "phpinfo"
+    elif "weak-session" in token or "weak-session" in token:
+        category = "weak_session"
+        module_hint = "weak_session_ids"
+    elif "captcha" in token:
+        category = "captcha"
+        module_hint = "captcha"
+    elif "open-redirect" in token or "redirect" in token:
+        category = "open_redirect"
+        module_hint = "open_redirect"
+    elif "config" in token or "backup" in token:
+        category = "info_disclosure"
+        module_hint = "config"
+    elif "autoindex" in token or "directory" in token:
+        category = "security_misconfiguration"
+        module_hint = "autoindex"
+    elif "header" in token:
+        category = "security_misconfiguration"
+        module_hint = "headers"
+    elif "security-level" in token or "security-level" in token:
+        category = "security_misconfiguration"
+        module_hint = "security_level"
+    elif "credential" in token or "auth" in token or "login" in token:
+        category = "auth"
+        module_hint = "login"
+    elif "setup" in token:
+        category = "access_control"
+        module_hint = "setup"
+    url = ""
+    if module_hint:
+        url = _observed_url_for_module(module_hint, observed_paths)
+    return {
+        "finding_id": name,
+        "title": raw,
+        "category": category,
+        "severity_signal": "unknown",
+        "stage_cap": "l3_candidate",
+        "channel_type": category,
+        "url": url,
+        "param": "",
+        "method": "GET",
+        "source": "l3_candidate",
+    }
+
+
+def _observed_url_for_module(module_hint: str, observed_paths: list[str]) -> str:
+    """Map a module hint to the first observed path that plausibly hosts it."""
+    candidates: list[str] = []
+    for path in observed_paths:
+        low = path.lower()
+        if module_hint == "sqli_blind" and "sqli_blind" in low:
+            candidates.append(path)
+        elif module_hint == "sqli" and ("sqli" in low) and "blind" not in low:
+            candidates.append(path)
+        elif module_hint == "xss_s" and "xss_s" in low:
+            candidates.append(path)
+        elif module_hint == "xss_r" and "xss_r" in low:
+            candidates.append(path)
+        elif module_hint == "xss_dom" and ("xss_d" in low or "dom" in low):
+            candidates.append(path)
+        elif module_hint == "exec" and ("/exec/" in low or "commandi" in low):
+            candidates.append(path)
+        elif module_hint == "csrf" and "/csrf" in low:
+            candidates.append(path)
+        elif module_hint == "fi" and ("/fi/" in low or "file" in low):
+            candidates.append(path)
+        elif module_hint == "upload" and "/upload" in low:
+            candidates.append(path)
+        elif module_hint == "brute" and "/brute" in low:
+            candidates.append(path)
+        elif module_hint == "csp" and "csp" in low:
+            candidates.append(path)
+        elif module_hint == "phpinfo" and "phpinfo" in low:
+            candidates.append(path)
+        elif module_hint == "weak_session_ids" and "weak_session" in low:
+            candidates.append(path)
+        elif module_hint == "captcha" and "captcha" in low:
+            candidates.append(path)
+        elif module_hint == "open_redirect" and "open_redirect" in low:
+            candidates.append(path)
+        elif module_hint == "config" and ("config.inc.php.bak" in low or "/config/" in low):
+            candidates.append(path)
+        elif module_hint == "autoindex" and "/vulnerabilities/" in low:
+            candidates.append(path)
+        elif module_hint == "headers" and "login" in low:
+            candidates.append(path)
+        elif module_hint == "security_level" and "login" in low:
+            candidates.append(path)
+        elif module_hint == "login" and "login" in low:
+            candidates.append(path)
+        elif module_hint == "setup" and "setup" in low:
+            candidates.append(path)
+    if candidates:
+        return candidates[0]
+    return ""
 
 
 def _evidence_refs_from_payload(payload: dict[str, Any]) -> tuple[EvidenceReference, ...]:
