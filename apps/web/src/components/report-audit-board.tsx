@@ -547,11 +547,13 @@ export function AuditEventsPanel({
 
 export function EvidenceExplorerPanel({
   evidenceRefs,
+  allEvidenceRefs,
   engagementId,
   events = [],
   evidenceIndex = {},
 }: {
   evidenceRefs: EvidenceReference[];
+  allEvidenceRefs?: EvidenceReference[];
   engagementId: string;
   events?: AgentEvent[];
   evidenceIndex?: Record<
@@ -580,6 +582,12 @@ export function EvidenceExplorerPanel({
   // Enrich evidence ids with tool/method/url/summary from tool envelopes so the
   // explorer is indexable (tool filter + readable snippet) instead of a wall of
   // raw_output entries.
+  // Global evidence number shared with the report ("Evidence 1..N"): the
+  // report cites these numbers, so the explorer shows the same index. Always
+  // number from the full engagement list even when a mission scope filters
+  // the displayed subset.
+  const numberSource = allEvidenceRefs && allEvidenceRefs.length > 0 ? allEvidenceRefs : evidenceRefs;
+  const evidenceNumber = new Map(numberSource.map((ref, index) => [ref.evidence_id, index + 1]));
   const evidenceMeta = new Map<string, { tool_id: string; method: string; url: string; summary: string }>();
   // Prefer the backend material index (same source as the Report Writer):
   // it covers every evidence id across all tool envelopes, not only the
@@ -620,7 +628,18 @@ export function EvidenceExplorerPanel({
     const meta = evidenceMeta.get(ref.evidence_id);
     if (toolFilter !== "all" && String(meta?.tool_id || "") !== toolFilter) return false;
     if (needle) {
-      const haystack = [ref.evidence_id, ref.artifact_uri, ref.artifact_hash, JSON.stringify(ref.target_binding || {}), meta?.tool_id || "", meta?.url || "", meta?.summary || ""]
+      const number = evidenceNumber.get(ref.evidence_id);
+      const haystack = [
+        ref.evidence_id,
+        ref.artifact_uri,
+        ref.artifact_hash,
+        JSON.stringify(ref.target_binding || {}),
+        meta?.tool_id || "",
+        meta?.url || "",
+        meta?.summary || "",
+        number ? `证据 ${number}` : "",
+        number ? String(number) : "",
+      ]
         .join(" ")
         .toLowerCase();
       if (!haystack.includes(needle)) return false;
@@ -738,6 +757,7 @@ export function EvidenceExplorerPanel({
                   {stageLabel(ref.stage, L)} · {targetBindingLabel(ref.target_binding, L)}
                 </small>
               </div>
+              <Badge tone="info">{(() => { const number = evidenceNumber.get(ref.evidence_id); return number ? `证据 ${number}` : "-"; })()}</Badge>
               <Badge tone={confidenceTone(ref.confidence)}>{Math.round(Number(ref.confidence || 0) * 100)}%</Badge>
             </div>
             {(() => {

@@ -621,6 +621,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         t={t}
         evidenceCount={(ctx.reportScope === "engagement" ? ctx.evidenceRefs : activeMissionEvidence).length}
         evidenceRefs={ctx.reportScope === "engagement" ? ctx.evidenceRefs : activeMissionEvidence}
+        allEvidenceRefs={ctx.evidenceRefs}
         eventCount={(ctx.reportScope === "engagement" ? ctx.events : activeConversationEvents).length}
         reportStatus={
           (ctx.reportScope === "engagement" ? ctx.engagementReport : ctx.missionReport)?.lifecycle_status || null

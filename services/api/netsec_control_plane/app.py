@@ -12184,6 +12184,22 @@ def create_app(
             ]
             material = [dict(m) for m in dict.fromkeys(tuple(sorted(m.items())) for m in material) if m][:6]
             item["evidence_material"] = material
+        # Global evidence numbering shared with the evidence browser
+        # (/engagements/{id}/evidence). The report references "Evidence 1..N"
+        # by these numbers so every cited entry is directly indexable in the
+        # web evidence explorer.
+        try:
+            assessment = active_store.get_web_assessment(engagement_id)
+            global_refs = collect_evidence_refs(
+                assessment_refs=assessment.evidence_refs if assessment else (),
+                host_events=active_store.list_events(engagement_id),
+            )
+            evidence_number_map = {
+                str(ref.evidence_id): index + 1
+                for index, ref in enumerate(global_refs)
+            }
+        except Exception:  # noqa: BLE001 - numbering is best-effort
+            evidence_number_map = {}
 
         def _audit_items(section_id: str) -> list[dict[str, Any]]:
             section = next((s for s in audit.sections if s.section_id == section_id), None)
@@ -12220,6 +12236,7 @@ def create_app(
             "proof_channels": proof_channels,
             "submission_rows": submission_rows,
             "evidence_ids": list(dict.fromkeys(evidence_ids)),
+            "evidence_number_map": evidence_number_map,
             "aggregated_stats": aggregated_stats,
             "audit_metrics": dict(audit.metrics),
             "audit_sections": audit_section_meta,
@@ -12605,7 +12622,17 @@ def create_app(
                     poc = candidate
                 if not repro:
                     repro = candidate
-            evidence_refs_readable = "、".join(f"证据 {i}" for i in range(1, len(evidence_ids) + 1))
+            number_map = dossier.get("evidence_number_map") or {}
+            numbered = [
+                f"证据 {number_map[eid]}"
+                for eid in evidence_ids
+                if number_map.get(eid)
+            ]
+            evidence_refs_readable = (
+                "、".join(numbered)
+                if numbered
+                else "、".join(f"证据 {i}" for i in range(1, len(evidence_ids) + 1))
+            )
             if evidence_refs_readable:
                 evidence_refs_readable += "（详见证据浏览器）"
             else:

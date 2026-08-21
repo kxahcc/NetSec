@@ -19,6 +19,7 @@ export function ReportsPage({
   t,
   evidenceCount,
   evidenceRefs,
+  allEvidenceRefs,
   eventCount,
   reportStatus,
   canDistillSkill,
@@ -43,6 +44,7 @@ export function ReportsPage({
   t: (key: string) => string;
   evidenceCount: number;
   evidenceRefs: EvidenceReference[];
+  allEvidenceRefs?: EvidenceReference[];
   eventCount: number;
   reportStatus: ReportResponse["lifecycle_status"] | null;
   canDistillSkill: boolean;
@@ -145,6 +147,7 @@ export function ReportsPage({
                 reportScope={reportScope}
                 responseLanguage={responseLanguage}
                 evidenceRefs={evidenceRefs}
+                allEvidenceRefs={allEvidenceRefs}
                 auditEventsProps={auditEventsProps}
               />
             ),
@@ -225,6 +228,7 @@ function AuditReportTab({
   reportScope,
   responseLanguage,
   evidenceRefs,
+  allEvidenceRefs,
   auditEventsProps,
 }: {
   engagementId: string;
@@ -233,6 +237,7 @@ function AuditReportTab({
   reportScope: "mission" | "engagement";
   responseLanguage: string;
   evidenceRefs: EvidenceReference[];
+  allEvidenceRefs?: EvidenceReference[];
   auditEventsProps: AuditEventsPanelProps;
 }) {
   const effectiveScope: "mission" | "engagement" = reportScope === "engagement" || !missionId ? "engagement" : "mission";
@@ -301,6 +306,7 @@ function AuditReportTab({
       <div className="report-audit-side">
         <EvidenceExplorerPanel
           evidenceRefs={evidenceRefs}
+          allEvidenceRefs={allEvidenceRefs}
           engagementId={engagementId}
           events={auditEventsQuery.data?.events || []}
           evidenceIndex={evidenceIndexQuery.data?.entries || {}}
