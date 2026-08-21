@@ -8726,17 +8726,19 @@ def _proof_channel_module_key(value: str) -> str:
         return "sqli_blind"
     if "sqli" in t:
         return "sqli"
-    if "xss" in t and "stored" in t:
+    if "xss-s" in t or ("xss" in t and "stored" in t):
         return "xss_stored"
-    if "xss" in t and ("reflect" in t or "echo" in t):
+    if "xss-r" in t or ("xss" in t and ("reflect" in t or "echo" in t)):
         return "xss_reflected"
-    if "xss" in t or "dom" in t:
+    if "xss-d" in t or "dom" in t:
         return "xss_dom"
+    if "xss" in t:
+        return "xss"
     if "command" in t or "cmdi" in t or "rce" in t or "exec" in t:
         return "command_injection"
     if "csrf" in t:
         return "csrf"
-    if "lfi" in t or "file-inclusion" in t or "path-traversal" in t:
+    if "lfi" in t or "-fi" in t or "/fi" in t or "file-inclusion" in t or "path-traversal" in t:
         return "lfi"
     if "upload" in t:
         return "file_upload"
