@@ -126,7 +126,25 @@ def _run(
             page = context.new_page()
             page.goto(url, timeout=30000, wait_until="domcontentloaded")
             evaluations: list[dict] = []
+            if not isinstance(script, dict):
+                script = {}
+            # Accept simple single-action forms the host model commonly emits
+            # (e.g. {"action":"evaluate","expression":...} or
+            # {"action":"click","selector":...}) in addition to the
+            # {"actions":[...]} list form.
+            if script.get("action") and not script.get("actions"):
+                kind = str(script.get("action") or "").strip()
+                item: dict = {"kind": kind}
+                if kind == "evaluate":
+                    item["script"] = script.get("expression") or script.get("script") or ""
+                else:
+                    item["selector"] = script.get("selector") or ""
+                    item["value"] = script.get("value") or ""
+                    item["ms"] = script.get("ms") or 500
+                script = {"actions": [item]}
             for action in (script or {}).get("actions", []):
+                if not isinstance(action, dict):
+                    continue
                 kind = action.get("kind")
                 if kind == "fill":
                     page.fill(action.get("selector", ""), action.get("value", ""))
@@ -319,6 +337,12 @@ def main() -> int:
             script = json.loads(args.script or "{}")
         except json.JSONDecodeError:
             script = {}
+        # Some tool runtimes double-encode the JSON as a JSON string; unwrap it.
+        if isinstance(script, str):
+            try:
+                script = json.loads(script)
+            except json.JSONDecodeError:
+                script = {}
         result = _run(
             args.url,
             script,
