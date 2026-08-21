@@ -728,7 +728,12 @@ export function EvidenceExplorerPanel({
           <article className="evidence-ref-card" key={ref.evidence_id}>
             <div className="evidence-ref-header">
               <div>
-                <strong>{evidenceTypeLabel(ref.evidence_type, L)}</strong>
+                <strong>
+                  {(() => {
+                    const meta = evidenceMeta.get(ref.evidence_id);
+                    return meta?.tool_id || evidenceTypeLabel(ref.evidence_type, L);
+                  })()}
+                </strong>
                 <small>
                   {stageLabel(ref.stage, L)} · {targetBindingLabel(ref.target_binding, L)}
                 </small>
@@ -738,15 +743,16 @@ export function EvidenceExplorerPanel({
             {(() => {
               const meta = evidenceMeta.get(ref.evidence_id);
               if (!meta) return null;
-              return (
-                <p className="evidence-ref-tool muted">
-                  <strong>{meta.tool_id || L("generated.unknownTool")}</strong>
-                  {meta.method ? ` ${meta.method}` : ""}
-                  {meta.url ? ` ${compact(meta.url, 64)}` : ""}
-                  {meta.summary ? ` - ${meta.summary}` : ""}
-                </p>
-              );
+              const bits: string[] = [];
+              if (meta.method) bits.push(meta.method);
+              if (meta.url) bits.push(compact(meta.url, 64));
+              if (meta.summary) bits.push(meta.summary);
+              if (!bits.length) return null;
+              return <p className="evidence-ref-tool muted">{bits.join(" · ")}</p>;
             })()}
+            <div className="evidence-ref-type muted">
+              <Badge tone="neutral">{evidenceTypeLabel(ref.evidence_type, L)}</Badge>
+            </div>
             <div className="evidence-ref-meta muted">
               <span>{ref.observed_at ? new Date(ref.observed_at).toLocaleString() : "-"}</span>
               <span>Evidence {compact(ref.evidence_id, 22)}</span>
