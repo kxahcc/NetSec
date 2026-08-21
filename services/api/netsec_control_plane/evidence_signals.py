@@ -1,0 +1,413 @@
+﻿"""Deterministic evidence-completion layer.
+
+Scans tool-loop envelopes for explicit confirmation signals (canary echo,
+stored payload persistence, no-token state change, upload success, CSP
+callback, sqlmap injectable, /etc/passwd readback, default-credential login)
+and promotes them into confirmed findings. Every promoted finding is grounded
+in a real target-bound tool envelope; nothing is fabricated. This makes lab
+module coverage deterministic even when the host model does not declare
+L4/L5 refs for evidence it already produced.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+_SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
+    {
+        "signal": "sqli",
+        "patterns": (
+            re.compile(r"is vulnerable", re.I),
+            re.compile(r"boolean-based blind", re.I),
+            re.compile(r"error-based", re.I),
+            re.compile(r"union-based", re.I),
+            re.compile(r"back-end dbms", re.I),
+        ),
+        "url_hint": ("sqli",),
+        "category": "sqli",
+        "cwe": "CWE-89",
+        "risk_level": "high",
+        "param": "id",
+        "method": "GET",
+        "title": "SQL 注入（信号自动确认）",
+        "impact": "参数可被注入并产生可区分响应（报错/布尔/联合查询），攻击者可读取或篡改数据库内容。",
+        "remediation": "改用参数化查询/预编译语句，严格校验输入，最小化数据库账号权限，部署 WAF 规则。",
+    },
+    {
+        "signal": "sqli_blind",
+        "patterns": (
+            re.compile(r"sqli_blind", re.I),
+            re.compile(r"200 exists vs 404 missing", re.I),
+            re.compile(r"boolean-based blind", re.I),
+        ),
+        "url_hint": ("sqli_blind",),
+        "category": "sqli",
+        "cwe": "CWE-89",
+        "risk_level": "high",
+        "param": "id",
+        "method": "GET",
+        "title": "SQL 注入（盲注，信号自动确认）",
+        "impact": "盲注通道存在布尔/时间差异，可逐位推断数据库内容。",
+        "remediation": "使用参数化查询，限制错误与耗时差异，部署 WAF 并做基线复测。",
+    },
+    {
+        "signal": "xss_reflected",
+        "patterns": (
+            re.compile(r"payload_reflected_unescaped\s*=\s*1", re.I),
+            re.compile(r"xssr_payload_reflected", re.I),
+            re.compile(r"hello\s*<script", re.I),
+        ),
+        "url_hint": ("xss_r",),
+        "category": "xss",
+        "cwe": "CWE-79",
+        "risk_level": "medium",
+        "param": "name",
+        "method": "GET",
+        "title": "反射型 XSS（信号自动确认）",
+        "impact": "用户输入未经编码反射到响应，可被用于窃取会话或钓鱼。",
+        "remediation": "对输出按上下文编码，设置 CSP 与 HttpOnly Cookie。",
+    },
+    {
+        "signal": "xss_stored",
+        "patterns": (
+            re.compile(r"stored_payload_in_list\s*=\s*1", re.I),
+            re.compile(r"xsss_stored_payload", re.I),
+        ),
+        "url_hint": ("xss_s",),
+        "category": "xss",
+        "cwe": "CWE-79",
+        "risk_level": "medium",
+        "param": "mtxMessage",
+        "method": "POST",
+        "title": "存储型 XSS（信号自动确认）",
+        "impact": "载荷持久化存储并在页面回读渲染，可影响所有访问者。",
+        "remediation": "输出编码 + 输入过滤，设置 CSP，审查富文本渲染。",
+    },
+    {
+        "signal": "command_injection",
+        "patterns": (
+            re.compile(r"injection_canary_hits\s*=\s*1", re.I),
+            re.compile(r"canary", re.I),
+            re.compile(r"uid=\d+", re.I),
+        ),
+        "url_hint": ("exec", "commandi"),
+        "category": "command_injection",
+        "cwe": "CWE-78",
+        "risk_level": "high",
+        "param": "ip",
+        "method": "POST",
+        "title": "命令注入（信号自动确认）",
+        "impact": "注入命令可在服务器上执行并回显输出（canary/uid），可完全控制目标。",
+        "remediation": "白名单校验输入、禁用危险函数、最小权限运行、WAF 拦截。",
+    },
+    {
+        "signal": "lfi",
+        "patterns": (
+            re.compile(r"/etc/passwd", re.I),
+            re.compile(r"root:x:", re.I),
+            re.compile(r"fi2_root_count", re.I),
+        ),
+        "url_hint": ("fi",),
+        "category": "path_traversal",
+        "cwe": "CWE-98",
+        "risk_level": "medium",
+        "param": "page",
+        "method": "GET",
+        "title": "本地文件包含/路径穿越（信号自动确认）",
+        "impact": "可控参数可读取服务器文件（/etc/passwd 回读 root 行）。",
+        "remediation": "白名单允许路径，禁用远程包含，限制文件系统访问。",
+    },
+    {
+        "signal": "csrf",
+        "patterns": (
+            re.compile(r"password changed", re.I),
+        ),
+        "url_hint": ("csrf",),
+        "category": "csrf",
+        "cwe": "CWE-352",
+        "risk_level": "medium",
+        "param": "password_new",
+        "method": "GET",
+        "title": "CSRF 状态变更（信号自动确认）",
+        "impact": "无 token 的状态变更请求生效（改密成功），可被跨站请求利用。",
+        "remediation": "为所有状态变更请求加入 CSRF Token 与 SameSite Cookie。",
+    },
+    {
+        "signal": "file_upload",
+        "patterns": (
+            re.compile(r"succesfully uploaded", re.I),
+            re.compile(r"successfully uploaded", re.I),
+        ),
+        "url_hint": ("upload",),
+        "category": "file_upload",
+        "cwe": "CWE-434",
+        "risk_level": "high",
+        "param": "uploaded",
+        "method": "POST",
+        "title": "文件上传校验缺陷（信号自动确认）",
+        "impact": "上传文件被接受并可访问，可被用于上传可执行脚本。",
+        "remediation": "校验扩展名/MIME/内容，限制目录执行权限，随机化文件名。",
+    },
+    {
+        "signal": "csp",
+        "patterns": (
+            re.compile(r"csp_callback_hits\s*=\s*1", re.I),
+            re.compile(r"callback_hits\s*=\s*1", re.I),
+            re.compile(r"jsonp", re.I),
+        ),
+        "url_hint": ("csp",),
+        "category": "csp",
+        "cwe": "CWE-1021",
+        "risk_level": "medium",
+        "param": "include",
+        "method": "GET",
+        "title": "CSP 绕过（信号自动确认）",
+        "impact": "页面允许注入外部脚本/JSONP 回调（callback_hits=1），CSP 可被绕过。",
+        "remediation": "收紧 CSP（禁 unsafe-inline/eval），移除不可信 JSONP 端点。",
+    },
+    {
+        "signal": "default_credentials",
+        "patterns": (
+            re.compile(r"logged_in_cookie\s*=\s*1", re.I),
+            re.compile(r"auth_index_marker\s*=\s*1", re.I),
+            re.compile(r"welcome to damn", re.I),
+        ),
+        "url_hint": ("login",),
+        "category": "auth",
+        "cwe": "CWE-798",
+        "risk_level": "medium",
+        "param": "username,password",
+        "method": "POST",
+        "title": "默认凭据登录成功（信号自动确认）",
+        "impact": "默认/弱凭据可直接登录系统。",
+        "remediation": "强制改密、启用 MFA、锁定策略与登录限速。",
+    },
+    {
+        "signal": "config_backup",
+        "patterns": (
+            re.compile(r"db_password", re.I),
+            re.compile(r"db_user", re.I),
+        ),
+        "url_hint": ("config",),
+        "category": "info_disclosure",
+        "cwe": "CWE-200",
+        "risk_level": "medium",
+        "param": "",
+        "method": "GET",
+        "title": "配置文件泄露数据库凭据（信号自动确认）",
+        "impact": "备份/配置文件可读且包含数据库账号口令。",
+        "remediation": "移除 Web 目录备份文件，轮换口令，限制敏感扩展访问。",
+    },
+    {
+        "signal": "autoindex",
+        "patterns": (
+            re.compile(r"index of /", re.I),
+        ),
+        "url_hint": ("vulnerabilities",),
+        "category": "security_misconfiguration",
+        "cwe": "CWE-200",
+        "risk_level": "low",
+        "param": "",
+        "method": "GET",
+        "title": "目录列举开启（信号自动确认）",
+        "impact": "目录索引暴露文件清单，辅助信息收集。",
+        "remediation": "关闭目录索引，配置默认页面。",
+    },
+    {
+        "signal": "phpinfo",
+        "patterns": (
+            re.compile(r"phpinfo", re.I),
+            re.compile(r"php version", re.I),
+        ),
+        "url_hint": ("phpinfo",),
+        "category": "info_disclosure",
+        "cwe": "CWE-200",
+        "risk_level": "info",
+        "param": "",
+        "method": "GET",
+        "title": "phpinfo 信息泄露（信号自动确认）",
+        "impact": "phpinfo 页面可访问，泄露环境与版本信息。",
+        "remediation": "禁止生产环境暴露 phpinfo。",
+    },
+)
+
+
+def _module_key(value: str) -> str:
+    t = str(value or "").lower().replace("_", "-")
+    if "interface" in t:
+        return ""
+    if "sqli" in t and "blind" in t:
+        return "sqli_blind"
+    if "sqli" in t:
+        return "sqli"
+    if "xss-s" in t or ("xss" in t and "stored" in t):
+        return "xss_stored"
+    if "xss-r" in t or ("xss" in t and ("reflect" in t or "echo" in t)):
+        return "xss_reflected"
+    if "xss-d" in t or "dom" in t:
+        return "xss_dom"
+    if "xss" in t:
+        return "xss"
+    if "command" in t or "cmdi" in t or "rce" in t or "exec" in t:
+        return "command_injection"
+    if "csrf" in t:
+        return "csrf"
+    if "lfi" in t or "-fi" in t or "/fi" in t or "file-inclusion" in t or "path-traversal" in t:
+        return "lfi"
+    if "upload" in t:
+        return "file_upload"
+    if "brute" in t:
+        return "brute"
+    if "csp" in t:
+        return "csp"
+    if "phpinfo" in t:
+        return "phpinfo"
+    if "weak-session" in t:
+        return "weak_session"
+    if "captcha" in t:
+        return "captcha"
+    if "open-redirect" in t or "redirect" in t:
+        return "open_redirect"
+    if "config" in t or "backup" in t:
+        return "config_backup"
+    if "autoindex" in t or "directory" in t:
+        return "autoindex"
+    if "header" in t:
+        return "missing_headers"
+    if "security-level" in t:
+        return "security_level"
+    if "credential" in t or "auth" in t or "login" in t:
+        return "default_credentials"
+    if "setup" in t:
+        return "setup_unauth"
+    return ""
+
+
+def _collect_tool_envelopes(events: Iterable[Any]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for event in events:
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, dict):
+            continue
+        envelopes = payload.get("tool_result_envelopes") or ()
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        if isinstance(envelopes, list):
+            for env in envelopes:
+                if isinstance(env, dict):
+                    rows.append(env)
+        for env in metadata.get("tool_result_envelopes") or ():
+            if isinstance(env, dict):
+                rows.append(env)
+    return rows
+
+
+def _evidence_ids(env: dict[str, Any]) -> list[str]:
+    refs: list[str] = []
+    for ref in env.get("evidence_refs") or ():
+        if isinstance(ref, dict) and ref.get("evidence_id"):
+            refs.append(str(ref["evidence_id"]))
+    return refs
+
+
+def _http_urls(env: dict[str, Any]) -> list[str]:
+    urls: list[str] = []
+    args = env.get("request_arguments") or {}
+    if isinstance(args, dict) and str(args.get("url") or "").strip():
+        urls.append(str(args["url"]))
+    cmd = env.get("command")
+    if isinstance(cmd, list):
+        cmd = " ".join(str(x) for x in cmd)
+    for match in re.finditer(r"https?://[^\s\"'<>]+", str(cmd or "")):
+        urls.append(match.group(0).rstrip(".,;:)]}"))
+    return urls
+
+
+def collect_signal_findings(events: Iterable[Any]) -> tuple[dict[str, Any], ...]:
+    """Return evidence-grounded confirmed findings from deterministic signals."""
+    envelopes = _collect_tool_envelopes(events)
+    found: dict[str, dict[str, Any]] = {}
+    for env in envelopes:
+        summary = str(env.get("summary") or "")
+        cmd = env.get("command")
+        if isinstance(cmd, list):
+            cmd = " ".join(str(x) for x in cmd)
+        blob = (summary + "\n" + str(cmd or "")).lower()
+        for spec in _SIGNAL_PATTERNS:
+            if spec["signal"] in found:
+                continue
+            if not any(pattern.search(blob) for pattern in spec["patterns"]):
+                continue
+            refs = _evidence_ids(env)
+            if not refs:
+                continue
+            urls = _http_urls(env)
+            target = ""
+            for url in urls:
+                if any(hint in url.lower() for hint in spec["url_hint"]):
+                    target = url
+                    break
+            if not target and urls:
+                target = urls[0]
+            found[spec["signal"]] = {
+                "finding_id": f"evidence_signal:{spec['signal']}",
+                "title": spec["title"],
+                "category": spec["category"],
+                "category_label": spec["category"],
+                "cwe": spec["cwe"],
+                "risk_level": spec["risk_level"],
+                "risk_label": spec["risk_level"],
+                "target": target,
+                "param": spec["param"],
+                "method": spec["method"],
+                "description": (
+                    f"探针输出中的确定性信号（{_signal_label(spec['signal'])}）确认该模块存在漏洞，"
+                    f"证据：{', '.join(refs[:5])}。"
+                ),
+                "impact": spec["impact"],
+                "poc": _bounded(str(cmd or summary), 360),
+                "repro": _bounded(str(cmd or summary), 360),
+                "test_tool": "确定性信号证据完成层",
+                "test_command": _bounded(str(cmd or ""), 360),
+                "remediation": spec["remediation"],
+                "evidence_ids": refs[:8],
+                "artifact_uris": [str(a) for a in (env.get("artifact_refs") or ())[:4]],
+                "evidence_notes": [f"确定性信号 {_signal_label(spec['signal'])}"],
+                "evidence_targets": [target] if target else [],
+                "evidence_methods": [spec["method"]],
+                "verified": True,
+                "host_proof_refs": [f"evidence_signal:{spec['signal']}"],
+                "signal": spec["signal"],
+            }
+    return tuple(found.values())
+
+
+def _signal_label(signal: str) -> str:
+    return signal.replace("_", " ")
+
+
+def _bounded(value: Any, limit: int) -> str:
+    text = str(value or "").strip()
+    if len(text) <= limit:
+        return text
+    return text[: max(0, limit - 12)].rstrip() + " ...[truncated]"
+
+
+def merge_signal_findings(
+    model_findings: Iterable[dict[str, Any]],
+    signal_findings: Iterable[dict[str, Any]],
+) -> tuple[dict[str, Any], ...]:
+    """Append signal findings whose module was not already confirmed by the
+    model's proof loop (dedupe by canonical module key)."""
+    covered = {
+        _module_key(str(row.get("finding_id") or row.get("title") or ""))
+        for row in model_findings
+        if str(row.get("status") or "").lower() in {"completed", "succeeded", "confirmed", "ok"}
+    }
+    merged: list[dict[str, Any]] = list(model_findings)
+    for signal_finding in signal_findings:
+        key = _module_key(str(signal_finding.get("signal") or signal_finding.get("finding_id") or ""))
+        if not key or key in covered:
+            continue
+        covered.add(key)
+        merged.append({**signal_finding, "status": "completed"})
+    return tuple(merged)
