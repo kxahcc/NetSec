@@ -11903,6 +11903,22 @@ def create_app(
                 "stored_payload_in_list=1、Password Changed、root:x: 读取、succesfully uploaded、"
                 "CSP_callback_hits=1、sqlmap 报告 injectable），必须声明 confirmed，不得跳过。"
             )
+            feedback_lines.append(
+                "**探测输出契约**：每完成一个模块/渠道的有界验证后，在工具输出（echo 或 summary）中输出统一判定标记，"
+                "例如 VERDICT:SQLI_CONFIRMED / BLIND_SQLI_CONFIRMED / REFLECTED_XSS_CONFIRMED / STORED_XSS_CONFIRMED / "
+                "CMDI_CONFIRMED / LFI_CONFIRMED / CSRF_CONFIRMED / UPLOAD_CONFIRMED / CSP_CONFIRMED / "
+                "DEFAULT_CREDS_CONFIRMED / CONFIG_BACKUP_CONFIRMED / AUTOINDEX_CONFIRMED / PHPINFO_CONFIRMED / "
+                "BRUTE_CONFIRMED / REDIRECT_CONFIRMED / CAPTCHA_BYPASS / WEAK_SESSION_CONFIRMED / DOM_XSS_CONFIRMED / "
+                "JS_SOURCE_DISCLOSED；明确不存在则输出 VERDICT:NOT_PRESENT 并附探测命令。"
+                "系统会按这些标记自动确认漏洞（绑定证据），无需你重复声明 L4/L5。"
+            )
+            feedback_lines.append(
+                "覆盖补充：对 DOM XSS 验证 location.hash 写入 DOM 后是否执行（browser_verify）；"
+                "对开放重定向验证可控参数是否导致 Location 指向外部 URL；对弱会话验证多次登录的会话 ID 是否可预测/顺序；"
+                "对 JS 源码泄露验证源码页面是否可达；对存储 XSS 提交载荷后重新读取页面确认持久化；"
+                "对爆破用 hydra 有界尝试；对验证码绕过跳过验证码完成后续步骤。"
+            )
+
         return {
             "feedback": "\n".join(feedback_lines),
             "workbench": {"channels": channels[:20], "recent_tool_calls": recent_tools},
@@ -36717,11 +36733,21 @@ def _host_stage_attack_channels(host_run: HostRunRecord, events: tuple[AgentEven
         for p in observed_paths
         if str(p).strip().rstrip("/").endswith(("/vulnerabilities", "/challenges", "/modules"))
     )
+    profile = _load_module_index_profile()
+    profile_require_children = _module_profile_requires_observed_children()
     for index_url in sorted(set(index_urls)):
         if not index_url:
             continue
         index_low = index_url.lower()
-        for module_name, (category, hint) in _MODULE_INDEX_WORDLIST.items():
+        if profile_require_children:
+            child_count = sum(
+                1
+                for p in observed_paths
+                if str(p).strip().lower().startswith(index_low.rstrip("/") + "/")
+            )
+            if child_count < 2:
+                continue
+        for module_name, (category, hint) in profile.items():
             url = f"{index_url}/{module_name}/"
             if url.lower() in seen_urls:
                 continue
@@ -36747,7 +36773,7 @@ def _host_stage_attack_channels(host_run: HostRunRecord, events: tuple[AgentEven
     return tuple(channels)
 
 
-_MODULE_INDEX_WORDLIST: dict[str, tuple[str, str]] = {
+_DEFAULT_MODULE_INDEX_WORDLIST: dict[str, tuple[str, str]] = {
     "brute": ("brute_force", "brute"),
     "captcha": ("captcha", "captcha"),
     "commandi": ("command_injection", "exec"),
@@ -39023,6 +39049,47 @@ def _save_report_language(language: str) -> None:
         json.dumps({"language": language}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+
+
+_MODULE_PROFILE_PATH = Path("configs/lab-module-profiles.yaml")
+
+
+def _load_module_index_profile() -> dict[str, tuple[str, str]]:
+    """Load the configurable lab module-index profile (data, not code).
+
+    Falls back to the built-in OWASP wordlist when the file is missing,
+    unreadable, or disabled."""
+    try:
+        import yaml  # noqa: PLC0415 - local import keeps startup light
+        raw = _MODULE_PROFILE_PATH.read_text(encoding="utf-8")
+        data = yaml.safe_load(raw)
+        if not isinstance(data, dict) or not bool(data.get("enabled", True)):
+            return {}
+        entries = data.get("entries") or ()
+        out: dict[str, tuple[str, str]] = {}
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            name = str(entry.get("name") or "").strip()
+            category = str(entry.get("category") or "").strip()
+            if not name or not category:
+                continue
+            out[name] = (category, str(entry.get("module_hint") or name).strip() or category)
+        return out
+    except Exception:  # noqa: BLE001 - config is best-effort; fall back to defaults
+        return dict(_DEFAULT_MODULE_INDEX_WORDLIST)
+
+
+def _module_profile_requires_observed_children() -> bool:
+    try:
+        import yaml  # noqa: PLC0415
+        raw = _MODULE_PROFILE_PATH.read_text(encoding="utf-8")
+        data = yaml.safe_load(raw)
+        if isinstance(data, dict):
+            return bool(data.get("require_observed_children", False))
+    except Exception:  # noqa: BLE001 - default off
+        pass
+    return False
 
 
 def _host_stage_finding_token(value: str) -> str:
