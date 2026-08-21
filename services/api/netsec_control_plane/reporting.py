@@ -1,10 +1,11 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import hashlib
 import json
 import re
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any, Iterable, Literal
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -117,6 +118,22 @@ def build_engagement_report(
         _host_validation_findings(events),
         collect_signal_findings(events),
     )
+    # Backfill empty targets on confirmed host findings from their bound tool
+    # evidence URLs, so candidate/confirmed dedupe by (category family, URL)
+    # works even when the model ref id carries no target.
+    _evidence_url = _evidence_url_index(events)
+    if _evidence_url:
+        host_validation_findings = tuple(
+            {
+                **row,
+                "target": str(row.get("target") or "")
+                or _evidence_url.get(
+                    next(iter(row.get("evidence_refs") or ()), "") or "",
+                    "",
+                ),
+            }
+            for row in host_validation_findings
+        )
     stage_reports_section = (
         _stage_reports_section(child_mission_reports, response_language=response_language)
         if report_level == "project" and child_mission_reports
@@ -144,6 +161,7 @@ def build_engagement_report(
                 candidate_findings,
                 host_validation_findings,
                 response_language=response_language,
+                auth_gated_paths=_auth_gated_url_paths(assessment, events),
             ),
             _judgement_section(engagement.scope_snapshot, events),
             _remediation_section(assessment, flow, response_language=response_language),
@@ -1048,10 +1066,110 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
     }
 
 
+def _normalized_report_url(value: str) -> str:
+    """Normalize a finding URL for confirmed/candidate dedupe (host+path)."""
+    try:
+        parsed = urlparse(str(value or "").strip())
+        if parsed.scheme and parsed.netloc:
+            return (f"{parsed.scheme}://{parsed.netloc}{parsed.path}").rstrip("/").lower()
+    except Exception:  # noqa: BLE001 - best-effort
+        pass
+    return str(value or "").strip().rstrip("/").lower()
+
+
+def _url_covered_by_confirmed(candidate_url: str, confirmed_url: str) -> bool:
+    """A confirmed finding covers a candidate when URLs are equal, or the
+    confirmed target is the host root and the candidate is a same-host
+    subpath (evidence is often bound to the asset root, e.g. default
+    credentials on login.php vs the host URL)."""
+    if candidate_url == confirmed_url:
+        return True
+    try:
+        candidate_parsed = urlparse(candidate_url if "://" in candidate_url else f"//{candidate_url}")
+        confirmed_parsed = urlparse(confirmed_url if "://" in confirmed_url else f"//{confirmed_url}")
+        if (
+            candidate_parsed.scheme == confirmed_parsed.scheme
+            and candidate_parsed.netloc == confirmed_parsed.netloc
+            and confirmed_parsed.path in ("", "/")
+            and candidate_parsed.path and candidate_parsed.path != "/"
+        ):
+            return True
+    except Exception:  # noqa: BLE001 - best-effort
+        pass
+    return False
+
+
+_CATEGORY_FAMILIES: dict[str, frozenset[str]] = {
+    "auth": frozenset({"auth", "default_credential", "default_credentials", "brute_force", "credential"}),
+    "default_credential": frozenset({"auth", "default_credential", "default_credentials", "brute_force", "credential"}),
+    "default_credentials": frozenset({"auth", "default_credential", "default_credentials", "brute_force", "credential"}),
+    "brute_force": frozenset({"auth", "brute_force", "default_credential", "default_credentials"}),
+    "sqli": frozenset({"sqli"}),
+    "xss": frozenset({"xss"}),
+    "command_injection": frozenset({"command_injection", "rce"}),
+    "path_traversal": frozenset({"path_traversal", "lfi", "file_inclusion"}),
+    "csrf": frozenset({"csrf"}),
+    "file_upload": frozenset({"file_upload", "upload"}),
+    "csp": frozenset({"csp"}),
+    "open_redirect": frozenset({"open_redirect"}),
+    "weak_session": frozenset({"weak_session"}),
+    "captcha": frozenset({"captcha"}),
+    "autoindex": frozenset({"autoindex", "info_disclosure", "security_misconfiguration"}),
+    "info_disclosure": frozenset({"info_disclosure", "config_backup", "autoindex", "phpinfo", "source_docs", "security_misconfiguration"}),
+    "security_misconfiguration": frozenset({"security_misconfiguration", "missing_headers", "autoindex", "setup", "setup_unauth", "info_disclosure"}),
+    "access_control": frozenset({"access_control", "setup", "setup_unauth", "security_misconfiguration"}),
+}
+
+
+def _category_family(category: str) -> frozenset[str]:
+    key = str(category or "").strip().lower().replace("-", "_").replace(" ", "_")
+    return _CATEGORY_FAMILIES.get(key, frozenset({key}))
+
+
+def _is_unauth_access_claim(finding: Any) -> bool:
+    title = str(getattr(finding, "title", "") or "").lower()
+    return any(
+        token in title
+        for token in ("unauthenticated", "without authentication", "no authentication", "publicly accessible", "unauth ")
+    )
+
+
+def _auth_gated_url_paths(assessment: Any, events: Iterable[Any]) -> frozenset[str]:
+    """Paths observed to require authentication (301/302 on unauth request).
+
+    Used to refute "unauthenticated access" candidates whose claim the probe
+    evidence contradicts."""
+    paths: set[str] = set()
+    try:
+        for observation in getattr(getattr(assessment, "web_surface", None), "service_observations", ()) or ():
+            if int(getattr(observation, "status_code") or 0) in {301, 302}:
+                parsed = urlparse(str(getattr(observation, "url") or ""))
+                if parsed.path:
+                    paths.add(parsed.path.rstrip("/"))
+    except Exception:  # noqa: BLE001 - best-effort
+        pass
+    line_re = re.compile(r"([\w./-]+)\s+\[Status:\s*(301|302)", re.I)
+    for event in events:
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, dict):
+            continue
+        for env in payload.get("tool_result_envelopes") or ():
+            if not isinstance(env, dict) or str(env.get("tool_id") or "") != "ffuf_content_discovery":
+                continue
+            for line in str(env.get("summary") or "").splitlines():
+                match = line_re.search(line)
+                if match:
+                    name = match.group(1).lstrip("/")
+                    if name:
+                        paths.add("/" + name.rstrip("/"))
+    return frozenset(paths)
+
+
 def _vulnerability_findings_section(
     candidate_findings: tuple[Any, ...],
     host_validation_findings: tuple[dict[str, Any], ...],
     response_language: ResponseLanguage = "en-US",
+    auth_gated_paths: frozenset[str] = frozenset(),
 ) -> ReportSection:
     zh = response_language == "zh-CN"
     rows: list[dict[str, Any]] = []
@@ -1079,11 +1197,39 @@ def _vulnerability_findings_section(
             continue
         seen.add(key)
         rows.append(_host_finding_row(row, response_language))
+    # A candidate whose class+target is already covered by a confirmed host
+    # finding is a redundant hypothesis; drop it so the report does not show
+    # the same vulnerability twice (confirmed + candidate).
+    confirmed_cover: dict[str, list[frozenset[str]]] = {}
+    for row in rows:
+        if not row.get("verified"):
+            continue
+        target = _normalized_report_url(str(row.get("target") or ""))
+        if target:
+            confirmed_cover.setdefault(target, []).append(_category_family(str(row.get("category") or "")))
     for finding in candidate_findings:
         key = (str(getattr(finding, "category", "") or "").lower(), str(getattr(finding, "url", "") or "").lower())
         if key in seen:
             continue
         seen.add(key)
+        url = str(getattr(finding, "url", "") or "")
+        normalized = _normalized_report_url(url)
+        family = _category_family(str(getattr(finding, "category") or ""))
+        if normalized and any(
+            family & covered_family and _url_covered_by_confirmed(normalized, covered_url)
+            for covered_url, covered_families in confirmed_cover.items()
+            for covered_family in covered_families
+        ):
+            continue
+        # "Unauthenticated access" claims that the probe evidence shows are
+        # actually auth-gated (301/302) are refuted, not reported as candidates.
+        if _is_unauth_access_claim(finding) and auth_gated_paths:
+            try:
+                path = urlparse(url).path.rstrip("/") or normalized
+            except Exception:  # noqa: BLE001 - best-effort
+                path = normalized
+            if path in auth_gated_paths:
+                continue
         rows.append(_candidate_finding_row(finding, response_language, host_validation_findings))
     rows.sort(key=lambda item: -_risk_rank(str(item.get("risk_level") or "info")))
     confirmed = sum(1 for item in rows if item.get("verified"))
@@ -1311,6 +1457,36 @@ def _parse_proof_ref(raw_ref: Any) -> dict[str, str]:
         "evidence_ref": str(item.get("evidence_ref") or "").strip(),
         "target": str(item.get("target") or "").strip(),
     }
+
+
+def _evidence_url_index(events: tuple[Any, ...]) -> dict[str, str]:
+    """Map evidence id -> first probe URL seen in tool envelopes (used to
+    backfill empty finding targets for confirmed/candidate dedupe)."""
+    index: dict[str, str] = {}
+    for event in events:
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, dict):
+            continue
+        for env in payload.get("tool_result_envelopes") or ():
+            if not isinstance(env, dict):
+                continue
+            args = env.get("request_arguments") or {}
+            url = str(args.get("url") or "") if isinstance(args, dict) else ""
+            if not url:
+                cmd = env.get("command")
+                if isinstance(cmd, list):
+                    cmd = " ".join(str(x) for x in cmd)
+                match = re.search(r"https?://[^\s\"'<>]+", str(cmd or ""))
+                if match:
+                    url = match.group(0).rstrip(".,;:)]}")
+            if not url:
+                continue
+            for ref in env.get("evidence_refs") or ():
+                if isinstance(ref, dict) and ref.get("evidence_id"):
+                    eid = str(ref["evidence_id"])
+                    if eid and eid not in index:
+                        index[eid] = url
+    return index
 
 
 def _host_validation_findings(
