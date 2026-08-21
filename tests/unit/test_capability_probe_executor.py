@@ -75,6 +75,20 @@ def test_numeric_monotonic_accepts_suffix_after_opaque_first_value():
     assert not _numeric_monotonic(["1", "2", "3", "4"])
 
 
+def test_load_netscape_jar_and_discover_paths(tmp_path):
+    jar_path = tmp_path / "cookies.txt"
+    jar_path.write_text(
+        "# Netscape HTTP Cookie File\n"
+        "#HttpOnly_192.168.78.1\tFALSE\t/\tFALSE\t0\tPHPSESSID\tabc123\n"
+        "192.168.78.1\tFALSE\t/\tFALSE\t0\tsecurity\tlow\n",
+        encoding="utf-8",
+    )
+    from netsec_control_plane.capability_probe_executor import _load_netscape_jar
+    jar = _load_netscape_jar(str(jar_path))
+    names = {c.name for c in jar}
+    assert {"PHPSESSID", "security"} <= names
+
+
 def test_discover_credentials_parses_default_credential_evidence():
     events = [
         {"payload": {"summary": "Default credentials admin/password accepted on login.php"}},

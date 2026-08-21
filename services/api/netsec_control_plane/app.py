@@ -217,6 +217,8 @@ from netsec_v2_contracts import (
     ConversationType,
     ContractViolation,
     EvidenceReference,
+    EvidenceStage,
+    EvidenceType,
     HostRunRecord,
     AgentGraphRunRecord,
     GraphRunStatus,
@@ -504,7 +506,7 @@ from .report_lifecycle import (
 )
 from .evidence_signals import artifact_stdout
 from .probe_specs import CLASS_PROBE_SPECS
-from .capability_probe_executor import discover_credentials, run_class_probe
+from .capability_probe_executor import discover_cookie_jars, discover_credentials, run_class_probe
 from .reporting import (
     EngagementReportResponse,
     apply_report_narrative,
@@ -15703,12 +15705,28 @@ def create_app(
             events=events,
             actor_id=actor_id,
         )
+        channels = _host_stage_attack_channels(host_run, events)
         return {
             "engagement_id": engagement_id,
             "run_id": run_id,
             "probed": probed,
             "appended_event_count": len(appended),
             "appended_event_ids": [ev.event_id for ev in appended],
+            "debug": {
+                "channel_count": len(channels),
+                "channels": [
+                    {
+                        "finding_id": ch.get("finding_id"),
+                        "title": str(ch.get("title"))[:80],
+                        "category": ch.get("category"),
+                        "url": ch.get("url"),
+                    }
+                    for ch in channels[:30]
+                ],
+                "credentials": list(discover_credentials(events))[:3],
+                "cookie_jars": list(discover_cookie_jars(events))[:8],
+                "base_url": str(getattr(getattr(host_run, "handoff", None), "target", None) and host_run.handoff.target.url or ""),
+            },
         }
 
     @app.get("/engagements/{engagement_id}/web-assessment", response_model=WebAssessmentResponse)
@@ -36634,6 +36652,7 @@ def _host_run_capability_probe_pass(
     must not depend on the host model's probe quality (weak_session / dom_xss /
     setup_unauth). Evidence is appended through the standard tool-envelope
     contract so the deterministic completion layer and report see it."""
+    from .agent_worker_runner import _proof_channel_module_key
     from .evidence_signals import collect_signal_findings
 
     if host_run is None:
@@ -36644,6 +36663,7 @@ def _host_run_capability_probe_pass(
     channels = _host_stage_attack_channels(host_run, events)
     already = {str(f.get("signal") or "") for f in collect_signal_findings(events)}
     credentials = discover_credentials(events)
+    cookie_jars = discover_cookie_jars(events)
     run_dir = ""
     for ev in events:
         for ref in ev.evidence_refs:
@@ -36663,7 +36683,17 @@ def _host_run_capability_probe_pass(
     for ch in channels:
         if not isinstance(ch, dict):
             continue
+        blob = " ".join(
+            str(ch.get(key_name) or "")
+            for key_name in ("finding_id", "title", "url", "category", "channel_type")
+        ).lower()
         key = _proof_channel_module_key(str(ch.get("finding_id") or ch.get("title") or ""))
+        if "weak" in blob or "weak_id" in blob or "session" in blob:
+            key = "weak_session"
+        elif "xss_d" in blob or "xssd" in blob or "dom" in blob:
+            key = "dom_xss"
+        elif "setup" in blob or "install" in blob:
+            key = "setup_unauth"
         if key not in CLASS_PROBE_SPECS or key in already:
             continue
         url = str(ch.get("url") or "")
@@ -36677,6 +36707,7 @@ def _host_run_capability_probe_pass(
                 credentials=credentials,
                 browser_script=browser_script,
                 cookie_jar_dir=str(run_abs),
+                cookie_jar_paths=cookie_jars,
             )
         except Exception:  # noqa: BLE001 - system probe is best-effort
             continue
