@@ -70,7 +70,7 @@ def _load_cookie_jar(path: str, url: str) -> list[dict]:
         parsed: list[dict] = []
         for line in raw.splitlines():
             line = line.strip()
-            if not line or line.startswith("#"):
+            if not line or (line.startswith("#") and not line.lower().startswith("#httponly_")):
                 continue
             parts = line.split("\t")
             if len(parts) < 7:

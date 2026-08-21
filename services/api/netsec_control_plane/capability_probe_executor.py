@@ -167,6 +167,66 @@ def _write_netscape_jar(cookie_jar: http.cookiejar.CookieJar, path: str) -> str:
     return path
 
 
+def _load_netscape_jar(path: str) -> http.cookiejar.CookieJar:
+    """Load a curl -c Netscape jar into an in-process cookie jar."""
+    jar = http.cookiejar.CookieJar()
+    p = Path(path)
+    if not p.is_file():
+        return jar
+    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line or (line.startswith("#") and not line.lower().startswith("#httponly_")):
+            continue
+        parts = line.split("\t")
+        if len(parts) < 7:
+            continue
+        domain, _flag, path_field, _secure, _expiry, name, value = parts[:7]
+        domain = domain.lstrip("#").lstrip(".")
+        if domain.lower().startswith("httponly_"):
+            domain = domain[len("httponly_"):]
+        try:
+            jar.set_cookie(
+                http.cookiejar.Cookie(
+                    version=0,
+                    name=name,
+                    value=value,
+                    port=None,
+                    port_specified=False,
+                    domain=domain,
+                    domain_specified=bool(domain),
+                    domain_initial_dot=False,
+                    path=path_field or "/",
+                    path_specified=True,
+                    secure=_secure.lower() == "true",
+                    expires=None,
+                    discard=True,
+                    comment=None,
+                    comment_url=None,
+                    rest={},
+                    rfc2109=False,
+                )
+            )
+        except Exception:  # noqa: BLE001 - skip malformed rows
+            continue
+    return jar
+
+
+def discover_cookie_jars(events: Iterable[Any]) -> list[str]:
+    """Collect cookie-jar paths the host model created during the run."""
+    blob = "\n".join(json.dumps(e, ensure_ascii=False, default=str) for e in events)
+    candidates: list[str] = []
+    for m in re.finditer(r"([/\w.-]*(?:dvwa_cookies|dvwa_jar|dvwa_session|cookies)[/\w.-]*\.(?:jar|txt)|/tmp/[/\w.-]+\.(?:jar|txt))", blob):
+        cand = m.group(1)
+        if cand not in candidates:
+            candidates.append(cand)
+    existing: list[str] = []
+    for cand in candidates:
+        p = Path(cand)
+        if p.is_file() or (Path("/home/kali/netsec") / cand).is_file():
+            existing.append(str(Path("/home/kali/netsec") / cand) if not p.is_file() else str(p))
+    return existing
+
+
 def _numeric_monotonic(values: list[str]) -> bool:
     nums: list[int] = []
     for v in values:
@@ -215,9 +275,10 @@ def probe_weak_session(
     *,
     base_url: str,
     credentials: tuple[str, str] | None = None,
+    cookie_jar_path: str = "",
 ) -> ProbeOutcome:
-    jar = http.cookiejar.CookieJar()
-    if credentials:
+    jar = _load_netscape_jar(cookie_jar_path) if cookie_jar_path else http.cookiejar.CookieJar()
+    if credentials and not cookie_jar_path:
         _login(base_url, credentials[0], credentials[1], jar)
     values: dict[str, list[str]] = {}
     iterations = 6
@@ -262,10 +323,12 @@ def probe_dom_xss(
 ) -> ProbeOutcome:
     payload = "#<script>document.title='DOM_XSS_EXECUTED'</script>"
     target = channel_url.rstrip("/")
+    # A real fragment (not percent-encoded) is required: the sink reads
+    # location.href after "default=" and document.write's the raw fragment.
     if "?" in target:
-        target += "&default=English" + urllib.parse.quote(payload, safe="")
+        target += "&default=English" + payload
     else:
-        target += "?default=English" + urllib.parse.quote(payload, safe="")
+        target += "?default=English" + payload
     cmd = [
         sys.executable,
         browser_script,
@@ -306,26 +369,24 @@ def probe_dom_xss(
 def discover_credentials(events: Iterable[Any]) -> list[tuple[str, str]]:
     """Best-effort extraction of credentials from run evidence (default-credential
     findings usually state them as user/pass pairs)."""
-    blob = "\n".join(json.dumps(e, ensure_ascii=False) for e in events)
+    blob = "\n".join(json.dumps(e, ensure_ascii=False, default=str) for e in events)
     pairs: list[tuple[str, str]] = []
-    for m in re.finditer(
-        r"(?:username|user)[^a-z0-9]{0,4}([A-Za-z0-9._@-]{2,40})"
-        r"[^a-z0-9]{0,6}(?:password|pass)[^a-z0-9]{0,4}([^\s,\"';&]{2,64})",
-        blob,
-        re.I,
-    ):
-        pair = (m.group(1), m.group(2))
-        if pair not in pairs:
-            pairs.append(pair)
-    for m in re.finditer(
-        r"(?:credentials?|login|auth)[^a-z0-9]{0,6}([A-Za-z0-9._@-]{2,40})"
-        r"\s*/\s*([^\s,\"';&]{2,64})",
-        blob,
-        re.I,
-    ):
-        pair = (m.group(1), m.group(2))
-        if pair not in pairs:
-            pairs.append(pair)
+    patterns = (
+        r"(?:username|user)[=: ]+([A-Za-z0-9._@-]{2,40})[^A-Za-z0-9]{1,6}(?:password|pass)[=: ]+([^ \t,;&\x22\x27()]{2,64})",
+        r"(?:credentials?|login|auth)[^a-z0-9]{0,6}([A-Za-z0-9._@-]{2,40})\s*/\s*([^ \t,;&\x22\x27()]{2,64})",
+    )
+    for pat in patterns:
+        for m in re.finditer(pat, blob, re.I):
+            user, pwd = m.group(1), m.group(2)
+            if not user or not pwd or user.lower() == pwd.lower():
+                continue
+            if user.lower() in {"name", "username", "user", "login", "auth", "password"}:
+                continue
+            if len(pwd) < 4 or len(pwd) > 64:
+                continue
+            pair = (user, pwd)
+            if pair not in pairs:
+                pairs.append(pair)
     return pairs
 def run_class_probe(
     spec_key: str,
@@ -335,22 +396,32 @@ def run_class_probe(
     credentials: list[tuple[str, str]] | None = None,
     browser_script: str = "",
     cookie_jar_dir: str = "",
+    cookie_jar_paths: list[str] | None = None,
 ) -> ProbeOutcome:
     creds = credentials or []
+    jars = cookie_jar_paths or []
     if spec_key == "setup_unauth":
         return probe_setup_unauth(channel_url)
     if spec_key == "weak_session":
         pair = creds[0] if creds else None
+        for jar_path in jars:
+            out = probe_weak_session(channel_url, base_url=base_url, credentials=pair, cookie_jar_path=jar_path)
+            if out.ok:
+                return out
         return probe_weak_session(channel_url, base_url=base_url, credentials=pair)
     if spec_key == "dom_xss":
         if not browser_script:
             return ProbeOutcome(spec_key, channel_url, False, [], "browser_script not configured")
+        for jar_path in jars:
+            out = probe_dom_xss(channel_url, base_url=base_url, cookie_jar_path=jar_path, browser_script=browser_script)
+            if out.ok:
+                return out
         jar = http.cookiejar.CookieJar()
         authed = False
         if creds:
             authed = _login(base_url, creds[0][0], creds[0][1], jar)
         if not authed:
-            return ProbeOutcome(spec_key, channel_url, False, [], "no credentials to authenticate DOM XSS probe")
+            return ProbeOutcome(spec_key, channel_url, False, [], "no usable cookie jar or credentials to authenticate DOM XSS probe")
         jar_path = _write_netscape_jar(jar, str(Path(cookie_jar_dir) / "capability_dom_jar.txt"))
         return probe_dom_xss(channel_url, base_url=base_url, cookie_jar_path=jar_path, browser_script=browser_script)
     return ProbeOutcome(spec_key, channel_url, False, [], f"unknown class spec {spec_key}")
