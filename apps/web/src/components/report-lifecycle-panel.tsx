@@ -36,6 +36,9 @@ export function ReportLifecyclePanel({
   const otherLanguage = responseLanguage === "zh-CN" ? "en-US" : "zh-CN";
   const [selectedReportId, setSelectedReportId] = useState("");
   const [selectedDraftIds, setSelectedDraftIds] = useState<string[]>([]);
+  // A manual row/Live click must not be overridden by the auto-select effect
+  // (which prefers the current UI language); reset only when scope/language changes.
+  const [userPicked, setUserPicked] = useState(false);
   const [batchBusy, setBatchBusy] = useState(false);
   const [error, setError] = useState("");
   const scopeReady = reportScope === "engagement" ? Boolean(engagementId) : Boolean(missionId && conversationId);
@@ -273,9 +276,15 @@ export function ReportLifecyclePanel({
       rows
         .filter((revision) => revision.status === "draft" || revision.status === "in_review" || revision.status === "final")
         .sort((a, b) => b.revision - a.revision)[0] || null;
+    if (userPicked) return;
+    const primaryLoaded = Boolean(lifecycle.data);
     const primaryBest = pickBest(primaryRevisions);
     const secondaryBest = pickBest(secondaryRevisions);
-    const best = primaryBest || secondaryBest;
+    // While the primary (current UI language) query is still loading, do not
+    // fall back to the other language; that would flash the wrong report and
+    // fight the language switch. After load, an empty primary family may fall
+    // back to the sibling language so the panel never looks empty.
+    const best = primaryLoaded ? primaryBest || secondaryBest : primaryBest;
     if (!best) return;
     const selectedIsPrimary = Boolean(selectedReportId && primaryRevisions.some((revision) => revision.report_id === selectedReportId));
     if (!selectedReportId) {
@@ -283,12 +292,18 @@ export function ReportLifecyclePanel({
       return;
     }
     // If the current selection is from the other language while a draft in the
-    // current language exists, switch so the rendered report matches the UI.
+    // current language exists, switch so the rendered report matches the UI
+    // (unless the operator explicitly picked a revision).
     if (primaryBest && !selectedIsPrimary) {
       setSelectedReportId(primaryBest.report_id);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lifecycle.data?.revisions, lifecycleOther.data?.revisions, selectedReportId]);
+  useEffect(() => {
+    setUserPicked(false);
+    setSelectedReportId("");
+    setSelectedDraftIds([]);
+  }, [responseLanguage, reportScope, missionId, conversationId, engagementId]);
   const [showAllArchived, setShowAllArchived] = useState(false);
   const busy = createDraft.isPending || generateReport.isPending || submit.isPending || finalize.isPending || reopen.isPending || removeRevision.isPending;
   const published = revisions.filter((revision) => revision.status === "final");
@@ -317,6 +332,7 @@ export function ReportLifecyclePanel({
           <Button
             type={!selectedReportId ? "primary" : "default"}
             onClick={() => {
+              setUserPicked(true);
               setSelectedReportId("");
               onSelectReport(null);
             }}
@@ -383,7 +399,7 @@ export function ReportLifecyclePanel({
             <h4 className="report-lifecycle-group-title">{L("report.lifecycle.published")}</h4>
             {published.length ? (
               <div className="report-lifecycle-list" role="list">
-                {published.map((revision) => renderLifecycleRow(revision, L, selectedReportId, setSelectedReportId, reopen, busy))}
+                {published.map((revision) => renderLifecycleRow(revision, L, selectedReportId, setSelectedReportId, () => setUserPicked(true), reopen, busy))}
               </div>
             ) : (
               <Empty>{L("report.lifecycle.noPublished")}</Empty>
@@ -429,7 +445,7 @@ export function ReportLifecyclePanel({
                         checked={selectedDraftIds.includes(revision.report_id)}
                         onChange={(event) => toggleDraftSelection(revision.report_id, event.target.checked)}
                       />
-                      {renderLifecycleRow(revision, L, selectedReportId, setSelectedReportId, reopen, busy, submit, finalize, removeRevision)}
+                      {renderLifecycleRow(revision, L, selectedReportId, setSelectedReportId, () => setUserPicked(true), reopen, busy, submit, finalize, removeRevision)}
                     </div>
                   ))}
                 </div>
@@ -446,7 +462,7 @@ export function ReportLifecyclePanel({
               </h4>
               <div className="report-lifecycle-list" role="list">
                 {visibleArchived.map((revision) =>
-                  renderLifecycleRow(revision, L, selectedReportId, setSelectedReportId, reopen, busy, undefined, undefined, removeRevision, true),
+                  renderLifecycleRow(revision, L, selectedReportId, setSelectedReportId, () => setUserPicked(true), reopen, busy, undefined, undefined, removeRevision, true),
                 )}
               </div>
               <Space wrap style={{ marginTop: 6 }}>
@@ -479,6 +495,7 @@ function renderLifecycleRow(
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
   selectedReportId: string,
   setSelectedReportId: (id: string) => void,
+  markUserPicked: () => void,
   reopen: any,
   busy: boolean,
   submit?: any,
@@ -493,7 +510,10 @@ function renderLifecycleRow(
         type="text"
         block
         className={`report-lifecycle-row ${selected ? "active" : ""}`}
-        onClick={() => setSelectedReportId(revision.report_id)}
+        onClick={() => {
+          markUserPicked();
+          setSelectedReportId(revision.report_id);
+        }}
       >
         <span>
           <Typography.Text strong>{L("report.lifecycle.revision", { revision: revision.revision })}</Typography.Text>
