@@ -85,6 +85,10 @@ git pull --ff-only origin main
 
 注意：`runtime/`、`artifacts/`、`.venv/`、`knowledge/objects/` 等由 `.gitignore` 排除，不参与 Git。首次从旧环境迁移仍可用 WinSCP/SFTP 一次性完整复制（保留符号链接与权限），但日常升级一律走 `git pull`。若工作区因手工同步产生未提交差异导致 pull 中止，先 `git stash` 或 `git reset --hard origin/main`（只覆盖跟踪文件，不影响 runtime/artifacts）。
 
+稳定版本锚点：`main` 分支上的 `v2-stable-mature-20260822` tag（当前 v1 稳定基线）。日常开发在 `dev/v2-development`，确认后合入 `main` 并打新 tag；Kali 拉取 `main` 即运行稳定版。
+
+清理历史测试：控制面提供 `DELETE /engagements/{engagement_id}` 删除旧项目及其任务/事件/报告；删除后可在 Kali `artifacts/runs` 手工清理不再被保留项目引用的运行产物（先核对保留项目的事件证据引用，再删除，避免误删基准证据）。
+
 ## 7. Kali 主机建议规格
 
 建议 8 核 16GB 以上，磁盘 100GB 以上（知识栈镜像、模型数据、Evidence 与工具输出均会增长）；Ollama `bge-m3` 与 TEI 重排模型各占数 GB 内存；OpenSearch 需要设置 `vm.max_map_count`。靶场回归建议额外准备本机 Docker 靶机或隔离虚拟机。
@@ -471,6 +475,7 @@ curl -s -X POST http://127.0.0.1:8000/engagements -H 'Content-Type: application/
 | 阶段门 | 不满足判据时任务停留本阶段并给出 blocker |
 | 恢复 | pause/continue/fork/resume/跨重启恢复全部通过 |
 | 报告 | 生命周期与证据跳转正确；results/audit 双文档族独立；Report Writer 自动生成成熟草稿 |
+| 确定性能力探针 | Host 终态报告生成前自动执行；弱会话/DOM XSS/setup 未授权等有界探针证据进入报告且无假阳性；`POST /host-runs/{run_id}:run-capability-probes` 可手动复验 |
 | 学习 | Experience Skill 与学习推荐可审核、可发布 |
 
 ## 36. 三条路径检查清单

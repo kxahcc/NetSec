@@ -215,7 +215,7 @@ def discover_cookie_jars(events: Iterable[Any]) -> list[str]:
     """Collect cookie-jar paths the host model created during the run."""
     blob = "\n".join(json.dumps(e, ensure_ascii=False, default=str) for e in events)
     candidates: list[str] = []
-    for m in re.finditer(r"([/\w.-]*(?:dvwa_cookies|dvwa_jar|dvwa_session|cookies)[/\w.-]*\.(?:jar|txt)|/tmp/[/\w.-]+\.(?:jar|txt))", blob):
+    for m in re.finditer(r"([/\w.-]*(?:cookies?|cookie_jar|session|jar)[/\w.-]*\.(?:jar|txt)|/tmp/[/\w.-]+\.(?:jar|txt))", blob):
         cand = m.group(1)
         if cand not in candidates:
             candidates.append(cand)

@@ -19,6 +19,7 @@
 - Evidence Judge 独立复核：artifact 哈希复核、canary confirmed 校验、结构化差分；单次聚焦最多 12 个证据引用，跨 Host Run 证据隔离守卫。
 - PoC 契约：每个证据升级绑定显式输入与成功判据，判据命中才升级。
 - 报告按 Mission 落库：实时摘要与持久化草稿/版本分离，过程视图不会误当最终报告；报告生成 Agent 基于证据生成成熟双报告（测试结果报告 / 过程审计报告），各自独立草稿→审核→定稿。
+- 系统侧确定性能力探针：弱会话、DOM XSS、安装/配置页未授权等“证明方式明确但依赖模型执行质量”的漏洞类，由控制面按规格驱动执行有界探针（`CLASS_PROBE_SPECS` + 实验室模块档案数据），探针证据走标准信封落库并自动进入报告，不依赖模型当轮意愿、不产生假阳性。
 
 **工具与情报**
 
@@ -102,6 +103,15 @@ python -m netsec_control_plane --host 127.0.0.1 --port 8000
 ```
 
 打开 `http://127.0.0.1:8000/app/`，按首次配置顺序完成：设置模型与角色路由 → 选择风险模式 → 配置 Rules of Engagement → 检查数据库/Embedding/重排/搜索/图谱 → 探测并审核 MCP → 导入 Knowledge → 检查 Skills → 新建会话并创建首个任务。
+
+## 稳定版本与基线复现
+
+当前稳定版：`main` tag `v2-stable-mature-20260822`。以 DVWA 为基准（目标 `http://192.168.78.1:9100/login.php`，默认凭据 admin/password），完整基线为：24 项已确认 + 3 候选，其中弱会话、DOM XSS、安装/配置页未授权可达三项由系统侧确定性探针自动确认并进入报告。
+
+- Web 路径：新建任务 → 填目标 URL → `open_mode` → 自动 Stage1 → 批准 Host Handoff → Host 深测自动运行 → 报告页查看/审核/定稿。
+- 命令路径：`POST /engagements` 创建项目 → 轮询 `agent-runtime` → （如遇 mode_change 门按说明放行）→ `POST /host-runs/{run_id}:run-capability-probes` 复验 → `POST /report-writer:run?regenerate=true` 生成报告。
+
+详细两条路径见[用户使用手册 §30.1](docs/NetSec%20Agent%20V2用户使用手册.md)。
 
 ## 文档
 
