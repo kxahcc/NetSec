@@ -8803,6 +8803,11 @@ def _proof_node_coverage_problems(
     refuted_norms = {_proof_channel_normalized_token(r) for r in refuted}
     refuted_keys = {_proof_channel_module_key(r) for r in refuted}
     downgrade_blob = " ".join(str(a) for a in repair_actions).lower()
+    downgrade_ok = {
+        "", "config_backup", "autoindex", "missing_headers", "security_level",
+        "default_credentials", "setup_unauth", "phpinfo", "login", "known_cve",
+        "content_discovery", "version_disclosure", "headers", "info_disclosure",
+    }
     problems: list[str] = []
     for ch in channels:
         fid = str(ch.get("finding_id") or "").strip().lower()
@@ -8812,13 +8817,21 @@ def _proof_node_coverage_problems(
         if not key:
             continue
         norm = _proof_channel_normalized_token(fid)
-        if norm and norm in downgrade_blob:
-            continue
-        if url and (url in downgrade_blob):
-            continue
         if norm and norm in refuted_norms:
             continue
-        if key in confirmed_keys or key in refuted_keys:
+        if key in refuted_keys:
+            continue
+        if norm and norm in downgrade_blob:
+            if key in downgrade_ok:
+                continue
+            problems.append("exploit_channel_downgraded:" + (fid or title or key))
+            continue
+        if url and (url in downgrade_blob):
+            if key in downgrade_ok:
+                continue
+            problems.append("exploit_channel_downgraded:" + (fid or title or key))
+            continue
+        if key in confirmed_keys:
             continue
         problems.append(fid or title or url or key)
     return problems
