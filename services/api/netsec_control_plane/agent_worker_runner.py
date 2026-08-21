@@ -8762,10 +8762,10 @@ def _proof_channel_module_key(value: str) -> str:
         return "missing_headers"
     if "security-level" in t:
         return "security_level"
-    if "credential" in t or "auth" in t or "login" in t:
-        return "default_credentials"
     if "setup" in t:
         return "setup_unauth"
+    if "credential" in t or "auth" in t or "login" in t:
+        return "default_credentials"
     return ""
 
 
