@@ -275,6 +275,15 @@ function AuditReportTab({
     enabled: Boolean(engagementId),
     staleTime: 30_000,
   });
+  // The material index is computed from all tool envelopes (same source the
+  // Report Writer uses), so the evidence explorer can show tool/method/URL/
+  // summary even for evidence whose events are outside the 500-event window.
+  const evidenceIndexQuery = useQuery({
+    queryKey: ["reports", "evidence-index", engagementId],
+    queryFn: () => api.evidenceMaterialIndex(engagementId),
+    enabled: Boolean(engagementId),
+    staleTime: 60_000,
+  });
   const report = selected || latest || null;
   return (
     <div className="report-tab-grid">
@@ -290,7 +299,12 @@ function AuditReportTab({
       />
       <ReportPanel {...({ report, responseLanguage } as ReportPanelProps)} report={report} group="audit" />
       <div className="report-audit-side">
-        <EvidenceExplorerPanel evidenceRefs={evidenceRefs} engagementId={engagementId} events={auditEventsQuery.data?.events || []} />
+        <EvidenceExplorerPanel
+          evidenceRefs={evidenceRefs}
+          engagementId={engagementId}
+          events={auditEventsQuery.data?.events || []}
+          evidenceIndex={evidenceIndexQuery.data?.entries || {}}
+        />
         <AuditEventsPanel
           {...auditEventsProps}
           events={auditEventsQuery.data?.events || []}

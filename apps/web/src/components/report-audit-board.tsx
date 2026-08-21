@@ -549,10 +549,22 @@ export function EvidenceExplorerPanel({
   evidenceRefs,
   engagementId,
   events = [],
+  evidenceIndex = {},
 }: {
   evidenceRefs: EvidenceReference[];
   engagementId: string;
   events?: AgentEvent[];
+  evidenceIndex?: Record<
+    string,
+    {
+      tool_id?: string;
+      method?: string;
+      url?: string;
+      command?: string;
+      summary?: string;
+      facts?: string;
+    }
+  >;
 }) {
   const { locale, L } = useI18n();
   const [stageFilter, setStageFilter] = useState("all");
@@ -569,6 +581,19 @@ export function EvidenceExplorerPanel({
   // explorer is indexable (tool filter + readable snippet) instead of a wall of
   // raw_output entries.
   const evidenceMeta = new Map<string, { tool_id: string; method: string; url: string; summary: string }>();
+  // Prefer the backend material index (same source as the Report Writer):
+  // it covers every evidence id across all tool envelopes, not only the
+  // recent events window. Event parsing below remains as a fallback.
+  for (const [eid, meta] of Object.entries(evidenceIndex || {})) {
+    if (eid && !evidenceMeta.has(eid)) {
+      evidenceMeta.set(eid, {
+        tool_id: String(meta.tool_id || ""),
+        method: String(meta.method || "").toUpperCase(),
+        url: String(meta.url || ""),
+        summary: String(meta.summary || "").replace(/\s+/g, " ").slice(0, 220),
+      });
+    }
+  }
   for (const event of events || []) {
     const payload = (event.payload && typeof event.payload === "object" ? event.payload : {}) as Record<string, unknown>;
     const envelopes = Array.isArray(payload.tool_result_envelopes) ? (payload.tool_result_envelopes as Record<string, unknown>[]) : [];
