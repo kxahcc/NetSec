@@ -503,6 +503,7 @@ from .report_lifecycle import (
     report_revision_id,
 )
 from .evidence_signals import artifact_stdout
+from .probe_specs import CLASS_PROBE_SPECS
 from .reporting import (
     EngagementReportResponse,
     apply_report_narrative,
@@ -11920,6 +11921,11 @@ def create_app(
                 "对爆破用 hydra 有界尝试；对验证码绕过跳过验证码完成后续步骤。"
             )
 
+        class_hints = _probe_class_hints(channels)
+        if class_hints:
+            feedback_lines.append(
+                "**???????????????????????? VERDICT ???**?" + class_hints
+            )
         return {
             "feedback": "\n".join(feedback_lines),
             "workbench": {"channels": channels[:20], "recent_tool_calls": recent_tools},
@@ -39159,6 +39165,32 @@ def _module_index_href_names(index_url: str, events: Iterable[Any]) -> list[str]
                         seen.add(name)
                         found.append(name)
     return found
+
+
+def _probe_class_hints(channels: Iterable[Any]) -> str:
+    """Render class probe templates (from the declarative registry) for the
+    vulnerability classes present in the workbench. Data-driven: adding a new
+    capability means adding one spec entry, not guidance text."""
+    keys: set[str] = set()
+    for ch in channels if isinstance(channels, (list, tuple)) else ():
+        if not isinstance(ch, dict):
+            continue
+        blob = " ".join(
+            str(ch.get(key) or "")
+            for key in ("title", "url", "finding_id", "category", "channel_type")
+        ).lower()
+        if any(token in blob for token in ("weak", "weak_id", "session")):
+            keys.add("weak_session")
+        if any(token in blob for token in ("dom", "xss_d", "javascript")):
+            keys.add("dom_xss")
+        if any(token in blob for token in ("setup", "install")):
+            keys.add("setup_unauth")
+    parts = []
+    for key in sorted(keys):
+        spec = CLASS_PROBE_SPECS.get(key)
+        if spec and spec.get("probe_template"):
+            parts.append(f"[{key}] {spec['probe_template']}")
+    return " ".join(parts)
 
 
 def _host_stage_finding_token(value: str) -> str:

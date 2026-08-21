@@ -13,6 +13,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .probe_specs import CLASS_PROBE_SPECS
+
+
 _SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
     {
         "signal": "sqli",
@@ -307,37 +310,39 @@ _VERDICT_MARKERS: dict[str, str | None] = {
     "CAPTCHA_BYPASS": "captcha",
     "WEAK_SESSION_CONFIRMED": "weak_session",
     "DOM_XSS_CONFIRMED": "dom_xss",
+    "DOM_SINK_EXECUTED=1": "dom_xss",
     "JS_SOURCE_DISCLOSED": "javascript_src",
+    "WEAK_SESSION_SEQUENTIAL=1": "weak_session",
+    "SETUP_UNAUTH_CONFIRMED": "setup_unauth",
+    "SETUP_UNAUTH_CODE=200": "setup_unauth",
+    "SETUP_UNAUTH=1": "setup_unauth",
     "NOT_PRESENT": None,
 }
 
-_WEAK_SESSION_SPEC: dict[str, Any] = {
-    "signal": "weak_session",
-    "patterns": (),
-    "url_hint": ("weak_session",),
-    "category": "weak_session",
-    "cwe": "CWE-331",
-    "risk_level": "low",
-    "param": "",
-    "method": "GET",
-    "title": "\u5f31\u4f1a\u8bdd\u8bc6\u522b\u7801\uff08\u4fe1\u53f7\u81ea\u52a8\u786e\u8ba4\uff09",
-    "impact": "\u4f1a\u8bdd\u8bc6\u522b\u7801\u53ef\u9884\u6d4b\uff0c\u53ef\u88ab\u7a83\u53d6\u4f1a\u8bdd\u3002",
-    "remediation": "\u4f7f\u7528\u5f3a\u968f\u673a\u4f1a\u8bdd ID\u4e0e\u5b89\u5168 Cookie \u6807\u5fd7\u3002",
-}
+def _registry_specs() -> tuple[dict[str, Any], ...]:
+    """Build completion-layer specs from the declarative class registry."""
+    rows: list[dict[str, Any]] = []
+    for signal, spec in CLASS_PROBE_SPECS.items():
+        rows.append(
+            {
+                "signal": signal,
+                "patterns": tuple(spec.get("raw_patterns") or ()),
+                "url_hint": tuple(spec.get("url_hint") or ()),
+                "category": str(spec.get("category") or ""),
+                "cwe": str(spec.get("cwe") or ""),
+                "risk_level": str(spec.get("risk_level") or "info"),
+                "param": str(spec.get("param") or ""),
+                "method": str(spec.get("method") or "GET"),
+                "title": str(spec.get("title") or signal),
+                "impact": str(spec.get("impact") or ""),
+                "remediation": str(spec.get("remediation") or ""),
+            }
+        )
+    return tuple(rows)
 
-_DOM_XSS_SPEC: dict[str, Any] = {
-    "signal": "dom_xss",
-    "patterns": (),
-    "url_hint": ("javascript",),
-    "category": "xss",
-    "cwe": "CWE-79",
-    "risk_level": "medium",
-    "param": "default",
-    "method": "GET",
-    "title": "DOM XSS\uff08\u4fe1\u53f7\u81ea\u52a8\u786e\u8ba4\uff09",
-    "impact": "\u53ef\u63a7\u8f93\u5165\u5199\u5165 DOM \u5e76\u6267\u884c\uff0c\u5f71\u54cd\u6d4f\u89c8\u5668\u7aef\u5b89\u5168\u3002",
-    "remediation": "\u5bf9\u8f93\u51fa\u6309\u4e0a\u4e0b\u6587\u7f16\u7801\uff0c\u8bbe\u7f6e CSP\u3002",
-}
+
+_REGISTRY_SPECS = _registry_specs()
+
 
 _JS_SOURCE_SPEC: dict[str, Any] = {
     "signal": "javascript_src",
@@ -499,7 +504,7 @@ def collect_signal_findings(events: Iterable[Any]) -> tuple[dict[str, Any], ...]
     (raw probe patterns or the VERDICT:<CLASS>_CONFIRMED probe contract)."""
     envelopes = _collect_tool_envelopes(events)
     found: dict[str, dict[str, Any]] = {}
-    all_specs = (*_SIGNAL_PATTERNS, _WEAK_SESSION_SPEC, _DOM_XSS_SPEC, _JS_SOURCE_SPEC)
+    all_specs = (*_SIGNAL_PATTERNS, *_REGISTRY_SPECS, _JS_SOURCE_SPEC)
     specs_by_signal = {spec["signal"]: spec for spec in all_specs}
 
     def _add_finding(spec: dict[str, Any], env: dict[str, Any], refs: list[str], cmd: str, summary: str, via: str) -> None:
