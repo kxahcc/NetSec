@@ -794,6 +794,22 @@ export const api = {
     const suffix = params.toString() ? `?${params.toString()}` : "";
     return requestJson(`/engagements/${encodeURIComponent(engagementId)}/events${suffix}`);
   },
+
+  evidenceMaterialIndex: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/evidence:material-index`) as Promise<{
+      engagement_id: string;
+      entries: Record<
+        string,
+        {
+          tool_id?: string;
+          method?: string;
+          url?: string;
+          command?: string;
+          summary?: string;
+          facts?: string;
+        }
+      >;
+    }>,
   eventsStreamUrl: (
     engagementId: string,
     options: {

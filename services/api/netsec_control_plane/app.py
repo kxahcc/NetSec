@@ -11919,14 +11919,14 @@ def create_app(
         lowered = value.lower().replace("_", " ").replace("-", " ")
         return lowered[:1].upper() + lowered[1:] if lowered else "未知阶段"
 
-    def _build_evidence_material_index(engagement_id: str) -> dict[str, str]:
-        """Map evidence ids to readable material from tool envelopes.
+    def _build_evidence_material_index(engagement_id: str) -> dict[str, dict[str, str]]:
+        """Map evidence ids to structured material from tool envelopes.
 
         The Report Writer agent needs the actual probe/command details behind
         each evidence id (tool, method, URL, command, result, key facts) so it
         can write concrete PoC/repro/target fields instead of "未提供".
         """
-        index: dict[str, str] = {}
+        index: dict[str, dict[str, str]] = {}
         try:
             events = active_store.list_events(engagement_id)
         except Exception:  # noqa: BLE001 - best-effort material index
@@ -11948,23 +11948,98 @@ def create_app(
                 command = env.get("command")
                 if isinstance(command, list):
                     command = " ".join(str(x) for x in command)
-                command = str(command or "").strip()[:200]
+                command = str(command or "").strip()
                 summary = str(env.get("summary") or "").strip().replace("\n", " ")[:260]
                 key_facts = env.get("key_facts") or ()
                 facts = "；".join(
                     f"{str(x.get('type') or '')}={str(x.get('status') or '')}"
                     for x in key_facts if isinstance(x, dict) and x.get("type")
                 )[:160]
-                material = tool_id
-                if method or url:
-                    material += f" 请求 {method} {url}".strip()
-                if command:
-                    material += f" | 命令: {command}"
-                if summary:
-                    material += f" | 结果: {summary}"
-                if facts:
-                    material += f" | 关键事实: {facts}"
-                material = _report_bounded_sentences(material, 420)
+                def _probe_param(raw_url: str, raw_command: str) -> str:
+                    if raw_url:
+                        try:
+                            parsed = urlparse(raw_url if "://" in raw_url else f"//{raw_url}")
+                            if parsed.query:
+                                qs = parse_qs(parsed.query, keep_blank_values=True)
+                                if qs:
+                                    return next(iter(qs))
+                        except Exception:  # noqa: BLE001 - best-effort param extraction
+                            pass
+                    candidates: dict[str, int] = {}
+
+                    def _add(key: str, score: int) -> None:
+                        key = key.strip()
+                        if not key or len(key) > 40 or key.isupper():
+                            return
+                        candidates[key] = max(candidates.get(key, 0), score)
+
+                    for matched in re.finditer(
+                        r"(?:--data-urlencode|--data(?:-binary)?|-d)\s*[\"']?([A-Za-z_][A-Za-z0-9_.-]*)\s*=",
+                        raw_command,
+                    ):
+                        _add(matched.group(1), 4)
+                    for matched in re.finditer(
+                        r"[\?&]([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*[^&\"'\s]",
+                        raw_command,
+                    ):
+                        _add(matched.group(1), 3)
+                    for matched in re.finditer(
+                        r"[\"']([a-z][A-Za-z0-9_.-]*)\s*=\s*[^&\"'\s]",
+                        raw_command,
+                    ):
+                        _add(matched.group(1), 1)
+                    if not candidates:
+                        return ""
+                    vuln_zone = re.search(
+                        r"(vulnerabilities/|exec|sqli|xss|upload|setup|config|backup|id=)",
+                        raw_command,
+                        re.I,
+                    )
+                    if vuln_zone:
+                        zone_start = max(0, vuln_zone.start() - 100)
+                        zone_end = min(len(raw_command), vuln_zone.end() + 220)
+                        zone = raw_command[zone_start:zone_end]
+                        for key in list(candidates):
+                            if key in zone:
+                                candidates[key] += 2
+                    best_key, best_score, best_pos = "", -1, 10**9
+                    for key, score in candidates.items():
+                        pos = raw_command.find(key)
+                        if score > best_score or (score == best_score and pos != -1 and pos < best_pos):
+                            best_key, best_score, best_pos = key, score, pos
+                    return best_key
+
+                def _command_context(raw_command: str) -> str:
+                    high_priority = (
+                        "/vulnerabilities/exec", "/vulnerabilities/sqli_blind",
+                        "/vulnerabilities/sqli", "/vulnerabilities/xss_r",
+                        "/vulnerabilities/xss_s", "/vulnerabilities/upload",
+                        "/vulnerabilities/fi", "/setup.php", "/config/",
+                        "/security.php", "/phpinfo.php",
+                    )
+                    low_priority = ("/login.php", "/vulnerabilities/")
+                    best = None
+                    for markers in (high_priority, low_priority):
+                        for marker in markers:
+                            idx = raw_command.find(marker)
+                            if idx != -1 and (best is None or idx < best[0]):
+                                best = (idx, marker)
+                        if best:
+                            break
+                    if best:
+                        idx = best[0]
+                        return raw_command[max(0, idx - 160):idx + 360]
+                    return raw_command[:260]
+
+                material = {
+                    "tool_id": tool_id,
+                    "method": method,
+                    "url": url,
+                    "param": _probe_param(url, command)[:48],
+                    "command": _report_bounded_sentences(_command_context(command), 420),
+                    "summary": _report_bounded_sentences(summary, 260),
+                    "facts": _report_bounded_sentences(facts, 160),
+                }
                 for ref in refs:
                     if not isinstance(ref, dict):
                         continue
@@ -12104,10 +12179,10 @@ def create_app(
         evidence_material_index = _build_evidence_material_index(engagement_id)
         for item in findings:
             material = [
-                evidence_material_index.get(eid, "")
+                evidence_material_index.get(eid, {})
                 for eid in (item.get("evidence_ids") or ())
             ]
-            material = [m for m in dict.fromkeys(material) if m][:6]
+            material = [dict(m) for m in dict.fromkeys(tuple(sorted(m.items())) for m in material) if m][:6]
             item["evidence_material"] = material
 
         def _audit_items(section_id: str) -> list[dict[str, Any]]:
@@ -12284,13 +12359,13 @@ def create_app(
         results_markdown = ""
         audit_markdown = ""
         try:
-            results_markdown = _report_writer_full_markdown(provider, dossier, "results")
+            results_markdown = _report_writer_full_markdown(provider, dossier, "results", response_language=response_language)
             results_note = "Report Writer Agent generated full results report (LLM)."
         except Exception as exc:  # noqa: BLE001
             print(f"[report-writer] results LLM generation failed: {type(exc).__name__}: {exc}", flush=True)
             results_note = "Report Writer deterministic fallback (results LLM generation failed); fact-only structured report."
         try:
-            audit_markdown = _report_writer_full_markdown(provider, dossier, "audit")
+            audit_markdown = _report_writer_full_markdown(provider, dossier, "audit", response_language=response_language)
             audit_note = "Report Writer Agent generated full audit report (LLM)."
         except Exception as exc:  # noqa: BLE001
             print(f"[report-writer] audit LLM generation failed: {type(exc).__name__}: {exc}", flush=True)
@@ -12355,8 +12430,8 @@ def create_app(
                     response_language=response_language,
                     report_kind="audit",
                 )
-                mission_results_md = _report_writer_full_markdown(provider, mission_dossier, "results")
-                mission_audit_md = _report_writer_full_markdown(provider, mission_dossier, "audit")
+                mission_results_md = _report_writer_full_markdown(provider, mission_dossier, "results", response_language=response_language)
+                mission_audit_md = _report_writer_full_markdown(provider, mission_dossier, "audit", response_language=response_language)
                 mission_results = _report_with_full_markdown(mission_results, mission_results_md)
                 mission_audit = _report_with_full_markdown(mission_audit, mission_audit_md)
                 mission_results_draft = _create_persisted_report_draft(
@@ -12421,6 +12496,21 @@ def create_app(
         }
 
     def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
+        def _material_readable(m: dict[str, Any]) -> str:
+            parts = []
+            for label, key in (
+                ("工具", "tool_id"),
+                ("方法", "method"),
+                ("URL", "url"),
+                ("命令", "command"),
+                ("摘要", "summary"),
+                ("关键事实", "facts"),
+            ):
+                val = str(m.get(key) or "").strip()
+                if val:
+                    parts.append(f"{label}: {val}")
+            return _report_bounded_sentences(" | ".join(parts), 320)
+
         def _finding_readable(item: dict[str, Any], index: int, *, candidate: bool = False) -> dict[str, Any]:
             status = "已由 Host 验证" if item.get("verified") else "候选"
             if candidate:
@@ -12440,6 +12530,7 @@ def create_app(
                 }
             target = str(item.get("target") or "").strip()
             method = str(item.get("method") or "").strip()
+            param = str(item.get("param") or "").strip()
             notes = list(dict.fromkeys(str(x) for x in (item.get("evidence_notes") or ())))
             targets = list(dict.fromkeys(str(x) for x in (item.get("evidence_targets") or ())))
             methods = list(dict.fromkeys(str(x) for x in (item.get("evidence_methods") or ())))
@@ -12457,7 +12548,36 @@ def create_app(
                         if method:
                             break
             evidence_ids = list(item.get("evidence_ids") or ())[:12]
-            material = list(dict.fromkeys(_report_bounded_sentences(x, 220) for x in (item.get("evidence_material") or ())))
+            material_dicts = [
+                dict(m) for m in (item.get("evidence_material") or ())
+                if isinstance(m, dict) and any(m.get(k) for k in ("tool_id", "method", "url", "command", "summary", "facts"))
+            ]
+            material = list(dict.fromkeys(_material_readable(m) for m in material_dicts))
+
+            # Backfill target / method from the actual probe material so the
+            # report writer never has to fall back to "-".
+            if not target:
+                for m in material_dicts:
+                    raw_url = str(m.get("url") or "").strip()
+                    if raw_url:
+                        try:
+                            parsed = urlparse(raw_url if "://" in raw_url else f"//{raw_url}")
+                            target = f"{parsed.scheme or 'http'}://{parsed.netloc}" if parsed.netloc else raw_url
+                        except Exception:  # noqa: BLE001 - best-effort target backfill
+                            target = raw_url
+                        break
+            if not method:
+                for m in material_dicts:
+                    mm = str(m.get("method") or "").strip()
+                    if mm:
+                        method = mm
+                        break
+            if not param:
+                for m in material_dicts:
+                    mp = str(m.get("param") or "").strip()
+                    if mp:
+                        param = mp
+                        break
             if not material:
                 for note in notes:
                     material.append(_report_bounded_sentences(note, 180))
@@ -12468,7 +12588,17 @@ def create_app(
             repro = str(item.get("repro") or "").strip()
             if not poc or not repro:
                 action_tokens = ("POST", "GET", "http", "curl", "sqlmap", "payload", "canary", "=", "&", "?" )
-                candidate = next((m for m in material if any(t in m.upper() or t in m for t in action_tokens)), None)
+                candidate = None
+                for m in material_dicts:
+                    for key in ("command", "summary", "url"):
+                        val = str(m.get(key) or "").strip()
+                        if val and any(t in val.upper() or t in val for t in action_tokens):
+                            candidate = val
+                            break
+                    if candidate:
+                        break
+                if not candidate:
+                    candidate = next((m for m in material if any(t in m.upper() or t in m for t in action_tokens)), None)
                 if not candidate:
                     candidate = material[0] if material else ""
                 if not poc:
@@ -12487,7 +12617,7 @@ def create_app(
                 "CWE": str(item.get("cwe") or ""),
                 "原始风险等级": str(item.get("risk_level") or ""),
                 "目标": target or "-",
-                "参数": str(item.get("param") or "-"),
+                "参数": param or "-",
                 "方法": method or "-",
                 "状态": status,
                 "现有描述": _report_bounded_sentences(item.get("description") or "", 300),
@@ -12627,7 +12757,12 @@ def create_app(
             "审计事件数": int(metrics.get("event_count") or 0),
         }
 
-    def _report_writer_full_markdown(provider: Any, dossier: dict[str, Any], kind: str) -> str:
+    def _report_writer_full_markdown(
+        provider: Any,
+        dossier: dict[str, Any],
+        kind: str,
+        response_language: str = "zh-CN",
+    ) -> str:
         """One-shot mature report generation by the Report Writer Agent.
 
         The agent gets a role/system prompt (report schema + writing rules) and
@@ -12644,6 +12779,7 @@ def create_app(
         evidence_set = {str(item) for item in (dossier.get("evidence_ids") or ()) if str(item)}
         confirmed_total = len(dossier.get("verified_findings") or [])
         candidate_total = len(dossier.get("candidate_findings") or [])
+        zh = response_language == "zh-CN"
 
         if kind == "results":
             system = (
@@ -12662,10 +12798,10 @@ def create_app(
                 "- **影响/描述**：<2-4 句专业中文说明，基于事实>\n- **PoC**：<请求/命令要点>\n"
                 "- **复现步骤**：<可执行步骤>\n- **测试方式**：<工具/验证级别>\n"
                 "- **证据引用**：<证据 1、证据 2…，详见证据浏览器；无则为 ->\n- **修复建议**：<面向运维的中文建议>\n```\n"
-                "标题可改写得更专业，但不得改变发现本身。证据引用必须使用可读编号（证据 1、证据 2…），"
+                "标题可改写得更专业，但不得改变发现本身。发现标题必须使用中文命名（可保留 SQLi、XSS、CWE、RCE 等专业缩写），不要照抄英文内部标题；证据引用必须使用可读编号（证据 1、证据 2…），"
                 "禁止写 ev_tool_/evidence_ 等内部 id。PoC 与复现步骤必须基于“证据素材”写出可执行要点"
                 "（如请求方法、URL、参数、关键标记），禁止写“未提供”，除非素材确实不足；"
-                "目标/参数/方法使用事实字段与证据素材，缺失时才写“-”。\n"
+                "目标/参数/方法使用事实字段与证据素材，缺失时才写“-”。PoC/复现中已能确定参数名时（例如命令中的 ip=、URL 查询中的 id=、name=），参数栏必须填写该参数名，不得写“-”\n"
                 "输出末尾添加一行 HTML 注释自报覆盖：`<!-- coverage: confirmed=<已写入条数> candidate=<已写入条数> -->`。\n\n"
                 "### 写作规则\n"
                 "- 以简体中文为主，保留 CWE、PoC、HTTP 方法等约定英文术语；\n"
@@ -12680,6 +12816,43 @@ def create_app(
                 "## 执行摘要", "## 范围与授权", "## 测试方法与限制",
                 "## 判定反馈", "## 漏洞发现", "## 修复建议汇总",
             ]
+            if not zh:
+                system = (
+                    "You are a senior penetration-test report writer. Based on the factual context, "
+                    "write one complete, professional, business/operations-facing English test report (Markdown).\n"
+                    "The first line must be `# <project name> Test Report`, followed by:\n"
+                    "## Executive Summary\n## Scope & Authorization\n## Testing Approach & Limitations\n"
+                    "## Judgement Feedback\n## Vulnerability Findings\n## Remediation Summary\n\n"
+                    "### Vulnerability Findings requirements\n"
+                    "Under `## Vulnerability Findings`, use `### Confirmed Findings` and `### Candidate Findings & Observations`. "
+                    f"The factual context contains {confirmed_total} confirmed finding(s) and {candidate_total} candidate finding(s); "
+                    "include ALL of them; do not merge, omit, or downgrade. Each finding must include these fields:\n"
+                    "```\n#### <No>. <Title>\n- **Risk Level**: <critical/high/medium/low/info>\n"
+                    "- **Category**: <category in English>\n- **CWE**: CWE-xxx\n- **Target**: <URL>\n"
+                    "- **Parameter**: <parameter or ->\n- **Method**: <GET/POST/...>\n"
+                    "- **Impact/Description**: <2-4 professional English sentences based on facts>\n- **PoC**: <request/command essentials>\n"
+                    "- **Reproduction Steps**: <executable steps>\n- **Testing Method**: <tool/validation level>\n"
+                    "- **Evidence References**: <Evidence 1, Evidence 2..., see evidence browser; use - if none>\n- **Remediation**: <operations-facing English recommendation>\n```\n"
+                    "Titles may be rewritten professionally but must not change the finding itself. "
+                    "Evidence references must use readable numbers (Evidence 1, Evidence 2...), never internal ids such as ev_tool_/evidence_. "
+                    "PoC and reproduction steps must be based on the evidence material (request method, URL, parameter, key markers); "
+                    "do not write \"Not provided\" unless the material really is insufficient. "
+                    "Target/Parameter/Method must use the factual fields and evidence material; only write \"-\" when genuinely missing. "
+                    "When the parameter name is determinable from the PoC/reproduction (for example ip= in a command, id= or name= in a URL query), "
+                    "the Parameter field must contain that name, not \"-\".\n"
+                    "End the output with an HTML coverage comment: `<!-- coverage: confirmed=<written count> candidate=<written count> -->`.\n\n"
+                    "### Writing rules\n"
+                    "- Write in English; keep conventional terms such as CWE, PoC, HTTP methods;\n"
+                    "- Use only the provided facts; you may polish impact and remediation wording but must not invent findings, risk levels, PoC, or evidence;\n"
+                    "- Never expose internal identifiers: finding_id, evidence_id, task_id, eng_, host_stage, reportdoc_, mission_, conversation_id, rpt_, tool_id, cve_lookup, proof_refs, evidence_refs, etc.;\n"
+                    "- The executive summary must include risk statistics (critical/high/medium/low/info) and the most important conclusions;\n"
+                    "- Judgement feedback: if a proof channel is configured, describe submissions and judgements; otherwise state clearly \"No proof channel configured; no submission records.\""
+                )
+                user = "Complete factual context (generate the full test report from it, do not omit any finding):\n" + _json_dumps_readable(_readable_results_dossier(dossier))
+                required = [
+                    "## Executive Summary", "## Scope & Authorization", "## Testing Approach & Limitations",
+                    "## Judgement Feedback", "## Vulnerability Findings", "## Remediation Summary",
+                ]
         else:
             system = (
                 "你是安全评估平台的过程审计报告撰写者。请基于提供的过程事实，一次性输出一份完整、人类可读的"
@@ -12700,6 +12873,21 @@ def create_app(
                 "## 过程概述", "## 执行时间线", "## 模型与成本", "## 工具调用统计",
                 "## 证据与产物", "## Host 运行记录", "## Agent 动作与审计事件",
             ]
+            if not zh:
+                system = (
+                    "You are a security assessment platform audit report writer. Based on the process facts, "
+                    "write one complete, human-readable English process audit report (Markdown).\n"
+                    "The first line must be `# <project name> Process Audit Report`, followed by:\n"
+                    "## Process Overview\n## Execution Timeline\n## Model & Cost\n## Tool Usage Statistics\n"
+                    "## Evidence & Artifacts\n## Host Run Records\n## Agent Actions & Audit Events\n\n"
+                    "Only use the provided process facts; do not invent statistics, timelines, evidence, or actions. "
+                    "Never expose internal identifiers: task_id, eng_, host_stage, reportdoc_, mission_, conversation_id, rpt_, artifact absolute paths, etc."
+                )
+                user = "Complete process facts (generate the full process audit report from it):\n" + _json_dumps_readable(_readable_audit_dossier(dossier))
+                required = [
+                    "## Process Overview", "## Execution Timeline", "## Model & Cost", "## Tool Usage Statistics",
+                    "## Evidence & Artifacts", "## Host Run Records", "## Agent Actions & Audit Events",
+                ]
 
         forbidden = (
             "finding_id", "task_id", "host_stage", "eng_", "reportdoc_", "mission_",
@@ -15312,6 +15500,20 @@ def create_app(
                 host_events=host_events,
             ),
         )
+
+    @app.get("/engagements/{engagement_id}/evidence:material-index")
+    def evidence_material_index(engagement_id: str) -> dict[str, Any]:
+        """Return the tool/material facts behind each evidence id.
+
+        The evidence explorer uses this to show tool/method/URL/summary per
+        evidence instead of raw artifact ids, and the Report Writer agent uses
+        the same structured material when composing PoC/repro fields.
+        """
+        active_store.get_engagement(engagement_id)
+        return {
+            "engagement_id": engagement_id,
+            "entries": _build_evidence_material_index(engagement_id),
+        }
 
     @app.get("/engagements/{engagement_id}/host-runs/evidence-syncs", response_model=HostRunEvidenceSyncListResponse)
     def list_host_evidence_syncs(engagement_id: str, run_id: str | None = None) -> HostRunEvidenceSyncListResponse:

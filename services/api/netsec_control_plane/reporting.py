@@ -1060,10 +1060,16 @@ def _vulnerability_findings_section(
         # Host validation rows that did not match an ASM candidate have empty
         # category/target; dedupe on (category, target, title) so two L5 impact
         # refs (e.g. SQLi readback + command-injection readback) both surface.
+        # Include the proof stage (L3/command primitive/L4/L5) in the dedupe
+        # key so the same channel confirmed at different validation depths
+        # (e.g. L4 control + L5 impact for default credentials) both surface;
+        # identical rows from the same stage are still collapsed.
+        proof_stage = str((row.get("proof_refs") or [""])[0]).lower()
         key = (
             str(row.get("category") or "").lower(),
             str(row.get("target") or "").lower(),
             str(row.get("title") or "").lower(),
+            proof_stage,
         )
         if key in seen:
             continue
