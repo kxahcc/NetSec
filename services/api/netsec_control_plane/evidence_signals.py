@@ -72,6 +72,10 @@ _SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
         "patterns": (
             re.compile(r"stored_payload_in_list\s*=\s*1", re.I),
             re.compile(r"xsss_stored_payload", re.I),
+            re.compile(r"storedxss", re.I),
+            re.compile(r"stored payload", re.I),
+            re.compile(r"stored xss", re.I),
+            re.compile(r"guestbook", re.I),
         ),
         "url_hint": ("xss_s",),
         "category": "xss",
@@ -443,7 +447,51 @@ def _http_urls(env: dict[str, Any]) -> list[str]:
 _ZH_SIGNAL_PREFIX = "\u63a2\u9488\u8f93\u51fa\u4e2d\u7684\u786e\u5b9a\u6027\u4fe1\u53f7"
 _ZH_SIGNAL_SUFFIX = "\u786e\u8ba4\u8be5\u6a21\u5757\u5b58\u5728\u6f0f\u6d1e\uff0c\u8bc1\u636e\uff1a"
 _ZH_TEST_TOOL = "\u786e\u5b9a\u6027\u4fe1\u53f7\u8bc1\u636e\u5b8c\u6210\u5c42"
+_MODULE_KEYWORD_HINTS = (
+    "sqli", "xss", "exec", "commandi", "fi", "csrf", "upload", "csp",
+    "brute", "captcha", "weak", "open_redirect", "javascript", "xss_d",
+    "phpinfo", "config", "autoindex", "login", "passwd", "canary", "sqlmap",
+    "storedxss",
+)
+
+
 _ZH_NOTE = "\u786e\u5b9a\u6027\u4fe1\u53f7"
+
+
+_ARTIFACT_CACHE: dict[str, str] = {}
+_ARTIFACT_BYTES = 16384
+_ARTIFACT_MAX_FILES = 3
+
+
+def artifact_stdout(uri: str) -> str:
+    return _artifact_stdout(uri)
+
+
+def _artifact_stdout(uri: str) -> str:
+    """Read a bounded probe stdout artifact (cached). The completion layer
+    matches signals in the FULL probe output, not only the compact envelope
+    summary, so marker-style confirmations are not lost."""
+    key = str(uri or "")
+    if not key or not key.endswith(".stdout.txt"):
+        return ""
+    if key in _ARTIFACT_CACHE:
+        return _ARTIFACT_CACHE[key]
+    try:
+        p = Path(key)
+        if not p.is_absolute():
+            p = Path.cwd() / p
+        resolved = p.resolve()
+        root = Path.cwd().resolve()
+        # Only read artifacts under the workspace artifacts directory.
+        if not str(resolved).startswith(str(root / "artifacts")):
+            _ARTIFACT_CACHE[key] = ""
+            return ""
+        data = resolved.read_bytes()[:_ARTIFACT_BYTES]
+        text = data.decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001 - best-effort artifact read
+        text = ""
+    _ARTIFACT_CACHE[key] = text
+    return text
 
 
 def collect_signal_findings(events: Iterable[Any]) -> tuple[dict[str, Any], ...]:
@@ -501,10 +549,21 @@ def collect_signal_findings(events: Iterable[Any]) -> tuple[dict[str, Any], ...]
         cmd = env.get("command")
         if isinstance(cmd, list):
             cmd = " ".join(str(x) for x in cmd)
-        blob = (summary + "\n" + str(cmd or "")).lower()
+        cmd_text = str(cmd or "")
+        base_blob = (summary + "\n" + cmd_text).lower()
         refs = _evidence_ids(env)
         if not refs:
             continue
+        # Include bounded probe stdout artifacts so class-level signals found
+        # in the full tool output (not just the compact summary) are seen.
+        artifact_blob = ""
+        if any(hint in base_blob for hint in _MODULE_KEYWORD_HINTS):
+            artifact_parts = []
+            for artifact in (env.get("artifact_refs") or ())[:_ARTIFACT_MAX_FILES]:
+                if isinstance(artifact, dict) and artifact.get("artifact_uri"):
+                    artifact_parts.append(_artifact_stdout(str(artifact["artifact_uri"])))
+            artifact_blob = "\n".join(artifact_parts).lower()
+        blob = base_blob + "\n" + artifact_blob
         for spec in all_specs:
             if spec["signal"] in found:
                 continue
@@ -512,7 +571,7 @@ def collect_signal_findings(events: Iterable[Any]) -> tuple[dict[str, Any], ...]
                 continue
             if any(pattern.search(blob) for pattern in spec["patterns"]):
                 _add_finding(spec, env, refs, cmd, summary, "raw-signal")
-        blob_upper = (summary + "\n" + str(cmd or "")).upper()
+        blob_upper = (summary + "\n" + cmd_text + "\n" + artifact_blob).upper()
         for marker, signal in _VERDICT_MARKERS.items():
             if signal is None or signal in found:
                 continue
