@@ -502,6 +502,7 @@ from .report_lifecycle import (
     report_document_id,
     report_revision_id,
 )
+from .evidence_signals import artifact_stdout
 from .reporting import (
     EngagementReportResponse,
     apply_report_narrative,
@@ -36770,6 +36771,37 @@ def _host_stage_attack_channels(host_run: HostRunRecord, events: tuple[AgentEven
                     "source": "module_index_enum",
                 }
             )
+        # Derive module channels from the index page's actual links (href="name/").
+        # This is fully general: whatever module names the observed index lists
+        # become channels, so path-name differences (weak_id vs weak_session_ids,
+        # xss_d vs xss_dom) never cause a module to be skipped.
+        for href_name in _module_index_href_names(index_url, events):
+            url = f"{index_url}/{href_name}/"
+            if url.lower() in seen_urls:
+                continue
+            module = _observed_path_module("/" + href_name + "/")
+            if not module:
+                continue
+            category, hint = module
+            fid = f"candidate:module-href-{href_name}"
+            if fid.lower() in seen_finding_ids:
+                continue
+            seen_finding_ids.add(fid.lower())
+            seen_urls.add(url.lower())
+            channels.append(
+                {
+                    "finding_id": fid,
+                    "title": f"{index_low}/{href_name}/",
+                    "category": category,
+                    "severity_signal": "unknown",
+                    "stage_cap": "l3_candidate",
+                    "channel_type": category,
+                    "url": url,
+                    "param": "",
+                    "method": "GET",
+                    "source": "module_index_href",
+                }
+            )
     return tuple(channels)
 
 
@@ -39090,6 +39122,43 @@ def _module_profile_requires_observed_children() -> bool:
     except Exception:  # noqa: BLE001 - default off
         pass
     return False
+
+
+def _module_index_href_names(index_url: str, events: Iterable[Any]) -> list[str]:
+    """Extract module names from an observed module-index page's links.
+
+    Reads the bounded stdout artifact of tool envelopes that fetched the index
+    (e.g. /vulnerabilities/) and returns href="name/" entries. This adapts to
+    whatever module layout the target actually exposes."""
+    index_low = str(index_url or "").strip().rstrip("/").lower()
+    if not index_low:
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+    href_re = re.compile(r'href=["\']([a-z0-9_.-]+)/["\']', re.I)
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        for env in payload.get("tool_result_envelopes") or ():
+            if not isinstance(env, dict):
+                continue
+            cmd = env.get("command")
+            if isinstance(cmd, list):
+                cmd = " ".join(str(x) for x in cmd)
+            if index_low not in str(cmd or "").lower():
+                continue
+            for artifact in (env.get("artifact_refs") or ()):
+                if not isinstance(artifact, dict) or not artifact.get("artifact_uri"):
+                    continue
+                uri = str(artifact["artifact_uri"])
+                if not uri.endswith(".stdout.txt"):
+                    continue
+                body = artifact_stdout(uri).lower()
+                for match in href_re.finditer(body):
+                    name = match.group(1)
+                    if name and name not in seen and re.fullmatch(r"[a-z0-9_.-]+", name):
+                        seen.add(name)
+                        found.append(name)
+    return found
 
 
 def _host_stage_finding_token(value: str) -> str:
