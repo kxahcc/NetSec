@@ -22629,12 +22629,24 @@ def create_app(
         engagement_id: str,
         task: AgentRuntimeTask,
     ) -> tuple[dict[str, Any], str, tuple[str, ...], bool]:
-        cache_key = (engagement_id, task.task_id, task.updated_at.isoformat())
+        # Run-agent tasks drive every Host stage node with one task identity,
+        # so the cache key must include the node and the TTL must be short:
+        # otherwise a stale envelope (with an older attack_channels list) is
+        # served across node attempts and newly discovered L3 candidates never
+        # reach the L4/L5 workbench.
+        is_run_agent = bool(task.metadata.get("host_stage_run_agent"))
+        cache_key = (
+            engagement_id,
+            task.task_id,
+            task.updated_at.isoformat(),
+            str(task.metadata.get("host_stage_node") or ""),
+        )
+        cache_ttl = 60.0 if is_run_agent else 900.0
         now = time.monotonic()
         builder = False
         with task_execution_envelope_cache_lock:
             cached = task_execution_envelope_cache.get(cache_key)
-            if cached is not None and now - cached[0] <= 900:
+            if cached is not None and now - cached[0] <= cache_ttl:
                 return cached[1], cached[2], cached[3], True
             flight = task_execution_envelope_flights.get(cache_key)
             if flight is None:
@@ -22649,7 +22661,7 @@ def create_app(
             flight.wait(timeout=90.0)
             with task_execution_envelope_cache_lock:
                 cached = task_execution_envelope_cache.get(cache_key)
-                if cached is not None and time.monotonic() - cached[0] <= 900:
+                if cached is not None and time.monotonic() - cached[0] <= cache_ttl:
                     return cached[1], cached[2], cached[3], True
                 if cache_key not in task_execution_envelope_flights:
                     task_execution_envelope_flights[cache_key] = threading.Event()
@@ -36555,7 +36567,84 @@ def _host_stage_attack_channels(host_run: HostRunRecord, events: tuple[AgentEven
             continue
         seen_finding_ids.add(ref_id.lower())
         channels.append(channel)
+    # Observed module endpoints (e.g. /vulnerabilities/sqli_blind/) are real
+    # attack surface even when the attack correlator produced no per-module
+    # candidate. Add each as a channel awaiting a verdict so the proof loop
+    # never silently skips a module the scanner already found.
+    seen_urls = {str(ch.get("url") or "").strip().lower() for ch in channels}
+    for path in observed_paths:
+        low = path.lower().strip()
+        if not low or low in seen_urls:
+            continue
+        module = _observed_path_module(low)
+        if not module:
+            continue
+        category, hint = module
+        fid = f"candidate:observed-{hint}"
+        if fid.lower() in seen_finding_ids:
+            continue
+        seen_finding_ids.add(fid.lower())
+        seen_urls.add(low)
+        channels.append(
+            {
+                "finding_id": fid,
+                "title": path,
+                "category": category,
+                "severity_signal": "unknown",
+                "stage_cap": "l3_candidate",
+                "channel_type": category,
+                "url": path,
+                "param": "",
+                "method": "GET",
+                "source": "observed_surface",
+            }
+        )
     return tuple(channels)
+
+
+def _observed_path_module(low_path: str) -> tuple[str, str] | None:
+    """Map an observed module path to (category, module_hint)."""
+    if "sqli_blind" in low_path:
+        return ("sqli", "sqli_blind")
+    if "sqli" in low_path:
+        return ("sqli", "sqli")
+    if "xss_s" in low_path:
+        return ("xss", "xss_s")
+    if "xss_r" in low_path:
+        return ("xss", "xss_r")
+    if "xss_d" in low_path or "dom" in low_path:
+        return ("xss", "xss_dom")
+    if "commandi" in low_path or "/exec/" in low_path:
+        return ("command_injection", "exec")
+    if "/csrf" in low_path:
+        return ("csrf", "csrf")
+    if "/fi/" in low_path or "file-inclusion" in low_path:
+        return ("path_traversal", "fi")
+    if "/upload" in low_path:
+        return ("file_upload", "upload")
+    if "/captcha" in low_path:
+        return ("captcha", "captcha")
+    if "/brute" in low_path:
+        return ("brute_force", "brute")
+    if "weak_session" in low_path:
+        return ("weak_session", "weak_session_ids")
+    if "open_redirect" in low_path:
+        return ("open_redirect", "open_redirect")
+    if "javascript" in low_path:
+        return ("xss", "javascript_src")
+    if "csp" in low_path:
+        return ("csp", "csp")
+    if "phpinfo" in low_path:
+        return ("info_disclosure", "phpinfo")
+    if "setup" in low_path:
+        return ("access_control", "setup")
+    if "config.inc.php" in low_path or "/config/" in low_path:
+        return ("info_disclosure", "config")
+    if "security.php" in low_path:
+        return ("access_control", "security")
+    if low_path.rstrip("/") == "/vulnerabilities" or low_path.startswith("/vulnerabilities/"):
+        return ("security_misconfiguration", "autoindex")
+    return None
 
 
 def _l3_ref_to_attack_channel(ref_id: str, observed_paths: list[str]) -> dict[str, Any] | None:
