@@ -6992,6 +6992,7 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             "node_required_refs": ("command_primitive_refs", "evidence_ref_ids"),
             "accepted_shapes": {
                 "command_primitive_refs": ["command_primitive:<stable-id>"],
+                "refuted_refs": ["candidate:<stable-id>"],
                 "command_primitives": [
                     {
                         "id": "command_primitive:<id>",
@@ -7015,6 +7016,7 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             "node_required_refs": ("l4_control_refs", "evidence_ref_ids"),
             "accepted_shapes": {
                 "l4_control_refs": ["l4_control:<stable-id>"],
+                "refuted_refs": ["candidate:<stable-id>"],
                 "control_validations": [
                     {
                         "id": "l4_control:<id>",
@@ -7050,6 +7052,7 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             "node_required_refs": ("l5_impact_refs", "evidence_ref_ids"),
             "accepted_shapes": {
                 "l5_impact_refs": ["l5_impact:<stable-id>"],
+                "refuted_refs": ["candidate:<stable-id>"],
                 "impact_validations": [
                     {
                         "id": "l5_impact:<id>",
@@ -8712,6 +8715,113 @@ def _envelope_attack_channels(envelope: dict[str, Any]) -> tuple[dict[str, Any],
     return tuple(item for item in channels if isinstance(item, dict))
 
 
+def _proof_channel_module_key(value: str) -> str:
+    """Canonical module key used only to check proof-loop coverage (never to
+    declare findings). Distinguishes e.g. sqli from sqli_blind and
+    xss_reflected from xss_stored so one confirmation cannot cover a sibling."""
+    t = str(value or "").lower().replace("_", "-")
+    if "interface" in t:
+        return ""
+    if "sqli" in t and "blind" in t:
+        return "sqli_blind"
+    if "sqli" in t:
+        return "sqli"
+    if "xss" in t and "stored" in t:
+        return "xss_stored"
+    if "xss" in t and ("reflect" in t or "echo" in t):
+        return "xss_reflected"
+    if "xss" in t or "dom" in t:
+        return "xss_dom"
+    if "command" in t or "cmdi" in t or "rce" in t or "exec" in t:
+        return "command_injection"
+    if "csrf" in t:
+        return "csrf"
+    if "lfi" in t or "file-inclusion" in t or "path-traversal" in t:
+        return "lfi"
+    if "upload" in t:
+        return "file_upload"
+    if "brute" in t:
+        return "brute"
+    if "csp" in t:
+        return "csp"
+    if "phpinfo" in t:
+        return "phpinfo"
+    if "weak-session" in t:
+        return "weak_session"
+    if "captcha" in t:
+        return "captcha"
+    if "open-redirect" in t or "redirect" in t:
+        return "open_redirect"
+    if "config" in t or "backup" in t:
+        return "config_backup"
+    if "autoindex" in t or "directory" in t:
+        return "autoindex"
+    if "header" in t:
+        return "missing_headers"
+    if "security-level" in t:
+        return "security_level"
+    if "credential" in t or "auth" in t or "login" in t:
+        return "default_credentials"
+    if "setup" in t:
+        return "setup_unauth"
+    return ""
+
+
+def _proof_channel_normalized_token(value: str) -> str:
+    """Strip candidate:/finding: prefixes and hash suffixes so a channel id
+    matches downgrade/refuted verdicts that cite the bare id."""
+    t = str(value or "").strip().lower()
+    for prefix in ("candidate:", "finding:", "work_order:"):
+        if t.startswith(prefix):
+            t = t[len(prefix):]
+            break
+    return re.sub(r"-[0-9a-f]{6,}$", "", t)
+
+
+def _proof_node_coverage_problems(
+    envelope: dict[str, Any],
+    parsed: dict[str, Any],
+    structured_refs: dict[str, Any],
+    repair_actions: list[str],
+) -> list[str]:
+    """Channels in the proof-loop workbench that received no verdict.
+
+    A channel is covered when it is confirmed (command_primitive/l4/l5 refs,
+    matched by canonical module key), explicitly refuted (refuted_refs), or
+    downgraded with a reason (repair_actions). Missing verdicts are a coverage
+    failure so the node must retry instead of silently skipping modules."""
+    channels = _envelope_attack_channels(envelope)
+    if not channels:
+        return []
+    confirmed_keys = set()
+    for key in ("command_primitive_refs", "l4_control_refs", "l5_impact_refs"):
+        for ref in _strings(structured_refs.get(key)):
+            confirmed_keys.add(_proof_channel_module_key(ref))
+    refuted = _strings(parsed.get("refuted_refs") or structured_refs.get("refuted_refs"))
+    refuted_norms = {_proof_channel_normalized_token(r) for r in refuted}
+    refuted_keys = {_proof_channel_module_key(r) for r in refuted}
+    downgrade_blob = " ".join(str(a) for a in repair_actions).lower()
+    problems: list[str] = []
+    for ch in channels:
+        fid = str(ch.get("finding_id") or "").strip().lower()
+        url = str(ch.get("url") or "").strip().lower()
+        title = str(ch.get("title") or "").strip().lower()
+        key = _proof_channel_module_key(fid or title or url)
+        if not key:
+            continue
+        norm = _proof_channel_normalized_token(fid)
+        if norm and norm in downgrade_blob:
+            continue
+        if url and (url in downgrade_blob):
+            continue
+        if norm and norm in refuted_norms:
+            continue
+        if key in confirmed_keys or key in refuted_keys:
+            continue
+        problems.append(fid or title or url or key)
+    return problems
+
+
 def _uncovered_attack_channels(
     channels: tuple[dict[str, Any], ...],
     work_orders: list[dict[str, Any]],
@@ -9512,7 +9622,35 @@ def _normalize_final_agent_response(
             }
             repair_actions = list(_dedupe_strings((*repair_actions, repair_action)))
             blocker = blocker or missing_blocker
-
+        if status == "completed":
+            coverage_problems = _proof_node_coverage_problems(envelope, parsed, structured_refs, repair_actions)
+            if coverage_problems:
+                status = "deferred"
+                summary = _localized(
+                    envelope,
+                    f"Host {node_id} 仍有渠道缺少裁决：" + "、".join(coverage_problems[:6]) + "。",
+                    f"Host {node_id} left channels without verdicts: " + "; ".join(coverage_problems[:6]) + ".",
+                )
+                next_action = _localized(
+                    envelope,
+                    "对每个未裁决渠道输出 confirmed（proof ref + 绑定证据）、refuted（refuted_refs + 负向证据）"
+                    "或 downgrade_to_evidence_only:<channel-id>:reason=<理由>；不要跳过任何渠道。",
+                    "Emit a verdict for every channel: confirmed (proof ref + bound evidence), refuted "
+                    "(refuted_refs + negative evidence), or downgrade_to_evidence_only:<channel-id>:reason=<why>; "
+                    "do not skip any channel.",
+                )
+                failure_attribution = {
+                    **failure_attribution,
+                    "category": failure_attribution.get("category") or "coverage_incomplete",
+                    "blockers": _dedupe_strings(
+                        (*_strings(failure_attribution.get("blockers")), "proof_channel_coverage_incomplete")
+                    ),
+                    "unverdict_channels": list(coverage_problems[:10]),
+                }
+                repair_actions = list(
+                    _dedupe_strings((*repair_actions, "emit_channel_verdict_for_every_attack_channel"))
+                )
+                blocker = blocker or "proof_channel_coverage_incomplete"
     if node_id == "host_evidence_judge":
         judge_feedback = _evidence_judge_feedback(evidence_judgements)
         if judge_feedback:
