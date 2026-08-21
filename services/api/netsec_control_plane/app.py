@@ -36599,7 +36599,71 @@ def _host_stage_attack_channels(host_run: HostRunRecord, events: tuple[AgentEven
                 "source": "observed_surface",
             }
         )
+    # Module index expansion: when the target exposes a module index (e.g.
+    # /vulnerabilities/, /challenges/, /modules/), seed a bounded OWASP module
+    # wordlist as channels awaiting verdicts. This makes lab coverage
+    # deterministic instead of depending on what the content-discovery model
+    # happened to enumerate that run. The model must confirm, refute, or
+    # downgrade every seeded module; nonexistent paths are refuted with 404
+    # evidence.
+    index_urls = [
+        str(ch.get("url") or "").strip().rstrip("/")
+        for ch in channels
+        if str(ch.get("url") or "").strip().rstrip("/").endswith(("/vulnerabilities", "/challenges", "/modules"))
+    ]
+    index_urls.extend(
+        str(p).strip().rstrip("/")
+        for p in observed_paths
+        if str(p).strip().rstrip("/").endswith(("/vulnerabilities", "/challenges", "/modules"))
+    )
+    for index_url in sorted(set(index_urls)):
+        if not index_url:
+            continue
+        index_low = index_url.lower()
+        for module_name, (category, hint) in _MODULE_INDEX_WORDLIST.items():
+            url = f"{index_url}/{module_name}/"
+            if url.lower() in seen_urls:
+                continue
+            fid = f"candidate:module-index-{module_name}"
+            if fid.lower() in seen_finding_ids:
+                continue
+            seen_finding_ids.add(fid.lower())
+            seen_urls.add(url.lower())
+            channels.append(
+                {
+                    "finding_id": fid,
+                    "title": f"{index_low}/{module_name}/",
+                    "category": category,
+                    "severity_signal": "unknown",
+                    "stage_cap": "l3_candidate",
+                    "channel_type": category,
+                    "url": url,
+                    "param": "",
+                    "method": "GET",
+                    "source": "module_index_enum",
+                }
+            )
     return tuple(channels)
+
+
+_MODULE_INDEX_WORDLIST: dict[str, tuple[str, str]] = {
+    "brute": ("brute_force", "brute"),
+    "captcha": ("captcha", "captcha"),
+    "commandi": ("command_injection", "exec"),
+    "csrf": ("csrf", "csrf"),
+    "csp": ("csp", "csp"),
+    "exec": ("command_injection", "exec"),
+    "fi": ("path_traversal", "fi"),
+    "javascript": ("xss", "javascript_src"),
+    "open_redirect": ("open_redirect", "open_redirect"),
+    "sqli": ("sqli", "sqli"),
+    "sqli_blind": ("sqli", "sqli_blind"),
+    "upload": ("file_upload", "upload"),
+    "weak_session_ids": ("weak_session", "weak_session_ids"),
+    "xss_r": ("xss", "xss_r"),
+    "xss_s": ("xss", "xss_s"),
+    "xss_d": ("xss", "xss_dom"),
+}
 
 
 def _observed_path_module(low_path: str) -> tuple[str, str] | None:
