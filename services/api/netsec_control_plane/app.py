@@ -5259,14 +5259,30 @@ def create_app(
         raise ValueError(f"unknown mission {mission_id}")
 
     def locate_conversation(conversation_id: str):
+        # Accept parent session ids (e.g. session.eng_*.host_pentest.main) that
+        # the runtime reports but the projection stores as per-mission child
+        # conversations (session.eng_*.host_pentest.host_asset_...). Resolving
+        # the longest matching child keeps frontend action-request lookups from
+        # 500ing on legitimate runtime session ids.
+        matches: list[tuple[int, object]] = []
         for engagement in active_store.list_engagements():
             projection = current_mission_projection(engagement.engagement_id)
-            conversation = next(
-                (item for item in projection.conversations if item.conversation_id == conversation_id),
-                None,
-            )
-            if conversation is not None:
-                return engagement.engagement_id, conversation, projection
+            for item in projection.conversations:
+                cid = str(item.conversation_id or "")
+                if cid == conversation_id:
+                    return engagement.engagement_id, item, projection
+                if cid.startswith(conversation_id + "."):
+                    matches.append((len(cid), item))
+        if matches:
+            _, conversation = max(matches, key=lambda pair: pair[0])
+            for engagement in active_store.list_engagements():
+                projection = current_mission_projection(engagement.engagement_id)
+                item = next(
+                    (i for i in projection.conversations if i.conversation_id == conversation.conversation_id),
+                    None,
+                )
+                if item is not None:
+                    return engagement.engagement_id, item, projection
         raise ValueError(f"unknown conversation {conversation_id}")
 
     def _visible_mission_list(engagement_id: str):
@@ -5442,7 +5458,7 @@ def create_app(
             # the Web still holds the conversation id.  Return an empty list
             # instead of a 500 so stale conversation pages degrade gracefully.
             return ActionRequestListResponse(action_requests=(), pending_count=0)
-        requests = tuple(item for item in projection.action_requests if item.conversation_id == conversation_id)
+        requests = tuple(item for item in projection.action_requests if item.conversation_id == _conversation.conversation_id)
         return ActionRequestListResponse(
             action_requests=requests,
             pending_count=sum(1 for item in requests if item.status.value in {"proposed", "waiting_user", "failed"}),
