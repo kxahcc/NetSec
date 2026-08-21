@@ -5264,6 +5264,11 @@ def create_app(
         # conversations (session.eng_*.host_pentest.host_asset_...). Resolving
         # the longest matching child keeps frontend action-request lookups from
         # 500ing on legitimate runtime session ids.
+        # A runtime parent session (session.<eid>.<role>.main) resolves to the
+        # per-mission child conversations the projection stores as
+        # session.<eid>.<role>.<host_asset_...>. Strip ".main" and match the
+        # longest child so frontend action-request lookups never 500.
+        base = conversation_id[:-5] if str(conversation_id).endswith(".main") else conversation_id
         matches: list[tuple[int, object]] = []
         for engagement in active_store.list_engagements():
             projection = current_mission_projection(engagement.engagement_id)
@@ -5271,7 +5276,7 @@ def create_app(
                 cid = str(item.conversation_id or "")
                 if cid == conversation_id:
                     return engagement.engagement_id, item, projection
-                if cid.startswith(conversation_id + "."):
+                if base and cid.startswith(base + "."):
                     matches.append((len(cid), item))
         if matches:
             _, conversation = max(matches, key=lambda pair: pair[0])
