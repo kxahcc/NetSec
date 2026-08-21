@@ -389,7 +389,7 @@ def _module_key(value: str) -> str:
         return "csp"
     if "phpinfo" in t:
         return "phpinfo"
-    if "weak-session" in t:
+    if "weak-session" in t or "weak-id" in t or "weak_id" in t:
         return "weak_session"
     if "captcha" in t:
         return "captcha"
@@ -454,9 +454,9 @@ _ZH_SIGNAL_SUFFIX = "\u786e\u8ba4\u8be5\u6a21\u5757\u5b58\u5728\u6f0f\u6d1e\uff0
 _ZH_TEST_TOOL = "\u786e\u5b9a\u6027\u4fe1\u53f7\u8bc1\u636e\u5b8c\u6210\u5c42"
 _MODULE_KEYWORD_HINTS = (
     "sqli", "xss", "exec", "commandi", "fi", "csrf", "upload", "csp",
-    "brute", "captcha", "weak", "open_redirect", "javascript", "xss_d",
+    "brute", "captcha", "weak", "weak_id", "open_redirect", "javascript", "xss_d",
     "phpinfo", "config", "autoindex", "login", "passwd", "canary", "sqlmap",
-    "storedxss",
+    "storedxss", "setup", "install", "dom",
 )
 
 
