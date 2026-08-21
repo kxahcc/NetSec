@@ -36734,7 +36734,15 @@ def _host_run_capability_probe_pass(
     # run having seeded a channel.
     profile = _load_module_index_profile()
     for name, (_category, hint) in profile.items():
-        key = _proof_channel_module_key(str(hint or name))
+        hint_text = str(hint or name).lower()
+        if "xss" in hint_text and ("dom" in hint_text or hint_text.endswith("d")):
+            key = "dom_xss"
+        elif "weak" in hint_text or "session" in hint_text:
+            key = "weak_session"
+        elif "setup" in hint_text or "install" in hint_text:
+            key = "setup_unauth"
+        else:
+            key = _proof_channel_module_key(hint_text)
         if key not in CLASS_PROBE_SPECS:
             continue
         for root in ("/vulnerabilities/", "/modules/", "/challenges/"):
