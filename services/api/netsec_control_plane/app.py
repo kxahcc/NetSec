@@ -504,6 +504,7 @@ from .report_lifecycle import (
 )
 from .evidence_signals import artifact_stdout
 from .probe_specs import CLASS_PROBE_SPECS
+from .capability_probe_executor import discover_credentials, run_class_probe
 from .reporting import (
     EngagementReportResponse,
     apply_report_narrative,
@@ -15684,6 +15685,32 @@ def create_app(
             event=event,
         )
 
+    @app.post("/engagements/{engagement_id}/host-runs/{run_id}:run-capability-probes", response_model=dict)
+    def run_host_run_capability_probes(
+        engagement_id: str,
+        run_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> dict:
+        """Run bounded system-side class probes (weak_session / dom_xss /
+        setup_unauth) against the host run's channels and append their
+        evidence into the engagement event stream for report confirmation."""
+        host_run = active_store.get_host_run(engagement_id, run_id)
+        events = tuple(active_store.list_events(engagement_id))
+        probed, appended = _host_run_capability_probe_pass(
+            store=active_store,
+            engagement_id=engagement_id,
+            host_run=host_run,
+            events=events,
+            actor_id=actor_id,
+        )
+        return {
+            "engagement_id": engagement_id,
+            "run_id": run_id,
+            "probed": probed,
+            "appended_event_count": len(appended),
+            "appended_event_ids": [ev.event_id for ev in appended],
+        }
+
     @app.get("/engagements/{engagement_id}/web-assessment", response_model=WebAssessmentResponse)
     def get_web_assessment(engagement_id: str) -> WebAssessmentResponse:
         active_store.get_engagement(engagement_id)
@@ -29166,6 +29193,20 @@ def create_app(
                 actor=actor_id,
                 recovery=recovery,
             )
+            # Deterministic class probes for spec-driven capabilities whose
+            # confirmation must not depend on the host model's probe quality.
+            status = str(getattr(host_run_record, "status", "") or "").lower()
+            if status in {"succeeded", "completed", "failed", "interrupted"}:
+                try:
+                    _host_run_capability_probe_pass(
+                        store=active_store,
+                        engagement_id=engagement_id,
+                        host_run=host_run_record,
+                        events=tuple(active_store.list_events(engagement_id)),
+                        actor_id=actor_id,
+                    )
+                except Exception:  # noqa: BLE001 - system probes are best-effort
+                    logger.exception("host capability probe pass failed; graph:run continues")
         except Exception:
             logger.exception("auto host evidence sync failed; graph:run continues")
 
@@ -36578,6 +36619,142 @@ def _unique_terms(*values: object) -> tuple[str, ...]:
             if str(value).strip()
         )
     )
+
+
+
+def _host_run_capability_probe_pass(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    host_run: HostRunRecord,
+    events: tuple[AgentEvent, ...],
+    actor_id: str = "operator",
+) -> tuple[list[str], list[AgentEvent]]:
+    """Run bounded system-side class probes for spec-driven capabilities that
+    must not depend on the host model's probe quality (weak_session / dom_xss /
+    setup_unauth). Evidence is appended through the standard tool-envelope
+    contract so the deterministic completion layer and report see it."""
+    from .evidence_signals import collect_signal_findings
+
+    if host_run is None:
+        return [], []
+    base_url = str(getattr(getattr(host_run, "handoff", None), "target", None) and getattr(host_run.handoff.target, "url", "") or "")
+    if not base_url:
+        return [], []
+    channels = _host_stage_attack_channels(host_run, events)
+    already = {str(f.get("signal") or "") for f in collect_signal_findings(events)}
+    credentials = discover_credentials(events)
+    run_dir = ""
+    for ev in events:
+        for ref in ev.evidence_refs:
+            uri = str(ref.artifact_uri or "")
+            if uri.startswith("artifacts/runs/aw-"):
+                run_dir = uri.split("/")[2]
+                break
+        if run_dir:
+            break
+    if not run_dir:
+        run_dir = "capability-probes/" + host_run.run_id.replace("/", "_")[:64]
+    run_abs = Path.cwd() / "artifacts" / "runs" / run_dir
+    run_abs.mkdir(parents=True, exist_ok=True)
+    browser_script = str(Path.cwd() / "services" / "web-intel-agent" / "netsec_web_intel_agent" / "browser_verify.py")
+    probed: list[str] = []
+    appended: list[AgentEvent] = []
+    for ch in channels:
+        if not isinstance(ch, dict):
+            continue
+        key = _proof_channel_module_key(str(ch.get("finding_id") or ch.get("title") or ""))
+        if key not in CLASS_PROBE_SPECS or key in already:
+            continue
+        url = str(ch.get("url") or "")
+        if not url:
+            continue
+        try:
+            outcome = run_class_probe(
+                key,
+                url,
+                base_url=base_url,
+                credentials=credentials,
+                browser_script=browser_script,
+                cookie_jar_dir=str(run_abs),
+            )
+        except Exception:  # noqa: BLE001 - system probe is best-effort
+            continue
+        if not outcome.ok:
+            continue
+        stamp = int(time.time() * 1000)
+        rel_uri = f"artifacts/runs/{run_dir}/evidence/capability_{key}_{stamp}.txt"
+        abs_artifact = Path.cwd() / rel_uri
+        abs_artifact.parent.mkdir(parents=True, exist_ok=True)
+        abs_artifact.write_text(outcome.artifact_text or outcome.summary, encoding="utf-8")
+        digest = hashlib.sha256((outcome.artifact_text or outcome.summary).encode("utf-8")).hexdigest()
+        parsed = urlparse(url)
+        target_binding = TargetBinding(
+            asset_id=getattr(getattr(host_run, "handoff", None), "target", None) and host_run.handoff.target.asset_id or None,
+            ip=str(getattr(getattr(host_run, "handoff", None), "target", None) and host_run.handoff.target.host or parsed.hostname or ""),
+            url=url,
+            port=getattr(getattr(host_run, "handoff", None), "target", None) and host_run.handoff.target.port or parsed.port or (443 if parsed.scheme == "https" else 80),
+            run_id=host_run.run_id,
+        )
+        ev_id = f"ev_cap_{key}_{stamp}"
+        evref = EvidenceReference(
+            evidence_id=ev_id,
+            stage=EvidenceStage.HOST_PENTEST,
+            target_binding=target_binding,
+            artifact_uri=rel_uri,
+            artifact_hash="sha256:" + digest,
+            evidence_type=EvidenceType.RAW_OUTPUT,
+            observed_at=datetime.now(timezone.utc),
+        )
+        envelope = {
+            "schema_version": "netsec.tool_result_envelope/1",
+            "envelope_id": f"toolenv_cap_{key}_{stamp}",
+            "engagement_id": engagement_id,
+            "mission_id": host_run.mission_id,
+            "conversation_id": host_run.conversation_id,
+            "graph_run_id": host_run.graph_run_id,
+            "run_id": host_run.run_id,
+            "agent_role": "host_pentest",
+            "worker_kind": "capability_probe_executor",
+            "tool_id": "capability_probe_executor",
+            "tool_family": "system_probe",
+            "command": ["capability-probe", key, url],
+            "request_arguments": {"url": url, "spec": key},
+            "summary": outcome.summary + (" " + " ".join(outcome.markers) if outcome.markers else ""),
+            "status": "success",
+            "evidence_refs": [evref.model_dump(mode="json")],
+            "artifact_refs": [
+                {
+                    "schema_version": "v2.contracts/1",
+                    "artifact_uri": rel_uri,
+                    "artifact_hash": "sha256:" + digest,
+                    "artifact_kind": "other",
+                    "mime_type": "text/plain",
+                    "byte_count": len(outcome.artifact_text or outcome.summary),
+                    "preview": (outcome.summary or "")[:800],
+                    "read_modes": ("head", "tail", "grep", "full"),
+                }
+            ],
+        }
+        event = store.append_event(
+            engagement_id,
+            event_type="agent_runtime.capability_probe_executed",
+            actor=actor_id,
+            run_id=host_run.run_id,
+            mission_id=host_run.mission_id,
+            conversation_id=host_run.conversation_id,
+            graph_run_id=host_run.graph_run_id,
+            evidence_refs=(evref,),
+            payload={
+                "schema_version": "netsec.agent_tool_loop_turn/1",
+                "task_id": f"capability_probe.{host_run.run_id}",
+                "host_run_id": host_run.run_id,
+                "tool_result_envelopes": [envelope],
+            },
+        )
+        appended.append(event)
+        probed.append(key)
+    return probed, appended
 
 
 def _host_stage_evidence_refs(host_run: HostRunRecord, events: tuple[AgentEvent, ...]) -> tuple[EvidenceReference, ...]:
