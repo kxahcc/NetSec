@@ -229,6 +229,53 @@ _SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
         "impact": "phpinfo 页面可访问，泄露环境与版本信息。",
         "remediation": "禁止生产环境暴露 phpinfo。",
     },
+    {
+        "signal": "brute",
+        "patterns": (
+            re.compile(r"valid password", re.I),
+            re.compile(r"login:\s*\S+\s*password:", re.I),
+        ),
+        "url_hint": ("brute",),
+        "category": "brute_force",
+        "cwe": "CWE-307",
+        "risk_level": "high",
+        "param": "username,password",
+        "method": "POST",
+        "title": "\u5f31\u53e3\u4ee4\u7206\u7834\u6210\u529f\uff08\u4fe1\u53f7\u81ea\u52a8\u786e\u8ba4\uff09",
+        "impact": "hydra/\u6709\u754c\u7206\u7834\u53d1\u73b0\u6709\u6548\u51ed\u636e\uff0c\u767b\u5f55\u65e0\u6709\u6548\u9650\u901f\u3002",
+        "remediation": "\u5f3a\u5236\u5f3a\u53e3\u4ee4\u3001\u9501\u5b9a\u7b56\u7565\u3001\u767b\u5f55\u9650\u901f\u4e0e MFA\u3002",
+    },
+    {
+        "signal": "open_redirect",
+        "patterns": (
+            re.compile(r"location:\s*https?://", re.I),
+        ),
+        "url_hint": ("open_redirect", "redirect"),
+        "category": "open_redirect",
+        "cwe": "CWE-601",
+        "risk_level": "medium",
+        "param": "url",
+        "method": "GET",
+        "title": "\u5f00\u653e\u91cd\u5b9a\u5411\uff08\u4fe1\u53f7\u81ea\u52a8\u786e\u8ba4\uff09",
+        "impact": "\u53ef\u63a7\u53c2\u6570\u5bfc\u81f4\u54cd\u5e94 Location \u6307\u5411\u5916\u90e8 URL\u3002",
+        "remediation": "\u6821\u9a8c\u91cd\u5b9a\u5411\u76ee\u6807\u4e3a\u767d\u540d\u5355\u540c\u6e90\u5730\u5740\u3002",
+    },
+    {
+        "signal": "captcha",
+        "patterns": (
+            re.compile(r"no valid captcha", re.I),
+            re.compile(r"captcha bypass", re.I),
+        ),
+        "url_hint": ("captcha",),
+        "category": "captcha",
+        "cwe": "CWE-799",
+        "risk_level": "medium",
+        "param": "step",
+        "method": "POST",
+        "title": "\u9a8c\u8bc1\u7801\u7ed5\u8fc7\uff08\u4fe1\u53f7\u81ea\u52a8\u786e\u8ba4\uff09",
+        "impact": "\u65e0\u6709\u6548\u9a8c\u8bc1\u7801\u4ecd\u53ef\u5b8c\u6210\u540e\u7eed\u6b65\u9aa4\u3002",
+        "remediation": "\u670d\u52a1\u7aef\u5f3a\u6821\u9a8c\u9a8c\u8bc1\u7801\uff0c\u7ed1\u5b9a\u4f1a\u8bdd\u5e76\u9650\u5236\u91cd\u653e\u3002",
+    },
 )
 
 
