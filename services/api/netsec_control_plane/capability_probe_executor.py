@@ -388,6 +388,28 @@ def discover_credentials(events: Iterable[Any]) -> list[tuple[str, str]]:
             if pair not in pairs:
                 pairs.append(pair)
     return pairs
+_CLASS_URL_PATTERNS = {
+    "weak_session": re.compile(r'(?:https?://[^\s\x22\x27<>]+)?(?:/|^)(?:weak[-_]?id|weak[-_]?session[-_]?ids?)(?:\.php)?/?(?:[?#]|$)', re.I),
+    "dom_xss": re.compile(r'(?:https?://[^\s\x22\x27<>]+)?(?:/|^)(?:xss[-_]?d|dom[-_]?xss)(?:\.php)?/?(?:[?#]|$)', re.I),
+    "setup_unauth": re.compile(r'(?:https?://[^\s\x22\x27<>]+)?(?:/|^)(?:setup|install)(?:\.php)?/?(?:[?#]|$)', re.I),
+}
+
+
+def discover_class_urls(events: Iterable[Any], spec_key: str) -> list[str]:
+    """Find candidate URLs for a class from any event payload, independent of
+    whether the run seeded a channel for it."""
+    pattern = _CLASS_URL_PATTERNS.get(spec_key)
+    if pattern is None:
+        return []
+    blob = "\n".join(json.dumps(e, ensure_ascii=False, default=str) for e in events)
+    found: list[str] = []
+    for m in re.finditer(r'https?://[^\s\x22\x27<>]+', blob):
+        url = m.group(0).rstrip(".,;:)]}>")
+        if pattern.search(url) and url not in found:
+            found.append(url)
+    return found
+
+
 def run_class_probe(
     spec_key: str,
     channel_url: str,
