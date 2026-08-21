@@ -36684,9 +36684,11 @@ def _host_run_capability_probe_pass(
     base_url = str(getattr(getattr(host_run, "handoff", None), "target", None) and getattr(host_run.handoff.target, "url", "") or "")
     if not base_url:
         return [], []
+    parsed_base = urlparse(base_url)
+    origin = f"{parsed_base.scheme}://{parsed_base.netloc}" if parsed_base.netloc else base_url
     channels = _host_stage_attack_channels(host_run, events)
     already = {str(f.get("signal") or "") for f in collect_signal_findings(events)}
-    credentials = discover_credentials(events)
+    credentials = list(_lab_default_credentials()) + list(discover_credentials(events))
     cookie_jars = discover_cookie_jars(events)
     run_dir = ""
     for ev in events:
@@ -36736,15 +36738,21 @@ def _host_run_capability_probe_pass(
         if key not in CLASS_PROBE_SPECS:
             continue
         for root in ("/vulnerabilities/", "/modules/", "/challenges/"):
-            candidates.setdefault(key, set()).add(base_url.rstrip("/") + root + name + "/")
+            candidates.setdefault(key, set()).add(origin.rstrip("/") + root + name + "/")
+    print(
+        f"[capability-probe] candidates="
+        + json.dumps({k: sorted(v) for k, v in candidates.items()}, ensure_ascii=False),
+        flush=True,
+    )
     for key, urls in candidates.items():
         if key in already:
+            print(f"[capability-probe] skip {key}: already confirmed", flush=True)
             continue
         for url in sorted(urls):
             if not url:
                 continue
             if not str(url).startswith(("http://", "https://")):
-                url = base_url.rstrip("/") + "/" + str(url).lstrip("/")
+                url = origin.rstrip("/") + "/" + str(url).lstrip("/")
             try:
                 outcome = run_class_probe(
                     key,
@@ -36757,6 +36765,7 @@ def _host_run_capability_probe_pass(
                 )
             except Exception:  # noqa: BLE001 - system probe is best-effort
                 continue
+            print(f"[capability-probe] {key} {url} ok={outcome.ok} markers={outcome.markers}", flush=True)
             if not outcome.ok:
                 continue
             stamp = int(time.time() * 1000)
@@ -39403,6 +39412,26 @@ def _load_module_index_profile() -> dict[str, tuple[str, str]]:
         return out
     except Exception:  # noqa: BLE001 - config is best-effort; fall back to defaults
         return dict(_DEFAULT_MODULE_INDEX_WORDLIST)
+
+
+def _lab_default_credentials() -> list[tuple[str, str]]:
+    """Lab default credentials from the module profile (data, not code)."""
+    try:
+        import yaml  # noqa: PLC0415
+        raw = _MODULE_PROFILE_PATH.read_text(encoding="utf-8")
+        data = yaml.safe_load(raw)
+        rows = data.get("default_credentials") or ()
+        out: list[tuple[str, str]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            user = str(row.get("username") or "")
+            pwd = str(row.get("password") or "")
+            if user and pwd:
+                out.append((user, pwd))
+        return out
+    except Exception:  # noqa: BLE001 - default empty
+        return []
 
 
 def _module_profile_requires_observed_children() -> bool:
