@@ -441,6 +441,60 @@ Knowledge 角色可以从文档生成实体和关系候选。打开候选审核�
   -> 验证 pause/continue/fork/checkpoint/restart
 ```
 
+## 30.1 复现一次 DVWA 覆盖基线（两条路径）
+
+以下以 DVWA（http://192.168.78.1:9100/login.php，admin/password）为例，说明如何完整复现“新建项目 → 全自动深测 → 三项能力确认 → 成熟报告”的基准流程。
+
+### 路径 A：纯 Web 操作
+
+1. 打开控制台，进入“新建任务/目标与授权”，项目名任意；目标 URL 填 `http://192.168.78.1:9100/login.php`；风险模式选 `open_mode`（开放模式），配额按需（HTTP 探测 2000、深度目标 5 等），默认凭据/Canary/OOB 许可开启；创建后系统自动批准 URL 资产并启动 Stage 1。
+2. 在 Agent Cockpit/任务中心观察 Stage 1：资产攻击面识别、Web 评估、Skill 装载自动完成；若出现“Host Handoff 待确认”卡片，点击批准放行（open_mode 下通常自动通过；若模型申请 mode_change，按卡片说明批准或保持 open_mode 后重试任务）。
+3. Host 深测自动运行：通道验证、L1-L5、Evidence Judge 会持续推进，可在深测看板查看通道状态、工具与 Token 统计。
+4. 运行结束后进入报告页：先有确定性草稿，随后 Report Writer 生成成熟“测试结果报告”与“过程审计报告”；报告会自动包含弱会话、DOM XSS、安装/配置页未授权可达等由系统侧确定性探针确认的发现（证据浏览器可索引“证据 N”）。
+5. 审核并定稿：草稿 → 审核 → 最终版；中文/英文报告通过设置或页面语言切换。
+
+### 路径 B：命令/API 操作
+
+前置：控制面已运行（本地 `python -m netsec_control_plane --host 127.0.0.1 --port 8000 ...`，或经 SSH tunnel 访问 `http://127.0.0.1:18000`）。
+
+```bash
+# 1) 新建项目（幂等，返回 engagement_id）
+curl -sS -X POST http://127.0.0.1:18000/engagements \
+  -H 'Content-Type: application/json' -d '{
+    "engagement_id": "eng_dvwa_baseline",
+    "title": "DVWA baseline",
+    "root_urls": ["http://192.168.78.1:9100/login.php"],
+    "risk_mode": "open_mode",
+    "quotas": {"passive_candidates":10000,"dns_verification":5000,"http_probe":2000,
+               "port_scan":100,"deep_test_targets":5,"auto_approve_candidates":true},
+    "proof_channels": [], "benchmark_mode": false,
+    "allowed_methods": ["GET","HEAD","POST","PUT","DELETE","PATCH","OPTIONS"],
+    "destructive_max_score": 4, "allow_authenticated": true,
+    "allow_canary": true, "allow_oob": true, "demo_mode": false
+  }'
+
+# 2) 监控阶段/任务状态（阶段变为 host_pentest_running 后等待完成）
+curl -sS 'http://127.0.0.1:18000/engagements/eng_dvwa_baseline/agent-runtime?lightweight=1'
+
+# 3) 若 Host Handoff 因 mode_change_request_pending 等待人工，
+#    保持 open_mode 并放行任务（等价于 Web 上“重试任务”）：
+#    POST /engagements/{id}/agent-runtime/tasks/{task_id}:update
+#    {"actor_id":"operator","status":"ready","clear_blockers":true,
+#     "blockers":[],"summary":"keep open_mode; continue handoff"}
+
+# 4) Host 终态后按需手动复验系统侧确定性探针（报告生成前也会自动执行）：
+curl -sS -X POST 'http://127.0.0.1:18000/engagements/eng_dvwa_baseline/host-runs/{run_id}:run-capability-probes?actor_id=operator'
+
+# 5) 生成/重新生成成熟报告：
+curl -sS -X POST 'http://127.0.0.1:18000/engagements/eng_dvwa_baseline/report-writer:run?regenerate=true' \
+  -H 'Content-Type: application/json' -d '{"actor_id":"operator"}'
+
+# 6) 读取最新结果报告：
+curl -sS 'http://127.0.0.1:18000/engagements/eng_dvwa_baseline/report?kind=results&view=latest&language=zh-CN'
+```
+
+验收基线：报告包含 20+ 项已确认（SQLi/盲注/命令注入/LFI/上传/存储与反射 XSS/CSRF/CSP/默认凭据/目录列举/phpinfo 等），且弱会话、DOM XSS、setup 未授权三项为“已确认”而非候选；无假阳性。
+
 ## 31. 部署与升级
 
 Windows 用于开发和静态验证，Kali 用于真实模型、数据库、MCP 和安全工具验证。

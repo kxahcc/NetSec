@@ -15716,6 +15716,7 @@ def create_app(
         engagement_id: str,
         run_id: str,
         actor_id: str = Query(default="operator", min_length=1, max_length=120),
+        force: bool = Query(False),
     ) -> dict:
         """Run bounded system-side class probes (weak_session / dom_xss /
         setup_unauth) against the host run's channels and append their
@@ -15728,6 +15729,7 @@ def create_app(
             host_run=host_run,
             events=events,
             actor_id=actor_id,
+            force=force,
         )
         channels = _host_stage_attack_channels(host_run, events)
         return {
@@ -36671,6 +36673,7 @@ def _host_run_capability_probe_pass(
     host_run: HostRunRecord,
     events: tuple[AgentEvent, ...],
     actor_id: str = "operator",
+    force: bool = False,
 ) -> tuple[list[str], list[AgentEvent]]:
     """Run bounded system-side class probes for spec-driven capabilities that
     must not depend on the host model's probe quality (weak_session / dom_xss /
@@ -36753,7 +36756,7 @@ def _host_run_capability_probe_pass(
         flush=True,
     )
     for key, urls in candidates.items():
-        if key in already:
+        if key in already and not force:
             print(f"[capability-probe] skip {key}: already confirmed", flush=True)
             continue
         for url in sorted(urls):

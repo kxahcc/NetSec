@@ -493,6 +493,17 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 - 生命周期与渐进维护：live_summary 随执行更新；阶段完成先固化确定性草稿，Report Writer 生成成熟草稿后进入 `draft -> in_review -> final`，final 冻结 `source_sha256`；results/audit 各自独立文档族，互不串扰。
 - 性能：live 报告按签名缓存（约 10s），events 接口支持类型过滤；报告页双标签页展示，审计页懒加载；`view=latest/final` 命中已生成持久草稿时走快路径直接返回，不重复重建 live 报告。
 - 项目报告通过 `aggregates_from` 关联其聚合的 ASM/Host 子任务及其报告版本。
+### 6.6 系统侧确定性能力探针（能力适配器）
+
+对“证明方式明确但依赖模型逐轮执行意愿”的漏洞类（弱会话、DOM XSS、安装/配置页未授权访问等），系统提供**系统侧确定性探针**，避免模型当轮“探测了但没抓到证明”或“浏览器会话失效被登录墙重定向”导致漏报：
+
+- 规格即数据：`CLASS_PROBE_SPECS` 每类一条（探针模板、VERDICT 标记、原始信号、类别/CWE/风险/URL 提示），新增能力只需加一条规格；实验室模块路径别名与默认凭据放在 `configs/lab-module-profiles.yaml`（数据文件，非代码）。
+- 执行器：控制面直接跑有界探针——setup/install 未授权（未认证 GET + 安装/重置表单标记）、弱会话（认证会话下表单生成 ≥5 次，Set-Cookie 顺序/单调判定）、DOM XSS（真实 location fragment 载荷 + 浏览器执行后 title/DOM 突变判定）。探针优先复用运行期模型创建的 Netscape cookie jar，失败再回退实验室默认凭据登录。
+- 证据同契约：探针输出走标准 tool-envelope + EvidenceReference 落库，summary 携带 `VERDICT:<CLASS>_CONFIRMED` 标记，确定性完成层（`evidence_signals`）按同一注册表确认，报告与证据浏览器自动可见，不产生假阳性。
+- 触发：Host run 终态报告生成前自动执行（`report-writer` 前钩子，按 run 幂等去重）；另有 `POST /host-runs/{run_id}:run-capability-probes` 可手动复验。
+- 配套工具修复：`browser_verify` 支持 curl Netscape cookie jar（含 `#HttpOnly_` 域名）、双编码 JSON script 与 `{action:...}` 简写；DOM XSS 载荷必须使用真实 fragment（`%23` 编码不会执行）。
+- 与 Phase R 的关系：这是“能力适配器框架”的落地先例，后续把规格外置为 YAML/插件并扩展更多漏洞类，核心编排零改动。
+
 ## 7. 语义化流量与浏览器 harness
 
 ### 7.1 语义化流量 journal 与 Burp 形态工具

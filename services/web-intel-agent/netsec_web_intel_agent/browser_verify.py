@@ -66,7 +66,7 @@ def _load_cookie_jar(path: str, url: str) -> list[dict]:
     raw = jar_path.read_text(encoding="utf-8", errors="replace")
     # Netscape cookie jar: comment lines (#) then tab-separated fields
     # domain, includeSubdomains, path, secure, expiry, name, value.
-    if raw.lstrip().startswith("# Netscape HTTP Cookie File") or "\tdvwaSession\t" in raw or "\tPHPSESSID\t" in raw:
+    if raw.lstrip().startswith("# Netscape HTTP Cookie File"):
         parsed: list[dict] = []
         for line in raw.splitlines():
             line = line.strip()
