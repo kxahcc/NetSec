@@ -36727,12 +36727,24 @@ def _host_run_capability_probe_pass(
     for key in CLASS_PROBE_SPECS:
         for url in discover_class_urls(events, key):
             candidates.setdefault(key, set()).add(url)
+    # Deterministic module-profile fallback: seed class URLs from the lab
+    # module index profile so probes never depend on event phrasing or on the
+    # run having seeded a channel.
+    profile = _load_module_index_profile()
+    for name, (_category, hint) in profile.items():
+        key = _proof_channel_module_key(str(hint or name))
+        if key not in CLASS_PROBE_SPECS:
+            continue
+        for root in ("/vulnerabilities/", "/modules/", "/challenges/"):
+            candidates.setdefault(key, set()).add(base_url.rstrip("/") + root + name + "/")
     for key, urls in candidates.items():
         if key in already:
             continue
         for url in sorted(urls):
             if not url:
                 continue
+            if not str(url).startswith(("http://", "https://")):
+                url = base_url.rstrip("/") + "/" + str(url).lstrip("/")
             try:
                 outcome = run_class_probe(
                     key,

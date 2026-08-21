@@ -396,8 +396,9 @@ _CLASS_URL_PATTERNS = {
 
 
 def discover_class_urls(events: Iterable[Any], spec_key: str) -> list[str]:
-    """Find candidate URLs for a class from any event payload, independent of
-    whether the run seeded a channel for it."""
+    """Find candidate URLs or relative paths for a class from any event
+    payload, independent of whether the run seeded a channel. Shell-built
+    URLs (e.g. $B/vulnerabilities/weak_id/) are captured as relative paths."""
     pattern = _CLASS_URL_PATTERNS.get(spec_key)
     if pattern is None:
         return []
@@ -407,6 +408,22 @@ def discover_class_urls(events: Iterable[Any], spec_key: str) -> list[str]:
         url = m.group(0).rstrip(".,;:)]}>")
         if pattern.search(url) and url not in found:
             found.append(url)
+    # Relative module paths (built from shell variables or page hrefs).
+    rel_pattern = re.compile(
+        r"((?:/[\w.-]+)*/(?:weak[-_]?id|weak[-_]?session[-_]?ids?|xss[-_]?d|dom[-_]?xss|setup|install)(?:\.php)?/?)",
+        re.I,
+    )
+    full_low = "\n".join(found).lower()
+    for m in rel_pattern.finditer(blob):
+        cand = m.group(1)
+        if not cand.startswith("/"):
+            cand = "/" + cand
+        if cand.lower() in full_low:
+            continue
+        if not pattern.search(cand):
+            continue
+        if cand not in found:
+            found.append(cand)
     return found
 
 
