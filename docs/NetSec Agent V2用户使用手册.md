@@ -496,7 +496,7 @@ curl -sS -X POST 'http://127.0.0.1:18000/engagements/eng_dvwa_baseline/report-wr
 curl -sS 'http://127.0.0.1:18000/engagements/eng_dvwa_baseline/report?kind=results&view=latest&language=zh-CN'
 ```
 
-验收基线：报告包含 20+ 项已确认（SQLi/盲注/命令注入/LFI/上传/存储与反射 XSS/CSRF/CSP/默认凭据/目录列举/phpinfo 等），且弱会话、DOM XSS、setup 未授权三项为“已确认”而非候选；无假阳性。
+验收基线（v1 最终版实测）：DVWA 21+ 项已确认（SQLi 盲注与数据库行回读、命令注入、LFI、反射/存储 XSS、上传、CSRF、CSP、默认凭据、弱会话、DOM XSS、setup 未授权、目录列举、phpinfo 等），三项能力全部为“已确认”；非 DVWA 目标（Python 标准库应用）12 项确认（SQLi/LFI/反射 XSS/开放重定向/登录门禁）；无假阳性。
 
 ## 31. 部署与升级
 
