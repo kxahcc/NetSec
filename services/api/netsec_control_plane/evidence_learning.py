@@ -202,14 +202,27 @@ def evidence_learned_rows(component: str = "", version: str = "") -> tuple[dict[
 
 
 def suggested_learning_summary(component: str = "", version: str = "") -> str:
-    """Compact model-visible summary of approved learning for a target."""
+    """Compact model-visible summary of approved learning for a target
+    (evidence patterns + approved verified payloads)."""
     rows = evidence_learned_rows(component, version)
-    if not rows:
-        return ""
     lines = []
     for r in rows[:8]:
         cwe = str(r.get("cwe") or "")
         lines.append(
             f"- {str(r.get('category') or '')} ({cwe}) {str(r.get('title') or '')[:80]}"
         )
-    return "已沉淀学习（approved，可复用）:\n" + "\n".join(lines)
+    try:
+        from .payload_generator import _read_learned_payloads  # noqa: PLC0415
+        payloads = [
+            e for e in _read_learned_payloads() if str(e.get("status") or "") == "approved"
+        ]
+        if payloads:
+            classes = sorted({str(e.get("payload_class") or "") for e in payloads})
+            lines.append(
+                f"- 已验证 payload 学习（approved {len(payloads)} 条，类别：{', '.join(classes[:8])}）"
+            )
+    except Exception:  # noqa: BLE001 - payload hints are best-effort
+        pass
+    if not lines:
+        return ""
+    return "已沉淀学习（approved，可复用）：\n" + "\n".join(lines)

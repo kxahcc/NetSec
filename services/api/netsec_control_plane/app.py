@@ -36900,6 +36900,19 @@ def _host_run_capability_probe_pass(
             continue
         for root in ("/vulnerabilities/", "/modules/", "/challenges/"):
             candidates.setdefault(key, set()).add(origin.rstrip("/") + root + name + "/")
+    # Generic language-level fallback (no per-target aliases): session/captcha/
+    # setup/install style tokens only. Exact paths come from observed index
+    # hrefs and events, which are the first candidate source.
+    _GENERIC_CLASS_SUFFIXES = {
+        "weak_session": ("weak", "weak_session", "session", "sessions"),
+        "dom_xss": ("xss_d", "dom", "dom_xss"),
+        "setup_unauth": ("setup", "install", "setup.php", "install.php"),
+    }
+    for key, suffixes in _GENERIC_CLASS_SUFFIXES.items():
+        for root in ("/vulnerabilities/", "/modules/", "/challenges/"):
+            for suffix in suffixes:
+                tail = suffix if suffix.endswith(".php") else suffix + "/"
+                candidates.setdefault(key, set()).add(origin.rstrip("/") + root + tail)
     print(
         f"[capability-probe] candidates="
         + json.dumps({k: sorted(v) for k, v in candidates.items()}, ensure_ascii=False),
