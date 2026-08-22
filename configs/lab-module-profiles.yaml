@@ -28,8 +28,6 @@ entries:
   - { name: sqli, category: sqli, module_hint: sqli }
   - { name: sqli_blind, category: sqli, module_hint: sqli_blind }
   - { name: upload, category: file_upload, module_hint: upload }
-  - { name: weak_id, category: weak_session, module_hint: weak_session_ids }
-  - { name: weak_session_ids, category: weak_session, module_hint: weak_session_ids }
   - { name: xss_r, category: xss, module_hint: xss_r }
   - { name: xss_s, category: xss, module_hint: xss_s }
   - { name: xss_d, category: xss, module_hint: xss_dom }

@@ -400,12 +400,15 @@ Knowledge 角色可以从文档生成实体和关系候选。打开候选审核�
 
 ## 28. 情报治理
 
-“设置 > 情报治理”仅 admin 可操作，管理两类自维护基线：
+“设置 > 情报治理”仅 admin 可操作，管理系统自维护的三张审核表（统一交互：列表、筛选、批准/拒绝、审计留痕）：
 
-- **CVE 学习候选**：指纹→CVE 闭环中，外部情报源命中的组件→版本→CVE 映射自动写入 `runtime/state/cve-learned.json` 作为候选。审核时确认组件、版本、CVE 与来源；批准后并入确定性基线 `configs/cve-curated.json`，后续同一组件离线即可命中；拒绝时填写原因。
-- **Payload 学习候选**：confirmed 通道验证记录的实际 payload 自动沉淀为候选（`runtime/state/payload-learned.json`），admin 也可手动提交。批准后并入 `configs/payload-library.json` 基线，`payload_generate` 按漏洞类生成时即可复用；系统因此随使用自增强，无需手写维护。
+- **CVE 学习候选**：指纹→CVE 闭环中，外部情报源命中的组件→版本→CVE 映射自动写入 `runtime/state/cve-learned.json` 作为候选。批准后并入确定性基线 `configs/cve-curated.json`，后续同一组件离线即可命中。
+- **Payload 学习候选**：confirmed 通道验证记录的实际 payload 自动沉淀为候选（`runtime/state/payload-learned.json`），admin 也可手动提交。批准后并入 `configs/payload-library.json` 基线，`payload_generate` 生成时带 `learned` 来源复用。
+- **能力学习与提议**（统一表，按“类型”列区分两类条目）：
+  - **证据学习**：Host 确认发现自动蒸馏的漏洞模式（组件/类别/CWE/标题/验证条件/证据引用，`runtime/state/evidence-learned.json`）；批准后 `cve_lookup` 对同组件+版本返回（source=evidence_learned），Host 工作台引导展示“已沉淀学习”，后续测试可直接复用验证条件/PoC。
+  - **探针规格提议**：Agent 在测试中发现新漏洞类时提议的探针规格（class/模板/VERDICT 标记/类别/CWE/证据标准/理由，`runtime/state/probe-spec-candidates.json`）；系统先做真实性与安全性校验（校验失败禁批），批准后由系统写入 `configs/probe-specs.yaml`（带审计字段），完成层自动扩展该类判定标记，后续模型按模板探测即可确认。
 
-候选列表展示来源、时间与状态，批准 / 拒绝操作会写入审计。
+学习与提议的存储原则：待审状态在 `runtime/state/*.json`（可备份，不入 git）；批准后由系统写入 `configs/*.yaml/json` 基线（入 git、带审计）。确定性探针只保留少数兜底，新漏洞类一律走“Agent 提议 → 系统校验 → 人工审核 → 入库”。
 ## 29. 治理与自动化
 
 “设置 > 治理与自动化”提供运行期治理能力：
@@ -493,7 +496,7 @@ curl -sS -X POST 'http://127.0.0.1:18000/engagements/eng_dvwa_baseline/report-wr
 curl -sS 'http://127.0.0.1:18000/engagements/eng_dvwa_baseline/report?kind=results&view=latest&language=zh-CN'
 ```
 
-验收基线：报告包含 20+ 项已确认（SQLi/盲注/命令注入/LFI/上传/存储与反射 XSS/CSRF/CSP/默认凭据/目录列举/phpinfo 等），且弱会话、DOM XSS、setup 未授权三项为“已确认”而非候选；无假阳性。
+验收基线（v1 最终版实测）：DVWA 21+ 项已确认（SQLi 盲注与数据库行回读、命令注入、LFI、反射/存储 XSS、上传、CSRF、CSP、默认凭据、弱会话、DOM XSS、setup 未授权、目录列举、phpinfo 等），三项能力全部为“已确认”；非 DVWA 目标（Python 标准库应用）12 项确认（SQLi/LFI/反射 XSS/开放重定向/登录门禁）；无假阳性。
 
 ## 31. 部署与升级
 

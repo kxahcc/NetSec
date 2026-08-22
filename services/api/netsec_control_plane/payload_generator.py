@@ -129,7 +129,7 @@ def _learned_payload_path() -> Path:
     return Path(override).expanduser() if override else LEARNED_PAYLOAD_PATH
 
 
-def _load_payload_library() -> dict[str, tuple[tuple[str, str], ...]]:
+def _load_payload_library() -> dict[str, tuple[tuple[str, str, str], ...]]:
     """Load the reviewed per-class payload baseline from the data file."""
     global _payload_library_cache
     path = _library_path()
@@ -158,12 +158,16 @@ def _load_payload_library() -> dict[str, tuple[tuple[str, str], ...]]:
         raise ValueError(f"payload library baseline {path} must contain a 'classes' object")
     # A valid (possibly empty) data file is the authoritative baseline; an
     # empty file means an empty baseline, never an embedded fallback.
-    library: dict[str, tuple[tuple[str, str], ...]] = {}
+    library: dict[str, tuple[tuple[str, str, str], ...]] = {}
     for cls, items in classes.items():
         rows = []
         for item in items if isinstance(items, list) else ():
             if isinstance(item, dict) and str(item.get("value") or ""):
-                rows.append((str(item.get("name") or "p"), str(item["value"])))
+                name = str(item.get("name") or "p")
+                source = str(item.get("source") or "")
+                if not source and (name.startswith("learned:") or name.startswith("agent-validated-")):
+                    source = "learned"
+                rows.append((name, str(item["value"]), source or "baseline"))
         if rows:
             library[str(cls)] = tuple(rows)
     _payload_library_cache = (str(path), library, time.time())
@@ -208,7 +212,13 @@ def _merge_into_payload_library(payload_class: str, entries: list[dict[str, Any]
         value = str(entry.get("value") or "")
         if not value or value in existing_values:
             continue
-        current.append({"name": str(entry.get("name") or f"learned-{len(current)+1}"), "value": value})
+        current.append(
+            {
+                "name": str(entry.get("name") or f"learned-{len(current)+1}"),
+                "value": value,
+                "source": "learned",
+            }
+        )
         existing_values.add(value)
     classes[payload_class] = current
     payload["classes"] = classes
@@ -281,17 +291,24 @@ def generate_payloads(
     The reviewed baseline is merged with approved learned payloads so the
     system grows with actual use (admin approval persists into the library)."""
 
-    raw = list(_load_payload_library().get(payload_class, ()))
+    raw: list[tuple[str, str, str]] = list(_load_payload_library().get(payload_class, ()))
+    baseline_values = {value for _name, value, _source in raw}
     for entry in _read_learned_payloads():
         if str(entry.get("status") or "") != "approved":
             continue
         if str(entry.get("payload_class") or "") != payload_class:
             continue
-        raw.append((str(entry.get("name") or "learned"), str(entry.get("value") or "")))
+        value = str(entry.get("value") or "")
+        if value in baseline_values:
+            continue  # already merged into the baseline on approval
+        name = str(entry.get("name") or "learned")
+        if not name.startswith("learned:"):
+            name = "learned:" + name
+        raw.append((name, value, "learned"))
     result: list[dict[str, str]] = []
-    for name, value in raw:
+    for name, value, source in raw:
         encoded = _encode(value, encoding)
-        result.append({"name": f"{name}:{encoding}", "value": encoded})
+        result.append({"name": f"{name}:{encoding}", "value": encoded, "source": source})
         if len(result) >= limit:
             break
     return tuple(result)

@@ -475,7 +475,8 @@ curl -s -X POST http://127.0.0.1:8000/engagements -H 'Content-Type: application/
 | 阶段门 | 不满足判据时任务停留本阶段并给出 blocker |
 | 恢复 | pause/continue/fork/resume/跨重启恢复全部通过 |
 | 报告 | 生命周期与证据跳转正确；results/audit 双文档族独立；Report Writer 自动生成成熟草稿 |
-| 确定性能力探针 | Host 终态报告生成前自动执行；弱会话/DOM XSS/setup 未授权等有界探针证据进入报告且无假阳性；`POST /host-runs/{run_id}:run-capability-probes` 可手动复验 |
+| 确定性能力探针（少数兜底） | 弱会话/DOM XSS/setup 未授权三类有界探针在 Host 终态报告生成前自动执行，证据进入报告且无假阳性；`POST /host-runs/{run_id}:run-capability-probes` 可手动复验；不扩展其它漏洞类规则 |
+| 学习闭环与能力提议 | Host 确认发现蒸馏证据学习、已验证 payload 沉淀 payload 学习；`cve_lookup`/`payload_generate`/工作台可复用 approved 条目；Agent 提议探针规格经校验与人工审核后写入 `configs/probe-specs.yaml`；“设置 > 情报治理”统一审核 |
 | 学习 | Experience Skill 与学习推荐可审核、可发布 |
 
 ## 36. 三条路径检查清单

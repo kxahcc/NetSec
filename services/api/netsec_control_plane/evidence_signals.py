@@ -25,6 +25,10 @@ _SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
             re.compile(r"error-based", re.I),
             re.compile(r"union-based", re.I),
             re.compile(r"back-end dbms", re.I),
+            # SQL row readback (e.g. UNION SELECT extracting user rows):
+            # generic credential-row markers, not target-specific labels.
+            re.compile(r"union[\s\S]{0,500}(?:first name|surname|username|user name)[\s\S]{0,200}(?:password|passwd|\b[0-9a-f]{32}\b)", re.I),
+            re.compile(r"(?:first name|surname|username|user name)[^\n]{0,60}:?[^\n]{0,120}[0-9a-f]{32}", re.I),
         ),
         "url_hint": ("sqli",),
         "category": "sqli",
@@ -293,6 +297,7 @@ _SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
 _VERDICT_MARKERS: dict[str, str | None] = {
     "SQLI_CONFIRMED": "sqli",
     "SQLI_PRESENT": "sqli",
+    "SQLI_ROW_READBACK_CONFIRMED": "sqli",
     "BLIND_SQLI_CONFIRMED": "sqli_blind",
     "REFLECTED_XSS_CONFIRMED": "xss_reflected",
     "STORED_XSS_CONFIRMED": "xss_stored",
@@ -342,6 +347,42 @@ def _registry_specs() -> tuple[dict[str, Any], ...]:
 
 
 _REGISTRY_SPECS = _registry_specs()
+
+
+def _extend_registry_from_approved_specs() -> None:
+    """Agent/operator-approved probe specs (configs/probe-specs.yaml) extend
+    the completion registry so their verdict markers confirm like built-ins."""
+    global _REGISTRY_SPECS
+    try:
+        from .probe_spec_registry import load_probe_specs  # noqa: PLC0415
+
+        for cls, spec in load_probe_specs().items():
+            markers = spec.get("verdict_markers") or ()
+            if not isinstance(markers, (list, tuple)):
+                markers = (markers,)
+            for marker in markers:
+                _VERDICT_MARKERS.setdefault(str(marker), cls)
+            _VERDICT_MARKERS.setdefault(f"{cls.upper()}_CONFIRMED", cls)
+            _REGISTRY_SPECS += (
+                {
+                    "signal": cls,
+                    "patterns": tuple(),
+                    "url_hint": tuple(spec.get("url_hint") or ()),
+                    "category": str(spec.get("category") or cls),
+                    "cwe": str(spec.get("cwe") or ""),
+                    "risk_level": str(spec.get("risk_level") or "medium"),
+                    "param": "",
+                    "method": "GET",
+                    "title": str(spec.get("title") or cls),
+                    "impact": str(spec.get("impact") or ""),
+                    "remediation": str(spec.get("remediation") or ""),
+                },
+            )
+    except Exception:  # noqa: BLE001 - registry extension is best-effort
+        pass
+
+
+_extend_registry_from_approved_specs()
 
 
 _JS_SOURCE_SPEC: dict[str, Any] = {

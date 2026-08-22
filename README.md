@@ -19,7 +19,7 @@
 - Evidence Judge 独立复核：artifact 哈希复核、canary confirmed 校验、结构化差分；单次聚焦最多 12 个证据引用，跨 Host Run 证据隔离守卫。
 - PoC 契约：每个证据升级绑定显式输入与成功判据，判据命中才升级。
 - 报告按 Mission 落库：实时摘要与持久化草稿/版本分离，过程视图不会误当最终报告；报告生成 Agent 基于证据生成成熟双报告（测试结果报告 / 过程审计报告），各自独立草稿→审核→定稿。
-- 系统侧确定性能力探针：弱会话、DOM XSS、安装/配置页未授权等“证明方式明确但依赖模型执行质量”的漏洞类，由控制面按规格驱动执行有界探针（`CLASS_PROBE_SPECS` + 实验室模块档案数据），探针证据走标准信封落库并自动进入报告，不依赖模型当轮意愿、不产生假阳性。
+- 确定性能力探针（少数兜底）+ 学习闭环：弱会话、DOM XSS、安装/配置页未授权三类由控制面按规格执行有界探针兜底（模型可选工具，不扩展规则）；Host 确认发现蒸馏为证据学习、已验证 payload 沉淀为 payload 学习，新漏洞类由 Agent 提议规格、系统校验、人工审核后入库；学习与提议统一在“设置 > 情报治理”审核。
 
 **工具与情报**
 
@@ -50,6 +50,7 @@
 | 验证体系 | 双通道 Canary、Evidence Judge 独立复核（聚焦 12 引用）、PoC 契约、OOB 回调、跨 run 证据隔离 |
 | Web 工具面 | Repeater/Intruder、浏览器会话、SPA 快照、ZAP、API 契约、代理会话、密钥扫描 |
 | 情报与知识 | 指纹→CVE、Knowledge 混合检索、Skills 目录索引+按需加载、MCP（含 resources） |
+| 学习闭环与能力提议 | CVE/Payload/证据学习（证据→提炼→审核→复用）、Agent 提议探针规格（校验→审核→YAML 入库）、情报治理统一审核 |
 | 治理 | RoE、破坏性指数、补偿/回滚、阶段质量门、治理与自动化（Hooks/定时/通知/密钥/保留/配置审计） |
 | 多 Agent | 子 Agent（独立预算/证据命名空间/完成契约/父级证据验收）、消息中断、并行执行、一致性检查 |
 | Agent 运行时 | 三层运行时（基础/编排/增强）、一帧生命周期、Worker 池与租约、防重试风暴、稳定工具前缀缓存 |
@@ -106,7 +107,7 @@ python -m netsec_control_plane --host 127.0.0.1 --port 8000
 
 ## 稳定版本与基线复现
 
-发布版本：`v2-stable-mature-20260822`（`main`）。基线验收示例以 DVWA 为基准（目标 `http://192.168.78.1:9100/login.php`，被测应用默认凭据 admin/password）：24 项已确认 + 3 候选，弱会话、DOM XSS、安装/配置页未授权可达三项由系统侧确定性探针自动确认并进入报告。
+发布版本：`v1-final-20260822`（`main`）。基线验收：DVWA（`http://192.168.78.1:9100/login.php`，默认凭据 admin/password）21+ 项确认——含 SQLi 盲注与数据库行回读（UNION 读库）、命令注入、LFI、反射/存储 XSS、上传、CSRF、CSP、默认凭据、弱会话、DOM XSS、安装/配置页未授权、目录列举、phpinfo 等；三项能力（弱会话/DOM XSS/setup 未授权）全部确认。非 DVWA 目标（Python 标准库脆弱应用）12 项确认，无针对性依赖。
 
 - Web 路径：新建任务 → 填目标 URL → `open_mode` → 自动 Stage1 → 批准 Host Handoff → Host 深测自动运行 → 报告页查看/审核/定稿。
 - 命令路径：`POST /engagements` 创建项目 → 轮询 `agent-runtime` → （如遇 mode_change 门按说明放行）→ `POST /host-runs/{run_id}:run-capability-probes` 复验 → `POST /report-writer:run?regenerate=true` 生成报告。

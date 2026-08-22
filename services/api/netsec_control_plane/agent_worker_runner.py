@@ -6428,6 +6428,14 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             "reason": "which tool/action was blocked by the current risk mode and why the change is required",
             "scope_note": "remains inside the authorized engagement scope",
         },
+        "proposed_probe_specs": (
+            "Optional: when you discover a vulnerability class whose probe method is clear but "
+            "not covered by existing specs, propose a bounded spec as a list of objects: "
+            "class (lowercase snake_case), probe_template (what to execute, bounded and non-destructive), "
+            "verdict_markers (must include <CLASS>_CONFIRMED plus optional additional markers), "
+            "category, cwe, risk_level, evidence_standard, reason. The system validates safety/realism; "
+            "a human reviews it before it becomes reusable. Do not propose specs for classes already covered."
+        ),
         "risk_mode_escalation_rule": (
             "When a target-facing tool is blocked by the current risk mode and a lower-risk "
             "alternative is not viable, emit mode_change_request so the operator can approve the "
@@ -9463,6 +9471,27 @@ def _normalize_final_agent_response(
             ),
             "mode_change_request": redact_secrets(mode_change_request),
         }
+    proposed_probe_specs = parsed.get("proposed_probe_specs")
+    if isinstance(proposed_probe_specs, list):
+        cleaned: list[dict[str, Any]] = []
+        for item in proposed_probe_specs:
+            if not isinstance(item, dict):
+                continue
+            cleaned.append(
+                {
+                    "class": str(item.get("class") or "").strip()[:100],
+                    "probe_template": str(item.get("probe_template") or "")[:4000],
+                    "verdict_markers": [str(m)[:64] for m in (item.get("verdict_markers") or ())],
+                    "category": str(item.get("category") or "")[:100],
+                    "cwe": str(item.get("cwe") or "")[:40],
+                    "risk_level": str(item.get("risk_level") or "medium")[:40],
+                    "evidence_standard": str(item.get("evidence_standard") or "")[:600],
+                    "reason": str(item.get("reason") or "")[:600],
+                    "source_engagement": str(envelope.get("engagement_id") or ""),
+                }
+            )
+        if cleaned:
+            metadata["proposed_probe_specs"] = cleaned
     for key, values in structured_refs.items():
         if values:
             metadata[key] = list(values)

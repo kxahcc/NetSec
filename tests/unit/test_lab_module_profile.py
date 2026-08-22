@@ -5,10 +5,12 @@ import yaml
 from netsec_control_plane.app import _load_module_index_profile
 
 
-def test_lab_module_profile_includes_weak_id_alias():
+def test_lab_module_profile_has_no_per_target_aliases():
+    # weak_id / weak_session_ids are DVWA path aliases; per the design they
+    # must not live in the module profile (observed hrefs/paths provide them).
     profile = _load_module_index_profile()
-    assert "weak_id" in profile
-    assert profile["weak_id"] == ("weak_session", "weak_session_ids")
+    assert "weak_id" not in profile
+    assert "weak_session_ids" not in profile
 
 
 def test_config_file_has_default_lab_credentials():
@@ -18,12 +20,12 @@ def test_config_file_has_default_lab_credentials():
     assert any(row.get("username") == "admin" and row.get("password") == "password" for row in creds)
 
 
-def test_config_file_has_weak_id_entry():
+def test_config_file_has_no_weak_id_entry():
     raw = open("configs/lab-module-profiles.yaml", encoding="utf-8").read()
     data = yaml.safe_load(raw)
     names = {entry["name"] for entry in data.get("entries", [])}
-    assert "weak_id" in names
-    assert "weak_session_ids" in names
+    assert "weak_id" not in names
+    assert "weak_session_ids" not in names
 
 
 def test_observed_child_derives_index_root():
