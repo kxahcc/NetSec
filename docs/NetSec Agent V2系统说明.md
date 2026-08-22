@@ -380,7 +380,7 @@ flowchart LR
     D --> A
 ```
 
-工具执行产生观察与证据；通道失败归因跨通道聚合为学习推荐；confirmed 通道验证沉淀 payload 候选；指纹命中的新 CVE 映射沉淀为情报候选；审核通过后进入确定性基线，下一次同类任务离线即可命中。系统因此“测得越多越强”，不需要为每个新组件手写补丁。
+工具执行产生观察与证据；通道失败归因跨通道聚合为学习推荐；confirmed 通道验证沉淀 payload 候选；指纹命中的新 CVE 映射沉淀为情报候选；审核通过后进入确定性基线，下一次同类任务离线即可命中。系统因此“测得越多越强”，无需为每个新组件追加专用规则。
 ### 6.4 MCP
 
 MCP 用于接入系统外部的工具服务。默认 Kali 配置准备 GitHub Security、CVE 和 OSINT 三个 stdio 连接器，接入与治理路线：
@@ -423,7 +423,7 @@ MCP 用于接入系统外部的工具服务。默认 Kali 配置准备 GitHub Se
 - 规格驱动：每类一条 `CLASS_PROBE_SPECS`（探针模板/VERDICT 标记/原始信号/类别/CWE/风险）；实验室模块路径别名（如 `weak_id`）与默认凭据外置于 `configs/lab-module-profiles.yaml`，新增能力=新增数据，不改核心代码。
 - 有界执行：setup/install 未授权（未认证 200 + 安装/重置表单）、弱会话（认证会话生成 ≥5 次、Set-Cookie 顺序单调）、DOM XSS（真实 fragment 载荷 + 浏览器执行判定）；优先复用运行期 cookie jar，回退实验室默认凭据登录。
 - 证据与报告：探针以标准 tool-envelope + EvidenceReference 落库，确定性完成层确认后自动进入报告与证据浏览器；Host 终态报告生成前自动执行（按 run 幂等），也可 `POST /host-runs/{run_id}:run-capability-probes` 手动复验。
-- 配套修复：`browser_verify` 支持 Netscape curl jar（含 `#HttpOnly_`）与双编码 JSON script；DOM XSS 载荷必须用真实 fragment 才会执行。
+- 浏览器验证工具支持 Netscape curl jar（含 `#HttpOnly_`）与 JSON script（含双编码与 `{action:...}` 简写）；DOM XSS 载荷以真实 location fragment 注入，保证 sink 实际执行。
 
 ## 7. 关键设计亮点
 

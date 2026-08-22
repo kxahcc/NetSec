@@ -106,7 +106,7 @@ python -m netsec_control_plane --host 127.0.0.1 --port 8000
 
 ## 稳定版本与基线复现
 
-当前稳定版：`main` tag `v2-stable-mature-20260822`。以 DVWA 为基准（目标 `http://192.168.78.1:9100/login.php`，默认凭据 admin/password），完整基线为：24 项已确认 + 3 候选，其中弱会话、DOM XSS、安装/配置页未授权可达三项由系统侧确定性探针自动确认并进入报告。
+发布版本：`v2-stable-mature-20260822`（`main`）。基线验收示例以 DVWA 为基准（目标 `http://192.168.78.1:9100/login.php`，被测应用默认凭据 admin/password）：24 项已确认 + 3 候选，弱会话、DOM XSS、安装/配置页未授权可达三项由系统侧确定性探针自动确认并进入报告。
 
 - Web 路径：新建任务 → 填目标 URL → `open_mode` → 自动 Stage1 → 批准 Host Handoff → Host 深测自动运行 → 报告页查看/审核/定稿。
 - 命令路径：`POST /engagements` 创建项目 → 轮询 `agent-runtime` → （如遇 mode_change 门按说明放行）→ `POST /host-runs/{run_id}:run-capability-probes` 复验 → `POST /report-writer:run?regenerate=true` 生成报告。
