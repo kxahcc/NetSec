@@ -287,7 +287,10 @@ def generate_payloads(
             continue
         if str(entry.get("payload_class") or "") != payload_class:
             continue
-        raw.append((str(entry.get("name") or "learned"), str(entry.get("value") or "")))
+        name = str(entry.get("name") or "learned")
+        if not name.startswith("learned:"):
+            name = "learned:" + name
+        raw.append((name, str(entry.get("value") or "")))
     result: list[dict[str, str]] = []
     for name, value in raw:
         encoded = _encode(value, encoding)

@@ -104,24 +104,35 @@ class CveIntelStore:
             cached = document.cache.get(key)
             if cached is not None:
                 checked_at = _as_utc(cached.get("checked_at"))
-                if checked_at is not None and now - checked_at < timedelta(seconds=CACHE_TTL_SECONDS):
+                cached_ids = {str(item) for item in cached.get("candidates", ())}
+                # Evidence-derived learning can add candidates after the cache
+                # was written; a cached empty result must not hide them.
+                from .evidence_learning import evidence_learned_rows  # noqa: PLC0415
+                learned_present = bool(
+                    evidence_learned_rows(request.component.strip().lower(), request.version.strip())
+                )
+                if checked_at is not None and now - checked_at < timedelta(seconds=CACHE_TTL_SECONDS) and (cached_ids or not learned_present):
                     rows = list(document.candidates)
-                    cached_ids = {str(item) for item in cached.get("candidates", ())}
                     rows = [
                         row
                         for row in rows
                         if row.engagement_id == engagement_id and row.candidate_id in cached_ids
                     ]
-                    return CveLookupResponse(
-                        engagement_id=engagement_id,
-                        component=request.component.strip(),
-                        version=request.version.strip(),
-                        candidates=tuple(row.model_dump(mode="json") for row in rows),
-                        count=len(rows),
-                        cached=True,
-                        source=str(cached.get("source") or "local_curated"),
-                        checked_at=checked_at,
-                    )
+                    # The cache is keyed by component/version but candidate
+                    # records are per-engagement; ids cached under another
+                    # engagement (or pruned records) must not return an empty
+                    # hit - recompute in that case.
+                    if rows:
+                        return CveLookupResponse(
+                            engagement_id=engagement_id,
+                            component=request.component.strip(),
+                            version=request.version.strip(),
+                            candidates=tuple(row.model_dump(mode="json") for row in rows),
+                            count=len(rows),
+                            cached=True,
+                            source=str(cached.get("source") or "local_curated"),
+                            checked_at=checked_at,
+                        )
             candidates = lookup_cve_candidates(
                 request.component,
                 request.version,
@@ -438,6 +449,27 @@ def lookup_cve_candidates(
                         "confidence": "medium",
                     }
                 )
+    # Evidence-derived learning: confirmed findings distilled into learned
+    # patterns under this component/version are returned so later tests reuse
+    # them (source=evidence_learned).
+    from .evidence_learning import evidence_learned_rows  # noqa: PLC0415
+    for entry in evidence_learned_rows(component_key, version_key):
+        results.append(
+            {
+                "cve_id": str(entry.get("cwe") or entry.get("category") or "learned-pattern"),
+                "severity": "low",
+                "summary": (
+                    "已沉淀模式 "
+                    + str(entry.get("category") or "")
+                    + ": "
+                    + str(entry.get("title") or "")
+                    + " "
+                    + str(entry.get("verification") or "")[:160]
+                ),
+                "source": "evidence_learned",
+                "confidence": "high",
+            }
+        )
     if knowledge_lookup is not None:
         try:
             external = knowledge_lookup(component_key, version_key)

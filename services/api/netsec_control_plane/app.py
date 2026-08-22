@@ -507,6 +507,15 @@ from .report_lifecycle import (
 from .evidence_signals import artifact_stdout
 from .probe_specs import CLASS_PROBE_SPECS
 from .capability_probe_executor import discover_class_urls, discover_cookie_jars, discover_credentials, run_class_probe
+from .evidence_learning import (
+    EVIDENCE_LEARNED_PATH,
+    _entry_id,
+    _read_evidence_learned,
+    _write_evidence_learned,
+    distill_evidence_learned,
+    evidence_learned_rows,
+    suggested_learning_summary,
+)
 from .reporting import (
     EngagementReportResponse,
     apply_report_narrative,
@@ -11950,6 +11959,30 @@ def create_app(
             feedback_lines.append(
                 "**以下类别的探测模板，请按模板执行有界验证，并在工具输出中携带 VERDICT 判定标记**：" + class_hints
             )
+        # Approved learning visible to the model: distilled evidence patterns
+        # for the target component/version become reusable hints (probes stay
+        # model-decided; this only informs the workbench).
+        try:
+            host_run = next(
+                (r for r in active_store.list_host_runs(engagement_id) if r.run_id == run_id),
+                None,
+            )
+            component, version = "", ""
+            if host_run is not None:
+                for svc in (getattr(getattr(host_run, "handoff", None), "service_findings", None) or ()):
+                    for tech in (getattr(svc, "technologies", None) or ()):
+                        m = re.match(r"^([^:/\s]+)(?:[ /:]v?([0-9][0-9.]+))?", str(tech), re.I)
+                        if m and m.group(1):
+                            component = m.group(1).lower()
+                            version = m.group(2) or version
+                            break
+                    if component:
+                        break
+            learning = suggested_learning_summary(component, version)
+            if learning:
+                feedback_lines.append("**已沉淀学习（approved，可复用）**\n" + learning)
+        except Exception:  # noqa: BLE001 - learning hints are best-effort
+            pass
         return {
             "feedback": "\n".join(feedback_lines),
             "workbench": {"channels": channels[:20], "recent_tool_calls": recent_tools},
@@ -12457,8 +12490,15 @@ def create_app(
                     events=existing_events,
                     actor_id=actor_id,
                 )
+                _distill_evidence_learned_pass(
+                    store=active_store,
+                    engagement_id=engagement_id,
+                    host_run=host_run,
+                    events=tuple(active_store.list_events(engagement_id)),
+                    actor_id=actor_id,
+                )
         except Exception as exc:  # noqa: BLE001 - report generation must continue
-            print(f"[report-writer] capability probe pass failed: {type(exc).__name__}: {exc}", flush=True)
+            print(f"[report-writer] capability probe/learning pass failed: {type(exc).__name__}: {exc}", flush=True)
         try:
             status = active_model_config_store.get_role_status("report_writer")
             if not getattr(status, "configured", False):
@@ -18935,6 +18975,61 @@ def create_app(
             raise ContractViolation(f"unknown learned CVE entry {entry_id}")
         entries = [e for e in entries if e.get("entry_id") != entry_id]
         _write_learned_entries(entries)
+        return {"entry_id": entry_id, "status": "rejected"}
+
+    @app.post("/engagements/{engagement_id}/evidence-learning:distill")
+    def distill_engagement_evidence_learning(
+        engagement_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+        force: bool = Query(False),
+    ) -> dict[str, Any]:
+        """Manually distill confirmed findings into learned candidates for all
+        terminal host runs (also runs automatically before report generation)."""
+        events = tuple(active_store.list_events(engagement_id))
+        total = 0
+        details: list[dict[str, Any]] = []
+        for host_run in active_store.list_host_runs(engagement_id):
+            status = str(getattr(host_run, "status", "") or "").lower()
+            if status not in {"succeeded", "completed", "failed", "interrupted"}:
+                continue
+            added, event = _distill_evidence_learned_pass(
+                store=active_store,
+                engagement_id=engagement_id,
+                host_run=host_run,
+                events=tuple(active_store.list_events(engagement_id)),
+                actor_id=actor_id,
+                force=force,
+            )
+            total += added
+            details.append({"run_id": host_run.run_id, "added_entries": added, "event_id": event.event_id if event else None})
+        return {"engagement_id": engagement_id, "added_entries_total": total, "runs": details}
+
+    @app.get("/evidence-learning")
+    def list_evidence_learning() -> dict[str, Any]:
+        entries = list(_read_evidence_learned())
+        return {"entries": entries, "count": len(entries), "path": str(EVIDENCE_LEARNED_PATH)}
+
+    @app.post("/evidence-learning/{entry_id}:approve")
+    def approve_evidence_learning(entry_id: str) -> dict[str, Any]:
+        _require_admin()
+        entries = _read_evidence_learned()
+        target = next((e for e in entries if e.get("entry_id") == entry_id), None)
+        if target is None:
+            raise ContractViolation(f"unknown evidence-learning entry {entry_id}")
+        target["status"] = "approved"
+        target["reviewed_at"] = datetime.now(timezone.utc).isoformat()
+        target["reviewed_by"] = "operator"
+        _write_evidence_learned(entries)
+        return {"entry_id": entry_id, "status": "approved", "store": "runtime/state/evidence-learned.json"}
+
+    @app.post("/evidence-learning/{entry_id}:reject")
+    def reject_evidence_learning(entry_id: str) -> dict[str, Any]:
+        _require_admin()
+        entries = _read_evidence_learned()
+        if not any(e.get("entry_id") == entry_id for e in entries):
+            raise ContractViolation(f"unknown evidence-learning entry {entry_id}")
+        entries = [e for e in entries if e.get("entry_id") != entry_id]
+        _write_evidence_learned(entries)
         return {"entry_id": entry_id, "status": "rejected"}
 
     @app.post(
@@ -29251,6 +29346,16 @@ def create_app(
                     )
                 except Exception:  # noqa: BLE001 - system probes are best-effort
                     logger.exception("host capability probe pass failed; graph:run continues")
+                try:
+                    _distill_evidence_learned_pass(
+                        store=active_store,
+                        engagement_id=engagement_id,
+                        host_run=host_run_record,
+                        events=tuple(active_store.list_events(engagement_id)),
+                        actor_id=actor_id,
+                    )
+                except Exception:  # noqa: BLE001 - learning is best-effort
+                    logger.exception("evidence learning distill failed; graph:run continues")
         except Exception:
             logger.exception("auto host evidence sync failed; graph:run continues")
 
@@ -36853,6 +36958,65 @@ def _host_run_capability_probe_pass(
             probed.append(key)
     return probed, appended
     return probed, appended
+
+
+def _distill_evidence_learned_pass(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    host_run: HostRunRecord,
+    events: tuple[AgentEvent, ...],
+    actor_id: str = "operator",
+    force: bool = False,
+) -> tuple[int, AgentEvent | None]:
+    """Distill confirmed findings into learned CVE/pattern and payload
+    candidates (evidence -> review -> learned -> reuse). Idempotent per run."""
+    from .evidence_signals import collect_signal_findings, merge_signal_findings
+    from .reporting import _host_validation_findings
+
+    if not force and any(
+        str(ev.event_type or "") == "agent_runtime.evidence_learning_distilled" and ev.run_id == host_run.run_id
+        for ev in events
+    ):
+        return 0, None
+    findings = merge_signal_findings(_host_validation_findings(events), collect_signal_findings(events))
+    technologies: list[str] = []
+    try:
+        for svc in (getattr(getattr(host_run, "handoff", None), "service_findings", None) or ()):
+            techs = svc.get("technologies") if isinstance(svc, dict) else getattr(svc, "technologies", None)
+            for tech in (techs or ()):
+                technologies.append(str(tech))
+    except Exception:  # noqa: BLE001 - best-effort
+        pass
+    if not technologies:
+        try:
+            assessment = store.get_web_assessment(engagement_id)
+            techs = getattr(getattr(assessment, "web_surface", None), "technologies", None) or ()
+            for tech in techs:
+                technologies.append(str(tech))
+        except Exception:  # noqa: BLE001 - best-effort
+            pass
+    added = distill_evidence_learned(
+        engagement_id=engagement_id,
+        host_run=host_run,
+        findings=findings,
+        technologies=technologies,
+    )
+    event = store.append_event(
+        engagement_id,
+        event_type="agent_runtime.evidence_learning_distilled",
+        actor=actor_id,
+        run_id=host_run.run_id,
+        mission_id=host_run.mission_id,
+        conversation_id=host_run.conversation_id,
+        graph_run_id=host_run.graph_run_id,
+        payload={
+            "schema_version": "netsec.evidence_learning/1",
+            "host_run_id": host_run.run_id,
+            "added_entries": added,
+        },
+    )
+    return added, event
 
 
 def _host_stage_evidence_refs(host_run: HostRunRecord, events: tuple[AgentEvent, ...]) -> tuple[EvidenceReference, ...]:
