@@ -267,7 +267,7 @@ NETSEC_ADMIN_PASSWORD='<强密码>' \
   python -m netsec_control_plane --host 127.0.0.1 --port 8000 --auth-enabled
 ```
 
-- `--auth-enabled`：开启用户认证，未登录不可访问任何页面/API；admin 账户只在首次启动（用户表为空）时引导，密码优先级：`NETSEC_ADMIN_PASSWORD` > 显式开发默认 `admin`/`admin123123`（需 `--dev-default-admin-password`，仅回环）> 生产强随机密码（控制台打印一次，不落盘）。开发默认密码为 `admin`/`admin123`。
+- `--auth-enabled`：开启用户认证，未登录不可访问任何页面/API；admin 账户只在首次启动（用户表为空）时引导，密码优先级：`NETSEC_ADMIN_PASSWORD` > 显式开发默认 `admin`/`admin123`（需 `--dev-default-admin-password`，仅回环）> 生产强随机密码（控制台打印一次，不落盘）。
 - 已有 admin 的密码不会被重启或环境变量隐式重置；忘记密码时在回环环境执行 `python -m netsec_control_plane --database-url <url> --auth-enabled --reset-admin-password <新密码>` 显式重置（最少 8 位），命令执行后退出、不启动服务。
 - `--allow-self-registration`：可选追加，开放访客自助注册；默认关闭，由 admin 在 Web“设置 > 用户管理”创建用户。
 - 对外绑定非回环地址（如 `--host 0.0.0.0`）时 `--auth-enabled` 为强制要求，未开启会拒绝启动（fail-closed）。

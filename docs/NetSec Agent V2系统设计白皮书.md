@@ -500,9 +500,9 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 - 规格即数据：`CLASS_PROBE_SPECS` 每类一条（探针模板、VERDICT 标记、原始信号、类别/CWE/风险/URL 提示），新增能力只需加一条规格；实验室模块路径别名与默认凭据放在 `configs/lab-module-profiles.yaml`（数据文件，非代码）。
 - 执行器：控制面直接跑有界探针——setup/install 未授权（未认证 GET + 安装/重置表单标记）、弱会话（认证会话下表单生成 ≥5 次，Set-Cookie 顺序/单调判定）、DOM XSS（真实 location fragment 载荷 + 浏览器执行后 title/DOM 突变判定）。探针优先复用运行期模型创建的 Netscape cookie jar，失败再回退实验室默认凭据登录。
 - 证据同契约：探针输出走标准 tool-envelope + EvidenceReference 落库，summary 携带 `VERDICT:<CLASS>_CONFIRMED` 标记，确定性完成层（`evidence_signals`）按同一注册表确认，报告与证据浏览器自动可见，不产生假阳性。
-- 触发：Host run 终态报告生成前自动执行（`report-writer` 前钩子，按 run 幂等去重）；另有 `POST /host-runs/{run_id}:run-capability-probes` 可手动复验。
-- 配套工具修复：`browser_verify` 支持 curl Netscape cookie jar（含 `#HttpOnly_` 域名）、双编码 JSON script 与 `{action:...}` 简写；DOM XSS 载荷必须使用真实 fragment（`%23` 编码不会执行）。
-- 与 Phase R 的关系：这是“能力适配器框架”的落地先例，后续把规格外置为 YAML/插件并扩展更多漏洞类，核心编排零改动。
+- 触发：Host 运行终态、报告生成前自动执行（按运行去重，不会重复探测）；也可通过 `POST /host-runs/{run_id}:run-capability-probes` 手动复验。
+- 浏览器验证工具支持 curl Netscape cookie jar（含 `#HttpOnly_` 域名）、JSON script（含双编码与 `{action:...}` 简写形式）；DOM XSS 载荷以真实 location fragment 注入，保证 sink 实际执行。
+- 能力即数据：漏洞类规格（探针模板/判定标记/信号/类别/CWE/风险）以单一注册表承载，新增漏洞类等于新增一条规格，核心编排与报告链路无需改动。
 
 ## 7. 语义化流量与浏览器 harness
 
@@ -548,7 +548,7 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 
 1. **确定性基线**（`configs/cve-curated.json`，离线零成本）：审核过的组件→版本→CVE 映射，覆盖常见靶场与高频组件（jQuery、Apache HTTPD、OpenSSH、PHP、Nginx、Tomcat、Spring Boot、Log4j、OpenSSL、Solr、bash、Struts2、phpunit、WebLogic 等）；
 2. **外部情报源**：`cve` MCP 连接器（CIRCL/NVD/OSV/EPSS/AttackerKB 等）与知识库 CVE 文档；
-3. **自维护学习**：外部查询命中基线未收录的组件→版本→CVE 时，系统自动写入运行时学习库（`runtime/state/cve-learned.json`）作为候选；admin 在“设置 > 情报治理”审核，批准后并入确定性基线，后续同一组件的查询离线即可命中。`configs/cve-curated.json` 是唯一权威数据文件，代码不携带内嵌副本；基线因此随真实使用自动增长，不需要为每个新组件手写补丁。
+3. **自维护学习**：外部查询命中基线未收录的组件→版本→CVE 时，系统自动写入运行时学习库（`runtime/state/cve-learned.json`）作为候选；admin 在“设置 > 情报治理”审核，批准后并入确定性基线，后续同一组件的查询离线即可命中。`configs/cve-curated.json` 是唯一权威数据文件，代码不携带内嵌副本；基线因此随真实使用自动增长，无需针对新组件逐个追加专用规则。
 
 查询按 engagement 缓存 24 小时；已知漏洞候选进入通道验证队列并标记高优先级。
 
@@ -771,7 +771,7 @@ flowchart LR
 
 ### 11.1 学习闭环
 
-通道失败归因（dominant failure mode）跨通道聚合（默认 ≥2 通道）生成学习推荐：推荐带证据引用（修复历史“零证据草稿被拦”问题）并建议对应 Skill；推荐可忽略、排队或直接“蒸馏”——复用成熟蒸馏管线生成 Skill 草稿，进入既有审核流程后入库。
+通道失败归因（dominant failure mode）跨通道聚合（默认 ≥2 通道）生成学习推荐：推荐带证据引用（无证据草稿不进入审核）并建议对应 Skill；推荐可忽略、排队或直接“蒸馏”——复用成熟蒸馏管线生成 Skill 草稿，进入既有审核流程后入库。
 
 ```mermaid
 flowchart LR
@@ -1028,7 +1028,7 @@ Web 不改写仓库内默认配置。数据库、Embedding、搜索、图谱和�
 | 录制回放 | recorded provider + fake tools 验证真实 tool-loop | 不冒充模型的执行语义 |
 | Kali 实机 | 真实 LiteLLM、数据栈、Ollama、MCP、原生工具、ZAP/浏览器与授权目标端到端验证 | 外部依赖与真实行为 |
 
-工程验证同步纳入性能与成本验收：上下文组装 warm 实测 247ms（Kali 重启后），cold 约 7.4s（技能库/工具目录缓存 + 启动预热后）；看板轮询端点窗口化并启用 10s 缓存；模型调用缓存命中率以 90% 为优化目标，稳定工具前缀与消息压缩是主要手段。真实靶场回归以“期望漏洞发现 + token/时间预算”双重判定，任何超出合理成本的执行都会被拆帧定位到具体阶段。
+性能与成本基线：上下文组装 warm 约 247ms、cold 约 7.4s（技能库/工具目录缓存与启动预热后）；看板轮询端点窗口化并启用 10s 缓存；模型调用缓存命中率目标 90%，稳定工具前缀与消息压缩是主要手段。靶场回归以“期望漏洞发现 + token/时间预算”双重判定，超出合理成本的执行按阶段拆帧定位。
 
 除测试层外，产品内提供独立的演示/回放通道：以 `demo_mode=true` 创建的 Engagement 是演示项目（默认 `example.test`），嵌入式 Worker 对该项目强制使用录制模型回复并禁用真实工具执行，因此不产生任何真实流量、不依赖模型密钥与外部工具；时间线、任务与证据展示和真实项目一致，演示证据不进入正式报告。
 
@@ -1098,7 +1098,7 @@ Windows 验证可以证明工程结构和理论流程收口，但不能替代 Ka
 - 密码使用 argon2id 哈希存储，不保存明文。
 - 登录签发短期 Access Token（JWT，默认 1 小时）+ 长期 Refresh Token（默认 7 天，服务端哈希存储）。
 - 刷新令牌每次使用都轮换：旧令牌吊销、签发新对；登出与删除用户都会吊销对应令牌。
-- 首次启动（认证模式下用户表为空）自动引导 `admin` 账户，密码优先级：`NETSEC_ADMIN_PASSWORD`（校验 8 位以上）> 显式开发默认 `admin`/`admin123123`（需 `--dev-default-admin-password` 且回环绑定）> 生产模式强随机密码（仅在控制台打印一次，不落盘、不进日志，且登录后不设弱默认）。
+- 首次启动（认证模式下用户表为空）自动引导 `admin` 账户，密码优先级：`NETSEC_ADMIN_PASSWORD`（校验 8 位以上）> 显式开发默认 `admin`/`admin123`（需 `--dev-default-admin-password` 且回环绑定）> 生产模式强随机密码（仅在控制台打印一次，不落盘、不进日志，且登录后不设弱默认）。
 - 已有 admin 账户绝不被隐式重置：重启、改变 `NETSEC_ADMIN_PASSWORD` 或开启开发默认都不会触碰已存在用户，只会打印“忽略”警告；忘记密码必须显式执行 `--reset-admin-password`。
 - 前端 AuthGate 在加载任何产品页面前检查 `/auth/status`；服务器判定会话无效时清理本地会话并回到登录页。
 - 内部服务（嵌入式 Worker daemon）使用长期系统主体 token 调用控制面，避免自调用被认证中间件拦截。

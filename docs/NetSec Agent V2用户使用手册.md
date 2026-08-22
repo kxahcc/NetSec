@@ -246,7 +246,7 @@ Fork 后左侧应同时出现原会话和新分支，新分支显示来源 Check
 认证模式（`--auth-enabled`）下：
 
 1. 打开系统地址，未登录显示登录页，使用 admin 账户登录。
-2. admin 只在首次启动（用户表为空）时引导：部署者可设置 `NETSEC_ADMIN_PASSWORD`；本地开发以 `--dev-default-admin-password` 启动得到 `admin`/`admin123`；生产未设置环境变量时生成强随机密码并在控制台打印一次。
+2. Web 控制台管理员（`admin`）只在首次启动（用户表为空）时引导：部署者可设置 `NETSEC_ADMIN_PASSWORD`；本地开发以 `--dev-default-admin-password` 启动得到 `admin`/`admin123`；生产未设置环境变量时生成强随机密码并在控制台打印一次。注意该账户是平台自身的管理员，与被测目标的默认凭据（例如 DVWA 的 `admin`/`password`）是两个独立概念。
 3. 已有 admin 的密码不会被重启、环境变量或开发默认值隐式重置；忘记密码时由部署者在回环环境执行 `python -m netsec_control_plane --reset-admin-password <新密码>` 显式重置。
 4. admin 在“设置 > 用户管理”创建其他用户（用户名、初始密码、角色、邮箱），可编辑、启停、重置密码或删除；删除用户会吊销其全部会话令牌。
 5. 若部署开启 `--allow-self-registration`，登录页出现“注册”入口，访客可自助创建账号。
