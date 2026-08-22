@@ -344,6 +344,42 @@ def _registry_specs() -> tuple[dict[str, Any], ...]:
 _REGISTRY_SPECS = _registry_specs()
 
 
+def _extend_registry_from_approved_specs() -> None:
+    """Agent/operator-approved probe specs (configs/probe-specs.yaml) extend
+    the completion registry so their verdict markers confirm like built-ins."""
+    global _REGISTRY_SPECS
+    try:
+        from .probe_spec_registry import load_probe_specs  # noqa: PLC0415
+
+        for cls, spec in load_probe_specs().items():
+            markers = spec.get("verdict_markers") or ()
+            if not isinstance(markers, (list, tuple)):
+                markers = (markers,)
+            for marker in markers:
+                _VERDICT_MARKERS.setdefault(str(marker), cls)
+            _VERDICT_MARKERS.setdefault(f"{cls.upper()}_CONFIRMED", cls)
+            _REGISTRY_SPECS += (
+                {
+                    "signal": cls,
+                    "patterns": tuple(),
+                    "url_hint": tuple(spec.get("url_hint") or ()),
+                    "category": str(spec.get("category") or cls),
+                    "cwe": str(spec.get("cwe") or ""),
+                    "risk_level": str(spec.get("risk_level") or "medium"),
+                    "param": "",
+                    "method": "GET",
+                    "title": str(spec.get("title") or cls),
+                    "impact": str(spec.get("impact") or ""),
+                    "remediation": str(spec.get("remediation") or ""),
+                },
+            )
+    except Exception:  # noqa: BLE001 - registry extension is best-effort
+        pass
+
+
+_extend_registry_from_approved_specs()
+
+
 _JS_SOURCE_SPEC: dict[str, Any] = {
     "signal": "javascript_src",
     "patterns": (),

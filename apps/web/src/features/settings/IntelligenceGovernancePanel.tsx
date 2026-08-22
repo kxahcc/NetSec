@@ -61,6 +61,21 @@ interface EvidenceLearningEntry {
   created_at?: string;
 }
 
+interface ProbeSpecCandidate {
+  candidate_id: string;
+  class: string;
+  probe_template?: string;
+  verdict_markers?: string[];
+  category?: string;
+  cwe?: string;
+  evidence_standard?: string;
+  reason?: string;
+  source_engagement?: string;
+  validation_errors?: string[];
+  status?: string;
+  created_at?: string;
+}
+
 const BUILTIN_PAYLOAD_CLASSES = [
   "sqli",
   "xss",
@@ -293,6 +308,11 @@ export function IntelligenceGovernancePanel() {
     queryFn: () => api.evidenceLearning() as Promise<{ entries: EvidenceLearningEntry[] }>,
     refetchOnWindowFocus: true,
   });
+  const probeSpecQuery = useQuery({
+    queryKey: ["intel", "probe-spec-candidates"],
+    queryFn: () => api.probeSpecCandidates() as Promise<{ entries: ProbeSpecCandidate[] }>,
+    refetchOnWindowFocus: true,
+  });
 
   const refresh = useCallback(() => {
     setSelectedCveKeys([]);
@@ -449,6 +469,8 @@ export function IntelligenceGovernancePanel() {
       : allEvidenceEntries.filter((e) =>
           evidenceFilter === "approved" ? (e.status || "candidate") === "approved" : (e.status || "candidate") !== "approved",
         );
+  const probeSpecEntries = probeSpecQuery.data?.entries || [];
+  const probeSpecCandidates = probeSpecEntries.filter((e) => (e.status || "candidate") !== "approved");
 
   const cveColumns: ColumnsType<LearnedCveEntry> = useMemo(
     () => [
@@ -596,6 +618,62 @@ export function IntelligenceGovernancePanel() {
         }, L),
     },
   ];
+
+  const probeSpecColumns: ColumnsType<ProbeSpecCandidate> = [
+    { title: L("intel.col.class"), dataIndex: "class", width: 180, render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
+    { title: L("intel.col.category"), dataIndex: "category", width: 150, render: (v: string) => (v ? <Tag color="blue">{v}</Tag> : "-") },
+    {
+      title: L("intel.col.status"),
+      dataIndex: "status",
+      width: 100,
+      render: (v: string) => (
+        <Tag color={v === "approved" ? "green" : v === "invalid" ? "red" : "gold"}>
+          {v === "approved" ? L("intel.approved") : v === "invalid" ? L("intel.invalid") : L("intel.candidate")}
+        </Tag>
+      ),
+    },
+    {
+      title: L("intel.col.actions"),
+      key: "actions",
+      width: 170,
+      render: (_, row) =>
+        row.status === "approved" ? (
+          <Tag color="green">{L("intel.approved")}</Tag>
+        ) : (
+          <Space>
+            <Popconfirm title={L("intel.approveConfirm")} onConfirm={() => void approveProbeSpec(row.candidate_id)}>
+              <Button size="small" type="primary" icon={<CheckOutlined />} disabled={!!(row.validation_errors && row.validation_errors.length)}>
+                {L("intel.approve")}
+              </Button>
+            </Popconfirm>
+            <Popconfirm title={L("intel.rejectConfirm")} onConfirm={() => void rejectProbeSpec(row.candidate_id)}>
+              <Button size="small" danger icon={<CloseOutlined />}>
+                {L("intel.reject")}
+              </Button>
+            </Popconfirm>
+          </Space>
+        ),
+    },
+  ];
+
+  async function approveProbeSpec(candidateId: string) {
+    try {
+      await api.approveProbeSpecCandidate(candidateId);
+      message.success(L("intel.approvedCve"));
+      void probeSpecQuery.refetch();
+    } catch (e) {
+      message.error(String(e));
+    }
+  }
+  async function rejectProbeSpec(candidateId: string) {
+    try {
+      await api.rejectProbeSpecCandidate(candidateId);
+      message.success(L("intel.rejectedCve"));
+      void probeSpecQuery.refetch();
+    } catch (e) {
+      message.error(String(e));
+    }
+  }
 
   const cveRowSelection = {
     selectedRowKeys: selectedCveKeys,
@@ -888,6 +966,58 @@ export function IntelligenceGovernancePanel() {
           />
         ) : (
           <Empty description={L("intel.emptyEvidence")} />
+        )}
+      </Card>
+
+      <Card
+        title={L("intel.title.probeSpecs")}
+        extra={
+          <Space wrap>
+            <Button size="small" icon={<ReloadOutlined />} onClick={() => void probeSpecQuery.refetch()}>
+              {L("intel.refresh")}
+            </Button>
+          </Space>
+        }
+      >
+        <Typography.Paragraph type="secondary">{L("intel.probeSpecDesc")}</Typography.Paragraph>
+        <div style={{ marginBottom: 12 }}>
+          <StatsBar
+            total={probeSpecEntries.length}
+            candidates={probeSpecCandidates.length}
+            approved={probeSpecEntries.length - probeSpecCandidates.length}
+            L={L}
+          />
+        </div>
+        {probeSpecEntries.length ? (
+          <Table
+            rowKey="candidate_id"
+            size="small"
+            columns={probeSpecColumns}
+            dataSource={probeSpecEntries}
+            pagination={{ pageSize: 8, showSizeChanger: false }}
+            expandable={{
+              expandedRowRender: (row) => (
+                <div style={{ padding: "4px 8px" }}>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
+                    {L("intel.col.markers")}: {(row.verdict_markers || []).join(", ") || "-"}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
+                    {L("intel.col.title")}: {row.probe_template || "-"}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
+                    {L("intel.col.reason")}: {row.reason || "-"}
+                  </Typography.Paragraph>
+                  {row.validation_errors && row.validation_errors.length ? (
+                    <Typography.Paragraph type="danger" style={{ marginBottom: 0 }}>
+                      {row.validation_errors.join("; ")}
+                    </Typography.Paragraph>
+                  ) : null}
+                </div>
+              ),
+            }}
+          />
+        ) : (
+          <Empty description={L("intel.emptyProbeSpecs")} />
         )}
       </Card>
     </Space>

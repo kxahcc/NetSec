@@ -1,0 +1,9 @@
+# Agent/operator-reviewed probe specifications (data, not code).
+#
+# Built-in specs live in CLASS_PROBE_SPECS (probe_specs.py). Entries here are
+# proposed by the agent during testing, validated by the control plane, then
+# written by the system after human review (Settings > Intelligence Governance
+# > 探针规格提议). Each entry is a full spec: probe template, verdict markers,
+# raw signal patterns, category/CWE/risk.
+schema_version: netsec.probe_specs/1
+specs: {}

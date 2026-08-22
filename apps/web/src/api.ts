@@ -1057,6 +1057,11 @@ export const api = {
     requestJson(`/evidence-learning/${encodeURIComponent(entryId)}:approve`, { method: "POST" }),
   rejectEvidenceLearning: (entryId: string) =>
     requestJson(`/evidence-learning/${encodeURIComponent(entryId)}:reject`, { method: "POST" }),
+  probeSpecCandidates: () => requestJson("/probe-specs:candidates"),
+  approveProbeSpecCandidate: (candidateId: string) =>
+    requestJson(`/probe-specs:candidates/${encodeURIComponent(candidateId)}:approve`, { method: "POST" }),
+  rejectProbeSpecCandidate: (candidateId: string) =>
+    requestJson(`/probe-specs:candidates/${encodeURIComponent(candidateId)}:reject`, { method: "POST" }),
   rollbackConfig: (snapshotId: string) =>
     requestJson(`/config/audit/${encodeURIComponent(snapshotId)}:rollback`, { method: "POST" }),
   modelDiscovery: () => requestJson("/model-discovery"),

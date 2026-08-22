@@ -507,6 +507,14 @@ from .report_lifecycle import (
 from .evidence_signals import artifact_stdout
 from .probe_specs import CLASS_PROBE_SPECS
 from .capability_probe_executor import discover_class_urls, discover_cookie_jars, discover_credentials, run_class_probe
+from .probe_spec_registry import (
+    approve_candidate,
+    list_candidates as list_probe_spec_candidates,
+    load_probe_specs,
+    merged_probe_specs,
+    process_proposed_specs,
+    reject_candidate,
+)
 from .evidence_learning import (
     EVIDENCE_LEARNED_PATH,
     _entry_id,
@@ -12497,8 +12505,15 @@ def create_app(
                     events=tuple(active_store.list_events(engagement_id)),
                     actor_id=actor_id,
                 )
+                _process_proposed_probe_spec_pass(
+                    store=active_store,
+                    engagement_id=engagement_id,
+                    host_run=host_run,
+                    events=tuple(active_store.list_events(engagement_id)),
+                    actor_id=actor_id,
+                )
         except Exception as exc:  # noqa: BLE001 - report generation must continue
-            print(f"[report-writer] capability probe/learning pass failed: {type(exc).__name__}: {exc}", flush=True)
+            print(f"[report-writer] capability probe/learning/spec pass failed: {type(exc).__name__}: {exc}", flush=True)
         try:
             status = active_model_config_store.get_role_status("report_writer")
             if not getattr(status, "configured", False):
@@ -19031,6 +19046,26 @@ def create_app(
         entries = [e for e in entries if e.get("entry_id") != entry_id]
         _write_evidence_learned(entries)
         return {"entry_id": entry_id, "status": "rejected"}
+
+    @app.get("/probe-specs")
+    def list_probe_specs() -> dict[str, Any]:
+        return {"specs": load_probe_specs(), "count": len(load_probe_specs())}
+
+    @app.get("/probe-specs:candidates")
+    def list_probe_spec_candidates_endpoint() -> dict[str, Any]:
+        entries = list_probe_spec_candidates()
+        return {"entries": entries, "count": len(entries)}
+
+    @app.post("/probe-specs:candidates/{candidate_id}:approve")
+    def approve_probe_spec_candidate(candidate_id: str) -> dict[str, Any]:
+        _require_admin()
+        target = approve_candidate(candidate_id)
+        return {"candidate_id": candidate_id, "status": "approved", "spec": target["class"], "store": "configs/probe-specs.yaml"}
+
+    @app.post("/probe-specs:candidates/{candidate_id}:reject")
+    def reject_probe_spec_candidate(candidate_id: str) -> dict[str, Any]:
+        _require_admin()
+        return reject_candidate(candidate_id)
 
     @app.post(
         "/engagements/{engagement_id}/stage-gates:evaluate",
@@ -29356,6 +29391,16 @@ def create_app(
                     )
                 except Exception:  # noqa: BLE001 - learning is best-effort
                     logger.exception("evidence learning distill failed; graph:run continues")
+                try:
+                    _process_proposed_probe_spec_pass(
+                        store=active_store,
+                        engagement_id=engagement_id,
+                        host_run=host_run_record,
+                        events=tuple(active_store.list_events(engagement_id)),
+                        actor_id=actor_id,
+                    )
+                except Exception:  # noqa: BLE001 - proposals are best-effort
+                    logger.exception("probe spec proposal pass failed; graph:run continues")
         except Exception:
             logger.exception("auto host evidence sync failed; graph:run continues")
 
@@ -37019,6 +37064,39 @@ def _distill_evidence_learned_pass(
     return added, event
 
 
+def _process_proposed_probe_spec_pass(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    host_run: HostRunRecord,
+    events: tuple[AgentEvent, ...],
+    actor_id: str = "operator",
+) -> tuple[int, AgentEvent | None]:
+    """Collect agent-proposed probe specs from the run, validate and persist
+    candidates for human review. Idempotent per run."""
+    if any(
+        str(ev.event_type or "") == "agent_runtime.probe_spec_proposals_processed" and ev.run_id == host_run.run_id
+        for ev in events
+    ):
+        return 0, None
+    added = process_proposed_specs(events)
+    event = store.append_event(
+        engagement_id,
+        event_type="agent_runtime.probe_spec_proposals_processed",
+        actor=actor_id,
+        run_id=host_run.run_id,
+        mission_id=host_run.mission_id,
+        conversation_id=host_run.conversation_id,
+        graph_run_id=host_run.graph_run_id,
+        payload={
+            "schema_version": "netsec.probe_spec_proposals/1",
+            "host_run_id": host_run.run_id,
+            "added_candidates": added,
+        },
+    )
+    return added, event
+
+
 def _host_stage_evidence_refs(host_run: HostRunRecord, events: tuple[AgentEvent, ...]) -> tuple[EvidenceReference, ...]:
     refs: dict[str, EvidenceReference] = {ref.evidence_id: ref for ref in host_run.handoff.evidence_refs}
     for event in events:
@@ -39677,8 +39755,9 @@ def _probe_class_hints(channels: Iterable[Any]) -> str:
         if any(token in blob for token in ("setup", "install")):
             keys.add("setup_unauth")
     parts = []
+    specs = merged_probe_specs()
     for key in sorted(keys):
-        spec = CLASS_PROBE_SPECS.get(key)
+        spec = specs.get(key)
         if spec and spec.get("probe_template"):
             parts.append(f"[{key}] {spec['probe_template']}")
     return " ".join(parts)
