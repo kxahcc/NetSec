@@ -76,6 +76,18 @@ interface ProbeSpecCandidate {
   created_at?: string;
 }
 
+interface CapabilityRow {
+  key: string;
+  kind: "evidence" | "probeSpec";
+  id: string;
+  category?: string;
+  cwe?: string;
+  title: string;
+  status: string;
+  invalid?: boolean;
+  detail: Record<string, string | string[] | undefined>;
+}
+
 const BUILTIN_PAYLOAD_CLASSES = [
   "sqli",
   "xss",
@@ -291,7 +303,7 @@ export function IntelligenceGovernancePanel() {
   const [payloadFilter, setPayloadFilter] = useState<StatusFilterValue>("all");
   const [selectedCveKeys, setSelectedCveKeys] = useState<React.Key[]>([]);
   const [selectedPayloadKeys, setSelectedPayloadKeys] = useState<React.Key[]>([]);
-  const [evidenceFilter, setEvidenceFilter] = useState<StatusFilterValue>("all");
+  const [capabilityFilter, setCapabilityFilter] = useState<StatusFilterValue>("all");
 
   const cveQuery = useQuery({
     queryKey: ["intel", "learned-cves"],
@@ -461,16 +473,34 @@ export function IntelligenceGovernancePanel() {
       : allPayloadEntries.filter((e) =>
           payloadFilter === "approved" ? (e.status || "candidate") === "approved" : (e.status || "candidate") !== "approved",
         );
-  const allEvidenceEntries = evidenceQuery.data?.entries || [];
-  const evidenceCandidates = allEvidenceEntries.filter((e) => (e.status || "candidate") !== "approved");
-  const evidenceEntries =
-    evidenceFilter === "all"
-      ? allEvidenceEntries
-      : allEvidenceEntries.filter((e) =>
-          evidenceFilter === "approved" ? (e.status || "candidate") === "approved" : (e.status || "candidate") !== "approved",
-        );
-  const probeSpecEntries = probeSpecQuery.data?.entries || [];
-  const probeSpecCandidates = probeSpecEntries.filter((e) => (e.status || "candidate") !== "approved");
+  const capabilityRows: CapabilityRow[] = [
+    ...(evidenceQuery.data?.entries || []).map((e) => ({
+      key: "ev:" + e.entry_id,
+      id: e.entry_id,
+      kind: "evidence" as const,
+      category: e.category,
+      cwe: e.cwe,
+      title: e.title || e.category || "-",
+      status: e.status || "candidate",
+      detail: { verification: e.verification, source: e.source_engagement },
+    })),
+    ...(probeSpecQuery.data?.entries || []).map((p) => ({
+      key: "ps:" + p.candidate_id,
+      id: p.candidate_id,
+      kind: "probeSpec" as const,
+      category: p.category,
+      cwe: p.cwe,
+      title: p.class || "-",
+      status: p.status || "candidate",
+      invalid: !!(p.validation_errors && p.validation_errors.length),
+      detail: { markers: p.verdict_markers, template: p.probe_template, reason: p.reason, source: p.source_engagement, errors: p.validation_errors },
+    })),
+  ];
+  const capabilityCandidates = capabilityRows.filter((r) => r.status !== "approved");
+  const capabilityFiltered =
+    capabilityFilter === "all"
+      ? capabilityRows
+      : capabilityRows.filter((r) => (capabilityFilter === "approved" ? r.status === "approved" : r.status !== "approved"));
 
   const cveColumns: ColumnsType<LearnedCveEntry> = useMemo(
     () => [
@@ -565,63 +595,50 @@ export function IntelligenceGovernancePanel() {
     [approvePayload, rejectPayload],
   );
 
-  const evidenceColumns: ColumnsType<EvidenceLearningEntry> = [
+  function kindLabel(kind: string): string {
+    return kind === "probeSpec" ? L("intel.kind.probeSpec") : L("intel.kind.evidence");
+  }
+
+  async function approveCapability(kind: string, id: string) {
+    try {
+      if (kind === "probeSpec") {
+        await api.approveProbeSpecCandidate(id);
+      } else {
+        await api.approveEvidenceLearning(id);
+      }
+      message.success(L("intel.approvedCve"));
+      void evidenceQuery.refetch();
+      void probeSpecQuery.refetch();
+    } catch (e) {
+      message.error(String(e));
+    }
+  }
+
+  async function rejectCapability(kind: string, id: string) {
+    try {
+      if (kind === "probeSpec") {
+        await api.rejectProbeSpecCandidate(id);
+      } else {
+        await api.rejectEvidenceLearning(id);
+      }
+      message.success(L("intel.rejectedCve"));
+      void evidenceQuery.refetch();
+      void probeSpecQuery.refetch();
+    } catch (e) {
+      message.error(String(e));
+    }
+  }
+
+  const capabilityColumns: ColumnsType<CapabilityRow> = [
     {
-      title: L("intel.col.component"),
-      dataIndex: "component",
+      title: L("intel.col.kind"),
+      dataIndex: "kind",
       width: 120,
-      render: (v: string, row) => (
-        <Space direction="vertical" size={2}>
-          <Typography.Text strong>{v || "-"}</Typography.Text>
-          {(row.versions || []).length > 0 ? (
-            <Space size={2} wrap>
-              {(row.versions || []).map((ver) => (
-                <Tag key={ver} color="purple">{ver}</Tag>
-              ))}
-            </Space>
-          ) : null}
-        </Space>
-      ),
+      render: (v: string) => <Tag color={v === "probeSpec" ? "purple" : "cyan"}>{kindLabel(v)}</Tag>,
     },
-    { title: L("intel.col.class"), dataIndex: "category", width: 150, render: (v: string) => (v ? <Tag color="blue">{v}</Tag> : "-") },
+    { title: L("intel.col.category"), dataIndex: "category", width: 150, render: (v: string) => (v ? <Tag color="blue">{v}</Tag> : "-") },
     { title: L("intel.col.cwe"), dataIndex: "cwe", width: 100, render: (v: string) => (v ? <Tag color="orange">{v}</Tag> : "-") },
     { title: L("intel.col.title"), dataIndex: "title", ellipsis: { showTitle: true } },
-    {
-      title: L("intel.col.status"),
-      dataIndex: "status",
-      width: 90,
-      render: (v: string) => (
-        <Tag color={statusColor(v)}>{v === "approved" ? L("intel.approved") : L("intel.candidate")}</Tag>
-      ),
-    },
-    {
-      title: L("intel.col.actions"),
-      key: "actions",
-      width: 170,
-      render: (_, row) =>
-        actionButtons(row.entry_id, row.status, async (id) => {
-          try {
-            await api.approveEvidenceLearning(id);
-            message.success(L("intel.approvedCve"));
-            void evidenceQuery.refetch();
-          } catch (e) {
-            message.error(String(e));
-          }
-        }, async (id) => {
-          try {
-            await api.rejectEvidenceLearning(id);
-            message.success(L("intel.rejectedCve"));
-            void evidenceQuery.refetch();
-          } catch (e) {
-            message.error(String(e));
-          }
-        }, L),
-    },
-  ];
-
-  const probeSpecColumns: ColumnsType<ProbeSpecCandidate> = [
-    { title: L("intel.col.class"), dataIndex: "class", width: 180, render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
-    { title: L("intel.col.category"), dataIndex: "category", width: 150, render: (v: string) => (v ? <Tag color="blue">{v}</Tag> : "-") },
     {
       title: L("intel.col.status"),
       dataIndex: "status",
@@ -641,12 +658,12 @@ export function IntelligenceGovernancePanel() {
           <Tag color="green">{L("intel.approved")}</Tag>
         ) : (
           <Space>
-            <Popconfirm title={L("intel.approveConfirm")} onConfirm={() => void approveProbeSpec(row.candidate_id)}>
-              <Button size="small" type="primary" icon={<CheckOutlined />} disabled={!!(row.validation_errors && row.validation_errors.length)}>
+            <Popconfirm title={L("intel.approveConfirm")} onConfirm={() => void approveCapability(row.kind, row.id)}>
+              <Button size="small" type="primary" icon={<CheckOutlined />} disabled={row.invalid}>
                 {L("intel.approve")}
               </Button>
             </Popconfirm>
-            <Popconfirm title={L("intel.rejectConfirm")} onConfirm={() => void rejectProbeSpec(row.candidate_id)}>
+            <Popconfirm title={L("intel.rejectConfirm")} onConfirm={() => void rejectCapability(row.kind, row.id)}>
               <Button size="small" danger icon={<CloseOutlined />}>
                 {L("intel.reject")}
               </Button>
@@ -655,16 +672,6 @@ export function IntelligenceGovernancePanel() {
         ),
     },
   ];
-
-  async function approveProbeSpec(candidateId: string) {
-    try {
-      await api.approveProbeSpecCandidate(candidateId);
-      message.success(L("intel.approvedCve"));
-      void probeSpecQuery.refetch();
-    } catch (e) {
-      message.error(String(e));
-    }
-  }
   async function rejectProbeSpec(candidateId: string) {
     try {
       await api.rejectProbeSpecCandidate(candidateId);
@@ -925,91 +932,53 @@ export function IntelligenceGovernancePanel() {
       </Card>
 
       <Card
-        title={L("intel.title.evidence")}
+        title={L("intel.title.capabilityLearning")}
         extra={
           <Space wrap>
-            <StatusFilter value={evidenceFilter} onChange={setEvidenceFilter} L={L} />
-            <Button size="small" icon={<ReloadOutlined />} onClick={() => void evidenceQuery.refetch()}>
+            <StatusFilter value={capabilityFilter} onChange={setCapabilityFilter} L={L} />
+            <Button size="small" icon={<ReloadOutlined />} onClick={() => { void evidenceQuery.refetch(); void probeSpecQuery.refetch(); }}>
               {L("intel.refresh")}
             </Button>
           </Space>
         }
       >
-        <Typography.Paragraph type="secondary">{L("intel.evidenceDesc")}</Typography.Paragraph>
+        <Typography.Paragraph type="secondary">{L("intel.capabilityDesc")}</Typography.Paragraph>
         <div style={{ marginBottom: 12 }}>
           <StatsBar
-            total={allEvidenceEntries.length}
-            candidates={evidenceCandidates.length}
-            approved={allEvidenceEntries.length - evidenceCandidates.length}
+            total={capabilityRows.length}
+            candidates={capabilityCandidates.length}
+            approved={capabilityRows.length - capabilityCandidates.length}
             L={L}
           />
         </div>
-        {evidenceEntries.length ? (
+        {capabilityFiltered.length ? (
           <Table
-            rowKey="entry_id"
+            rowKey="key"
             size="small"
-            columns={evidenceColumns}
-            dataSource={evidenceEntries}
+            columns={capabilityColumns}
+            dataSource={capabilityFiltered}
             pagination={{ pageSize: 8, showSizeChanger: false }}
             expandable={{
               expandedRowRender: (row) => (
                 <div style={{ padding: "4px 8px" }}>
                   <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
-                    {L("intel.col.verification")}: {row.verification || "-"}
+                    {L("intel.col.markers")}: {Array.isArray(row.detail.markers) ? row.detail.markers.join(", ") : row.detail.markers || "-"}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
+                    {L("intel.col.verification")}: {row.detail.verification || "-"}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
+                    {L("intel.col.title")}: {row.detail.template || "-"}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
+                    {L("intel.col.reason")}: {row.detail.reason || "-"}
                   </Typography.Paragraph>
                   <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                    {L("intel.col.source")}: {row.source_engagement || "-"}
+                    {L("intel.col.source")}: {row.detail.source || "-"}
                   </Typography.Paragraph>
-                </div>
-              ),
-            }}
-          />
-        ) : (
-          <Empty description={L("intel.emptyEvidence")} />
-        )}
-      </Card>
-
-      <Card
-        title={L("intel.title.probeSpecs")}
-        extra={
-          <Space wrap>
-            <Button size="small" icon={<ReloadOutlined />} onClick={() => void probeSpecQuery.refetch()}>
-              {L("intel.refresh")}
-            </Button>
-          </Space>
-        }
-      >
-        <Typography.Paragraph type="secondary">{L("intel.probeSpecDesc")}</Typography.Paragraph>
-        <div style={{ marginBottom: 12 }}>
-          <StatsBar
-            total={probeSpecEntries.length}
-            candidates={probeSpecCandidates.length}
-            approved={probeSpecEntries.length - probeSpecCandidates.length}
-            L={L}
-          />
-        </div>
-        {probeSpecEntries.length ? (
-          <Table
-            rowKey="candidate_id"
-            size="small"
-            columns={probeSpecColumns}
-            dataSource={probeSpecEntries}
-            pagination={{ pageSize: 8, showSizeChanger: false }}
-            expandable={{
-              expandedRowRender: (row) => (
-                <div style={{ padding: "4px 8px" }}>
-                  <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
-                    {L("intel.col.markers")}: {(row.verdict_markers || []).join(", ") || "-"}
-                  </Typography.Paragraph>
-                  <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
-                    {L("intel.col.title")}: {row.probe_template || "-"}
-                  </Typography.Paragraph>
-                  <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
-                    {L("intel.col.reason")}: {row.reason || "-"}
-                  </Typography.Paragraph>
-                  {row.validation_errors && row.validation_errors.length ? (
+                  {Array.isArray(row.detail.errors) && row.detail.errors.length ? (
                     <Typography.Paragraph type="danger" style={{ marginBottom: 0 }}>
-                      {row.validation_errors.join("; ")}
+                      {row.detail.errors.join("; ")}
                     </Typography.Paragraph>
                   ) : null}
                 </div>
@@ -1017,7 +986,7 @@ export function IntelligenceGovernancePanel() {
             }}
           />
         ) : (
-          <Empty description={L("intel.emptyProbeSpecs")} />
+          <Empty description={L("intel.emptyCapability")} />
         )}
       </Card>
     </Space>
