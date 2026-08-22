@@ -19749,7 +19749,7 @@ def create_app(
                 (str(entry.get("payload_class") or ""), str(entry.get("value") or ""))
             )
         for payload_class, items in _load_payload_library().items():
-            for name, value in items:
+            for name, value, _source in items:
                 if (payload_class, value) in approved_seen:
                     continue
                 entries.append(

@@ -129,7 +129,7 @@ def _learned_payload_path() -> Path:
     return Path(override).expanduser() if override else LEARNED_PAYLOAD_PATH
 
 
-def _load_payload_library() -> dict[str, tuple[tuple[str, str], ...]]:
+def _load_payload_library() -> dict[str, tuple[tuple[str, str, str], ...]]:
     """Load the reviewed per-class payload baseline from the data file."""
     global _payload_library_cache
     path = _library_path()
