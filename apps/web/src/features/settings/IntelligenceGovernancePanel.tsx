@@ -47,6 +47,20 @@ interface LearnedPayloadEntry {
   learned_at?: string;
 }
 
+interface EvidenceLearningEntry {
+  entry_id: string;
+  component?: string;
+  versions?: string[];
+  category?: string;
+  cwe?: string;
+  title?: string;
+  verification?: string;
+  evidence_refs?: string[];
+  source_engagement?: string;
+  status?: string;
+  created_at?: string;
+}
+
 const BUILTIN_PAYLOAD_CLASSES = [
   "sqli",
   "xss",
@@ -262,6 +276,7 @@ export function IntelligenceGovernancePanel() {
   const [payloadFilter, setPayloadFilter] = useState<StatusFilterValue>("all");
   const [selectedCveKeys, setSelectedCveKeys] = useState<React.Key[]>([]);
   const [selectedPayloadKeys, setSelectedPayloadKeys] = useState<React.Key[]>([]);
+  const [evidenceFilter, setEvidenceFilter] = useState<StatusFilterValue>("all");
 
   const cveQuery = useQuery({
     queryKey: ["intel", "learned-cves"],
@@ -271,6 +286,11 @@ export function IntelligenceGovernancePanel() {
   const payloadQuery = useQuery({
     queryKey: ["intel", "learned-payloads"],
     queryFn: () => api.learnedPayloads() as Promise<{ entries: LearnedPayloadEntry[] }>,
+    refetchOnWindowFocus: true,
+  });
+  const evidenceQuery = useQuery({
+    queryKey: ["intel", "evidence-learning"],
+    queryFn: () => api.evidenceLearning() as Promise<{ entries: EvidenceLearningEntry[] }>,
     refetchOnWindowFocus: true,
   });
 
@@ -421,6 +441,14 @@ export function IntelligenceGovernancePanel() {
       : allPayloadEntries.filter((e) =>
           payloadFilter === "approved" ? (e.status || "candidate") === "approved" : (e.status || "candidate") !== "approved",
         );
+  const allEvidenceEntries = evidenceQuery.data?.entries || [];
+  const evidenceCandidates = allEvidenceEntries.filter((e) => (e.status || "candidate") !== "approved");
+  const evidenceEntries =
+    evidenceFilter === "all"
+      ? allEvidenceEntries
+      : allEvidenceEntries.filter((e) =>
+          evidenceFilter === "approved" ? (e.status || "candidate") === "approved" : (e.status || "candidate") !== "approved",
+        );
 
   const cveColumns: ColumnsType<LearnedCveEntry> = useMemo(
     () => [
@@ -514,6 +542,60 @@ export function IntelligenceGovernancePanel() {
     ],
     [approvePayload, rejectPayload],
   );
+
+  const evidenceColumns: ColumnsType<EvidenceLearningEntry> = [
+    {
+      title: L("intel.col.component"),
+      dataIndex: "component",
+      width: 120,
+      render: (v: string, row) => (
+        <Space direction="vertical" size={2}>
+          <Typography.Text strong>{v || "-"}</Typography.Text>
+          {(row.versions || []).length > 0 ? (
+            <Space size={2} wrap>
+              {(row.versions || []).map((ver) => (
+                <Tag key={ver} color="purple">{ver}</Tag>
+              ))}
+            </Space>
+          ) : null}
+        </Space>
+      ),
+    },
+    { title: L("intel.col.class"), dataIndex: "category", width: 150, render: (v: string) => (v ? <Tag color="blue">{v}</Tag> : "-") },
+    { title: L("intel.col.cwe"), dataIndex: "cwe", width: 100, render: (v: string) => (v ? <Tag color="orange">{v}</Tag> : "-") },
+    { title: L("intel.col.title"), dataIndex: "title", ellipsis: { showTitle: true } },
+    {
+      title: L("intel.col.status"),
+      dataIndex: "status",
+      width: 90,
+      render: (v: string) => (
+        <Tag color={statusColor(v)}>{v === "approved" ? L("intel.approved") : L("intel.candidate")}</Tag>
+      ),
+    },
+    {
+      title: L("intel.col.actions"),
+      key: "actions",
+      width: 170,
+      render: (_, row) =>
+        actionButtons(row.entry_id, row.status, async (id) => {
+          try {
+            await api.approveEvidenceLearning(id);
+            message.success(L("intel.approvedCve"));
+            void evidenceQuery.refetch();
+          } catch (e) {
+            message.error(String(e));
+          }
+        }, async (id) => {
+          try {
+            await api.rejectEvidenceLearning(id);
+            message.success(L("intel.rejectedCve"));
+            void evidenceQuery.refetch();
+          } catch (e) {
+            message.error(String(e));
+          }
+        }, L),
+    },
+  ];
 
   const cveRowSelection = {
     selectedRowKeys: selectedCveKeys,
@@ -761,6 +843,51 @@ export function IntelligenceGovernancePanel() {
           />
         ) : (
           <Empty description={L("intel.emptyPayload")} />
+        )}
+      </Card>
+
+      <Card
+        title={L("intel.title.evidence")}
+        extra={
+          <Space wrap>
+            <StatusFilter value={evidenceFilter} onChange={setEvidenceFilter} L={L} />
+            <Button size="small" icon={<ReloadOutlined />} onClick={() => void evidenceQuery.refetch()}>
+              {L("intel.refresh")}
+            </Button>
+          </Space>
+        }
+      >
+        <Typography.Paragraph type="secondary">{L("intel.evidenceDesc")}</Typography.Paragraph>
+        <div style={{ marginBottom: 12 }}>
+          <StatsBar
+            total={allEvidenceEntries.length}
+            candidates={evidenceCandidates.length}
+            approved={allEvidenceEntries.length - evidenceCandidates.length}
+            L={L}
+          />
+        </div>
+        {evidenceEntries.length ? (
+          <Table
+            rowKey="entry_id"
+            size="small"
+            columns={evidenceColumns}
+            dataSource={evidenceEntries}
+            pagination={{ pageSize: 8, showSizeChanger: false }}
+            expandable={{
+              expandedRowRender: (row) => (
+                <div style={{ padding: "4px 8px" }}>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
+                    {L("intel.col.verification")}: {row.verification || "-"}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                    {L("intel.col.source")}: {row.source_engagement || "-"}
+                  </Typography.Paragraph>
+                </div>
+              ),
+            }}
+          />
+        ) : (
+          <Empty description={L("intel.emptyEvidence")} />
         )}
       </Card>
     </Space>

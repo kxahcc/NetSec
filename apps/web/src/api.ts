@@ -1052,6 +1052,11 @@ export const api = {
     requestJson(`/payloads:learned/${encodeURIComponent(entryId)}:approve`, { method: "POST" }),
   rejectLearnedPayload: (entryId: string) =>
     requestJson(`/payloads:learned/${encodeURIComponent(entryId)}:reject`, { method: "POST" }),
+  evidenceLearning: () => requestJson("/evidence-learning"),
+  approveEvidenceLearning: (entryId: string) =>
+    requestJson(`/evidence-learning/${encodeURIComponent(entryId)}:approve`, { method: "POST" }),
+  rejectEvidenceLearning: (entryId: string) =>
+    requestJson(`/evidence-learning/${encodeURIComponent(entryId)}:reject`, { method: "POST" }),
   rollbackConfig: (snapshotId: string) =>
     requestJson(`/config/audit/${encodeURIComponent(snapshotId)}:rollback`, { method: "POST" }),
   modelDiscovery: () => requestJson("/model-discovery"),
