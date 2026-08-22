@@ -493,16 +493,16 @@ Canary 是 Agent 嵌入授权目标的唯一不可预测值（参数、请求头
 - 生命周期与渐进维护：live_summary 随执行更新；阶段完成先固化确定性草稿，Report Writer 生成成熟草稿后进入 `draft -> in_review -> final`，final 冻结 `source_sha256`；results/audit 各自独立文档族，互不串扰。
 - 性能：live 报告按签名缓存（约 10s），events 接口支持类型过滤；报告页双标签页展示，审计页懒加载；`view=latest/final` 命中已生成持久草稿时走快路径直接返回，不重复重建 live 报告。
 - 项目报告通过 `aggregates_from` 关联其聚合的 ASM/Host 子任务及其报告版本。
-### 6.6 系统侧确定性能力探针（能力适配器）
+### 6.6 确定性能力探针（少数兜底）与学习闭环
 
-对“证明方式明确但依赖模型逐轮执行意愿”的漏洞类（弱会话、DOM XSS、安装/配置页未授权访问等），系统提供**系统侧确定性探针**，避免模型当轮“探测了但没抓到证明”或“浏览器会话失效被登录墙重定向”导致漏报：
+**主循环保持 LLM 自主**：默认路径始终是 模型自主侦察 → 构造 PoC → 执行验证 → 落库。确定性探针只作为“证明可枚举、且模型反复不稳定”的少数类兜底（当前仅弱会话、DOM XSS、安装/配置页未授权访问三类），本质是模型可选的一种工具，不作为编排强制，也不为新漏洞类扩展规则。
 
-- 规格即数据：`CLASS_PROBE_SPECS` 每类一条（探针模板、VERDICT 标记、原始信号、类别/CWE/风险/URL 提示），新增能力只需加一条规格；实验室模块路径别名与默认凭据放在 `configs/lab-module-profiles.yaml`（数据文件，非代码）。
+- 探针规格即数据：三类探针规格在 `CLASS_PROBE_SPECS`（探针模板、VERDICT 标记、原始信号、类别/CWE/风险）；实验室默认凭据在 `configs/lab-module-profiles.yaml`（数据文件）。探针候选第一来源是 Agent 在测试中观测到的 URL/参数/模块索引/事件，通用语言级词表只作兜底。
 - 执行器：控制面直接跑有界探针——setup/install 未授权（未认证 GET + 安装/重置表单标记）、弱会话（认证会话下表单生成 ≥5 次，Set-Cookie 顺序/单调判定）、DOM XSS（真实 location fragment 载荷 + 浏览器执行后 title/DOM 突变判定）。探针优先复用运行期模型创建的 Netscape cookie jar，失败再回退实验室默认凭据登录。
 - 证据同契约：探针输出走标准 tool-envelope + EvidenceReference 落库，summary 携带 `VERDICT:<CLASS>_CONFIRMED` 标记，确定性完成层（`evidence_signals`）按同一注册表确认，报告与证据浏览器自动可见，不产生假阳性。
-- 触发：Host 运行终态、报告生成前自动执行（按运行去重，不会重复探测）；也可通过 `POST /host-runs/{run_id}:run-capability-probes` 手动复验。
-- 浏览器验证工具支持 curl Netscape cookie jar（含 `#HttpOnly_` 域名）、JSON script（含双编码与 `{action:...}` 简写形式）；DOM XSS 载荷以真实 location fragment 注入，保证 sink 实际执行。
-- 能力即数据：漏洞类规格（探针模板/判定标记/信号/类别/CWE/风险）以单一注册表承载，新增漏洞类等于新增一条规格，核心编排与报告链路无需改动。
+- 新漏洞类 = Agent 提议 + 人审核：Agent 在测试中发现新类时可通过 `proposed_probe_specs` 契约提议规格（class/模板/VERDICT 标记/类别/CWE/证据标准/理由）；系统做真实性与安全性校验后入候选，人工批准后由系统写入 `configs/probe-specs.yaml`（带审计），完成层自动扩展该类判定标记。核心编排与报告链路无需改动。
+- 学习闭环（证据回流）：Host 确认发现蒸馏为 learned 模式（`runtime/state/evidence-learned.json`，按通用技术栈组件/版本聚合），批准后 `cve_lookup` 与工作台引导可复用；已验证 payload 沉淀为 learned 候选（`runtime/state/payload-learned.json`），批准并入 `configs/payload-library.json`，`payload_generate` 带来源复用。审核统一在“设置 > 情报治理”完成。
+- 触发与去留：探针与学习蒸馏在 Host 终态、报告生成前自动执行（按运行去重）；某类由模型连续多轮自主确认后，对应探针按去留指标移除，避免规则库膨胀。
 
 ## 7. 语义化流量与浏览器 harness
 

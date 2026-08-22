@@ -416,14 +416,14 @@ MCP 用于接入系统外部的工具服务。默认 Kali 配置准备 GitHub Se
 结果报告与审计报告分别落在独立的 document 族（`results` / `audit`），各自走 `live_summary -> draft -> in_review -> final -> superseded` 生命周期；报告页用「测试报告 / 审计详情」两个标签页分别展示与审核发布。实时摘要随执行更新；阶段完成时系统先固化确定性草稿，Report Writer 再基于最终证据生成成熟草稿，人工审核后定稿，final 冻结 source 快照。
 
 报告分三级：ASM 任务报告、Host 任务报告、项目汇总报告；每一级均拆「测试结果报告」与「过程审计报告」两形态。测试结果报告只包含漏洞结果与修复建议，不包含系统开发/测试过程内容；过程审计报告只包含执行、成本、工具与证据，两者由同一证据体系派生，保持可追溯一致。报告页 live 报告带签名缓存（约 10s），events 接口支持类型过滤；已生成的持久草稿直接返回，不重复重建 live 报告，保证切换与加载即时性。
-### 6.7 系统侧确定性能力探针
+### 6.7 确定性能力探针（少数兜底）与学习闭环
 
-部分漏洞类的证明方式明确但高度依赖模型当轮执行质量（弱会话顺序性、DOM XSS 浏览器执行、安装/配置页未授权可达）。系统提供**系统侧确定性探针执行器**（`capability_probe_executor`）：
+主循环保持 LLM 自主（模型自主侦察 → PoC → 验证 → 落库）。确定性探针只保留“证明可枚举且模型反复不稳定”的少数类兜底（弱会话、DOM XSS、安装/配置页未授权访问三类），作为模型可选的工具，不为新漏洞类扩展规则。
 
-- 规格驱动：每类一条 `CLASS_PROBE_SPECS`（探针模板/VERDICT 标记/原始信号/类别/CWE/风险）；实验室模块路径别名（如 `weak_id`）与默认凭据外置于 `configs/lab-module-profiles.yaml`，新增能力=新增数据，不改核心代码。
-- 有界执行：setup/install 未授权（未认证 200 + 安装/重置表单）、弱会话（认证会话生成 ≥5 次、Set-Cookie 顺序单调）、DOM XSS（真实 fragment 载荷 + 浏览器执行判定）；优先复用运行期 cookie jar，回退实验室默认凭据登录。
-- 证据与报告：探针以标准 tool-envelope + EvidenceReference 落库，确定性完成层确认后自动进入报告与证据浏览器；Host 终态报告生成前自动执行（按 run 幂等），也可 `POST /host-runs/{run_id}:run-capability-probes` 手动复验。
-- 浏览器验证工具支持 Netscape curl jar（含 `#HttpOnly_`）与 JSON script（含双编码与 `{action:...}` 简写）；DOM XSS 载荷以真实 location fragment 注入，保证 sink 实际执行。
+- 探针规格即数据：三类规格在 `CLASS_PROBE_SPECS`；探针候选第一来源是 Agent 观测（URL/参数/模块索引/事件），通用语言级词表仅兜底；实验室默认凭据在 `configs/lab-module-profiles.yaml`。
+- 新漏洞类 = Agent 提议 + 人审核：`proposed_probe_specs` 契约 → 系统校验（命名/模板/危险词/VERDICT 标记）→ 候选 → 人工批准后写入 `configs/probe-specs.yaml`，完成层自动扩展判定标记。
+- 学习闭环：证据蒸馏（`runtime/state/evidence-learned.json`，按组件/版本聚合漏洞模式）与 payload 学习（`runtime/state/payload-learned.json`）在 Host 终态自动执行；批准后 `cve_lookup`/`payload_generate`/工作台引导可复用，统一在“设置 > 情报治理”审核。
+- 触发与去留：探针与学习在报告生成前自动执行（按运行去重）；模型连续多轮自主确认后按去留指标移除对应探针，避免规则膨胀。
 
 ## 7. 关键设计亮点
 
