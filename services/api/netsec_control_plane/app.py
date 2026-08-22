@@ -36904,8 +36904,11 @@ def _host_run_capability_probe_pass(
     # setup/install style tokens only. Exact paths come from observed index
     # hrefs and events, which are the first candidate source.
     _GENERIC_CLASS_SUFFIXES = {
-        "weak_session": ("weak", "weak_session", "session", "sessions"),
-        "dom_xss": ("xss_d", "dom", "dom_xss"),
+        # Common language-level module names (not per-target profile aliases):
+        # observed index hrefs are the first source; these only backfill
+        # well-known generic naming conventions.
+        "weak_session": ("weak", "weak_id", "weak_session", "weak_session_ids", "session", "sessions"),
+        "dom_xss": ("xss_d", "xss-d", "dom", "dom_xss"),
         "setup_unauth": ("setup", "install", "setup.php", "install.php"),
     }
     for key, suffixes in _GENERIC_CLASS_SUFFIXES.items():
