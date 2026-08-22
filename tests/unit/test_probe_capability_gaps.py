@@ -103,6 +103,48 @@ def test_dom_probe_template_requires_authenticated_session():
     assert "browser_verify" in template
 
 
+def test_sqli_row_readback_confirms_from_union_output():
+    from netsec_control_plane.evidence_signals import collect_signal_findings
+
+    class _Ev:
+        payload = {
+            "tool_result_envelopes": [
+                {
+                    "tool_id": "kali_bash_exec",
+                    "command": "curl .../sqli/?id=1 UNION SELECT user,password FROM users-- -",
+                    "summary": "First name: admin\nSurname: 5f4dcc3b5aa765d61d8327deb882cf99\nFirst name: gordonb\nSurname: e99a18c428cb38d5f260853678922e03",
+                    "request_arguments": {"url": "http://x/sqli/?id=1"},
+                    "evidence_refs": [{"evidence_id": "ev_sqli_1"}],
+                    "artifact_refs": [],
+                }
+            ]
+        }
+
+    found = collect_signal_findings((_Ev(),))
+    assert any(f["signal"] == "sqli" for f in found)
+
+
+def test_sqli_row_readback_verdict_marker_confirms():
+    from netsec_control_plane.evidence_signals import collect_signal_findings
+
+    class _Ev:
+        payload = {
+            "tool_result_envelopes": [
+                {
+                    "tool_id": "kali_bash_exec",
+                    "command": "curl http://x/sqli/?id=1",
+                    "summary": "SQLI_ROW_READBACK_CONFIRMED rows=2",
+                    "request_arguments": {"url": "http://x/sqli/?id=1"},
+                    "evidence_refs": [{"evidence_id": "ev_sqli_2"}],
+                    "artifact_refs": [],
+                }
+            ]
+        }
+
+    found = collect_signal_findings((_Ev(),))
+    assert any(f["signal"] == "sqli" for f in found)
+
+
 def test_setup_unauth_not_misclassified_as_auth():
     from netsec_control_plane.agent_worker_runner import _proof_channel_module_key
     from netsec_control_plane.evidence_signals import _module_key

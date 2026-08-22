@@ -25,6 +25,10 @@ _SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
             re.compile(r"error-based", re.I),
             re.compile(r"union-based", re.I),
             re.compile(r"back-end dbms", re.I),
+            # SQL row readback (e.g. UNION SELECT extracting user rows):
+            # generic credential-row markers, not target-specific labels.
+            re.compile(r"union[\s\S]{0,500}(?:first name|surname|username|user name)[\s\S]{0,200}(?:password|passwd|\b[0-9a-f]{32}\b)", re.I),
+            re.compile(r"(?:first name|surname|username|user name)[^\n]{0,60}:?[^\n]{0,120}[0-9a-f]{32}", re.I),
         ),
         "url_hint": ("sqli",),
         "category": "sqli",
@@ -293,6 +297,7 @@ _SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
 _VERDICT_MARKERS: dict[str, str | None] = {
     "SQLI_CONFIRMED": "sqli",
     "SQLI_PRESENT": "sqli",
+    "SQLI_ROW_READBACK_CONFIRMED": "sqli",
     "BLIND_SQLI_CONFIRMED": "sqli_blind",
     "REFLECTED_XSS_CONFIRMED": "xss_reflected",
     "STORED_XSS_CONFIRMED": "xss_stored",
