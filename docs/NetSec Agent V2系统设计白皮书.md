@@ -181,7 +181,7 @@ sequenceDiagram
 
 | 阶段 | 系统动作 | 关键约束 |
 | --- | --- | --- |
-| 图推进/物化 | daemon 或 operator 触发 graph:run；把节点意图物化为真实 runtime task（ready/waiting_user），按 dedupe_key 幂等 | 节点上限；人工门节点不物化为 ready |
+| 图推进/物化 | daemon 或 operator 触发 graph:run；把节点意图物化为真实 r untime task（ready/waiting_user），按 dedupe_key 幂等 | 节点上限；人工门节点不物化为 ready |
 | 调度认领 | pool 策略 → reap → 快照过滤 → 签发 lease → task_leased 事件 | TTL、owner、并行上限；策略不可读时 fail-closed 跳过整个 engagement |
 | 上下文组装 | 控制面拼 scope/资产/事件/角色/知识/技能/工具目录；worker 取 compact envelope | 单飞锁、TTL；分面预算 |
 | 模型路由 | 按角色 profile 取模型；主/fallback/replay/dry-run | 超时上限 |
@@ -674,8 +674,7 @@ MCP 是外部能力边界，接入与治理路线：
 | `evidence_judge` | Evidence Judge | 等级校准、降级、修复或接受 |
 | `skill_distiller` | Skill Distiller | 测试经验草稿 |
 | `report_recovery` | Supervisor/Report | 报告生命周期、恢复信息和终态 |
-| 
-eport_writer | Report Writer | 基于证据 Dossier 生成测试结果报告与过程审计报告，证据校验防编造 |
+| `eport_writer` | Report Writer | 基于证据 Dossier 生成测试结果报告与过程审计报告，证据校验防编造 |
 
 图在同一线程上以 Worker 代际为单位推进；服务处理器异常会保留 `handler_mode` 审计信息，路由据此停留在失败节点而不是跳转。
 
