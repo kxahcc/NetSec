@@ -43,6 +43,8 @@ NetSec Agent V2 是面向授权安全测试的长任务 Agent 平台。核心目
 | 多角色、子 Agent、并行与看板如何协作 | 第 10 章 编排与协作 |
 | 风险、RoE 与人工门禁如何约束动作 | 第 9 章、第 13 章 |
 | 长任务如何恢复、分支与备份 | 第 17 章 持久化、恢复与分支 |
+| 上下文如何分层、记忆如何存储与重建 | 第 12 章（12.3 / 12.4）、第 17 章 |
+| 工具执行的安全边界、沙箱与人工审核 | 第 13 章、第 20 章 |
 | 开发层技术栈、部署形态与数据存储 | 第 22 章 开发层架构与部署形态 |
 | 登录、用户管理与多租户隔离 | 第 23 章 用户认证与多租户隔离 |
 
@@ -842,6 +844,25 @@ LiteLLM 是统一模型后端依赖。模型配置维度：
 | 8 | 通道状态紧凑摘要 | 外部化记忆 | shared blockers/难度/推荐 |
 | 9 | token/检索/超时预算 | 资源约束 | 硬上限 |
 
+### 12.4 上下文数据的分层存储与重建
+
+模型上下文是系统数据的“有界投影”，不是唯一存储。进入上下文的部分（系统指令、工具目录、任务书、事件增量、通道摘要、预算）每帧重新组装；不进入上下文的部分（原始工具输出、完整事件账本、图执行状态、运行时状态、审计记录）持久化在权威存储中，按需读取或重建。分层与存储位置如下：
+
+| 数据域 | 进入上下文的形式 | 权威存储 | 用途与生命周期 |
+| --- | --- | --- | --- |
+| 系统指令与工具目录 | 字节稳定前缀（缓存友好） | 代码与配置派生，不单独落库 | 每帧固定注入；工具目录变化时重建缓存 |
+| 任务与授权 | Scope / RoE / 阶段目标紧凑字段 | 控制面库 `control_plane_engagements`、`control_plane_assets`（SQLite 默认 / PostgreSQL 生产） | 每帧读取权威投影，只读 |
+| 对话与执行事件 | 最近消息 + 有界压缩摘要（conversation memory） | 控制面库 `control_plane_events`（append-only 事件账本）+ 单 run `session/transcript.jsonl` | 跨 claim 不携带历史消息，由事件账本与 checkpoint 重建 |
+| 图执行状态 | 节点 / checkpoint 摘要 | `runtime/state/langgraph-checkpoints.sqlite3`（生产可切 PostgreSQL） | Resume / Fork / Continue；跨重启恢复 |
+| 原始工具输出与证据 | ToolResultEnvelope：preview / key_facts / findings + `artifact_uri`，不嵌原文 | `artifacts/runs/<run_id>/`：`timeline.jsonl`、`artifact-index.jsonl`、`evidence/`、`session/` | 模型需要细节时经 `resource_read` 按需读取；审计与报告引用 artifact |
+| 通道与运行状态 | 通道状态紧凑摘要（shared blockers / 难度 / 推荐） | `runtime/state/channel-journal.json`，以及 `canaries.json`、`web-traffic.json`、`browser-sessions.json`、`poc-contracts.json`、`stage-gates.json`、`roe.json` 等 | 外部化记忆；可由事件账本重建 |
+| 学习与情报 | `cve_lookup` / `payload_generate` 返回建议 | `runtime/state/cve-intel.json`、`payload-learned.json`、`evidence-learned.json`、`learning-loop.json` | 学习闭环读写，人工审核后生效 |
+| 治理与审计 | 工具执行前后由 PolicyEngine 校验，事件留痕 | 控制面事件账本 + `runtime/state/governance-audit.jsonl`、`auth-audit.jsonl` | 不可变审计链，UI 与报告查询来源 |
+| 配置与密钥 | 密钥绝不进入上下文；配置以默认值 + 运行时覆盖注入 | `runtime/config/*.json`；`runtime/secrets/*.env`（master key 加密） | 配置变更快照与回滚；密钥轮换审计 |
+| 知识 / 图谱 | Knowledge citation（`evidence_eligible=false`） | PostgreSQL + pgvector（生产）/ SQLite 降级；`knowledge/objects`；Neo4j 或 SQL 图谱 | 检索按需注入，不随任务复制 |
+
+重建原则：权威事件账本、checkpoint 与运行时状态是事实，模型上下文是每帧可重建的投影；跨 claim 不携带历史消息。压缩摘要、conversation memory、通道摘要都从权威存储派生，任何缓存丢失都可以重建，不造成任务状态丢失。
+
 ## 13. 风险、Scope 与人工审核
 
 系统只保留三种风险模式：
@@ -976,6 +997,21 @@ Checkpoint 用于恢复同一任务，Skill 用于在新任务中复用方法，
 
 需要备份的权威数据包括 PostgreSQL 数据、Knowledge 原始对象、运行 Evidence 与最终 artifact、已发布 Experience Skills、`runtime/config` 与 `runtime/secrets`。OpenSearch 和 Neo4j 是可重建投影，但生产使用仍应配置快照和恢复流程。
 
+### 17.1 权威数据与可重建投影的存储映射
+
+| 数据域 | 权威存储 | 是否可重建 | 说明 |
+| --- | --- | --- | --- |
+| 控制面领域对象与事件账本 | `runtime/state/netsec-control-plane.sqlite3`（SQLite，WAL）/ PostgreSQL | 否（权威） | engagement、资产、审批、Host run、Web 评估，以及全部事件（模型调用、工具调用、Gate、审计、状态推进） |
+| LangGraph 图执行状态 | `runtime/state/langgraph-checkpoints.sqlite3`（生产可切 PostgreSQL） | 否（执行现场） | Checkpoint / Resume / Fork 的持久状态 |
+| 单 run 会话与证据 | `artifacts/runs/<run_id>/session/`、`timeline.jsonl`、`artifact-index.jsonl`、`evidence/` | 否（原始证据） | transcript、checkpoints、snapshots、context、llm-usage、原始 artifact |
+| 运行时 JSON 状态 | `runtime/state/*.json` | 可由事件账本重建 | channel-journal、canaries、web-traffic、browser-sessions、poc-contracts、roe、stage-gates、cve-intel、payload-learned、evidence-learned、learning-loop、action-governance、api-contracts、spa-snapshots、subagent-consistency、hooks、schedules、notifications、capability-telemetry 等 |
+| 审计与通知记录 | `runtime/state/auth-audit.jsonl`、`governance-audit.jsonl`、`notifications-outbox.jsonl` | 否（不可变审计） | append-only |
+| 配置与密钥 | `runtime/config/*.json`；`runtime/secrets/*.env`（master key 加密） | 否 | 仓库只读默认值 + 运行时覆盖 |
+| 知识文档与向量 | PostgreSQL + pgvector（生产）/ SQLite 降级；`knowledge/objects` 或 S3 | 索引可重建，原始文档权威 | OpenSearch / Neo4j 是可重建投影 |
+| 已发布 Experience Skills | `runtime/approved-skills/` | 否 | 程序性记忆，人工审核发布 |
+
+备份范围 = 权威列 + 原始证据 + 配置与密钥；所有“可重建”列只承担加速与检索，不参与任务事实恢复。
+
 ## 18. Web 产品结构
 
 | 页面 | 用户任务 |
@@ -1001,21 +1037,42 @@ Checkpoint 用于恢复同一任务，Skill 用于在新任务中复用方法，
 | `configs/tool-registry.yaml` | 只读原生工具契约 |
 | `runtime/config/` | Web 保存的系统、模型和 MCP 当前配置 |
 | `runtime/secrets/` | 数据库、模型、MCP 和集成密钥 |
-| `runtime/state/` | SQLite fallback、通道状态、Canary、流量、浏览器会话、PoC、治理、CVE、阶段门、RoE、遥测、学习推荐等运行时状态 |
+| `runtime/state/` | SQLite fallback、通道状态、Canary、流量、浏览器会话、PoC、治理、CVE、阶段门、RoE、遥测、学习推荐等运行时状态（存储映射见 17.1） |
 
 Web 不改写仓库内默认配置。数据库、Embedding、搜索、图谱和对象存储属于重启生效配置；保存后由 UI 明确提示受控重启和必要的 reindex。正常部署不要求用户在每次启动前手工 export 大量环境变量。
 
-## 20. 安全边界
+## 20. 安全边界与执行沙箱
+
+安全边界分为两层：逻辑级边界默认始终生效，OS 级 Docker 沙箱是可选增强；一次性 PoC 沙箱是内置的独立执行边界。
+
+### 20.1 逻辑级边界（默认始终生效）
 
 - 目标必须来自用户明确输入或经用户批准的候选资产；真实目标必须绑定 RoE。
-- Scope 与 RoE 约束在工具执行前再次校验，不能只依赖 Prompt。
-- 密钥不写入 Git、不进入模型上下文、不透传给无关 MCP。
-- 原始工具输出和 Evidence 按目标、Mission、Host Run 隔离。
+- Scope 与 RoE 约束在工具执行前再次校验（ScopeGuard / PolicyEngine），不能只依赖 Prompt。
+- 三种风险模式（safe / manual_review / open_mode）；破坏性指数 0–4，写/利用动作有补偿动作与回滚审计，越界动作在平台层拒绝。
 - Human Gate 是一次性、可审计且可恢复的决定。
+- 密钥不写入 Git、不进入模型上下文、不透传给无关 MCP。
 - Knowledge 与 observation 严格区分；模型自述不作为证据。
 - Skill 不携带客户目标、凭据、原始 Evidence 或会话转录。
-- 写/利用动作有破坏性指数、补偿动作与回滚审计；越界动作在平台层拒绝。
-- Web/API 默认只监听回环地址，首次 Kali 部署通过 SSH tunnel 访问。
+- 原始工具输出和 Evidence 按目标、Mission、Host Run 隔离；`resource_read` 拒绝跨 run 读取。
+- Web/API 默认只监听回环地址，首次 Kali 部署通过 SSH tunnel 访问；非回环绑定强制认证（fail-closed）。
+
+### 20.2 OS 级 Docker 沙箱（可选，默认关闭）
+
+- 开关：环境变量 `NETSEC_TOOL_SANDBOX=off|auto|docker`，默认 `off`（仅逻辑级门控）。
+- 可沙箱工具：`local_shell_command`、`target_shell_command`、`python_probe_runner`；`kali_bash_exec` 是持久 Kali shell，在 `docker|auto` 模式下被拒绝，需改用 Docker 包裹的单次命令工具或关闭沙箱模式。
+- 触发条件：工具 risk 为 high/critical，或声明 requires_policy_decision / requires_human_gate。
+- 执行形态：`docker run --rm --network none --read-only --tmpfs /tmp -w /work -v {工作目录}:/work debian:stable-slim <命令>`。容器内无网络、rootfs 只读、`/tmp` 为 tmpfs；工作目录以读写挂载，保证证据产物仍落在 run 目录。
+- 无 Docker 后端时回退本地执行并记录 warning（逻辑级门控仍然生效）。
+- 默认关闭的原因：Kali 控制面正常运行依赖 `kali_bash_exec` 直接执行（工具链依赖宿主机）；开启 Docker 模式前需要准备 `debian:stable-slim` 镜像，并确认编排不再使用持久 shell 执行高危命令。
+
+### 20.3 一次性 PoC 沙箱
+
+`poc_sandbox_run` 提供独立的一次性执行边界：在 run 目录下创建 `poc-sandbox/<name>-<uuid>`，写入 `main.py` 与 `inputs.json`，有界超时执行，结束后清理；路径越界被拒绝。它用于验证单条 PoC，不承担整个测试流程的隔离。
+
+### 20.4 浏览器与外部服务的边界
+
+浏览器工具不提供独立 OS 级浏览器沙箱进程，采用持久会话 + 完整审计；SPA snapshot 与 HTTP exchange 落为证据。MCP 与外部连接器按服务器级批准、密钥白名单与离线替代隔离（见 8.3 与 16 章）。
 
 ## 21. 工程验证策略
 
@@ -1067,11 +1124,17 @@ Windows 验证可以证明工程结构和理论流程收口，但不能替代 Ka
 | 数据 | 方案 | 说明 |
 | --- | --- | --- |
 | 控制面权威状态 | SQLite（默认，WAL）/ PostgreSQL（生产） | `runtime/state/netsec-control-plane.sqlite3`；覆盖 engagement、资产、审批、事件账本、Host run、Web 评估 |
-| 运行时状态 | JSON 文件 | `runtime/config`、`runtime/state`、`runtime/secrets`；按 engagement 键组织 |
+| 图执行状态 | SQLite / PostgreSQL LangGraph checkpointer | `runtime/state/langgraph-checkpoints.sqlite3`（默认）；生产可切 PostgreSQL |
+| 单 run 会话与证据 | 本地文件系统 | `artifacts/runs/<run_id>/`：`session/`（transcript、checkpoints、snapshots、context、llm-usage）、`timeline.jsonl`、`artifact-index.jsonl`、`evidence/` |
+| 运行时状态 | JSON / JSONL 文件 | `runtime/state/*.json`（channel-journal、canaries、web-traffic、browser-sessions、poc-contracts、roe、stage-gates、CVE/学习等）与 `*.jsonl`（auth-audit、governance-audit、notifications-outbox）；按 engagement 键组织 |
+| 配置与密钥 | JSON + 加密文件 | `runtime/config/*.json`；`runtime/secrets/*.env`（master key 加密） |
 | 知识文档/向量 | PostgreSQL + pgvector（生产）/ SQLite 降级 | 文档→切片→embedding→重排；OpenSearch 提供 BM25（可选） |
 | 知识图谱 | Neo4j（可选）/ SQL 权威图谱（默认降级） | LLM 抽取实体/关系，候选审核后入库 |
 | 对象存储 | 本地 `knowledge/objects` 或 S3 兼容 | 原始文档与二进制 |
+| 已发布 Experience Skills | 本地 `runtime/approved-skills/` | 审核发布后的程序性记忆 |
 | 认证数据 | 同一控制面数据库 | `auth_users`、`auth_refresh_tokens`；`runtime/secrets/auth-secret.key` 为签名密钥 |
+
+完整存储映射与备份范围见 17.1。
 
 ### 22.4 部署形态
 
