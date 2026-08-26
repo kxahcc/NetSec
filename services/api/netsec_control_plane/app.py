@@ -299,26 +299,12 @@ from .subagent_profile_config import (
     LocalSubagentProfileConfigStore,
 )
 from .test_identities import (
-    TestIdentityCreateRequest,
-    TestIdentityListResponse,
-    TestIdentityMutationResponse,
-    TestIdentityReadRequest,
-    TestIdentityReadResponse,
     TestIdentityStore,
 )
 from .channel_journal import (
-    ChannelJournalEntryResponse,
-    ChannelJournalListResponse,
-    ChannelJournalRecordRequest,
-    ChannelJournalRecordResponse,
     ChannelJournalStore,
-    journal_summary_payload,
 )
 from .canary_validation import (
-    CanaryCreateRequest,
-    CanaryListResponse,
-    CanaryMutationResponse,
-    CanaryObserveRequest,
     CanaryStore,
 )
 from .web_traffic import (
@@ -326,21 +312,10 @@ from .web_traffic import (
     url_allowed_by_scope,
 )
 from .poc_contracts import (
-    PoCContract,
-    PoCCreateRequest,
-    PoCListResponse,
     PoCStore,
-    PoCVerifyRequest,
-    PoCVerifyResponse,
-    verify_poc_response,
 )
 from .browser_sessions import (
-    BrowserSessionCreateRequest,
-    BrowserSessionListResponse,
-    BrowserSessionMutationResponse,
-    BrowserSessionObserveRequest,
     BrowserSessionStore,
-    detect_challenge,
 )
 from .evidence_diff import (
     EvidenceDiffCompareRequest,
@@ -349,14 +324,7 @@ from .evidence_diff import (
     recheck_artifact,
 )
 from .action_governance import (
-    ActionClassification,
-    ActionClassifyRequest,
     ActionGovernanceStore,
-    ActionListResponse,
-    ActionMutationResponse,
-    ActionRegisterRequest,
-    ActionRollbackRequest,
-    classify_action,
 )
 from .cve_intel import (
     CveIntelStore,
@@ -371,11 +339,7 @@ from .zap_bridge import (
     zap_status_percent,
 )
 from .api_contracts import (
-    ApiContract,
-    ApiContractImportRequest,
-    ApiContractListResponse,
     ApiContractStore,
-    plan_api_workorders,
 )
 from .payload_generator import (
     PayloadRequest,
@@ -394,23 +358,15 @@ from .proxy_bridge import (
     ProxyStartRequest,
 )
 from .stage_gates import (
-    StageGateEvaluateRequest,
-    StageGateListResponse,
-    StageGateResult,
     StageGateStore,
-    evaluate_stage_gate,
 )
 from .roe import (
-    RoECheckRequest,
-    RoECheckResult,
     RoECreateRequest,
-    RoEResponse,
     RoEStore,
 )
 from .capability_telemetry import CapabilityTelemetryStore
 from .channel_graph import build_channel_graph
 from .learning_loop import (
-    DEFAULT_SKILL_CATALOG,
     LearningLoopStore,
     build_learning_recommendations,
 )
@@ -420,9 +376,6 @@ from .subagent_consistency import (
     check_agent_consistency,
 )
 from .spa_snapshot import (
-    SpaSnapshot,
-    SpaSnapshotCreateRequest,
-    SpaSnapshotListResponse,
     SpaSnapshotStore,
 )
 from .stage2_readiness import (
@@ -494,6 +447,19 @@ from .route_engagements_agent_actions import register_engagement_agent_actions_r
 from .route_engagements_attack_chains import register_engagement_attack_chain_routes
 from .route_engagements_web_traffic import register_engagement_web_traffic_routes
 from .route_engagements_conversation_memory import register_engagement_conversation_memory_routes
+from .route_engagements_pocs import register_engagement_poc_routes
+from .route_engagements_browser_sessions import register_engagement_browser_session_routes
+from .route_engagements_actions import register_engagement_action_routes
+from .route_engagements_learning import register_engagement_learning_routes
+from .route_engagements_test_identities import register_engagement_test_identity_routes
+from .route_engagements_roe import register_engagement_roe_routes
+from .route_engagements_spa_snapshots import register_engagement_spa_snapshot_routes
+from .route_engagements_api_contracts import register_engagement_api_contract_routes
+from .route_engagements_stage1 import register_engagement_stage1_routes
+from .route_engagements_agent_context import register_engagement_agent_context_routes
+from .route_engagements_channel_journal import register_engagement_channel_journal_routes
+from .route_engagements_canaries import register_engagement_canary_routes
+from .route_engagements_stage_gates import register_engagement_stage_gate_routes
 
 logger = logging.getLogger("netsec.control_plane")
 
@@ -9397,15 +9363,7 @@ def create_app(
             events=active_store.list_events(engagement_id),
         )
 
-    @app.get("/engagements/{engagement_id}/stage1/recommendations", response_model=Stage1RecommendationResponse)
-    def get_stage1_recommendations(engagement_id: str) -> Stage1RecommendationResponse:
-        active_store.get_engagement(engagement_id)
-        return _build_stage1_recommendations(active_store, engagement_id)
 
-    @app.get("/engagements/{engagement_id}/stage1/correlations", response_model=Stage1CorrelationResponse)
-    def get_stage1_correlations(engagement_id: str) -> Stage1CorrelationResponse:
-        active_store.get_engagement(engagement_id)
-        return _build_stage1_correlations(active_store, engagement_id)
 
     @app.post(
         "/engagements/{engagement_id}/asset-graph:sync-neo4j",
@@ -10317,50 +10275,7 @@ def create_app(
         )
         return context.tool_catalog
 
-    @app.post("/engagements/{engagement_id}/agent-context", response_model=AgentContextResponse)
-    def build_agent_context(engagement_id: str, request: AgentContextRequest) -> AgentContextResponse:
-        return _build_agent_context_response(
-            engagement_id,
-            request,
-            store=active_store,
-            model_config_store=active_model_config_store,
-            skill_registry=active_skill_registry,
-            knowledge_registry=active_knowledge_registry,
-            knowledge_sql_store=active_knowledge_sql_store,
-            knowledge_embedding_provider=active_knowledge_embedding_provider,
-            knowledge_catalog_store=active_knowledge_catalog_store,
-            tools_path=active_settings.tools_path,
-            mcp_servers_path=active_mcp_connector_store.catalog_path(),
-        )
 
-    @app.get("/engagements/{engagement_id}/agent-context/preflight", response_model=AgentContextResponse)
-    def build_agent_context_preflight(
-        engagement_id: str,
-        agent_role: Literal["auto", "supervisor", "web_asset_intelligence", "host_pentest"] = "auto",
-        asset_ids: tuple[str, ...] = Query(default=()),
-        host_run_id: str | None = None,
-    ) -> AgentContextResponse:
-        return _build_agent_context_response(
-            engagement_id,
-            AgentContextRequest(
-                agent_role=agent_role,
-                asset_ids=asset_ids,
-                host_run_id=host_run_id,
-                explicit_goal="Read-only Agent Context preflight for Worker Pool or Host runtime startup.",
-                max_knowledge_hits=1,
-                include_untrusted_knowledge=True,
-                include_expired_knowledge=False,
-            ),
-            store=active_store,
-            model_config_store=active_model_config_store,
-            skill_registry=active_skill_registry,
-            knowledge_registry=active_knowledge_registry,
-            knowledge_sql_store=active_knowledge_sql_store,
-            knowledge_embedding_provider=active_knowledge_embedding_provider,
-            knowledge_catalog_store=active_knowledge_catalog_store,
-            tools_path=active_settings.tools_path,
-            mcp_servers_path=active_mcp_connector_store.catalog_path(),
-        )
 
     @app.post("/engagements/{engagement_id}/resources:read", response_model=ToolResourceReadResponse)
     def read_agent_resource(
@@ -10564,303 +10479,6 @@ def create_app(
         )
         return response
 
-    @app.get("/engagements/{engagement_id}/test-identities", response_model=TestIdentityListResponse)
-    def list_test_identities(engagement_id: str) -> TestIdentityListResponse:
-        active_store.get_engagement(engagement_id)
-        identities = tuple(item.redacted() for item in active_test_identity_store.list(engagement_id))
-        return TestIdentityListResponse(
-            engagement_id=engagement_id,
-            identities=identities,
-            count=len(identities),
-        )
-
-    @app.post("/engagements/{engagement_id}/test-identities", response_model=TestIdentityMutationResponse)
-    def create_test_identity(
-        engagement_id: str,
-        request: TestIdentityCreateRequest,
-    ) -> TestIdentityMutationResponse:
-        active_store.get_engagement(engagement_id)
-        record = active_test_identity_store.create(engagement_id, request)
-        event = active_store.append_event(
-            engagement_id,
-            event_type="test_identity.created",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.test_identity_event/1",
-                "identity_id": record.identity_id,
-                "label": record.label,
-                "kind": record.kind,
-                "target": record.target,
-                "username": record.username,
-                "has_secret": bool(record.secret),
-            },
-        )
-        return TestIdentityMutationResponse(
-            identity_id=record.identity_id,
-            status=record.status,
-            event=event.model_dump(mode="json"),
-        )
-
-    @app.post(
-        "/engagements/{engagement_id}/test-identities:read",
-        response_model=TestIdentityReadResponse,
-    )
-    def read_test_identity(
-        engagement_id: str,
-        request: TestIdentityReadRequest,
-    ) -> TestIdentityReadResponse:
-        active_store.get_engagement(engagement_id)
-        record = None
-        if request.identity_id.strip():
-            record = active_test_identity_store.get(engagement_id, request.identity_id.strip())
-        elif request.label.strip():
-            record = next(
-                (
-                    item
-                    for item in active_test_identity_store.list(engagement_id)
-                    if item.label == request.label.strip()
-                ),
-                None,
-            )
-        if record is None or record.status != "active":
-            raise ContractViolation("test identity not found or revoked")
-        event = active_store.append_event(
-            engagement_id,
-            event_type="test_identity.read",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.test_identity_event/1",
-                "identity_id": record.identity_id,
-                "label": record.label,
-                "reason": request.reason,
-            },
-        )
-        return TestIdentityReadResponse(
-            identity=record.model_dump(mode="json"),
-            event=event.model_dump(mode="json"),
-        )
-
-    @app.post(
-        "/engagements/{engagement_id}/test-identities/{identity_id}:revoke",
-        response_model=TestIdentityMutationResponse,
-    )
-    def revoke_test_identity(
-        engagement_id: str,
-        identity_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-    ) -> TestIdentityMutationResponse:
-        active_store.get_engagement(engagement_id)
-        record = active_test_identity_store.revoke(engagement_id, identity_id, actor_id)
-        if record is None:
-            raise ContractViolation("test identity not found")
-        event = active_store.append_event(
-            engagement_id,
-            event_type="test_identity.revoked",
-            actor=actor_id,
-            payload={
-                "schema_version": "netsec.test_identity_event/1",
-                "identity_id": identity_id,
-                "label": record.label,
-            },
-        )
-        return TestIdentityMutationResponse(
-            identity_id=identity_id,
-            status=record.status,
-            event=event.model_dump(mode="json"),
-        )
-
-    @app.get(
-        "/engagements/{engagement_id}/channel-journal",
-        response_model=ChannelJournalListResponse,
-    )
-    def list_channel_journal(
-        engagement_id: str,
-        kind: str | None = Query(default=None, pattern="^(web|host)$"),
-        status: str | None = Query(default=None, pattern="^(open|in_progress|validated|rejected|deferred|done)$"),
-    ) -> ChannelJournalListResponse:
-        active_store.get_engagement(engagement_id)
-        entries = tuple(
-            entry
-            for entry in active_channel_journal_store.list(engagement_id)
-            if (kind is None or entry.kind == kind)
-            and (status is None or entry.status == status)
-        )
-        return ChannelJournalListResponse(
-            engagement_id=engagement_id,
-            entries=tuple(entry.model_dump(mode="json") for entry in entries),
-            count=len(entries),
-            summary=journal_summary_payload(
-                entries,
-                skill_catalog=DEFAULT_SKILL_CATALOG,
-            ),
-        )
-
-    @app.get(
-        "/engagements/{engagement_id}/channel-journal/{channel_id}",
-        response_model=ChannelJournalEntryResponse,
-    )
-    def get_channel_journal_entry(engagement_id: str, channel_id: str) -> ChannelJournalEntryResponse:
-        active_store.get_engagement(engagement_id)
-        entry = active_channel_journal_store.get(engagement_id, channel_id)
-        if entry is None:
-            raise ContractViolation("channel journal entry not found")
-        return ChannelJournalEntryResponse(
-            engagement_id=engagement_id,
-            entry=entry.model_dump(mode="json"),
-        )
-
-    @app.post(
-        "/engagements/{engagement_id}/channel-journal:record",
-        response_model=ChannelJournalRecordResponse,
-    )
-    def record_channel_journal_entry(
-        engagement_id: str,
-        request: ChannelJournalRecordRequest,
-    ) -> ChannelJournalRecordResponse:
-        active_store.get_engagement(engagement_id)
-        entry = active_channel_journal_store.ensure(
-            engagement_id,
-            channel_id=request.channel_id,
-            kind=request.kind,
-            label=request.label,
-            target=request.target,
-            finding_id=request.finding_id,
-            priority=request.priority,
-        )
-        updated = active_channel_journal_store.set_verdict(
-            engagement_id,
-            entry.channel_id,
-            verdict=request.verdict,
-            summary=request.summary,
-            evidence_ref_ids=request.evidence_ref_ids,
-            next_action=request.next_action,
-        )
-        final = updated or entry
-        active_store.append_event(
-            engagement_id,
-            event_type="channel_journal.recorded",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.channel_journal_event/1",
-                "channel_id": final.channel_id,
-                "kind": final.kind,
-                "target": final.target,
-                "finding_id": final.finding_id,
-                "verdict": final.verdict,
-                "status": final.status,
-                "attempt_count": len(final.attempts),
-                "next_action": final.next_action,
-            },
-        )
-        threading.Thread(
-            target=_regenerate_learning_recommendations,
-            args=(engagement_id, "channel_journal_auto"),
-            name=f"learning-refresh-{str(engagement_id)[-10:]}",
-            daemon=True,
-        ).start()
-        return ChannelJournalRecordResponse(
-            engagement_id=engagement_id,
-            channel_id=final.channel_id,
-            entry=final.model_dump(mode="json"),
-        )
-
-    @app.get("/engagements/{engagement_id}/canaries", response_model=CanaryListResponse)
-    def list_canaries(engagement_id: str) -> CanaryListResponse:
-        active_store.get_engagement(engagement_id)
-        canaries = tuple(record.model_dump(mode="json") for record in active_canary_store.list(engagement_id))
-        return CanaryListResponse(
-            engagement_id=engagement_id,
-            canaries=canaries,
-            count=len(canaries),
-        )
-
-    @app.post("/engagements/{engagement_id}/canaries:create", response_model=CanaryMutationResponse)
-    def create_canary(
-        engagement_id: str,
-        request: CanaryCreateRequest,
-    ) -> CanaryMutationResponse:
-        active_store.get_engagement(engagement_id)
-        record = active_canary_store.create(engagement_id, request)
-        active_store.append_event(
-            engagement_id,
-            event_type="canary.created",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.canary_event/1",
-                "canary_id": record.canary_id,
-                "kind": record.kind,
-                "target": record.target,
-                "channel_id": record.channel_id,
-                "purpose": record.purpose,
-                "expected_locations": list(record.expected_locations),
-            },
-        )
-        return CanaryMutationResponse(
-            engagement_id=engagement_id,
-            canary_id=record.canary_id,
-            status=record.status,
-            canary=record.model_dump(mode="json"),
-        )
-
-    @app.post("/engagements/{engagement_id}/canaries:observe", response_model=CanaryMutationResponse)
-    def observe_canary(
-        engagement_id: str,
-        request: CanaryObserveRequest,
-    ) -> CanaryMutationResponse:
-        active_store.get_engagement(engagement_id)
-        primary, matches = active_canary_store.observe(engagement_id, request)
-        if primary is None:
-            raise ContractViolation("no active canary matched")
-        for match in matches:
-            active_store.append_event(
-                engagement_id,
-                event_type="canary.observed",
-                actor=request.actor_id,
-                payload={
-                    "schema_version": "netsec.canary_event/1",
-                    "canary_id": match["canary_id"],
-                    "location": match["location"],
-                    "status": match["status"],
-                    "seen_channels": match["seen_channels"],
-                    "evidence_ref_id": request.evidence_ref_id,
-                },
-            )
-        return CanaryMutationResponse(
-            engagement_id=engagement_id,
-            canary_id=primary.canary_id,
-            status=primary.status,
-            canary=primary.model_dump(mode="json"),
-            matches=matches,
-        )
-
-    @app.post(
-        "/engagements/{engagement_id}/canaries/{canary_id}:expire",
-        response_model=CanaryMutationResponse,
-    )
-    def expire_canary(
-        engagement_id: str,
-        canary_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-    ) -> CanaryMutationResponse:
-        active_store.get_engagement(engagement_id)
-        record = active_canary_store.expire(engagement_id, canary_id, actor_id)
-        if record is None:
-            raise ContractViolation("canary not found")
-        active_store.append_event(
-            engagement_id,
-            event_type="canary.expired",
-            actor=actor_id,
-            payload={
-                "schema_version": "netsec.canary_event/1",
-                "canary_id": canary_id,
-            },
-        )
-        return CanaryMutationResponse(
-            engagement_id=engagement_id,
-            canary_id=canary_id,
-            status=record.status,
-            canary=record.model_dump(mode="json"),
-        )
 
 
 
@@ -10870,370 +10488,29 @@ def create_app(
 
 
 
-    @app.get("/engagements/{engagement_id}/pocs", response_model=PoCListResponse)
-    def list_poc_contracts(engagement_id: str) -> PoCListResponse:
-        active_store.get_engagement(engagement_id)
-        pocs = tuple(
-            poc.model_dump(mode="json") for poc in active_poc_store.list(engagement_id)
-        )
-        return PoCListResponse(
-            engagement_id=engagement_id,
-            pocs=pocs,
-            count=len(pocs),
-        )
 
-    @app.post("/engagements/{engagement_id}/pocs", response_model=PoCContract)
-    def create_poc_contract(
-        engagement_id: str,
-        request: PoCCreateRequest,
-    ) -> PoCContract:
-        active_store.get_engagement(engagement_id)
-        poc = active_poc_store.create(engagement_id, request)
-        active_store.append_event(
-            engagement_id,
-            event_type="poc_contract.created",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.poc_event/1",
-                "poc_id": poc.poc_id,
-                "channel_id": poc.channel_id,
-                "title": poc.title,
-                "tool": poc.tool,
-                "canary_id": poc.success_criteria.canary_id,
-            },
-        )
-        return poc
 
-    @app.get(
-        "/engagements/{engagement_id}/pocs/{poc_id}",
-        response_model=PoCContract,
-    )
-    def get_poc_contract(engagement_id: str, poc_id: str) -> PoCContract:
-        active_store.get_engagement(engagement_id)
-        poc = active_poc_store.get(engagement_id, poc_id)
-        if poc is None:
-            raise ContractViolation("poc contract not found")
-        return poc
 
-    @app.post(
-        "/engagements/{engagement_id}/pocs/{poc_id}:verify",
-        response_model=PoCVerifyResponse,
-    )
-    def verify_poc_contract(
-        engagement_id: str,
-        poc_id: str,
-        request: PoCVerifyRequest,
-    ) -> PoCVerifyResponse:
-        active_store.get_engagement(engagement_id)
-        poc = active_poc_store.get(engagement_id, poc_id)
-        if poc is None:
-            raise ContractViolation("poc contract not found")
-        canary_id = poc.success_criteria.canary_id.strip()
-        if canary_id:
-            canary = active_canary_store.get(engagement_id, canary_id)
-            if canary is None or canary.status in {"expired", "revoked"}:
-                raise ContractViolation("referenced canary is missing, expired or revoked")
-        verdict, checks, reason = verify_poc_response(
-            poc,
-            response_status=request.response_status,
-            response_length=request.response_length,
-            response_text=request.response_text,
-            canary_hits=request.canary_hits,
-            oob_hit=request.oob_hit,
-        )
-        evidence_ref_ids = tuple(
-            str(item)
-            for item in request.canary_hits
-            if item.startswith("ev:") or item.startswith("evidence:")
-        )
-        updated = active_poc_store.update_verdict(
-            engagement_id,
-            poc_id,
-            verdict=verdict,
-            evidence_ref_ids=evidence_ref_ids,
-            reason=reason,
-        )
-        final = updated or poc
-        active_store.append_event(
-            engagement_id,
-            event_type="poc_contract.verified",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.poc_event/1",
-                "poc_id": poc_id,
-                "verdict": verdict,
-                "reason": reason,
-                "canary_id": canary_id,
-            },
-        )
-        return PoCVerifyResponse(
-            engagement_id=engagement_id,
-            poc_id=poc_id,
-            verdict=verdict,
-            checks=checks,
-            reason=reason,
-            poc=final.model_dump(mode="json"),
-        )
 
-    @app.get(
-        "/engagements/{engagement_id}/browser-sessions",
-        response_model=BrowserSessionListResponse,
-    )
-    def list_browser_sessions(
-        engagement_id: str,
-        solved_only: bool = Query(default=False),
-    ) -> BrowserSessionListResponse:
-        active_store.get_engagement(engagement_id)
-        sessions = tuple(
-            session.model_dump(mode="json")
-            for session in active_browser_session_store.list(
-                engagement_id,
-                solved_only=solved_only,
-            )
-        )
-        return BrowserSessionListResponse(
-            engagement_id=engagement_id,
-            sessions=sessions,
-            count=len(sessions),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/browser-sessions",
-        response_model=BrowserSessionMutationResponse,
-    )
-    def create_browser_session(
-        engagement_id: str,
-        request: BrowserSessionCreateRequest,
-    ) -> BrowserSessionMutationResponse:
-        active_store.get_engagement(engagement_id)
-        session = active_browser_session_store.create(engagement_id, request)
-        active_store.append_event(
-            engagement_id,
-            event_type="browser_session.created",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.browser_session_event/1",
-                "session_id": session.session_id,
-                "target": session.target,
-                "correlation_group": session.correlation_group,
-                "source": session.source,
-            },
-        )
-        return BrowserSessionMutationResponse(
-            engagement_id=engagement_id,
-            session_id=session.session_id,
-            session=session.model_dump(mode="json"),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/browser-sessions/{session_id}:observe",
-        response_model=BrowserSessionMutationResponse,
-    )
-    def observe_browser_session(
-        engagement_id: str,
-        session_id: str,
-        request: BrowserSessionObserveRequest,
-    ) -> BrowserSessionMutationResponse:
-        active_store.get_engagement(engagement_id)
-        session = active_browser_session_store.get(engagement_id, session_id)
-        if session is None:
-            raise ContractViolation("browser session not found")
-        challenge = detect_challenge(
-            response_status=request.response_status,
-            response_headers=request.response_headers,
-            response_body_preview=request.response_body_preview,
-        )
-        challenge_solved = (
-            challenge["challenge_kind"] == "none"
-            or bool(session.challenge_solved)
-            or (challenge["recommended_action"] == "none" and request.response_status not in {403, 429, 503})
-        )
-        updated = active_browser_session_store.update_from_observation(
-            engagement_id,
-            session_id,
-            cookies=request.cookies,
-            challenge_kind=challenge["challenge_kind"],  # type: ignore[arg-type]
-            challenge_solved=challenge_solved,
-        )
-        final = updated or session
-        active_store.append_event(
-            engagement_id,
-            event_type="browser_session.observed",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.browser_session_event/1",
-                "session_id": session_id,
-                "challenge_kind": challenge["challenge_kind"],
-                "challenge_solved": final.challenge_solved,
-                "recommended_action": challenge["recommended_action"],
-            },
-        )
-        return BrowserSessionMutationResponse(
-            engagement_id=engagement_id,
-            session_id=session_id,
-            session=final.model_dump(mode="json"),
-            challenge=challenge,
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/browser-sessions/{session_id}:mark-solved",
-        response_model=BrowserSessionMutationResponse,
-    )
-    def mark_browser_session_solved(
-        engagement_id: str,
-        session_id: str,
-        actor_id: str = Query(default="agent_worker", min_length=1, max_length=120),
-    ) -> BrowserSessionMutationResponse:
-        active_store.get_engagement(engagement_id)
-        updated = active_browser_session_store.mark_solved(
-            engagement_id,
-            session_id,
-            actor_id,
-        )
-        if updated is None:
-            raise ContractViolation("browser session not found")
-        active_store.append_event(
-            engagement_id,
-            event_type="browser_session.solved",
-            actor=actor_id,
-            payload={
-                "schema_version": "netsec.browser_session_event/1",
-                "session_id": session_id,
-            },
-        )
-        return BrowserSessionMutationResponse(
-            engagement_id=engagement_id,
-            session_id=session_id,
-            session=updated.model_dump(mode="json"),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/actions:classify",
-        response_model=ActionClassification,
-    )
-    def classify_action_request(
-        engagement_id: str,
-        request: ActionClassifyRequest,
-    ) -> ActionClassification:
-        active_store.get_engagement(engagement_id)
-        return classify_action(request.tool_id, request.arguments)
 
-    @app.post(
-        "/engagements/{engagement_id}/actions:register",
-        response_model=ActionMutationResponse,
-    )
-    def register_action(
-        engagement_id: str,
-        request: ActionRegisterRequest,
-    ) -> ActionMutationResponse:
-        active_store.get_engagement(engagement_id)
-        action = active_action_governance_store.register(engagement_id, request)
-        active_store.append_event(
-            engagement_id,
-            event_type="action_governance.registered",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.action_governance_event/1",
-                "action_id": action.action_id,
-                "tool_id": action.tool_id,
-                "category": action.category,
-                "destructive_score": action.destructive_score,
-                "requires_gate": action.requires_gate,
-                "compensation_hint": action.compensation_hint,
-            },
-        )
-        return ActionMutationResponse(
-            engagement_id=engagement_id,
-            action=action.model_dump(mode="json"),
-        )
 
-    @app.get("/engagements/{engagement_id}/actions", response_model=ActionListResponse)
-    def list_actions(engagement_id: str) -> ActionListResponse:
-        active_store.get_engagement(engagement_id)
-        actions = tuple(
-            action.model_dump(mode="json")
-            for action in active_action_governance_store.list(engagement_id)
-        )
-        return ActionListResponse(
-            engagement_id=engagement_id,
-            actions=actions,
-            count=len(actions),
-        )
 
-    @app.get(
-        "/engagements/{engagement_id}/actions/{action_id}",
-        response_model=ActionMutationResponse,
-    )
-    def get_action(engagement_id: str, action_id: str) -> ActionMutationResponse:
-        active_store.get_engagement(engagement_id)
-        action = active_action_governance_store.get(engagement_id, action_id)
-        if action is None:
-            raise ContractViolation("action not found")
-        return ActionMutationResponse(
-            engagement_id=engagement_id,
-            action=action.model_dump(mode="json"),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/actions/{action_id}:execute",
-        response_model=ActionMutationResponse,
-    )
-    def execute_action(
-        engagement_id: str,
-        action_id: str,
-        actor_id: str = Query(default="agent_worker", min_length=1, max_length=120),
-    ) -> ActionMutationResponse:
-        active_store.get_engagement(engagement_id)
-        action = active_action_governance_store.mark_executed(engagement_id, action_id)
-        if action is None:
-            raise ContractViolation("action not found")
-        active_store.append_event(
-            engagement_id,
-            event_type="action_governance.executed",
-            actor=actor_id,
-            payload={
-                "schema_version": "netsec.action_governance_event/1",
-                "action_id": action_id,
-                "tool_id": action.tool_id,
-            },
-        )
-        return ActionMutationResponse(
-            engagement_id=engagement_id,
-            action=action.model_dump(mode="json"),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/actions/{action_id}:rollback",
-        response_model=ActionMutationResponse,
-    )
-    def rollback_action(
-        engagement_id: str,
-        action_id: str,
-        request: ActionRollbackRequest,
-    ) -> ActionMutationResponse:
-        active_store.get_engagement(engagement_id)
-        action = active_action_governance_store.mark_rolled_back(
-            engagement_id,
-            action_id,
-            note=request.note,
-        )
-        if action is None:
-            raise ContractViolation("action not found")
-        active_store.append_event(
-            engagement_id,
-            event_type="action_governance.rolled_back",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.action_governance_event/1",
-                "action_id": action_id,
-                "tool_id": action.tool_id,
-                "note": action.rollback_note,
-            },
-        )
-        return ActionMutationResponse(
-            engagement_id=engagement_id,
-            action=action.model_dump(mode="json"),
-        )
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -11251,40 +10528,6 @@ def create_app(
 
 
 
-    @app.post(
-        "/engagements/{engagement_id}/stage-gates:evaluate",
-        response_model=StageGateResult,
-    )
-    def evaluate_stage_gate_endpoint(
-        engagement_id: str,
-        request: StageGateEvaluateRequest,
-    ) -> StageGateResult:
-        active_store.get_engagement(engagement_id)
-        state = {**request.state, "engagement_id": engagement_id}
-        result = evaluate_stage_gate(request.stage, state)
-        result = result.model_copy(update={"engagement_id": engagement_id})
-        active_stage_gate_store.record(engagement_id, request, result)
-        try:
-            active_capability_telemetry_store.record_stage_gate(
-                engagement_id,
-                stage=result.stage,
-                passed=result.passed,
-                blocker=result.blocker,
-            )
-        except Exception:
-            pass
-        active_store.append_event(
-            engagement_id,
-            event_type="stage_gate.evaluated",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.stage_gate_event/1",
-                "stage": result.stage,
-                "passed": result.passed,
-                "blocker": result.blocker,
-            },
-        )
-        return result
 
     def _zap_client() -> tuple[ZapApiClient | None, str]:
         app_config = load_app_config(active_settings.runtime_config_path)
@@ -11432,115 +10675,11 @@ def create_app(
             "source": "zap",
         }
 
-    @app.get(
-        "/engagements/{engagement_id}/stage-gates",
-        response_model=StageGateListResponse,
-    )
-    def list_stage_gates(engagement_id: str) -> StageGateListResponse:
-        active_store.get_engagement(engagement_id)
-        results = tuple(
-            result.model_dump(mode="json")
-            for result in active_stage_gate_store.list(engagement_id)
-        )
-        return StageGateListResponse(
-            engagement_id=engagement_id,
-            results=results,
-            count=len(results),
-        )
 
-    @app.get(
-        "/engagements/{engagement_id}/stage-gates/{stage}",
-        response_model=StageGateResult,
-    )
-    def get_stage_gate_latest(
-        engagement_id: str,
-        stage: str,
-    ) -> StageGateResult:
-        active_store.get_engagement(engagement_id)
-        result = active_stage_gate_store.latest_for_stage(
-            engagement_id,
-            stage=stage,  # type: ignore[arg-type]
-        )
-        if result is None:
-            raise ContractViolation("stage gate result not found")
-        return result
 
-    @app.get("/engagements/{engagement_id}/roe", response_model=RoEResponse)
-    def get_roe(engagement_id: str) -> RoEResponse:
-        active_store.get_engagement(engagement_id)
-        roe = active_roe_store.get_active(engagement_id)
-        return RoEResponse(
-            engagement_id=engagement_id,
-            roe=roe.model_dump(mode="json") if roe else None,
-        )
 
-    @app.post("/engagements/{engagement_id}/roe", response_model=RoEResponse)
-    def upsert_roe(
-        engagement_id: str,
-        request: RoECreateRequest,
-    ) -> RoEResponse:
-        active_store.get_engagement(engagement_id)
-        roe = active_roe_store.upsert(engagement_id, request)
-        active_store.append_event(
-            engagement_id,
-            event_type="roe.updated",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.roe_event/1",
-                "roe_id": roe.roe_id,
-                "scope_roots": list(roe.scope_roots),
-                "destructive_max_score": roe.destructive_max_score,
-                "allow_authenticated": roe.allow_authenticated,
-                "allow_canary": roe.allow_canary,
-                "allow_oob": roe.allow_oob,
-            },
-        )
-        return RoEResponse(
-            engagement_id=engagement_id,
-            roe=roe.model_dump(mode="json"),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/roe:check",
-        response_model=RoECheckResult,
-    )
-    def check_roe_action(
-        engagement_id: str,
-        request: RoECheckRequest,
-    ) -> RoECheckResult:
-        active_store.get_engagement(engagement_id)
-        return active_roe_store.check(
-            engagement_id,
-            request.tool_id,
-            request.arguments,
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/roe/{roe_id}:expire",
-        response_model=RoEResponse,
-    )
-    def expire_roe(
-        engagement_id: str,
-        roe_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-    ) -> RoEResponse:
-        active_store.get_engagement(engagement_id)
-        roe = active_roe_store.expire(engagement_id, roe_id, actor_id)
-        if roe is None:
-            raise ContractViolation("roe not found")
-        active_store.append_event(
-            engagement_id,
-            event_type="roe.expired",
-            actor=actor_id,
-            payload={
-                "schema_version": "netsec.roe_event/1",
-                "roe_id": roe_id,
-            },
-        )
-        return RoEResponse(
-            engagement_id=engagement_id,
-            roe=roe.model_dump(mode="json"),
-        )
 
     @app.get("/engagements/{engagement_id}/capability-usage")
     def capability_usage_snapshot(engagement_id: str) -> dict[str, Any]:
@@ -11584,143 +10723,10 @@ def create_app(
         )
         return stored
 
-    @app.post("/engagements/{engagement_id}/learning:generate")
-    def generate_learning_recommendations(
-        engagement_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-    ) -> dict[str, Any]:
-        active_store.get_engagement(engagement_id)
-        stored = _regenerate_learning_recommendations(engagement_id, actor_id)
-        return {
-            "engagement_id": engagement_id,
-            "recommendations": [
-                recommendation.model_dump(mode="json")
-                for recommendation in stored
-            ],
-            "count": len(stored),
-        }
 
-    @app.get("/engagements/{engagement_id}/learning")
-    def list_learning_recommendations(engagement_id: str) -> dict[str, Any]:
-        active_store.get_engagement(engagement_id)
-        recommendations = active_learning_loop_store.list(engagement_id)
-        return {
-            "engagement_id": engagement_id,
-            "recommendations": [
-                recommendation.model_dump(mode="json")
-                for recommendation in recommendations
-            ],
-            "count": len(recommendations),
-        }
 
-    @app.post(
-        "/engagements/{engagement_id}/learning/{recommendation_id}:ignore",
-    )
-    def ignore_learning_recommendation(
-        engagement_id: str,
-        recommendation_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-    ) -> dict[str, Any]:
-        active_store.get_engagement(engagement_id)
-        recommendation = active_learning_loop_store.ignore(
-            engagement_id,
-            recommendation_id,
-        )
-        if recommendation is None:
-            raise ContractViolation("learning recommendation not found")
-        active_store.append_event(
-            engagement_id,
-            event_type="learning_loop.ignored",
-            actor=actor_id,
-            payload={
-                "schema_version": "netsec.learning_loop_event/1",
-                "recommendation_id": recommendation_id,
-                "failure_mode": recommendation.failure_mode,
-            },
-        )
-        return {
-            "engagement_id": engagement_id,
-            "recommendation": recommendation.model_dump(mode="json"),
-        }
 
-    @app.post(
-        "/engagements/{engagement_id}/learning/{recommendation_id}:queue",
-    )
-    def queue_learning_recommendation(
-        engagement_id: str,
-        recommendation_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-    ) -> dict[str, Any]:
-        active_store.get_engagement(engagement_id)
-        recommendation = active_learning_loop_store.queue(
-            engagement_id,
-            recommendation_id,
-        )
-        if recommendation is None:
-            raise ContractViolation("learning recommendation not found")
-        active_store.append_event(
-            engagement_id,
-            event_type="learning_loop.queued",
-            actor=actor_id,
-            payload={
-                "schema_version": "netsec.learning_loop_event/1",
-                "recommendation_id": recommendation_id,
-                "failure_mode": recommendation.failure_mode,
-                "suggested_skill_ids": list(recommendation.suggested_skill_ids),
-            },
-        )
-        return {
-            "engagement_id": engagement_id,
-            "recommendation": recommendation.model_dump(mode="json"),
-        }
 
-    @app.post(
-        "/engagements/{engagement_id}/learning/{recommendation_id}:distill",
-        response_model=SkillDraftDistillationResponse,
-    )
-    def distill_learning_recommendation(
-        engagement_id: str,
-        recommendation_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-    ) -> SkillDraftDistillationResponse:
-        active_store.get_engagement(engagement_id)
-        recommendation = active_learning_loop_store.list(engagement_id)
-        recommendation = next(
-            (
-                item
-                for item in recommendation
-                if item.recommendation_id == recommendation_id
-                and item.status in {"recommended", "queued"}
-            ),
-            None,
-        )
-        if recommendation is None:
-            raise ContractViolation("learning recommendation not found or not distillable")
-        safe_name = _skill_name_from_failure_mode(recommendation.failure_mode)
-        response = _distill_skill_draft_from_web_assessment(
-            engagement_id,
-            actor_id=actor_id,
-            name=safe_name,
-            title=f"Learning loop skill: {recommendation.failure_mode}",
-            source_run_id="",
-            success_level="l3_candidate",
-            include_host_runs=False,
-            event_type_prefix="skill.learning_loop_draft",
-        )
-        active_store.append_event(
-            engagement_id,
-            event_type="learning_loop.distilled",
-            actor=actor_id,
-            payload={
-                "schema_version": "netsec.learning_loop_event/1",
-                "recommendation_id": recommendation_id,
-                "failure_mode": recommendation.failure_mode,
-                "skill_name": safe_name,
-                "draft_path": response.draft_path,
-                "ready_for_review": response.ready_for_review,
-            },
-        )
-        return response
 
     @app.post(
         "/engagements/{engagement_id}/subagent-consistency:check",
@@ -11762,162 +10768,12 @@ def create_app(
             raise ContractViolation("no sub-agent consistency report yet")
         return report
 
-    @app.post(
-        "/engagements/{engagement_id}/spa-snapshots",
-        response_model=SpaSnapshot,
-    )
-    def create_spa_snapshot(
-        engagement_id: str,
-        request: SpaSnapshotCreateRequest,
-    ) -> SpaSnapshot:
-        active_store.get_engagement(engagement_id)
-        snapshot = active_spa_snapshot_store.create(engagement_id, request)
-        active_store.append_event(
-            engagement_id,
-            event_type="spa_snapshot.created",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.spa_snapshot_event/1",
-                "snapshot_id": snapshot.snapshot_id,
-                "target": snapshot.target,
-                "final_url": snapshot.final_url,
-                "route_count": len(snapshot.routes),
-                "api_call_count": len(snapshot.api_calls),
-            },
-        )
-        return snapshot
 
-    @app.get(
-        "/engagements/{engagement_id}/spa-snapshots",
-        response_model=SpaSnapshotListResponse,
-    )
-    def list_spa_snapshots(engagement_id: str) -> SpaSnapshotListResponse:
-        active_store.get_engagement(engagement_id)
-        snapshots = tuple(
-            snapshot.model_dump(mode="json")
-            for snapshot in active_spa_snapshot_store.list(engagement_id)
-        )
-        return SpaSnapshotListResponse(
-            engagement_id=engagement_id,
-            snapshots=snapshots,
-            count=len(snapshots),
-        )
 
-    @app.get(
-        "/engagements/{engagement_id}/spa-snapshots/{snapshot_id}",
-        response_model=SpaSnapshot,
-    )
-    def get_spa_snapshot(engagement_id: str, snapshot_id: str) -> SpaSnapshot:
-        active_store.get_engagement(engagement_id)
-        snapshot = active_spa_snapshot_store.get(engagement_id, snapshot_id)
-        if snapshot is None:
-            raise ContractViolation("spa snapshot not found")
-        return snapshot
 
-    @app.post(
-        "/engagements/{engagement_id}/api-contracts:import",
-        response_model=ApiContract,
-    )
-    def import_api_contract(
-        engagement_id: str,
-        request: ApiContractImportRequest,
-    ) -> ApiContract:
-        active_store.get_engagement(engagement_id)
-        if not request.spec:
-            raise ContractViolation("api contract spec is empty")
-        contract = active_api_contract_store.create(engagement_id, request)
-        active_store.append_event(
-            engagement_id,
-            event_type="api_contract.imported",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.api_contract_event/1",
-                "contract_id": contract.contract_id,
-                "source": contract.source,
-                "name": contract.name,
-                "base_url": contract.base_url,
-                "endpoint_count": len(contract.endpoints),
-            },
-        )
-        return contract
 
-    @app.get(
-        "/engagements/{engagement_id}/api-contracts",
-        response_model=ApiContractListResponse,
-    )
-    def list_api_contracts(engagement_id: str) -> ApiContractListResponse:
-        active_store.get_engagement(engagement_id)
-        contracts = tuple(
-            contract.model_dump(mode="json")
-            for contract in active_api_contract_store.list(engagement_id)
-        )
-        return ApiContractListResponse(
-            engagement_id=engagement_id,
-            contracts=contracts,
-            count=len(contracts),
-        )
 
-    @app.get(
-        "/engagements/{engagement_id}/api-contracts/{contract_id}",
-        response_model=ApiContract,
-    )
-    def get_api_contract(engagement_id: str, contract_id: str) -> ApiContract:
-        active_store.get_engagement(engagement_id)
-        contract = active_api_contract_store.get(engagement_id, contract_id)
-        if contract is None:
-            raise ContractViolation("api contract not found")
-        return contract
 
-    @app.post(
-        "/engagements/{engagement_id}/api-contracts/{contract_id}:plan",
-    )
-    def plan_api_contract_workorders(
-        engagement_id: str,
-        contract_id: str,
-        actor_id: str = Query(default="agent_worker", min_length=1, max_length=120),
-    ) -> dict[str, Any]:
-        active_store.get_engagement(engagement_id)
-        contract = active_api_contract_store.get(engagement_id, contract_id)
-        if contract is None:
-            raise ContractViolation("api contract not found")
-        workorders = plan_api_workorders(contract)
-        projected: list[str] = []
-        for order in workorders:
-            channel = active_channel_journal_store.ensure(
-                engagement_id,
-                channel_id=order.url.strip().lower(),
-                kind="web",
-                label=f"{order.method} {order.path}",
-                target=order.url,
-                finding_id=order.work_order_id,
-                priority=order.priority,  # type: ignore[arg-type]
-            )
-            active_channel_journal_store.set_verdict(
-                engagement_id,
-                channel.channel_id,
-                verdict="unresolved",
-                summary="; ".join(order.test_plan),
-                source_turn_index=0,
-                next_action=order.next_action,
-            )
-            projected.append(channel.channel_id)
-        active_store.append_event(
-            engagement_id,
-            event_type="api_contract.planned",
-            actor=actor_id,
-            payload={
-                "schema_version": "netsec.api_contract_event/1",
-                "contract_id": contract_id,
-                "work_order_count": len(workorders),
-                "channel_ids": projected,
-            },
-        )
-        return {
-            "contract_id": contract_id,
-            "workorders": [order.model_dump(mode="json") for order in workorders],
-            "count": len(workorders),
-            "channel_ids": projected,
-        }
 
 
 
@@ -21868,6 +20724,95 @@ def create_app(
         _memory_item_or_raise=_memory_item_or_raise,
         active_store=active_store,
         current_engagement_conversation_memory=current_engagement_conversation_memory,
+    )
+    register_engagement_poc_routes(
+        app,
+        active_canary_store=active_canary_store,
+        active_poc_store=active_poc_store,
+        active_store=active_store,
+    )
+
+    register_engagement_browser_session_routes(
+        app,
+        active_browser_session_store=active_browser_session_store,
+        active_store=active_store,
+    )
+
+    register_engagement_action_routes(
+        app,
+        active_action_governance_store=active_action_governance_store,
+        active_store=active_store,
+    )
+
+    register_engagement_learning_routes(
+        app,
+        _distill_skill_draft_from_web_assessment=_distill_skill_draft_from_web_assessment,
+        _regenerate_learning_recommendations=_regenerate_learning_recommendations,
+        active_learning_loop_store=active_learning_loop_store,
+        active_store=active_store,
+    )
+
+    register_engagement_test_identity_routes(
+        app,
+        active_store=active_store,
+        active_test_identity_store=active_test_identity_store,
+    )
+
+    register_engagement_roe_routes(
+        app,
+        active_roe_store=active_roe_store,
+        active_store=active_store,
+    )
+
+    register_engagement_spa_snapshot_routes(
+        app,
+        active_spa_snapshot_store=active_spa_snapshot_store,
+        active_store=active_store,
+    )
+
+    register_engagement_api_contract_routes(
+        app,
+        active_api_contract_store=active_api_contract_store,
+        active_channel_journal_store=active_channel_journal_store,
+        active_store=active_store,
+    )
+
+    register_engagement_stage1_routes(
+        app,
+        active_store=active_store,
+    )
+
+    register_engagement_agent_context_routes(
+        app,
+        active_knowledge_catalog_store=active_knowledge_catalog_store,
+        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
+        active_knowledge_registry=active_knowledge_registry,
+        active_knowledge_sql_store=active_knowledge_sql_store,
+        active_mcp_connector_store=active_mcp_connector_store,
+        active_model_config_store=active_model_config_store,
+        active_settings=active_settings,
+        active_skill_registry=active_skill_registry,
+        active_store=active_store,
+    )
+
+    register_engagement_channel_journal_routes(
+        app,
+        _regenerate_learning_recommendations=_regenerate_learning_recommendations,
+        active_channel_journal_store=active_channel_journal_store,
+        active_store=active_store,
+    )
+
+    register_engagement_canary_routes(
+        app,
+        active_canary_store=active_canary_store,
+        active_store=active_store,
+    )
+
+    register_engagement_stage_gate_routes(
+        app,
+        active_capability_telemetry_store=active_capability_telemetry_store,
+        active_stage_gate_store=active_stage_gate_store,
+        active_store=active_store,
     )
     return app
 
