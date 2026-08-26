@@ -27,7 +27,6 @@ from fastapi.responses import PlainTextResponse
 from fastapi.responses import RedirectResponse
 from fastapi.responses import StreamingResponse
 from fastapi.responses import Response
-from sqlalchemy import create_engine
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from agent.core.common import safe_int
@@ -158,7 +157,6 @@ from netsec_knowledge_service import (
     build_langchain_graph_extractor,
     build_langchain_query_rewriter,
     reranker_from_config,
-    migrate_pgvector_schema,
 )
 from netsec_v2_contracts import (
     ActionRequest,
@@ -374,10 +372,7 @@ from .mission_identity import (
 )
 from .missions import (
     ActionRequestDecisionRequest,
-    ActionRequestListResponse,
-    ConversationTimelineResponse,
     build_mission_control_projection,
-    conversation_timeline,
 )
 from .mcp_config import (
     LocalMCPConnectorConfigStore,
@@ -460,17 +455,7 @@ from .resource_reader import read_engagement_resource, resource_read_audit_paylo
 from .runtime_status import control_plane_contract, database_runtime_status
 from .server import ServerSettings, require_safe_bind, resolve_server_settings_paths
 from .system_config import (
-    DatabaseConfigCheckRequest,
-    DatabaseMigrationRequest,
-    EmbeddingConfigCheckRequest,
-    KnowledgeGraphConfigCheckRequest,
-    KnowledgeObjectStorageConfigCheckRequest,
     LocalSystemConfigStore,
-    RuntimeConfigCheckResponse,
-    RuntimeConfigMutationResponse,
-    RerankerConfigCheckRequest,
-    SearchIndexConfigCheckRequest,
-    SystemConfigUpdate,
 )
 from .agent_runtime_config import (
     AgentRuntimeConfigResponse,
@@ -662,6 +647,8 @@ from .route_notifications import register_notifications_routes
 from .route_schedules import register_schedules_routes
 from .route_missions import register_missions_routes
 from .route_skills import register_skills_routes
+from .route_conversations import register_conversations_routes
+from .route_runtime_config import register_runtime_config_routes
 
 logger = logging.getLogger("netsec.control_plane")
 
@@ -3494,206 +3481,12 @@ def create_app(
 
 
 
-    @app.get("/conversations/{conversation_id}/timeline", response_model=ConversationTimelineResponse)
-    def get_conversation_timeline(conversation_id: str) -> ConversationTimelineResponse:
-        engagement_id, _conversation, projection = locate_conversation(conversation_id)
-        return conversation_timeline(
-            projection=projection,
-            conversation_id=conversation_id,
-            events=active_store.list_recent_events(engagement_id, limit=600),
-        )
 
-    @app.get(
-        "/engagements/{engagement_id}/conversations/{conversation_id}/timeline",
-        response_model=ConversationTimelineResponse,
-    )
-    def get_engagement_conversation_timeline(
-        engagement_id: str,
-        conversation_id: str,
-    ) -> ConversationTimelineResponse:
-        """Read a Conversation timeline from an already-known Engagement."""
-        projection, events = current_mission_projection_with_events(engagement_id)
-        conversation = next(
-            (item for item in projection.conversations if item.conversation_id == conversation_id),
-            None,
-        )
-        if conversation is None:
-            raise ValueError(f"unknown conversation {conversation_id} in engagement {engagement_id}")
-        return conversation_timeline(
-            projection=projection,
-            conversation_id=conversation_id,
-            events=events,
-        )
 
-    @app.get(
-        "/engagements/{engagement_id}/conversations/{conversation_id}/action-requests",
-        response_model=ActionRequestListResponse,
-    )
-    def list_engagement_conversation_action_requests(
-        engagement_id: str,
-        conversation_id: str,
-    ) -> ActionRequestListResponse:
-        projection = current_mission_projection(engagement_id)
-        if not any(item.conversation_id == conversation_id for item in projection.conversations):
-            # A session may have been archived or its projection evicted while
-            # the Web still holds the conversation id.  Return an empty list
-            # instead of a 500 so stale conversation pages degrade gracefully.
-            return ActionRequestListResponse(action_requests=(), pending_count=0)
-        requests = tuple(item for item in projection.action_requests if item.conversation_id == conversation_id)
-        return ActionRequestListResponse(
-            action_requests=requests,
-            pending_count=sum(1 for item in requests if item.status.value in {"proposed", "waiting_user", "failed"}),
-        )
 
-    @app.delete("/conversations/{conversation_id}")
-    def archive_product_conversation(
-        conversation_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-        reason: str = Query(default="archive conversation from Web UI", max_length=800),
-    ) -> dict[str, object]:
-        engagement_id, conversation, projection = locate_conversation(conversation_id)
-        graph_run = next(
-            (
-                item
-                for item in projection.graph_runs
-                if item.conversation_id == conversation_id
-                and item.graph_run_id == (conversation.active_graph_run_id or item.graph_run_id)
-            ),
-            None,
-        )
-        conversations_view_cache.invalidate()
-        missions_view_cache.invalidate()
-        event = active_store.append_event(
-            engagement_id,
-            event_type="conversation.archived",
-            actor=actor_id,
-            run_id=graph_run.host_run_id if graph_run is not None else None,
-            mission_id=conversation.mission_id,
-            conversation_id=conversation.conversation_id,
-            graph_run_id=conversation.active_graph_run_id,
-            payload={
-                "schema_version": "netsec.conversation_archive/1",
-                "conversation_id": conversation.conversation_id,
-                "session_id": conversation.runtime_session_id,
-                "reason": reason,
-            },
-        )
-        updated_projection = current_mission_projection(engagement_id)
-        updated = next(item for item in updated_projection.conversations if item.conversation_id == conversation_id)
-        return {
-            "engagement_id": engagement_id,
-            "conversation_id": conversation_id,
-            "archived": updated.archived,
-            "conversation": updated.model_dump(mode="json"),
-            "event": event.model_dump(mode="json"),
-        }
 
-    @app.post("/conversations/{conversation_id}:rename", response_model=ConversationRestoreResponse)
-    def rename_product_conversation(
-        conversation_id: str,
-        title: str = Query(min_length=1, max_length=200),
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-    ) -> ConversationRestoreResponse:
-        engagement_id, conversation, _projection = locate_conversation(conversation_id)
-        if not title.strip():
-            raise ContractViolation("conversation title must not be empty")
-        mission_row = next(
-            (item for item in _projection.missions if item.mission_id == conversation.mission_id),
-            None,
-        )
-        mission_type = str(getattr(mission_row, "mission_type", "") or "")
-        expected_prefix = "ASM" if mission_type == "web_asset" else "Host" if mission_type == "host_pentest" else ""
-        normalized_title = title.strip()
-        if expected_prefix and not normalized_title.startswith(f"{expected_prefix} \u00b7 "):
-            raise ContractViolation(
-                f"conversation title must keep its type prefix '{expected_prefix} \u00b7 ' (e.g. '{expected_prefix} \u00b7 <name>')"
-            )
-        conversations_view_cache.invalidate()
-        missions_view_cache.invalidate()
-        active_store.append_event(
-            engagement_id,
-            event_type="conversation.renamed",
-            actor=actor_id,
-            mission_id=conversation.mission_id,
-            conversation_id=conversation.conversation_id,
-            payload={
-                "schema_version": "netsec.conversation_rename/1",
-                "conversation_id": conversation.conversation_id,
-                "mission_id": conversation.mission_id,
-                "title": title.strip(),
-                "actor_id": actor_id,
-                "reason": "operator renamed conversation from Web UI",
-            },
-        )
-        active_store.append_event(
-            engagement_id,
-            event_type="mission.renamed",
-            actor=actor_id,
-            mission_id=conversation.mission_id,
-            conversation_id=conversation.conversation_id,
-            payload={
-                "schema_version": "netsec.mission_rename/1",
-                "mission_id": conversation.mission_id,
-                "title": title.strip(),
-                "actor_id": actor_id,
-                "reason": "operator renamed conversation from Web UI",
-            },
-        )
-        return ConversationRestoreResponse(
-            conversation_id=conversation.conversation_id,
-            engagement_id=engagement_id,
-            restored=True,
-        )
 
-    @app.post("/conversations/{conversation_id}:restore", response_model=ConversationRestoreResponse)
-    def restore_product_conversation(
-        conversation_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-        reason: str = Query(default="restore conversation from Web UI", max_length=800),
-    ) -> ConversationRestoreResponse:
-        engagement_id, conversation, projection = locate_conversation(conversation_id)
-        graph_run = next(
-            (
-                item
-                for item in projection.graph_runs
-                if item.conversation_id == conversation_id
-                and item.graph_run_id == (conversation.active_graph_run_id or item.graph_run_id)
-            ),
-            None,
-        )
-        conversations_view_cache.invalidate()
-        missions_view_cache.invalidate()
-        active_store.append_event(
-            engagement_id,
-            event_type="conversation.restored",
-            actor=actor_id,
-            run_id=graph_run.host_run_id if graph_run is not None else None,
-            mission_id=conversation.mission_id,
-            conversation_id=conversation.conversation_id,
-            graph_run_id=conversation.active_graph_run_id,
-            payload={
-                "schema_version": "netsec.conversation_restore/1",
-                "conversation_id": conversation.conversation_id,
-                "session_id": conversation.runtime_session_id,
-                "reason": reason,
-            },
-        )
-        return ConversationRestoreResponse(
-            conversation_id=conversation_id,
-            engagement_id=engagement_id,
-            restored=True,
-        )
 
-    @app.get("/conversations/{conversation_id}/action-requests", response_model=ActionRequestListResponse)
-    def list_conversation_action_requests(conversation_id: str) -> ActionRequestListResponse:
-        _engagement_id, _conversation, projection = locate_conversation(conversation_id)
-        requests = tuple(
-            item for item in projection.action_requests if item.conversation_id == conversation_id
-        )
-        return ActionRequestListResponse(
-            action_requests=requests,
-            pending_count=sum(1 for item in requests if item.status.value in {"proposed", "waiting_user", "failed"}),
-        )
 
     @app.post(
         "/engagements/{engagement_id}/action-requests:propose",
@@ -5081,49 +4874,6 @@ def create_app(
             snapshot=updated_snapshot,
         )
 
-    @app.post(
-        "/conversations/{conversation_id}:fork",
-        response_model=AgentRuntimeSessionMutationResponse,
-    )
-    def fork_product_conversation(
-        conversation_id: str,
-        request: AgentRuntimeSessionControlRequest,
-    ) -> AgentRuntimeSessionMutationResponse:
-        """Fork a user-visible conversation from its durable graph checkpoint.
-
-        Runtime worker tasks have their own retry/resume branching API.  This
-        product endpoint deliberately resolves Conversation -> Graph Run ->
-        durable checkpoint first so a Web UI fork cannot silently degrade into
-        a copy of an internal task.
-        """
-
-        engagement_id, conversation, projection = locate_conversation(conversation_id)
-        graph_run = next(
-            (
-                item
-                for item in projection.graph_runs
-                if item.conversation_id == conversation_id
-                and item.graph_run_id == (conversation.active_graph_run_id or item.graph_run_id)
-            ),
-            None,
-        )
-        if graph_run is None:
-            raise ContractViolation(f"conversation {conversation_id} has no LangGraph run to fork")
-        if graph_run.backend != "langgraph" or not graph_run.checkpoint_durable:
-            raise ContractViolation(
-                f"conversation {conversation_id} does not have a durable LangGraph checkpoint; "
-                "install/configure the SQLite or PostgreSQL LangGraph checkpointer before forking"
-            )
-        checkpoint_id = request.checkpoint_id or graph_run.checkpoint_id or ""
-        if not checkpoint_id:
-            raise ContractViolation(f"conversation {conversation_id} has no durable checkpoint to fork")
-        if not conversation.runtime_session_id:
-            raise ContractViolation(f"conversation {conversation_id} has no runtime session to branch")
-        return fork_engagement_agent_runtime_session(
-            engagement_id,
-            conversation.runtime_session_id,
-            request.model_copy(update={"checkpoint_id": checkpoint_id}),
-        )
 
     @app.post(
         "/engagements/{engagement_id}/agent-runtime:materialize-plan",
@@ -8882,376 +8632,14 @@ def create_app(
         app,
     )
 
-    @app.get("/runtime-config")
-    def get_runtime_config() -> dict[str, Any]:
-        return runtime_config_snapshot()
 
-    @app.put("/runtime-config", response_model=RuntimeConfigMutationResponse)
-    def update_runtime_config(request: SystemConfigUpdate) -> RuntimeConfigMutationResponse:
-        _snapshot_config_before_change()
-        previous = active_system_config_store.get_document()
-        saved = active_system_config_store.update(request)
-        changed_sections = tuple(
-            section
-            for section, changed in (
-                ("database", previous.database != saved.database),
-                ("embedding", previous.embedding != saved.embedding),
-                (
-                    "secrets",
-                    bool(
-                        request.database_password
-                        or request.clear_database_password
-                        or request.embedding_api_key
-                        or request.clear_embedding_api_key
-                        or request.reranker_api_key
-                        or request.clear_reranker_api_key
-                        or request.search_index_password
-                        or request.clear_search_index_password
-                        or request.knowledge_graph_password
-                        or request.clear_knowledge_graph_password
-                        or request.object_storage_access_key
-                        or request.clear_object_storage_access_key
-                        or request.object_storage_secret_key
-                        or request.clear_object_storage_secret_key
-                    ),
-                ),
-                ("vector_index", request.vector_index is not None and previous.vector_index != saved.vector_index),
-                ("reranker", request.reranker is not None and previous.reranker != saved.reranker),
-                ("search_index", request.search_index is not None and previous.search_index != saved.search_index),
-                ("knowledge_graph", request.knowledge_graph is not None and previous.knowledge_graph != saved.knowledge_graph),
-                ("object_storage", request.object_storage is not None and previous.object_storage != saved.object_storage),
-            )
-            if changed
-        )
-        return RuntimeConfigMutationResponse(
-            saved=active_system_config_store.safe_status(saved),
-            restart_required=bool(
-                {"database", "embedding", "vector_index", "reranker", "search_index", "knowledge_graph", "object_storage", "secrets"}.intersection(
-                    changed_sections
-                )
-            ),
-            reindex_required=bool(
-                {"embedding", "vector_index", "reranker", "search_index", "knowledge_graph"}.intersection(changed_sections)
-            ),
-            migration_required="database" in changed_sections and saved.database.backend == "postgresql",
-            changed_sections=changed_sections,
-        )
 
-    @app.post("/runtime-config/database:check", response_model=RuntimeConfigCheckResponse)
-    def check_runtime_database(request: DatabaseConfigCheckRequest) -> RuntimeConfigCheckResponse:
-        database_url = active_system_config_store.database_url_for(
-            request.database,
-            password_override=request.database_password,
-        )
-        if database_url is None:
-            return RuntimeConfigCheckResponse(
-                component="database",
-                status="warning",
-                message="In-memory storage is reachable but is not persistent.",
-                details={"mode": "in_memory", "persistent": False},
-            )
-        engine = None
-        try:
-            engine = create_engine(database_url, future=True, pool_pre_ping=True)
-            status = database_runtime_status(
-                database_url,
-                engine=engine,
-                embedding_enabled=active_settings.knowledge_embedding.provider != "disabled",
-            )
-            if not status.connected:
-                return RuntimeConfigCheckResponse(
-                    component="database",
-                    status="failed",
-                    message="Database connection failed.",
-                    details=status.model_dump(mode="json"),
-                )
-            schema = None
-            if request.database.backend in {"sqlite", "postgresql"}:
-                schema = KnowledgeSqlCatalogStore(engine).schema_status()
-            pgvector_missing = request.database.backend == "postgresql" and not status.pgvector_available
-            return RuntimeConfigCheckResponse(
-                component="database",
-                status="warning" if pgvector_missing else "ok",
-                message=(
-                    "PostgreSQL is connected, but the pgvector extension still requires migration."
-                    if pgvector_missing
-                    else "Database connection and Knowledge schema are available."
-                ),
-                details={**status.model_dump(mode="json"), "knowledge_schema": schema},
-            )
-        except Exception as exc:
-            return RuntimeConfigCheckResponse(
-                component="database",
-                status="failed",
-                message="Database probe failed.",
-                details={"error_type": type(exc).__name__, "error": str(exc)},
-            )
-        finally:
-            if engine is not None:
-                engine.dispose()
 
-    @app.post("/runtime-config/database:migrate", response_model=RuntimeConfigCheckResponse)
-    def migrate_runtime_database(request: DatabaseMigrationRequest) -> RuntimeConfigCheckResponse:
-        database_url = active_system_config_store.database_url_for(
-            request.database,
-            password_override=request.database_password,
-        )
-        if not database_url or request.database.backend != "postgresql":
-            return RuntimeConfigCheckResponse(
-                component="database",
-                status="failed",
-                message="pgvector migration requires a PostgreSQL configuration.",
-                details={"backend": request.database.backend},
-            )
-        engine = None
-        try:
-            engine = create_engine(database_url, future=True, pool_pre_ping=True)
-            migration = migrate_pgvector_schema(
-                engine,
-                dimension=request.embedding_dimension,
-                create_extension=request.create_pgvector_extension,
-                create_ann_index=request.create_ann_index,
-                algorithm=request.vector_index.algorithm,
-                hnsw_m=request.vector_index.hnsw_m,
-                hnsw_ef_construction=request.vector_index.hnsw_ef_construction,
-                hnsw_ef_search=request.vector_index.hnsw_ef_search,
-                ivfflat_lists=request.vector_index.ivfflat_lists,
-                ivfflat_probes=request.vector_index.ivfflat_probes,
-            )
-            return RuntimeConfigCheckResponse(
-                component="database",
-                status="ok",
-                message="Knowledge schema and pgvector ANN storage are ready.",
-                details=migration,
-            )
-        except Exception as exc:
-            return RuntimeConfigCheckResponse(
-                component="database",
-                status="failed",
-                message="Database migration failed.",
-                details={"error_type": type(exc).__name__, "error": str(exc)},
-            )
-        finally:
-            if engine is not None:
-                engine.dispose()
 
-    @app.post("/runtime-config/embedding:check", response_model=RuntimeConfigCheckResponse)
-    def check_runtime_embedding(request: EmbeddingConfigCheckRequest) -> RuntimeConfigCheckResponse:
-        config = request.embedding.to_runtime_config()
-        if config.provider == "disabled":
-            return RuntimeConfigCheckResponse(
-                component="embedding",
-                status="warning",
-                message="Embedding is disabled; Knowledge retrieval will use lexical fallback only.",
-                details={"provider": "disabled"},
-            )
-        environment = active_system_config_store.embedding_environment()
-        if request.embedding_api_key and config.auth_env:
-            environment[config.auth_env] = request.embedding_api_key
-        try:
-            provider = embedding_provider_from_config(config, environ=environment)
-            if provider is None:
-                raise RuntimeError("embedding provider was not created")
-            details: dict[str, Any] = {"provider": config.provider, "model": config.model}
-            if config.provider == "ollama":
-                with httpx.Client(timeout=min(config.timeout_seconds, 10.0)) as client:
-                    tags_response = client.get(f"{(config.base_url or '').rstrip('/')}/api/tags")
-                    tags_response.raise_for_status()
-                    tags = tags_response.json()
-                models = [
-                    str(item.get("name") or item.get("model") or "")
-                    for item in tags.get("models", [])
-                    if isinstance(item, dict)
-                ] if isinstance(tags, dict) else []
-                details["available_models"] = models
-                details["model_present"] = any(name == config.model or name.startswith(f"{config.model}:") for name in models)
-            vectors = provider.embed_texts(("NetSec Agent embedding connectivity probe",))
-            dimension = len(vectors[0]) if vectors else 0
-            details["observed_dimension"] = dimension
-            details["configured_dimension"] = config.dimension
-            dimension_mismatch = bool(dimension and dimension != config.dimension)
-            details["dimension_matches"] = not dimension_mismatch
-            return RuntimeConfigCheckResponse(
-                component="embedding",
-                status="warning" if dimension_mismatch else "ok",
-                message=(
-                    f"Embedding endpoint works, but returned dimension {dimension}; update the configured dimension before pgvector migration."
-                    if dimension_mismatch
-                    else "Embedding endpoint and model are available."
-                ),
-                details=details,
-            )
-        except Exception as exc:
-            return RuntimeConfigCheckResponse(
-                component="embedding",
-                status="failed",
-                message="Embedding probe failed.",
-                details={
-                    "provider": config.provider,
-                    "model": config.model,
-                    "error_type": type(exc).__name__,
-                    "error": str(exc),
-                },
-            )
 
-    @app.post("/runtime-config/reranker:check", response_model=RuntimeConfigCheckResponse)
-    def check_runtime_reranker(request: RerankerConfigCheckRequest) -> RuntimeConfigCheckResponse:
-        config = request.reranker
-        if config.provider == "disabled":
-            return RuntimeConfigCheckResponse(
-                component="reranker",
-                status="warning",
-                message="Cross-encoder reranking is disabled; deterministic metadata reranking remains active.",
-                details={"provider": "disabled"},
-            )
-        environment = active_system_config_store.effective_environment()
-        if request.reranker_api_key and config.auth_env:
-            environment[config.auth_env] = request.reranker_api_key
-        try:
-            reranker = reranker_from_config(config, environ=environment)
-            if reranker is None:
-                raise RuntimeError("reranker provider was not created")
-            scores = reranker.rerank(
-                "NetSec Agent reranker connectivity probe",
-                (
-                    "NetSec Agent performs security knowledge retrieval.",
-                    "Unrelated cooking recipe.",
-                ),
-            )
-            return RuntimeConfigCheckResponse(
-                component="reranker",
-                status="ok",
-                message="Cross-encoder reranker endpoint and model are available.",
-                details={
-                    "provider": config.provider,
-                    "model": config.model,
-                    "scores": list(scores),
-                },
-            )
-        except Exception as exc:
-            return RuntimeConfigCheckResponse(
-                component="reranker",
-                status="failed",
-                message="Reranker probe failed.",
-                details={
-                    "provider": config.provider,
-                    "model": config.model,
-                    "error_type": type(exc).__name__,
-                    "error": str(exc),
-                },
-            )
 
-    @app.post("/runtime-config/search-index:check", response_model=RuntimeConfigCheckResponse)
-    def check_runtime_search_index(request: SearchIndexConfigCheckRequest) -> RuntimeConfigCheckResponse:
-        config = request.search_index
-        if config.provider == "disabled":
-            return RuntimeConfigCheckResponse(
-                component="search_index",
-                status="warning",
-                message="Production search index is disabled; SQL hybrid retrieval remains active.",
-                details={"provider": "disabled"},
-            )
-        password = request.search_index_password or active_system_config_store.effective_environment().get(
-            config.password_env
-        )
-        probe = OpenSearchKnowledgeIndex(
-            provider=config.provider,
-            base_url=config.base_url,
-            index_name=config.index_name,
-            username=config.username,
-            password=password,
-            verify_tls=config.verify_tls,
-            timeout_seconds=config.timeout_seconds,
-        ).probe()
-        return RuntimeConfigCheckResponse(
-            component="search_index",
-            status=probe.status,
-            message=probe.message,
-            details=probe.details,
-        )
 
-    @app.post("/runtime-config/knowledge-graph:check", response_model=RuntimeConfigCheckResponse)
-    def check_runtime_knowledge_graph(request: KnowledgeGraphConfigCheckRequest) -> RuntimeConfigCheckResponse:
-        config = request.knowledge_graph
-        if config.provider == "sql":
-            schema = active_knowledge_sql_store.schema_status() if active_knowledge_sql_store is not None else {}
-            graph_ready = bool(schema.get("knowledge_graph_ready"))
-            return RuntimeConfigCheckResponse(
-                component="knowledge_graph",
-                status="ok" if graph_ready else "warning",
-                message=(
-                    "SQL knowledge graph is available."
-                    if graph_ready
-                    else "SQL knowledge graph is pending database initialization."
-                ),
-                details={"provider": "sql", "knowledge_graph": schema.get("knowledge_graph", {})},
-            )
-        password = request.knowledge_graph_password or active_system_config_store.effective_environment().get(
-            config.password_env
-        )
-        probe = Neo4jKnowledgeGraph(
-            uri=config.uri,
-            database=config.database,
-            username=config.username,
-            password=password,
-            encrypted=config.encrypted,
-            timeout_seconds=config.timeout_seconds,
-        ).probe()
-        return RuntimeConfigCheckResponse(
-            component="knowledge_graph",
-            status=probe.status,
-            message=probe.message,
-            details=probe.details,
-        )
 
-    @app.post("/runtime-config/object-storage:check", response_model=RuntimeConfigCheckResponse)
-    def check_runtime_object_storage(
-        request: KnowledgeObjectStorageConfigCheckRequest,
-    ) -> RuntimeConfigCheckResponse:
-        config = request.object_storage
-        try:
-            if config.provider == "s3":
-                environment = active_system_config_store.effective_environment()
-                store = S3KnowledgeObjectStore(
-                    bucket=config.bucket,
-                    prefix=config.prefix,
-                    endpoint_url=config.endpoint_url,
-                    region_name=config.region_name,
-                    access_key_id=request.access_key or environment.get(config.access_key_env),
-                    secret_access_key=request.secret_key or environment.get(config.secret_key_env),
-                    secure=config.secure,
-                )
-            else:
-                root = Path(config.local_path).expanduser()
-                if not root.is_absolute():
-                    root = Path(__file__).resolve().parents[3] / root
-                store = LocalContentAddressedObjectStore(root)
-            probe_payload = b"netsec-knowledge-object-store-probe-v1"
-            reference = store.put_bytes(probe_payload, content_type="application/octet-stream", namespace="probes")
-            if store.read_bytes(reference.uri) != probe_payload:
-                raise RuntimeError("object storage read-after-write verification failed")
-            return RuntimeConfigCheckResponse(
-                component="object_storage",
-                status="ok",
-                message="Knowledge object storage passed content-addressed read/write verification.",
-                details={
-                    "provider": config.provider,
-                    "uri": reference.uri,
-                    "sha256": reference.sha256,
-                    "byte_size": reference.byte_size,
-                },
-            )
-        except Exception as exc:
-            return RuntimeConfigCheckResponse(
-                component="object_storage",
-                status="failed",
-                message="Knowledge object storage probe failed.",
-                details={
-                    "provider": config.provider,
-                    "error_type": type(exc).__name__,
-                    "error": str(exc),
-                },
-            )
 
     @app.get("/system/status")
     def system_status() -> dict[str, Any]:
@@ -29136,6 +28524,25 @@ def create_app(
         active_store=active_store,
         current_mission_projection=current_mission_projection,
         decide_action_request=decide_action_request,
+    )
+    register_conversations_routes(
+        app,
+        active_store=active_store,
+        conversations_view_cache=conversations_view_cache,
+        current_mission_projection=current_mission_projection,
+        current_mission_projection_with_events=current_mission_projection_with_events,
+        fork_engagement_agent_runtime_session=fork_engagement_agent_runtime_session,
+        locate_conversation=locate_conversation,
+        missions_view_cache=missions_view_cache,
+    )
+
+    register_runtime_config_routes(
+        app,
+        _snapshot_config_before_change=_snapshot_config_before_change,
+        active_knowledge_sql_store=active_knowledge_sql_store,
+        active_settings=active_settings,
+        active_system_config_store=active_system_config_store,
+        runtime_config_snapshot=runtime_config_snapshot,
     )
     return app
 
