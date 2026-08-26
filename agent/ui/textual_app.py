@@ -204,7 +204,7 @@ def run_textual_browser(output_root: str | Path, run_id: str | None = None) -> N
             if 0 <= index < len(runs.children):
                 try:
                     runs.index = index
-                except Exception:
+                except Exception:  # noqa: BLE001 - best-effort selection sync in the TUI.
                     pass
 
         def _render_detail(self) -> None:

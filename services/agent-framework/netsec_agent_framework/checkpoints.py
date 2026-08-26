@@ -51,7 +51,7 @@ class LangGraphCheckpointerRegistry:
                         close = getattr(resource, "close", None)
                         if callable(close):
                             close()
-                except Exception:
+                except Exception:  # noqa: BLE001 - best-effort checkpointer resource cleanup.
                     pass
             self._resources.clear()
             self._savers.clear()

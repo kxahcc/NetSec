@@ -274,11 +274,11 @@ class StdioMCPToolClient:
         try:
             if process.stdin is not None:
                 process.stdin.close()
-        except Exception:
+        except Exception:  # noqa: BLE001 - best-effort process cleanup on close.
             pass
         try:
             process.terminate()
-        except Exception:
+        except Exception:  # noqa: BLE001 - best-effort process cleanup on close.
             pass
 
     def __del__(self) -> None:  # pragma: no cover - defensive process cleanup

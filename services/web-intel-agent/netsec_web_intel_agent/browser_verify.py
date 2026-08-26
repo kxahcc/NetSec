@@ -285,7 +285,7 @@ def _run_challenge(
             text = ""
             try:
                 text = page.locator("body").inner_text(timeout=5000)[:2000]
-            except Exception:
+            except Exception:  # noqa: BLE001 - body text is best-effort; markers fall back to HTML only.
                 pass
             html = page.content()[:12000]
             markers = _detect_challenge_markers(html) or _detect_challenge_markers(text)

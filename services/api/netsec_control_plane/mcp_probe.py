@@ -571,7 +571,7 @@ def _start_line_reader(stream: Any, destination: queue.Queue[str]) -> None:
         finally:
             try:
                 stream.close()
-            except Exception:
+            except Exception:  # noqa: BLE001 - best-effort stream close while draining.
                 pass
 
     thread = threading.Thread(target=read_lines, daemon=True)
@@ -631,7 +631,7 @@ def _terminate_process(process: subprocess.Popen[str]) -> None:
     except Exception:
         try:
             process.kill()
-        except Exception:
+        except Exception:  # noqa: BLE001 - best-effort kill after probe timeout.
             pass
 
 

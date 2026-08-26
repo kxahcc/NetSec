@@ -761,7 +761,7 @@ def run_textual_workbench(config_path: str | Path, tools_path: str | Path, outpu
             index = self._runs.index(self.selected_run_id)
             try:
                 runs.index = index
-            except Exception:
+            except Exception:  # noqa: BLE001 - best-effort widget sync in the TUI.
                 pass
 
         def _get_input(self, name: str, default: str = "") -> str:
@@ -1148,7 +1148,7 @@ def run_textual_workbench(config_path: str | Path, tools_path: str | Path, outpu
                 return
             try:
                 widget.value = value
-            except Exception:
+            except Exception:  # noqa: BLE001 - best-effort widget sync in the TUI.
                 pass
 
         def _start_task(self, spec: LaunchSpec) -> None:
@@ -1595,7 +1595,7 @@ def _rich_log_write(log: Any, text: str) -> None:
         try:
             log.write(text)
             return
-        except Exception:
+        except Exception:  # noqa: BLE001 - best-effort log write; caller falls back to write_line.
             pass
     if hasattr(log, "write_line"):
         log.write_line(text)

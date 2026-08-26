@@ -9002,7 +9002,7 @@ def _runtime_dispatch_decision_from_payload(payload: dict[str, Any]) -> AgentRun
     if isinstance(raw_decision, dict):
         try:
             return AgentRuntimeDispatchDecision.model_validate(raw_decision)
-        except Exception:
+        except (TypeError, ValueError):  # pydantic ValidationError subclasses ValueError.
             pass
     stop_reason = str(payload.get("stop_reason") or "")
     task_result_count = int(payload.get("task_result_count") or 0)

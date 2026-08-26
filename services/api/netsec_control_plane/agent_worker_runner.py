@@ -8448,7 +8448,7 @@ def _report_task_failure(
                         },
                     },
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001 - worker-report commit is best-effort per task.
                 pass
     return AgentWorkerTaskSummary(
         task_id=task_id,

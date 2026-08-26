@@ -1304,7 +1304,7 @@ def _process_timeline_section(events: tuple[AgentEvent, ...]) -> ReportSection:
             t0 = datetime.fromisoformat(item["first"])
             t1 = datetime.fromisoformat(item["last"])
             duration_s = max(0, int((t1 - t0).total_seconds()))
-        except Exception:
+        except (KeyError, TypeError, ValueError):
             pass
         out.append(
             {
@@ -1704,7 +1704,7 @@ def _extract_thought_summary_from_broken_json(text: str) -> str:
             # unescape for both \uXXXX and \n/\" sequences.
             try:
                 value = json.loads('"' + value + '"')
-            except Exception:
+            except (json.JSONDecodeError, TypeError):
                 pass
             return str(value).strip()
     return ""

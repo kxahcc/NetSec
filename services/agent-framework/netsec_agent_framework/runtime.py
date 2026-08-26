@@ -959,7 +959,7 @@ def _graph_snapshot_state(graph: Any, config: dict[str, Any], *, fallback: NetSe
         values = getattr(snapshot, "values", None)
         if isinstance(values, dict):
             return langgraph_state_to_global_state(values, base_state=fallback)
-    except Exception:
+    except (AttributeError, KeyError, TypeError, ValueError):
         pass
     return fallback
 

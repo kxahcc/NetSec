@@ -43,7 +43,7 @@ def register_engagement_stage_gate_routes(
                 passed=result.passed,
                 blocker=result.blocker,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - stage-gate event commit is best-effort.
             pass
         active_store.append_event(
             engagement_id,
