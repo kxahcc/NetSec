@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections import deque
+
 
 import contextlib
 
@@ -293,7 +295,12 @@ from .app_models import (
     TargetSelectionResponse,
     WebAssessmentResponse,
 )
+from agent.llm.base import LLMResult, LLMStreamChunk, llm_result_from_stream_chunks
+from netsec_agent_framework import LLMIntakeRouter
+from .operator_intake import OperatorIntakeRequest
+from .subagent_profiles import SubagentProfileRegistry
 from .readiness import ReadinessResponse
+from .operator_intake import build_operator_intake_plan
 from .reporting import EngagementReportResponse
 
 __all__ = [
@@ -623,6 +630,10 @@ __all__ = [
     '_system_status_recommended_actions',
     '_install_hint_for_system_tool',
     '_model_provider_probe_tools',
+    '_build_operator_intake_plan_for_control_plane',
+    '_subagent_profile_registry',
+    '_build_llm_intake_router_from_model_config',
+    '_load_json_object_from_model_content',
 ]
 
 _knowledge_bootstrap_cache: dict[str, tuple[float, tuple[Any, ...]]] = {}
@@ -10401,3 +10412,166 @@ def _model_provider_probe_tools() -> list[dict[str, Any]]:
             },
         }
     ]
+
+def _build_operator_intake_plan_for_control_plane(
+    request: OperatorIntakeRequest,
+    *,
+    model_config_store: LocalModelConfigStore,
+    skill_registry: SkillRegistry,
+    knowledge_catalog_store: KnowledgeCatalogStore,
+    stream_id: str | None = None,
+    stream_store: dict[str, deque[dict[str, Any]]] | None = None,
+    stream_lock: Any | None = None,
+) -> OperatorIntakePlan:
+    try:
+        role_profiles = model_config_store.list_role_statuses()
+    except ValueError:
+        role_profiles = ()
+    approved_skills = skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))
+    try:
+        knowledge_entries = knowledge_catalog_store.list_catalog(
+            statuses=(KnowledgeStatus.ACTIVE,),
+            include_expired=False,
+        )
+    except ValueError:
+        knowledge_entries = ()
+    return build_operator_intake_plan(
+        request,
+        model_roles=role_profiles,
+        approved_skill_names=tuple(skill.name for skill in approved_skills),
+        knowledge_source_count=len(knowledge_entries),
+        llm_router=_build_llm_intake_router_from_model_config(
+            model_config_store,
+            stream_id=stream_id,
+            stream_store=stream_store,
+            stream_lock=stream_lock,
+        ),
+    )
+
+def _subagent_profile_registry() -> SubagentProfileRegistry:
+    global _SUBAGENT_PROFILE_REGISTRY
+    if _SUBAGENT_PROFILE_REGISTRY is None:
+        path = Path("configs/subagent-profiles.yaml")
+        _SUBAGENT_PROFILE_REGISTRY = (
+            SubagentProfileRegistry.from_yaml(path) if path.is_file() else SubagentProfileRegistry()
+        )
+    return _SUBAGENT_PROFILE_REGISTRY
+
+def _build_llm_intake_router_from_model_config(
+    model_config_store: LocalModelConfigStore,
+    *,
+    stream_id: str | None = None,
+    stream_store: dict[str, deque[dict[str, Any]]] | None = None,
+    stream_lock: Any | None = None,
+) -> LLMIntakeRouter | None:
+    try:
+        role = model_config_store.get_role_status("supervisor")
+    except ValueError:
+        return None
+    if not role.configured or not role.model:
+        return None
+    environ = model_config_store.effective_environment()
+    api_key = environ.get(role.auth_env or "") if role.auth_env else ""
+    if role.auth_env and not api_key:
+        return None
+    provider = build_provider(
+        LLMConfig(
+            provider=role.provider,
+            backend=role.backend,
+            model=role.model,
+            base_url=role.base_url or "",
+            api_path=role.api_path or "/chat/completions",
+            auth_env=role.auth_env or "",
+        )
+    )
+
+    def _intake_messages(prompt: str, schema_hint: dict[str, Any]) -> list[dict[str, Any]]:
+        return [
+            {
+                "role": "system",
+                "content": (
+                    "You are a NetSec Agent V2 intake supervisor. "
+                    "Return strict JSON only; do not include markdown."
+                ),
+            },
+            {
+                "role": "user",
+                "content": prompt
+                + "\n\nSchema hint:\n"
+                + json.dumps(schema_hint, ensure_ascii=False, sort_keys=True),
+            },
+        ]
+
+    def _provider_chat(prompt: str, schema_hint: dict[str, Any]) -> dict[str, Any]:
+        with _temporary_model_provider_environment(environ):
+            result = provider.chat(
+                messages=_intake_messages(prompt, schema_hint),
+                temperature=role.temperature if role.temperature is not None else 0.1,
+            )
+        content = str(result.message.get("content") or "")
+        return _load_json_object_from_model_content(content)
+
+    def _forward_intake_stream(text: str, done: bool) -> None:
+        if not stream_id or stream_store is None or stream_lock is None:
+            return
+        key = f"intake:{stream_id}"
+        with stream_lock:
+            entries = stream_store.setdefault(key, deque())
+            seq = (entries[-1]["seq"] + 1) if entries else 1
+            entries.append({"seq": seq, "turn_index": 1, "text": text, "done": done})
+            while len(entries) > 200:
+                entries.popleft()
+
+    def call(prompt: str, schema_hint: dict[str, Any]) -> dict[str, Any]:
+        stream_fn = getattr(provider, "chat_stream", None)
+        if stream_id and stream_store is not None and stream_lock is not None and callable(stream_fn):
+            chunks: list[LLMStreamChunk] = []
+            result: LLMResult | None = None
+            pending: list[str] = []
+            for chunk in stream_fn(
+                messages=_intake_messages(prompt, schema_hint),
+                temperature=role.temperature if role.temperature is not None else 0.1,
+            ):
+                chunks.append(chunk)
+                if chunk.result is not None:
+                    result = chunk.result
+                if chunk.reasoning or chunk.content:
+                    pending.append(chunk.reasoning or chunk.content)
+                    if len("".join(pending)) >= 96:
+                        _forward_intake_stream("".join(pending), False)
+                        pending = []
+                if chunk.done:
+                    break
+            _forward_intake_stream("".join(pending), True)
+            if result is None:
+                result = llm_result_from_stream_chunks(chunks)
+            content = str(result.message.get("content") or "")
+            return _load_json_object_from_model_content(content)
+        # Intake planning is a small structured classification call.  A hard
+        # timeout keeps the Web "planning" spinner from hanging for the full
+        # provider timeout when the model route is slow; route_operator_intake
+        # falls back to deterministic routing.
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="intake-router") as executor:
+            future = executor.submit(_provider_chat, prompt, schema_hint)
+            try:
+                return future.result(timeout=20)
+            except FutureTimeoutError:
+                future.cancel()
+                raise TimeoutError("intake router exceeded the 20s planning budget")
+
+    return call
+
+def _load_json_object_from_model_content(content: str) -> dict[str, Any]:
+    stripped = content.strip()
+    if stripped.startswith("```"):
+        stripped = stripped.strip("`").strip()
+        if stripped.lower().startswith("json"):
+            stripped = stripped[4:].strip()
+    start = stripped.find("{")
+    end = stripped.rfind("}")
+    if start >= 0 and end > start:
+        stripped = stripped[start : end + 1]
+    payload = json.loads(stripped)
+    if not isinstance(payload, dict):
+        raise ValueError("LLM intake router did not return a JSON object")
+    return payload

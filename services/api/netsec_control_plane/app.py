@@ -11,7 +11,7 @@ import re
 import threading
 import time
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
@@ -31,7 +31,6 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from agent.core.common import safe_int
 from agent.core.config import apply_network_context_environment, apply_runtime_environment, load_app_config
 from agent.core.models import LLMConfig
-from agent.llm.base import LLMResult, LLMStreamChunk, llm_result_from_stream_chunks
 from agent.llm.factory import build_provider
 
 _KNOWLEDGE_SERVICE_ROOT = Path(__file__).resolve().parents[2] / "knowledge-service"
@@ -43,17 +42,12 @@ if str(_AGENT_FRAMEWORK_ROOT) not in sys.path:
 
 from netsec_agent_framework import (
     AgentNodeExecutionEnvelope,
-    AgentGraphRunRequest,
-    AgentGraphRunResponse,
     AgentGraphSpec,
     HostPentestStageState,
-    LLMIntakeRouter,
     build_host_pentest_graph_spec,
     build_host_node_execution_envelope,
     build_host_node_observation_feedback,
     build_runtime_task_execution_envelope,
-    build_netsec_v2_graph_spec,
-    build_netsec_v2_migration_plan,
     build_runtime_service_call,
     build_runtime_service_result,
     compact_agent_execution_envelope,
@@ -63,7 +57,6 @@ from netsec_agent_framework import (
     detect_agent_framework_stack,
     durable_checkpointer,
     host_stage_state_to_langgraph_state,
-    run_netsec_v2_graph,
 )
 from netsec_agent_framework.langgraph_backend import AgentFrameworkDependencyError
 from netsec_skill_service import SkillRegistry, SkillStatus
@@ -152,14 +145,9 @@ from .agent_interrupts import signal_agent_task_interrupt
 from .agent_worker_runner import MAX_CONTRACT_AUTO_RETRIES
 from .agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 from .agent_framework_bridge import (
-    EngagementAgentFrameworkStateResponse,
     EngagementAgentGraphRunRequest,
-    EngagementAgentGraphRunHistoryResponse,
     EngagementAgentGraphRunResponse,
-    build_engagement_agent_framework_state_from_store,
-    build_engagement_agent_graph_run_history_from_store,
     run_engagement_agent_graph,
-    run_engagement_agent_graph_dry_run,
 )
 from .agent_runtime import (
     AgentRuntimeMutationResponse,
@@ -198,9 +186,7 @@ from .agent_runtime import (
     sweep_expired_task_leases,
 )
 from .agent_conversations import (
-    AgentConversationListResponse,
     AgentRuntimeSessionArchiveResponse,
-    build_agent_conversation_summaries_from_projection,
 )
 from .agent_graph import (
     AgentGraphAckRequest,
@@ -236,7 +222,7 @@ from .attack_chains import (
     orchestrate_attack_chains,
     rollback_attack_chain,
 )
-from .subagent_profiles import SubagentProfile, SubagentProfileRegistry, apply_profile_to_spawn
+from .subagent_profiles import SubagentProfile, apply_profile_to_spawn
 from .conformance import ConformanceReportResponse, build_conformance_report
 from .costing import estimate_llm_cost
 from .external_policy import load_model_pricing
@@ -254,7 +240,7 @@ from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .gate_timeout import apply_gate_timeout_policy
 from .hooks import HookRegistry, dispatch_hooks
 from .schedules import ScheduleRegistry
-from .worker_registry import WorkerRegistry, WorkerRegistration
+from .worker_registry import WorkerRegistry
 from .notifications import (
     NotificationOutbox,
     NotificationRegistry,
@@ -265,12 +251,7 @@ from .secret_store import SecretStore
 from .retention import RetentionPolicy, run_retention
 from .config_audit import ConfigSnapshotStore
 from .auth import auth_required, auth_role, auth_token, authenticate, is_loopback_host, origin_allowed
-from .playbooks import PlaybookRegistry, playbook_run_payload, summarize_playbook_runs
-from .regression_suite import (
-    evaluate_regression_case,
-    load_regression_suite,
-    summarize_regression_runs,
-)
+from .playbooks import PlaybookRegistry
 from .span_tree import build_span_tree, filter_span_tree
 
 
@@ -287,8 +268,6 @@ from .localization import ResponseLanguage, normalize_response_language
 from .local_model_discovery import discover_local_openai_compatible_endpoints
 from .project_memory import (
     LocalProjectMemoryStore,
-    ProjectMemoryDocument,
-    ProjectMemoryUpdateRequest,
     compact_project_memory_for_prompt,
 )
 from .model_config import (
@@ -328,7 +307,6 @@ from .operator_intake import (
     OperatorIntakePlan,
     OperatorIntakeRequest,
 )
-from .operator_intake import build_operator_intake_plan
 from .operator_intake import plan_operator_intake_amendment
 from .operator_intake import _initial_discoveries
 from .readiness import ReadinessResponse, build_readiness_summary
@@ -365,19 +343,11 @@ from .system_config import (
     LocalSystemConfigStore,
 )
 from .agent_runtime_config import (
-    AgentRuntimeConfigResponse,
-    AgentRuntimeConfigMutationResponse,
-    AgentRuntimeConfigUpdate,
     LocalAgentRuntimeConfigStore,
 )
 from .subagent_profile_config import (
     LocalSubagentProfileConfigStore,
-    SubagentProfileOverride,
-    SubagentProfileListResponse,
-    SubagentProfileUpdate,
-    SubagentProfileUpdateResponse,
     effective_subagent_profiles,
-    merge_profile_override,
 )
 from .test_identities import (
     TestIdentityCreateRequest,
@@ -553,6 +523,16 @@ from .route_cve_intel import register_cve_intel_routes
 from .route_evidence_learning import register_evidence_learning_routes
 from .route_probe_specs import register_probe_specs_routes
 from .route_payloads_learned import register_payloads_learned_routes
+from .route_agent_framework import register_agent_framework_routes
+from .route_subagent_profiles import register_subagent_profiles_routes
+from .route_playbooks import register_playbooks_routes
+from .route_project_memory import register_project_memory_routes
+from .route_agent_runtime_config import register_agent_runtime_config_routes
+from .route_operator_intake import register_operator_intake_routes
+from .route_web_intel import register_web_intel_routes
+from .route_workers import register_workers_routes
+from .route_regression import register_regression_routes
+from .route_agent_conversations import register_agent_conversations_routes
 
 logger = logging.getLogger("netsec.control_plane")
 
@@ -1458,145 +1438,8 @@ AgentRuntimeSessionCockpitResponse.model_rebuild()
 
 
 
-def _build_operator_intake_plan_for_control_plane(
-    request: OperatorIntakeRequest,
-    *,
-    model_config_store: LocalModelConfigStore,
-    skill_registry: SkillRegistry,
-    knowledge_catalog_store: KnowledgeCatalogStore,
-    stream_id: str | None = None,
-    stream_store: dict[str, deque[dict[str, Any]]] | None = None,
-    stream_lock: Any | None = None,
-) -> OperatorIntakePlan:
-    try:
-        role_profiles = model_config_store.list_role_statuses()
-    except ValueError:
-        role_profiles = ()
-    approved_skills = skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))
-    try:
-        knowledge_entries = knowledge_catalog_store.list_catalog(
-            statuses=(KnowledgeStatus.ACTIVE,),
-            include_expired=False,
-        )
-    except ValueError:
-        knowledge_entries = ()
-    return build_operator_intake_plan(
-        request,
-        model_roles=role_profiles,
-        approved_skill_names=tuple(skill.name for skill in approved_skills),
-        knowledge_source_count=len(knowledge_entries),
-        llm_router=_build_llm_intake_router_from_model_config(
-            model_config_store,
-            stream_id=stream_id,
-            stream_store=stream_store,
-            stream_lock=stream_lock,
-        ),
-    )
 
 
-def _build_llm_intake_router_from_model_config(
-    model_config_store: LocalModelConfigStore,
-    *,
-    stream_id: str | None = None,
-    stream_store: dict[str, deque[dict[str, Any]]] | None = None,
-    stream_lock: Any | None = None,
-) -> LLMIntakeRouter | None:
-    try:
-        role = model_config_store.get_role_status("supervisor")
-    except ValueError:
-        return None
-    if not role.configured or not role.model:
-        return None
-    environ = model_config_store.effective_environment()
-    api_key = environ.get(role.auth_env or "") if role.auth_env else ""
-    if role.auth_env and not api_key:
-        return None
-    provider = build_provider(
-        LLMConfig(
-            provider=role.provider,
-            backend=role.backend,
-            model=role.model,
-            base_url=role.base_url or "",
-            api_path=role.api_path or "/chat/completions",
-            auth_env=role.auth_env or "",
-        )
-    )
-
-    def _intake_messages(prompt: str, schema_hint: dict[str, Any]) -> list[dict[str, Any]]:
-        return [
-            {
-                "role": "system",
-                "content": (
-                    "You are a NetSec Agent V2 intake supervisor. "
-                    "Return strict JSON only; do not include markdown."
-                ),
-            },
-            {
-                "role": "user",
-                "content": prompt
-                + "\n\nSchema hint:\n"
-                + json.dumps(schema_hint, ensure_ascii=False, sort_keys=True),
-            },
-        ]
-
-    def _provider_chat(prompt: str, schema_hint: dict[str, Any]) -> dict[str, Any]:
-        with _temporary_model_provider_environment(environ):
-            result = provider.chat(
-                messages=_intake_messages(prompt, schema_hint),
-                temperature=role.temperature if role.temperature is not None else 0.1,
-            )
-        content = str(result.message.get("content") or "")
-        return _load_json_object_from_model_content(content)
-
-    def _forward_intake_stream(text: str, done: bool) -> None:
-        if not stream_id or stream_store is None or stream_lock is None:
-            return
-        key = f"intake:{stream_id}"
-        with stream_lock:
-            entries = stream_store.setdefault(key, deque())
-            seq = (entries[-1]["seq"] + 1) if entries else 1
-            entries.append({"seq": seq, "turn_index": 1, "text": text, "done": done})
-            while len(entries) > 200:
-                entries.popleft()
-
-    def call(prompt: str, schema_hint: dict[str, Any]) -> dict[str, Any]:
-        stream_fn = getattr(provider, "chat_stream", None)
-        if stream_id and stream_store is not None and stream_lock is not None and callable(stream_fn):
-            chunks: list[LLMStreamChunk] = []
-            result: LLMResult | None = None
-            pending: list[str] = []
-            for chunk in stream_fn(
-                messages=_intake_messages(prompt, schema_hint),
-                temperature=role.temperature if role.temperature is not None else 0.1,
-            ):
-                chunks.append(chunk)
-                if chunk.result is not None:
-                    result = chunk.result
-                if chunk.reasoning or chunk.content:
-                    pending.append(chunk.reasoning or chunk.content)
-                    if len("".join(pending)) >= 96:
-                        _forward_intake_stream("".join(pending), False)
-                        pending = []
-                if chunk.done:
-                    break
-            _forward_intake_stream("".join(pending), True)
-            if result is None:
-                result = llm_result_from_stream_chunks(chunks)
-            content = str(result.message.get("content") or "")
-            return _load_json_object_from_model_content(content)
-        # Intake planning is a small structured classification call.  A hard
-        # timeout keeps the Web "planning" spinner from hanging for the full
-        # provider timeout when the model route is slow; route_operator_intake
-        # falls back to deterministic routing.
-        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="intake-router") as executor:
-            future = executor.submit(_provider_chat, prompt, schema_hint)
-            try:
-                return future.result(timeout=20)
-            except FutureTimeoutError:
-                future.cancel()
-                raise TimeoutError("intake router exceeded the 20s planning budget")
-
-    return call
 
 
 def _require_configured_model_role(
@@ -1617,20 +1460,6 @@ def _require_configured_model_role(
     )
 
 
-def _load_json_object_from_model_content(content: str) -> dict[str, Any]:
-    stripped = content.strip()
-    if stripped.startswith("```"):
-        stripped = stripped.strip("`").strip()
-        if stripped.lower().startswith("json"):
-            stripped = stripped[4:].strip()
-    start = stripped.find("{")
-    end = stripped.rfind("}")
-    if start >= 0 and end > start:
-        stripped = stripped[start : end + 1]
-    payload = json.loads(stripped)
-    if not isinstance(payload, dict):
-        raise ValueError("LLM intake router did not return a JSON object")
-    return payload
 
 
 def _env_true(value: str | None) -> bool:
@@ -1662,14 +1491,6 @@ def _host_agent_environment(model_config_store: LocalModelConfigStore, *, runtim
 
 
 
-def _subagent_profile_registry() -> SubagentProfileRegistry:
-    global _SUBAGENT_PROFILE_REGISTRY
-    if _SUBAGENT_PROFILE_REGISTRY is None:
-        path = Path("configs/subagent-profiles.yaml")
-        _SUBAGENT_PROFILE_REGISTRY = (
-            SubagentProfileRegistry.from_yaml(path) if path.is_file() else SubagentProfileRegistry()
-        )
-    return _SUBAGENT_PROFILE_REGISTRY
 
 
 def _agent_is_descendant(graph: AgentGraphSnapshot, ancestor_id: str, agent_id: str) -> bool:
@@ -3295,40 +3116,6 @@ def create_app(
             if str(mission.primary_conversation_id or "") not in archived_conversation_ids
         )
 
-    @app.get("/agent-conversations", response_model=AgentConversationListResponse)
-    def list_agent_conversations(
-        request: Request,
-        include_archived: bool = Query(default=False),
-    ) -> AgentConversationListResponse:
-        owner, _is_admin = _tenant_owner_from_request(request)
-        cache_key = f"{owner or 'system'}:{active_store.mutation_version}"
-        if not include_archived:
-            cached = conversations_view_cache.get(cache_key)
-            if cached is not None:
-                return cached
-        records = active_store.list_engagements(owner_user_id=owner)
-
-        def _conversation_summaries(record: Any) -> tuple[Any, ...]:
-            return build_agent_conversation_summaries_from_projection(
-                projection=current_mission_projection(record.engagement_id),
-                include_archived=include_archived,
-            )
-
-        with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
-            per_engagement = tuple(pool.map(_conversation_summaries, records))
-        conversations = [item for group in per_engagement for item in group]
-        result = AgentConversationListResponse(
-            conversations=tuple(
-                sorted(
-                    conversations,
-                    key=lambda item: (item.updated_at, item.created_at),
-                    reverse=True,
-                )
-            )
-        )
-        if not include_archived:
-            conversations_view_cache.set(cache_key, result)
-        return result
 
 
 
@@ -4098,21 +3885,6 @@ def create_app(
             "host_graph_run": host_graph_response.model_dump(mode="json") if host_graph_response is not None else None,
         }
 
-    @app.get(
-        "/engagements/{engagement_id}/agent-conversations",
-        response_model=AgentConversationListResponse,
-    )
-    def list_engagement_agent_conversations(
-        engagement_id: str,
-        include_archived: bool = Query(default=False),
-    ) -> AgentConversationListResponse:
-        active_store.get_engagement(engagement_id)
-        return AgentConversationListResponse(
-            conversations=build_agent_conversation_summaries_from_projection(
-                projection=current_mission_projection(engagement_id),
-                include_archived=include_archived,
-            )
-        )
 
     @app.get("/engagements/{engagement_id}/agent-runtime", response_model=AgentRuntimeSnapshot)
     def get_engagement_agent_runtime(
@@ -5253,13 +5025,7 @@ def create_app(
             ).model_dump(mode="json"),
         }
 
-    @app.get("/project-memory", response_model=ProjectMemoryDocument)
-    def get_project_memory() -> ProjectMemoryDocument:
-        return active_project_memory_store.response()
 
-    @app.put("/project-memory", response_model=ProjectMemoryDocument)
-    def update_project_memory(request: ProjectMemoryUpdateRequest) -> ProjectMemoryDocument:
-        return active_project_memory_store.save(request)
 
     @app.post("/engagements/{engagement_id}/agent-runtime/tasks", response_model=AgentRuntimeMutationResponse)
     def create_engagement_agent_runtime_task(
@@ -8496,58 +8262,11 @@ def create_app(
 
 
 
-    @app.get("/agent-framework", response_model=AgentFrameworkOverviewResponse)
-    def agent_framework_overview() -> AgentFrameworkOverviewResponse:
-        return AgentFrameworkOverviewResponse(
-            status=detect_agent_framework_stack(),
-            graph=build_netsec_v2_graph_spec(),
-            host_graph=build_host_pentest_graph_spec(),
-            migration_plan=build_netsec_v2_migration_plan(),
-        )
 
-    @app.post("/agent-framework/graph:dry-run", response_model=AgentGraphRunResponse)
-    def dry_run_agent_framework_graph(request: AgentGraphRunRequest) -> AgentGraphRunResponse:
-        return run_netsec_v2_graph(request.model_copy(update={"dry_run": True}))
 
-    @app.get("/agent-framework/host-graph", response_model=AgentGraphSpec)
-    def host_pentest_agent_framework_graph() -> AgentGraphSpec:
-        return build_host_pentest_graph_spec()
 
-    @app.get(
-        "/engagements/{engagement_id}/agent-framework/state",
-        response_model=EngagementAgentFrameworkStateResponse,
-    )
-    def get_engagement_agent_framework_state(engagement_id: str) -> EngagementAgentFrameworkStateResponse:
-        return build_engagement_agent_framework_state_from_store(
-            active_store,
-            engagement_id,
-            embedding_provider=active_knowledge_embedding_provider,
-        )
 
-    @app.get(
-        "/engagements/{engagement_id}/agent-framework/runs",
-        response_model=EngagementAgentGraphRunHistoryResponse,
-    )
-    def get_engagement_agent_framework_runs(
-        engagement_id: str,
-        limit: int = Query(default=20, ge=1, le=200),
-    ) -> EngagementAgentGraphRunHistoryResponse:
-        return build_engagement_agent_graph_run_history_from_store(active_store, engagement_id, limit=limit)
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-framework/graph:dry-run",
-        response_model=EngagementAgentGraphRunResponse,
-    )
-    def dry_run_engagement_agent_framework_graph(
-        engagement_id: str,
-        request: EngagementAgentGraphRunRequest,
-    ) -> EngagementAgentGraphRunResponse:
-        return run_engagement_agent_graph_dry_run(
-            active_store,
-            engagement_id,
-            request,
-            checkpoint_uri=_langgraph_checkpoint_uri(active_settings),
-        )
 
     @app.post(
         "/engagements/{engagement_id}/report-writer:run",
@@ -8579,15 +8298,6 @@ def create_app(
             "status": "queued",
         }
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-framework/graph:run",
-        response_model=EngagementAgentGraphRunResponse,
-    )
-    def run_engagement_agent_framework_graph(
-        engagement_id: str,
-        request: EngagementAgentGraphRunRequest,
-    ) -> EngagementAgentGraphRunResponse:
-        return _execute_engagement_agent_graph(engagement_id, request)
 
     def _benchmark_proof_submission(engagement_id: str, actor_id: str = "system") -> None:
         """Deterministic proof-channel submission for benchmark/CTF mode.
@@ -10643,99 +10353,16 @@ def create_app(
 
 
 
-    @app.get("/subagent-profiles", response_model=SubagentProfileListResponse)
-    def list_subagent_profiles() -> SubagentProfileListResponse:
-        profiles = effective_subagent_profiles(
-            _subagent_profile_registry().list(),
-            active_subagent_profile_config_store,
-        )
-        return SubagentProfileListResponse(
-            profiles=profiles,
-            enabled_count=sum(1 for profile in profiles if profile.enabled),
-            disabled_count=sum(1 for profile in profiles if not profile.enabled),
-            config_path=str(active_subagent_profile_config_store.config_path),
-        )
 
-    @app.put("/subagent-profiles/{profile_id}", response_model=SubagentProfileUpdateResponse)
-    def update_subagent_profile(
-        profile_id: str,
-        request: SubagentProfileUpdate,
-    ) -> SubagentProfileUpdateResponse:
-        _snapshot_config_before_change()
-        default = _subagent_profile_registry().get(profile_id)
-        if default is None:
-            raise ContractViolation(f"unknown subagent profile {profile_id!r}")
-        saved = active_subagent_profile_config_store.update(profile_id, request)
-        effective = merge_profile_override(default, saved.saved)
-        return saved.model_copy(update={"effective": effective.model_dump(mode="json")})
 
-    @app.delete("/subagent-profiles/{profile_id}", response_model=SubagentProfileUpdateResponse)
-    def reset_subagent_profile(profile_id: str) -> SubagentProfileUpdateResponse:
-        default = _subagent_profile_registry().get(profile_id)
-        if default is None:
-            raise ContractViolation(f"unknown subagent profile {profile_id!r}")
-        active_subagent_profile_config_store.reset(profile_id)
-        effective = merge_profile_override(default, None)
-        return SubagentProfileUpdateResponse(
-            profile_id=profile_id,
-            saved=SubagentProfileOverride(),
-            effective=effective.model_dump(mode="json"),
-        )
 
-    @app.get("/agent-runtime-config", response_model=AgentRuntimeConfigResponse)
-    def get_agent_runtime_config() -> AgentRuntimeConfigResponse:
-        document = active_agent_runtime_config_store.get_document()
-        return AgentRuntimeConfigResponse(
-            config=document,
-            config_path=str(active_agent_runtime_config_store.config_path),
-            source=(
-                "persisted"
-                if active_agent_runtime_config_store.config_path.is_file()
-                else "defaults"
-            ),
-        )
 
-    @app.put("/agent-runtime-config", response_model=AgentRuntimeConfigMutationResponse)
-    def update_agent_runtime_config(
-        request: AgentRuntimeConfigUpdate,
-    ) -> AgentRuntimeConfigMutationResponse:
-        _snapshot_config_before_change()
-        return active_agent_runtime_config_store.update(request)
 
     @app.get("/", include_in_schema=False)
     def operator_console_root() -> RedirectResponse:
         return RedirectResponse(url="/app/")
 
-    @app.post("/operator-intake:plan", response_model=OperatorIntakePlan)
-    def plan_operator_intake(request: OperatorIntakeRequest) -> OperatorIntakePlan:
-        plan = _build_operator_intake_plan_for_control_plane(
-            request,
-            model_config_store=active_model_config_store,
-            skill_registry=active_skill_registry,
-            knowledge_catalog_store=active_knowledge_catalog_store,
-            stream_id=request.stream_id,
-            stream_store=model_stream_store,
-            stream_lock=model_stream_lock,
-        )
-        cache_operator_intake_plan(request, plan)
-        return plan
 
-    @app.get("/operator-intake:plan/stream", response_model=AgentModelStreamTailResponse)
-    def tail_operator_intake_plan_stream(
-        stream_id: str = Query(default="", min_length=1, max_length=160),
-        after: int = Query(default=0, ge=0),
-    ) -> AgentModelStreamTailResponse:
-        tail = _model_stream_tail(f"intake:{stream_id}", after)
-        return AgentModelStreamTailResponse(
-            engagement_id="",
-            task_id="",
-            execution_id=stream_id,
-            turn_index=tail["turn_index"],
-            after=after,
-            seq=tail["seq"],
-            text=tail["text"],
-            done=tail["done"],
-        )
 
     def _apply_operator_intake_amendment(
         request: OperatorIntakeAmendRequest,
@@ -12308,13 +11935,7 @@ def create_app(
 
 
 
-    @app.get("/web-intel/passive-discovery/tools", response_model=PassiveToolAvailabilityResponse)
-    def inspect_passive_discovery_tools() -> PassiveToolAvailabilityResponse:
-        return PassiveToolAvailabilityResponse(tools=LocalPassiveCommandRunner().inspect_tools())
 
-    @app.get("/web-intel/web-surface/tools", response_model=WebSurfaceToolAvailabilityResponse)
-    def inspect_web_surface_tools() -> WebSurfaceToolAvailabilityResponse:
-        return WebSurfaceToolAvailabilityResponse(tools=LocalWebSurfaceCommandRunner().inspect_tools())
 
 
 
@@ -21887,48 +21508,8 @@ def create_app(
     def list_host_runs(engagement_id: str) -> HostRunListResponse:
         return HostRunListResponse(host_runs=active_store.list_host_runs(engagement_id))
 
-    @app.get(
-        "/engagements/{engagement_id}/host-runs/{run_id}/agent-framework/state",
-        response_model=HostStageFrameworkStateResponse,
-    )
-    def get_host_stage_framework_state(
-        engagement_id: str,
-        run_id: str,
-    ) -> HostStageFrameworkStateResponse:
-        return _build_host_stage_framework_state(engagement_id, run_id)
 
-    @app.post(
-        "/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:materialize",
-        response_model=HostStageMaterializeResponse,
-    )
-    def materialize_host_stage_framework_tasks(
-        engagement_id: str,
-        run_id: str,
-        request: HostStageMaterializeRequest,
-    ) -> HostStageMaterializeResponse:
-        return _materialize_host_stage_runtime_tasks(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            actor_id=request.actor_id,
-            include_completed=request.include_completed,
-            include_terminal_nodes=request.include_terminal_nodes,
-            reason=request.reason,
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:run",
-        response_model=HostStageRunResponse,
-    )
-    def run_host_stage_framework(
-        engagement_id: str,
-        run_id: str,
-        request: HostStageRunRequest,
-    ) -> HostStageRunResponse:
-        return _run_host_stage_framework(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            request=request,
-        )
 
     def _run_host_stage_framework(
         *,
@@ -25913,40 +25494,9 @@ def create_app(
         create_engagement_agent_runtime_task=create_engagement_agent_runtime_task,
     )
 
-    @app.post("/workers:register")
-    def register_worker(request: dict[str, Any]) -> dict[str, Any]:
-        worker_id = str(request.get("worker_id") or "").strip()
-        if not worker_id:
-            raise ContractViolation("worker_id is required")
-        registration = active_worker_registry.register(
-            WorkerRegistration(
-                worker_id=worker_id,
-                host=str(request.get("host") or ""),
-                pid=request.get("pid"),
-                roles=tuple(str(item) for item in (request.get("roles") or ())),
-                capabilities=tuple(str(item) for item in (request.get("capabilities") or ())),
-            )
-        )
-        return {"worker": registration.__dict__}
 
-    @app.post("/workers/{worker_id}:heartbeat")
-    def heartbeat_worker(worker_id: str) -> dict[str, Any]:
-        record = active_worker_registry.heartbeat(worker_id)
-        if record is None:
-            raise ContractViolation(f"unknown worker {worker_id}")
-        return {"worker": record.__dict__}
 
-    @app.get("/workers")
-    def list_workers() -> dict[str, Any]:
-        return {
-            "workers": [item.__dict__ for item in active_worker_registry.list()],
-            "healthy_count": len(active_worker_registry.healthy()),
-        }
 
-    @app.get("/workers:leader")
-    def worker_leader() -> dict[str, Any]:
-        leader = active_worker_registry.leader()
-        return {"leader": leader.__dict__ if leader else None}
 
     register_notifications_routes(
         app,
@@ -26007,172 +25557,11 @@ def create_app(
 
 
 
-    @app.get("/playbooks")
-    def list_playbooks() -> dict[str, Any]:
-        return {"playbooks": [playbook.__dict__ for playbook in active_playbook_registry.list()]}
 
-    @app.post("/playbooks/{playbook_id}:run")
-    def run_playbook(playbook_id: str, request: dict[str, Any]) -> dict[str, Any]:
-        playbook = active_playbook_registry.get(playbook_id)
-        if playbook is None or not playbook.enabled:
-            raise ContractViolation(f"unknown or disabled playbook {playbook_id}")
-        engagement_id = str(request.get("engagement_id") or "").strip()
-        if not engagement_id:
-            raise ContractViolation("engagement_id is required")
-        active_store.get_engagement(engagement_id)
-        context = dict(request.get("context") or {})
-        run_payload = playbook_run_payload(playbook, context)
-        started = active_store.append_event(
-            engagement_id,
-            event_type="playbook.run_started",
-            actor=str(request.get("actor_id") or "operator"),
-            payload=run_payload,
-        )
-        created_tasks: list[dict[str, Any]] = []
-        for index, step in enumerate(run_payload["steps"]):
-            created = create_engagement_agent_runtime_task(
-                engagement_id,
-                AgentRuntimeTaskCreateRequest(
-                    agent_role="host_pentest" if step.get("gate") else "supervisor",
-                    title=f"Playbook {playbook.name} step {index + 1}: {step['title']}",
-                    objective=(
-                        f"Execute playbook step {index + 1} ({step['tool_id']}) with "
-                        f"arguments {json.dumps(step.get('arguments') or {}, ensure_ascii=False)}; "
-                        f"evidence_required={step.get('evidence_required')}."
-                    ),
-                    priority=70,
-                    actor_id=str(request.get("actor_id") or "operator"),
-                    metadata={
-                        "playbook_id": playbook.playbook_id,
-                        "playbook_step_index": index,
-                        "tool_id": step.get("tool_id"),
-                    },
-                ),
-            )
-            created_tasks.append(
-                {
-                    "step_index": index,
-                    "task_id": created.task.task_id,
-                    "tool_id": step.get("tool_id"),
-                }
-            )
-        return {
-            "playbook_id": playbook.playbook_id,
-            "run_event_id": started.event_id,
-            "created_tasks": created_tasks,
-            "step_count": len(run_payload["steps"]),
-        }
 
-    @app.get("/playbooks/{playbook_id}/runs")
-    def playbook_runs(playbook_id: str) -> dict[str, Any]:
-        events = tuple(
-            event
-            for engagement in active_store.list_engagements()
-            for event in active_store.list_events(engagement.engagement_id)
-        )
-        summary = summarize_playbook_runs(events)
-        return {
-            "playbook_id": playbook_id,
-            "summary": next(
-                (row for row in summary["runs"] if row["playbook_id"] == playbook_id),
-                {
-                    "playbook_id": playbook_id,
-                    "name": playbook_id,
-                    "version": "",
-                    "run_count": 0,
-                    "completed": 0,
-                    "failed": 0,
-                    "success_rate": 0.0,
-                },
-            ),
-        }
 
-    @app.get("/regression")
-    def list_regression_cases() -> dict[str, Any]:
-        cases = load_regression_suite(Path.cwd() / "configs" / "regression-suite.yaml")
-        return {"cases": [case.__dict__ for case in cases]}
 
-    @app.post("/regression:run")
-    def run_regression(request: dict[str, Any]) -> dict[str, Any]:
-        _require_admin()
-        cases = load_regression_suite(Path.cwd() / "configs" / "regression-suite.yaml")
-        case = next(
-            (item for item in cases if item.case_id == str(request.get("case_id") or "")),
-            None,
-        )
-        if case is None:
-            raise ContractViolation("unknown regression case id")
-        engagement_id = str(request.get("engagement_id") or "").strip() or "system"
-        payload = {
-            "case_id": case.case_id,
-            "name": case.name,
-            "target": case.target,
-            "dry_run": bool(request.get("dry_run", True)),
-            "cost_budget_usd": case.cost_budget_usd,
-            "time_budget_seconds": case.time_budget_seconds,
-        }
-        if engagement_id == "system":
-            _audit_governance(
-                "regression.run_started",
-                payload,
-                actor=str(request.get("actor_id") or "operator"),
-            )
-            event_id = ""
-            evaluation = None
-        else:
-            active_store.get_engagement(engagement_id)
-            event = active_store.append_event(
-                engagement_id,
-                event_type="regression.run_started",
-                actor=str(request.get("actor_id") or "operator"),
-                payload=payload,
-            )
-            event_id = event.event_id
-            evaluation = evaluate_regression_case(
-                active_store.list_events(engagement_id),
-                case,
-            )
-            if evaluation["passed"]:
-                active_store.append_event(
-                    engagement_id,
-                    event_type="regression.case_completed",
-                    actor=str(request.get("actor_id") or "operator"),
-                    payload={
-                        "case_id": case.case_id,
-                        "cost_usd": evaluation["cost_usd"],
-                        "duration_ms": evaluation["duration_ms"],
-                        "total_tokens": evaluation["total_tokens"],
-                    },
-                )
-            else:
-                active_store.append_event(
-                    engagement_id,
-                    event_type="regression.case_failed",
-                    actor=str(request.get("actor_id") or "operator"),
-                    payload={
-                        "case_id": case.case_id,
-                        "missing": evaluation["missing"],
-                        "cost_usd": evaluation["cost_usd"],
-                        "total_tokens": evaluation["total_tokens"],
-                    },
-                )
-        return {
-            "case": case.__dict__,
-            "event_id": event_id,
-            "dry_run": bool(request.get("dry_run", True)),
-            "evaluation": evaluation,
-            "note": "Real target execution happens on the Kali lab runner; this endpoint records the regression run and its budgets.",
-        }
 
-    @app.get("/regression/runs")
-    def regression_runs() -> dict[str, Any]:
-        events = tuple(
-            event
-            for engagement in active_store.list_engagements()
-            for event in active_store.list_events(engagement.engagement_id)
-            if event.event_type in {"regression.run_started", "regression.case_completed", "regression.case_failed"}
-        )
-        return summarize_regression_runs(events)
 
     @app.middleware("http")
     async def _governance_auth_middleware(request: Any, call_next: Any) -> Any:
@@ -26384,6 +25773,75 @@ def create_app(
     register_payloads_learned_routes(
         app,
         _require_admin=_require_admin,
+    )
+    register_agent_framework_routes(
+        app,
+        _build_host_stage_framework_state=_build_host_stage_framework_state,
+        _execute_engagement_agent_graph=_execute_engagement_agent_graph,
+        _materialize_host_stage_runtime_tasks=_materialize_host_stage_runtime_tasks,
+        _run_host_stage_framework=_run_host_stage_framework,
+        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
+        active_settings=active_settings,
+        active_store=active_store,
+    )
+
+    register_subagent_profiles_routes(
+        app,
+        _snapshot_config_before_change=_snapshot_config_before_change,
+        active_subagent_profile_config_store=active_subagent_profile_config_store,
+    )
+
+    register_playbooks_routes(
+        app,
+        active_playbook_registry=active_playbook_registry,
+        active_store=active_store,
+        create_engagement_agent_runtime_task=create_engagement_agent_runtime_task,
+    )
+
+    register_project_memory_routes(
+        app,
+        active_project_memory_store=active_project_memory_store,
+    )
+
+    register_agent_runtime_config_routes(
+        app,
+        _snapshot_config_before_change=_snapshot_config_before_change,
+        active_agent_runtime_config_store=active_agent_runtime_config_store,
+    )
+
+    register_operator_intake_routes(
+        app,
+        _model_stream_tail=_model_stream_tail,
+        active_knowledge_catalog_store=active_knowledge_catalog_store,
+        active_model_config_store=active_model_config_store,
+        active_skill_registry=active_skill_registry,
+        cache_operator_intake_plan=cache_operator_intake_plan,
+        model_stream_lock=model_stream_lock,
+        model_stream_store=model_stream_store,
+    )
+
+    register_web_intel_routes(
+        app,
+    )
+
+    register_workers_routes(
+        app,
+        active_worker_registry=active_worker_registry,
+    )
+
+    register_regression_routes(
+        app,
+        _audit_governance=_audit_governance,
+        _require_admin=_require_admin,
+        active_store=active_store,
+    )
+
+    register_agent_conversations_routes(
+        app,
+        _tenant_owner_from_request=_tenant_owner_from_request,
+        active_store=active_store,
+        conversations_view_cache=conversations_view_cache,
+        current_mission_projection=current_mission_projection,
     )
     return app
 
