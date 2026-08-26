@@ -1942,7 +1942,7 @@ def _int_from_path(value: dict[str, Any], path: tuple[str, ...], *, default: int
         current = current.get(key)
     try:
         return int(current)
-    except Exception:
+    except (TypeError, ValueError):
         return default
 
 
