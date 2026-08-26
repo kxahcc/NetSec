@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import threading
+import time
+
 
 from dataclasses import dataclass
 
@@ -280,6 +283,8 @@ __all__ = [
     '_SUBAGENT_AGENT_ROLES',
     '_SUBAGENT_PROFILE_REGISTRY',
     '_SUBAGENT_WORKER_KINDS',
+    'ReportConfigUpdateRequest',
+    '_AppScopedViewCache',
 ]
 
 class EngagementResponse(BaseModel):
@@ -2210,3 +2215,62 @@ _SUBAGENT_WORKER_KINDS = frozenset(
 )
 
 _SUBAGENT_PROFILE_REGISTRY: SubagentProfileRegistry | None = None
+
+class ReportConfigUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    language: Literal["zh-CN", "en-US"]
+
+class _AppScopedViewCache:
+    """TTL cache owned by one app instance.
+
+    Module-level caches leak responses between independently constructed app
+    instances (unit tests, embedded daemons, multi-worker deployments).  Each
+    ``create_app`` gets its own instance so a cache hit is always scoped to
+    the same store/model stack it was built from.
+    """
+
+    __slots__ = ("_max_age_seconds", "_single", "_keyed", "_lock")
+
+    def __init__(self, max_age_seconds: float) -> None:
+        self._max_age_seconds = max_age_seconds
+        self._single: tuple[float, Any] | None = None
+        self._keyed: dict[str, tuple[float, Any]] = {}
+        self._lock = threading.Lock()
+
+    def get_single(self, version: int) -> Any | None:
+        with self._lock:
+            cached = self._single
+            if (
+                cached is not None
+                and cached[0] == version
+                and time.monotonic() - cached[2] <= self._max_age_seconds
+            ):
+                return cached[1]
+            self._single = None
+            return None
+
+    def set_single(self, value: Any, version: int) -> None:
+        with self._lock:
+            self._single = (version, value, time.monotonic())
+
+    def get(self, key: str) -> Any | None:
+        with self._lock:
+            cached = self._keyed.get(key)
+            if cached is not None and time.monotonic() - cached[0] <= self._max_age_seconds:
+                return cached[1]
+            if cached is not None:
+                self._keyed.pop(key, None)
+            return None
+
+    def set(self, key: str, value: Any, *, prune_to: int = 32) -> None:
+        with self._lock:
+            self._keyed[key] = (time.monotonic(), value)
+            if len(self._keyed) > 64:
+                for stale in list(self._keyed)[:prune_to]:
+                    self._keyed.pop(stale, None)
+
+    def invalidate(self) -> None:
+        with self._lock:
+            self._single = None
+            self._keyed.clear()

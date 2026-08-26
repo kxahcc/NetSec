@@ -293,6 +293,8 @@ from .app_models import (
     TargetSelectionResponse,
     WebAssessmentResponse,
 )
+from .readiness import ReadinessResponse
+from .reporting import EngagementReportResponse
 
 __all__ = [
     '_ACCEPTED_EVIDENCE_JUDGEMENT_STATUSES',
@@ -607,6 +609,17 @@ __all__ = [
     '_write_cve_enrichment_artifact',
     '_write_host_agent_context_file',
     '_write_json_file',
+    '_readiness_cache',
+    '_readiness_cache_lock',
+    '_READINESS_CACHE_MAX_AGE_SECONDS',
+    '_agent_runtime_cache',
+    '_agent_runtime_cache_lock',
+    '_live_report_cache',
+    '_AGENT_RUNTIME_CACHE_MAX_AGE_SECONDS',
+    '_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS',
+    '_mission_projection_cache',
+    '_mission_projection_cache_lock',
+    '_MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS',
 ]
 
 _knowledge_bootstrap_cache: dict[str, tuple[float, tuple[Any, ...]]] = {}
@@ -10310,3 +10323,25 @@ def _skill_name_from_failure_mode(failure_mode: str) -> str:
         for char in (failure_mode or "unknown").strip().lower()
     ).strip("-")
     return f"skill-{safe or 'unknown'}"[:120]
+
+_readiness_cache: dict[str, tuple[float, str, ReadinessResponse]] = {}
+
+_readiness_cache_lock = threading.Lock()
+
+_READINESS_CACHE_MAX_AGE_SECONDS = 5.0
+
+_agent_runtime_cache: dict[str, tuple[float, str, AgentRuntimeSnapshot]] = {}
+
+_agent_runtime_cache_lock = threading.Lock()
+
+_live_report_cache: dict[str, tuple[float, str, EngagementReportResponse]] = {}
+
+_AGENT_RUNTIME_CACHE_MAX_AGE_SECONDS = 3.0
+
+_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS = 15.0
+
+_mission_projection_cache: dict[str, tuple[float, str, Any, tuple[AgentEvent, ...]]] = {}
+
+_mission_projection_cache_lock = threading.Lock()
+
+_MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS = 60.0
