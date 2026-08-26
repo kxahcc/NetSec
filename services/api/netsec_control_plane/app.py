@@ -138,11 +138,9 @@ from netsec_web_intel_agent import (
 )
 
 from .agent_actions import (
-    append_runtime_worker_report_action_candidates,
     collect_agent_action_candidates,
 )
 from .agent_interrupts import signal_agent_task_interrupt
-from .agent_worker_runner import MAX_CONTRACT_AUTO_RETRIES
 from .agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 from .agent_framework_bridge import (
     EngagementAgentGraphRunRequest,
@@ -150,43 +148,18 @@ from .agent_framework_bridge import (
     run_engagement_agent_graph,
 )
 from .agent_runtime import (
-    AgentRuntimeMutationResponse,
-    AgentRuntimeLeaseSweepRequest,
-    AgentRuntimeLeaseSweepResponse,
     AgentRuntimePlanRequest,
-    AgentRuntimePlanResponse,
-    AgentRuntimeSchedulerAssignment,
-    AgentRuntimeSchedulerTickRequest,
-    AgentRuntimeSchedulerTickResponse,
     AgentRuntimeSession,
     AgentRuntimeSnapshot,
     AgentRuntimeTask,
-    AgentRuntimeTaskCancelRequest,
-    AgentRuntimeTaskClaimRequest,
-    AgentRuntimeTaskClaimResponse,
-    AgentRuntimeTaskHeartbeatRequest,
     AgentRuntimeTaskCreateRequest,
-    AgentRuntimeTaskLeaseRequest,
     AgentRuntimeTaskReleaseRequest,
-    AgentRuntimeTaskRetryRequest,
-    AgentRuntimeTaskUpdateRequest,
     AgentRuntimeWorkerReportRequest,
-    AgentRuntimeWorkerReportResponse,
     build_agent_runtime_snapshot,
     build_runtime_explicit_tasks,
-    claimable_task_for_scheduler_tick,
-    claimable_task_from_snapshot,
-    materializable_tasks_from_snapshot,
-    task_from_retry_request,
-    task_created_ids_from_events,
     task_from_create_request,
-    task_with_heartbeat,
-    task_with_lease,
     task_with_release,
     sweep_expired_task_leases,
-)
-from .agent_conversations import (
-    AgentRuntimeSessionArchiveResponse,
 )
 from .agent_graph import (
     AgentGraphAckRequest,
@@ -212,7 +185,7 @@ from .interactions import (
     InteractionStore,
 )
 from .dns_interactions import DnsInteractionServer
-from .http_exchanges import HttpExchange, HttpExchangeStore, exchange_from_envelope
+from .http_exchanges import HttpExchange, HttpExchangeStore
 from .attack_chains import (
     AttackChainAdvanceRequest,
     AttackChainRollbackRequest,
@@ -237,7 +210,6 @@ from .conversation_memory import (
 from .context_planner import _required_tool_ids
 from .engagements import EngagementCreateRequest
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
-from .gate_timeout import apply_gate_timeout_policy
 from .hooks import HookRegistry, dispatch_hooks
 from .schedules import ScheduleRegistry
 from .worker_registry import WorkerRegistry
@@ -409,7 +381,6 @@ from .evidence_diff import (
     EvidenceDiffRecheckRequest,
     compare_response_snapshots,
     recheck_artifact,
-    verify_evidence_judgements_independently,
 )
 from .action_governance import (
     ActionClassification,
@@ -443,7 +414,6 @@ from .api_contracts import (
 from .payload_generator import (
     PayloadRequest,
     PayloadResponse,
-    auto_learn_payload_candidates,
     generate_payloads,
 )
 from .secret_scan import (
@@ -502,9 +472,27 @@ from .tool_capabilities import (
     build_agent_tool_catalog,
     build_platform_tool_inventory,
 )
-from .worker_pool_service_preflight import WorkerPoolServicePreflightConfig, run_worker_pool_service_preflight
 from .app_models import *  # noqa: F403,F405
 from .app_helpers import *  # noqa: F403,F405
+from .gate_timeout import apply_gate_timeout_policy
+from .agent_actions import (
+    append_runtime_worker_report_action_candidates,
+)
+from .agent_worker_runner import MAX_CONTRACT_AUTO_RETRIES
+from .agent_runtime import (
+    AgentRuntimeMutationResponse,
+    AgentRuntimeSchedulerAssignment,
+    AgentRuntimeSchedulerTickRequest,
+    AgentRuntimeSchedulerTickResponse,
+    AgentRuntimeTaskLeaseRequest,
+    AgentRuntimeTaskRetryRequest,
+    AgentRuntimeWorkerReportResponse,
+    claimable_task_for_scheduler_tick,
+    materializable_tasks_from_snapshot,
+    task_from_retry_request,
+    task_created_ids_from_events,
+    task_with_lease,
+)
 from .route_secrets import register_secrets_routes
 from .route_settings import register_settings_routes
 from .route_hooks import register_hooks_routes
@@ -533,6 +521,7 @@ from .route_web_intel import register_web_intel_routes
 from .route_workers import register_workers_routes
 from .route_regression import register_regression_routes
 from .route_agent_conversations import register_agent_conversations_routes
+from .route_engagements_runtime import register_engagement_agent_runtime_routes
 
 logger = logging.getLogger("netsec.control_plane")
 
@@ -1951,6 +1940,1306 @@ def create_app(
                 agent_worker_daemon.stop()
 
     app = FastAPI(title="NetSec Control Plane", version="2.0.0", lifespan=lifespan)
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/sessions/{session_id}:fork",
+        response_model=AgentRuntimeSessionMutationResponse,
+    )
+    def fork_engagement_agent_runtime_session(
+        engagement_id: str,
+        session_id: str,
+        request: AgentRuntimeSessionControlRequest,
+    ) -> AgentRuntimeSessionMutationResponse:
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        session = _runtime_session_by_id(snapshot, session_id)
+        projection = current_mission_projection(engagement_id)
+        conversation_id = session.conversation_id or session.session_id
+        source_graph_run = next(
+            (
+                item
+                for item in projection.graph_runs
+                if item.conversation_id == conversation_id
+                and (not session.graph_run_id or item.graph_run_id == session.graph_run_id)
+            ),
+            None,
+        )
+        if source_graph_run is None:
+            raise ContractViolation(
+                f"runtime session {session_id} is an internal worker session without a product LangGraph run; "
+                "branch the worker task with the task retry/resume API instead"
+            )
+        fork_checkpoint_id = request.checkpoint_id or source_graph_run.checkpoint_id or ""
+        if not fork_checkpoint_id:
+            raise ValueError(f"conversation {conversation_id} has no durable checkpoint to fork")
+        source = _runtime_session_fork_source_task(
+            snapshot,
+            session,
+            source_task_id=request.source_task_id,
+        )
+        forked_task = task_from_retry_request(
+            source,
+            AgentRuntimeTaskRetryRequest(
+                branch_mode="fork",
+                status="ready",
+                title=f"Fork: {source.title}",
+                objective=source.objective,
+                next_action=request.reason
+                or "Forked runtime session; review inherited context and continue along the alternate path.",
+                reason=request.reason or f"fork runtime session {session.session_id}",
+                actor_id=request.actor_id,
+                metadata={
+                    **request.metadata,
+                    "session_control_action": "fork",
+                    "source_session_id": session.session_id,
+                    "requested_source_task_id": request.source_task_id,
+                    "source_graph_run_id": source_graph_run.graph_run_id,
+                    "source_thread_id": source_graph_run.thread_id,
+                    "source_checkpoint_namespace": source_graph_run.checkpoint_namespace,
+                    "fork_checkpoint_id": fork_checkpoint_id,
+                },
+            ),
+            engagement_id=engagement_id,
+        )
+        fork_thread_id = graph_thread_id_for(forked_task.conversation_id)
+        fork_graph_events: list[AgentEvent] = []
+        if session.agent_role == "host_pentest" and session.host_run_id:
+            host_graph = compile_host_pentest_langgraph(
+                checkpointer=durable_checkpointer(_langgraph_checkpoint_uri(active_settings))
+            )
+            source_namespace = "" if source_graph_run.checkpoint_namespace in {"", "main", "root"} else source_graph_run.checkpoint_namespace
+            source_config = {
+                "configurable": {
+                    "thread_id": source_graph_run.thread_id,
+                    "checkpoint_ns": source_namespace,
+                    "checkpoint_id": fork_checkpoint_id,
+                }
+            }
+            source_snapshot = host_graph.get_state(source_config)
+            source_values = getattr(source_snapshot, "values", None)
+            if not isinstance(source_values, dict):
+                raise ValueError(f"Host checkpoint {fork_checkpoint_id} has no state values")
+            fork_values = {
+                **source_values,
+                "mission_id": forked_task.mission_id,
+                "conversation_id": forked_task.conversation_id,
+                "graph_run_id": forked_task.graph_run_id,
+                "metadata": {
+                    **dict(source_values.get("metadata") or {}),
+                    "branch_id": forked_task.branch_id,
+                    "source_graph_run_id": source_graph_run.graph_run_id,
+                    "source_thread_id": source_graph_run.thread_id,
+                    "source_checkpoint_id": fork_checkpoint_id,
+                },
+            }
+            fork_config = {
+                "configurable": {
+                    "thread_id": fork_thread_id,
+                    "checkpoint_ns": "",
+                }
+            }
+            as_node = str(source_values.get("phase") or "").strip() or None
+            host_node_ids = {node.node_id for node in build_host_pentest_graph_spec().nodes}
+            updated_config = host_graph.update_state(
+                fork_config,
+                fork_values,
+                **({"as_node": as_node} if as_node in host_node_ids else {}),
+            )
+            materialized_checkpoint_id = str(
+                ((updated_config or {}).get("configurable") or {}).get("checkpoint_id") or ""
+            )
+            fork_graph_backend = "langgraph"
+            source_pending = next(
+                (
+                    item
+                    for item in projection.action_requests
+                    if item.conversation_id == conversation_id
+                    and item.status.value in {"proposed", "waiting_user", "failed"}
+                ),
+                None,
+            )
+            fork_graph_status = "interrupted" if source_pending is not None else "blocked"
+            fork_graph_events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.host_graph_forked",
+                    actor=request.actor_id,
+                    run_id=session.host_run_id,
+                    mission_id=forked_task.mission_id,
+                    conversation_id=forked_task.conversation_id,
+                    graph_run_id=forked_task.graph_run_id,
+                    payload={
+                        "status": fork_graph_status,
+                        "source_graph_run_id": source_graph_run.graph_run_id,
+                        "source_thread_id": source_graph_run.thread_id,
+                        "graph_thread_id": fork_thread_id,
+                        "fork_checkpoint_id": fork_checkpoint_id,
+                        "checkpoint_id": materialized_checkpoint_id,
+                        "current_node": str(source_values.get("phase") or ""),
+                        "branch_id": forked_task.branch_id,
+                    },
+                )
+            )
+            if source_pending is not None:
+                fork_action = source_pending.model_copy(
+                    update={
+                        "action_request_id": stable_product_id(
+                            "action_request",
+                            forked_task.graph_run_id,
+                            materialized_checkpoint_id,
+                            source_pending.gate_type,
+                        ),
+                        "conversation_id": forked_task.conversation_id,
+                        "graph_run_id": forked_task.graph_run_id,
+                        "status": ActionRequestStatus.WAITING_USER,
+                        "decision": None,
+                        "decision_reason": None,
+                        "decided_by": None,
+                        "decided_at": None,
+                        "resume_payload": {
+                            **source_pending.resume_payload,
+                            "graph_kind": "host",
+                            "checkpoint_id": materialized_checkpoint_id,
+                            "source_thread_id": fork_thread_id,
+                            "source_checkpoint_namespace": "",
+                        },
+                        "created_at": datetime.now(timezone.utc),
+                        "updated_at": datetime.now(timezone.utc),
+                    }
+                )
+                fork_graph_events.append(
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="action_request.created",
+                        actor="agent_runtime",
+                        run_id=session.host_run_id,
+                        mission_id=forked_task.mission_id,
+                        conversation_id=forked_task.conversation_id,
+                        graph_run_id=forked_task.graph_run_id,
+                        payload={"action_request": fork_action.model_dump(mode="json")},
+                    )
+                )
+        else:
+            graph_response = run_engagement_agent_graph(
+                active_store,
+                engagement_id,
+                EngagementAgentGraphRunRequest(
+                    actor_id=request.actor_id,
+                    explicit_goal=forked_task.objective,
+                    max_nodes=1,
+                    mission_id=forked_task.mission_id,
+                    conversation_id=forked_task.conversation_id,
+                    graph_run_id=forked_task.graph_run_id,
+                    graph_thread_id=fork_thread_id,
+                    parent_mission_id=forked_task.parent_mission_id,
+                    fork_from_checkpoint_id=fork_checkpoint_id,
+                    source_thread_id=source_graph_run.thread_id,
+                    source_checkpoint_namespace=source_graph_run.checkpoint_namespace,
+                    branch_id=forked_task.branch_id,
+                    materialize_fork_only=True,
+                    reason=request.reason or f"fork conversation {session.session_id} from durable checkpoint",
+                    handler_mode="production_plan",
+                ),
+                checkpoint_uri=_langgraph_checkpoint_uri(active_settings),
+                passive_discovery_bootstrap=lambda: _bootstrap_passive_discovery(
+                    engagement_id, request.actor_id
+                ),
+                web_surface_bootstrap=lambda: _bootstrap_web_surface_probe(
+                    engagement_id, request.actor_id
+                ),
+            )
+            materialized_checkpoint_id = (
+                graph_response.graph_run.checkpoints[-1].checkpoint_id
+                if graph_response.graph_run.checkpoints
+                else ""
+            )
+            fork_graph_backend = graph_response.graph_run.backend
+            fork_graph_status = graph_response.graph_run.status
+        forked_task = forked_task.model_copy(
+            update={
+                "metadata": {
+                    **forked_task.metadata,
+                    "source_graph_run_id": source_graph_run.graph_run_id,
+                    "source_thread_id": source_graph_run.thread_id,
+                    "new_thread_id": fork_thread_id,
+                    "fork_checkpoint_id": fork_checkpoint_id,
+                    "materialized_checkpoint_id": materialized_checkpoint_id,
+                    "fork_graph_backend": fork_graph_backend,
+                    "fork_graph_status": fork_graph_status,
+                }
+            }
+        )
+        # Context attachments belong to one Conversation branch.  A fork starts
+        # with an immutable snapshot of the source branch and then evolves
+        # independently; reading the Mission primary selection here would make
+        # later branch edits leak across conversations.
+        source_events = active_store.list_events(engagement_id)
+        inherited_skill_refs, source_skill_event = _engagement_skill_selection(
+            source_events,
+            mission_id=forked_task.mission_id,
+            conversation_id=conversation_id,
+        )
+        if source_skill_event is not None:
+            fork_graph_events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_context.skills_selected",
+                    actor=request.actor_id,
+                    run_id=forked_task.host_run_id,
+                    mission_id=forked_task.mission_id,
+                    conversation_id=forked_task.conversation_id,
+                    graph_run_id=forked_task.graph_run_id,
+                    payload={
+                        "schema_version": "netsec.mission_skill_selection/1",
+                        "mission_id": forked_task.mission_id,
+                        "conversation_id": forked_task.conversation_id,
+                        "skill_refs": list(inherited_skill_refs),
+                        "loaded_skill_refs": list(inherited_skill_refs),
+                        "inherited_from_conversation_id": conversation_id,
+                        "inherited_from_event_id": source_skill_event.event_id,
+                        "reason": request.reason or "Inherited Skill selection at Conversation fork.",
+                    },
+                )
+            )
+        inherited_knowledge_refs, source_knowledge_event = _mission_knowledge_selection(
+            source_events,
+            mission_id=forked_task.mission_id,
+            conversation_id=conversation_id,
+        )
+        if source_knowledge_event is not None:
+            fork_graph_events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_context.knowledge_selected",
+                    actor=request.actor_id,
+                    run_id=forked_task.host_run_id,
+                    mission_id=forked_task.mission_id,
+                    conversation_id=forked_task.conversation_id,
+                    graph_run_id=forked_task.graph_run_id,
+                    payload={
+                        "schema_version": "netsec.mission_knowledge_selection/1",
+                        "mission_id": forked_task.mission_id,
+                        "conversation_id": forked_task.conversation_id,
+                        "knowledge_refs": list(inherited_knowledge_refs),
+                        "inherited_from_conversation_id": conversation_id,
+                        "inherited_from_event_id": source_knowledge_event.event_id,
+                        "reason": request.reason or "Inherited Knowledge selection at Conversation fork.",
+                    },
+                )
+            )
+        events = [
+            *fork_graph_events,
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.task_created",
+                actor=request.actor_id,
+                run_id=forked_task.host_run_id,
+                mission_id=forked_task.mission_id,
+                conversation_id=forked_task.conversation_id,
+                graph_run_id=forked_task.graph_run_id,
+                payload={"task": forked_task.model_dump(mode="json")},
+            ),
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.session_forked",
+                actor=request.actor_id,
+                run_id=session.host_run_id,
+                mission_id=forked_task.mission_id,
+                conversation_id=forked_task.conversation_id,
+                graph_run_id=forked_task.graph_run_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_session_control/1",
+                    "session_id": forked_task.session_id,
+                    "source_session_id": session.session_id,
+                    "source_task_id": source.task_id,
+                    "requested_source_task_id": request.source_task_id,
+                    "forked_task_id": forked_task.task_id,
+                    "branch_id": forked_task.branch_id,
+                    "source_graph_run_id": source_graph_run.graph_run_id,
+                    "source_thread_id": source_graph_run.thread_id,
+                    "new_thread_id": fork_thread_id,
+                    "fork_checkpoint_id": fork_checkpoint_id,
+                    "materialized_checkpoint_id": materialized_checkpoint_id,
+                    "reason": request.reason,
+                    "metadata": request.metadata,
+                },
+            ),
+        ]
+        worker_pool_status = _apply_session_worker_pool_control(
+            engagement_id,
+            control=request.worker_pool_control,
+            actor_id=request.actor_id,
+            reason=request.reason or f"operator forked session {session.session_id}",
+            events=events,
+        )
+        updated_snapshot = current_engagement_agent_runtime(engagement_id)
+        return AgentRuntimeSessionMutationResponse(
+            engagement_id=engagement_id,
+            session=_runtime_session_by_id(updated_snapshot, forked_task.session_id),
+            affected_task_ids=(forked_task.task_id,),
+            events=tuple(events),
+            worker_pool_status=worker_pool_status,
+            snapshot=updated_snapshot,
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime:scheduler-tick",
+        response_model=AgentRuntimeSchedulerTickResponse,
+    )
+    def tick_engagement_agent_runtime_scheduler(
+        engagement_id: str,
+        request: AgentRuntimeSchedulerTickRequest,
+    ) -> AgentRuntimeSchedulerTickResponse:
+        active_store.get_engagement(engagement_id)
+        tick_id = f"runtime_tick_{uuid4().hex}"
+        materialized_task_ids: list[str] = []
+        skipped_task_ids: list[str] = []
+        events: list[AgentEvent] = []
+        gate_events = apply_gate_timeout_policy(
+            current_mission_projection(engagement_id).action_requests,
+            active_store.list_events(engagement_id),
+        )
+        for gate_event in gate_events:
+            events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type=str(gate_event["event_type"]),
+                    actor=str(gate_event["actor"]),
+                    run_id=gate_event.get("run_id"),
+                    mission_id=gate_event.get("mission_id"),
+                    conversation_id=gate_event.get("conversation_id"),
+                    graph_run_id=gate_event.get("graph_run_id"),
+                    payload=gate_event["payload"],
+                )
+            )
+            if (
+                str(gate_event.get("event_type") or "") == "action_request.decided"
+                and str(gate_event.get("payload") or {}).get("decision") == "reject"
+            ):
+                _release_gate_blocked_tasks(
+                    engagement_id,
+                    str((gate_event.get("payload") or {}).get("action_request_id") or ""),
+                )
+        if request.ensure_plan_materialized:
+            events_before = active_store.list_events(engagement_id)
+            snapshot = current_engagement_agent_runtime(engagement_id)
+            plan_request = AgentRuntimePlanRequest(
+                actor_id=request.actor_id,
+                include_supervisor=request.include_supervisor,
+                include_completed=request.include_completed,
+                worker_kinds=request.worker_kinds,
+                max_tasks=min(64, max(request.max_claims, request.max_active_leases)),
+                reason=f"{request.reason}; ensure worker plan before scheduler tick",
+            )
+            tasks, materialize_skipped = materializable_tasks_from_snapshot(
+                snapshot,
+                plan_request,
+                existing_task_ids=task_created_ids_from_events(events_before),
+                plan_id=f"{tick_id}_plan",
+            )
+            skipped_task_ids.extend(materialize_skipped)
+            for task in tasks:
+                materialized_task_ids.append(task.task_id)
+                events.append(
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="agent_runtime.task_created",
+                        actor=request.actor_id,
+                        run_id=task.host_run_id,
+                        payload={
+                            "task": task.model_dump(mode="json"),
+                            "runtime_plan_id": f"{tick_id}_plan",
+                            "source": "runtime_scheduler_tick",
+                        },
+                    )
+                )
+            if tasks:
+                events.append(
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="agent_runtime.plan_materialized",
+                        actor=request.actor_id,
+                        payload={
+                            "plan_id": f"{tick_id}_plan",
+                            "reason": plan_request.reason,
+                            "created_task_ids": [task.task_id for task in tasks],
+                            "skipped_task_ids": list(materialize_skipped),
+                            "include_supervisor": request.include_supervisor,
+                            "include_completed": request.include_completed,
+                            "worker_kinds": list(request.worker_kinds),
+                            "scheduler_tick_id": tick_id,
+                        },
+                    )
+                )
+        assignments: list[AgentRuntimeSchedulerAssignment] = []
+        claim_reason = "scheduler tick completed"
+        if request.allow_claims:
+            with _engagement_claim_lock(engagement_id):
+                for index in range(request.max_claims):
+                    snapshot = current_engagement_agent_runtime(engagement_id)
+                    task, claim_skipped, claim_reason = claimable_task_for_scheduler_tick(snapshot, request)
+                    skipped_task_ids.extend(claim_skipped)
+                    if task is None:
+                        break
+                    worker_id = f"{request.worker_id_prefix}-{task.worker_kind}-{index + 1}"
+                    holder_id = f"{request.holder_prefix}-{task.worker_kind}-{index + 1}"
+                    leased_task = task_with_lease(
+                        task,
+                        AgentRuntimeTaskLeaseRequest(
+                            worker_id=worker_id,
+                            holder_id=holder_id,
+                            ttl_seconds=request.ttl_seconds,
+                            actor_id=request.actor_id,
+                            note=request.reason,
+                        ),
+                    )
+                    event = active_store.append_event(
+                        engagement_id,
+                        event_type="agent_runtime.task_leased",
+                        actor=request.actor_id,
+                        run_id=leased_task.host_run_id,
+                        payload={
+                            "task_id": task.task_id,
+                            "lease": leased_task.lease.model_dump(mode="json") if leased_task.lease else None,
+                            "worker_id": worker_id,
+                            "holder_id": holder_id,
+                            "note": request.reason,
+                            "claim_next": True,
+                            "scheduler_tick_id": tick_id,
+                            "claim_criteria": {
+                                "agent_roles": list(request.agent_roles),
+                                "worker_kinds": list(request.worker_kinds),
+                                "target_asset_ids": list(request.target_asset_ids),
+                                "host_run_id": request.host_run_id,
+                                "include_planned": request.include_planned,
+                                "include_waiting_user": request.include_waiting_user,
+                                "max_active_leases": request.max_active_leases,
+                                "per_role_limit": request.per_role_limit,
+                            },
+                        },
+                    )
+                    events.append(event)
+                    assignments.append(
+                        AgentRuntimeSchedulerAssignment(
+                            task_id=leased_task.task_id,
+                            agent_role=leased_task.agent_role,
+                            worker_kind=leased_task.worker_kind,
+                            holder_id=holder_id,
+                            worker_id=worker_id,
+                            lease_id=leased_task.lease.lease_id if leased_task.lease else "",
+                            target_asset_ids=leased_task.target_asset_ids,
+                            host_run_id=leased_task.host_run_id,
+                        )
+                    )
+        if not request.allow_claims:
+            claim_reason = "maintenance-only tick; claim-next owns production task claiming"
+        if assignments:
+            events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.scheduler_tick",
+                    actor=request.actor_id,
+                    payload={
+                        "tick_id": tick_id,
+                        "reason": request.reason,
+                        "claim_owned_by": "claim-next" if not request.allow_claims else "scheduler_tick_explicit_maintenance",
+                        "materialized_task_ids": materialized_task_ids,
+                        "claimed_task_ids": [assignment.task_id for assignment in assignments],
+                        "skipped_task_ids": list(dict.fromkeys(skipped_task_ids)),
+                        "assignment_count": len(assignments),
+                        "max_claims": request.max_claims,
+                        "max_active_leases": request.max_active_leases,
+                    },
+                )
+            )
+        try:
+            chain_events = orchestrate_attack_chains(
+                active_store,
+                engagement_id,
+                actor_id="runtime_scheduler",
+            )
+            events.extend(chain_events)
+        except Exception:  # noqa: BLE001 - chain orchestration is best-effort per tick.
+            pass
+        for event in events:
+            _dispatch_governance(event)
+        _maybe_run_auto_retention()
+        return AgentRuntimeSchedulerTickResponse(
+            engagement_id=engagement_id,
+            tick_id=tick_id,
+            materialized_task_ids=tuple(materialized_task_ids),
+            claimed_task_ids=tuple(assignment.task_id for assignment in assignments),
+            skipped_task_ids=tuple(dict.fromkeys(skipped_task_ids)),
+            assignments=tuple(assignments),
+            events=tuple(events),
+            reason=claim_reason,
+            snapshot=current_engagement_agent_runtime(engagement_id),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
+        response_model=AgentRuntimeWorkerReportResponse,
+    )
+    def report_engagement_agent_runtime_worker_result(
+        engagement_id: str,
+        task_id: str,
+        request: AgentRuntimeWorkerReportRequest,
+    ) -> AgentRuntimeWorkerReportResponse:
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
+        if task is None:
+            raise ContractViolation(f"unknown agent runtime task {task_id}")
+        _validate_worker_report_lease(task, request)
+        report_id = f"worker_report_{uuid4().hex}"
+        reported_at = datetime.now(timezone.utc)
+        report_payload = {
+            "report_id": report_id,
+            "task_id": task_id,
+            "lease_id": request.lease_id or (task.lease.lease_id if task.lease else ""),
+            "worker_id": request.worker_id or (task.lease.worker_id if task.lease else task.worker_kind),
+            "holder_id": request.holder_id or (task.lease.holder_id if task.lease else request.actor_id),
+            "status": request.status,
+            "summary": request.summary,
+            "next_action": request.next_action,
+            "blockers": list(request.blockers),
+            "evidence_refs": list(request.evidence_refs),
+            "artifact_refs": list(request.artifact_refs),
+            "metrics": request.metrics,
+            "metadata": request.metadata,
+            "release_lease": request.release_lease,
+            "reported_at": reported_at.isoformat(),
+        }
+        report_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.worker_reported",
+            actor=request.actor_id,
+            run_id=task.host_run_id,
+            payload=report_payload,
+        )
+        _dispatch_governance(report_event)
+        web_events = _process_web_agent_report(
+            engagement_id=engagement_id,
+            task=task,
+            request=request,
+            report_id=report_id,
+        )
+        committed_web_evidence_refs = _dedupe_preserve_order(
+            ref.evidence_id
+            for event in web_events
+            for ref in event.evidence_refs
+            if event.event_type == "agent_runtime.web_assessment_committed"
+        )
+        web_contract_rejected = any(event.event_type == "agent_runtime.web_output_rejected" for event in web_events)
+        task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
+        contract_failure_count = int(task_metadata.get("contract_failure_count") or 0)
+        rejection_reason = next(
+            (
+                str(event.payload.get("reason") or "")
+                for event in web_events
+                if event.event_type == "agent_runtime.web_output_rejected"
+            ),
+            "web_assessment_contract_invalid",
+        )
+        contract_auto_retry = web_contract_rejected and contract_failure_count < MAX_CONTRACT_AUTO_RETRIES
+        effective_status = (
+            "ready"
+            if contract_auto_retry
+            else "deferred" if request.status == "completed" and web_contract_rejected else request.status
+        )
+        # Auto-retry must leave the task claimable: keeping the rejection as a
+        # blocker would make claimable_task_from_snapshot skip the task and the
+        # correction loop would stall waiting for a human.  The rejection fact
+        # stays in metadata and events for audit.
+        effective_blockers = () if contract_auto_retry else (
+            _dedupe_preserve_order((*request.blockers, "web_output_contract_rejected"))
+            if web_contract_rejected
+            else request.blockers
+        )
+        effective_next_action = (
+            (
+                f"自动重试（第 {contract_failure_count + 1}/{MAX_CONTRACT_AUTO_RETRIES} 次）：修正 "
+                f"web_assessment 输出契约（{rejection_reason}）。"
+                if contract_auto_retry
+                else "Repair the structured Worker output contract or approved target binding, then retry this task."
+            )
+            if web_contract_rejected
+            else request.next_action
+        )
+        effective_metadata = {
+            **task.metadata,
+            **request.metadata,
+            "web_output_contract_rejected": web_contract_rejected,
+            "contract_failure_count": (
+                contract_failure_count + 1 if contract_auto_retry else task_metadata.get("contract_failure_count", 0)
+            ),
+            "last_worker_report_id": report_id,
+            "last_worker_report_summary": request.summary,
+            "last_worker_report_at": reported_at.isoformat(),
+            "last_worker_report_metrics": request.metrics,
+            "last_worker_report_artifact_refs": list(request.artifact_refs),
+        }
+        if contract_auto_retry:
+            effective_metadata.update(
+                {
+                    "contract_retry_summary": rejection_reason,
+                    "auto_continue_reason": "web_output_contract_retry",
+                }
+            )
+        updated_task = task.model_copy(
+            update={
+                "status": effective_status,
+                "next_action": effective_next_action or task.next_action,
+                "blockers": tuple(effective_blockers),
+                "evidence_refs": _dedupe_preserve_order(
+                    (*task.evidence_refs, *request.evidence_refs, *committed_web_evidence_refs)
+                ),
+                "updated_at": reported_at,
+                "metadata": effective_metadata,
+            }
+        )
+        update_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor=request.actor_id,
+            run_id=task.host_run_id,
+            payload={
+                "task_id": task_id,
+                "update": {
+                    "status": updated_task.status,
+                    "next_action": updated_task.next_action,
+                    "blockers": list(updated_task.blockers),
+                    "evidence_refs": list(updated_task.evidence_refs),
+                    "summary": request.summary,
+                    "metadata": {
+                        **request.metadata,
+                        "last_worker_report_id": report_id,
+                        "last_worker_report_summary": request.summary,
+                        "last_worker_report_at": reported_at.isoformat(),
+                        "last_worker_report_metrics": request.metrics,
+                        "last_worker_report_artifact_refs": list(request.artifact_refs),
+                    },
+                },
+            },
+        )
+        events: list[AgentEvent] = [report_event, *web_events, update_event]
+        if updated_task.status in {"completed", "deferred", "failed", "blocked", "ready"}:
+            # G3/G13/G22: every terminal or auto-continue segment leaves a
+            # semantic memory snapshot (conclusion, next action, failure cause
+            # and repair path) so later claims can resume without replaying
+            # the whole tool loop.  The LLM already produced these fields in
+            # its final contract; we persist them instead of paying another
+            # summarization call.
+            task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
+            report_metrics = request.metrics if isinstance(request.metrics, dict) else {}
+            report_metadata = request.metadata if isinstance(request.metadata, dict) else {}
+            memory_event = active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.memory_snapshot_recorded",
+                actor=request.actor_id,
+                run_id=task.host_run_id,
+                mission_id=task.mission_id or None,
+                conversation_id=task.conversation_id or None,
+                graph_run_id=task.graph_run_id or None,
+                payload={
+                    "schema_version": "netsec.agent_runtime_memory_snapshot/1",
+                    "task_id": task_id,
+                    "worker_kind": task.worker_kind,
+                    "agent_role": task.agent_role,
+                    "node_id": str(task_metadata.get("host_stage_node") or task.worker_kind or ""),
+                    "execution_id": str(
+                        request.metadata.get("execution_id")
+                        if isinstance(request.metadata, dict)
+                        else ""
+                    ),
+                    "turn_index": int(report_metrics.get("tool_loop_turn_index") or 0),
+                    "status": updated_task.status,
+                    "summary": _compact_event_text(request.summary or "", 800),
+                    "next_action": _compact_event_text(request.next_action or "", 600),
+                    "failure_attribution": report_metadata.get("failure_attribution") or {},
+                    "repair_actions": list(
+                        dict.fromkeys(str(item) for item in (report_metadata.get("repair_actions") or ()))
+                    ),
+                    "evidence_ref_ids": list(request.evidence_refs[:24]),
+                    "blockers": list(updated_task.blockers),
+                    "plan_progress": {
+                        "status": updated_task.status,
+                        "deviation": updated_task.status not in {"completed"},
+                        "repair_actions": list(report_metadata.get("repair_actions") or ()),
+                    },
+                },
+            )
+            events.append(memory_event)
+        report_metadata = request.metadata if isinstance(request.metadata, dict) else {}
+        applied_skills = list(
+            dict.fromkeys(
+                str(item)
+                for item in (report_metadata.get("applied_skill_refs") or ())
+                if str(item).strip()
+            )
+        )
+        if applied_skills:
+            # G33: every task records which skills it actually used and how the
+            # run ended, so skill search/ranking can learn from outcomes.
+            events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.skill_usage_feedback_recorded",
+                    actor=request.actor_id,
+                    run_id=task.host_run_id,
+                    mission_id=task.mission_id or None,
+                    conversation_id=task.conversation_id or None,
+                    graph_run_id=task.graph_run_id or None,
+                    payload={
+                        "schema_version": "netsec.agent_runtime_skill_usage_feedback/1",
+                        "task_id": task_id,
+                        "worker_kind": task.worker_kind,
+                        "status": updated_task.status,
+                        "skill_refs": applied_skills[:16],
+                        "evidence_ref_count": len(request.evidence_refs),
+                        "summary": _compact_event_text(request.summary or "", 600),
+                    },
+                )
+            )
+            # Also persist append-only outcomes in the Skill learning store.
+            try:
+                outcome_status = {
+                    "completed": "succeeded",
+                    "deferred": "deferred",
+                    "blocked": "blocked",
+                    "failed": "failed",
+                    "cancelled": "cancelled",
+                }.get(updated_task.status, "deferred")
+                for skill_name in applied_skills[:16]:
+                    active_skill_learning_store.record(
+                        SkillRunOutcome(
+                            signal_id=f"{task_id}:{skill_name}:{report_id}",
+                            skill_name=skill_name,
+                            skill_version="",
+                            engagement_id=engagement_id,
+                            mission_id=task.mission_id or "",
+                            run_id=task.host_run_id or "",
+                            task_id=task_id,
+                            status=outcome_status,
+                            evidence_accepted=bool(request.evidence_refs),
+                            evidence_ref_count=len(request.evidence_refs),
+                            tool_call_count=int(report_metrics.get("tool_call_count") or 0),
+                            failure_category=str(
+                                (report_metadata.get("failure_attribution") or {}).get("category") or ""
+                            ),
+                            repair_actions=tuple(
+                                str(item) for item in (report_metadata.get("repair_actions") or ())[:6]
+                            ),
+                        )
+                    )
+            except Exception:  # noqa: BLE001 - learning-store writes must never fail the report.
+                pass
+        runtime_entities = _runtime_entities_from_report_metadata(report_metadata)
+        if runtime_entities:
+            # G14/G36: runtime observations become auditable entity records and,
+            # when the Knowledge graph store is available, candidate entities
+            # for the review gate.
+            events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.entity_observation_recorded",
+                    actor=request.actor_id,
+                    run_id=task.host_run_id,
+                    mission_id=task.mission_id or None,
+                    conversation_id=task.conversation_id or None,
+                    graph_run_id=task.graph_run_id or None,
+                    payload={
+                        "schema_version": "netsec.agent_runtime_entity_observation/1",
+                        "task_id": task_id,
+                        "worker_kind": task.worker_kind,
+                        "entities": runtime_entities,
+                        "evidence_ref_ids": list(request.evidence_refs[:24]),
+                        "source_tool": task.worker_kind,
+                    },
+                )
+            )
+            _push_runtime_entity_graph_candidates(
+                engagement_id,
+                task,
+                runtime_entities,
+                evidence_refs=list(request.evidence_refs),
+                version=str(report_metadata.get("execution_id") or report_id),
+            )
+        observation_feedback = (
+            request.metadata.get("observation_feedback")
+            if isinstance(request.metadata.get("observation_feedback"), dict)
+            else None
+        )
+        if observation_feedback:
+            events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.observation_feedback_recorded",
+                    actor=request.actor_id,
+                    run_id=task.host_run_id,
+                    payload={
+                        "schema_version": "netsec.agent_runtime_observation_feedback_event/1",
+                        "task_id": task_id,
+                        "report_id": report_id,
+                        "worker_id": request.worker_id or (task.lease.worker_id if task.lease else task.worker_kind),
+                        "worker_kind": task.worker_kind,
+                        "agent_role": task.agent_role,
+                        "context_fingerprint": request.metadata.get("agent_context_fingerprint")
+                        or request.metadata.get("context_fingerprint")
+                        or "",
+                        "feedback": observation_feedback,
+                    },
+                )
+            )
+        final_task = updated_task
+        if request.release_lease:
+            release_reason = _compact_event_text(
+                f"worker report {report_id}: {request.summary}",
+                800,
+            )
+            final_task = task_with_release(
+                updated_task,
+                AgentRuntimeTaskReleaseRequest(
+                    lease_id=request.lease_id or (updated_task.lease.lease_id if updated_task.lease else ""),
+                    status=effective_status,
+                    actor_id=request.actor_id,
+                    reason=release_reason,
+                    metadata={"worker_report_id": report_id, "worker_reported_release": True},
+                ),
+            )
+            events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.task_released",
+                    actor=request.actor_id,
+                    run_id=task.host_run_id,
+                    payload={
+                        "task_id": task_id,
+                        "status": final_task.status,
+                        "lease": final_task.lease.model_dump(mode="json") if final_task.lease else None,
+                        "reason": release_reason,
+                        "metadata": {"worker_report_id": report_id, "worker_reported_release": True},
+                    },
+                )
+            )
+        action_event = append_runtime_worker_report_action_candidates(
+            active_store,
+            engagement_id,
+            final_task,
+            report_event,
+            actor="agent_action_planner",
+        )
+        if action_event is not None:
+            events.append(action_event)
+        events.extend(
+            _process_skill_intelligence_report(
+                engagement_id=engagement_id,
+                task=task,
+                request=request,
+                report_id=report_id,
+            )
+        )
+        events.extend(
+            _sync_subagent_graph_status_from_task(
+                engagement_id=engagement_id,
+                task=final_task,
+                actor_id=request.actor_id,
+            )
+        )
+        step_metadata = request.metadata if isinstance(request.metadata, dict) else {}
+        chain_id = str(step_metadata.get("chain_id") or "")
+        chain_step_id = str(step_metadata.get("chain_step_id") or "")
+        if (
+            chain_id
+            and chain_step_id
+            and request.status == "completed"
+            and request.evidence_refs
+        ):
+            try:
+                _chain, advance_events = advance_attack_chain_execution(
+                    active_store,
+                    engagement_id,
+                    chain_id,
+                    AttackChainAdvanceRequest(
+                        step_id=chain_step_id,
+                        status="validated",
+                        evidence_refs=request.evidence_refs,
+                        actor_id=request.actor_id,
+                        note="Auto-advanced by completed chain step worker report.",
+                    ),
+                )
+                events.extend(advance_events)
+            except ValueError:
+                pass
+        return AgentRuntimeWorkerReportResponse(
+            engagement_id=engagement_id,
+            report_id=report_id,
+            task=final_task,
+            events=tuple(events),
+            snapshot=current_engagement_agent_runtime(engagement_id),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime:dispatch",
+        response_model=AgentRuntimeDispatchResponse,
+    )
+    def dispatch_engagement_agent_runtime_tasks(
+        engagement_id: str,
+        request: AgentRuntimeDispatchRequest,
+    ) -> AgentRuntimeDispatchResponse:
+        active_store.get_engagement(engagement_id)
+        dispatch_id = f"runtime_dispatch_{uuid4().hex}"
+        worker_kinds, filtered_worker_kinds = _runtime_dispatch_worker_kinds(request.worker_kinds)
+        if not request.worker_kinds:
+            decision = AgentRuntimeDispatchDecision(
+                severity="idle",
+                summary=(
+                    f"Dispatch {dispatch_id} did not run because no explicit maintenance worker kinds were requested. "
+                    "Normal production execution is owned by the Agent Worker LLM tool loop."
+                ),
+                next_action=(
+                    "Use the Agent Cockpit / embedded Agent Worker for normal task execution, or select explicit "
+                    "maintenance worker kinds from advanced diagnostics."
+                ),
+                stop_reason_hint="maintenance_worker_kinds_required",
+            )
+            skipped_event = active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.dispatch_skipped",
+                actor=request.actor_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_dispatch/1",
+                    "dispatch_id": dispatch_id,
+                    "reason": "no explicit maintenance worker kinds requested; production Agent Worker owns normal execution",
+                    "production_owner": "agent_worker_llm_tool_loop",
+                    "filtered_worker_kinds": [],
+                },
+            )
+            completed_event = active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.dispatch_completed",
+                actor=request.actor_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_dispatch/1",
+                    "dispatch_id": dispatch_id,
+                    "tick_id": "",
+                    "claimed_task_ids": [],
+                    "executed_task_ids": [],
+                    "skipped_task_ids": [],
+                    "dry_run": request.dry_run,
+                    "task_result_count": 0,
+                    "filtered_worker_kinds": [],
+                    "decision": decision.model_dump(mode="json"),
+                },
+            )
+            return AgentRuntimeDispatchResponse(
+                engagement_id=engagement_id,
+                dispatch_id=dispatch_id,
+                tick_id="",
+                decision=decision,
+                events=(skipped_event, completed_event),
+                metrics={
+                    "claimed_task_count": 0,
+                    "executed_task_count": 0,
+                    "skipped_task_count": 0,
+                    "filtered_worker_kind_count": 0,
+                    "problem_count": 0,
+                    "requires_user_attention": False,
+                    "dry_run": request.dry_run,
+                    "maintenance_worker_kinds_required": True,
+                },
+                snapshot=current_engagement_agent_runtime(engagement_id),
+            )
+        if request.worker_kinds and not worker_kinds:
+            decision = _runtime_dispatch_decision(
+                dispatch_id=dispatch_id,
+                task_results=(),
+                claimed_task_ids=(),
+                skipped_task_ids=(),
+                filtered_worker_kinds=filtered_worker_kinds,
+                dry_run=request.dry_run,
+            )
+            skipped_event = active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.dispatch_skipped",
+                actor=request.actor_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_dispatch/1",
+                    "dispatch_id": dispatch_id,
+                    "reason": "control-plane fallback dispatcher only handles deterministic maintenance workers; production Agent Worker owns LLM tool-loop execution",
+                    "filtered_worker_kinds": list(filtered_worker_kinds),
+                },
+            )
+            completed_event = active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.dispatch_completed",
+                actor=request.actor_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_dispatch/1",
+                    "dispatch_id": dispatch_id,
+                    "tick_id": "",
+                    "claimed_task_ids": [],
+                    "executed_task_ids": [],
+                    "skipped_task_ids": [],
+                    "dry_run": request.dry_run,
+                    "task_result_count": 0,
+                    "filtered_worker_kinds": list(filtered_worker_kinds),
+                    "decision": decision.model_dump(mode="json"),
+                },
+            )
+            return AgentRuntimeDispatchResponse(
+                engagement_id=engagement_id,
+                dispatch_id=dispatch_id,
+                tick_id="",
+                decision=decision,
+                events=(skipped_event, completed_event),
+                metrics={
+                    "claimed_task_count": 0,
+                    "executed_task_count": 0,
+                    "skipped_task_count": 0,
+                    "filtered_worker_kind_count": len(filtered_worker_kinds),
+                    "problem_count": decision.problem_count,
+                    "requires_user_attention": decision.requires_user_attention,
+                    "dry_run": request.dry_run,
+                },
+                snapshot=current_engagement_agent_runtime(engagement_id),
+            )
+        tick = tick_engagement_agent_runtime_scheduler(
+            engagement_id,
+            AgentRuntimeSchedulerTickRequest(
+                actor_id=request.actor_id,
+                ensure_plan_materialized=request.ensure_plan_materialized,
+                include_supervisor=False,
+                include_completed=request.include_completed,
+                include_planned=request.include_planned,
+                include_waiting_user=request.include_waiting_user,
+                agent_roles=tuple(role for role in request.agent_roles if role != "host_pentest"),
+                worker_kinds=worker_kinds,
+                execution_owner="maintenance_dispatcher",
+                target_asset_ids=request.target_asset_ids,
+                host_run_id=request.host_run_id,
+                max_claims=request.max_tasks,
+                max_active_leases=request.max_active_leases,
+                per_role_limit=request.per_role_limit,
+                ttl_seconds=request.ttl_seconds,
+                holder_prefix=request.holder_prefix,
+                worker_id_prefix=request.worker_id_prefix,
+                reason=f"{request.reason}; dispatch_id={dispatch_id}",
+                # Explicit maintenance dispatcher: it only claims deterministic
+                # maintenance worker kinds (never production LLM tasks).
+                allow_claims=True,
+            ),
+        )
+        events: list[AgentEvent] = list(tick.events)
+        results: list[AgentRuntimeDispatchTaskResult] = []
+        executed_task_ids: list[str] = []
+        skipped_task_ids: list[str] = list(tick.skipped_task_ids)
+        if filtered_worker_kinds:
+            skipped_event = active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.dispatch_skipped",
+                actor=request.actor_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_dispatch/1",
+                    "dispatch_id": dispatch_id,
+                    "reason": "maintenance dispatcher only handles tasks explicitly owned by maintenance_dispatcher; production Agent Worker owns LLM tool-loop execution",
+                    "filtered_worker_kinds": list(filtered_worker_kinds),
+                },
+            )
+            events.append(skipped_event)
+        for assignment in tick.assignments:
+            task = _runtime_task_by_id(engagement_id, assignment.task_id)
+            result, result_events = _dispatch_single_runtime_task(
+                engagement_id=engagement_id,
+                task=task,
+                request=request,
+                dispatch_id=dispatch_id,
+            )
+            results.append(result)
+            events.extend(result_events)
+            if not result.skipped_reason:
+                executed_task_ids.append(task.task_id)
+            else:
+                skipped_task_ids.append(task.task_id)
+        decision = _runtime_dispatch_decision(
+            dispatch_id=dispatch_id,
+            task_results=tuple(results),
+            claimed_task_ids=tick.claimed_task_ids,
+            skipped_task_ids=tuple(skipped_task_ids),
+            filtered_worker_kinds=filtered_worker_kinds,
+            dry_run=request.dry_run,
+        )
+        completed_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.dispatch_completed",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_dispatch/1",
+                "dispatch_id": dispatch_id,
+                "tick_id": tick.tick_id,
+                "claimed_task_ids": list(tick.claimed_task_ids),
+                "executed_task_ids": executed_task_ids,
+                "skipped_task_ids": skipped_task_ids,
+                "dry_run": request.dry_run,
+                "task_result_count": len(results),
+                "filtered_worker_kinds": list(filtered_worker_kinds),
+                "decision": decision.model_dump(mode="json"),
+            },
+        )
+        events.append(completed_event)
+        return AgentRuntimeDispatchResponse(
+            engagement_id=engagement_id,
+            dispatch_id=dispatch_id,
+            tick_id=tick.tick_id,
+            claimed_task_ids=tick.claimed_task_ids,
+            executed_task_ids=tuple(executed_task_ids),
+            skipped_task_ids=tuple(_dedupe_preserve_order(skipped_task_ids)),
+            task_results=tuple(results),
+            decision=decision,
+            events=tuple(events),
+            metrics={
+                "claimed_task_count": len(tick.claimed_task_ids),
+                "executed_task_count": len(executed_task_ids),
+                "skipped_task_count": len(set(skipped_task_ids)),
+                "filtered_worker_kind_count": len(filtered_worker_kinds),
+                "problem_count": decision.problem_count,
+                "requires_user_attention": decision.requires_user_attention,
+                "dry_run": request.dry_run,
+            },
+            snapshot=current_engagement_agent_runtime(engagement_id),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime:dispatch-loop",
+        response_model=AgentRuntimeDispatchLoopResponse,
+    )
+    def dispatch_engagement_agent_runtime_loop(
+        engagement_id: str,
+        request: AgentRuntimeDispatchLoopRequest,
+    ) -> AgentRuntimeDispatchLoopResponse:
+        active_store.get_engagement(engagement_id)
+        loop_id = f"runtime_dispatch_loop_{uuid4().hex}"
+        dispatches: list[AgentRuntimeDispatchResponse] = []
+        events: list[AgentEvent] = []
+        stop_reason = "max_rounds_reached"
+        for round_index in range(request.max_rounds):
+            dispatch_request = request.dispatch.model_copy(
+                update={
+                    "actor_id": request.actor_id,
+                    "reason": f"{request.reason}; loop_id={loop_id}; round={round_index + 1}",
+                }
+            )
+            dispatch = dispatch_engagement_agent_runtime_tasks(engagement_id, dispatch_request)
+            dispatches.append(dispatch)
+            events.extend(dispatch.events)
+            result_statuses = {result.status for result in dispatch.task_results}
+            has_blocker = any(result.blockers for result in dispatch.task_results)
+            if request.stop_on_no_claims and not dispatch.claimed_task_ids:
+                stop_reason = dispatch.decision.stop_reason_hint or "no_claimable_safe_worker"
+                break
+            if request.stop_on_blocker and (has_blocker or result_statuses.intersection({"failed", "blocked"})):
+                stop_reason = "worker_blocker"
+                break
+            if request.stop_on_waiting_user and "waiting_user" in result_statuses:
+                stop_reason = "waiting_user"
+                break
+            if request.stop_on_deferred and "deferred" in result_statuses:
+                stop_reason = "deferred"
+                break
+        decision = _runtime_dispatch_loop_decision(
+            loop_id=loop_id,
+            stop_reason=stop_reason,
+            dispatches=tuple(dispatches),
+            dry_run=request.dispatch.dry_run,
+        )
+        loop_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.dispatch_loop_completed",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_dispatch_loop/1",
+                "loop_id": loop_id,
+                "stop_reason": stop_reason,
+                "dispatch_ids": [dispatch.dispatch_id for dispatch in dispatches],
+                "round_count": len(dispatches),
+                "claimed_task_count": sum(len(dispatch.claimed_task_ids) for dispatch in dispatches),
+                "executed_task_count": sum(len(dispatch.executed_task_ids) for dispatch in dispatches),
+                "dry_run": request.dispatch.dry_run,
+                "decision": decision.model_dump(mode="json"),
+            },
+        )
+        events.append(loop_event)
+        return AgentRuntimeDispatchLoopResponse(
+            engagement_id=engagement_id,
+            loop_id=loop_id,
+            stop_reason=stop_reason,
+            dispatches=tuple(dispatches),
+            decision=decision,
+            events=tuple(events),
+            metrics={
+                "round_count": len(dispatches),
+                "claimed_task_count": sum(len(dispatch.claimed_task_ids) for dispatch in dispatches),
+                "executed_task_count": sum(len(dispatch.executed_task_ids) for dispatch in dispatches),
+                "blocked_result_count": sum(
+                    1
+                    for dispatch in dispatches
+                    for result in dispatch.task_results
+                    if result.status in {"failed", "blocked"} or result.blockers
+                ),
+                "waiting_user_result_count": sum(
+                    1 for dispatch in dispatches for result in dispatch.task_results if result.status == "waiting_user"
+                ),
+                "deferred_result_count": sum(
+                    1 for dispatch in dispatches for result in dispatch.task_results if result.status == "deferred"
+                ),
+                "problem_count": decision.problem_count,
+                "requires_user_attention": decision.requires_user_attention,
+                "dry_run": request.dispatch.dry_run,
+            },
+            snapshot=current_engagement_agent_runtime(engagement_id),
+        )
+
+    @app.post("/engagements/{engagement_id}/agent-runtime/tasks", response_model=AgentRuntimeMutationResponse)
+    def create_engagement_agent_runtime_task(
+        engagement_id: str,
+        request: AgentRuntimeTaskCreateRequest,
+    ) -> AgentRuntimeMutationResponse:
+        engagement = active_store.get_engagement(engagement_id)
+        flow_state = _build_flow_state(
+            engagement_id,
+            assets=active_store.list_assets(engagement_id),
+            assessment=active_store.get_web_assessment(engagement_id),
+            host_runs=active_store.list_host_runs(engagement_id),
+            model_provider=None,
+            events=active_store.list_events(engagement_id),
+        )
+        task = task_from_create_request(
+            engagement_id=engagement_id,
+            current_phase=flow_state.current_phase,
+            request=request,
+        )
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        session_has_active_task = any(
+            item.session_id == task.session_id
+            and item.lease is not None
+            and item.lease.status == "active"
+            for item in snapshot.tasks
+        )
+        task = task.model_copy(update={"status": "planned" if session_has_active_task else "ready"})
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_created",
+            actor=request.actor_id,
+            run_id=task.host_run_id,
+            mission_id=task.mission_id,
+            conversation_id=task.conversation_id,
+            graph_run_id=task.graph_run_id,
+            payload={"task": task.model_dump(mode="json")},
+        )
+        return AgentRuntimeMutationResponse(
+            engagement_id=engagement.engagement_id,
+            task=task,
+            event=event,
+            snapshot=current_engagement_agent_runtime(engagement_id),
+        )
+
     # ------------------------------------------------------------------
     # Authentication & multi-tenant isolation (stage A: auth foundation).
     # auth_enabled=True enforces bearer auth on every non-/auth endpoint;
@@ -3886,950 +5175,15 @@ def create_app(
         }
 
 
-    @app.get("/engagements/{engagement_id}/agent-runtime", response_model=AgentRuntimeSnapshot)
-    def get_engagement_agent_runtime(
-        engagement_id: str,
-        lightweight: bool = Query(default=False),
-    ) -> AgentRuntimeSnapshot:
-        snapshot = current_engagement_agent_runtime(engagement_id, lightweight=lightweight)
-        return snapshot if lightweight else _bounded_agent_runtime_snapshot_for_web(snapshot)
-
-    @app.get(
-        "/engagements/{engagement_id}/agent-runtime/sessions/{session_id}/cockpit",
-        response_model=AgentRuntimeSessionCockpitResponse,
-    )
-    def get_engagement_agent_runtime_session_cockpit(
-        engagement_id: str,
-        session_id: str,
-        task_id: str | None = Query(default=None, max_length=180),
-        include_snapshot: bool = Query(default=False),
-    ) -> AgentRuntimeSessionCockpitResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        session = _runtime_session_by_id(snapshot, session_id)
-        return _runtime_session_cockpit_response(
-            engagement_id,
-            snapshot=snapshot,
-            session=session,
-            requested_task_id=task_id or "",
-            include_snapshot=include_snapshot,
-        )
-
-    @app.delete(
-        "/engagements/{engagement_id}/agent-runtime/sessions/{session_id}",
-        response_model=AgentRuntimeSessionArchiveResponse,
-    )
-    def archive_engagement_agent_runtime_session(
-        engagement_id: str,
-        session_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-        reason: str = Query(default="archive conversation from Web UI", max_length=800),
-    ) -> AgentRuntimeSessionArchiveResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        session = _runtime_session_by_id(snapshot, session_id)
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.session_archived",
-            actor=actor_id,
-            run_id=session.host_run_id,
-            mission_id=session.mission_id,
-            conversation_id=session.conversation_id or session.session_id,
-            graph_run_id=session.graph_run_id,
-            payload={
-                "schema_version": "netsec.agent_runtime_session_archive/1",
-                "session_id": session.session_id,
-                "root_task_id": session.root_task_id,
-                "reason": reason,
-            },
-        )
-        updated_snapshot = current_engagement_agent_runtime(engagement_id)
-        return AgentRuntimeSessionArchiveResponse(
-            engagement_id=engagement_id,
-            session_id=session.session_id,
-            archived=True,
-            event=event,
-            snapshot=updated_snapshot,
-        )
-
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/sessions/{session_id}:pause",
-        response_model=AgentRuntimeSessionMutationResponse,
-    )
-    def pause_engagement_agent_runtime_session(
-        engagement_id: str,
-        session_id: str,
-        request: AgentRuntimeSessionControlRequest,
-    ) -> AgentRuntimeSessionMutationResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        session = _runtime_session_by_id(snapshot, session_id)
-        tasks = _runtime_session_tasks(snapshot, session, include_child_tasks=request.include_child_tasks)
-        events: list[AgentEvent] = []
-        affected = [
-            task.task_id
-            for task in tasks
-            if task.status not in {"completed", "cancelled", "failed"}
-        ]
-        events.append(
-            active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.session_paused",
-                actor=request.actor_id,
-                run_id=session.host_run_id,
-                mission_id=session.mission_id,
-                conversation_id=session.conversation_id or session.session_id,
-                graph_run_id=session.graph_run_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_session_control/1",
-                    "session_id": session.session_id,
-                    "root_task_id": session.root_task_id,
-                    "affected_task_ids": affected,
-                    "reason": request.reason,
-                    "metadata": request.metadata,
-                },
-            )
-        )
-        worker_pool_status = _apply_session_worker_pool_control(
-            engagement_id,
-            control=request.worker_pool_control,
-            actor_id=request.actor_id,
-            reason=request.reason or f"operator paused session {session.session_id}",
-            events=events,
-        )
-        updated_snapshot = current_engagement_agent_runtime(engagement_id)
-        return AgentRuntimeSessionMutationResponse(
-            engagement_id=engagement_id,
-            session=_runtime_session_by_id(updated_snapshot, session.session_id),
-            affected_task_ids=tuple(affected),
-            events=tuple(events),
-            worker_pool_status=worker_pool_status,
-            snapshot=updated_snapshot,
-        )
-
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/sessions/{session_id}:continue",
-        response_model=AgentRuntimeSessionMutationResponse,
-    )
-    def continue_engagement_agent_runtime_session(
-        engagement_id: str,
-        session_id: str,
-        request: AgentRuntimeSessionControlRequest,
-    ) -> AgentRuntimeSessionMutationResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        session = _runtime_session_by_id(snapshot, session_id)
-        tasks = _runtime_session_tasks(snapshot, session, include_child_tasks=request.include_child_tasks)
-        events: list[AgentEvent] = []
-        affected = [
-            task.task_id
-            for task in tasks
-            if task.status not in {"completed", "cancelled", "failed"}
-        ]
-        operator_message = request.operator_message.strip()
-        operator_message_event_id = ""
-        if operator_message:
-            events.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type="operator.message",
-                    actor=request.actor_id,
-                    run_id=session.host_run_id,
-                    mission_id=session.mission_id,
-                    conversation_id=session.conversation_id or session.session_id,
-                    graph_run_id=session.graph_run_id,
-                    payload={
-                        "schema_version": "netsec.operator_message/1",
-                        "session_id": session.session_id,
-                        "root_task_id": session.root_task_id,
-                        "message": operator_message,
-                    },
-                )
-            )
-            operator_message_event_id = events[-1].event_id
-            try:
-                _amendment_response, amendment_event = _apply_operator_intake_amendment(
-                    OperatorIntakeAmendRequest(
-                        engagement_id=engagement_id,
-                        message=operator_message,
-                        actor_id=request.actor_id,
-                    )
-                )
-                events.append(amendment_event)
-            except Exception as exc:  # noqa: BLE001 - amendment is advisory; never block session continue.
-                events.append(
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="operator_intake.amend_failed",
-                        actor=request.actor_id,
-                        run_id=session.host_run_id,
-                        mission_id=session.mission_id,
-                        conversation_id=session.conversation_id or session.session_id,
-                        graph_run_id=session.graph_run_id,
-                        payload={
-                            "message": operator_message[:400],
-                            "error_type": type(exc).__name__,
-                            "error": str(exc)[:800],
-                        },
-                    )
-                )
-        # Continuing a cooperatively paused or recoverable failed task must
-        # make work runnable again even when the operator does not add text.
-        # When text is present, the operator.message event above is pinned by
-        # Conversation Memory and becomes part of the retry Worker context.
-        retry_source = next(
-            (
-                task
-                for task in sorted(tasks, key=lambda item: item.updated_at, reverse=True)
-                if task.status in {"failed", "deferred", "blocked"}
-            ),
-            None,
-        )
-        active_retry_exists = (
-            retry_source is not None
-            and any(
-                task.source_task_id == retry_source.task_id
-                and task.status not in {"completed", "cancelled", "failed"}
-                for task in tasks
-            )
-        )
-        if retry_source is not None and not active_retry_exists:
-            retry_reason = (
-                f"Operator steering message: {_compact_event_text(operator_message, 500)}"
-                if operator_message
-                else request.reason or "Operator continued the paused runtime session."
-            )
-            retry_task = task_from_retry_request(
-                retry_source,
-                AgentRuntimeTaskRetryRequest(
-                    branch_mode="retry",
-                    status="ready",
-                    reason=retry_reason,
-                    actor_id=request.actor_id,
-                    metadata={
-                        "source": "conversation_continue",
-                        "operator_message_event_id": operator_message_event_id,
-                        "automatic_conversation_retry": True,
-                    },
-                ),
-                engagement_id=engagement_id,
-            )
-            events.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.task_created",
-                    actor=request.actor_id,
-                    run_id=retry_task.host_run_id,
-                    mission_id=retry_task.mission_id,
-                    conversation_id=retry_task.conversation_id,
-                    graph_run_id=retry_task.graph_run_id,
-                    payload={"task": retry_task.model_dump(mode="json")},
-                )
-            )
-            affected.append(retry_task.task_id)
-        events.append(
-            active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.session_continued",
-                actor=request.actor_id,
-                run_id=session.host_run_id,
-                mission_id=session.mission_id,
-                conversation_id=session.conversation_id or session.session_id,
-                graph_run_id=session.graph_run_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_session_control/1",
-                    "session_id": session.session_id,
-                    "root_task_id": session.root_task_id,
-                    "affected_task_ids": affected,
-                    "reason": request.reason,
-                    "operator_message": operator_message,
-                    "metadata": request.metadata,
-                },
-            )
-        )
-        worker_pool_status = _apply_session_worker_pool_control(
-            engagement_id,
-            control=request.worker_pool_control,
-            actor_id=request.actor_id,
-            reason=request.reason or f"operator continued session {session.session_id}",
-            events=events,
-        )
-        updated_snapshot = current_engagement_agent_runtime(engagement_id)
-        return AgentRuntimeSessionMutationResponse(
-            engagement_id=engagement_id,
-            session=_runtime_session_by_id(updated_snapshot, session.session_id),
-            affected_task_ids=tuple(affected),
-            events=tuple(events),
-            worker_pool_status=worker_pool_status,
-            snapshot=updated_snapshot,
-        )
-
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/sessions/{session_id}:fork",
-        response_model=AgentRuntimeSessionMutationResponse,
-    )
-    def fork_engagement_agent_runtime_session(
-        engagement_id: str,
-        session_id: str,
-        request: AgentRuntimeSessionControlRequest,
-    ) -> AgentRuntimeSessionMutationResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        session = _runtime_session_by_id(snapshot, session_id)
-        projection = current_mission_projection(engagement_id)
-        conversation_id = session.conversation_id or session.session_id
-        source_graph_run = next(
-            (
-                item
-                for item in projection.graph_runs
-                if item.conversation_id == conversation_id
-                and (not session.graph_run_id or item.graph_run_id == session.graph_run_id)
-            ),
-            None,
-        )
-        if source_graph_run is None:
-            raise ContractViolation(
-                f"runtime session {session_id} is an internal worker session without a product LangGraph run; "
-                "branch the worker task with the task retry/resume API instead"
-            )
-        fork_checkpoint_id = request.checkpoint_id or source_graph_run.checkpoint_id or ""
-        if not fork_checkpoint_id:
-            raise ValueError(f"conversation {conversation_id} has no durable checkpoint to fork")
-        source = _runtime_session_fork_source_task(
-            snapshot,
-            session,
-            source_task_id=request.source_task_id,
-        )
-        forked_task = task_from_retry_request(
-            source,
-            AgentRuntimeTaskRetryRequest(
-                branch_mode="fork",
-                status="ready",
-                title=f"Fork: {source.title}",
-                objective=source.objective,
-                next_action=request.reason
-                or "Forked runtime session; review inherited context and continue along the alternate path.",
-                reason=request.reason or f"fork runtime session {session.session_id}",
-                actor_id=request.actor_id,
-                metadata={
-                    **request.metadata,
-                    "session_control_action": "fork",
-                    "source_session_id": session.session_id,
-                    "requested_source_task_id": request.source_task_id,
-                    "source_graph_run_id": source_graph_run.graph_run_id,
-                    "source_thread_id": source_graph_run.thread_id,
-                    "source_checkpoint_namespace": source_graph_run.checkpoint_namespace,
-                    "fork_checkpoint_id": fork_checkpoint_id,
-                },
-            ),
-            engagement_id=engagement_id,
-        )
-        fork_thread_id = graph_thread_id_for(forked_task.conversation_id)
-        fork_graph_events: list[AgentEvent] = []
-        if session.agent_role == "host_pentest" and session.host_run_id:
-            host_graph = compile_host_pentest_langgraph(
-                checkpointer=durable_checkpointer(_langgraph_checkpoint_uri(active_settings))
-            )
-            source_namespace = "" if source_graph_run.checkpoint_namespace in {"", "main", "root"} else source_graph_run.checkpoint_namespace
-            source_config = {
-                "configurable": {
-                    "thread_id": source_graph_run.thread_id,
-                    "checkpoint_ns": source_namespace,
-                    "checkpoint_id": fork_checkpoint_id,
-                }
-            }
-            source_snapshot = host_graph.get_state(source_config)
-            source_values = getattr(source_snapshot, "values", None)
-            if not isinstance(source_values, dict):
-                raise ValueError(f"Host checkpoint {fork_checkpoint_id} has no state values")
-            fork_values = {
-                **source_values,
-                "mission_id": forked_task.mission_id,
-                "conversation_id": forked_task.conversation_id,
-                "graph_run_id": forked_task.graph_run_id,
-                "metadata": {
-                    **dict(source_values.get("metadata") or {}),
-                    "branch_id": forked_task.branch_id,
-                    "source_graph_run_id": source_graph_run.graph_run_id,
-                    "source_thread_id": source_graph_run.thread_id,
-                    "source_checkpoint_id": fork_checkpoint_id,
-                },
-            }
-            fork_config = {
-                "configurable": {
-                    "thread_id": fork_thread_id,
-                    "checkpoint_ns": "",
-                }
-            }
-            as_node = str(source_values.get("phase") or "").strip() or None
-            host_node_ids = {node.node_id for node in build_host_pentest_graph_spec().nodes}
-            updated_config = host_graph.update_state(
-                fork_config,
-                fork_values,
-                **({"as_node": as_node} if as_node in host_node_ids else {}),
-            )
-            materialized_checkpoint_id = str(
-                ((updated_config or {}).get("configurable") or {}).get("checkpoint_id") or ""
-            )
-            fork_graph_backend = "langgraph"
-            source_pending = next(
-                (
-                    item
-                    for item in projection.action_requests
-                    if item.conversation_id == conversation_id
-                    and item.status.value in {"proposed", "waiting_user", "failed"}
-                ),
-                None,
-            )
-            fork_graph_status = "interrupted" if source_pending is not None else "blocked"
-            fork_graph_events.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.host_graph_forked",
-                    actor=request.actor_id,
-                    run_id=session.host_run_id,
-                    mission_id=forked_task.mission_id,
-                    conversation_id=forked_task.conversation_id,
-                    graph_run_id=forked_task.graph_run_id,
-                    payload={
-                        "status": fork_graph_status,
-                        "source_graph_run_id": source_graph_run.graph_run_id,
-                        "source_thread_id": source_graph_run.thread_id,
-                        "graph_thread_id": fork_thread_id,
-                        "fork_checkpoint_id": fork_checkpoint_id,
-                        "checkpoint_id": materialized_checkpoint_id,
-                        "current_node": str(source_values.get("phase") or ""),
-                        "branch_id": forked_task.branch_id,
-                    },
-                )
-            )
-            if source_pending is not None:
-                fork_action = source_pending.model_copy(
-                    update={
-                        "action_request_id": stable_product_id(
-                            "action_request",
-                            forked_task.graph_run_id,
-                            materialized_checkpoint_id,
-                            source_pending.gate_type,
-                        ),
-                        "conversation_id": forked_task.conversation_id,
-                        "graph_run_id": forked_task.graph_run_id,
-                        "status": ActionRequestStatus.WAITING_USER,
-                        "decision": None,
-                        "decision_reason": None,
-                        "decided_by": None,
-                        "decided_at": None,
-                        "resume_payload": {
-                            **source_pending.resume_payload,
-                            "graph_kind": "host",
-                            "checkpoint_id": materialized_checkpoint_id,
-                            "source_thread_id": fork_thread_id,
-                            "source_checkpoint_namespace": "",
-                        },
-                        "created_at": datetime.now(timezone.utc),
-                        "updated_at": datetime.now(timezone.utc),
-                    }
-                )
-                fork_graph_events.append(
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="action_request.created",
-                        actor="agent_runtime",
-                        run_id=session.host_run_id,
-                        mission_id=forked_task.mission_id,
-                        conversation_id=forked_task.conversation_id,
-                        graph_run_id=forked_task.graph_run_id,
-                        payload={"action_request": fork_action.model_dump(mode="json")},
-                    )
-                )
-        else:
-            graph_response = run_engagement_agent_graph(
-                active_store,
-                engagement_id,
-                EngagementAgentGraphRunRequest(
-                    actor_id=request.actor_id,
-                    explicit_goal=forked_task.objective,
-                    max_nodes=1,
-                    mission_id=forked_task.mission_id,
-                    conversation_id=forked_task.conversation_id,
-                    graph_run_id=forked_task.graph_run_id,
-                    graph_thread_id=fork_thread_id,
-                    parent_mission_id=forked_task.parent_mission_id,
-                    fork_from_checkpoint_id=fork_checkpoint_id,
-                    source_thread_id=source_graph_run.thread_id,
-                    source_checkpoint_namespace=source_graph_run.checkpoint_namespace,
-                    branch_id=forked_task.branch_id,
-                    materialize_fork_only=True,
-                    reason=request.reason or f"fork conversation {session.session_id} from durable checkpoint",
-                    handler_mode="production_plan",
-                ),
-                checkpoint_uri=_langgraph_checkpoint_uri(active_settings),
-                passive_discovery_bootstrap=lambda: _bootstrap_passive_discovery(
-                    engagement_id, request.actor_id
-                ),
-                web_surface_bootstrap=lambda: _bootstrap_web_surface_probe(
-                    engagement_id, request.actor_id
-                ),
-            )
-            materialized_checkpoint_id = (
-                graph_response.graph_run.checkpoints[-1].checkpoint_id
-                if graph_response.graph_run.checkpoints
-                else ""
-            )
-            fork_graph_backend = graph_response.graph_run.backend
-            fork_graph_status = graph_response.graph_run.status
-        forked_task = forked_task.model_copy(
-            update={
-                "metadata": {
-                    **forked_task.metadata,
-                    "source_graph_run_id": source_graph_run.graph_run_id,
-                    "source_thread_id": source_graph_run.thread_id,
-                    "new_thread_id": fork_thread_id,
-                    "fork_checkpoint_id": fork_checkpoint_id,
-                    "materialized_checkpoint_id": materialized_checkpoint_id,
-                    "fork_graph_backend": fork_graph_backend,
-                    "fork_graph_status": fork_graph_status,
-                }
-            }
-        )
-        # Context attachments belong to one Conversation branch.  A fork starts
-        # with an immutable snapshot of the source branch and then evolves
-        # independently; reading the Mission primary selection here would make
-        # later branch edits leak across conversations.
-        source_events = active_store.list_events(engagement_id)
-        inherited_skill_refs, source_skill_event = _engagement_skill_selection(
-            source_events,
-            mission_id=forked_task.mission_id,
-            conversation_id=conversation_id,
-        )
-        if source_skill_event is not None:
-            fork_graph_events.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_context.skills_selected",
-                    actor=request.actor_id,
-                    run_id=forked_task.host_run_id,
-                    mission_id=forked_task.mission_id,
-                    conversation_id=forked_task.conversation_id,
-                    graph_run_id=forked_task.graph_run_id,
-                    payload={
-                        "schema_version": "netsec.mission_skill_selection/1",
-                        "mission_id": forked_task.mission_id,
-                        "conversation_id": forked_task.conversation_id,
-                        "skill_refs": list(inherited_skill_refs),
-                        "loaded_skill_refs": list(inherited_skill_refs),
-                        "inherited_from_conversation_id": conversation_id,
-                        "inherited_from_event_id": source_skill_event.event_id,
-                        "reason": request.reason or "Inherited Skill selection at Conversation fork.",
-                    },
-                )
-            )
-        inherited_knowledge_refs, source_knowledge_event = _mission_knowledge_selection(
-            source_events,
-            mission_id=forked_task.mission_id,
-            conversation_id=conversation_id,
-        )
-        if source_knowledge_event is not None:
-            fork_graph_events.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_context.knowledge_selected",
-                    actor=request.actor_id,
-                    run_id=forked_task.host_run_id,
-                    mission_id=forked_task.mission_id,
-                    conversation_id=forked_task.conversation_id,
-                    graph_run_id=forked_task.graph_run_id,
-                    payload={
-                        "schema_version": "netsec.mission_knowledge_selection/1",
-                        "mission_id": forked_task.mission_id,
-                        "conversation_id": forked_task.conversation_id,
-                        "knowledge_refs": list(inherited_knowledge_refs),
-                        "inherited_from_conversation_id": conversation_id,
-                        "inherited_from_event_id": source_knowledge_event.event_id,
-                        "reason": request.reason or "Inherited Knowledge selection at Conversation fork.",
-                    },
-                )
-            )
-        events = [
-            *fork_graph_events,
-            active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.task_created",
-                actor=request.actor_id,
-                run_id=forked_task.host_run_id,
-                mission_id=forked_task.mission_id,
-                conversation_id=forked_task.conversation_id,
-                graph_run_id=forked_task.graph_run_id,
-                payload={"task": forked_task.model_dump(mode="json")},
-            ),
-            active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.session_forked",
-                actor=request.actor_id,
-                run_id=session.host_run_id,
-                mission_id=forked_task.mission_id,
-                conversation_id=forked_task.conversation_id,
-                graph_run_id=forked_task.graph_run_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_session_control/1",
-                    "session_id": forked_task.session_id,
-                    "source_session_id": session.session_id,
-                    "source_task_id": source.task_id,
-                    "requested_source_task_id": request.source_task_id,
-                    "forked_task_id": forked_task.task_id,
-                    "branch_id": forked_task.branch_id,
-                    "source_graph_run_id": source_graph_run.graph_run_id,
-                    "source_thread_id": source_graph_run.thread_id,
-                    "new_thread_id": fork_thread_id,
-                    "fork_checkpoint_id": fork_checkpoint_id,
-                    "materialized_checkpoint_id": materialized_checkpoint_id,
-                    "reason": request.reason,
-                    "metadata": request.metadata,
-                },
-            ),
-        ]
-        worker_pool_status = _apply_session_worker_pool_control(
-            engagement_id,
-            control=request.worker_pool_control,
-            actor_id=request.actor_id,
-            reason=request.reason or f"operator forked session {session.session_id}",
-            events=events,
-        )
-        updated_snapshot = current_engagement_agent_runtime(engagement_id)
-        return AgentRuntimeSessionMutationResponse(
-            engagement_id=engagement_id,
-            session=_runtime_session_by_id(updated_snapshot, forked_task.session_id),
-            affected_task_ids=(forked_task.task_id,),
-            events=tuple(events),
-            worker_pool_status=worker_pool_status,
-            snapshot=updated_snapshot,
-        )
 
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime:materialize-plan",
-        response_model=AgentRuntimePlanResponse,
-    )
-    def materialize_engagement_agent_runtime_plan(
-        engagement_id: str,
-        request: AgentRuntimePlanRequest,
-    ) -> AgentRuntimePlanResponse:
-        events_before = active_store.list_events(engagement_id)
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        plan_id = f"runtime_plan_{uuid4().hex}"
-        assessment = active_store.get_web_assessment(engagement_id)
-        evidence_refs = tuple(
-            dict.fromkeys(
-                ref.evidence_id
-                for ref in collect_evidence_refs(
-                    assessment_refs=assessment.evidence_refs if assessment else (),
-                    host_events=events_before,
-                )
-                if ref.evidence_id
-            )
-        )
-        tasks, skipped_task_ids = materializable_tasks_from_snapshot(
-            snapshot,
-            request,
-            existing_task_ids=task_created_ids_from_events(events_before),
-            plan_id=plan_id,
-            evidence_refs=evidence_refs,
-        )
-        created_events: list[AgentEvent] = []
-        for task in tasks:
-            created_events.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.task_created",
-                    actor=request.actor_id,
-                    run_id=task.host_run_id,
-                    mission_id=task.mission_id or None,
-                    conversation_id=task.conversation_id or task.session_id or None,
-                    graph_run_id=task.graph_run_id or None,
-                    payload={
-                        "task": task.model_dump(mode="json"),
-                        "runtime_plan_id": plan_id,
-                        "source": "runtime_worker_plan",
-                        "session_id": task.session_id,
-                    },
-                )
-            )
-        plan_event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.plan_materialized",
-            actor=request.actor_id,
-            mission_id=stage1_mission_id(engagement_id),
-            conversation_id=runtime_conversation_id(engagement_id, "supervisor"),
-            graph_run_id=graph_run_id_for(runtime_conversation_id(engagement_id, "supervisor")),
-            payload={
-                "plan_id": plan_id,
-                "reason": request.reason,
-                "created_task_ids": [task.task_id for task in tasks],
-                "skipped_task_ids": list(skipped_task_ids),
-                "include_supervisor": request.include_supervisor,
-                "include_completed": request.include_completed,
-                "worker_kinds": list(request.worker_kinds),
-            },
-        )
-        return AgentRuntimePlanResponse(
-            engagement_id=engagement_id,
-            plan_id=plan_id,
-            created_task_ids=tuple(task.task_id for task in tasks),
-            skipped_task_ids=skipped_task_ids,
-            events=(*created_events, plan_event),
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
-        response_model=AgentRuntimeTaskClaimResponse,
-    )
-    def claim_next_engagement_agent_runtime_task(
-        engagement_id: str,
-        request: AgentRuntimeTaskClaimRequest,
-    ) -> AgentRuntimeTaskClaimResponse:
-        with _engagement_claim_lock(engagement_id):
-            snapshot = current_engagement_agent_runtime(engagement_id)
-            task, skipped_task_ids, reason = claimable_task_from_snapshot(snapshot, request)
-            if task is None:
-                return AgentRuntimeTaskClaimResponse(
-                    engagement_id=engagement_id,
-                    claimed=False,
-                    skipped_task_ids=skipped_task_ids,
-                    reason=reason,
-                    snapshot=snapshot,
-                )
-            leased_task = task_with_lease(
-                task,
-                AgentRuntimeTaskLeaseRequest(
-                    worker_id=request.worker_id or task.worker_kind,
-                    holder_id=request.holder_id,
-                    ttl_seconds=request.ttl_seconds,
-                    actor_id=request.actor_id,
-                    note=request.note,
-                ),
-            )
-            event = active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.task_leased",
-                actor=request.actor_id,
-                run_id=leased_task.host_run_id,
-                payload={
-                    "task_id": task.task_id,
-                    "lease": leased_task.lease.model_dump(mode="json") if leased_task.lease else None,
-                    "worker_id": request.worker_id or task.worker_kind,
-                    "holder_id": request.holder_id,
-                    "note": request.note,
-                    "claim_next": True,
-                    "claim_criteria": {
-                        "agent_role": request.agent_role,
-                        "worker_kind": request.worker_kind,
-                        "execution_owner": request.execution_owner,
-                        "target_asset_ids": list(request.target_asset_ids),
-                        "host_run_id": request.host_run_id,
-                        "include_planned": request.include_planned,
-                        "include_waiting_user": request.include_waiting_user,
-                    },
-                },
-            )
-        return AgentRuntimeTaskClaimResponse(
-            engagement_id=engagement_id,
-            claimed=True,
-            task=leased_task,
-            event=event,
-            skipped_task_ids=skipped_task_ids,
-            reason=reason,
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime:scheduler-tick",
-        response_model=AgentRuntimeSchedulerTickResponse,
-    )
-    def tick_engagement_agent_runtime_scheduler(
-        engagement_id: str,
-        request: AgentRuntimeSchedulerTickRequest,
-    ) -> AgentRuntimeSchedulerTickResponse:
-        active_store.get_engagement(engagement_id)
-        tick_id = f"runtime_tick_{uuid4().hex}"
-        materialized_task_ids: list[str] = []
-        skipped_task_ids: list[str] = []
-        events: list[AgentEvent] = []
-        gate_events = apply_gate_timeout_policy(
-            current_mission_projection(engagement_id).action_requests,
-            active_store.list_events(engagement_id),
-        )
-        for gate_event in gate_events:
-            events.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type=str(gate_event["event_type"]),
-                    actor=str(gate_event["actor"]),
-                    run_id=gate_event.get("run_id"),
-                    mission_id=gate_event.get("mission_id"),
-                    conversation_id=gate_event.get("conversation_id"),
-                    graph_run_id=gate_event.get("graph_run_id"),
-                    payload=gate_event["payload"],
-                )
-            )
-            if (
-                str(gate_event.get("event_type") or "") == "action_request.decided"
-                and str(gate_event.get("payload") or {}).get("decision") == "reject"
-            ):
-                _release_gate_blocked_tasks(
-                    engagement_id,
-                    str((gate_event.get("payload") or {}).get("action_request_id") or ""),
-                )
-        if request.ensure_plan_materialized:
-            events_before = active_store.list_events(engagement_id)
-            snapshot = current_engagement_agent_runtime(engagement_id)
-            plan_request = AgentRuntimePlanRequest(
-                actor_id=request.actor_id,
-                include_supervisor=request.include_supervisor,
-                include_completed=request.include_completed,
-                worker_kinds=request.worker_kinds,
-                max_tasks=min(64, max(request.max_claims, request.max_active_leases)),
-                reason=f"{request.reason}; ensure worker plan before scheduler tick",
-            )
-            tasks, materialize_skipped = materializable_tasks_from_snapshot(
-                snapshot,
-                plan_request,
-                existing_task_ids=task_created_ids_from_events(events_before),
-                plan_id=f"{tick_id}_plan",
-            )
-            skipped_task_ids.extend(materialize_skipped)
-            for task in tasks:
-                materialized_task_ids.append(task.task_id)
-                events.append(
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="agent_runtime.task_created",
-                        actor=request.actor_id,
-                        run_id=task.host_run_id,
-                        payload={
-                            "task": task.model_dump(mode="json"),
-                            "runtime_plan_id": f"{tick_id}_plan",
-                            "source": "runtime_scheduler_tick",
-                        },
-                    )
-                )
-            if tasks:
-                events.append(
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="agent_runtime.plan_materialized",
-                        actor=request.actor_id,
-                        payload={
-                            "plan_id": f"{tick_id}_plan",
-                            "reason": plan_request.reason,
-                            "created_task_ids": [task.task_id for task in tasks],
-                            "skipped_task_ids": list(materialize_skipped),
-                            "include_supervisor": request.include_supervisor,
-                            "include_completed": request.include_completed,
-                            "worker_kinds": list(request.worker_kinds),
-                            "scheduler_tick_id": tick_id,
-                        },
-                    )
-                )
-        assignments: list[AgentRuntimeSchedulerAssignment] = []
-        claim_reason = "scheduler tick completed"
-        if request.allow_claims:
-            with _engagement_claim_lock(engagement_id):
-                for index in range(request.max_claims):
-                    snapshot = current_engagement_agent_runtime(engagement_id)
-                    task, claim_skipped, claim_reason = claimable_task_for_scheduler_tick(snapshot, request)
-                    skipped_task_ids.extend(claim_skipped)
-                    if task is None:
-                        break
-                    worker_id = f"{request.worker_id_prefix}-{task.worker_kind}-{index + 1}"
-                    holder_id = f"{request.holder_prefix}-{task.worker_kind}-{index + 1}"
-                    leased_task = task_with_lease(
-                        task,
-                        AgentRuntimeTaskLeaseRequest(
-                            worker_id=worker_id,
-                            holder_id=holder_id,
-                            ttl_seconds=request.ttl_seconds,
-                            actor_id=request.actor_id,
-                            note=request.reason,
-                        ),
-                    )
-                    event = active_store.append_event(
-                        engagement_id,
-                        event_type="agent_runtime.task_leased",
-                        actor=request.actor_id,
-                        run_id=leased_task.host_run_id,
-                        payload={
-                            "task_id": task.task_id,
-                            "lease": leased_task.lease.model_dump(mode="json") if leased_task.lease else None,
-                            "worker_id": worker_id,
-                            "holder_id": holder_id,
-                            "note": request.reason,
-                            "claim_next": True,
-                            "scheduler_tick_id": tick_id,
-                            "claim_criteria": {
-                                "agent_roles": list(request.agent_roles),
-                                "worker_kinds": list(request.worker_kinds),
-                                "target_asset_ids": list(request.target_asset_ids),
-                                "host_run_id": request.host_run_id,
-                                "include_planned": request.include_planned,
-                                "include_waiting_user": request.include_waiting_user,
-                                "max_active_leases": request.max_active_leases,
-                                "per_role_limit": request.per_role_limit,
-                            },
-                        },
-                    )
-                    events.append(event)
-                    assignments.append(
-                        AgentRuntimeSchedulerAssignment(
-                            task_id=leased_task.task_id,
-                            agent_role=leased_task.agent_role,
-                            worker_kind=leased_task.worker_kind,
-                            holder_id=holder_id,
-                            worker_id=worker_id,
-                            lease_id=leased_task.lease.lease_id if leased_task.lease else "",
-                            target_asset_ids=leased_task.target_asset_ids,
-                            host_run_id=leased_task.host_run_id,
-                        )
-                    )
-        if not request.allow_claims:
-            claim_reason = "maintenance-only tick; claim-next owns production task claiming"
-        if assignments:
-            events.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.scheduler_tick",
-                    actor=request.actor_id,
-                    payload={
-                        "tick_id": tick_id,
-                        "reason": request.reason,
-                        "claim_owned_by": "claim-next" if not request.allow_claims else "scheduler_tick_explicit_maintenance",
-                        "materialized_task_ids": materialized_task_ids,
-                        "claimed_task_ids": [assignment.task_id for assignment in assignments],
-                        "skipped_task_ids": list(dict.fromkeys(skipped_task_ids)),
-                        "assignment_count": len(assignments),
-                        "max_claims": request.max_claims,
-                        "max_active_leases": request.max_active_leases,
-                    },
-                )
-            )
-        try:
-            chain_events = orchestrate_attack_chains(
-                active_store,
-                engagement_id,
-                actor_id="runtime_scheduler",
-            )
-            events.extend(chain_events)
-        except Exception:  # noqa: BLE001 - chain orchestration is best-effort per tick.
-            pass
-        for event in events:
-            _dispatch_governance(event)
-        _maybe_run_auto_retention()
-        return AgentRuntimeSchedulerTickResponse(
-            engagement_id=engagement_id,
-            tick_id=tick_id,
-            materialized_task_ids=tuple(materialized_task_ids),
-            claimed_task_ids=tuple(assignment.task_id for assignment in assignments),
-            skipped_task_ids=tuple(dict.fromkeys(skipped_task_ids)),
-            assignments=tuple(assignments),
-            events=tuple(events),
-            reason=claim_reason,
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
+
+
+
+
+
 
     def current_engagement_conversation_memory(
         engagement_id: str,
@@ -5027,261 +5381,11 @@ def create_app(
 
 
 
-    @app.post("/engagements/{engagement_id}/agent-runtime/tasks", response_model=AgentRuntimeMutationResponse)
-    def create_engagement_agent_runtime_task(
-        engagement_id: str,
-        request: AgentRuntimeTaskCreateRequest,
-    ) -> AgentRuntimeMutationResponse:
-        engagement = active_store.get_engagement(engagement_id)
-        flow_state = _build_flow_state(
-            engagement_id,
-            assets=active_store.list_assets(engagement_id),
-            assessment=active_store.get_web_assessment(engagement_id),
-            host_runs=active_store.list_host_runs(engagement_id),
-            model_provider=None,
-            events=active_store.list_events(engagement_id),
-        )
-        task = task_from_create_request(
-            engagement_id=engagement_id,
-            current_phase=flow_state.current_phase,
-            request=request,
-        )
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        session_has_active_task = any(
-            item.session_id == task.session_id
-            and item.lease is not None
-            and item.lease.status == "active"
-            for item in snapshot.tasks
-        )
-        task = task.model_copy(update={"status": "planned" if session_has_active_task else "ready"})
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.task_created",
-            actor=request.actor_id,
-            run_id=task.host_run_id,
-            mission_id=task.mission_id,
-            conversation_id=task.conversation_id,
-            graph_run_id=task.graph_run_id,
-            payload={"task": task.model_dump(mode="json")},
-        )
-        return AgentRuntimeMutationResponse(
-            engagement_id=engagement.engagement_id,
-            task=task,
-            event=event,
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:update",
-        response_model=AgentRuntimeMutationResponse,
-    )
-    def update_engagement_agent_runtime_task(
-        engagement_id: str,
-        task_id: str,
-        request: AgentRuntimeTaskUpdateRequest,
-    ) -> AgentRuntimeMutationResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
-        if task is None:
-            raise ContractViolation(f"unknown agent runtime task {task_id}")
-        updated_task = task.model_copy(
-            update={
-                "status": request.status or task.status,
-                "next_action": request.next_action or task.next_action,
-                "blockers": () if request.clear_blockers else tuple(request.blockers or task.blockers),
-                "evidence_refs": tuple(request.evidence_refs or task.evidence_refs),
-                "context_fingerprint": request.context_fingerprint or task.context_fingerprint,
-                "updated_at": datetime.now(timezone.utc),
-                "metadata": {**task.metadata, **request.metadata, "summary": request.summary},
-            }
-        )
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.task_updated",
-            actor=request.actor_id,
-            payload={
-                "task_id": task_id,
-                "update": {
-                    "status": updated_task.status,
-                    "next_action": updated_task.next_action,
-                    "blockers": list(updated_task.blockers),
-                    "evidence_refs": list(updated_task.evidence_refs),
-                    "context_fingerprint": updated_task.context_fingerprint,
-                    "summary": request.summary,
-                    "metadata": request.metadata,
-                },
-            },
-        )
-        return AgentRuntimeMutationResponse(
-            engagement_id=engagement_id,
-            task=updated_task,
-            event=event,
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:lease",
-        response_model=AgentRuntimeMutationResponse,
-    )
-    def lease_engagement_agent_runtime_task(
-        engagement_id: str,
-        task_id: str,
-        request: AgentRuntimeTaskLeaseRequest,
-    ) -> AgentRuntimeMutationResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
-        if task is None:
-            raise ContractViolation(f"unknown agent runtime task {task_id}")
-        if task.status in {"completed", "failed"}:
-            raise ContractViolation("completed or failed tasks cannot be leased")
-        current_lease = task.lease
-        if current_lease is not None and current_lease.status == "active" and current_lease.expires_at > datetime.now(timezone.utc):
-            raise ContractViolation(f"task {task_id} already has an active lease")
-        leased_task = task_with_lease(task, request)
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.task_leased",
-            actor=request.actor_id,
-            payload={
-                "task_id": task_id,
-                "lease": leased_task.lease.model_dump(mode="json") if leased_task.lease else None,
-                "worker_id": request.worker_id or task.worker_kind,
-                "holder_id": request.holder_id,
-                "note": request.note,
-            },
-        )
-        return AgentRuntimeMutationResponse(
-            engagement_id=engagement_id,
-            task=leased_task,
-            event=event,
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:heartbeat",
-        response_model=AgentRuntimeMutationResponse,
-    )
-    def heartbeat_engagement_agent_runtime_task(
-        engagement_id: str,
-        task_id: str,
-        request: AgentRuntimeTaskHeartbeatRequest,
-    ) -> AgentRuntimeMutationResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
-        if task is None:
-            raise ContractViolation(f"unknown agent runtime task {task_id}")
-        if task.lease is None:
-            raise ContractViolation(f"task {task_id} has no active lease to heartbeat")
-        if request.lease_id and request.lease_id != task.lease.lease_id:
-            raise ContractViolation(f"task {task_id} lease id does not match")
-        if task.lease.status != "active":
-            raise ContractViolation(f"task {task_id} lease is not active")
-        if task.lease.expires_at <= datetime.now(timezone.utc):
-            raise ContractViolation(f"task {task_id} lease already expired")
-        updated_task = task_with_heartbeat(task, request)
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.task_heartbeat",
-            actor=request.actor_id,
-            payload={
-                "task_id": task_id,
-                "lease": updated_task.lease.model_dump(mode="json") if updated_task.lease else None,
-                "message": request.message,
-            },
-        )
-        return AgentRuntimeMutationResponse(
-            engagement_id=engagement_id,
-            task=updated_task,
-            event=event,
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:release",
-        response_model=AgentRuntimeMutationResponse,
-    )
-    def release_engagement_agent_runtime_task(
-        engagement_id: str,
-        task_id: str,
-        request: AgentRuntimeTaskReleaseRequest,
-    ) -> AgentRuntimeMutationResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
-        if task is None:
-            raise ContractViolation(f"unknown agent runtime task {task_id}")
-        if task.lease is not None and request.lease_id and request.lease_id != task.lease.lease_id:
-            raise ContractViolation(f"task {task_id} lease id does not match")
-        released_task = task_with_release(task, request)
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.task_released",
-            actor=request.actor_id,
-            payload={
-                "task_id": task_id,
-                "status": released_task.status,
-                "lease": released_task.lease.model_dump(mode="json") if released_task.lease else None,
-                "reason": request.reason,
-                "metadata": request.metadata,
-            },
-        )
-        return AgentRuntimeMutationResponse(
-            engagement_id=engagement_id,
-            task=released_task,
-            event=event,
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:cancel",
-        response_model=AgentRuntimeMutationResponse,
-    )
-    def cancel_engagement_agent_runtime_task(
-        engagement_id: str,
-        task_id: str,
-        request: AgentRuntimeTaskCancelRequest,
-    ) -> AgentRuntimeMutationResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
-        if task is None:
-            raise ContractViolation(f"unknown agent runtime task {task_id}")
-        if task.status in {"completed", "cancelled"}:
-            raise ContractViolation(f"task {task_id} is already terminal: {task.status}")
-        cancelled_task = task_with_release(
-            task,
-            AgentRuntimeTaskReleaseRequest(
-                lease_id=task.lease.lease_id if task.lease else "",
-                status="cancelled",
-                actor_id=request.actor_id,
-                reason=request.reason,
-                metadata={
-                    **request.metadata,
-                    "cancelled_by_operator": True,
-                    "cancel_requested_at": datetime.now(timezone.utc).isoformat(),
-                },
-            ),
-        )
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.task_released",
-            actor=request.actor_id,
-            run_id=cancelled_task.host_run_id,
-            payload={
-                "task_id": task_id,
-                "status": cancelled_task.status,
-                "lease": cancelled_task.lease.model_dump(mode="json") if cancelled_task.lease else None,
-                "reason": request.reason,
-                "metadata": {
-                    **request.metadata,
-                    "cancelled_by_operator": True,
-                },
-            },
-        )
-        return AgentRuntimeMutationResponse(
-            engagement_id=engagement_id,
-            task=cancelled_task,
-            event=event,
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
 
     def _runtime_entities_from_report_metadata(metadata: dict[str, Any]) -> list[dict[str, Any]]:
         """G14/G36: extract candidate entities from worker observations."""
@@ -5458,407 +5562,6 @@ def create_app(
             metadata=metadata,
         )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
-        response_model=AgentRuntimeWorkerReportResponse,
-    )
-    def report_engagement_agent_runtime_worker_result(
-        engagement_id: str,
-        task_id: str,
-        request: AgentRuntimeWorkerReportRequest,
-    ) -> AgentRuntimeWorkerReportResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
-        if task is None:
-            raise ContractViolation(f"unknown agent runtime task {task_id}")
-        _validate_worker_report_lease(task, request)
-        report_id = f"worker_report_{uuid4().hex}"
-        reported_at = datetime.now(timezone.utc)
-        report_payload = {
-            "report_id": report_id,
-            "task_id": task_id,
-            "lease_id": request.lease_id or (task.lease.lease_id if task.lease else ""),
-            "worker_id": request.worker_id or (task.lease.worker_id if task.lease else task.worker_kind),
-            "holder_id": request.holder_id or (task.lease.holder_id if task.lease else request.actor_id),
-            "status": request.status,
-            "summary": request.summary,
-            "next_action": request.next_action,
-            "blockers": list(request.blockers),
-            "evidence_refs": list(request.evidence_refs),
-            "artifact_refs": list(request.artifact_refs),
-            "metrics": request.metrics,
-            "metadata": request.metadata,
-            "release_lease": request.release_lease,
-            "reported_at": reported_at.isoformat(),
-        }
-        report_event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.worker_reported",
-            actor=request.actor_id,
-            run_id=task.host_run_id,
-            payload=report_payload,
-        )
-        _dispatch_governance(report_event)
-        web_events = _process_web_agent_report(
-            engagement_id=engagement_id,
-            task=task,
-            request=request,
-            report_id=report_id,
-        )
-        committed_web_evidence_refs = _dedupe_preserve_order(
-            ref.evidence_id
-            for event in web_events
-            for ref in event.evidence_refs
-            if event.event_type == "agent_runtime.web_assessment_committed"
-        )
-        web_contract_rejected = any(event.event_type == "agent_runtime.web_output_rejected" for event in web_events)
-        task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
-        contract_failure_count = int(task_metadata.get("contract_failure_count") or 0)
-        rejection_reason = next(
-            (
-                str(event.payload.get("reason") or "")
-                for event in web_events
-                if event.event_type == "agent_runtime.web_output_rejected"
-            ),
-            "web_assessment_contract_invalid",
-        )
-        contract_auto_retry = web_contract_rejected and contract_failure_count < MAX_CONTRACT_AUTO_RETRIES
-        effective_status = (
-            "ready"
-            if contract_auto_retry
-            else "deferred" if request.status == "completed" and web_contract_rejected else request.status
-        )
-        # Auto-retry must leave the task claimable: keeping the rejection as a
-        # blocker would make claimable_task_from_snapshot skip the task and the
-        # correction loop would stall waiting for a human.  The rejection fact
-        # stays in metadata and events for audit.
-        effective_blockers = () if contract_auto_retry else (
-            _dedupe_preserve_order((*request.blockers, "web_output_contract_rejected"))
-            if web_contract_rejected
-            else request.blockers
-        )
-        effective_next_action = (
-            (
-                f"自动重试（第 {contract_failure_count + 1}/{MAX_CONTRACT_AUTO_RETRIES} 次）：修正 "
-                f"web_assessment 输出契约（{rejection_reason}）。"
-                if contract_auto_retry
-                else "Repair the structured Worker output contract or approved target binding, then retry this task."
-            )
-            if web_contract_rejected
-            else request.next_action
-        )
-        effective_metadata = {
-            **task.metadata,
-            **request.metadata,
-            "web_output_contract_rejected": web_contract_rejected,
-            "contract_failure_count": (
-                contract_failure_count + 1 if contract_auto_retry else task_metadata.get("contract_failure_count", 0)
-            ),
-            "last_worker_report_id": report_id,
-            "last_worker_report_summary": request.summary,
-            "last_worker_report_at": reported_at.isoformat(),
-            "last_worker_report_metrics": request.metrics,
-            "last_worker_report_artifact_refs": list(request.artifact_refs),
-        }
-        if contract_auto_retry:
-            effective_metadata.update(
-                {
-                    "contract_retry_summary": rejection_reason,
-                    "auto_continue_reason": "web_output_contract_retry",
-                }
-            )
-        updated_task = task.model_copy(
-            update={
-                "status": effective_status,
-                "next_action": effective_next_action or task.next_action,
-                "blockers": tuple(effective_blockers),
-                "evidence_refs": _dedupe_preserve_order(
-                    (*task.evidence_refs, *request.evidence_refs, *committed_web_evidence_refs)
-                ),
-                "updated_at": reported_at,
-                "metadata": effective_metadata,
-            }
-        )
-        update_event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.task_updated",
-            actor=request.actor_id,
-            run_id=task.host_run_id,
-            payload={
-                "task_id": task_id,
-                "update": {
-                    "status": updated_task.status,
-                    "next_action": updated_task.next_action,
-                    "blockers": list(updated_task.blockers),
-                    "evidence_refs": list(updated_task.evidence_refs),
-                    "summary": request.summary,
-                    "metadata": {
-                        **request.metadata,
-                        "last_worker_report_id": report_id,
-                        "last_worker_report_summary": request.summary,
-                        "last_worker_report_at": reported_at.isoformat(),
-                        "last_worker_report_metrics": request.metrics,
-                        "last_worker_report_artifact_refs": list(request.artifact_refs),
-                    },
-                },
-            },
-        )
-        events: list[AgentEvent] = [report_event, *web_events, update_event]
-        if updated_task.status in {"completed", "deferred", "failed", "blocked", "ready"}:
-            # G3/G13/G22: every terminal or auto-continue segment leaves a
-            # semantic memory snapshot (conclusion, next action, failure cause
-            # and repair path) so later claims can resume without replaying
-            # the whole tool loop.  The LLM already produced these fields in
-            # its final contract; we persist them instead of paying another
-            # summarization call.
-            task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
-            report_metrics = request.metrics if isinstance(request.metrics, dict) else {}
-            report_metadata = request.metadata if isinstance(request.metadata, dict) else {}
-            memory_event = active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.memory_snapshot_recorded",
-                actor=request.actor_id,
-                run_id=task.host_run_id,
-                mission_id=task.mission_id or None,
-                conversation_id=task.conversation_id or None,
-                graph_run_id=task.graph_run_id or None,
-                payload={
-                    "schema_version": "netsec.agent_runtime_memory_snapshot/1",
-                    "task_id": task_id,
-                    "worker_kind": task.worker_kind,
-                    "agent_role": task.agent_role,
-                    "node_id": str(task_metadata.get("host_stage_node") or task.worker_kind or ""),
-                    "execution_id": str(
-                        request.metadata.get("execution_id")
-                        if isinstance(request.metadata, dict)
-                        else ""
-                    ),
-                    "turn_index": int(report_metrics.get("tool_loop_turn_index") or 0),
-                    "status": updated_task.status,
-                    "summary": _compact_event_text(request.summary or "", 800),
-                    "next_action": _compact_event_text(request.next_action or "", 600),
-                    "failure_attribution": report_metadata.get("failure_attribution") or {},
-                    "repair_actions": list(
-                        dict.fromkeys(str(item) for item in (report_metadata.get("repair_actions") or ()))
-                    ),
-                    "evidence_ref_ids": list(request.evidence_refs[:24]),
-                    "blockers": list(updated_task.blockers),
-                    "plan_progress": {
-                        "status": updated_task.status,
-                        "deviation": updated_task.status not in {"completed"},
-                        "repair_actions": list(report_metadata.get("repair_actions") or ()),
-                    },
-                },
-            )
-            events.append(memory_event)
-        report_metadata = request.metadata if isinstance(request.metadata, dict) else {}
-        applied_skills = list(
-            dict.fromkeys(
-                str(item)
-                for item in (report_metadata.get("applied_skill_refs") or ())
-                if str(item).strip()
-            )
-        )
-        if applied_skills:
-            # G33: every task records which skills it actually used and how the
-            # run ended, so skill search/ranking can learn from outcomes.
-            events.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.skill_usage_feedback_recorded",
-                    actor=request.actor_id,
-                    run_id=task.host_run_id,
-                    mission_id=task.mission_id or None,
-                    conversation_id=task.conversation_id or None,
-                    graph_run_id=task.graph_run_id or None,
-                    payload={
-                        "schema_version": "netsec.agent_runtime_skill_usage_feedback/1",
-                        "task_id": task_id,
-                        "worker_kind": task.worker_kind,
-                        "status": updated_task.status,
-                        "skill_refs": applied_skills[:16],
-                        "evidence_ref_count": len(request.evidence_refs),
-                        "summary": _compact_event_text(request.summary or "", 600),
-                    },
-                )
-            )
-            # Also persist append-only outcomes in the Skill learning store.
-            try:
-                outcome_status = {
-                    "completed": "succeeded",
-                    "deferred": "deferred",
-                    "blocked": "blocked",
-                    "failed": "failed",
-                    "cancelled": "cancelled",
-                }.get(updated_task.status, "deferred")
-                for skill_name in applied_skills[:16]:
-                    active_skill_learning_store.record(
-                        SkillRunOutcome(
-                            signal_id=f"{task_id}:{skill_name}:{report_id}",
-                            skill_name=skill_name,
-                            skill_version="",
-                            engagement_id=engagement_id,
-                            mission_id=task.mission_id or "",
-                            run_id=task.host_run_id or "",
-                            task_id=task_id,
-                            status=outcome_status,
-                            evidence_accepted=bool(request.evidence_refs),
-                            evidence_ref_count=len(request.evidence_refs),
-                            tool_call_count=int(report_metrics.get("tool_call_count") or 0),
-                            failure_category=str(
-                                (report_metadata.get("failure_attribution") or {}).get("category") or ""
-                            ),
-                            repair_actions=tuple(
-                                str(item) for item in (report_metadata.get("repair_actions") or ())[:6]
-                            ),
-                        )
-                    )
-            except Exception:  # noqa: BLE001 - learning-store writes must never fail the report.
-                pass
-        runtime_entities = _runtime_entities_from_report_metadata(report_metadata)
-        if runtime_entities:
-            # G14/G36: runtime observations become auditable entity records and,
-            # when the Knowledge graph store is available, candidate entities
-            # for the review gate.
-            events.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.entity_observation_recorded",
-                    actor=request.actor_id,
-                    run_id=task.host_run_id,
-                    mission_id=task.mission_id or None,
-                    conversation_id=task.conversation_id or None,
-                    graph_run_id=task.graph_run_id or None,
-                    payload={
-                        "schema_version": "netsec.agent_runtime_entity_observation/1",
-                        "task_id": task_id,
-                        "worker_kind": task.worker_kind,
-                        "entities": runtime_entities,
-                        "evidence_ref_ids": list(request.evidence_refs[:24]),
-                        "source_tool": task.worker_kind,
-                    },
-                )
-            )
-            _push_runtime_entity_graph_candidates(
-                engagement_id,
-                task,
-                runtime_entities,
-                evidence_refs=list(request.evidence_refs),
-                version=str(report_metadata.get("execution_id") or report_id),
-            )
-        observation_feedback = (
-            request.metadata.get("observation_feedback")
-            if isinstance(request.metadata.get("observation_feedback"), dict)
-            else None
-        )
-        if observation_feedback:
-            events.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.observation_feedback_recorded",
-                    actor=request.actor_id,
-                    run_id=task.host_run_id,
-                    payload={
-                        "schema_version": "netsec.agent_runtime_observation_feedback_event/1",
-                        "task_id": task_id,
-                        "report_id": report_id,
-                        "worker_id": request.worker_id or (task.lease.worker_id if task.lease else task.worker_kind),
-                        "worker_kind": task.worker_kind,
-                        "agent_role": task.agent_role,
-                        "context_fingerprint": request.metadata.get("agent_context_fingerprint")
-                        or request.metadata.get("context_fingerprint")
-                        or "",
-                        "feedback": observation_feedback,
-                    },
-                )
-            )
-        final_task = updated_task
-        if request.release_lease:
-            release_reason = _compact_event_text(
-                f"worker report {report_id}: {request.summary}",
-                800,
-            )
-            final_task = task_with_release(
-                updated_task,
-                AgentRuntimeTaskReleaseRequest(
-                    lease_id=request.lease_id or (updated_task.lease.lease_id if updated_task.lease else ""),
-                    status=effective_status,
-                    actor_id=request.actor_id,
-                    reason=release_reason,
-                    metadata={"worker_report_id": report_id, "worker_reported_release": True},
-                ),
-            )
-            events.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.task_released",
-                    actor=request.actor_id,
-                    run_id=task.host_run_id,
-                    payload={
-                        "task_id": task_id,
-                        "status": final_task.status,
-                        "lease": final_task.lease.model_dump(mode="json") if final_task.lease else None,
-                        "reason": release_reason,
-                        "metadata": {"worker_report_id": report_id, "worker_reported_release": True},
-                    },
-                )
-            )
-        action_event = append_runtime_worker_report_action_candidates(
-            active_store,
-            engagement_id,
-            final_task,
-            report_event,
-            actor="agent_action_planner",
-        )
-        if action_event is not None:
-            events.append(action_event)
-        events.extend(
-            _process_skill_intelligence_report(
-                engagement_id=engagement_id,
-                task=task,
-                request=request,
-                report_id=report_id,
-            )
-        )
-        events.extend(
-            _sync_subagent_graph_status_from_task(
-                engagement_id=engagement_id,
-                task=final_task,
-                actor_id=request.actor_id,
-            )
-        )
-        step_metadata = request.metadata if isinstance(request.metadata, dict) else {}
-        chain_id = str(step_metadata.get("chain_id") or "")
-        chain_step_id = str(step_metadata.get("chain_step_id") or "")
-        if (
-            chain_id
-            and chain_step_id
-            and request.status == "completed"
-            and request.evidence_refs
-        ):
-            try:
-                _chain, advance_events = advance_attack_chain_execution(
-                    active_store,
-                    engagement_id,
-                    chain_id,
-                    AttackChainAdvanceRequest(
-                        step_id=chain_step_id,
-                        status="validated",
-                        evidence_refs=request.evidence_refs,
-                        actor_id=request.actor_id,
-                        note="Auto-advanced by completed chain step worker report.",
-                    ),
-                )
-                events.extend(advance_events)
-            except ValueError:
-                pass
-        return AgentRuntimeWorkerReportResponse(
-            engagement_id=engagement_id,
-            report_id=report_id,
-            task=final_task,
-            events=tuple(events),
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
 
     @app.get(
         "/engagements/{engagement_id}/agent-graph",
@@ -7924,102 +7627,7 @@ def create_app(
             )
         return tuple(events)
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:retry",
-        response_model=AgentRuntimeMutationResponse,
-    )
-    def retry_engagement_agent_runtime_task(
-        engagement_id: str,
-        task_id: str,
-        request: AgentRuntimeTaskRetryRequest,
-    ) -> AgentRuntimeMutationResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        source = next((item for item in snapshot.tasks if item.task_id == task_id), None)
-        if source is None:
-            raise ContractViolation(f"unknown agent runtime task {task_id}")
-        retry_task = task_from_retry_request(source, request, engagement_id=engagement_id)
-        source_update = source.model_copy(
-            update={
-                "status": "deferred" if request.branch_mode != "resume" else "ready",
-                "next_action": request.reason or source.next_action,
-                "updated_at": datetime.now(timezone.utc),
-                "metadata": {
-                    **source.metadata,
-                    "retry_branch_id": retry_task.branch_id,
-                    "retry_task_id": retry_task.task_id,
-                    "retry_reason": request.reason,
-                },
-            }
-        )
-        active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.task_updated",
-            actor=request.actor_id,
-            run_id=source.host_run_id,
-            mission_id=source.mission_id,
-            conversation_id=source.conversation_id,
-            graph_run_id=source.graph_run_id,
-            payload={
-                "task_id": source.task_id,
-                "update": {
-                    "status": source_update.status,
-                    "next_action": source_update.next_action,
-                    "lease": None,
-                    "metadata": {
-                        "retry_branch_id": retry_task.branch_id,
-                        "retry_task_id": retry_task.task_id,
-                        "retry_reason": request.reason,
-                    },
-                    "summary": request.reason or f"Created {request.branch_mode} branch {retry_task.task_id}.",
-                },
-            },
-        )
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.task_created",
-            actor=request.actor_id,
-            run_id=retry_task.host_run_id,
-            mission_id=retry_task.mission_id,
-            conversation_id=retry_task.conversation_id,
-            graph_run_id=retry_task.graph_run_id,
-            payload={"task": retry_task.model_dump(mode="json")},
-        )
-        return AgentRuntimeMutationResponse(
-            engagement_id=engagement_id,
-            task=retry_task,
-            event=event,
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime:reap-expired-leases",
-        response_model=AgentRuntimeLeaseSweepResponse,
-    )
-    def reap_expired_engagement_agent_runtime_leases(
-        engagement_id: str,
-        request: AgentRuntimeLeaseSweepRequest,
-    ) -> AgentRuntimeLeaseSweepResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        expired_task_ids, events = sweep_expired_task_leases(
-            engagement_id=engagement_id,
-            snapshot=snapshot,
-            actor_id=request.actor_id,
-            reason=request.reason,
-            task_ids=request.task_ids,
-        )
-        for event in events:
-            active_store.append_event(
-                engagement_id,
-                event_type=event.event_type,
-                actor=event.actor,
-                run_id=event.run_id,
-                payload=event.payload,
-            )
-        return AgentRuntimeLeaseSweepResponse(
-            engagement_id=engagement_id,
-            expired_task_ids=expired_task_ids,
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
 
     @app.exception_handler(ContractViolation)
     async def contract_violation_handler(_, exc: ContractViolation):  # type: ignore[no-untyped-def]
@@ -8055,9 +7663,6 @@ def create_app(
             },
         }
 
-    @app.get("/agent-runtime/daemon")
-    def get_agent_worker_daemon_status() -> dict[str, Any]:
-        return _agent_worker_status_snapshot()
 
     def runtime_config_snapshot() -> dict[str, Any]:
         saved_document = active_system_config_store.get_document()
@@ -15255,325 +14860,7 @@ def create_app(
             event=event,
         )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime:dispatch",
-        response_model=AgentRuntimeDispatchResponse,
-    )
-    def dispatch_engagement_agent_runtime_tasks(
-        engagement_id: str,
-        request: AgentRuntimeDispatchRequest,
-    ) -> AgentRuntimeDispatchResponse:
-        active_store.get_engagement(engagement_id)
-        dispatch_id = f"runtime_dispatch_{uuid4().hex}"
-        worker_kinds, filtered_worker_kinds = _runtime_dispatch_worker_kinds(request.worker_kinds)
-        if not request.worker_kinds:
-            decision = AgentRuntimeDispatchDecision(
-                severity="idle",
-                summary=(
-                    f"Dispatch {dispatch_id} did not run because no explicit maintenance worker kinds were requested. "
-                    "Normal production execution is owned by the Agent Worker LLM tool loop."
-                ),
-                next_action=(
-                    "Use the Agent Cockpit / embedded Agent Worker for normal task execution, or select explicit "
-                    "maintenance worker kinds from advanced diagnostics."
-                ),
-                stop_reason_hint="maintenance_worker_kinds_required",
-            )
-            skipped_event = active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.dispatch_skipped",
-                actor=request.actor_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_dispatch/1",
-                    "dispatch_id": dispatch_id,
-                    "reason": "no explicit maintenance worker kinds requested; production Agent Worker owns normal execution",
-                    "production_owner": "agent_worker_llm_tool_loop",
-                    "filtered_worker_kinds": [],
-                },
-            )
-            completed_event = active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.dispatch_completed",
-                actor=request.actor_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_dispatch/1",
-                    "dispatch_id": dispatch_id,
-                    "tick_id": "",
-                    "claimed_task_ids": [],
-                    "executed_task_ids": [],
-                    "skipped_task_ids": [],
-                    "dry_run": request.dry_run,
-                    "task_result_count": 0,
-                    "filtered_worker_kinds": [],
-                    "decision": decision.model_dump(mode="json"),
-                },
-            )
-            return AgentRuntimeDispatchResponse(
-                engagement_id=engagement_id,
-                dispatch_id=dispatch_id,
-                tick_id="",
-                decision=decision,
-                events=(skipped_event, completed_event),
-                metrics={
-                    "claimed_task_count": 0,
-                    "executed_task_count": 0,
-                    "skipped_task_count": 0,
-                    "filtered_worker_kind_count": 0,
-                    "problem_count": 0,
-                    "requires_user_attention": False,
-                    "dry_run": request.dry_run,
-                    "maintenance_worker_kinds_required": True,
-                },
-                snapshot=current_engagement_agent_runtime(engagement_id),
-            )
-        if request.worker_kinds and not worker_kinds:
-            decision = _runtime_dispatch_decision(
-                dispatch_id=dispatch_id,
-                task_results=(),
-                claimed_task_ids=(),
-                skipped_task_ids=(),
-                filtered_worker_kinds=filtered_worker_kinds,
-                dry_run=request.dry_run,
-            )
-            skipped_event = active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.dispatch_skipped",
-                actor=request.actor_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_dispatch/1",
-                    "dispatch_id": dispatch_id,
-                    "reason": "control-plane fallback dispatcher only handles deterministic maintenance workers; production Agent Worker owns LLM tool-loop execution",
-                    "filtered_worker_kinds": list(filtered_worker_kinds),
-                },
-            )
-            completed_event = active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.dispatch_completed",
-                actor=request.actor_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_dispatch/1",
-                    "dispatch_id": dispatch_id,
-                    "tick_id": "",
-                    "claimed_task_ids": [],
-                    "executed_task_ids": [],
-                    "skipped_task_ids": [],
-                    "dry_run": request.dry_run,
-                    "task_result_count": 0,
-                    "filtered_worker_kinds": list(filtered_worker_kinds),
-                    "decision": decision.model_dump(mode="json"),
-                },
-            )
-            return AgentRuntimeDispatchResponse(
-                engagement_id=engagement_id,
-                dispatch_id=dispatch_id,
-                tick_id="",
-                decision=decision,
-                events=(skipped_event, completed_event),
-                metrics={
-                    "claimed_task_count": 0,
-                    "executed_task_count": 0,
-                    "skipped_task_count": 0,
-                    "filtered_worker_kind_count": len(filtered_worker_kinds),
-                    "problem_count": decision.problem_count,
-                    "requires_user_attention": decision.requires_user_attention,
-                    "dry_run": request.dry_run,
-                },
-                snapshot=current_engagement_agent_runtime(engagement_id),
-            )
-        tick = tick_engagement_agent_runtime_scheduler(
-            engagement_id,
-            AgentRuntimeSchedulerTickRequest(
-                actor_id=request.actor_id,
-                ensure_plan_materialized=request.ensure_plan_materialized,
-                include_supervisor=False,
-                include_completed=request.include_completed,
-                include_planned=request.include_planned,
-                include_waiting_user=request.include_waiting_user,
-                agent_roles=tuple(role for role in request.agent_roles if role != "host_pentest"),
-                worker_kinds=worker_kinds,
-                execution_owner="maintenance_dispatcher",
-                target_asset_ids=request.target_asset_ids,
-                host_run_id=request.host_run_id,
-                max_claims=request.max_tasks,
-                max_active_leases=request.max_active_leases,
-                per_role_limit=request.per_role_limit,
-                ttl_seconds=request.ttl_seconds,
-                holder_prefix=request.holder_prefix,
-                worker_id_prefix=request.worker_id_prefix,
-                reason=f"{request.reason}; dispatch_id={dispatch_id}",
-                # Explicit maintenance dispatcher: it only claims deterministic
-                # maintenance worker kinds (never production LLM tasks).
-                allow_claims=True,
-            ),
-        )
-        events: list[AgentEvent] = list(tick.events)
-        results: list[AgentRuntimeDispatchTaskResult] = []
-        executed_task_ids: list[str] = []
-        skipped_task_ids: list[str] = list(tick.skipped_task_ids)
-        if filtered_worker_kinds:
-            skipped_event = active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.dispatch_skipped",
-                actor=request.actor_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_dispatch/1",
-                    "dispatch_id": dispatch_id,
-                    "reason": "maintenance dispatcher only handles tasks explicitly owned by maintenance_dispatcher; production Agent Worker owns LLM tool-loop execution",
-                    "filtered_worker_kinds": list(filtered_worker_kinds),
-                },
-            )
-            events.append(skipped_event)
-        for assignment in tick.assignments:
-            task = _runtime_task_by_id(engagement_id, assignment.task_id)
-            result, result_events = _dispatch_single_runtime_task(
-                engagement_id=engagement_id,
-                task=task,
-                request=request,
-                dispatch_id=dispatch_id,
-            )
-            results.append(result)
-            events.extend(result_events)
-            if not result.skipped_reason:
-                executed_task_ids.append(task.task_id)
-            else:
-                skipped_task_ids.append(task.task_id)
-        decision = _runtime_dispatch_decision(
-            dispatch_id=dispatch_id,
-            task_results=tuple(results),
-            claimed_task_ids=tick.claimed_task_ids,
-            skipped_task_ids=tuple(skipped_task_ids),
-            filtered_worker_kinds=filtered_worker_kinds,
-            dry_run=request.dry_run,
-        )
-        completed_event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.dispatch_completed",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.agent_runtime_dispatch/1",
-                "dispatch_id": dispatch_id,
-                "tick_id": tick.tick_id,
-                "claimed_task_ids": list(tick.claimed_task_ids),
-                "executed_task_ids": executed_task_ids,
-                "skipped_task_ids": skipped_task_ids,
-                "dry_run": request.dry_run,
-                "task_result_count": len(results),
-                "filtered_worker_kinds": list(filtered_worker_kinds),
-                "decision": decision.model_dump(mode="json"),
-            },
-        )
-        events.append(completed_event)
-        return AgentRuntimeDispatchResponse(
-            engagement_id=engagement_id,
-            dispatch_id=dispatch_id,
-            tick_id=tick.tick_id,
-            claimed_task_ids=tick.claimed_task_ids,
-            executed_task_ids=tuple(executed_task_ids),
-            skipped_task_ids=tuple(_dedupe_preserve_order(skipped_task_ids)),
-            task_results=tuple(results),
-            decision=decision,
-            events=tuple(events),
-            metrics={
-                "claimed_task_count": len(tick.claimed_task_ids),
-                "executed_task_count": len(executed_task_ids),
-                "skipped_task_count": len(set(skipped_task_ids)),
-                "filtered_worker_kind_count": len(filtered_worker_kinds),
-                "problem_count": decision.problem_count,
-                "requires_user_attention": decision.requires_user_attention,
-                "dry_run": request.dry_run,
-            },
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime:dispatch-loop",
-        response_model=AgentRuntimeDispatchLoopResponse,
-    )
-    def dispatch_engagement_agent_runtime_loop(
-        engagement_id: str,
-        request: AgentRuntimeDispatchLoopRequest,
-    ) -> AgentRuntimeDispatchLoopResponse:
-        active_store.get_engagement(engagement_id)
-        loop_id = f"runtime_dispatch_loop_{uuid4().hex}"
-        dispatches: list[AgentRuntimeDispatchResponse] = []
-        events: list[AgentEvent] = []
-        stop_reason = "max_rounds_reached"
-        for round_index in range(request.max_rounds):
-            dispatch_request = request.dispatch.model_copy(
-                update={
-                    "actor_id": request.actor_id,
-                    "reason": f"{request.reason}; loop_id={loop_id}; round={round_index + 1}",
-                }
-            )
-            dispatch = dispatch_engagement_agent_runtime_tasks(engagement_id, dispatch_request)
-            dispatches.append(dispatch)
-            events.extend(dispatch.events)
-            result_statuses = {result.status for result in dispatch.task_results}
-            has_blocker = any(result.blockers for result in dispatch.task_results)
-            if request.stop_on_no_claims and not dispatch.claimed_task_ids:
-                stop_reason = dispatch.decision.stop_reason_hint or "no_claimable_safe_worker"
-                break
-            if request.stop_on_blocker and (has_blocker or result_statuses.intersection({"failed", "blocked"})):
-                stop_reason = "worker_blocker"
-                break
-            if request.stop_on_waiting_user and "waiting_user" in result_statuses:
-                stop_reason = "waiting_user"
-                break
-            if request.stop_on_deferred and "deferred" in result_statuses:
-                stop_reason = "deferred"
-                break
-        decision = _runtime_dispatch_loop_decision(
-            loop_id=loop_id,
-            stop_reason=stop_reason,
-            dispatches=tuple(dispatches),
-            dry_run=request.dispatch.dry_run,
-        )
-        loop_event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.dispatch_loop_completed",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.agent_runtime_dispatch_loop/1",
-                "loop_id": loop_id,
-                "stop_reason": stop_reason,
-                "dispatch_ids": [dispatch.dispatch_id for dispatch in dispatches],
-                "round_count": len(dispatches),
-                "claimed_task_count": sum(len(dispatch.claimed_task_ids) for dispatch in dispatches),
-                "executed_task_count": sum(len(dispatch.executed_task_ids) for dispatch in dispatches),
-                "dry_run": request.dispatch.dry_run,
-                "decision": decision.model_dump(mode="json"),
-            },
-        )
-        events.append(loop_event)
-        return AgentRuntimeDispatchLoopResponse(
-            engagement_id=engagement_id,
-            loop_id=loop_id,
-            stop_reason=stop_reason,
-            dispatches=tuple(dispatches),
-            decision=decision,
-            events=tuple(events),
-            metrics={
-                "round_count": len(dispatches),
-                "claimed_task_count": sum(len(dispatch.claimed_task_ids) for dispatch in dispatches),
-                "executed_task_count": sum(len(dispatch.executed_task_ids) for dispatch in dispatches),
-                "blocked_result_count": sum(
-                    1
-                    for dispatch in dispatches
-                    for result in dispatch.task_results
-                    if result.status in {"failed", "blocked"} or result.blockers
-                ),
-                "waiting_user_result_count": sum(
-                    1 for dispatch in dispatches for result in dispatch.task_results if result.status == "waiting_user"
-                ),
-                "deferred_result_count": sum(
-                    1 for dispatch in dispatches for result in dispatch.task_results if result.status == "deferred"
-                ),
-                "problem_count": decision.problem_count,
-                "requires_user_attention": decision.requires_user_attention,
-                "dry_run": request.dispatch.dry_run,
-            },
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
 
     def _materialize_host_stages_after_graph_run(
         *,
@@ -15617,236 +14904,12 @@ def create_app(
             "node_task_count": len(materialization.state.node_tasks),
         }
 
-    @app.get(
-        "/engagements/{engagement_id}/agent-runtime/dispatch-jobs",
-        response_model=AgentRuntimeDispatchJobListResponse,
-    )
-    def list_engagement_agent_runtime_dispatch_jobs(
-        engagement_id: str,
-        limit: int = Query(default=50, ge=1, le=500),
-    ) -> AgentRuntimeDispatchJobListResponse:
-        active_store.get_engagement(engagement_id)
-        jobs = _collect_runtime_dispatch_jobs(active_store.list_events(engagement_id), limit=limit)
-        return AgentRuntimeDispatchJobListResponse(
-            engagement_id=engagement_id,
-            jobs=jobs,
-            metrics={
-                "total": len(jobs),
-                "dispatch": sum(1 for job in jobs if job.job_type == "dispatch"),
-                "dispatch_loop": sum(1 for job in jobs if job.job_type == "dispatch_loop"),
-                "executed_task_count": sum(job.executed_task_count for job in jobs),
-            },
-        )
 
-    @app.get(
-        "/engagements/{engagement_id}/agent-runtime/worker-pool",
-        response_model=AgentRuntimeWorkerPoolStatusResponse,
-    )
-    def get_engagement_agent_runtime_worker_pool(
-        engagement_id: str,
-    ) -> AgentRuntimeWorkerPoolStatusResponse:
-        active_store.get_engagement(engagement_id)
-        return _runtime_worker_pool_status(engagement_id)
 
-    @app.put(
-        "/engagements/{engagement_id}/agent-runtime/worker-pool",
-        response_model=AgentRuntimeWorkerPoolUpdateResponse,
-    )
-    def update_engagement_agent_runtime_worker_pool(
-        engagement_id: str,
-        request: AgentRuntimeWorkerPoolUpdateRequest,
-    ) -> AgentRuntimeWorkerPoolUpdateResponse:
-        active_store.get_engagement(engagement_id)
-        policy = AgentRuntimeWorkerPoolPolicy(
-            enabled=request.enabled,
-            paused=request.paused if request.enabled else True,
-            dispatch=request.dispatch,
-            auto_reap_expired_leases=request.auto_reap_expired_leases,
-            max_rounds=request.max_rounds,
-            stop_on_no_claims=request.stop_on_no_claims,
-            stop_on_blocker=request.stop_on_blocker,
-            stop_on_waiting_user=request.stop_on_waiting_user,
-            stop_on_deferred=request.stop_on_deferred,
-            tick_interval_seconds=request.tick_interval_seconds,
-            notes=request.notes,
-        )
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.worker_pool_configured",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.agent_runtime_worker_pool/1",
-                "policy": policy.model_dump(mode="json"),
-                "reason": request.reason,
-            },
-        )
-        status = _runtime_worker_pool_status(engagement_id)
-        return AgentRuntimeWorkerPoolUpdateResponse(**status.model_dump(), event=event)
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/worker-pool:tick",
-        response_model=AgentRuntimeWorkerPoolTickResponse,
-    )
-    def tick_engagement_agent_runtime_worker_pool(
-        engagement_id: str,
-        request: AgentRuntimeWorkerPoolTickRequest,
-    ) -> AgentRuntimeWorkerPoolTickResponse:
-        active_store.get_engagement(engagement_id)
-        tick_id = f"runtime_worker_pool_tick_{uuid4().hex}"
-        initial_status = _runtime_worker_pool_status(engagement_id)
-        initial_policy = initial_status.policy
-        expired_task_ids, reap_events = _runtime_reap_expired_leases_if_enabled(
-            engagement_id=engagement_id,
-            actor_id=request.actor_id,
-            enabled=request.sweep_expired_leases and initial_policy.auto_reap_expired_leases,
-            reason=f"{request.reason}; worker_pool_tick_id={tick_id}",
-        )
-        status = _runtime_worker_pool_status(engagement_id)
-        policy = status.policy
-        skipped_reason = ""
-        loop: AgentRuntimeDispatchLoopResponse | None = None
-        if not request.force:
-            if not policy.enabled:
-                skipped_reason = "worker_pool_disabled"
-            elif policy.paused:
-                skipped_reason = "worker_pool_paused"
-        if skipped_reason:
-            event = active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.worker_pool_tick_skipped",
-                actor=request.actor_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_worker_pool/1",
-                    "tick_id": tick_id,
-                    "skipped_reason": skipped_reason,
-                    "reason": request.reason,
-                    "expired_task_ids": list(expired_task_ids),
-                    "policy": policy.model_dump(mode="json"),
-                },
-            )
-            return AgentRuntimeWorkerPoolTickResponse(
-                engagement_id=engagement_id,
-                tick_id=tick_id,
-                executed=False,
-                skipped_reason=skipped_reason,
-                expired_task_ids=expired_task_ids,
-                event=event,
-                status=_runtime_worker_pool_status(engagement_id),
-            )
-        loop = dispatch_engagement_agent_runtime_loop(
-            engagement_id,
-            AgentRuntimeDispatchLoopRequest(
-                actor_id=request.actor_id,
-                dispatch=policy.dispatch.model_copy(update={"actor_id": request.actor_id}),
-                max_rounds=policy.max_rounds,
-                stop_on_no_claims=policy.stop_on_no_claims,
-                stop_on_blocker=policy.stop_on_blocker,
-                stop_on_waiting_user=policy.stop_on_waiting_user,
-                stop_on_deferred=policy.stop_on_deferred,
-                reason=f"{request.reason}; worker_pool_tick_id={tick_id}",
-            ),
-        )
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.worker_pool_tick_completed",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.agent_runtime_worker_pool/1",
-                "tick_id": tick_id,
-                "reason": request.reason,
-                "loop_id": loop.loop_id,
-                "stop_reason": loop.stop_reason,
-                "expired_task_ids": list(expired_task_ids),
-                "executed_task_count": loop.metrics.get("executed_task_count", 0),
-                "round_count": loop.metrics.get("round_count", 0),
-                "policy": policy.model_dump(mode="json"),
-            },
-        )
-        return AgentRuntimeWorkerPoolTickResponse(
-            engagement_id=engagement_id,
-            tick_id=tick_id,
-            executed=True,
-            expired_task_ids=expired_task_ids,
-            loop=loop,
-            event=event,
-            status=_runtime_worker_pool_status(engagement_id),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/worker-pool/runner-heartbeat",
-        response_model=AgentRuntimeWorkerPoolRunnerHeartbeatResponse,
-    )
-    def heartbeat_engagement_agent_runtime_worker_pool_runner(
-        engagement_id: str,
-        request: AgentRuntimeWorkerPoolRunnerHeartbeatRequest,
-    ) -> AgentRuntimeWorkerPoolRunnerHeartbeatResponse:
-        active_store.get_engagement(engagement_id)
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.worker_pool_runner_heartbeat",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.agent_runtime_worker_pool_runner/1",
-                **request.model_dump(mode="json", exclude={"actor_id"}),
-            },
-        )
-        runner = _worker_pool_runner_record_from_event(event, stale_after_seconds=120)
-        return AgentRuntimeWorkerPoolRunnerHeartbeatResponse(
-            engagement_id=engagement_id,
-            runner=runner,
-            event=event,
-        )
 
-    @app.get(
-        "/engagements/{engagement_id}/agent-runtime/worker-pool/runners",
-        response_model=AgentRuntimeWorkerPoolRunnerListResponse,
-    )
-    def list_engagement_agent_runtime_worker_pool_runners(
-        engagement_id: str,
-        stale_after_seconds: int = Query(default=120, ge=5, le=86400),
-        limit: int = Query(default=20, ge=1, le=200),
-    ) -> AgentRuntimeWorkerPoolRunnerListResponse:
-        active_store.get_engagement(engagement_id)
-        runners = _collect_worker_pool_runners(
-            active_store.list_events(engagement_id),
-            stale_after_seconds=stale_after_seconds,
-            limit=limit,
-        )
-        return AgentRuntimeWorkerPoolRunnerListResponse(
-            engagement_id=engagement_id,
-            runners=runners,
-            metrics={
-                "runner_count": len(runners),
-                "online_runner_count": sum(1 for runner in runners if runner.online),
-                "stale_runner_count": sum(1 for runner in runners if not runner.online),
-                "error_runner_count": sum(1 for runner in runners if runner.status == "error"),
-            },
-            stale_after_seconds=stale_after_seconds,
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/worker-pool/service-preflight",
-        response_model=WorkerPoolServicePreflightResponse,
-    )
-    def preflight_engagement_agent_runtime_worker_pool_service(
-        engagement_id: str,
-        request: WorkerPoolServicePreflightRequest,
-    ) -> WorkerPoolServicePreflightResponse:
-        active_store.get_engagement(engagement_id)
-        summary = run_worker_pool_service_preflight(
-            WorkerPoolServicePreflightConfig(
-                engagement_id=engagement_id,
-                control_plane_url=request.control_plane_url,
-                repo_root=Path(request.repo_root).expanduser() if request.repo_root else Path.cwd(),
-                home_dir=Path(request.home_dir).expanduser() if request.home_dir else Path.home(),
-                python_bin=Path(request.python_bin).expanduser() if request.python_bin else None,
-                stale_after_seconds=request.stale_after_seconds,
-                require_online_runner=request.require_online_runner,
-                check_systemd=request.check_systemd,
-            ),
-            client=_WorkerPoolPreflightInProcessClient(engagement_id),
-        )
-        return WorkerPoolServicePreflightResponse.model_validate(summary.as_dict())
 
     class _WorkerPoolPreflightInProcessClient:
         def __init__(self, target_engagement_id: str) -> None:
@@ -17207,1056 +16270,15 @@ def create_app(
                 if completed_flight is not None:
                     completed_flight.set()
 
-    @app.get(
-        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/execution-envelope",
-        response_model=AgentRuntimeTaskExecutionEnvelopeResponse,
-    )
-    def get_agent_runtime_task_execution_envelope(
-        engagement_id: str,
-        task_id: str,
-        actor_id: str = Query(default="worker", min_length=1, max_length=120),
-    ) -> AgentRuntimeTaskExecutionEnvelopeResponse:
-        task = _runtime_task_by_id(engagement_id, task_id)
-        started_at = time.monotonic()
-        start_event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.context_assembly_started",
-            actor=actor_id,
-            run_id=task.host_run_id,
-            mission_id=task.mission_id or None,
-            conversation_id=task.conversation_id or None,
-            graph_run_id=task.graph_run_id or None,
-            payload={
-                "schema_version": "netsec.agent_runtime_context_assembly/1",
-                "task_id": task.task_id,
-                "worker_kind": task.worker_kind,
-                "agent_role": task.agent_role,
-                "status": "started",
-                "stage": "context_assembly",
-                "summary": "Worker claimed the task and is assembling bounded startup context.",
-            },
-        )
-        try:
-            envelope_payload, context_fingerprint, warnings, cache_hit = _cached_runtime_task_agent_execution_envelope(
-                engagement_id,
-                task,
-            )
-        except Exception as exc:
-            active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.context_assembly_failed",
-                actor=actor_id,
-                run_id=task.host_run_id,
-                mission_id=task.mission_id or None,
-                conversation_id=task.conversation_id or None,
-                graph_run_id=task.graph_run_id or None,
-                payload={
-                    "schema_version": "netsec.agent_runtime_context_assembly/1",
-                    "task_id": task.task_id,
-                    "worker_kind": task.worker_kind,
-                    "agent_role": task.agent_role,
-                    "status": "failed",
-                    "stage": "context_assembly",
-                    "duration_ms": int((time.monotonic() - started_at) * 1000),
-                    "error_type": type(exc).__name__,
-                    "error_message": _compact_event_text(exc, 1000),
-                    "summary": "Startup context assembly failed before the first model call.",
-                },
-            )
-            raise
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.task_execution_envelope_loaded",
-            actor=actor_id,
-            run_id=task.host_run_id,
-            mission_id=task.mission_id or None,
-            conversation_id=task.conversation_id or None,
-            graph_run_id=task.graph_run_id or None,
-            payload={
-                "schema_version": "netsec.agent_runtime_task_execution_envelope/1",
-                "task_id": task.task_id,
-                "host_run_id": task.host_run_id or "",
-                "worker_kind": task.worker_kind,
-                "agent_role": task.agent_role,
-                "context_fingerprint": context_fingerprint,
-                "execution_envelope": compact_agent_execution_envelope(envelope_payload),
-                "warnings": warnings,
-                "cache_hit": cache_hit,
-            },
-        )
-        active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.context_assembly_completed",
-            actor=actor_id,
-            run_id=task.host_run_id,
-            mission_id=task.mission_id or None,
-            conversation_id=task.conversation_id or None,
-            graph_run_id=task.graph_run_id or None,
-            payload={
-                "schema_version": "netsec.agent_runtime_context_assembly/1",
-                "task_id": task.task_id,
-                "worker_kind": task.worker_kind,
-                "agent_role": task.agent_role,
-                "status": "completed",
-                "stage": "context_assembly",
-                "duration_ms": int((time.monotonic() - started_at) * 1000),
-                "context_fingerprint": context_fingerprint,
-                "cache_hit": cache_hit,
-                "warning_count": len(warnings),
-                "warnings": warnings,
-                "summary": (
-                    "Startup context reused and the Worker can proceed to the model call."
-                    if cache_hit
-                    else "Startup context is ready and the Worker can proceed to the model call."
-                ),
-                "started_event_id": start_event.event_id,
-            },
-        )
-        return AgentRuntimeTaskExecutionEnvelopeResponse(
-            engagement_id=engagement_id,
-            task_id=task.task_id,
-            host_run_id=task.host_run_id or "",
-            worker_kind=task.worker_kind,
-            agent_role=task.agent_role,
-            execution_envelope=envelope_payload,
-            context_fingerprint=context_fingerprint,
-            event=event,
-            warnings=warnings,
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-gates",
-        response_model=ActionRequest,
-    )
-    def request_agent_runtime_tool_gate(
-        engagement_id: str,
-        task_id: str,
-        request: AgentToolGateRequest,
-    ) -> ActionRequest:
-        task = _runtime_task_by_id(engagement_id, task_id)
-        projection = current_mission_projection(engagement_id)
-        existing = next(
-            (
-                item
-                for item in projection.action_requests
-                if item.status in {ActionRequestStatus.PROPOSED, ActionRequestStatus.WAITING_USER, ActionRequestStatus.FAILED}
-                and str(item.resume_payload.get("graph_kind") or "") == "agent_tool"
-                and str(item.resume_payload.get("runtime_task_id") or "") == task_id
-                and str(item.resume_payload.get("tool_call_fingerprint") or "") == request.tool_call_fingerprint
-            ),
-            None,
-        )
-        if existing is not None:
-            return existing
-        mission_id = task.mission_id or stage1_mission_id(engagement_id)
-        conversation_id = task.conversation_id or task.session_id or runtime_conversation_id(
-            engagement_id,
-            task.agent_role,
-            task.host_run_id,
-        )
-        graph_run_id = task.graph_run_id or graph_run_id_for(conversation_id)
-        action_request = ActionRequest(
-            action_request_id=stable_product_id(
-                "action_request",
-                graph_run_id,
-                task_id,
-                request.tool_id,
-                request.tool_call_fingerprint,
-            ),
-            engagement_id=engagement_id,
-            mission_id=mission_id,
-            conversation_id=conversation_id,
-            graph_run_id=graph_run_id,
-            host_run_id=task.host_run_id,
-            gate_type="tool_execution",
-            risk=request.risk,
-            title=f"Review tool action: {request.tool_id}",
-            proposed_action=request.summary or f"Allow the Agent to execute {request.tool_id} within the current authorized target scope.",
-            status=ActionRequestStatus.WAITING_USER,
-            resume_payload={
-                "graph_kind": "agent_tool",
-                "continuation_kind": "runtime_task_retry",
-                "runtime_task_id": task_id,
-                "tool_id": request.tool_id,
-                "tool_call_fingerprint": request.tool_call_fingerprint,
-                "arguments_preview": request.arguments_preview,
-                "turn_index": request.turn_index,
-                "execution_id": request.execution_id,
-                "node_id": task.phase,
-                "source_thread_id": conversation_id,
-                "checkpoint_id": f"runtime-task:{task_id}:{request.execution_id or request.turn_index}",
-            },
-        )
-        active_store.append_event(
-            engagement_id,
-            event_type="action_request.created",
-            actor=request.actor_id,
-            run_id=task.host_run_id,
-            mission_id=mission_id,
-            conversation_id=conversation_id,
-            graph_run_id=graph_run_id,
-            payload={"action_request": action_request.model_dump(mode="json")},
-        )
-        active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.task_updated",
-            actor=request.actor_id,
-            run_id=task.host_run_id,
-            mission_id=mission_id,
-            conversation_id=conversation_id,
-            graph_run_id=graph_run_id,
-            payload={
-                "task_id": task_id,
-                "update": {
-                    "status": "waiting_user",
-                    "next_action": "Review the pending tool action in the Agent conversation.",
-                    "blockers": [f"tool_gate:{action_request.action_request_id}"],
-                    "metadata": {
-                        "pending_tool_gate_id": action_request.action_request_id,
-                        "pending_tool_call_fingerprint": request.tool_call_fingerprint,
-                    },
-                },
-            },
-        )
-        return action_request
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-gates:consume",
-        response_model=AgentToolGateConsumeResponse,
-    )
-    def consume_agent_runtime_tool_gate(
-        engagement_id: str,
-        task_id: str,
-        request: AgentToolGateConsumeRequest,
-    ) -> AgentToolGateConsumeResponse:
-        with tool_gate_consume_lock:
-            # Re-project inside the critical section. A worker must never rely
-            # on an approval snapshot obtained before another worker consumed
-            # the same exact tool/argument capability.
-            task = _runtime_task_by_id(engagement_id, task_id)
-            approved = tuple(
-                item
-                for item in task.metadata.get("approved_tool_gates", ())
-                if isinstance(item, dict)
-            )
-            matched = next(
-                (
-                    item
-                    for item in approved
-                    if str(item.get("tool_id") or "") == request.tool_id
-                    and str(item.get("tool_call_fingerprint") or "") == request.tool_call_fingerprint
-                ),
-                None,
-            )
-            if matched is None:
-                return AgentToolGateConsumeResponse(task_id=task_id, consumed=False)
-            remaining = tuple(item for item in approved if item is not matched)
-            consumed_record = {
-                **matched,
-                "consumed_at": datetime.now(timezone.utc).isoformat(),
-                "consumed_by": request.actor_id,
-            }
-            consumed_history = tuple(
-                item
-                for item in task.metadata.get("consumed_tool_gates", ())
-                if isinstance(item, dict)
-            )
-            event = active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.task_updated",
-                actor=request.actor_id,
-                run_id=task.host_run_id,
-                mission_id=task.mission_id,
-                conversation_id=task.conversation_id,
-                graph_run_id=task.graph_run_id,
-                payload={
-                    "task_id": task_id,
-                    "update": {
-                        "metadata": {
-                            "approved_tool_gates": list(remaining),
-                            "consumed_tool_gates": [*consumed_history[-19:], consumed_record],
-                            "last_consumed_tool_gate_id": str(matched.get("action_request_id") or ""),
-                        }
-                    },
-                },
-            )
-        return AgentToolGateConsumeResponse(
-            task_id=task_id,
-            consumed=True,
-            action_request_id=str(matched.get("action_request_id") or ""),
-            event=event,
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/model-call:record",
-        response_model=AgentEvent,
-    )
-    def record_agent_runtime_model_call(
-        engagement_id: str,
-        task_id: str,
-        request: AgentModelCallEventRequest,
-    ) -> AgentEvent:
-        task = _runtime_task_by_id(engagement_id, task_id)
-        event_type = f"agent_runtime.model_call_{request.status}"
-        event = active_store.append_event(
-            engagement_id,
-            event_type=event_type,
-            actor=request.actor_id,
-            run_id=task.host_run_id,
-            mission_id=task.mission_id,
-            conversation_id=task.conversation_id,
-            graph_run_id=task.graph_run_id,
-            payload={
-                "schema_version": "netsec.agent_model_call_event/1",
-                "task_id": task_id,
-                "execution_id": request.execution_id,
-                "turn_index": request.turn_index,
-                "status": request.status,
-                "provider": request.provider,
-                "model": request.model,
-                "route": request.route,
-                "duration_ms": request.duration_ms,
-                "cache_status": request.cache_status,
-                "usage": _compact_mapping_for_event(request.usage, limit=12, chars=500),
-                "failure_stage": request.failure_stage,
-                "error_type": request.error_type,
-                "error_message": _compact_event_text(request.error_message, 1200),
-                "retryable": request.retryable,
-                "summary": _compact_event_text(request.summary, 1200),
-                "agent_role": task.agent_role,
-                "worker_kind": task.worker_kind,
-                "metadata": _compact_mapping_for_event(request.metadata, limit=16, chars=800),
-            },
-        )
-        _dispatch_governance(event)
-        return event
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/model-stream",
-        response_model=AgentModelStreamTailResponse,
-    )
-    def append_agent_runtime_model_stream(
-        engagement_id: str,
-        task_id: str,
-        request: AgentModelStreamDeltaRequest,
-    ) -> AgentModelStreamTailResponse:
-        _runtime_task_light_by_id(engagement_id, task_id)
-        key = f"{engagement_id}:{task_id}:{request.execution_id}"
-        with model_stream_lock:
-            entries = model_stream_store.setdefault(key, deque())
-            seq = (entries[-1]["seq"] + 1) if entries else 1
-            entries.append(
-                {
-                    "seq": seq,
-                    "turn_index": request.turn_index,
-                    "text": request.text,
-                    "done": request.done,
-                }
-            )
-            while len(entries) > _MODEL_STREAM_ENTRY_LIMIT:
-                entries.popleft()
-            if len(model_stream_store) > _MODEL_STREAM_KEY_LIMIT:
-                del model_stream_store[next(iter(model_stream_store))]
-        return AgentModelStreamTailResponse(
-            engagement_id=engagement_id,
-            task_id=task_id,
-            execution_id=request.execution_id,
-            turn_index=request.turn_index,
-            after=seq - 1,
-            seq=seq,
-            text=request.text,
-            done=request.done,
-        )
 
-    @app.get(
-        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/model-stream",
-        response_model=AgentModelStreamTailResponse,
-    )
-    def tail_agent_runtime_model_stream(
-        engagement_id: str,
-        task_id: str,
-        execution_id: str = Query(default="", max_length=180),
-        after: int = Query(default=0, ge=0),
-    ) -> AgentModelStreamTailResponse:
-        _runtime_task_light_by_id(engagement_id, task_id)
-        tail = _model_stream_tail(f"{engagement_id}:{task_id}:{execution_id}", after)
-        return AgentModelStreamTailResponse(
-            engagement_id=engagement_id,
-            task_id=task_id,
-            execution_id=execution_id,
-            turn_index=tail["turn_index"],
-            after=after,
-            seq=tail["seq"],
-            text=tail["text"],
-            done=tail["done"],
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-call:record",
-        response_model=AgentEvent,
-    )
-    def record_agent_runtime_tool_call(
-        engagement_id: str,
-        task_id: str,
-        request: AgentToolCallEventRequest,
-    ) -> AgentEvent:
-        task = _runtime_task_by_id(engagement_id, task_id)
-        event = active_store.append_event(
-            engagement_id,
-            event_type=f"agent_runtime.tool_call_{request.status}",
-            actor=request.actor_id,
-            run_id=task.host_run_id,
-            mission_id=task.mission_id,
-            conversation_id=task.conversation_id,
-            graph_run_id=task.graph_run_id,
-            payload={
-                "schema_version": "netsec.agent_tool_call_event/1",
-                "task_id": task_id,
-                "execution_id": request.execution_id,
-                "turn_index": request.turn_index,
-                "status": request.status,
-                "tool_id": request.tool_id,
-                "tool_call_id": request.tool_call_id,
-                "duration_ms": request.duration_ms,
-                "summary": _compact_event_text(request.summary, 1200),
-                "error_type": request.error_type,
-                "error_message": _compact_event_text(request.error_message, 1200),
-                "agent_role": task.agent_role,
-                "worker_kind": task.worker_kind,
-                "metadata": _compact_mapping_for_event(request.metadata, limit=16, chars=800),
-            },
-        )
-        _dispatch_governance(event)
-        return event
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-loop:turn",
-        response_model=AgentToolLoopTurnResponse,
-    )
-    def record_agent_runtime_tool_loop_turn(
-        engagement_id: str,
-        task_id: str,
-        request: AgentToolLoopTurnRequest,
-    ) -> AgentToolLoopTurnResponse:
-        # Full projection (cached) so lease validation sees the claimed lease:
-        # the light resolver only rebuilds from task_created and would always
-        # report lease=None.  The claim event invalidates the projection
-        # cache once; subsequent turns within a claim hit the cache.
-        task = _runtime_task_by_id(engagement_id, task_id)
-        # A turn commit is a worker write: it must carry an active lease so a
-        # superseded attempt (watchdog reclaim, cancel, reap) cannot append
-        # stale observations or release state it no longer owns.
-        _validate_worker_lease(
-            task,
-            lease_id=request.lease_id,
-            metadata=request.metadata if isinstance(request.metadata, dict) else {},
-        )
-        for envelope in request.tool_result_envelopes:
-            exchange = exchange_from_envelope(
-                envelope,
-                engagement_id=engagement_id,
-                task_id=task_id,
-                worker_kind=task.worker_kind,
-            )
-            if exchange is not None:
-                http_exchange_store.record(exchange)
-        turn_id = _stable_task_id("tool_loop_turn", engagement_id, task_id, request.execution_id, request.turn_index)
-        tool_result_refs = tuple(envelope.envelope_id for envelope in request.tool_result_envelopes)
-        request_metadata = request.metadata if isinstance(request.metadata, dict) else {}
-        try:
-            auto_learn_payload_candidates(request_metadata.get("learned_payloads"))
-        except Exception:  # noqa: BLE001 - learning must never fail a turn commit
-            pass
-        prior_events = active_store.list_recent_events(engagement_id, limit=5000)
-        combined_evidence_refs, observation_evidence_refs, unresolved_evidence_refs = _accepted_tool_loop_evidence_refs(
-            task=task,
-            events=prior_events,
-            request=request,
-        )
-        evidence_ref_ids = tuple(ref.evidence_id for ref in combined_evidence_refs)
-        observation_evidence_ref_ids = tuple(ref.evidence_id for ref in observation_evidence_refs)
-        # A model may cite a fixture label, a stale id, or an arbitrary
-        # ``ev:*`` string in an Evidence Judge response.  Keep that claim in
-        # the audit trail as an explicit insufficient-evidence judgement, but
-        # never persist it as ``accepted``.  The accepted state is reserved
-        # for an exact EvidenceReference produced by this task's Tool Runtime
-        # (or a previously accepted reference in this same task).
-        normalized_judgements = _normalize_evidence_judgements(
-            request.evidence_judgements,
-            candidate_ids=frozenset((*evidence_ref_ids, *observation_evidence_ref_ids)),
-        )
-        evidence_ref_dicts = {
-            ref.evidence_id: {
-                "artifact_uri": ref.artifact_uri,
-                "artifact_hash": ref.artifact_hash or "",
-            }
-            for ref in combined_evidence_refs
-        }
-        try:
-            canary_status_map = {
-                record.canary_id: record.status
-                for record in active_canary_store.list(engagement_id)
-            }
-        except Exception:
-            canary_status_map = {}
-        verified_judgements, evidence_verification_notes = verify_evidence_judgements_independently(
-            normalized_judgements,
-            evidence_by_id=evidence_ref_dicts,
-            canary_status_by_id=canary_status_map,
-        )
-        request = request.model_copy(
-            update={
-                "evidence_refs": combined_evidence_refs,
-                "evidence_judgements": verified_judgements,
-                "metadata": {
-                    **request_metadata,
-                    "evidence_ref_ids": list(evidence_ref_ids),
-                    "observation_evidence_ref_ids": list(observation_evidence_ref_ids),
-                    "unresolved_evidence_ref_ids": list(unresolved_evidence_refs),
-                    "evidence_acceptance_policy": "judge_accepted_or_previously_accepted_only",
-                    "independent_evidence_verification": {
-                        "verified": len(verified_judgements),
-                        "downgraded_count": sum(
-                            1
-                            for before, after in zip(normalized_judgements, verified_judgements)
-                            if str(before.get("status") or "").lower()
-                            in {"accepted", "confirmed", "validated"}
-                            and str(after.get("status") or "").lower() == "needs_evidence"
-                        ),
-                        "notes": list(evidence_verification_notes),
-                    },
-                },
-            }
-        )
-        failure_category = str(request.failure_attribution.get("category") or request.metadata.get("failure_category") or "")
-        proposed_tool_call_count = len(request.tool_calls)
-        tool_call_count = sum(1 for call in request.tool_calls if call.status != "skipped")
-        executed_tool_call_count = sum(
-            1 for call in request.tool_calls if call.status in {"called", "completed", "failed"}
-        )
-        skipped_tool_call_count = sum(1 for call in request.tool_calls if call.status == "skipped")
-        reflection_required = bool(
-            request.status in {"blocked", "deferred", "failed"}
-            or request.repair_actions
-            or failure_category
-            or request.failure_attribution
-        )
-        judge_required = bool(combined_evidence_refs or request.evidence_judgements or tool_result_refs)
-        payload = {
-            "schema_version": "netsec.agent_tool_loop_turn/1",
-            "turn_id": turn_id,
-            "task_id": task_id,
-            "host_run_id": task.host_run_id or "",
-            "execution_id": request.execution_id,
-            "turn_index": request.turn_index,
-            "status": request.status,
-            "summary": request.summary or request.thought_summary or request.chosen_action,
-            "thought_summary": request.thought_summary,
-            "chosen_action": request.chosen_action,
-            "llm_message": _compact_tool_loop_message(request.llm_message),
-            "tool_calls": [call.model_dump(mode="json") for call in request.tool_calls],
-            "tool_result_envelopes": [envelope.model_dump(mode="json") for envelope in request.tool_result_envelopes],
-            "tool_result_envelope_refs": list(tool_result_refs),
-            "evidence_refs": [ref.model_dump(mode="json") for ref in combined_evidence_refs],
-            "evidence_ref_ids": list(evidence_ref_ids),
-            "observation_evidence_refs": [ref.model_dump(mode="json") for ref in observation_evidence_refs],
-            "observation_evidence_ref_ids": list(observation_evidence_ref_ids),
-            "unresolved_evidence_ref_ids": list(unresolved_evidence_refs),
-            "evidence_judgements": list(request.evidence_judgements),
-            "failure_attribution": request.failure_attribution,
-            "repair_actions": list(request.repair_actions),
-            "reflection_required": reflection_required,
-            "judge_required": judge_required,
-            "next_action": request.next_action,
-            "metadata": {
-                **request.metadata,
-                "failure_category": failure_category,
-                "tool_result_envelope_refs": list(tool_result_refs),
-                "evidence_ref_ids": list(evidence_ref_ids),
-                "observation_evidence_ref_ids": list(observation_evidence_ref_ids),
-                "unresolved_evidence_ref_ids": list(unresolved_evidence_refs),
-                "reflection_required": reflection_required,
-                "judge_required": judge_required,
-            },
-        }
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.tool_loop_turn_recorded",
-            actor=request.actor_id,
-            run_id=task.host_run_id,
-            mission_id=task.mission_id,
-            conversation_id=task.conversation_id,
-            graph_run_id=task.graph_run_id,
-            payload=payload,
-            evidence_refs=combined_evidence_refs,
-        )
-        # ChannelTestJournal: project every tool-loop turn into the durable
-        # per-channel journal so the planner can recover state and estimate
-        # difficulty without replaying the full event history.  Projection is
-        # best-effort and must never block or fail the tool-loop commit.
-        try:
-            active_channel_journal_store.project_tool_loop_turn(
-                engagement_id,
-                task=task.model_dump(mode="json") if hasattr(task, "model_dump") else dict(task),
-                metadata=request_metadata,
-                tool_result_envelopes=tuple(
-                    envelope.model_dump(mode="json") for envelope in request.tool_result_envelopes
-                ),
-                evidence_ref_ids=evidence_ref_ids,
-                turn_index=request.turn_index,
-                status=request.status,
-                summary=request.summary or request.thought_summary or request.chosen_action,
-                next_action=request.next_action,
-            )
-        except Exception:
-            # Journaling is an observability/planning aid, not a consistency
-            # requirement for the tool-loop transaction itself.
-            pass
-        try:
-            active_capability_telemetry_store.record_tool_usage(
-                engagement_id,
-                tuple(
-                    str(getattr(call, "tool_id", "") or "")
-                    for call in request.tool_calls
-                ),
-                phase=str(task.worker_kind or ""),
-            )
-        except Exception:
-            # Usage telemetry must never fail the tool-loop commit.
-            pass
-        reflection_outcome = request.metadata.get("reflection_outcome") if isinstance(request.metadata, dict) else None
-        if isinstance(reflection_outcome, dict) and reflection_outcome:
-            active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.reflection.completed",
-                actor=request.actor_id,
-                run_id=task.host_run_id,
-                mission_id=task.mission_id,
-                conversation_id=task.conversation_id,
-                graph_run_id=task.graph_run_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_reflection/1",
-                    "task_id": task_id,
-                    "turn_id": turn_id,
-                    "execution_id": request.execution_id,
-                    "status": str(reflection_outcome.get("status") or "completed"),
-                    "summary": _compact_event_text(reflection_outcome.get("summary"), 1200),
-                    "previous_failed_tool_ids": list(_strings_from_any(reflection_outcome.get("previous_failed_tool_ids")))[:8],
-                    "next_tool_ids": list(_strings_from_any(reflection_outcome.get("next_tool_ids")))[:8],
-                    "repeated_tool_ids": list(_strings_from_any(reflection_outcome.get("repeated_tool_ids")))[:8],
-                    "trigger_turn_index": int(reflection_outcome.get("trigger_turn_index") or 0),
-                },
-            )
-        eval_report = (
-            request.metadata.get("eval_report")
-            if isinstance(request.metadata, dict) and isinstance(request.metadata.get("eval_report"), dict)
-            else None
-        )
-        if eval_report:
-            # G60: persist the unified evaluation report for conclusion nodes
-            # so the graph can route non-accepted verdicts back to the same
-            # node, bounded by max_eval_rounds (G61/G62).
-            active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.eval_report_recorded",
-                actor=request.actor_id,
-                run_id=task.host_run_id,
-                mission_id=task.mission_id,
-                conversation_id=task.conversation_id,
-                graph_run_id=task.graph_run_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_eval_report/1",
-                    "task_id": task_id,
-                    "node_id": str(
-                        (task.metadata.get("host_stage_node") if isinstance(task.metadata, dict) else "")
-                        or task.worker_kind
-                        or ""
-                    ),
-                    "worker_kind": task.worker_kind,
-                    "turn_id": turn_id,
-                    "verdict": str(eval_report.get("verdict") or "unproven").strip().lower(),
-                    "threshold_met": bool(eval_report.get("threshold_met")),
-                    "evidence_ref_ids": list(_strings_from_any(eval_report.get("evidence_refs")))[:24],
-                    "repair_hint": _compact_event_text(eval_report.get("repair_hint") or "", 600),
-                    "round": int(eval_report.get("round") or 0),
-                },
-            )
-        host_stage_progress_event = _append_host_stage_tool_loop_progress_event(
-            engagement_id=engagement_id,
-            task=task,
-            request=request,
-            turn_id=turn_id,
-            source_event_id=event.event_id,
-        )
-        worker_report: AgentRuntimeWorkerReportResponse | None = None
-        if request.update_task:
-            host_stage_metadata = (
-                host_stage_progress_event.payload
-                if host_stage_progress_event is not None and isinstance(host_stage_progress_event.payload, dict)
-                else {}
-            )
-            projected_report = _host_stage_tool_loop_worker_report_projection(task, request, host_stage_metadata)
-            if (
-                str(task.metadata.get("host_stage_node") or "") == "host_report_recovery"
-                and projected_report["status"] == "completed"
-            ):
-                # The persisted draft is created only after the Host run reaches
-                # a terminal state (see _maybe_auto_report_drafts after
-                # complete_host_run), so the snapshot reflects final evidence
-                # instead of a pre-completion summary.
-                projected_report["metadata"] = {
-                    **projected_report["metadata"],
-                    "report_pending_terminal_draft": True,
-                }
-            coordination_execution: AgentRuntimeDispatchExecution | None = None
-            if task.worker_kind == "host_handoff" and projected_report["status"] == "completed":
-                # A model response may decide that the handoff is ready, but it
-                # cannot make the durable HostRun/Mission records exist merely
-                # by claiming success. Finalize this coordination-only worker
-                # through the same idempotent production handler used by the
-                # runtime dispatcher, then report the actual persisted result.
-                coordination_context = _build_runtime_task_agent_context(engagement_id, task)
-                coordination_execution = _dispatch_host_handoff_worker(
-                    engagement_id,
-                    task,
-                    AgentRuntimeDispatchRequest(
-                        actor_id=request.actor_id,
-                        ensure_plan_materialized=False,
-                        worker_kinds=("host_handoff",),
-                        target_asset_ids=task.target_asset_ids,
-                        max_tasks=1,
-                        dry_run=False,
-                        reason=f"Finalize Agent Worker host handoff after tool-loop turn {turn_id}.",
-                    ),
-                    coordination_context,
-                )
-                projected_report = {
-                    "status": coordination_execution.status,
-                    "summary": coordination_execution.summary,
-                    "next_action": coordination_execution.next_action,
-                    "blockers": coordination_execution.blockers,
-                    "metadata": {
-                        **projected_report["metadata"],
-                        **coordination_execution.metadata,
-                        "coordination_finalizer": "host_handoff",
-                    },
-                }
-            projected_repair_actions = tuple(
-                _dedupe_preserve_order(
-                    (
-                        *request.repair_actions,
-                        *_strings_from_any(
-                            coordination_execution.metadata.get("repair_actions")
-                            if coordination_execution is not None
-                            else ()
-                        ),
-                        *_strings_from_any(host_stage_metadata.get("repair_actions")),
-                        *_strings_from_any(projected_report["metadata"].get("repair_actions")),
-                    )
-                )
-            )
-            artifact_refs = tuple(
-                _dedupe_preserve_order(
-                    (
-                        *(
-                            ref
-                            for envelope in request.tool_result_envelopes
-                            for ref in _host_stage_tool_result_resource_refs((envelope,))
-                        ),
-                        *((coordination_execution.artifact_refs) if coordination_execution is not None else ()),
-                    )
-                )
-            )
-            execution_envelope, context_fingerprint, envelope_warnings = _runtime_task_agent_execution_envelope(
-                engagement_id,
-                task,
-            )
-            compact_execution_envelope = compact_agent_execution_envelope(execution_envelope)
-            runtime_service_call = build_runtime_service_call(
-                task=task.model_dump(mode="json"),
-                execution_envelope=execution_envelope,
-                compact_execution_envelope=compact_execution_envelope,
-                dispatch_id=str(request.metadata.get("dispatch_id") or request.worker_id or request.holder_id or "tool_loop"),
-                dry_run=bool(request.metadata.get("dry_run_llm") or request.metadata.get("dry_run")),
-                context_fingerprint=context_fingerprint,
-                state_summary={
-                    "source": "agent_runtime.tool_loop_turn",
-                    "turn_id": turn_id,
-                    "turn_index": request.turn_index,
-                    "tool_call_count": tool_call_count,
-                    "proposed_tool_call_count": proposed_tool_call_count,
-                    "executed_tool_call_count": executed_tool_call_count,
-                    "skipped_tool_call_count": skipped_tool_call_count,
-                    "tool_result_envelope_count": len(request.tool_result_envelopes),
-                    "evidence_ref_count": len(evidence_ref_ids),
-                    "observation_evidence_ref_count": len(observation_evidence_ref_ids),
-                    "unresolved_evidence_ref_count": len(unresolved_evidence_refs),
-                },
-            )
-            runtime_service_result = build_runtime_service_result(
-                call=runtime_service_call,
-                status=projected_report["status"],
-                summary=projected_report["summary"],
-                next_action=projected_report["next_action"],
-                evidence_refs=evidence_ref_ids,
-                artifact_refs=artifact_refs,
-                blockers=projected_report["blockers"],
-                repair_actions=projected_repair_actions,
-                failure_attribution=request.failure_attribution,
-                metrics={
-                    **(coordination_execution.metrics if coordination_execution is not None else {}),
-                    "tool_loop_turn_index": request.turn_index,
-                    "tool_call_count": tool_call_count,
-                    "proposed_tool_call_count": proposed_tool_call_count,
-                    "executed_tool_call_count": executed_tool_call_count,
-                    "skipped_tool_call_count": skipped_tool_call_count,
-                    "tool_result_envelope_count": len(request.tool_result_envelopes),
-                    "evidence_ref_count": len(combined_evidence_refs),
-                    "observation_evidence_ref_count": len(observation_evidence_refs),
-                    "unresolved_evidence_ref_count": len(unresolved_evidence_refs),
-                    "evidence_judgement_count": len(request.evidence_judgements),
-                    "reflection_required": reflection_required,
-                    "judge_required": judge_required,
-                },
-                metadata={
-                    **projected_report["metadata"],
-                    **(
-                        {"coordination_finalizer": "host_handoff"}
-                        if coordination_execution is not None
-                        else {}
-                    ),
-                    **_compact_host_stage_progress_metadata(host_stage_metadata),
-                    "tool_result_envelope_refs": list(tool_result_refs),
-                    "tool_result_resource_refs": list(artifact_refs),
-                    "stale_or_superseded_refs": list(_strings_from_any(request.metadata.get("stale_or_superseded_refs"))),
-                    "tool_loop_turn_id": turn_id,
-                    "source_event_id": event.event_id,
-                },
-            )
-            compact_service_result = compact_runtime_service_result(runtime_service_result)
-            active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.production_service_handler_completed",
-                actor=request.actor_id,
-                run_id=task.host_run_id,
-                mission_id=task.mission_id,
-                conversation_id=task.conversation_id,
-                graph_run_id=task.graph_run_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_service_handler/1",
-                    "source": "tool_loop_turn",
-                    "call_id": runtime_service_call.call_id,
-                    "turn_id": turn_id,
-                    "source_event_id": event.event_id,
-                    "call": compact_runtime_service_call(runtime_service_call),
-                    "result": compact_service_result,
-                    "warnings": list(envelope_warnings),
-                },
-            )
-            worker_report = report_engagement_agent_runtime_worker_result(
-                engagement_id,
-                task_id,
-                AgentRuntimeWorkerReportRequest(
-                    lease_id=request.lease_id,
-                    worker_id=request.worker_id or task.worker_kind,
-                    holder_id=request.holder_id or request.actor_id,
-                    status=projected_report["status"],  # type: ignore[arg-type]
-                    summary=projected_report["summary"],
-                    next_action=projected_report["next_action"],
-                    blockers=projected_report["blockers"],
-                    evidence_refs=evidence_ref_ids,
-                    artifact_refs=artifact_refs,
-                    metrics={
-                        **runtime_service_result.metrics,
-                        "tool_loop_turn_index": request.turn_index,
-                        "tool_call_count": tool_call_count,
-                        "proposed_tool_call_count": proposed_tool_call_count,
-                        "executed_tool_call_count": executed_tool_call_count,
-                        "skipped_tool_call_count": skipped_tool_call_count,
-                        "tool_result_envelope_count": len(request.tool_result_envelopes),
-                        "evidence_ref_count": len(combined_evidence_refs),
-                        "observation_evidence_ref_count": len(observation_evidence_refs),
-                        "unresolved_evidence_ref_count": len(unresolved_evidence_refs),
-                        "evidence_judgement_count": len(request.evidence_judgements),
-                        "reflection_required": reflection_required,
-                        "judge_required": judge_required,
-                    },
-                    release_lease=request.release_lease,
-                    actor_id=request.actor_id,
-                    metadata={
-                        **request.metadata,
-                        **projected_report["metadata"],
-                        **_compact_host_stage_progress_metadata(host_stage_metadata),
-                        "tool_loop_turn_id": turn_id,
-                        "tool_loop_execution_id": request.execution_id,
-                        "tool_result_envelopes": [envelope.model_dump(mode="json") for envelope in request.tool_result_envelopes],
-                        "tool_result_envelope_refs": list(tool_result_refs),
-                        "evidence_refs": [ref.model_dump(mode="json") for ref in combined_evidence_refs],
-                        "evidence_ref_ids": list(evidence_ref_ids),
-                        "observation_evidence_refs": [
-                            ref.model_dump(mode="json") for ref in observation_evidence_refs
-                        ],
-                        "observation_evidence_ref_ids": list(observation_evidence_ref_ids),
-                        "unresolved_evidence_ref_ids": list(unresolved_evidence_refs),
-                        "evidence_judgements": list(
-                            _dedupe_host_stage_evidence_judgements(
-                                (
-                                    *request.evidence_judgements,
-                                    *_dicts_from_any(host_stage_metadata.get("evidence_judgements")),
-                                    *_dicts_from_any(projected_report["metadata"].get("evidence_judgements")),
-                                )
-                            )
-                        ),
-                        "failure_attribution": request.failure_attribution,
-                        "repair_actions": list(projected_repair_actions),
-                        "agent_execution_id": runtime_service_call.execution_id,
-                        "agent_execution_envelope": compact_execution_envelope,
-                        "production_service_handler": compact_service_result,
-                        "observation_feedback": runtime_service_result.observation_feedback.model_dump(mode="json")
-                        if runtime_service_result.observation_feedback
-                        else {},
-                        "reflection_required": reflection_required,
-                        "judge_required": judge_required,
-                    },
-                ),
-            )
-        return AgentToolLoopTurnResponse(
-            engagement_id=engagement_id,
-            task_id=task_id,
-            turn_id=turn_id,
-            status=request.status,
-            event=event,
-            worker_report=worker_report,
-            snapshot=current_engagement_agent_runtime(engagement_id),
-            tool_result_envelope_refs=tool_result_refs,
-            evidence_refs=evidence_ref_ids,
-        )
 
-    @app.get(
-        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-loop",
-        response_model=AgentToolLoopHistoryResponse,
-    )
-    def get_agent_runtime_tool_loop_history(
-        engagement_id: str,
-        task_id: str,
-        limit: int = Query(default=50, ge=1, le=500),
-    ) -> AgentToolLoopHistoryResponse:
-        task = _runtime_task_light_by_id(engagement_id, task_id)
-        turns = _agent_tool_loop_turn_records(
-            active_store.list_recent_events(engagement_id, limit=2000),
-            task_id=task_id,
-            limit=limit,
-        )
-        latest = turns[-1] if turns else None
-        return AgentToolLoopHistoryResponse(
-            engagement_id=engagement_id,
-            task_id=task_id,
-            host_run_id=task.host_run_id or "",
-            turns=turns,
-            latest_turn=latest,
-            metrics={
-                "turn_count": len(turns),
-                "tool_call_count": sum(
-                    1
-                    for turn in turns
-                    for call in turn.tool_calls
-                    if str(call.get("status") or "") != "skipped"
-                ),
-                "proposed_tool_call_count": sum(len(turn.tool_calls) for turn in turns),
-                "executed_tool_call_count": sum(
-                    1
-                    for turn in turns
-                    for call in turn.tool_calls
-                    if str(call.get("status") or "") in {"called", "completed", "failed"}
-                ),
-                "skipped_tool_call_count": sum(
-                    1
-                    for turn in turns
-                    for call in turn.tool_calls
-                    if str(call.get("status") or "") == "skipped"
-                ),
-                "tool_result_envelope_count": sum(len(turn.tool_result_envelope_refs) for turn in turns),
-                "evidence_ref_count": sum(len(turn.evidence_ref_ids) for turn in turns),
-                "observation_evidence_ref_count": sum(len(turn.observation_evidence_ref_ids) for turn in turns),
-                "unresolved_evidence_ref_count": sum(len(turn.unresolved_evidence_ref_ids) for turn in turns),
-                "reflection_required_count": sum(1 for turn in turns if turn.reflection_required),
-                "judge_required_count": sum(1 for turn in turns if turn.judge_required),
-                "latest_status": latest.status if latest is not None else "",
-            },
-        )
 
-    @app.get("/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/plan")
-    def get_agent_runtime_task_plan(
-        engagement_id: str,
-        task_id: str,
-    ) -> dict[str, Any]:
-        """G45: durable plan ledger for one runtime task.
-
-        Aggregates the task's declared objective/steps, the executed tool-loop
-        turns, and the semantic memory snapshots (conclusions/failures/repairs)
-        recorded at each terminal or auto-continue segment.
-        """
-
-        task = _runtime_task_by_id(engagement_id, task_id)
-        events = active_store.list_recent_events(engagement_id, limit=3000)
-        turns = _agent_tool_loop_turn_records(events, task_id=task_id, limit=200)
-        task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
-        snapshots = [
-            event
-            for event in events
-            if event.event_type == "agent_runtime.memory_snapshot_recorded"
-            and isinstance(event.payload, dict)
-            and str(event.payload.get("task_id") or "") == task_id
-        ]
-        latest_turn = turns[-1] if turns else None
-        return {
-            "task_id": task_id,
-            "worker_kind": task.worker_kind,
-            "agent_role": task.agent_role,
-            "node_id": str(task_metadata.get("host_stage_node") or task.worker_kind or ""),
-            "status": task.status,
-            "objective": task.objective,
-            "steps": [
-                {
-                    "step_id": task_id,
-                    "title": task.title,
-                    "status": task.status,
-                    "next_action": task.next_action,
-                    "blockers": list(task.blockers),
-                }
-            ],
-            "progress": {
-                "turn_count": len(turns),
-                "tool_call_count": sum(
-                    1
-                    for turn in turns
-                    for call in turn.tool_calls
-                    if str(call.get("status") or "") != "skipped"
-                ),
-                "executed_tool_call_count": sum(
-                    1
-                    for turn in turns
-                    for call in turn.tool_calls
-                    if str(call.get("status") or "") in {"called", "completed", "failed"}
-                ),
-                "evidence_ref_count": sum(len(turn.evidence_ref_ids) for turn in turns),
-                "latest_status": latest_turn.status if latest_turn is not None else task.status,
-                "segment_count": len(snapshots),
-            },
-            "segments": [
-                {
-                    "recorded_at": snapshot.created_at.isoformat(),
-                    "status": str(snapshot.payload.get("status") or ""),
-                    "summary": _compact_event_text(str(snapshot.payload.get("summary") or ""), 800),
-                    "next_action": _compact_event_text(str(snapshot.payload.get("next_action") or ""), 600),
-                    "failure_attribution": snapshot.payload.get("failure_attribution") or {},
-                    "repair_actions": list(snapshot.payload.get("repair_actions") or ()),
-                    "evidence_ref_ids": list(snapshot.payload.get("evidence_ref_ids") or ())[:24],
-                    "deviation": bool((snapshot.payload.get("plan_progress") or {}).get("deviation")),
-                }
-                for snapshot in snapshots
-            ],
-        }
 
     def _agent_tool_loop_turn_records(
         events: tuple[AgentEvent, ...],
@@ -25842,6 +23864,63 @@ def create_app(
         active_store=active_store,
         conversations_view_cache=conversations_view_cache,
         current_mission_projection=current_mission_projection,
+    )
+    register_engagement_agent_runtime_routes(
+        app,
+        _MODEL_STREAM_ENTRY_LIMIT=_MODEL_STREAM_ENTRY_LIMIT,
+        _MODEL_STREAM_KEY_LIMIT=_MODEL_STREAM_KEY_LIMIT,
+        _WorkerPoolPreflightInProcessClient=_WorkerPoolPreflightInProcessClient,
+        _agent_tool_loop_turn_records=_agent_tool_loop_turn_records,
+        _agent_worker_status_snapshot=_agent_worker_status_snapshot,
+        _append_host_stage_tool_loop_progress_event=_append_host_stage_tool_loop_progress_event,
+        _apply_operator_intake_amendment=_apply_operator_intake_amendment,
+        _apply_session_worker_pool_control=_apply_session_worker_pool_control,
+        _bootstrap_passive_discovery=_bootstrap_passive_discovery,
+        _bootstrap_web_surface_probe=_bootstrap_web_surface_probe,
+        _build_runtime_task_agent_context=_build_runtime_task_agent_context,
+        _cached_runtime_task_agent_execution_envelope=_cached_runtime_task_agent_execution_envelope,
+        _compact_host_stage_progress_metadata=_compact_host_stage_progress_metadata,
+        _compact_mapping_for_event=_compact_mapping_for_event,
+        _compact_tool_loop_message=_compact_tool_loop_message,
+        _dispatch_governance=_dispatch_governance,
+        _dispatch_host_handoff_worker=_dispatch_host_handoff_worker,
+        _dispatch_single_runtime_task=_dispatch_single_runtime_task,
+        _host_stage_tool_loop_worker_report_projection=_host_stage_tool_loop_worker_report_projection,
+        _maybe_run_auto_retention=_maybe_run_auto_retention,
+        _model_stream_tail=_model_stream_tail,
+        _process_skill_intelligence_report=_process_skill_intelligence_report,
+        _process_web_agent_report=_process_web_agent_report,
+        _push_runtime_entity_graph_candidates=_push_runtime_entity_graph_candidates,
+        _release_gate_blocked_tasks=_release_gate_blocked_tasks,
+        _runtime_entities_from_report_metadata=_runtime_entities_from_report_metadata,
+        _runtime_reap_expired_leases_if_enabled=_runtime_reap_expired_leases_if_enabled,
+        _runtime_session_by_id=_runtime_session_by_id,
+        _runtime_session_cockpit_response=_runtime_session_cockpit_response,
+        _runtime_session_fork_source_task=_runtime_session_fork_source_task,
+        _runtime_session_tasks=_runtime_session_tasks,
+        _runtime_task_agent_execution_envelope=_runtime_task_agent_execution_envelope,
+        _runtime_task_by_id=_runtime_task_by_id,
+        _runtime_task_light_by_id=_runtime_task_light_by_id,
+        _runtime_worker_pool_status=_runtime_worker_pool_status,
+        _sync_subagent_graph_status_from_task=_sync_subagent_graph_status_from_task,
+        _validate_worker_lease=_validate_worker_lease,
+        _validate_worker_report_lease=_validate_worker_report_lease,
+        active_canary_store=active_canary_store,
+        active_capability_telemetry_store=active_capability_telemetry_store,
+        active_channel_journal_store=active_channel_journal_store,
+        active_settings=active_settings,
+        active_skill_learning_store=active_skill_learning_store,
+        active_store=active_store,
+        current_engagement_agent_runtime=current_engagement_agent_runtime,
+        current_mission_projection=current_mission_projection,
+        dispatch_engagement_agent_runtime_loop=dispatch_engagement_agent_runtime_loop,
+        dispatch_engagement_agent_runtime_tasks=dispatch_engagement_agent_runtime_tasks,
+        http_exchange_store=http_exchange_store,
+        model_stream_lock=model_stream_lock,
+        model_stream_store=model_stream_store,
+        report_engagement_agent_runtime_worker_result=report_engagement_agent_runtime_worker_result,
+        tick_engagement_agent_runtime_scheduler=tick_engagement_agent_runtime_scheduler,
+        tool_gate_consume_lock=tool_gate_consume_lock,
     )
     return app
 
