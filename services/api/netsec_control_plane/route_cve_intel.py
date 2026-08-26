@@ -1,0 +1,193 @@
+from __future__ import annotations
+
+import hashlib
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import quote
+from netsec_v2_contracts import (
+    ContractViolation,
+)
+from .cve_intel import (
+    CveLookupRequest,
+    CveLookupResponse,
+    _load_curated_table,
+    _merge_into_curated,
+    _read_learned_entries,
+    _write_learned_entries,
+)
+
+
+from .app_helpers import *  # noqa: F403,F405
+from .app_models import *  # noqa: F403,F405
+
+
+def register_cve_intel_routes(
+    app: Any,
+    *,
+    _require_admin: Any,
+    active_cve_intel_store: Any,
+    active_mcp_connector_store: Any,
+    active_settings: Any,
+    active_store: Any,
+) -> None:
+    @app.post(
+        "/engagements/{engagement_id}/cve-intel:lookup",
+        response_model=CveLookupResponse,
+    )
+    def lookup_cve_intel(
+        engagement_id: str,
+        request: CveLookupRequest,
+    ) -> CveLookupResponse:
+        active_store.get_engagement(engagement_id)
+        def _mcp_knowledge_lookup(component: str, version: str) -> list[dict[str, Any]]:
+            """Ask the approved cve MCP connector for product-level candidates."""
+
+            try:
+                connector = active_mcp_connector_store.get_connector_document("cve")
+                if not connector.enabled or connector.approval_status != "approved":
+                    return []
+                schemas = active_mcp_connector_store.list_tool_schema_documents("cve")
+            except Exception:  # noqa: BLE001 - MCP is an optional enrichment source
+                return []
+            tool = next(
+                (item for item in schemas if item.tool_name == "cve_by_product"),
+                next((item for item in schemas if item.tool_name == "nvd_search"), None),
+            )
+            if tool is None:
+                return []
+            host = active_settings.host if active_settings.host in {"127.0.0.1", "localhost"} else "127.0.0.1"
+            base_url = f"http://{host}:{active_settings.port}"
+            keyword_candidates = [
+                component,
+                component.replace("-", " "),
+                f"{component} {version}".strip(),
+            ]
+            keyword_candidates = list(dict.fromkeys(item for item in keyword_candidates if item))
+            for keyword in keyword_candidates:
+                try:
+                    response = _post_json_urllib(
+                        (
+                            f"{base_url}/engagements/{quote(engagement_id, safe='')}/"
+                            f"mcp-connectors/cve/tools/{quote(tool.tool_name, safe='')}:call"
+                        ),
+                        {
+                            "agent_role": "web_asset_intelligence",
+                            "current_phase": "vulnerability_hypothesis",
+                            "arguments": {"keyword": keyword, "limit": 5},
+                            "dry_run": False,
+                            "confirmed": True,
+                            "risk_mode": "safe_mode",
+                            "actor_id": "cve_intel_lookup",
+                            "reason": f"fingerprint-to-CVE lookup for {keyword}",
+                            "timeout_seconds": 60.0,
+                            "redact_response": True,
+                            "max_response_chars": 12000,
+                        },
+                        timeout=90.0,
+                    )
+                except Exception:  # noqa: BLE001 - enrichment must never break lookup
+                    continue
+                if str(response.get("status") or "") != "called" or str(response.get("decision") or "") != "allow":
+                    continue
+                candidates = _cve_candidates_from_mcp_payload(response)
+                if candidates:
+                    return candidates
+            return []
+
+        response = active_cve_intel_store.lookup(
+            engagement_id,
+            request,
+            knowledge_lookup=_mcp_knowledge_lookup,
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="cve_intel.looked_up",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.cve_intel_event/1",
+                "component": response.component,
+                "version": response.version,
+                "candidate_count": response.count,
+                "cached": response.cached,
+                "cve_ids": [item.get("cve_id") for item in response.candidates],
+            },
+        )
+        return response
+    @app.get("/engagements/{engagement_id}/cve-intel")
+    def list_cve_intel(engagement_id: str) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        candidates = tuple(
+            candidate.model_dump(mode="json")
+            for candidate in active_cve_intel_store.list_candidates(engagement_id)
+        )
+        return {
+            "engagement_id": engagement_id,
+            "candidates": candidates,
+            "count": len(candidates),
+        }
+    @app.get("/cve-intel/learned")
+    def list_learned_cve_entries() -> dict[str, Any]:
+        _require_admin()
+        entries = list(_read_learned_entries())
+        # The reviewed baseline is part of the governance surface: show it as
+        # already approved so operators manage one list instead of hunting
+        # between files.  Learned (approved) entries win over baseline rows.
+        approved_seen: set[tuple[str, str]] = set()
+        for entry in entries:
+            if str(entry.get("status") or "") != "approved":
+                continue
+            component = str(entry.get("component") or "").strip().lower()
+            for cve in (entry.get("cves") or ()):
+                if isinstance(cve, dict):
+                    approved_seen.add((component, str(cve.get("id") or "")))
+        for row in _load_curated_table():
+            component = str(row.get("component") or "").strip().lower()
+            cves = [
+                cve
+                for cve in (row.get("cves") or ())
+                if isinstance(cve, dict)
+                and (component, str(cve.get("id") or "")) not in approved_seen
+            ]
+            if not cves:
+                continue
+            entries.append(
+                {
+                    "entry_id": "baseline-" + hashlib.sha256(f"cve:{component}".encode()).hexdigest()[:16],
+                    "component": row.get("component"),
+                    "versions": list(row.get("versions") or ()),
+                    "cves": cves,
+                    "source": "baseline",
+                    "status": "approved",
+                    "learned_at": "",
+                }
+            )
+        return {"entries": entries, "count": len(entries)}
+    @app.post("/cve-intel/learned/{entry_id}:approve")
+    def approve_learned_cve_entry(entry_id: str) -> dict[str, Any]:
+        _require_admin()
+        entries = _read_learned_entries()
+        target = next((e for e in entries if e.get("entry_id") == entry_id), None)
+        if target is None:
+            raise ContractViolation(f"unknown learned CVE entry {entry_id}")
+        if str(target.get("status") or "") != "approved":
+            # Approval means the mapping becomes part of the reviewed baseline
+            # file (configs/cve-curated.json), not just a runtime flag.
+            _merge_into_curated(
+                str(target.get("component") or ""),
+                [str(v) for v in (target.get("versions") or ())],
+                [dict(c) for c in (target.get("cves") or ()) if isinstance(c, dict)],
+            )
+            target["status"] = "approved"
+            target["reviewed_at"] = datetime.now(timezone.utc).isoformat()
+            target["reviewed_by"] = "operator"
+            _write_learned_entries(entries)
+        return {"entry_id": entry_id, "status": "approved", "baseline": "configs/cve-curated.json"}
+    @app.post("/cve-intel/learned/{entry_id}:reject")
+    def reject_learned_cve_entry(entry_id: str) -> dict[str, Any]:
+        _require_admin()
+        entries = _read_learned_entries()
+        if not any(e.get("entry_id") == entry_id for e in entries):
+            raise ContractViolation(f"unknown learned CVE entry {entry_id}")
+        entries = [e for e in entries if e.get("entry_id") != entry_id]
+        _write_learned_entries(entries)
+        return {"entry_id": entry_id, "status": "rejected"}

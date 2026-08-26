@@ -31,9 +31,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from agent.core.common import safe_int
 from agent.core.config import apply_network_context_environment, apply_runtime_environment, load_app_config
 from agent.core.models import LLMConfig
-from agent.llm.base import LLMResult, LLMStreamChunk, llm_result_from_stream_chunks, usage_from_result
+from agent.llm.base import LLMResult, LLMStreamChunk, llm_result_from_stream_chunks
 from agent.llm.factory import build_provider
-from agent.llm.fallback import llm_route_metadata
 
 _KNOWLEDGE_SERVICE_ROOT = Path(__file__).resolve().parents[2] / "knowledge-service"
 if str(_KNOWLEDGE_SERVICE_ROOT) not in sys.path:
@@ -126,7 +125,6 @@ from netsec_v2_contracts import (
     MissionType,
     PentestHandoff,
     RelationType,
-    RiskMode,
     ToolResourceReadRequest,
     ToolResourceReadResponse,
     TargetBinding,
@@ -151,7 +149,7 @@ from .agent_actions import (
     collect_agent_action_candidates,
 )
 from .agent_interrupts import signal_agent_task_interrupt
-from .agent_worker_runner import MAX_CONTRACT_AUTO_RETRIES, ROUTE_HEALTH_REGISTRY
+from .agent_worker_runner import MAX_CONTRACT_AUTO_RETRIES
 from .agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 from .agent_framework_bridge import (
     EngagementAgentFrameworkStateResponse,
@@ -287,7 +285,6 @@ from .host_evidence import (
 from .host_scheduler import GraphHostRunExecutor, HostRunExecutor, HostRunScheduler
 from .localization import ResponseLanguage, normalize_response_language
 from .local_model_discovery import discover_local_openai_compatible_endpoints
-from .provider_capabilities import probe_provider_capabilities
 from .project_memory import (
     LocalProjectMemoryStore,
     ProjectMemoryDocument,
@@ -296,15 +293,7 @@ from .project_memory import (
 )
 from .model_config import (
     LocalModelConfigStore,
-    ModelAgentRole,
-    ModelProviderCapabilityCatalog,
-    ModelProviderCheckRequest,
-    ModelProviderCheckResponse,
     ModelProviderOverrides,
-    ModelProviderUpdate,
-    ModelRoleProfileUpdate,
-    model_provider_capability,
-    model_provider_capability_catalog,
 )
 from .mission_identity import (
     graph_run_id_for,
@@ -320,35 +309,17 @@ from .missions import (
 )
 from .mcp_config import (
     LocalMCPConnectorConfigStore,
-    MCPConnectorConfigResponse,
-    MCPConnectorMutationResponse,
-    MCPConnectorUpdate,
-    MCPConnectorValidationCheck,
-    MCPToolSchemaImportRequest,
 )
 from .mcp_probe import (
     DEFAULT_MCP_PROTOCOL_VERSION,
     DefaultMCPConnectorProber,
-    MCPConnectorProbeRequest,
-    MCPConnectorProbeResponse,
     MCPConnectorProber,
-    MCPProbeRuntimeError,
-    mark_persisted_discovered_tools,
 )
 from .mcp_tool_call import (
     DefaultMCPResourceCaller,
     DefaultMCPExternalToolCaller,
-    _compact_json,
-    _redact_mapping,
-    MCPExternalToolCallRequest,
-    MCPExternalToolCallResponse,
     MCPExternalToolCaller,
-    MCPResourceListRequest,
-    MCPResourceListResponse,
-    MCPResourceReadRequest,
-    MCPResourceReadResponse,
     MCPResourceCaller,
-    build_external_mcp_tool_call_response,
 )
 from .operator_intake import (
     OperatorIntakeAmendRequest,
@@ -363,9 +334,7 @@ from .operator_intake import _initial_discoveries
 from .readiness import ReadinessResponse, build_readiness_summary
 from .recovery import build_host_run_recovery_response
 from .report_lifecycle import (
-    ReportDraftRequest,
     ReportLifecycleListResponse,
-    ReportReviewRequest,
     lifecycle_event_type,
     lifecycle_report_payload,
     project_report_lifecycle,
@@ -374,15 +343,9 @@ from .report_lifecycle import (
 )
 from .capability_probe_executor import discover_cookie_jars, discover_credentials
 from .probe_spec_registry import (
-    approve_candidate,
-    list_candidates as list_probe_spec_candidates,
     load_probe_specs,
-    reject_candidate,
 )
 from .evidence_learning import (
-    EVIDENCE_LEARNED_PATH,
-    _read_evidence_learned,
-    _write_evidence_learned,
     suggested_learning_summary,
 )
 from .reporting import (
@@ -490,12 +453,6 @@ from .action_governance import (
 )
 from .cve_intel import (
     CveIntelStore,
-    CveLookupRequest,
-    CveLookupResponse,
-    _load_curated_table,
-    _merge_into_curated,
-    _read_learned_entries,
-    _write_learned_entries,
 )
 from .zap_bridge import (
     ZapApiClient,
@@ -516,12 +473,6 @@ from .api_contracts import (
 from .payload_generator import (
     PayloadRequest,
     PayloadResponse,
-    PayloadLearnRequest,
-    _learned_entry_id,
-    _load_payload_library,
-    _merge_into_payload_library,
-    _read_learned_payloads,
-    _write_learned_payloads,
     auto_learn_payload_candidates,
     generate_payloads,
 )
@@ -595,6 +546,13 @@ from .route_conversations import register_conversations_routes
 from .route_runtime_config import register_runtime_config_routes
 from .route_system import register_system_routes
 from .route_knowledge import register_knowledge_routes
+from .route_model_provider import register_model_provider_routes
+from .route_reports import register_reports_routes
+from .route_mcp_connectors import register_mcp_connectors_routes
+from .route_cve_intel import register_cve_intel_routes
+from .route_evidence_learning import register_evidence_learning_routes
+from .route_probe_specs import register_probe_specs_routes
+from .route_payloads_learned import register_payloads_learned_routes
 
 logger = logging.getLogger("netsec.control_plane")
 
@@ -1498,23 +1456,6 @@ AgentRuntimeSessionCockpitResponse.model_rebuild()
 
 
 
-def _model_provider_probe_tools() -> list[dict[str, Any]]:
-    return [
-        {
-            "type": "function",
-            "function": {
-                "name": "netsec_probe_noop",
-                "description": "No-op capability probe. Do not call unless the model decides a tool call is needed.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "status": {"type": "string", "description": "Probe status."},
-                    },
-                    "required": ["status"],
-                },
-            },
-        }
-    ]
 
 
 def _build_operator_intake_plan_for_control_plane(
@@ -10632,52 +10573,8 @@ def create_app(
             "owner_user_id": record.owner_user_id,
         }
 
-    @app.get("/model-provider", response_model=ModelProviderStatusResponse)
-    def model_provider_status(
-        request: Request,
-        owner_user_id: str | None = Query(default=None, max_length=120),
-    ) -> ModelProviderStatusResponse:
-        owner = _resolve_model_owner(request, owner_user_id)
-        try:
-            status = active_model_config_store.get_status(owner=owner)
-            role_profiles = active_model_config_store.list_role_statuses(owner=owner)
-        except ValueError as exc:
-            raise ContractViolation(str(exc)) from exc
-        return ModelProviderStatusResponse(model_provider=status, role_profiles=role_profiles)
 
-    @app.get("/model-provider/capabilities", response_model=ModelProviderCapabilityCatalog)
-    def model_provider_capabilities(
-        request: Request,
-        owner_user_id: str | None = Query(default=None, max_length=120),
-    ) -> ModelProviderCapabilityCatalog:
-        owner = _resolve_model_owner(request, owner_user_id)
-        try:
-            status = active_model_config_store.get_status(owner=owner)
-            role_profiles = active_model_config_store.list_role_statuses(owner=owner)
-        except ValueError as exc:
-            raise ContractViolation(str(exc)) from exc
-        return model_provider_capability_catalog(status, role_profiles)
 
-    @app.get("/model-provider:probe")
-    def probe_model_provider(
-        request: Request,
-        role: str | None = None,
-        owner_user_id: str | None = Query(default=None, max_length=120),
-        timeout_seconds: float = Query(default=5.0, ge=1.0, le=30.0),
-    ) -> dict[str, Any]:
-        owner = _resolve_model_owner(request, owner_user_id)
-        try:
-            if role:
-                status = active_model_config_store.get_role_status(role, owner=owner)
-            else:
-                status = active_model_config_store.get_status(owner=owner)
-        except ValueError as exc:
-            raise ContractViolation(str(exc)) from exc
-        snapshot = probe_provider_capabilities(
-            status.model_dump(mode="json"),
-            timeout_seconds=timeout_seconds,
-        )
-        return {"model_provider": status.model_dump(mode="json"), "capabilities": snapshot}
 
     @app.get("/model-discovery")
     def discover_local_models(
@@ -10735,712 +10632,16 @@ def create_app(
             ],
         }
 
-    @app.get("/model-provider/routes:health")
-    def model_route_health() -> dict[str, Any]:
-        return {
-            "schema_version": "netsec.route_health/1",
-            "routes": ROUTE_HEALTH_REGISTRY.snapshot(),
-        }
 
-    @app.post("/model-provider:check", response_model=ModelProviderCheckResponse)
-    def check_model_provider(request: ModelProviderCheckRequest) -> ModelProviderCheckResponse:
-        try:
-            if request.role:
-                status = active_model_config_store.get_role_status(request.role, request.model_overrides)
-            else:
-                status = active_model_config_store.get_status(request.model_overrides)
-        except ValueError as exc:
-            raise ContractViolation(str(exc)) from exc
-        capability = model_provider_capability(status)
-        response = ModelProviderCheckResponse(model_provider=status, capability=capability, live_probe=request.live_probe)
-        if not request.live_probe:
-            return response
-        if not status.configured:
-            return response.model_copy(
-                update={
-                    "probe_status": "skipped_unconfigured",
-                    "probe_error": "Selected route is not configured; save a local secret or choose a no-key local provider.",
-                }
-            )
-        try:
-            with _temporary_model_provider_environment(active_model_config_store.effective_environment()):
-                result = build_provider(
-                    LLMConfig(
-                        provider=status.provider,
-                        backend=status.backend,
-                        base_url=status.base_url or "",
-                        api_path=status.api_path or "/chat/completions",
-                        model=status.model,
-                        auth_env=status.auth_env or "",
-                    )
-                ).chat(
-                    messages=[
-                        {
-                            "role": "system",
-                            "content": "You are a NetSec Agent model connectivity probe. Reply with compact JSON.",
-                        },
-                        {
-                            "role": "user",
-                            "content": '{"probe":"netsec_model_provider_check","response":"ok"}',
-                        },
-                    ],
-                    tools=_model_provider_probe_tools() if request.include_tools else None,
-                    temperature=0,
-                )
-        except Exception as exc:  # noqa: BLE001 - live provider checks must return safe diagnostics, not crash UI.
-            return response.model_copy(
-                update={
-                    "probe_status": "failed",
-                    "probe_error_type": type(exc).__name__,
-                    "probe_error": str(exc)[:800],
-                }
-            )
-        return response.model_copy(
-            update={
-                "probe_status": "ok",
-                "usage": usage_from_result(result),
-                "route_metadata": llm_route_metadata(result),
-            }
-        )
 
-    @app.put("/model-provider", response_model=ModelProviderStatusResponse)
-    def update_model_provider(
-        request: Request,
-        body: ModelProviderUpdateRequest,
-    ) -> ModelProviderStatusResponse:
-        owner = _resolve_model_owner(request)
-        _snapshot_config_before_change()
-        try:
-            status = active_model_config_store.update(
-                ModelProviderUpdate.model_validate(body.model_dump()),
-                owner=owner,
-            )
-            role_profiles = active_model_config_store.list_role_statuses(owner=owner)
-        except ValueError as exc:
-            raise ContractViolation(str(exc)) from exc
-        return ModelProviderStatusResponse(model_provider=status, role_profiles=role_profiles)
 
-    @app.put("/model-provider/roles/{role}", response_model=ModelRoleProfileStatusResponse)
-    def update_model_role_profile(
-        role: ModelAgentRole,
-        request: ModelRoleProfileUpdateRequest,
-    ) -> ModelRoleProfileStatusResponse:
-        try:
-            role_profile = active_model_config_store.update_role_profile(
-                role,
-                ModelRoleProfileUpdate.model_validate(request.model_dump()),
-            )
-            status = active_model_config_store.get_status()
-            role_profiles = active_model_config_store.list_role_statuses()
-        except ValueError as exc:
-            raise ContractViolation(str(exc)) from exc
-        return ModelRoleProfileStatusResponse(
-            model_provider=status,
-            role_profile=role_profile,
-            role_profiles=role_profiles,
-        )
 
-    @app.get("/mcp-connectors", response_model=MCPConnectorConfigResponse)
-    def list_mcp_connectors() -> MCPConnectorConfigResponse:
-        return active_mcp_connector_store.response()
 
-    @app.put("/mcp-connectors/{server_id}", response_model=MCPConnectorMutationResponse)
-    def upsert_mcp_connector(
-        server_id: str,
-        request: MCPConnectorUpdate,
-    ) -> MCPConnectorMutationResponse:
-        _snapshot_config_before_change()
-        try:
-            return active_mcp_connector_store.upsert(server_id, request)
-        except ValueError as exc:
-            raise ContractViolation(str(exc)) from exc
 
-    @app.delete("/mcp-connectors/{server_id}", response_model=MCPConnectorMutationResponse)
-    def delete_mcp_connector(
-        server_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-        reason: str = Query(default="delete external MCP connector", max_length=800),
-    ) -> MCPConnectorMutationResponse:
-        try:
-            return active_mcp_connector_store.delete(server_id, actor_id=actor_id, reason=reason)
-        except ValueError as exc:
-            raise ContractViolation(str(exc)) from exc
 
-    @app.post("/mcp-connectors/{server_id}:probe", response_model=MCPConnectorProbeResponse)
-    def probe_mcp_connector(
-        server_id: str,
-        request: MCPConnectorProbeRequest,
-    ) -> MCPConnectorProbeResponse:
-        try:
-            connector = active_mcp_connector_store.get_connector_document(server_id)
-            existing_tool_schemas = active_mcp_connector_store.list_tool_schema_documents(server_id)
-            probe = active_mcp_connector_prober.probe(
-                connector,
-                request,
-                existing_tool_schemas=existing_tool_schemas,
-            )
-            if probe.status != "ok" or not request.persist_discovered_tools:
-                return probe
 
-            persisted_catalog: list[tuple[str, MCPToolSchemaImportRequest]] = []
-            imported_tool_names: list[str] = []
-            for discovered in probe.discovered_tools:
-                if discovered.import_status == "invalid":
-                    continue
-                persisted_catalog.append((
-                    discovered.tool_name,
-                    MCPToolSchemaImportRequest(
-                        title=discovered.title or discovered.tool_name,
-                        description=discovered.description,
-                        input_schema=discovered.input_schema,
-                        output_schema=discovered.output_schema,
-                        notes=(
-                            "Discovered by read-only MCP initialize/tools-list probe. "
-                            f"Schema hash {discovered.schema_hash}. Trust inherits from the parent MCP server."
-                        ),
-                        actor_id=request.actor_id,
-                        reason=request.reason,
-                    ),
-                ))
-                if discovered.import_status in {"new", "existing_changed"}:
-                    imported_tool_names.append(discovered.tool_name)
-            connector_config = active_mcp_connector_store.replace_tool_catalog(
-                server_id,
-                tuple(persisted_catalog),
-                actor_id=request.actor_id,
-            )
-            return mark_persisted_discovered_tools(
-                probe,
-                imported_tool_names,
-                removed_tool_count=len(
-                    {tool.tool_name for tool in existing_tool_schemas}
-                    - {tool.tool_name for tool in connector_config.tool_schemas if tool.server_id == server_id}
-                ),
-                connector_config=connector_config,
-            )
-        except ValueError as exc:
-            raise ContractViolation(str(exc)) from exc
 
-    @app.post(
-        "/engagements/{engagement_id}/mcp-connectors/{server_id}/tools/{tool_name}:call",
-        response_model=MCPExternalToolCallResponse,
-    )
-    def call_external_mcp_tool(
-        engagement_id: str,
-        server_id: str,
-        tool_name: str,
-        request: MCPExternalToolCallRequest,
-    ) -> MCPExternalToolCallResponse:
-        active_store.get_engagement(engagement_id)
-        try:
-            connector = active_mcp_connector_store.get_connector_document(server_id)
-            tool_schema = next(
-                (
-                    item
-                    for item in active_mcp_connector_store.list_tool_schema_documents(server_id)
-                    if item.tool_name == tool_name
-                ),
-                None,
-            )
-            if tool_schema is None:
-                raise ValueError(f"external MCP tool schema {server_id}/{tool_name} does not exist")
-            agent_context = _build_agent_context_response(
-                engagement_id,
-                AgentContextRequest(
-                    agent_role=request.agent_role,
-                    asset_ids=request.target_asset_ids,
-                    host_run_id=request.host_run_id,
-                    explicit_goal=request.reason,
-                    max_knowledge_hits=1,
-                    include_untrusted_knowledge=True,
-                    include_expired_knowledge=False,
-                ),
-                store=active_store,
-                model_config_store=active_model_config_store,
-                skill_registry=active_skill_registry,
-                knowledge_registry=active_knowledge_registry,
-                knowledge_sql_store=active_knowledge_sql_store,
-                knowledge_embedding_provider=active_knowledge_embedding_provider,
-                knowledge_catalog_store=active_knowledge_catalog_store,
-                tools_path=active_settings.tools_path,
-                mcp_servers_path=active_mcp_connector_store.catalog_path(),
-            )
-            current_phase = request.current_phase or agent_context.current_phase
-            catalog = build_agent_tool_catalog(
-                agent_role=request.agent_role,
-                current_phase=current_phase,
-                tools_path=active_settings.tools_path,
-                mcp_servers_path=active_mcp_connector_store.catalog_path(),
-                allowed_tool_groups=("external_mcp",),
-                blocked_tool_groups=(),
-                max_tools=300,
-                include_hidden=False,
-                include_unregistered=False,
-            )
-            tool_id = f"external_mcp:{connector.server_id}:{tool_schema.tool_name}"
-            resolved_tool = next((item for item in catalog.external_mcp_tools if item.tool_id == tool_id), None)
-            checks: list[MCPConnectorValidationCheck] = [
-                MCPConnectorValidationCheck(
-                    check_id="external_mcp_explicit_channel",
-                    status="ok",
-                    summary=(
-                        "External MCP call uses the approved server channel, not the native Kali Tool Runtime."
-                    ),
-                    remediation="Use local native adapters for Kali shell/files/search/scanners; reserve MCP for external services.",
-                )
-            ]
-            callable_allowed = bool(resolved_tool and resolved_tool.callable)
-            request_risk_mode = normalize_risk_mode(request.risk_mode)
-            if not callable_allowed:
-                checks.append(
-                    MCPConnectorValidationCheck(
-                        check_id="external_mcp_catalog_gate",
-                        status="blocked",
-                        summary=(
-                            resolved_tool.missing_reason
-                            if resolved_tool and resolved_tool.missing_reason
-                            else "External MCP tool is not callable because its parent server is not approved and enabled."
-                        ),
-                        remediation=(
-                            resolved_tool.repair_hint
-                            if resolved_tool and resolved_tool.repair_hint
-                            else "Probe the MCP server, review its published catalog, then approve and enable the server."
-                        ),
-                    )
-                )
-                response = build_external_mcp_tool_call_response(
-                    engagement_id=engagement_id,
-                    connector=connector,
-                    tool_schema=tool_schema,
-                    request=request,
-                    current_phase=current_phase,
-                    callable_allowed=False,
-                    resolved_tool=resolved_tool.model_dump(mode="json") if resolved_tool else None,
-                    checks=tuple(checks),
-                    blocked_decision="block",
-                    blocked_error="external MCP tool failed catalog gate",
-                )
-            elif (
-                not request.dry_run
-                and _external_mcp_call_requires_confirmation(connector, tool_schema)
-                and request_risk_mode is RiskMode.SAFE_MODE
-            ):
-                checks.append(
-                    MCPConnectorValidationCheck(
-                        check_id="external_mcp_risk_mode",
-                        status="blocked",
-                        summary="Current risk mode is safe_mode; this external MCP tool is high-risk or requires policy review.",
-                        remediation="Switch the mission to manual_review for an ActionRequest gate or open_mode for autonomous scoped execution.",
-                    )
-                )
-                response = build_external_mcp_tool_call_response(
-                    engagement_id=engagement_id,
-                    connector=connector,
-                    tool_schema=tool_schema,
-                    request=request,
-                    current_phase=current_phase,
-                    callable_allowed=True,
-                    resolved_tool=resolved_tool.model_dump(mode="json"),
-                    checks=tuple(checks),
-                    blocked_decision="block",
-                    blocked_error="external MCP tool is blocked by safe_mode",
-                )
-            elif (
-                not request.dry_run
-                and _external_mcp_call_requires_confirmation(connector, tool_schema)
-                and request_risk_mode is RiskMode.MANUAL_REVIEW
-                and not request.confirmed
-            ):
-                checks.append(
-                    MCPConnectorValidationCheck(
-                        check_id="external_mcp_human_gate",
-                        status="blocked",
-                        summary="External MCP tool requires an ActionRequest approval before tools/call.",
-                        remediation="Set confirmed=true after reviewing connector, tool schema, arguments, and external side effects.",
-                    )
-                )
-                response = build_external_mcp_tool_call_response(
-                    engagement_id=engagement_id,
-                    connector=connector,
-                    tool_schema=tool_schema,
-                    request=request,
-                    current_phase=current_phase,
-                    callable_allowed=True,
-                    resolved_tool=resolved_tool.model_dump(mode="json"),
-                    checks=tuple(checks),
-                    blocked_decision="needs_user_gate",
-                    blocked_error="external MCP tool requires confirmation",
-                )
-            elif request.dry_run:
-                checks.append(
-                    MCPConnectorValidationCheck(
-                        check_id="external_mcp_dry_run",
-                        status="ok",
-                        summary="Dry-run completed; no external MCP tools/call was sent.",
-                        remediation="Set dry_run=false only after reviewing arguments and external side effects.",
-                    )
-                )
-                response = build_external_mcp_tool_call_response(
-                    engagement_id=engagement_id,
-                    connector=connector,
-                    tool_schema=tool_schema,
-                    request=request,
-                    current_phase=current_phase,
-                    callable_allowed=True,
-                    resolved_tool=resolved_tool.model_dump(mode="json"),
-                    checks=tuple(checks),
-                )
-            else:
-                argument_error, normalized_arguments = _normalize_external_mcp_tool_arguments(
-                    tool_schema, request.arguments
-                )
-                if argument_error:
-                    checks.append(
-                        MCPConnectorValidationCheck(
-                            check_id="external_mcp_argument_contract",
-                            status="blocked",
-                            summary=argument_error,
-                            remediation="Fix tool arguments before retrying; use the schema parameter names from the example.",
-                        )
-                    )
-                    response = build_external_mcp_tool_call_response(
-                        engagement_id=engagement_id,
-                        connector=connector,
-                        tool_schema=tool_schema,
-                        request=request,
-                        current_phase=current_phase,
-                        callable_allowed=True,
-                        resolved_tool=resolved_tool.model_dump(mode="json"),
-                        checks=tuple(checks),
-                        blocked_decision="block",
-                        blocked_error=argument_error,
-                    )
-                else:
-                    call_request = request.model_copy(update={"arguments": normalized_arguments})
-                    transport_result = active_mcp_external_tool_caller.call(connector, tool_schema, call_request)
-                    response = build_external_mcp_tool_call_response(
-                        engagement_id=engagement_id,
-                        connector=connector,
-                        tool_schema=tool_schema,
-                        request=call_request,
-                        current_phase=current_phase,
-                        callable_allowed=True,
-                        resolved_tool=resolved_tool.model_dump(mode="json"),
-                        checks=tuple(checks),
-                        transport_result=transport_result,
-                    )
-            event = active_store.append_event(
-                engagement_id,
-                event_type=_external_mcp_tool_call_event_type(response),
-                actor=request.actor_id,
-                run_id=request.host_run_id,
-                payload=_external_mcp_tool_call_event_payload(response, request),
-            )
-            return response.model_copy(update={"event": event.model_dump(mode="json")})
-        except ValueError as exc:
-            raise ContractViolation(str(exc)) from exc
 
-    @app.get(
-        "/engagements/{engagement_id}/mcp-connectors/{server_id}/resources",
-        response_model=MCPResourceListResponse,
-    )
-    def list_external_mcp_resources(
-        engagement_id: str,
-        server_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-        timeout_seconds: float = Query(default=30.0, ge=1.0, le=120.0),
-        protocol_version: str = Query(default=DEFAULT_MCP_PROTOCOL_VERSION, min_length=1, max_length=80),
-        dry_run: bool = Query(default=True),
-        max_resources: int = Query(default=200, ge=1, le=1000),
-        agent_role: Literal["supervisor", "web_asset_intelligence", "host_pentest"] = "supervisor",
-        current_phase: str | None = Query(default=None, max_length=160),
-        reason: str = Query(default="operator requested MCP resource catalog", max_length=800),
-    ) -> MCPResourceListResponse:
-        active_store.get_engagement(engagement_id)
-        request = MCPResourceListRequest(
-            agent_role=agent_role,
-            current_phase=current_phase,
-            actor_id=actor_id,
-            reason=reason,
-            timeout_seconds=timeout_seconds,
-            protocol_version=protocol_version,
-            dry_run=dry_run,
-            max_resources=max_resources,
-        )
-        try:
-            connector = active_mcp_connector_store.get_connector_document(server_id)
-        except ValueError as exc:
-            raise ContractViolation(str(exc)) from exc
-        connector_response = active_mcp_connector_store.response()
-        status = next(
-            (item for item in connector_response.connectors if item.server_id == server_id),
-            None,
-        )
-        checks: list[MCPConnectorValidationCheck] = [
-            MCPConnectorValidationCheck(
-                check_id="external_mcp_explicit_channel",
-                status="ok",
-                summary="External MCP resource listing uses the approved server channel, not the native Kali Tool Runtime.",
-                remediation="Use local native adapters for Kali shell/files/search/scanners; reserve MCP for external services.",
-            )
-        ]
-        callable_allowed = bool(
-            status is not None
-            and status.availability == "configured"
-            and status.approval_status == "approved"
-        )
-        if not callable_allowed:
-            checks.append(
-                MCPConnectorValidationCheck(
-                    check_id="external_mcp_catalog_gate",
-                    status="blocked",
-                    summary=(
-                        "MCP connector is not approved and enabled; its resources are not callable."
-                        if status is None
-                        else f"MCP connector availability is {status.availability} ({status.approval_status})."
-                    ),
-                    remediation="Probe the MCP server, review its published catalog, then approve and enable the server.",
-                )
-            )
-            response = MCPResourceListResponse(
-                engagement_id=engagement_id,
-                server_id=server_id,
-                status="blocked",
-                decision="block",
-                callable=False,
-                dry_run=request.dry_run,
-                checks=tuple(checks),
-                error="MCP connector failed catalog gate",
-                metrics={"check_count": len(checks), "blocked_count": 1, "warning_count": 0},
-            )
-        elif request.dry_run:
-            checks.append(
-                MCPConnectorValidationCheck(
-                    check_id="external_mcp_dry_run",
-                    status="ok",
-                    summary="Dry-run completed; no external MCP resources/list was sent.",
-                    remediation="Set dry_run=false only after reviewing connector approval and read-only semantics.",
-                )
-            )
-            response = MCPResourceListResponse(
-                engagement_id=engagement_id,
-                server_id=server_id,
-                status="dry_run",
-                decision="dry_run",
-                callable=True,
-                dry_run=True,
-                checks=tuple(checks),
-                metrics={"check_count": len(checks), "blocked_count": 0, "warning_count": 0},
-            )
-        else:
-            try:
-                resources = active_mcp_resource_caller.list_resources(
-                    connector,
-                    timeout_seconds=request.timeout_seconds,
-                    protocol_version=request.protocol_version,
-                )
-            except MCPProbeRuntimeError as exc:
-                checks.append(
-                    MCPConnectorValidationCheck(
-                        check_id=exc.check_id,
-                        status="warn",
-                        summary=exc.summary,
-                        remediation=exc.remediation,
-                    )
-                )
-                response = MCPResourceListResponse(
-                    engagement_id=engagement_id,
-                    server_id=server_id,
-                    status="failed",
-                    decision="allow" if callable_allowed else "block",
-                    callable=callable_allowed,
-                    dry_run=False,
-                    checks=tuple(checks),
-                    error=exc.summary,
-                    metrics={"check_count": len(checks), "blocked_count": 0, "warning_count": 1},
-                )
-            else:
-                checks.append(
-                    MCPConnectorValidationCheck(
-                        check_id="external_mcp_resources_list",
-                        status="ok",
-                        summary=f"External MCP resources/list returned {len(resources)} resource(s).",
-                        remediation="Use the returned resource URIs through resources:read or netsec://mcp resource_read.",
-                    )
-                )
-                response = MCPResourceListResponse(
-                    engagement_id=engagement_id,
-                    server_id=server_id,
-                    status="listed",
-                    decision="allow",
-                    callable=True,
-                    dry_run=False,
-                    resources=tuple(_redact_mapping(item) for item in resources[: request.max_resources]),
-                    checks=tuple(checks),
-                    metrics={
-                        "check_count": len(checks),
-                        "blocked_count": 0,
-                        "warning_count": 0,
-                        "resource_count": len(resources),
-                        "returned_count": min(len(resources), request.max_resources),
-                    },
-                )
-        event = active_store.append_event(
-            engagement_id,
-            event_type=_mcp_resources_list_event_type(response),
-            actor=request.actor_id,
-            run_id=request.host_run_id,
-            payload=_mcp_resources_list_event_payload(response, request),
-        )
-        return response.model_copy(update={"event": event.model_dump(mode="json")})
-
-    @app.post(
-        "/engagements/{engagement_id}/mcp-connectors/{server_id}/resources:read",
-        response_model=MCPResourceReadResponse,
-    )
-    def read_external_mcp_resource(
-        engagement_id: str,
-        server_id: str,
-        request: MCPResourceReadRequest,
-    ) -> MCPResourceReadResponse:
-        active_store.get_engagement(engagement_id)
-        try:
-            connector = active_mcp_connector_store.get_connector_document(server_id)
-        except ValueError as exc:
-            raise ContractViolation(str(exc)) from exc
-        connector_response = active_mcp_connector_store.response()
-        status = next(
-            (item for item in connector_response.connectors if item.server_id == server_id),
-            None,
-        )
-        checks: list[MCPConnectorValidationCheck] = [
-            MCPConnectorValidationCheck(
-                check_id="external_mcp_explicit_channel",
-                status="ok",
-                summary="External MCP resource read uses the approved server channel, not the native Kali Tool Runtime.",
-                remediation="Use local native adapters for Kali shell/files/search/scanners; reserve MCP for external services.",
-            )
-        ]
-        callable_allowed = bool(
-            status is not None
-            and status.availability == "configured"
-            and status.approval_status == "approved"
-        )
-        if not callable_allowed:
-            checks.append(
-                MCPConnectorValidationCheck(
-                    check_id="external_mcp_catalog_gate",
-                    status="blocked",
-                    summary=(
-                        "MCP connector is not approved and enabled; its resources are not callable."
-                        if status is None
-                        else f"MCP connector availability is {status.availability} ({status.approval_status})."
-                    ),
-                    remediation="Probe the MCP server, review its published catalog, then approve and enable the server.",
-                )
-            )
-            response = MCPResourceReadResponse(
-                engagement_id=engagement_id,
-                server_id=server_id,
-                resource_uri=request.resource_uri,
-                status="blocked",
-                decision="block",
-                callable=False,
-                dry_run=request.dry_run,
-                checks=tuple(checks),
-                error="MCP connector failed catalog gate",
-                metrics={"check_count": len(checks), "blocked_count": 1, "warning_count": 0},
-            )
-        elif request.dry_run:
-            checks.append(
-                MCPConnectorValidationCheck(
-                    check_id="external_mcp_dry_run",
-                    status="ok",
-                    summary="Dry-run completed; no external MCP resources/read was sent.",
-                    remediation="Set dry_run=false only after reviewing connector approval and read-only semantics.",
-                )
-            )
-            response = MCPResourceReadResponse(
-                engagement_id=engagement_id,
-                server_id=server_id,
-                resource_uri=request.resource_uri,
-                status="dry_run",
-                decision="dry_run",
-                callable=True,
-                dry_run=True,
-                checks=tuple(checks),
-                metrics={"check_count": len(checks), "blocked_count": 0, "warning_count": 0},
-            )
-        else:
-            try:
-                result = active_mcp_resource_caller.read_resource(
-                    connector,
-                    request.resource_uri,
-                    timeout_seconds=request.timeout_seconds,
-                    protocol_version=request.protocol_version,
-                    max_chars=request.max_chars,
-                )
-            except MCPProbeRuntimeError as exc:
-                checks.append(
-                    MCPConnectorValidationCheck(
-                        check_id=exc.check_id,
-                        status="warn",
-                        summary=exc.summary,
-                        remediation=exc.remediation,
-                    )
-                )
-                response = MCPResourceReadResponse(
-                    engagement_id=engagement_id,
-                    server_id=server_id,
-                    resource_uri=request.resource_uri,
-                    status="failed",
-                    decision="allow" if callable_allowed else "block",
-                    callable=callable_allowed,
-                    dry_run=False,
-                    checks=tuple(checks),
-                    error=exc.summary,
-                    metrics={"check_count": len(checks), "blocked_count": 0, "warning_count": 1},
-                )
-            else:
-                checks.append(
-                    MCPConnectorValidationCheck(
-                        check_id="external_mcp_resource_read",
-                        status="ok",
-                        summary=(
-                            f"External MCP resources/read returned {result.get('resource_count', 1)} content row(s)."
-                        ),
-                        remediation="Inspect the returned content and bind any useful observation to evidence.",
-                    )
-                )
-                redacted_result = _redact_mapping(result) if request.redact_response else result
-                response_preview = _compact_json(redacted_result, limit=request.max_chars)
-                response = MCPResourceReadResponse(
-                    engagement_id=engagement_id,
-                    server_id=server_id,
-                    resource_uri=request.resource_uri,
-                    status="read",
-                    decision="allow",
-                    callable=True,
-                    dry_run=False,
-                    result=redacted_result,
-                    response_preview=response_preview,
-                    checks=tuple(checks),
-                    metrics={
-                        "check_count": len(checks),
-                        "blocked_count": 0,
-                        "warning_count": 0,
-                        "content_chars": len(str(redacted_result.get("content") or "")),
-                        "truncated": bool(redacted_result.get("truncated")),
-                    },
-                )
-        event = active_store.append_event(
-            engagement_id,
-            event_type=_mcp_resource_read_event_type(response),
-            actor=request.actor_id,
-            run_id=request.host_run_id,
-            payload=_mcp_resource_read_event_payload(response, request),
-        )
-        return response.model_copy(update={"event": event.model_dump(mode="json")})
 
     @app.get("/subagent-profiles", response_model=SubagentProfileListResponse)
     def list_subagent_profiles() -> SubagentProfileListResponse:
@@ -13073,30 +12274,7 @@ def create_app(
         )
         return _resolve_report_view(live, view=view)
 
-    @app.get("/engagements/{engagement_id}/reports", response_model=ReportLifecycleListResponse)
-    def list_engagement_reports(
-        engagement_id: str,
-        language: str = Query("en-US"),
-        kind: Literal["results", "audit"] = Query("results"),
-    ) -> ReportLifecycleListResponse:
-        active_store.get_engagement(engagement_id)
-        response_language = normalize_response_language(language)
-        return _report_lifecycle_projection(
-            engagement_id=engagement_id,
-            document_id=report_document_id(engagement_id, response_language=response_language, report_kind=kind),
-        )
 
-    @app.post("/engagements/{engagement_id}/reports:draft", response_model=EngagementReportResponse)
-    def create_engagement_report_draft(
-        engagement_id: str,
-        request: ReportDraftRequest,
-    ) -> EngagementReportResponse:
-        live = current_engagement_report(
-            engagement_id,
-            response_language=request.response_language,
-            report_kind=request.report_kind,
-        )
-        return _create_persisted_report_draft(live, actor_id=request.actor_id, note=request.note)
 
     @app.get("/engagements/{engagement_id}/report.md", response_class=PlainTextResponse)
     def download_engagement_report_markdown(
@@ -13125,59 +12303,10 @@ def create_app(
 
 
 
-    @app.get("/reports/{report_id}", response_model=EngagementReportResponse)
-    def get_persisted_report(report_id: str) -> EngagementReportResponse:
-        report = _report_snapshot_by_id(report_id)
-        live = (
-            current_mission_report(
-                report.mission_id,
-                conversation_id=report.conversation_id,
-                response_language=report.response_language,
-            )
-            if report.mission_id
-            else current_engagement_report(report.engagement_id, response_language=report.response_language)
-        )
-        return report.model_copy(update={"is_source_current": report.source_sha256 == live.source_sha256})
 
-    @app.post("/reports/{report_id}:submit", response_model=EngagementReportResponse)
-    def submit_report_for_review(report_id: str, request: ReportReviewRequest) -> EngagementReportResponse:
-        return _transition_persisted_report(
-            report_id,
-            status="in_review",
-            actor_id=request.actor_id,
-            note=request.note,
-        )
 
-    @app.post("/reports/{report_id}:finalize", response_model=EngagementReportResponse)
-    def finalize_report(report_id: str, request: ReportReviewRequest) -> EngagementReportResponse:
-        return _transition_persisted_report(
-            report_id,
-            status="final",
-            actor_id=request.actor_id,
-            note=request.note,
-        )
 
-    @app.post("/reports/{report_id}:reopen", response_model=EngagementReportResponse)
-    def reopen_report(report_id: str, request: ReportReviewRequest) -> EngagementReportResponse:
-        current = _report_snapshot_by_id(report_id)
-        target = "draft" if current.lifecycle_status == "in_review" else "in_review" if current.lifecycle_status == "final" else None
-        if target is None:
-            raise ContractViolation("only an in-review or finalized report can be reopened")
-        return _transition_persisted_report(
-            report_id,
-            status=target,
-            actor_id=request.actor_id,
-            note=request.note or f"Reopened by operator from {current.lifecycle_status}.",
-        )
 
-    @app.post("/reports/{report_id}:delete", response_model=EngagementReportResponse)
-    def delete_report_revision(report_id: str, request: ReportReviewRequest) -> EngagementReportResponse:
-        return _transition_persisted_report(
-            report_id,
-            status="deleted",
-            actor_id=request.actor_id,
-            note=request.note or "Deleted by operator.",
-        )
 
     @app.get("/web-intel/passive-discovery/tools", response_model=PassiveToolAvailabilityResponse)
     def inspect_passive_discovery_tools() -> PassiveToolAvailabilityResponse:
@@ -14732,245 +13861,21 @@ def create_app(
             action=action.model_dump(mode="json"),
         )
 
-    @app.post(
-        "/engagements/{engagement_id}/cve-intel:lookup",
-        response_model=CveLookupResponse,
-    )
-    def lookup_cve_intel(
-        engagement_id: str,
-        request: CveLookupRequest,
-    ) -> CveLookupResponse:
-        active_store.get_engagement(engagement_id)
-        def _mcp_knowledge_lookup(component: str, version: str) -> list[dict[str, Any]]:
-            """Ask the approved cve MCP connector for product-level candidates."""
 
-            try:
-                connector = active_mcp_connector_store.get_connector_document("cve")
-                if not connector.enabled or connector.approval_status != "approved":
-                    return []
-                schemas = active_mcp_connector_store.list_tool_schema_documents("cve")
-            except Exception:  # noqa: BLE001 - MCP is an optional enrichment source
-                return []
-            tool = next(
-                (item for item in schemas if item.tool_name == "cve_by_product"),
-                next((item for item in schemas if item.tool_name == "nvd_search"), None),
-            )
-            if tool is None:
-                return []
-            host = active_settings.host if active_settings.host in {"127.0.0.1", "localhost"} else "127.0.0.1"
-            base_url = f"http://{host}:{active_settings.port}"
-            keyword_candidates = [
-                component,
-                component.replace("-", " "),
-                f"{component} {version}".strip(),
-            ]
-            keyword_candidates = list(dict.fromkeys(item for item in keyword_candidates if item))
-            for keyword in keyword_candidates:
-                try:
-                    response = _post_json_urllib(
-                        (
-                            f"{base_url}/engagements/{quote(engagement_id, safe='')}/"
-                            f"mcp-connectors/cve/tools/{quote(tool.tool_name, safe='')}:call"
-                        ),
-                        {
-                            "agent_role": "web_asset_intelligence",
-                            "current_phase": "vulnerability_hypothesis",
-                            "arguments": {"keyword": keyword, "limit": 5},
-                            "dry_run": False,
-                            "confirmed": True,
-                            "risk_mode": "safe_mode",
-                            "actor_id": "cve_intel_lookup",
-                            "reason": f"fingerprint-to-CVE lookup for {keyword}",
-                            "timeout_seconds": 60.0,
-                            "redact_response": True,
-                            "max_response_chars": 12000,
-                        },
-                        timeout=90.0,
-                    )
-                except Exception:  # noqa: BLE001 - enrichment must never break lookup
-                    continue
-                if str(response.get("status") or "") != "called" or str(response.get("decision") or "") != "allow":
-                    continue
-                candidates = _cve_candidates_from_mcp_payload(response)
-                if candidates:
-                    return candidates
-            return []
 
-        response = active_cve_intel_store.lookup(
-            engagement_id,
-            request,
-            knowledge_lookup=_mcp_knowledge_lookup,
-        )
-        active_store.append_event(
-            engagement_id,
-            event_type="cve_intel.looked_up",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.cve_intel_event/1",
-                "component": response.component,
-                "version": response.version,
-                "candidate_count": response.count,
-                "cached": response.cached,
-                "cve_ids": [item.get("cve_id") for item in response.candidates],
-            },
-        )
-        return response
 
-    @app.get("/engagements/{engagement_id}/cve-intel")
-    def list_cve_intel(engagement_id: str) -> dict[str, Any]:
-        active_store.get_engagement(engagement_id)
-        candidates = tuple(
-            candidate.model_dump(mode="json")
-            for candidate in active_cve_intel_store.list_candidates(engagement_id)
-        )
-        return {
-            "engagement_id": engagement_id,
-            "candidates": candidates,
-            "count": len(candidates),
-        }
 
-    @app.get("/cve-intel/learned")
-    def list_learned_cve_entries() -> dict[str, Any]:
-        _require_admin()
-        entries = list(_read_learned_entries())
-        # The reviewed baseline is part of the governance surface: show it as
-        # already approved so operators manage one list instead of hunting
-        # between files.  Learned (approved) entries win over baseline rows.
-        approved_seen: set[tuple[str, str]] = set()
-        for entry in entries:
-            if str(entry.get("status") or "") != "approved":
-                continue
-            component = str(entry.get("component") or "").strip().lower()
-            for cve in (entry.get("cves") or ()):
-                if isinstance(cve, dict):
-                    approved_seen.add((component, str(cve.get("id") or "")))
-        for row in _load_curated_table():
-            component = str(row.get("component") or "").strip().lower()
-            cves = [
-                cve
-                for cve in (row.get("cves") or ())
-                if isinstance(cve, dict)
-                and (component, str(cve.get("id") or "")) not in approved_seen
-            ]
-            if not cves:
-                continue
-            entries.append(
-                {
-                    "entry_id": "baseline-" + hashlib.sha256(f"cve:{component}".encode()).hexdigest()[:16],
-                    "component": row.get("component"),
-                    "versions": list(row.get("versions") or ()),
-                    "cves": cves,
-                    "source": "baseline",
-                    "status": "approved",
-                    "learned_at": "",
-                }
-            )
-        return {"entries": entries, "count": len(entries)}
 
-    @app.post("/cve-intel/learned/{entry_id}:approve")
-    def approve_learned_cve_entry(entry_id: str) -> dict[str, Any]:
-        _require_admin()
-        entries = _read_learned_entries()
-        target = next((e for e in entries if e.get("entry_id") == entry_id), None)
-        if target is None:
-            raise ContractViolation(f"unknown learned CVE entry {entry_id}")
-        if str(target.get("status") or "") != "approved":
-            # Approval means the mapping becomes part of the reviewed baseline
-            # file (configs/cve-curated.json), not just a runtime flag.
-            _merge_into_curated(
-                str(target.get("component") or ""),
-                [str(v) for v in (target.get("versions") or ())],
-                [dict(c) for c in (target.get("cves") or ()) if isinstance(c, dict)],
-            )
-            target["status"] = "approved"
-            target["reviewed_at"] = datetime.now(timezone.utc).isoformat()
-            target["reviewed_by"] = "operator"
-            _write_learned_entries(entries)
-        return {"entry_id": entry_id, "status": "approved", "baseline": "configs/cve-curated.json"}
 
-    @app.post("/cve-intel/learned/{entry_id}:reject")
-    def reject_learned_cve_entry(entry_id: str) -> dict[str, Any]:
-        _require_admin()
-        entries = _read_learned_entries()
-        if not any(e.get("entry_id") == entry_id for e in entries):
-            raise ContractViolation(f"unknown learned CVE entry {entry_id}")
-        entries = [e for e in entries if e.get("entry_id") != entry_id]
-        _write_learned_entries(entries)
-        return {"entry_id": entry_id, "status": "rejected"}
 
-    @app.post("/engagements/{engagement_id}/evidence-learning:distill")
-    def distill_engagement_evidence_learning(
-        engagement_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-        force: bool = Query(False),
-    ) -> dict[str, Any]:
-        """Manually distill confirmed findings into learned candidates for all
-        terminal host runs (also runs automatically before report generation)."""
-        total = 0
-        details: list[dict[str, Any]] = []
-        for host_run in active_store.list_host_runs(engagement_id):
-            status = str(getattr(host_run, "status", "") or "").lower()
-            if status not in {"succeeded", "completed", "failed", "interrupted"}:
-                continue
-            added, event = _distill_evidence_learned_pass(
-                store=active_store,
-                engagement_id=engagement_id,
-                host_run=host_run,
-                events=tuple(active_store.list_events(engagement_id)),
-                actor_id=actor_id,
-                force=force,
-            )
-            total += added
-            details.append({"run_id": host_run.run_id, "added_entries": added, "event_id": event.event_id if event else None})
-        return {"engagement_id": engagement_id, "added_entries_total": total, "runs": details}
 
-    @app.get("/evidence-learning")
-    def list_evidence_learning() -> dict[str, Any]:
-        entries = list(_read_evidence_learned())
-        return {"entries": entries, "count": len(entries), "path": str(EVIDENCE_LEARNED_PATH)}
-
-    @app.post("/evidence-learning/{entry_id}:approve")
-    def approve_evidence_learning(entry_id: str) -> dict[str, Any]:
-        _require_admin()
-        entries = _read_evidence_learned()
-        target = next((e for e in entries if e.get("entry_id") == entry_id), None)
-        if target is None:
-            raise ContractViolation(f"unknown evidence-learning entry {entry_id}")
-        target["status"] = "approved"
-        target["reviewed_at"] = datetime.now(timezone.utc).isoformat()
-        target["reviewed_by"] = "operator"
-        _write_evidence_learned(entries)
-        return {"entry_id": entry_id, "status": "approved", "store": "runtime/state/evidence-learned.json"}
-
-    @app.post("/evidence-learning/{entry_id}:reject")
-    def reject_evidence_learning(entry_id: str) -> dict[str, Any]:
-        _require_admin()
-        entries = _read_evidence_learned()
-        if not any(e.get("entry_id") == entry_id for e in entries):
-            raise ContractViolation(f"unknown evidence-learning entry {entry_id}")
-        entries = [e for e in entries if e.get("entry_id") != entry_id]
-        _write_evidence_learned(entries)
-        return {"entry_id": entry_id, "status": "rejected"}
 
     @app.get("/probe-specs")
     def list_probe_specs() -> dict[str, Any]:
         return {"specs": load_probe_specs(), "count": len(load_probe_specs())}
 
-    @app.get("/probe-specs:candidates")
-    def list_probe_spec_candidates_endpoint() -> dict[str, Any]:
-        entries = list_probe_spec_candidates()
-        return {"entries": entries, "count": len(entries)}
 
-    @app.post("/probe-specs:candidates/{candidate_id}:approve")
-    def approve_probe_spec_candidate(candidate_id: str) -> dict[str, Any]:
-        _require_admin()
-        target = approve_candidate(candidate_id)
-        return {"candidate_id": candidate_id, "status": "approved", "spec": target["class"], "store": "configs/probe-specs.yaml"}
 
-    @app.post("/probe-specs:candidates/{candidate_id}:reject")
-    def reject_probe_spec_candidate(candidate_id: str) -> dict[str, Any]:
-        _require_admin()
-        return reject_candidate(candidate_id)
 
     @app.post(
         "/engagements/{engagement_id}/stage-gates:evaluate",
@@ -15640,89 +14545,9 @@ def create_app(
             "channel_ids": projected,
         }
 
-    @app.get("/payloads:learned")
-    def list_learned_payloads() -> dict[str, Any]:
-        _require_admin()
-        entries = list(_read_learned_payloads())
-        # Reviewed baseline payloads appear as approved entries in the same
-        # governance list; learned (approved) entries win over baseline rows.
-        approved_seen: set[tuple[str, str]] = set()
-        for entry in entries:
-            if str(entry.get("status") or "") != "approved":
-                continue
-            approved_seen.add(
-                (str(entry.get("payload_class") or ""), str(entry.get("value") or ""))
-            )
-        for payload_class, items in _load_payload_library().items():
-            for name, value, _source in items:
-                if (payload_class, value) in approved_seen:
-                    continue
-                entries.append(
-                    {
-                        "entry_id": "baseline-"
-                        + hashlib.sha256(f"payload:{payload_class}:{value}".encode()).hexdigest()[:16],
-                        "payload_class": payload_class,
-                        "name": name,
-                        "value": value,
-                        "source": "baseline",
-                        "status": "approved",
-                        "learned_at": "",
-                    }
-                )
-        return {"entries": entries, "count": len(entries)}
 
-    @app.post("/payloads:learned")
-    def submit_learned_payload(request: PayloadLearnRequest) -> dict[str, Any]:
-        _require_admin()
-        value = str(request.value or "")
-        payload_class = str(request.payload_class or "")
-        if not value or not payload_class:
-            raise ContractViolation("payload value and payload_class are required")
-        entries = _read_learned_payloads()
-        entry_id = _learned_entry_id(payload_class, value)
-        if any(e.get("entry_id") == entry_id for e in entries):
-            raise ContractViolation("this payload is already a learned candidate")
-        entries.append(
-            {
-                "entry_id": entry_id,
-                "payload_class": payload_class,
-                "name": str(request.name or f"learned-{payload_class}"),
-                "value": value,
-                "source": str(request.source or "operator"),
-                "status": "candidate",
-                "learned_at": datetime.now(timezone.utc).isoformat(),
-            }
-        )
-        _write_learned_payloads(entries)
-        return {"entry_id": entry_id, "status": "candidate"}
 
-    @app.post("/payloads:learned/{entry_id}:approve")
-    def approve_learned_payload(entry_id: str) -> dict[str, Any]:
-        _require_admin()
-        entries = _read_learned_payloads()
-        target = next((e for e in entries if e.get("entry_id") == entry_id), None)
-        if target is None:
-            raise ContractViolation(f"unknown learned payload {entry_id}")
-        if str(target.get("status") or "") != "approved":
-            _merge_into_payload_library(
-                str(target.get("payload_class") or ""),
-                [{"name": str(target.get("name") or "learned"), "value": str(target.get("value") or "")}],
-            )
-            target["status"] = "approved"
-            target["reviewed_at"] = datetime.now(timezone.utc).isoformat()
-            target["reviewed_by"] = "operator"
-            _write_learned_payloads(entries)
-        return {"entry_id": entry_id, "status": "approved", "baseline": "configs/payload-library.json"}
 
-    @app.post("/payloads:learned/{entry_id}:reject")
-    def reject_learned_payload(entry_id: str) -> dict[str, Any]:
-        _require_admin()
-        entries = _read_learned_payloads()
-        if not any(e.get("entry_id") == entry_id for e in entries):
-            raise ContractViolation(f"unknown learned payload {entry_id}")
-        entries = [e for e in entries if e.get("entry_id") != entry_id]
-        _write_learned_payloads(entries)
-        return {"entry_id": entry_id, "status": "rejected"}
 
     @app.post(
         "/engagements/{engagement_id}/payloads:generate",
@@ -27500,6 +26325,65 @@ def create_app(
         active_store=active_store,
         knowledge_maintenance_daemon=knowledge_maintenance_daemon,
         knowledge_reindex_pending=knowledge_reindex_pending,
+    )
+    register_model_provider_routes(
+        app,
+        _resolve_model_owner=_resolve_model_owner,
+        _snapshot_config_before_change=_snapshot_config_before_change,
+        active_model_config_store=active_model_config_store,
+    )
+
+    register_reports_routes(
+        app,
+        _create_persisted_report_draft=_create_persisted_report_draft,
+        _report_lifecycle_projection=_report_lifecycle_projection,
+        _report_snapshot_by_id=_report_snapshot_by_id,
+        _transition_persisted_report=_transition_persisted_report,
+        active_store=active_store,
+        current_engagement_report=current_engagement_report,
+        current_mission_report=current_mission_report,
+    )
+
+    register_mcp_connectors_routes(
+        app,
+        _snapshot_config_before_change=_snapshot_config_before_change,
+        active_knowledge_catalog_store=active_knowledge_catalog_store,
+        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
+        active_knowledge_registry=active_knowledge_registry,
+        active_knowledge_sql_store=active_knowledge_sql_store,
+        active_mcp_connector_prober=active_mcp_connector_prober,
+        active_mcp_connector_store=active_mcp_connector_store,
+        active_mcp_external_tool_caller=active_mcp_external_tool_caller,
+        active_mcp_resource_caller=active_mcp_resource_caller,
+        active_model_config_store=active_model_config_store,
+        active_settings=active_settings,
+        active_skill_registry=active_skill_registry,
+        active_store=active_store,
+    )
+
+    register_cve_intel_routes(
+        app,
+        _require_admin=_require_admin,
+        active_cve_intel_store=active_cve_intel_store,
+        active_mcp_connector_store=active_mcp_connector_store,
+        active_settings=active_settings,
+        active_store=active_store,
+    )
+
+    register_evidence_learning_routes(
+        app,
+        _require_admin=_require_admin,
+        active_store=active_store,
+    )
+
+    register_probe_specs_routes(
+        app,
+        _require_admin=_require_admin,
+    )
+
+    register_payloads_learned_routes(
+        app,
+        _require_admin=_require_admin,
     )
     return app
 

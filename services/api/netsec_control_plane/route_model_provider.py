@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+from typing import Any
+from fastapi import Query, Request
+from agent.core.models import LLMConfig
+from agent.llm.base import usage_from_result
+from agent.llm.factory import build_provider
+from agent.llm.fallback import llm_route_metadata
+from netsec_v2_contracts import (
+    ContractViolation,
+)
+from .agent_worker_runner import ROUTE_HEALTH_REGISTRY
+from .provider_capabilities import probe_provider_capabilities
+from .model_config import (
+    ModelAgentRole,
+    ModelProviderCapabilityCatalog,
+    ModelProviderCheckRequest,
+    ModelProviderCheckResponse,
+    ModelProviderUpdate,
+    ModelRoleProfileUpdate,
+    model_provider_capability,
+    model_provider_capability_catalog,
+)
+
+
+from .app_helpers import *  # noqa: F403,F405
+from .app_models import *  # noqa: F403,F405
+
+
+def register_model_provider_routes(
+    app: Any,
+    *,
+    _resolve_model_owner: Any,
+    _snapshot_config_before_change: Any,
+    active_model_config_store: Any,
+) -> None:
+    @app.get("/model-provider", response_model=ModelProviderStatusResponse)
+    def model_provider_status(
+        request: Request,
+        owner_user_id: str | None = Query(default=None, max_length=120),
+    ) -> ModelProviderStatusResponse:
+        owner = _resolve_model_owner(request, owner_user_id)
+        try:
+            status = active_model_config_store.get_status(owner=owner)
+            role_profiles = active_model_config_store.list_role_statuses(owner=owner)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        return ModelProviderStatusResponse(model_provider=status, role_profiles=role_profiles)
+    @app.get("/model-provider/capabilities", response_model=ModelProviderCapabilityCatalog)
+    def model_provider_capabilities(
+        request: Request,
+        owner_user_id: str | None = Query(default=None, max_length=120),
+    ) -> ModelProviderCapabilityCatalog:
+        owner = _resolve_model_owner(request, owner_user_id)
+        try:
+            status = active_model_config_store.get_status(owner=owner)
+            role_profiles = active_model_config_store.list_role_statuses(owner=owner)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        return model_provider_capability_catalog(status, role_profiles)
+    @app.get("/model-provider:probe")
+    def probe_model_provider(
+        request: Request,
+        role: str | None = None,
+        owner_user_id: str | None = Query(default=None, max_length=120),
+        timeout_seconds: float = Query(default=5.0, ge=1.0, le=30.0),
+    ) -> dict[str, Any]:
+        owner = _resolve_model_owner(request, owner_user_id)
+        try:
+            if role:
+                status = active_model_config_store.get_role_status(role, owner=owner)
+            else:
+                status = active_model_config_store.get_status(owner=owner)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        snapshot = probe_provider_capabilities(
+            status.model_dump(mode="json"),
+            timeout_seconds=timeout_seconds,
+        )
+        return {"model_provider": status.model_dump(mode="json"), "capabilities": snapshot}
+    @app.get("/model-provider/routes:health")
+    def model_route_health() -> dict[str, Any]:
+        return {
+            "schema_version": "netsec.route_health/1",
+            "routes": ROUTE_HEALTH_REGISTRY.snapshot(),
+        }
+    @app.post("/model-provider:check", response_model=ModelProviderCheckResponse)
+    def check_model_provider(request: ModelProviderCheckRequest) -> ModelProviderCheckResponse:
+        try:
+            if request.role:
+                status = active_model_config_store.get_role_status(request.role, request.model_overrides)
+            else:
+                status = active_model_config_store.get_status(request.model_overrides)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        capability = model_provider_capability(status)
+        response = ModelProviderCheckResponse(model_provider=status, capability=capability, live_probe=request.live_probe)
+        if not request.live_probe:
+            return response
+        if not status.configured:
+            return response.model_copy(
+                update={
+                    "probe_status": "skipped_unconfigured",
+                    "probe_error": "Selected route is not configured; save a local secret or choose a no-key local provider.",
+                }
+            )
+        try:
+            with _temporary_model_provider_environment(active_model_config_store.effective_environment()):
+                result = build_provider(
+                    LLMConfig(
+                        provider=status.provider,
+                        backend=status.backend,
+                        base_url=status.base_url or "",
+                        api_path=status.api_path or "/chat/completions",
+                        model=status.model,
+                        auth_env=status.auth_env or "",
+                    )
+                ).chat(
+                    messages=[
+                        {
+                            "role": "system",
+                            "content": "You are a NetSec Agent model connectivity probe. Reply with compact JSON.",
+                        },
+                        {
+                            "role": "user",
+                            "content": '{"probe":"netsec_model_provider_check","response":"ok"}',
+                        },
+                    ],
+                    tools=_model_provider_probe_tools() if request.include_tools else None,
+                    temperature=0,
+                )
+        except Exception as exc:  # noqa: BLE001 - live provider checks must return safe diagnostics, not crash UI.
+            return response.model_copy(
+                update={
+                    "probe_status": "failed",
+                    "probe_error_type": type(exc).__name__,
+                    "probe_error": str(exc)[:800],
+                }
+            )
+        return response.model_copy(
+            update={
+                "probe_status": "ok",
+                "usage": usage_from_result(result),
+                "route_metadata": llm_route_metadata(result),
+            }
+        )
+    @app.put("/model-provider", response_model=ModelProviderStatusResponse)
+    def update_model_provider(
+        request: Request,
+        body: ModelProviderUpdateRequest,
+    ) -> ModelProviderStatusResponse:
+        owner = _resolve_model_owner(request)
+        _snapshot_config_before_change()
+        try:
+            status = active_model_config_store.update(
+                ModelProviderUpdate.model_validate(body.model_dump()),
+                owner=owner,
+            )
+            role_profiles = active_model_config_store.list_role_statuses(owner=owner)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        return ModelProviderStatusResponse(model_provider=status, role_profiles=role_profiles)
+    @app.put("/model-provider/roles/{role}", response_model=ModelRoleProfileStatusResponse)
+    def update_model_role_profile(
+        role: ModelAgentRole,
+        request: ModelRoleProfileUpdateRequest,
+    ) -> ModelRoleProfileStatusResponse:
+        try:
+            role_profile = active_model_config_store.update_role_profile(
+                role,
+                ModelRoleProfileUpdate.model_validate(request.model_dump()),
+            )
+            status = active_model_config_store.get_status()
+            role_profiles = active_model_config_store.list_role_statuses()
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        return ModelRoleProfileStatusResponse(
+            model_provider=status,
+            role_profile=role_profile,
+            role_profiles=role_profiles,
+        )

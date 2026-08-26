@@ -622,6 +622,7 @@ __all__ = [
     '_MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS',
     '_system_status_recommended_actions',
     '_install_hint_for_system_tool',
+    '_model_provider_probe_tools',
 ]
 
 _knowledge_bootstrap_cache: dict[str, tuple[float, tuple[Any, ...]]] = {}
@@ -10382,3 +10383,21 @@ def _install_hint_for_system_tool(binary: str) -> str:
         "nmap": "sudo apt install -y nmap",
     }
     return hints.get(binary, f"Install {binary} and ensure it is visible on PATH.")
+
+def _model_provider_probe_tools() -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": "netsec_probe_noop",
+                "description": "No-op capability probe. Do not call unless the model decides a tool call is needed.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "status": {"type": "string", "description": "Probe status."},
+                    },
+                    "required": ["status"],
+                },
+            },
+        }
+    ]
