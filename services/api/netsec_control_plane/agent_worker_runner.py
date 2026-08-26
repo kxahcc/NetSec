@@ -3945,63 +3945,14 @@ class _TaskToolRuntime:
         self.knowledge_retrieval_guard["rounds_used"] += 1
 
         def _submit_gateway_call() -> Any:
-            if tool_id == "knowledge_search":
-                payload = {
-                    "query": str(arguments.get("query") or ""),
-                    "query_variants": [
-                        str(item)
-                        for item in (arguments.get("query_variants") or [])
-                        if str(item).strip()
-                    ][:4],
-                    "rewrite_reason": str(arguments.get("rewrite_reason") or "")[:500],
-                    "rewrite_mode": str(arguments.get("rewrite_mode") or "auto"),
-                    "authorized_target_terms": list(self.scope.allowed_hosts)[:50],
-                    "max_results": max(1, min(25, int(arguments.get("max_results") or 5))),
-                    "include_untrusted": bool(arguments.get("include_untrusted", True)),
-                    "include_expired": bool(arguments.get("include_expired", False)),
-                }
-                return self.client.post_json("/knowledge:search", payload)
-            if tool_id == "knowledge_get_chunk":
-                source_id = _required_knowledge_argument(arguments, "source_id", tool_id)
-                version = _required_knowledge_argument(arguments, "version", tool_id)
-                chunk_id = _required_knowledge_argument(arguments, "chunk_id", tool_id)
-                return self.client.get_json(
-                    f"/knowledge/chunks/{quote(source_id, safe='')}/{quote(version, safe='')}/{quote(chunk_id, safe='')}"
-                )
-            if tool_id == "knowledge_get_section":
-                source_id = _required_knowledge_argument(arguments, "source_id", tool_id)
-                version = _required_knowledge_argument(arguments, "version", tool_id)
-                parent_section_id = _required_knowledge_argument(arguments, "parent_section_id", tool_id)
-                query = urlencode({"max_chars": max(1, min(200_000, int(arguments.get("max_chars") or 12000)))})
-                return self.client.get_json(
-                    f"/knowledge/sections/{quote(source_id, safe='')}/{quote(version, safe='')}/{quote(parent_section_id, safe='')}?{query}"
-                )
-            if tool_id == "knowledge_graph_expand":
-                payload = {
-                    "entity_ids": list(_strings(arguments.get("entity_ids")))[:20],
-                    "entity_names": list(_strings(arguments.get("entity_names")))[:20],
-                    "relation_types": list(_strings(arguments.get("relation_types")))[:20],
-                    "source_id": str(arguments.get("source_id") or "").strip() or None,
-                    "max_hops": max(1, min(2, int(arguments.get("max_hops") or 1))),
-                    "max_results": max(1, min(200, int(arguments.get("max_results") or 40))),
-                }
-                return self.client.post_json("/knowledge/graph:expand", payload)
-            if tool_id == "knowledge_verify_citation":
-                payload = {
-                    key: _required_knowledge_argument(arguments, key, tool_id)
-                    for key in ("source_id", "version", "chunk_id")
-                }
-                for key in ("content_sha256", "text_sha256"):
-                    value = str(arguments.get(key) or "").strip()
-                    if value:
-                        payload[key] = value
-                return self.client.post_json("/knowledge/citations:verify", payload)
-            if tool_id == "knowledge_get_document_metadata":
-                source_id = _required_knowledge_argument(arguments, "source_id", tool_id)
-                version = str(arguments.get("version") or "").strip()
-                query = f"?{urlencode({'version': version})}" if version else ""
-                return self.client.get_json(f"/knowledge/sources/{quote(source_id, safe='')}/metadata{query}")
-            raise ValueError(f"unsupported knowledge tool {tool_id}")  # pragma: no cover
+            method, path, payload, query_suffix = _knowledge_gateway_request(
+                tool_id,
+                arguments,
+                list(self.scope.allowed_hosts),
+            )
+            if method == "POST":
+                return self.client.post_json(path + query_suffix, payload or {})
+            return self.client.get_json(path + query_suffix)
 
         timeout_seconds = float(self.knowledge_retrieval_guard["timeout_seconds"])
         executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-knowledge-gateway")
@@ -11052,6 +11003,81 @@ def _canonical_knowledge_tool_id(tool_id: str) -> str:
         "knowledge.verify_citation": "knowledge_verify_citation",
         "knowledge.get_document_metadata": "knowledge_get_document_metadata",
     }.get(tool_id, tool_id)
+
+
+def _knowledge_gateway_request(
+    tool_id: str,
+    arguments: dict[str, Any],
+    allowed_hosts: list[str] | tuple[str, ...],
+) -> tuple[str, str, dict[str, Any] | None, str]:
+    """Build the Knowledge Gateway HTTP request for a knowledge tool.
+
+    Returns ``(method, path, json_payload, query_suffix)`` so every knowledge
+    tool shares one dispatch path instead of repeated per-tool branches.
+    """
+    if tool_id == "knowledge_search":
+        payload = {
+            "query": str(arguments.get("query") or ""),
+            "query_variants": [
+                str(item)
+                for item in (arguments.get("query_variants") or [])
+                if str(item).strip()
+            ][:4],
+            "rewrite_reason": str(arguments.get("rewrite_reason") or "")[:500],
+            "rewrite_mode": str(arguments.get("rewrite_mode") or "auto"),
+            "authorized_target_terms": list(allowed_hosts)[:50],
+            "max_results": max(1, min(25, int(arguments.get("max_results") or 5))),
+            "include_untrusted": bool(arguments.get("include_untrusted", True)),
+            "include_expired": bool(arguments.get("include_expired", False)),
+        }
+        return "POST", "/knowledge:search", payload, ""
+    if tool_id == "knowledge_get_chunk":
+        source_id = _required_knowledge_argument(arguments, "source_id", tool_id)
+        version = _required_knowledge_argument(arguments, "version", tool_id)
+        chunk_id = _required_knowledge_argument(arguments, "chunk_id", tool_id)
+        return (
+            "GET",
+            f"/knowledge/chunks/{quote(source_id, safe='')}/{quote(version, safe='')}/{quote(chunk_id, safe='')}",
+            None,
+            "",
+        )
+    if tool_id == "knowledge_get_section":
+        source_id = _required_knowledge_argument(arguments, "source_id", tool_id)
+        version = _required_knowledge_argument(arguments, "version", tool_id)
+        parent_section_id = _required_knowledge_argument(arguments, "parent_section_id", tool_id)
+        query = urlencode({"max_chars": max(1, min(200_000, int(arguments.get("max_chars") or 12000)))})
+        return (
+            "GET",
+            f"/knowledge/sections/{quote(source_id, safe='')}/{quote(version, safe='')}/{quote(parent_section_id, safe='')}",
+            None,
+            f"?{query}",
+        )
+    if tool_id == "knowledge_graph_expand":
+        payload = {
+            "entity_ids": list(_strings(arguments.get("entity_ids")))[:20],
+            "entity_names": list(_strings(arguments.get("entity_names")))[:20],
+            "relation_types": list(_strings(arguments.get("relation_types")))[:20],
+            "source_id": str(arguments.get("source_id") or "").strip() or None,
+            "max_hops": max(1, min(2, int(arguments.get("max_hops") or 1))),
+            "max_results": max(1, min(200, int(arguments.get("max_results") or 40))),
+        }
+        return "POST", "/knowledge/graph:expand", payload, ""
+    if tool_id == "knowledge_verify_citation":
+        payload = {
+            key: _required_knowledge_argument(arguments, key, tool_id)
+            for key in ("source_id", "version", "chunk_id")
+        }
+        for key in ("content_sha256", "text_sha256"):
+            value = str(arguments.get(key) or "").strip()
+            if value:
+                payload[key] = value
+        return "POST", "/knowledge/citations:verify", payload, ""
+    if tool_id == "knowledge_get_document_metadata":
+        source_id = _required_knowledge_argument(arguments, "source_id", tool_id)
+        version = str(arguments.get("version") or "").strip()
+        query = f"?{urlencode({'version': version})}" if version else ""
+        return "GET", f"/knowledge/sources/{quote(source_id, safe='')}/metadata", None, query
+    raise ValueError(f"unsupported knowledge tool {tool_id}")
 
 
 def _required_knowledge_argument(arguments: dict[str, Any], name: str, tool_id: str) -> str:
