@@ -146,6 +146,7 @@ from .agent_framework_bridge import (
 )
 
 from .agent_graph import AgentGraphSnapshot
+from .costing import estimate_llm_cost
 from .agent_runtime import (
     AgentRuntimeSnapshot,
     AgentRuntimeTask,
@@ -637,6 +638,11 @@ __all__ = [
     '_load_json_object_from_model_content',
     '_require_configured_model_role',
     '_agent_is_descendant',
+    '_engagement_run_analytics_payload',
+    '_passive_discovery_bootstrap_lock',
+    '_passive_discovery_graph_continue_last',
+    '_PASSIVE_DISCOVERY_GRAPH_CONTINUE_COOLDOWN_SECONDS',
+    '_ANALYTICS_STAGE_KINDS',
 ]
 
 _knowledge_bootstrap_cache: dict[str, tuple[float, tuple[Any, ...]]] = {}
@@ -10603,3 +10609,465 @@ def _agent_is_descendant(graph: AgentGraphSnapshot, ancestor_id: str, agent_id: 
             return True
         current = next((item for item in graph.agents if item.agent_id == current.parent_id), None)
     return False
+
+def _engagement_run_analytics_payload(
+    events: tuple[AgentEvent, ...],
+    *,
+    stage: str = "all",
+) -> dict[str, Any]:
+    """Aggregate per-worker-kind runtime cost/progress from durable events."""
+
+    tasks: dict[str, dict[str, Any]] = {}
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "agent_runtime.task_created":
+            raw = payload.get("task") if isinstance(payload.get("task"), dict) else payload
+            task_id = str(raw.get("task_id") or "")
+            if not task_id:
+                continue
+            tasks.setdefault(
+                task_id,
+                {
+                    "task_id": task_id,
+                    "worker_kind": str(raw.get("worker_kind") or "unknown"),
+                    "agent_role": str(raw.get("agent_role") or ""),
+                    "status": "",
+                    "tool_call_count": 0,
+                    "total_tokens": 0,
+                    "latency_ms": 0,
+                    "envelope_count": 0,
+                    "blocker_count": 0,
+                },
+            )
+        elif event.event_type == "agent_runtime.worker_reported":
+            task_id = str(payload.get("task_id") or "")
+            if not task_id:
+                continue
+            row = tasks.setdefault(
+                task_id,
+                {
+                    "task_id": task_id,
+                    "worker_kind": "unknown",
+                    "agent_role": "",
+                    "status": "",
+                    "tool_call_count": 0,
+                    "total_tokens": 0,
+                    "latency_ms": 0,
+                    "envelope_count": 0,
+                    "blocker_count": 0,
+                },
+            )
+            row["status"] = str(payload.get("status") or row.get("status") or "")
+            metrics = payload.get("metrics") if isinstance(payload.get("metrics"), dict) else {}
+            for key in ("tool_call_count", "total_tokens", "latency_ms", "envelope_count"):
+                row[key] = int(row.get(key) or 0) + int(metrics.get(key) or 0)
+            row["blocker_count"] = int(row.get("blocker_count") or 0) + len(
+                tuple(payload.get("blockers") or ())
+            )
+
+    by_kind: dict[str, dict[str, Any]] = {}
+    for row in tasks.values():
+        kind = str(row.get("worker_kind") or "unknown")
+        bucket = by_kind.setdefault(
+            kind,
+            {
+                "worker_kind": kind,
+                "task_count": 0,
+                "completed": 0,
+                "failed": 0,
+                "blocked": 0,
+                "other": 0,
+                "tool_call_count": 0,
+                "total_tokens": 0,
+                "cached_prompt_tokens": 0,
+                "uncached_prompt_tokens": 0,
+                "cache_hit_rate": 0.0,
+                "latency_ms": 0,
+                "envelope_count": 0,
+                "blocker_count": 0,
+            },
+        )
+        bucket["task_count"] += 1
+        status = str(row.get("status") or "")
+        if status == "completed":
+            bucket["completed"] += 1
+        elif status == "failed":
+            bucket["failed"] += 1
+        elif status == "blocked":
+            bucket["blocked"] += 1
+        else:
+            bucket["other"] += 1
+        for key in ("tool_call_count", "total_tokens", "latency_ms", "envelope_count"):
+            bucket[key] += int(row.get(key) or 0)
+        bucket["blocker_count"] += int(row.get("blocker_count") or 0)
+
+    # Enrich per-kind cost/progress from durable model-call and tool-call
+    # events. worker_reported metrics are optional and were frequently absent,
+    # leaving the task table with zero tokens/tools while the LLM summary had
+    # real numbers.
+    tool_call_counts: dict[str, int] = {}
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "agent_runtime.model_call_completed":
+            kind = str(payload.get("worker_kind") or "unknown")
+            bucket = by_kind.setdefault(
+                kind,
+                {
+                    "worker_kind": kind,
+                    "task_count": 0,
+                    "completed": 0,
+                    "failed": 0,
+                    "blocked": 0,
+                    "other": 0,
+                    "tool_call_count": 0,
+                    "total_tokens": 0,
+                    "cached_prompt_tokens": 0,
+                    "uncached_prompt_tokens": 0,
+                    "cache_hit_rate": 0.0,
+                    "latency_ms": 0,
+                    "envelope_count": 0,
+                    "blocker_count": 0,
+                },
+            )
+            usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+            bucket["total_tokens"] += int(usage.get("total_tokens") or 0) or (
+                int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0)
+            )
+            bucket["cached_prompt_tokens"] += int(usage.get("cached_prompt_tokens") or 0)
+            bucket["uncached_prompt_tokens"] += int(usage.get("uncached_prompt_tokens") or 0)
+            bucket["latency_ms"] += int(payload.get("duration_ms") or 0)
+        elif event.event_type == "agent_runtime.tool_call_started":
+            task_id = str(payload.get("task_id") or "")
+            kind = str((tasks.get(task_id) or {}).get("worker_kind") or payload.get("worker_kind") or "unknown")
+            tool_call_counts[kind] = tool_call_counts.get(kind, 0) + 1
+    for kind, count in tool_call_counts.items():
+        bucket = by_kind.setdefault(
+            kind,
+            {
+                "worker_kind": kind,
+                "task_count": 0,
+                "completed": 0,
+                "failed": 0,
+                "blocked": 0,
+                "other": 0,
+                "tool_call_count": 0,
+                "total_tokens": 0,
+                "cached_prompt_tokens": 0,
+                "uncached_prompt_tokens": 0,
+                "cache_hit_rate": 0.0,
+                "latency_ms": 0,
+                "envelope_count": 0,
+                "blocker_count": 0,
+            },
+        )
+        bucket["tool_call_count"] += count
+    for bucket in by_kind.values():
+        cached_total = int(bucket.get("cached_prompt_tokens") or 0)
+        uncached_total = int(bucket.get("uncached_prompt_tokens") or 0)
+        if cached_total + uncached_total > 0:
+            bucket["cache_hit_rate"] = round(cached_total / (cached_total + uncached_total), 4)
+
+    stage_groups = {
+        "stage1_asm": {
+            "passive_recon",
+            "dns_ownership",
+            "web_surface",
+            "technology_waf",
+            "safe_validation",
+            "attack_correlator",
+        },
+        "stage2_host": {"host_pentest", "supervisor", "subagent"},
+        "knowledge_skill_evidence": {
+            "knowledge_retriever",
+            "skill_loader",
+            "skill_distiller",
+            "skill_reviewer",
+            "evidence_judge",
+        },
+    }
+    by_stage: list[dict[str, Any]] = []
+    for stage_name, kinds in stage_groups.items():
+        bucket: dict[str, Any] = {
+            "stage": stage_name,
+            "worker_kinds": sorted(kinds),
+            "task_count": 0,
+            "completed": 0,
+            "failed": 0,
+            "blocked": 0,
+            "tool_call_count": 0,
+            "total_tokens": 0,
+            "latency_ms": 0,
+            "envelope_count": 0,
+            "blocker_count": 0,
+        }
+        for kind in kinds:
+            row = by_kind.get(kind)
+            if row is None:
+                continue
+            for key in ("task_count", "completed", "failed", "blocked", "tool_call_count", "total_tokens", "latency_ms", "envelope_count", "blocker_count"):
+                bucket[key] += int(row.get(key) or 0)
+        if bucket["task_count"]:
+            by_stage.append(bucket)
+
+    totals: dict[str, Any] = {
+        "task_count": len(tasks),
+        "completed": 0,
+        "failed": 0,
+        "blocked": 0,
+        "tool_call_count": 0,
+        "total_tokens": 0,
+        "latency_ms": 0,
+        "envelope_count": 0,
+        "blocker_count": 0,
+    }
+    for bucket in by_kind.values():
+        for key in ("completed", "failed", "blocked", "tool_call_count", "total_tokens", "latency_ms", "envelope_count", "blocker_count"):
+            totals[key] += int(bucket.get(key) or 0)
+
+    model_totals: dict[str, Any] = {
+        "model_call_count": 0,
+        "completed_calls": 0,
+        "failed_calls": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "cached_prompt_tokens": 0,
+        "uncached_prompt_tokens": 0,
+        "cache_hit_rate": 0.0,
+        "duration_ms": 0,
+        "estimated_cost_usd": 0.0,
+    }
+    by_provider: dict[str, dict[str, Any]] = {}
+    by_llm_worker_kind: dict[str, dict[str, Any]] = {}
+    by_model: dict[str, dict[str, Any]] = {}
+    by_day: dict[str, dict[str, Any]] = {}
+    by_hour: dict[str, dict[str, Any]] = {}
+    for event in events:
+        if event.event_type not in {
+            "agent_runtime.model_call_completed",
+            "agent_runtime.model_call_failed",
+        }:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        status = "completed" if event.event_type == "agent_runtime.model_call_completed" else "failed"
+        provider = str(payload.get("provider") or "unknown")
+        model = str(payload.get("model") or "unknown")
+        worker_kind = str(payload.get("worker_kind") or "unknown")
+        if stage != "all" and worker_kind not in _ANALYTICS_STAGE_KINDS.get(stage, set()):
+            continue
+        usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+        total = max(0, int(usage.get("total_tokens") or 0)) or (
+            max(0, int(usage.get("prompt_tokens") or 0)) + max(0, int(usage.get("completion_tokens") or 0))
+        )
+        prompt = max(0, int(usage.get("prompt_tokens") or 0))
+        completion = max(0, int(usage.get("completion_tokens") or 0))
+        cached = max(0, int(usage.get("cached_prompt_tokens") or 0))
+        uncached = max(0, int(usage.get("uncached_prompt_tokens") or 0))
+        duration = max(0, int(payload.get("duration_ms") or 0))
+        for bucket in (model_totals,):
+            bucket["model_call_count"] += 1
+            bucket[f"{status}_calls"] += 1
+            bucket["prompt_tokens"] += prompt
+            bucket["completion_tokens"] += completion
+            bucket["total_tokens"] += total
+            bucket["cached_prompt_tokens"] += cached
+            bucket["uncached_prompt_tokens"] += uncached
+            bucket["duration_ms"] += duration
+        route = f"{provider}/{model}"
+        provider_bucket = by_provider.setdefault(
+            route,
+            {
+                "route": route,
+                "provider": provider,
+                "model": model,
+                "model_call_count": 0,
+                "completed_calls": 0,
+                "failed_calls": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cached_prompt_tokens": 0,
+                "uncached_prompt_tokens": 0,
+                "cache_hit_rate": 0.0,
+                "duration_ms": 0,
+                "estimated_cost_usd": 0.0,
+                "worker_kinds": [],
+            },
+        )
+        kind_bucket = by_llm_worker_kind.setdefault(
+            worker_kind,
+            {
+                "worker_kind": worker_kind,
+                "model_call_count": 0,
+                "completed_calls": 0,
+                "failed_calls": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cached_prompt_tokens": 0,
+                "uncached_prompt_tokens": 0,
+                "cache_hit_rate": 0.0,
+                "duration_ms": 0,
+                "estimated_cost_usd": 0.0,
+            },
+        )
+        model_bucket = by_model.setdefault(
+            model,
+            {
+                "model": model,
+                "provider": provider,
+                "model_call_count": 0,
+                "completed_calls": 0,
+                "failed_calls": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cached_prompt_tokens": 0,
+                "uncached_prompt_tokens": 0,
+                "cache_hit_rate": 0.0,
+                "duration_ms": 0,
+                "estimated_cost_usd": 0.0,
+                "worker_kinds": [],
+            },
+        )
+        cost_usd = estimate_llm_cost(provider, model, prompt, completion, cached_tokens=cached)
+        for bucket in (provider_bucket, kind_bucket):
+            bucket["model_call_count"] += 1
+            bucket[f"{status}_calls"] += 1
+            bucket["prompt_tokens"] += prompt
+            bucket["completion_tokens"] += completion
+            bucket["total_tokens"] += total
+            bucket["cached_prompt_tokens"] += cached
+            bucket["uncached_prompt_tokens"] += uncached
+            bucket["duration_ms"] += duration
+            bucket["estimated_cost_usd"] = round(float(bucket["estimated_cost_usd"]) + cost_usd, 6)
+        for bucket in (model_bucket,):
+            bucket["model_call_count"] += 1
+            bucket[f"{status}_calls"] += 1
+            bucket["prompt_tokens"] += prompt
+            bucket["completion_tokens"] += completion
+            bucket["total_tokens"] += total
+            bucket["cached_prompt_tokens"] += cached
+            bucket["uncached_prompt_tokens"] += uncached
+            bucket["duration_ms"] += duration
+            bucket["estimated_cost_usd"] = round(float(bucket["estimated_cost_usd"]) + cost_usd, 6)
+        for bucket in (provider_bucket, model_bucket):
+            if worker_kind not in bucket["worker_kinds"]:
+                bucket["worker_kinds"].append(worker_kind)
+        model_totals["estimated_cost_usd"] = round(
+            float(model_totals["estimated_cost_usd"]) + cost_usd,
+            6,
+        )
+        created = getattr(event, "created_at", None)
+        if created is not None:
+            day_key = created.strftime("%Y-%m-%d")
+            hour_key = created.strftime("%Y-%m-%d %H:00")
+            for key, buckets in ((day_key, by_day), (hour_key, by_hour)):
+                bucket = buckets.setdefault(
+                    key,
+                    {
+                        "period": key,
+                        "model_call_count": 0,
+                        "completed_calls": 0,
+                        "failed_calls": 0,
+                        "prompt_tokens": 0,
+                        "completion_tokens": 0,
+                        "total_tokens": 0,
+                        "cached_prompt_tokens": 0,
+                        "uncached_prompt_tokens": 0,
+                        "duration_ms": 0,
+                        "estimated_cost_usd": 0.0,
+                        "worker_kinds": [],
+                    },
+                )
+                bucket["model_call_count"] += 1
+                bucket[f"{status}_calls"] += 1
+                bucket["prompt_tokens"] += prompt
+                bucket["completion_tokens"] += completion
+                bucket["total_tokens"] += total
+                bucket["cached_prompt_tokens"] += cached
+                bucket["uncached_prompt_tokens"] += uncached
+                bucket["duration_ms"] += duration
+                bucket["estimated_cost_usd"] = round(
+                    float(bucket["estimated_cost_usd"]) + cost_usd,
+                    6,
+                )
+                if worker_kind not in bucket["worker_kinds"]:
+                    bucket["worker_kinds"].append(worker_kind)
+    for bucket in (model_totals, *by_provider.values(), *by_llm_worker_kind.values(), *by_model.values(), *by_day.values(), *by_hour.values()):
+        cached_total = int(bucket.get("cached_prompt_tokens") or 0)
+        uncached_total = int(bucket.get("uncached_prompt_tokens") or 0)
+        if cached_total + uncached_total > 0:
+            bucket["cache_hit_rate"] = round(cached_total / (cached_total + uncached_total), 4)
+    tool_costs: dict[str, dict[str, Any]] = {}
+    for event in events:
+        if not str(event.event_type or "").startswith(
+            ("agent_worker.tool_call_", "agent_runtime.tool_call_")
+        ):
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        tool_id = str(payload.get("tool_id") or payload.get("tool") or "unknown")
+        status = str(payload.get("status") or "completed")
+        duration_ms = max(0, int(payload.get("duration_ms") or 0))
+        task_id = str(payload.get("task_id") or "")
+        worker_kind = str(
+            payload.get("worker_kind")
+            or ((tasks.get(task_id) or {}).get("worker_kind") if task_id else "")
+            or "unknown"
+        )
+        if stage != "all" and worker_kind not in _ANALYTICS_STAGE_KINDS.get(stage, set()):
+            continue
+        row = tool_costs.setdefault(
+            tool_id,
+            {
+                "tool_id": tool_id,
+                "call_count": 0,
+                "completed": 0,
+                "failed": 0,
+                "waiting_user": 0,
+                "total_duration_ms": 0,
+                "avg_duration_ms": 0.0,
+                "success_rate": 0.0,
+                "worker_kinds": [],
+            },
+        )
+        if worker_kind not in row["worker_kinds"]:
+            row["worker_kinds"].append(worker_kind)
+        row["call_count"] += 1
+        row["total_duration_ms"] += duration_ms
+        if status == "completed":
+            row["completed"] += 1
+        elif status == "failed":
+            row["failed"] += 1
+        elif status == "waiting_user":
+            row["waiting_user"] += 1
+    for row in tool_costs.values():
+        row["avg_duration_ms"] = round(row["total_duration_ms"] / max(1, row["call_count"]), 1)
+        row["success_rate"] = round(row["completed"] / max(1, row["call_count"]), 3)
+    return {
+        "schema_version": "netsec.run_analytics/1",
+        "task_count": len(tasks),
+        "by_worker_kind": sorted(by_kind.values(), key=lambda row: -int(row.get("task_count") or 0)),
+        "by_stage": by_stage,
+        "totals": totals,
+        "llm_usage": {
+            **model_totals,
+            "by_provider": sorted(by_provider.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
+            "by_worker_kind": sorted(by_llm_worker_kind.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
+            "by_model": sorted(by_model.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
+            "by_day": sorted(by_day.values(), key=lambda row: str(row.get("period") or "")),
+            "by_hour": sorted(by_hour.values(), key=lambda row: str(row.get("period") or "")),
+        },
+        "tool_costs": sorted(tool_costs.values(), key=lambda row: -int(row.get("total_duration_ms") or 0)),
+    }
+
+_passive_discovery_bootstrap_lock = threading.Lock()
+
+_passive_discovery_graph_continue_last: dict[str, float] = {}
+
+_PASSIVE_DISCOVERY_GRAPH_CONTINUE_COOLDOWN_SECONDS = 60.0
+
+_ANALYTICS_STAGE_KINDS: dict[str, set[str]] = {
+    "stage1_asm": {"passive_recon", "dns_ownership", "web_surface", "technology_waf", "safe_validation", "attack_correlator"},
+    "stage2_host": {"host_pentest", "supervisor", "subagent"},
+}

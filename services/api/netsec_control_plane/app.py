@@ -10,7 +10,6 @@ import re
 import threading
 import time
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
@@ -22,9 +21,7 @@ from uuid import uuid4
 from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from fastapi.responses import PlainTextResponse
 from fastapi.responses import RedirectResponse
-from fastapi.responses import StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from agent.core.config import apply_network_context_environment, apply_runtime_environment, load_app_config
@@ -115,19 +112,14 @@ from netsec_v2_contracts import (
     MissionStatus,
     MissionType,
     RelationType,
-    ToolResourceReadRequest,
-    ToolResourceReadResponse,
     TargetBinding,
     WebSurface,
     normalize_risk_mode,
-    require_asset_approved,
-    require_quota_available,
 )
 from netsec_web_intel_agent import DiscoveredAsset
 from netsec_web_intel_agent import (
     LocalPassiveCommandRunner,
     PassiveDiscoveryProfile,
-    PassiveDiscoveryWorker,
     LocalWebSurfaceCommandRunner,
     WebSurfaceArtifactStore,
     WebSurfaceProbeProfile,
@@ -178,12 +170,9 @@ from .http_exchanges import HttpExchangeStore
 from .attack_chains import (
     AttackChainAdvanceRequest,
     advance_attack_chain as advance_attack_chain_execution,
-    build_attack_chains_from_events,
     materialize_attack_chains,
     orchestrate_attack_chains,
 )
-from .conformance import ConformanceReportResponse, build_conformance_report
-from .costing import estimate_llm_cost
 from .external_policy import load_model_pricing
 from .conversation_memory import (
     ConversationMemoryQuery,
@@ -191,7 +180,6 @@ from .conversation_memory import (
     build_conversation_memory_snapshot,
 )
 from .context_planner import _required_tool_ids
-from .engagements import EngagementCreateRequest
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .hooks import HookRegistry, dispatch_hooks
 from .schedules import ScheduleRegistry
@@ -207,7 +195,6 @@ from .retention import RetentionPolicy, run_retention
 from .config_audit import ConfigSnapshotStore
 from .auth import auth_required, auth_role, auth_token, authenticate, is_loopback_host, origin_allowed
 from .playbooks import PlaybookRegistry
-from .span_tree import build_span_tree, filter_span_tree
 
 
 from .host_evidence import (
@@ -215,7 +202,7 @@ from .host_evidence import (
     sync_host_run_evidence,
 )
 from .host_scheduler import GraphHostRunExecutor, HostRunExecutor, HostRunScheduler
-from .localization import ResponseLanguage, normalize_response_language
+from .localization import ResponseLanguage
 from .local_model_discovery import discover_local_openai_compatible_endpoints
 from .project_memory import (
     LocalProjectMemoryStore,
@@ -241,7 +228,6 @@ from .mcp_config import (
     LocalMCPConnectorConfigStore,
 )
 from .mcp_probe import (
-    DEFAULT_MCP_PROTOCOL_VERSION,
     DefaultMCPConnectorProber,
     MCPConnectorProber,
 )
@@ -282,11 +268,9 @@ from .reporting import (
     build_deterministic_narrative,
     build_engagement_report,
     create_report_draft,
-    markdown_report_filename,
     report_lifecycle_revision,
     transition_report,
 )
-from .resource_reader import read_engagement_resource, resource_read_audit_payload
 from .runtime_status import control_plane_contract, database_runtime_status
 from .server import ServerSettings, require_safe_bind, resolve_server_settings_paths
 from .system_config import (
@@ -309,19 +293,12 @@ from .canary_validation import (
 )
 from .web_traffic import (
     WebTrafficStore,
-    url_allowed_by_scope,
 )
 from .poc_contracts import (
     PoCStore,
 )
 from .browser_sessions import (
     BrowserSessionStore,
-)
-from .evidence_diff import (
-    EvidenceDiffCompareRequest,
-    EvidenceDiffRecheckRequest,
-    compare_response_snapshots,
-    recheck_artifact,
 )
 from .action_governance import (
     ActionGovernanceStore,
@@ -331,49 +308,26 @@ from .cve_intel import (
 )
 from .zap_bridge import (
     ZapApiClient,
-    ZapFindingsRequest,
-    ZapScanRequest,
-    normalize_zap_alerts,
-    wait_hint,
-    zap_scan_id,
-    zap_status_percent,
 )
 from .api_contracts import (
     ApiContractStore,
 )
-from .payload_generator import (
-    PayloadRequest,
-    PayloadResponse,
-    generate_payloads,
-)
-from .secret_scan import (
-    SecretScanRequest,
-    SecretScanResponse,
-    scan_artifact_path,
-)
 from .proxy_bridge import (
-    ProxyActionRequest,
-    ProxySession,
     ProxySessionStore,
-    ProxyStartRequest,
 )
 from .stage_gates import (
     StageGateStore,
 )
 from .roe import (
-    RoECreateRequest,
     RoEStore,
 )
 from .capability_telemetry import CapabilityTelemetryStore
-from .channel_graph import build_channel_graph
 from .learning_loop import (
     LearningLoopStore,
     build_learning_recommendations,
 )
 from .subagent_consistency import (
-    AgentConsistencyReport,
     AgentConsistencyStore,
-    check_agent_consistency,
 )
 from .spa_snapshot import (
     SpaSnapshotStore,
@@ -460,6 +414,10 @@ from .route_engagements_agent_context import register_engagement_agent_context_r
 from .route_engagements_channel_journal import register_engagement_channel_journal_routes
 from .route_engagements_canaries import register_engagement_canary_routes
 from .route_engagements_stage_gates import register_engagement_stage_gate_routes
+from .route_engagements_assets import register_engagement_asset_routes
+from .route_engagements_reports import register_engagement_report_routes
+from .route_engagements_zap_proxy import register_engagement_zap_proxy_routes
+from .route_engagements_misc import register_engagement_misc_routes
 
 logger = logging.getLogger("netsec.control_plane")
 
@@ -559,465 +517,10 @@ def _coerce_web_surface_service_observations(
     return raw_assessment
 
 
-_ANALYTICS_STAGE_KINDS: dict[str, set[str]] = {
-    "stage1_asm": {"passive_recon", "dns_ownership", "web_surface", "technology_waf", "safe_validation", "attack_correlator"},
-    "stage2_host": {"host_pentest", "supervisor", "subagent"},
-}
 
 
-def _engagement_run_analytics_payload(
-    events: tuple[AgentEvent, ...],
-    *,
-    stage: str = "all",
-) -> dict[str, Any]:
-    """Aggregate per-worker-kind runtime cost/progress from durable events."""
-
-    tasks: dict[str, dict[str, Any]] = {}
-    for event in events:
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        if event.event_type == "agent_runtime.task_created":
-            raw = payload.get("task") if isinstance(payload.get("task"), dict) else payload
-            task_id = str(raw.get("task_id") or "")
-            if not task_id:
-                continue
-            tasks.setdefault(
-                task_id,
-                {
-                    "task_id": task_id,
-                    "worker_kind": str(raw.get("worker_kind") or "unknown"),
-                    "agent_role": str(raw.get("agent_role") or ""),
-                    "status": "",
-                    "tool_call_count": 0,
-                    "total_tokens": 0,
-                    "latency_ms": 0,
-                    "envelope_count": 0,
-                    "blocker_count": 0,
-                },
-            )
-        elif event.event_type == "agent_runtime.worker_reported":
-            task_id = str(payload.get("task_id") or "")
-            if not task_id:
-                continue
-            row = tasks.setdefault(
-                task_id,
-                {
-                    "task_id": task_id,
-                    "worker_kind": "unknown",
-                    "agent_role": "",
-                    "status": "",
-                    "tool_call_count": 0,
-                    "total_tokens": 0,
-                    "latency_ms": 0,
-                    "envelope_count": 0,
-                    "blocker_count": 0,
-                },
-            )
-            row["status"] = str(payload.get("status") or row.get("status") or "")
-            metrics = payload.get("metrics") if isinstance(payload.get("metrics"), dict) else {}
-            for key in ("tool_call_count", "total_tokens", "latency_ms", "envelope_count"):
-                row[key] = int(row.get(key) or 0) + int(metrics.get(key) or 0)
-            row["blocker_count"] = int(row.get("blocker_count") or 0) + len(
-                tuple(payload.get("blockers") or ())
-            )
-
-    by_kind: dict[str, dict[str, Any]] = {}
-    for row in tasks.values():
-        kind = str(row.get("worker_kind") or "unknown")
-        bucket = by_kind.setdefault(
-            kind,
-            {
-                "worker_kind": kind,
-                "task_count": 0,
-                "completed": 0,
-                "failed": 0,
-                "blocked": 0,
-                "other": 0,
-                "tool_call_count": 0,
-                "total_tokens": 0,
-                "cached_prompt_tokens": 0,
-                "uncached_prompt_tokens": 0,
-                "cache_hit_rate": 0.0,
-                "latency_ms": 0,
-                "envelope_count": 0,
-                "blocker_count": 0,
-            },
-        )
-        bucket["task_count"] += 1
-        status = str(row.get("status") or "")
-        if status == "completed":
-            bucket["completed"] += 1
-        elif status == "failed":
-            bucket["failed"] += 1
-        elif status == "blocked":
-            bucket["blocked"] += 1
-        else:
-            bucket["other"] += 1
-        for key in ("tool_call_count", "total_tokens", "latency_ms", "envelope_count"):
-            bucket[key] += int(row.get(key) or 0)
-        bucket["blocker_count"] += int(row.get("blocker_count") or 0)
-
-    # Enrich per-kind cost/progress from durable model-call and tool-call
-    # events. worker_reported metrics are optional and were frequently absent,
-    # leaving the task table with zero tokens/tools while the LLM summary had
-    # real numbers.
-    tool_call_counts: dict[str, int] = {}
-    for event in events:
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        if event.event_type == "agent_runtime.model_call_completed":
-            kind = str(payload.get("worker_kind") or "unknown")
-            bucket = by_kind.setdefault(
-                kind,
-                {
-                    "worker_kind": kind,
-                    "task_count": 0,
-                    "completed": 0,
-                    "failed": 0,
-                    "blocked": 0,
-                    "other": 0,
-                    "tool_call_count": 0,
-                    "total_tokens": 0,
-                    "cached_prompt_tokens": 0,
-                    "uncached_prompt_tokens": 0,
-                    "cache_hit_rate": 0.0,
-                    "latency_ms": 0,
-                    "envelope_count": 0,
-                    "blocker_count": 0,
-                },
-            )
-            usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
-            bucket["total_tokens"] += int(usage.get("total_tokens") or 0) or (
-                int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0)
-            )
-            bucket["cached_prompt_tokens"] += int(usage.get("cached_prompt_tokens") or 0)
-            bucket["uncached_prompt_tokens"] += int(usage.get("uncached_prompt_tokens") or 0)
-            bucket["latency_ms"] += int(payload.get("duration_ms") or 0)
-        elif event.event_type == "agent_runtime.tool_call_started":
-            task_id = str(payload.get("task_id") or "")
-            kind = str((tasks.get(task_id) or {}).get("worker_kind") or payload.get("worker_kind") or "unknown")
-            tool_call_counts[kind] = tool_call_counts.get(kind, 0) + 1
-    for kind, count in tool_call_counts.items():
-        bucket = by_kind.setdefault(
-            kind,
-            {
-                "worker_kind": kind,
-                "task_count": 0,
-                "completed": 0,
-                "failed": 0,
-                "blocked": 0,
-                "other": 0,
-                "tool_call_count": 0,
-                "total_tokens": 0,
-                "cached_prompt_tokens": 0,
-                "uncached_prompt_tokens": 0,
-                "cache_hit_rate": 0.0,
-                "latency_ms": 0,
-                "envelope_count": 0,
-                "blocker_count": 0,
-            },
-        )
-        bucket["tool_call_count"] += count
-    for bucket in by_kind.values():
-        cached_total = int(bucket.get("cached_prompt_tokens") or 0)
-        uncached_total = int(bucket.get("uncached_prompt_tokens") or 0)
-        if cached_total + uncached_total > 0:
-            bucket["cache_hit_rate"] = round(cached_total / (cached_total + uncached_total), 4)
-
-    stage_groups = {
-        "stage1_asm": {
-            "passive_recon",
-            "dns_ownership",
-            "web_surface",
-            "technology_waf",
-            "safe_validation",
-            "attack_correlator",
-        },
-        "stage2_host": {"host_pentest", "supervisor", "subagent"},
-        "knowledge_skill_evidence": {
-            "knowledge_retriever",
-            "skill_loader",
-            "skill_distiller",
-            "skill_reviewer",
-            "evidence_judge",
-        },
-    }
-    by_stage: list[dict[str, Any]] = []
-    for stage_name, kinds in stage_groups.items():
-        bucket: dict[str, Any] = {
-            "stage": stage_name,
-            "worker_kinds": sorted(kinds),
-            "task_count": 0,
-            "completed": 0,
-            "failed": 0,
-            "blocked": 0,
-            "tool_call_count": 0,
-            "total_tokens": 0,
-            "latency_ms": 0,
-            "envelope_count": 0,
-            "blocker_count": 0,
-        }
-        for kind in kinds:
-            row = by_kind.get(kind)
-            if row is None:
-                continue
-            for key in ("task_count", "completed", "failed", "blocked", "tool_call_count", "total_tokens", "latency_ms", "envelope_count", "blocker_count"):
-                bucket[key] += int(row.get(key) or 0)
-        if bucket["task_count"]:
-            by_stage.append(bucket)
-
-    totals: dict[str, Any] = {
-        "task_count": len(tasks),
-        "completed": 0,
-        "failed": 0,
-        "blocked": 0,
-        "tool_call_count": 0,
-        "total_tokens": 0,
-        "latency_ms": 0,
-        "envelope_count": 0,
-        "blocker_count": 0,
-    }
-    for bucket in by_kind.values():
-        for key in ("completed", "failed", "blocked", "tool_call_count", "total_tokens", "latency_ms", "envelope_count", "blocker_count"):
-            totals[key] += int(bucket.get(key) or 0)
-
-    model_totals: dict[str, Any] = {
-        "model_call_count": 0,
-        "completed_calls": 0,
-        "failed_calls": 0,
-        "prompt_tokens": 0,
-        "completion_tokens": 0,
-        "total_tokens": 0,
-        "cached_prompt_tokens": 0,
-        "uncached_prompt_tokens": 0,
-        "cache_hit_rate": 0.0,
-        "duration_ms": 0,
-        "estimated_cost_usd": 0.0,
-    }
-    by_provider: dict[str, dict[str, Any]] = {}
-    by_llm_worker_kind: dict[str, dict[str, Any]] = {}
-    by_model: dict[str, dict[str, Any]] = {}
-    by_day: dict[str, dict[str, Any]] = {}
-    by_hour: dict[str, dict[str, Any]] = {}
-    for event in events:
-        if event.event_type not in {
-            "agent_runtime.model_call_completed",
-            "agent_runtime.model_call_failed",
-        }:
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        status = "completed" if event.event_type == "agent_runtime.model_call_completed" else "failed"
-        provider = str(payload.get("provider") or "unknown")
-        model = str(payload.get("model") or "unknown")
-        worker_kind = str(payload.get("worker_kind") or "unknown")
-        if stage != "all" and worker_kind not in _ANALYTICS_STAGE_KINDS.get(stage, set()):
-            continue
-        usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
-        total = max(0, int(usage.get("total_tokens") or 0)) or (
-            max(0, int(usage.get("prompt_tokens") or 0)) + max(0, int(usage.get("completion_tokens") or 0))
-        )
-        prompt = max(0, int(usage.get("prompt_tokens") or 0))
-        completion = max(0, int(usage.get("completion_tokens") or 0))
-        cached = max(0, int(usage.get("cached_prompt_tokens") or 0))
-        uncached = max(0, int(usage.get("uncached_prompt_tokens") or 0))
-        duration = max(0, int(payload.get("duration_ms") or 0))
-        for bucket in (model_totals,):
-            bucket["model_call_count"] += 1
-            bucket[f"{status}_calls"] += 1
-            bucket["prompt_tokens"] += prompt
-            bucket["completion_tokens"] += completion
-            bucket["total_tokens"] += total
-            bucket["cached_prompt_tokens"] += cached
-            bucket["uncached_prompt_tokens"] += uncached
-            bucket["duration_ms"] += duration
-        route = f"{provider}/{model}"
-        provider_bucket = by_provider.setdefault(
-            route,
-            {
-                "route": route,
-                "provider": provider,
-                "model": model,
-                "model_call_count": 0,
-                "completed_calls": 0,
-                "failed_calls": 0,
-                "prompt_tokens": 0,
-                "completion_tokens": 0,
-                "total_tokens": 0,
-                "cached_prompt_tokens": 0,
-                "uncached_prompt_tokens": 0,
-                "cache_hit_rate": 0.0,
-                "duration_ms": 0,
-                "estimated_cost_usd": 0.0,
-                "worker_kinds": [],
-            },
-        )
-        kind_bucket = by_llm_worker_kind.setdefault(
-            worker_kind,
-            {
-                "worker_kind": worker_kind,
-                "model_call_count": 0,
-                "completed_calls": 0,
-                "failed_calls": 0,
-                "prompt_tokens": 0,
-                "completion_tokens": 0,
-                "total_tokens": 0,
-                "cached_prompt_tokens": 0,
-                "uncached_prompt_tokens": 0,
-                "cache_hit_rate": 0.0,
-                "duration_ms": 0,
-                "estimated_cost_usd": 0.0,
-            },
-        )
-        model_bucket = by_model.setdefault(
-            model,
-            {
-                "model": model,
-                "provider": provider,
-                "model_call_count": 0,
-                "completed_calls": 0,
-                "failed_calls": 0,
-                "prompt_tokens": 0,
-                "completion_tokens": 0,
-                "total_tokens": 0,
-                "cached_prompt_tokens": 0,
-                "uncached_prompt_tokens": 0,
-                "cache_hit_rate": 0.0,
-                "duration_ms": 0,
-                "estimated_cost_usd": 0.0,
-                "worker_kinds": [],
-            },
-        )
-        cost_usd = estimate_llm_cost(provider, model, prompt, completion, cached_tokens=cached)
-        for bucket in (provider_bucket, kind_bucket):
-            bucket["model_call_count"] += 1
-            bucket[f"{status}_calls"] += 1
-            bucket["prompt_tokens"] += prompt
-            bucket["completion_tokens"] += completion
-            bucket["total_tokens"] += total
-            bucket["cached_prompt_tokens"] += cached
-            bucket["uncached_prompt_tokens"] += uncached
-            bucket["duration_ms"] += duration
-            bucket["estimated_cost_usd"] = round(float(bucket["estimated_cost_usd"]) + cost_usd, 6)
-        for bucket in (model_bucket,):
-            bucket["model_call_count"] += 1
-            bucket[f"{status}_calls"] += 1
-            bucket["prompt_tokens"] += prompt
-            bucket["completion_tokens"] += completion
-            bucket["total_tokens"] += total
-            bucket["cached_prompt_tokens"] += cached
-            bucket["uncached_prompt_tokens"] += uncached
-            bucket["duration_ms"] += duration
-            bucket["estimated_cost_usd"] = round(float(bucket["estimated_cost_usd"]) + cost_usd, 6)
-        for bucket in (provider_bucket, model_bucket):
-            if worker_kind not in bucket["worker_kinds"]:
-                bucket["worker_kinds"].append(worker_kind)
-        model_totals["estimated_cost_usd"] = round(
-            float(model_totals["estimated_cost_usd"]) + cost_usd,
-            6,
-        )
-        created = getattr(event, "created_at", None)
-        if created is not None:
-            day_key = created.strftime("%Y-%m-%d")
-            hour_key = created.strftime("%Y-%m-%d %H:00")
-            for key, buckets in ((day_key, by_day), (hour_key, by_hour)):
-                bucket = buckets.setdefault(
-                    key,
-                    {
-                        "period": key,
-                        "model_call_count": 0,
-                        "completed_calls": 0,
-                        "failed_calls": 0,
-                        "prompt_tokens": 0,
-                        "completion_tokens": 0,
-                        "total_tokens": 0,
-                        "cached_prompt_tokens": 0,
-                        "uncached_prompt_tokens": 0,
-                        "duration_ms": 0,
-                        "estimated_cost_usd": 0.0,
-                        "worker_kinds": [],
-                    },
-                )
-                bucket["model_call_count"] += 1
-                bucket[f"{status}_calls"] += 1
-                bucket["prompt_tokens"] += prompt
-                bucket["completion_tokens"] += completion
-                bucket["total_tokens"] += total
-                bucket["cached_prompt_tokens"] += cached
-                bucket["uncached_prompt_tokens"] += uncached
-                bucket["duration_ms"] += duration
-                bucket["estimated_cost_usd"] = round(
-                    float(bucket["estimated_cost_usd"]) + cost_usd,
-                    6,
-                )
-                if worker_kind not in bucket["worker_kinds"]:
-                    bucket["worker_kinds"].append(worker_kind)
-    for bucket in (model_totals, *by_provider.values(), *by_llm_worker_kind.values(), *by_model.values(), *by_day.values(), *by_hour.values()):
-        cached_total = int(bucket.get("cached_prompt_tokens") or 0)
-        uncached_total = int(bucket.get("uncached_prompt_tokens") or 0)
-        if cached_total + uncached_total > 0:
-            bucket["cache_hit_rate"] = round(cached_total / (cached_total + uncached_total), 4)
-    tool_costs: dict[str, dict[str, Any]] = {}
-    for event in events:
-        if not str(event.event_type or "").startswith(
-            ("agent_worker.tool_call_", "agent_runtime.tool_call_")
-        ):
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        tool_id = str(payload.get("tool_id") or payload.get("tool") or "unknown")
-        status = str(payload.get("status") or "completed")
-        duration_ms = max(0, int(payload.get("duration_ms") or 0))
-        task_id = str(payload.get("task_id") or "")
-        worker_kind = str(
-            payload.get("worker_kind")
-            or ((tasks.get(task_id) or {}).get("worker_kind") if task_id else "")
-            or "unknown"
-        )
-        if stage != "all" and worker_kind not in _ANALYTICS_STAGE_KINDS.get(stage, set()):
-            continue
-        row = tool_costs.setdefault(
-            tool_id,
-            {
-                "tool_id": tool_id,
-                "call_count": 0,
-                "completed": 0,
-                "failed": 0,
-                "waiting_user": 0,
-                "total_duration_ms": 0,
-                "avg_duration_ms": 0.0,
-                "success_rate": 0.0,
-                "worker_kinds": [],
-            },
-        )
-        if worker_kind not in row["worker_kinds"]:
-            row["worker_kinds"].append(worker_kind)
-        row["call_count"] += 1
-        row["total_duration_ms"] += duration_ms
-        if status == "completed":
-            row["completed"] += 1
-        elif status == "failed":
-            row["failed"] += 1
-        elif status == "waiting_user":
-            row["waiting_user"] += 1
-    for row in tool_costs.values():
-        row["avg_duration_ms"] = round(row["total_duration_ms"] / max(1, row["call_count"]), 1)
-        row["success_rate"] = round(row["completed"] / max(1, row["call_count"]), 3)
-    return {
-        "schema_version": "netsec.run_analytics/1",
-        "task_count": len(tasks),
-        "by_worker_kind": sorted(by_kind.values(), key=lambda row: -int(row.get("task_count") or 0)),
-        "by_stage": by_stage,
-        "totals": totals,
-        "llm_usage": {
-            **model_totals,
-            "by_provider": sorted(by_provider.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
-            "by_worker_kind": sorted(by_llm_worker_kind.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
-            "by_model": sorted(by_model.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
-            "by_day": sorted(by_day.values(), key=lambda row: str(row.get("period") or "")),
-            "by_hour": sorted(by_hour.values(), key=lambda row: str(row.get("period") or "")),
-        },
-        "tool_costs": sorted(tool_costs.values(), key=lambda row: -int(row.get("total_duration_ms") or 0)),
-    }
 
 
-_passive_discovery_bootstrap_lock = threading.Lock()
 _passive_discovery_bootstrap_last: dict[str, float] = {}
 _PASSIVE_DISCOVERY_RERUN_COOLDOWN_SECONDS = 900.0
 _web_surface_bootstrap_lock = threading.Lock()
@@ -1026,8 +529,6 @@ _web_surface_probe_attempted: dict[str, set[str]] = {}
 _web_surface_retry_until: dict[str, float] = {}
 _WEB_SURFACE_PROBE_COOLDOWN_SECONDS = 120.0
 _WEB_SURFACE_PROBE_CHUNK_SIZE = 50
-_passive_discovery_graph_continue_last: dict[str, float] = {}
-_PASSIVE_DISCOVERY_GRAPH_CONTINUE_COOLDOWN_SECONDS = 60.0
 _graph_continuation_lock = threading.Lock()
 _graph_continuation_running: set[str] = set()
 
@@ -4333,181 +3834,6 @@ def create_app(
 
 
 
-    @app.post(
-        "/engagements/{engagement_id}/action-requests:propose",
-        response_model=ActionRequestProposalResponse,
-    )
-    def propose_action_request(
-        engagement_id: str,
-        request: ActionRequestProposalRequest,
-    ) -> ActionRequestProposalResponse:
-        active_store.get_engagement(engagement_id)
-        asset_ids = _dedupe_preserve_order(request.asset_ids)
-        if not asset_ids:
-            raise ContractViolation("action request proposal requires at least one asset")
-        assets = tuple(active_store.get_asset(engagement_id, asset_id) for asset_id in asset_ids)
-        if request.gate_type in {"asset_approval", "scope_amendment"}:
-            allowed_ids = tuple(asset.asset_id for asset in assets if asset.status is AssetStatus.CANDIDATE)
-            if not allowed_ids:
-                raise ContractViolation(
-                    "asset approval/scope amendment proposal requires at least one candidate asset"
-                )
-        else:
-            for asset in assets:
-                require_asset_approved(asset)
-            if request.prepare_host_runs:
-                _assessment_for_stage2_handoff(active_store, engagement_id, assets)
-            allowed_ids = tuple(asset.asset_id for asset in assets)
-
-        projection = current_mission_projection(engagement_id)
-        mission_id, conversation_id, graph_run_id = _stage1_action_lineage(
-            engagement_id,
-            projection=projection,
-        )
-        existing = _find_reusable_action_request(
-            projection.action_requests,
-            gate_type=request.gate_type,
-            asset_ids=allowed_ids,
-            conversation_id=conversation_id,
-        )
-        if (
-            existing is not None
-            and request.gate_type == "scope_amendment"
-            and set(_strings_from_any(existing.resume_payload.get("scope_roots")))
-            != set(request.scope_roots)
-        ):
-            # A reused scope amendment must present exactly the same new roots;
-            # otherwise create a fresh ActionRequest for the new proposal.
-            existing = None
-        if existing is not None:
-            event = active_store.append_event(
-                engagement_id,
-                event_type="action_request.reused",
-                actor=request.actor_id,
-                mission_id=existing.mission_id,
-                conversation_id=existing.conversation_id,
-                graph_run_id=existing.graph_run_id,
-                payload={
-                    "schema_version": "netsec.action_request_proposal/1",
-                    "action_request_id": existing.action_request_id,
-                    "gate_type": existing.gate_type,
-                    "asset_ids": list(allowed_ids),
-                    "reason": request.reason,
-                },
-            )
-            return ActionRequestProposalResponse(
-                engagement_id=engagement_id,
-                action_request=existing,
-                event=event,
-                existing=True,
-            )
-
-        fingerprint = hashlib.sha1(
-            json.dumps(
-                {
-                    "engagement_id": engagement_id,
-                    "gate_type": request.gate_type,
-                    "asset_ids": list(allowed_ids),
-                    "prepare_host_runs": request.prepare_host_runs,
-                    "finding_ids": list(request.finding_ids),
-                    "risk_mode": request.risk_mode.value if request.risk_mode else "",
-                    "skill_refs": list(request.skill_refs),
-                    "scope_roots": list(request.scope_roots),
-                },
-                sort_keys=True,
-                ensure_ascii=False,
-            ).encode("utf-8")
-        ).hexdigest()[:16]
-        resume_payload: dict[str, Any] = {
-            "graph_kind": "control_plane_proposal",
-            "node_id": request.gate_type,
-            "decision_options": ["approve", "reject"],
-            "source_thread_id": graph_thread_id_for(conversation_id),
-            "source_checkpoint_namespace": "",
-            "proposal_fingerprint": fingerprint,
-        }
-        if request.gate_type in {"asset_approval", "scope_amendment"}:
-            resume_payload.update(
-                {
-                    "candidate_asset_ids": list(allowed_ids),
-                    **({"scope_roots": list(request.scope_roots)} if request.gate_type == "scope_amendment" else {}),
-                    "approved_asset_ids": [
-                        asset.asset_id for asset in active_store.list_assets(engagement_id) if asset.status is AssetStatus.APPROVED
-                    ],
-                }
-            )
-        else:
-            resume_payload.update(
-                {
-                    "eligible_asset_ids": list(allowed_ids),
-                    "approved_asset_ids": list(allowed_ids),
-                    "prepare_host_runs": request.prepare_host_runs,
-                    "finding_ids": list(request.finding_ids),
-                    "skill_refs": list(request.skill_refs),
-                    "risk_mode": request.risk_mode.value if request.risk_mode else None,
-                    "model_overrides": request.model_overrides.model_dump(mode="json"),
-                    "max_steps": request.max_steps,
-                }
-            )
-        action_request = ActionRequest(
-            action_request_id=stable_product_id(
-                "action_request",
-                graph_run_id,
-                request.gate_type,
-                fingerprint,
-            ),
-            engagement_id=engagement_id,
-            mission_id=mission_id,
-            conversation_id=conversation_id,
-            graph_run_id=graph_run_id,
-            gate_type=request.gate_type,
-            risk="operator_gate",
-            title=request.title
-            or (
-                "Approve candidate assets and extend scope"
-                if request.gate_type == "scope_amendment"
-                else "Approve candidate assets"
-                if request.gate_type == "asset_approval"
-                else "Confirm Host targets"
-            ),
-            proposed_action=request.proposed_action
-            or (
-                (
-                    f"Approve {len(allowed_ids)} new candidate asset(s) and add "
-                    + ", ".join(request.scope_roots[:5])
-                    + " to the authorized scope."
-                )
-                if request.gate_type == "scope_amendment"
-                else
-                f"Approve or reject {len(allowed_ids)} candidate asset(s)."
-                if request.gate_type == "asset_approval"
-                else f"Confirm {len(allowed_ids)} approved target(s) and prepare isolated Host Mission(s)."
-            ),
-            target=_asset_target_binding(assets[0]) if len(assets) == 1 else None,
-            status=ActionRequestStatus.WAITING_USER,
-            resume_payload=resume_payload,
-        )
-        event = active_store.append_event(
-            engagement_id,
-            event_type="action_request.created",
-            actor=request.actor_id,
-            mission_id=mission_id,
-            conversation_id=conversation_id,
-            graph_run_id=graph_run_id,
-            payload={
-                "schema_version": "netsec.action_request_proposal/1",
-                "source": "web_or_agent_proposal",
-                "action_request": action_request.model_dump(mode="json"),
-                "asset_ids": list(allowed_ids),
-                "reason": request.reason,
-            },
-        )
-        return ActionRequestProposalResponse(
-            engagement_id=engagement_id,
-            action_request=action_request,
-            event=event,
-            existing=False,
-        )
 
     @app.post("/action-requests/{action_request_id}:decide")
     def decide_action_request(
@@ -5409,19 +4735,6 @@ def create_app(
             dns_error=str(dns_snapshot.get("error") or ""),
         )
 
-    @app.get("/engagements/{engagement_id}/http-exchanges")
-    def list_engagement_http_exchanges(
-        engagement_id: str,
-        limit: int = Query(default=50, ge=1, le=300),
-    ) -> dict[str, object]:
-        active_store.get_engagement(engagement_id)
-        return {
-            "engagement_id": engagement_id,
-            "exchanges": [
-                exchange.to_dict()
-                for exchange in http_exchange_store.list(engagement_id, limit=limit)
-            ],
-        }
 
 
 
@@ -6638,35 +5951,7 @@ def create_app(
 
 
 
-    @app.post(
-        "/engagements/{engagement_id}/report-writer:run",
-        response_model=dict,
-    )
-    def run_report_writer(
-        engagement_id: str,
-        request: AgentRuntimeDispatchRequest,
-        regenerate: bool = Query(False),
-    ) -> dict[str, Any]:
-        # Single-flight with the direct Host-terminal trigger: the daemon
-        # dispatch and the embedded background thread must never generate two
-        # report families concurrently for the same project.
-        with report_writer_single_flight_guard:
-            lock = report_writer_single_flight.setdefault(engagement_id, threading.Lock())
-        with lock:
-            return _run_report_writer(engagement_id, actor_id=request.actor_id, regenerate=regenerate)
 
-    @app.post("/engagements/{engagement_id}/report-writer:enqueue", response_model=dict)
-    def enqueue_report_writer(
-        engagement_id: str,
-        request: AgentRuntimeDispatchRequest,
-    ) -> dict[str, Any]:
-        """Queue report writing asynchronously (background thread)."""
-        _enqueue_report_writer(engagement_id, actor_id=request.actor_id)
-        return {
-            "schema_version": "netsec.report_writer_enqueue/1",
-            "engagement_id": engagement_id,
-            "status": "queued",
-        }
 
 
     def _benchmark_proof_submission(engagement_id: str, actor_id: str = "system") -> None:
@@ -8633,25 +7918,6 @@ def create_app(
     def run_flow_eval(request: FlowEvalRequest) -> FlowEvalResponse:
         return run_flow_eval_scenario(request)
 
-    @app.get("/engagements/{engagement_id}/tenant")
-    def engagement_tenant_owner(
-        request: Request,
-        engagement_id: str,
-    ) -> dict[str, Any]:
-        """Return the tenant owner of an engagement for internal services.
-
-        System principals (embedded workers) resolve the task owner's model
-        routing through this endpoint; it never exposes secrets or config.
-        """
-        owner, is_admin = _tenant_owner_from_request(request)
-        record = active_store.get_engagement(engagement_id)
-        if not is_admin and record.owner_user_id != owner:
-            return JSONResponse(status_code=404, content={"detail": "resource not found"})
-        return {
-            "schema_version": "netsec.engagement_tenant/1",
-            "engagement_id": engagement_id,
-            "owner_user_id": record.owner_user_id,
-        }
 
 
 
@@ -9086,44 +8352,7 @@ def create_app(
             graph_start_error=graph_start_error,
         )
 
-    @app.get("/engagements/{engagement_id}/operator-intake", response_model=OperatorIntakeHistoryResponse)
-    def get_operator_intake_history(engagement_id: str) -> OperatorIntakeHistoryResponse:
-        active_store.get_engagement(engagement_id)
-        return _operator_intake_history_response(engagement_id, active_store.list_events(engagement_id))
 
-    @app.get("/engagements", response_model=EngagementListResponse)
-    def list_engagements(request: Request) -> EngagementListResponse:
-        owner, _is_admin = _tenant_owner_from_request(request)
-        # Fixed-key TTL cache: engagement summaries refresh at most every
-        # max_age_seconds even while an active run continuously appends events.
-        # A mutation-versioned key made every poll rebuild all 14 summaries
-        # (~25s) and stalled the whole console. Project create/delete still
-        # invalidate the cache explicitly.
-        cache_key = f"engagements:{owner or 'system'}"
-        cached = engagements_view_cache.get(cache_key)
-        if cached is not None:
-            return cached
-        try:
-            model_provider = active_model_config_store.get_role_status("host_pentest")
-        except ValueError:
-            model_provider = None
-        records = active_store.list_engagements(owner_user_id=owner)
-
-        def _build_engagement_summary(record: Any) -> EngagementSummary:
-            return _engagement_summary(
-                record,
-                assets=active_store.list_assets(record.engagement_id),
-                assessment=active_store.get_web_assessment(record.engagement_id),
-                host_runs=active_store.list_host_runs(record.engagement_id),
-                model_provider=model_provider,
-                events=active_store.list_recent_events(record.engagement_id, limit=200),  # summary-only window
-            )
-
-        with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
-            summaries = tuple(pool.map(_build_engagement_summary, records))
-        result = EngagementListResponse(engagements=summaries)
-        engagements_view_cache.set(cache_key, result)
-        return result
 
     def _seed_one_click_root_urls(engagement_id: str, urls: tuple[str, ...]) -> None:
         """One-click URL intake: promote each operator-authorized root URL to an
@@ -9179,473 +8408,24 @@ def create_app(
         except Exception as exc:  # noqa: BLE001 - graph launch is best-effort; daemon can advance later.
             print(f"[one-click] Stage1 launch failed for {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
-    @app.post("/engagements", response_model=EngagementResponse)
-    def create_engagement(request: Request, body: EngagementCreateRequest) -> EngagementResponse:
-        owner, _is_admin = _tenant_owner_from_request(request)
-        engagements_view_cache.invalidate()
-        conversations_view_cache.invalidate()
-        missions_view_cache.invalidate()
-        record = active_store.create_engagement(body, owner_user_id=owner)
-        # RoE is part of the project creation contract: persist an active RoE
-        # immediately so authorization exists before any worker advances.
-        try:
-            active_roe_store.upsert(
-                record.engagement_id,
-                RoECreateRequest(
-                    actor_id="operator",
-                    scope_roots=record.scope_snapshot.allowed_roots,
-                    denied_patterns=body.denied_patterns,
-                    proof_channels=record.scope_snapshot.proof_channels,
-                    allowed_methods=body.allowed_methods,
-                    destructive_max_score=body.destructive_max_score,
-                    allow_authenticated=body.allow_authenticated,
-                    allow_canary=body.allow_canary,
-                    allow_oob=body.allow_oob,
-                    time_window_start=body.time_window_start,
-                    time_window_end=body.time_window_end,
-                    notes=body.roe_notes,
-                ),
-            )
-        except Exception as exc:  # noqa: BLE001 - scope creation must not fail because RoE persistence did.
-            print(f"[engagement] RoE persistence failed for {record.engagement_id}: {type(exc).__name__}: {exc}", flush=True)
-        if not record.demo_mode:
-            # Production engagements run automatically: the embedded daemon
-            # polls this policy and would otherwise stay disabled forever.
-            # Demo engagements keep the historical disabled/paused default.
-            policy = AgentRuntimeWorkerPoolPolicy(
-                enabled=True,
-                paused=False,
-                auto_reap_expired_leases=True,
-                max_rounds=3,
-                stop_on_no_claims=True,
-                stop_on_blocker=True,
-                stop_on_waiting_user=True,
-                stop_on_deferred=True,
-                tick_interval_seconds=10,
-                notes="Auto-enabled production worker pool at engagement creation.",
-            )
-            active_store.append_event(
-                record.engagement_id,
-                event_type="agent_runtime.worker_pool_configured",
-                actor="operator",
-                payload={
-                    "schema_version": "netsec.agent_runtime_worker_pool/1",
-                    "policy": policy.model_dump(mode="json"),
-                    "reason": "auto-enable production worker pool for non-demo engagement",
-                },
-            )
-        if body.root_urls:
-            _seed_one_click_root_urls(record.engagement_id, body.root_urls)
-        return EngagementResponse(
-            engagement_id=record.engagement_id,
-            scope_snapshot=record.scope_snapshot,
-            created_at=record.created_at,
-            demo_mode=record.demo_mode,
-        )
-
-    @app.post("/engagements/{engagement_id}:rename", response_model=EngagementResponse)
-    def rename_engagement(
-        engagement_id: str,
-        title: str = Query(min_length=1, max_length=200),
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-    ) -> EngagementResponse:
-        if not title.strip():
-            raise ContractViolation("engagement title must not be empty")
-        engagements_view_cache.invalidate()
-        missions_view_cache.invalidate()
-        record, _event = active_store.rename_engagement(
-            engagement_id,
-            title,
-            actor_id=actor_id,
-            reason="rename engagement from Web UI/API",
-        )
-        return EngagementResponse(
-            engagement_id=record.engagement_id,
-            scope_snapshot=record.scope_snapshot,
-            created_at=record.created_at,
-            demo_mode=record.demo_mode,
-        )
-
-    @app.delete("/engagements/{engagement_id}", response_model=EngagementDeleteResponse)
-    def delete_engagement(
-        engagement_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-        reason: str = Query(default="delete engagement from Web UI", max_length=800),
-    ) -> EngagementDeleteResponse:
-        engagements_view_cache.invalidate()
-        conversations_view_cache.invalidate()
-        missions_view_cache.invalidate()
-        active_store.get_engagement(engagement_id)
-        cancelled_task_ids: list[str] = []
-        try:
-            snapshot = current_engagement_agent_runtime(engagement_id)
-            terminal_statuses = {"completed", "cancelled", "failed"}
-            for task in snapshot.tasks:
-                if task.status in terminal_statuses:
-                    continue
-                cancelled_task_ids.append(task.task_id)
-                released_task = task_with_release(
-                    task,
-                    AgentRuntimeTaskReleaseRequest(
-                        lease_id=task.lease.lease_id if task.lease else "",
-                        status="cancelled",
-                        actor_id=actor_id,
-                        reason=reason or "engagement deleted from Web UI",
-                        metadata={"engagement_deleted": True, "deleted_by": actor_id},
-                    ),
-                )
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.task_released",
-                    actor=actor_id,
-                    run_id=released_task.host_run_id,
-                    mission_id=released_task.mission_id,
-                    conversation_id=released_task.conversation_id,
-                    graph_run_id=released_task.graph_run_id,
-                    payload={
-                        "task_id": task.task_id,
-                        "status": released_task.status,
-                        "lease": released_task.lease.model_dump(mode="json") if released_task.lease else None,
-                        "reason": f"engagement deleted: {reason}",
-                        "metadata": {"engagement_deleted": True, "deleted_by": actor_id},
-                    },
-                )
-        except ContractViolation:
-            # No runtime projection exists yet; deletion proceeds directly.
-            pass
-        purge_result: dict[str, int] = {}
-        try:
-            purge_result = _purge_engagement_checkpoints(
-                engagement_id,
-                _langgraph_checkpoint_uri(active_settings),
-            )
-        except Exception as exc:  # noqa: BLE001 - checkpoint purge is best-effort.
-            active_store.append_event(
-                engagement_id,
-                event_type="engagement.checkpoint_purge_failed",
-                actor=actor_id,
-                payload={"error": f"{type(exc).__name__}: {exc}"[:1200]},
-            )
-        result = active_store.delete_engagement(engagement_id, actor_id=actor_id, reason=reason)
-        return EngagementDeleteResponse(
-            engagement_id=engagement_id,
-            deleted=result.deleted,
-            cancelled_task_ids=tuple(cancelled_task_ids),
-            event_count=result.event_count,
-            asset_count=result.asset_count,
-            approval_count=result.approval_count,
-            host_run_count=result.host_run_count,
-            web_assessment_count=result.web_assessment_count,
-            checkpoint_purge=purge_result,
-        )
-
-    @app.post("/engagements/{engagement_id}/assets:ingest", response_model=AssetIngestionResponse)
-    def ingest_assets(engagement_id: str, request: IngestAssetsRequest) -> AssetIngestionResponse:
-        result = active_store.ingest_discovered_assets(engagement_id, request.discoveries)
-        return AssetIngestionResponse(
-            engagement_id=result.engagement_id,
-            assets=result.assets,
-            boundary_assessments=tuple(item.model_dump(mode="json") for item in result.boundary_assessments),
-            event=result.event,
-        )
-
-    @app.get("/engagements/{engagement_id}/assets", response_model=AssetListResponse)
-    def list_assets(engagement_id: str) -> AssetListResponse:
-        return AssetListResponse(assets=active_store.list_assets(engagement_id))
-
-    @app.get("/engagements/{engagement_id}/asset-graph", response_model=AssetGraphResponse)
-    def get_asset_graph(engagement_id: str) -> AssetGraphResponse:
-        active_store.get_engagement(engagement_id)
-        return _build_asset_graph(
-            engagement_id,
-            assets=active_store.list_assets(engagement_id),
-            assessment=active_store.get_web_assessment(engagement_id),
-            events=active_store.list_events(engagement_id),
-        )
 
 
 
-    @app.post(
-        "/engagements/{engagement_id}/asset-graph:sync-neo4j",
-        response_model=AssetGraphNeo4jSyncResponse,
-    )
-    def sync_asset_graph_neo4j(engagement_id: str, request: AssetIdsRequest) -> AssetGraphNeo4jSyncResponse:
-        active_store.get_engagement(engagement_id)
-        if active_knowledge_graph_replica is None:
-            return AssetGraphNeo4jSyncResponse(
-                engagement_id=engagement_id,
-                synced=False,
-                reason="Neo4j knowledge graph replica is not enabled (knowledge.graph.provider != neo4j).",
-            )
-        try:
-            counts = active_knowledge_graph_replica.replace_asset_graph(
-                _asset_graph_sync_payload(active_store, engagement_id)
-            )
-            active_store.append_event(
-                engagement_id,
-                event_type="asset_graph.neo4j_synced",
-                actor=request.actor_id,
-                payload={"counts": counts},
-            )
-            return AssetGraphNeo4jSyncResponse(
-                engagement_id=engagement_id,
-                synced=True,
-                counts=counts,
-            )
-        except Exception as exc:  # noqa: BLE001 - surface sync failure to operator.
-            return AssetGraphNeo4jSyncResponse(
-                engagement_id=engagement_id,
-                synced=False,
-                reason=f"{type(exc).__name__}: {exc}",
-            )
-
-    @app.post(
-        "/engagements/{engagement_id}/attack-graph:expand",
-        response_model=AttackGraphExpandResponse,
-    )
-    def expand_attack_graph(engagement_id: str, request: AttackGraphExpandRequest) -> AttackGraphExpandResponse:
-        active_store.get_engagement(engagement_id)
-        if active_knowledge_graph_replica is None:
-            raise StarletteHTTPException(
-                status_code=409,
-                detail="Neo4j knowledge graph replica is not enabled (knowledge.graph.provider != neo4j).",
-            )
-        try:
-            result = active_knowledge_graph_replica.expand_asset_graph(
-                engagement_id=engagement_id,
-                asset_ids=request.asset_ids,
-                max_hops=request.max_hops,
-            )
-            return AttackGraphExpandResponse(
-                engagement_id=engagement_id,
-                nodes=tuple(result.get("nodes") or ()),
-                edges=tuple(result.get("edges") or ()),
-            )
-        except Exception as exc:  # noqa: BLE001 - surface expand failure to operator.
-            raise StarletteHTTPException(status_code=502, detail=f"{type(exc).__name__}: {exc}")
 
 
 
-    @app.post("/engagements/{engagement_id}/assets:approve", response_model=AssetApprovalResponse)
-    def approve_assets(engagement_id: str, request: AssetIdsRequest) -> AssetApprovalResponse:
-        result = active_store.approve_assets(
-            engagement_id,
-            request.asset_ids,
-            actor_id=request.actor_id,
-            reason=request.reason,
-        )
-        return AssetApprovalResponse(
-            engagement_id=result.engagement_id,
-            decision=result.decision,
-            assets=result.assets,
-            event=result.event,
-        )
 
-    @app.post("/engagements/{engagement_id}/assets:reject", response_model=AssetApprovalResponse)
-    def reject_assets(engagement_id: str, request: AssetIdsRequest) -> AssetApprovalResponse:
-        result = active_store.reject_assets(
-            engagement_id,
-            request.asset_ids,
-            actor_id=request.actor_id,
-            reason=request.reason,
-        )
-        return AssetApprovalResponse(
-            engagement_id=result.engagement_id,
-            decision=result.decision,
-            assets=result.assets,
-            event=result.event,
-        )
 
-    @app.post("/engagements/{engagement_id}/targets:select", response_model=TargetSelectionResponse)
-    def select_targets(engagement_id: str, request: AssetIdsRequest) -> TargetSelectionResponse:
-        result = active_store.select_targets(
-            engagement_id,
-            request.asset_ids,
-            actor_id=request.actor_id,
-            quotas=_active_quotas_for_engagement(active_store, engagement_id),
-            reason=request.reason,
-        )
-        return TargetSelectionResponse(
-            engagement_id=result.engagement_id,
-            decision=result.decision,
-            selected_assets=result.selected_assets,
-            event=result.event,
-        )
 
-    @app.get("/engagements/{engagement_id}/quotas", response_model=QuotaStateResponse)
-    def get_engagement_quotas(engagement_id: str) -> QuotaStateResponse:
-        return _quota_state_response(active_store, engagement_id)
 
-    @app.post("/engagements/{engagement_id}/quotas:adjust", response_model=QuotaAdjustmentResponse)
-    def adjust_engagement_quotas(engagement_id: str, request: QuotaAdjustmentRequest) -> QuotaAdjustmentResponse:
-        result = active_store.adjust_quotas(
-            engagement_id,
-            request.quotas,
-            actor_id=request.actor_id,
-            reason=request.reason,
-        )
-        state = _quota_state_response(active_store, engagement_id)
-        return QuotaAdjustmentResponse(
-            engagement_id=engagement_id,
-            baseline_quotas=result.baseline_quotas,
-            active_quotas=state.active_quotas,
-            adjustment_count=state.adjustment_count,
-            latest_decision=state.latest_decision,
-            latest_event=state.latest_event,
-            decision=result.decision,
-            event=result.event,
-        )
 
-    @app.get("/engagements/{engagement_id}/events", response_model=EventListResponse)
-    def list_events(
-        engagement_id: str,
-        after_event_id: str | None = None,
-        limit: int = Query(default=1000, ge=1, le=5000),
-        event_types: str = Query(default="", max_length=2000),
-    ) -> EventListResponse:
-        active_store.get_engagement(engagement_id)
-        total_event_count = active_store.count_events(engagement_id)
-        wanted_types = tuple(
-            item.strip() for item in event_types.split(",") if item.strip()
-        )
 
-        def _filter(events: list[Any]) -> list[Any]:
-            if not wanted_types:
-                return events
-            return [
-                event
-                for event in events
-                if str(getattr(event, "event_type", "") or "") in wanted_types
-            ]
 
-        cursor_found = True
-        if after_event_id:
-            cursor_found = active_store.event_exists(engagement_id, after_event_id)
-            if not cursor_found:
-                selected_events = _filter(active_store.list_recent_events(engagement_id, limit=limit))
-                has_more = total_event_count > len(selected_events)
-                truncated = has_more
-                return EventListResponse(
-                    engagement_id=engagement_id,
-                    events=selected_events,
-                    event_count=len(selected_events),
-                    total_event_count=total_event_count,
-                    after_event_id=after_event_id,
-                    next_cursor=(selected_events[-1].event_id if selected_events else after_event_id),
-                    cursor_found=False,
-                    has_more=has_more,
-                    truncated=truncated,
-                )
-        selected_events = _filter(active_store.list_events_after(
-            engagement_id,
-            after_event_id=after_event_id,
-            limit=limit,
-        ))
-        has_more = len(selected_events) == limit
-        truncated = has_more
-        return EventListResponse(
-            engagement_id=engagement_id,
-            events=selected_events,
-            event_count=len(selected_events),
-            total_event_count=total_event_count,
-            after_event_id=after_event_id,
-            next_cursor=(selected_events[-1].event_id if selected_events else after_event_id),
-            cursor_found=cursor_found,
-            has_more=has_more,
-            truncated=truncated,
-        )
 
-    @app.get("/engagements/{engagement_id}/events:stream")
-    def stream_events(
-        engagement_id: str,
-        after_event_id: str | None = None,
-        max_events: int = Query(default=1000, ge=1, le=5000),
-        idle_timeout_seconds: float = Query(default=120.0, ge=0.0, le=300.0),
-        poll_interval_seconds: float = Query(default=3.0, ge=2.0, le=15.0),
-    ) -> StreamingResponse:
-        active_store.get_engagement(engagement_id)
 
-        async def event_generator():
-            cursor = after_event_id
-            sent_count = 0
-            idle_deadline = time.monotonic() + idle_timeout_seconds
-            cursor_reset_reported = False
-            while sent_count < max_events:
-                cursor_missing = bool(cursor) and not active_store.event_exists(engagement_id, cursor)
-                if cursor_missing:
-                    selected_events = active_store.list_recent_events(
-                        engagement_id,
-                        limit=max_events - sent_count,
-                    )
-                else:
-                    selected_events = active_store.list_events_after(
-                        engagement_id,
-                        after_event_id=cursor,
-                        limit=max_events - sent_count,
-                    )
-                has_more = len(selected_events) == max(1, max_events - sent_count)
-                truncated = has_more
-                if cursor_missing and not cursor_reset_reported:
-                    cursor_reset_reported = True
-                    yield _sse_frame(
-                        "cursor_reset",
-                        {
-                            "engagement_id": engagement_id,
-                            "requested_cursor": cursor,
-                            "recovered_event_count": len(selected_events),
-                            "total_event_count": active_store.count_events(engagement_id),
-                            "truncated": truncated,
-                        },
-                    )
-                if selected_events:
-                    for event in selected_events:
-                        cursor = event.event_id
-                        sent_count += 1
-                        yield _sse_frame(
-                            "agent_event",
-                            {
-                                "engagement_id": engagement_id,
-                                "cursor": cursor,
-                                "event": event.model_dump(mode="json"),
-                                "sent_count": sent_count,
-                                "has_more": has_more,
-                            },
-                            event_id=cursor,
-                        )
-                    idle_deadline = time.monotonic() + idle_timeout_seconds
-                    if sent_count >= max_events:
-                        break
-                    continue
-                if idle_timeout_seconds <= 0 or time.monotonic() >= idle_deadline:
-                    break
-                yield _sse_frame(
-                    "heartbeat",
-                    {
-                        "engagement_id": engagement_id,
-                        "cursor": cursor,
-                        "total_event_count": active_store.count_events(engagement_id),
-                        "sent_count": sent_count,
-                    },
-                )
-                await asyncio.sleep(poll_interval_seconds)
-            yield _sse_frame(
-                "stream_closed",
-                {
-                    "engagement_id": engagement_id,
-                    "cursor": cursor,
-                    "sent_count": sent_count,
-                    "reason": "max_events" if sent_count >= max_events else "idle_timeout",
-                },
-            )
 
-        return StreamingResponse(
-            event_generator(),
-            media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache",
-                "X-Accel-Buffering": "no",
-            },
-        )
+
+
 
     @app.websocket("/engagements/{engagement_id}/events:ws")
     async def websocket_events(
@@ -9781,174 +8561,18 @@ def create_app(
 
 
 
-    @app.get("/engagements/{engagement_id}/evidence", response_model=EvidenceListResponse)
-    def list_evidence(engagement_id: str) -> EvidenceListResponse:
-        active_store.get_engagement(engagement_id)
-        assessment = active_store.get_web_assessment(engagement_id)
-        host_events = active_store.list_events(engagement_id)
-        return EvidenceListResponse(
-            engagement_id=engagement_id,
-            evidence_refs=collect_evidence_refs(
-                assessment_refs=assessment.evidence_refs if assessment else (),
-                host_events=host_events,
-            ),
-        )
-
-    @app.get("/engagements/{engagement_id}/evidence:material-index")
-    def evidence_material_index(engagement_id: str) -> dict[str, Any]:
-        """Return the tool/material facts behind each evidence id.
-
-        The evidence explorer uses this to show tool/method/URL/summary per
-        evidence instead of raw artifact ids, and the Report Writer agent uses
-        the same structured material when composing PoC/repro fields.
-        """
-        active_store.get_engagement(engagement_id)
-        return {
-            "engagement_id": engagement_id,
-            "entries": _build_evidence_material_index(engagement_id),
-        }
 
 
 
 
-    @app.get("/engagements/{engagement_id}/web-assessment", response_model=WebAssessmentResponse)
-    def get_web_assessment(engagement_id: str) -> WebAssessmentResponse:
-        active_store.get_engagement(engagement_id)
-        return _web_assessment_response(
-            engagement_id,
-            active_store.get_web_assessment(engagement_id),
-            events=active_store.list_recent_events(engagement_id, limit=5000),
-        )
-
-    @app.get("/engagements/{engagement_id}/flow-state", response_model=FlowStateResponse)
-    def get_flow_state(engagement_id: str) -> FlowStateResponse:
-        active_store.get_engagement(engagement_id)
-        try:
-            model_provider = active_model_config_store.get_role_status("host_pentest")
-        except ValueError:
-            model_provider = None
-        if model_provider is not None and not model_provider.configured:
-            primary_status = active_model_config_store.get_status()
-            if primary_status.configured:
-                # The host role inherits the configured primary provider; a
-                # missing per-role override must not block Stage 2 readiness.
-                model_provider = model_provider.model_copy(update={"configured": True})
-        return _build_flow_state(
-            engagement_id,
-            assets=active_store.list_assets(engagement_id),
-            assessment=active_store.get_web_assessment(engagement_id),
-            host_runs=active_store.list_host_runs(engagement_id),
-            model_provider=model_provider,
-            events=active_store.list_events(engagement_id),
-        )
-
-    @app.get("/engagements/{engagement_id}/readiness", response_model=ReadinessResponse)
-    def get_engagement_readiness(engagement_id: str) -> ReadinessResponse:
-        return current_engagement_readiness(engagement_id)
-
-    @app.get("/engagements/{engagement_id}/conformance", response_model=ConformanceReportResponse)
-    def get_engagement_conformance(
-        engagement_id: str,
-        include_offline_eval: bool = True,
-    ) -> ConformanceReportResponse:
-        engagement = active_store.get_engagement(engagement_id)
-        assets = active_store.list_assets(engagement_id)
-        assessment = active_store.get_web_assessment(engagement_id)
-        host_runs = active_store.list_host_runs(engagement_id)
-        events = active_store.list_events(engagement_id)
-        try:
-            model_provider = active_model_config_store.get_role_status("host_pentest")
-        except ValueError:
-            model_provider = None
-        if model_provider is not None and not model_provider.configured:
-            primary_status = active_model_config_store.get_status()
-            if primary_status.configured:
-                model_provider = model_provider.model_copy(update={"configured": True})
-        flow_state = _build_flow_state(
-            engagement_id,
-            assets=assets,
-            assessment=assessment,
-            host_runs=host_runs,
-            model_provider=model_provider,
-            events=events,
-        )
-        offline_eval = (
-            _offline_eval_for_engagement(engagement)
-            if include_offline_eval
-            else None
-        )
-        return build_conformance_report(
-            engagement=engagement,
-            assets=assets,
-            assessment=assessment,
-            host_runs=host_runs,
-            events=events,
-            flow_state=flow_state,
-            readiness=current_engagement_readiness(engagement_id),
-            offline_eval=offline_eval,
-        )
-
-    @app.get("/engagements/{engagement_id}/report", response_model=EngagementReportResponse)
-    def get_engagement_report(
-        engagement_id: str,
-        language: str = Query("en-US"),
-        kind: Literal["results", "audit"] = Query("results"),
-        view: Literal["live", "latest", "final"] = Query("live"),
-    ) -> EngagementReportResponse:
-        response_language = normalize_response_language(language)
-        document_id = report_document_id(engagement_id, response_language=response_language, report_kind=kind)
-        if view != "live":
-            events = active_store.list_events(engagement_id)
-            projection = project_report_lifecycle(
-                events,
-                engagement_id=engagement_id,
-                document_id=document_id,
-            )
-            selected = projection.latest_final if view == "final" else projection.latest
-            if selected is not None:
-                payload = lifecycle_report_payload(events, selected.report_id)
-                if payload is not None:
-                    report = EngagementReportResponse.model_validate(payload)
-                    is_current = True
-                    for event in events:
-                        if event.created_at <= report.generated_at:
-                            continue
-                        if str(event.event_type or "").startswith(("report.", "agent_runtime.report_")):
-                            continue
-                        is_current = False
-                        break
-                    return report.model_copy(update={"is_source_current": is_current})
-        live = current_engagement_report(
-            engagement_id,
-            response_language=response_language,
-            report_kind=kind,
-        )
-        return _resolve_report_view(live, view=view)
 
 
 
-    @app.get("/engagements/{engagement_id}/report.md", response_class=PlainTextResponse)
-    def download_engagement_report_markdown(
-        engagement_id: str,
-        language: str = Query("en-US"),
-        allow_unfinalized: bool = Query(False),
-    ) -> PlainTextResponse:
-        live = current_engagement_report(engagement_id, response_language=normalize_response_language(language))
-        report = _resolve_report_view(live, view="final" if not allow_unfinalized else "latest")
-        if not allow_unfinalized and report.lifecycle_status != "final":
-            raise ContractViolation("Markdown export requires a finalized report")
-        return PlainTextResponse(
-            report.markdown,
-            media_type="text/markdown; charset=utf-8",
-            headers={
-                "Content-Disposition": f'attachment; filename="{markdown_report_filename(report)}"',
-                "X-NetSec-Report-Id": report.report_id,
-                "X-NetSec-Report-Source-Sha256": report.source_sha256,
-                "X-NetSec-Report-Markdown-Sha256": report.markdown_sha256,
-                "X-NetSec-Report-Lifecycle": report.lifecycle_status,
-                "X-NetSec-Report-Revision": str(report.revision),
-            },
-        )
+
+
+
+
+
 
 
 
@@ -10246,238 +8870,9 @@ def create_app(
             force_refresh=refresh,
         )
 
-    @app.post("/engagements/{engagement_id}/agent-tools:inspect", response_model=AgentToolCapabilityCatalog)
-    def inspect_engagement_agent_tools(
-        engagement_id: str,
-        request: AgentToolCatalogRequest,
-    ) -> AgentToolCapabilityCatalog:
-        context = _build_agent_context_response(
-            engagement_id,
-            AgentContextRequest(
-                agent_role=request.agent_role,
-                asset_ids=request.asset_ids,
-                host_run_id=request.host_run_id,
-                explicit_goal="Inspect current Agent-visible tool capabilities.",
-                autonomy_mode_override=request.autonomy_mode_override,
-                max_knowledge_hits=1,
-                include_untrusted_knowledge=True,
-                include_expired_knowledge=False,
-            ),
-            store=active_store,
-            model_config_store=active_model_config_store,
-            skill_registry=active_skill_registry,
-            knowledge_registry=active_knowledge_registry,
-            knowledge_sql_store=active_knowledge_sql_store,
-            knowledge_embedding_provider=active_knowledge_embedding_provider,
-            knowledge_catalog_store=active_knowledge_catalog_store,
-            tools_path=request.tools_path or active_settings.tools_path,
-            mcp_servers_path=request.mcp_servers_path or active_mcp_connector_store.catalog_path(),
-        )
-        return context.tool_catalog
 
 
 
-    @app.post("/engagements/{engagement_id}/resources:read", response_model=ToolResourceReadResponse)
-    def read_agent_resource(
-        engagement_id: str,
-        request: ToolResourceReadRequest,
-    ) -> ToolResourceReadResponse:
-        def _global_virtual_resource_payload(uri: str) -> dict[str, Any] | None:
-            """Resolve operator-visible virtual resources advertised to Agents.
-
-            The MCP surface and Agent context both advertise netsec://
-            tool-inventory, tool-registration-templates, skills, knowledge and
-            run-index.  The worker-side resource_read route must answer these
-            with the same control-plane views instead of returning unsupported.
-            """
-
-            parsed = urlparse(uri)
-            if parsed.scheme != "netsec":
-                return None
-            route = parsed.netloc
-            path_parts = tuple(part for part in parsed.path.strip("/").split("/") if part)
-            if route == "tool-inventory":
-                inventory = build_platform_tool_inventory(
-                    tools_path=active_settings.tools_path,
-                    mcp_servers_path=active_mcp_connector_store.catalog_path(),
-                    mcp_runtime_store_path=str(active_mcp_connector_store.config_path),
-                )
-                return inventory.model_dump(mode="json")
-            if route == "tool-registration-templates":
-                from agent.core.tool_discovery import registration_templates_for_available_tools
-                from agent.core.tool_registry import ToolRegistry
-
-                registry = ToolRegistry.from_file(active_settings.tools_path)
-                return {
-                    "templates": registration_templates_for_available_tools(
-                        registry,
-                        include_registered=True,
-                        require_available=False,
-                    ),
-                    "policy": (
-                        "Known templates may be enabled at runtime through tool_registration_enable. "
-                        "Unknown binaries require developer review and must not be executed through raw shell."
-                    ),
-                }
-            if route == "skills":
-                skills = [
-                    _skill_summary(
-                        skill,
-                        enabled=active_skill_registry.is_enabled(skill.name),
-                    ).model_dump(mode="json")
-                    for skill in active_skill_registry.list_skills(
-                        statuses=tuple(SkillStatus),
-                        include_disabled=True,
-                    )
-                ]
-                return {"skills": skills[:60]}
-            if route == "knowledge":
-                sources = active_knowledge_registry.list_sources(
-                    statuses=tuple(KnowledgeStatus),
-                    include_expired=True,
-                )
-                return {
-                    "knowledge": {
-                        "source_count": len(sources),
-                        "catalog": [
-                            {
-                                "source_id": source.source_id,
-                                "title": source.title,
-                                "source_type": source.source_type.value,
-                                "status": source.status.value,
-                                "trust_level": source.trust_level.value,
-                                "ttl_state": source.ttl_state(),
-                                "uri": source.uri or "",
-                                "summary": source.summary,
-                            }
-                            for source in sources[:80]
-                        ],
-                    }
-                }
-            if route == "run-index":
-                runs_root = Path.cwd() / "artifacts" / "runs"
-                runs: list[dict[str, Any]] = []
-                if runs_root.is_dir():
-                    for child in sorted(
-                        runs_root.iterdir(),
-                        key=lambda item: (item.stat().st_mtime if item.is_dir() else 0),
-                        reverse=True,
-                    )[:40]:
-                        if child.is_dir():
-                            runs.append(
-                                {
-                                    "run_id": child.name,
-                                    "path": str(child),
-                                    "mtime": datetime.fromtimestamp(
-                                        child.stat().st_mtime,
-                                        tz=timezone.utc,
-                                    ).isoformat(),
-                                }
-                            )
-                return {
-                    "output_root": str(runs_root),
-                    "run_count": len(runs),
-                    "runs": runs,
-                }
-            if route == "mcp" and not path_parts:
-                connectors = active_mcp_connector_store.response().connectors
-                callable_connectors = tuple(
-                    item
-                    for item in connectors
-                    if item.availability == "configured" and item.approval_status == "approved"
-                )
-                return {
-                    "status": "listed",
-                    "routing": (
-                        "External MCP resources are read-only and only available for approved, enabled connectors. "
-                        "Use netsec://mcp/<server_id> to list a server catalog and "
-                        "netsec://mcp/<server_id>/<urlencoded resource uri> to read one resource."
-                    ),
-                    "connector_count": len(callable_connectors),
-                    "connectors": [
-                        {
-                            "server_id": item.server_id,
-                            "transport": item.transport.value if hasattr(item.transport, "value") else str(item.transport),
-                            "risk_level": item.risk_level,
-                            "resource_uri": f"netsec://mcp/{item.server_id}",
-                            "prompt_hint": item.prompt_hint,
-                        }
-                        for item in callable_connectors[:40]
-                    ],
-                }
-            if route == "mcp" and path_parts:
-                server_id = path_parts[0]
-                try:
-                    connector = active_mcp_connector_store.get_connector_document(server_id)
-                except ValueError as exc:
-                    return {"status": "not_found", "server_id": server_id, "error": str(exc)}
-                connector_response = active_mcp_connector_store.response()
-                connector_status = next(
-                    (item for item in connector_response.connectors if item.server_id == server_id),
-                    None,
-                )
-                if not (
-                    connector_status is not None
-                    and connector_status.availability == "configured"
-                    and connector_status.approval_status == "approved"
-                ):
-                    return {
-                        "status": "blocked",
-                        "server_id": server_id,
-                        "error": "MCP connector is not approved and enabled; its resources are not callable.",
-                    }
-                if len(path_parts) == 1:
-                    resources = active_mcp_resource_caller.list_resources(
-                        connector,
-                        timeout_seconds=30.0,
-                        protocol_version=DEFAULT_MCP_PROTOCOL_VERSION,
-                    )
-                    return {
-                        "status": "listed",
-                        "server_id": server_id,
-                        "resource_count": len(resources),
-                        "resources": [
-                            {
-                                "uri": str(item.get("uri") or ""),
-                                "name": str(item.get("name") or item.get("title") or ""),
-                                "mimeType": str(item.get("mimeType") or item.get("mime_type") or ""),
-                                "description": str(item.get("description") or "")[:300],
-                            }
-                            for item in resources[:100]
-                        ],
-                    }
-                resource_uri = unquote("/".join(path_parts[1:]))
-                result = active_mcp_resource_caller.read_resource(
-                    connector,
-                    resource_uri,
-                    timeout_seconds=30.0,
-                    protocol_version=DEFAULT_MCP_PROTOCOL_VERSION,
-                    max_chars=4000,
-                )
-                return {
-                    "status": "read",
-                    "server_id": server_id,
-                    "resource_uri": resource_uri,
-                    **result,
-                }
-            return None
-
-        active_store.get_engagement(engagement_id)
-        response = read_engagement_resource(
-            active_store,
-            engagement_id,
-            request,
-            workspace_root=Path.cwd(),
-            skill_registry=active_skill_registry,
-            virtual_resource_loader=_global_virtual_resource_payload,
-        )
-        active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.resource_read",
-            actor=request.actor_id,
-            payload=resource_read_audit_payload(request, response),
-        )
-        return response
 
 
 
@@ -10541,139 +8936,6 @@ def create_app(
         )
         return client, ""
 
-    @app.get("/engagements/{engagement_id}/zap:status")
-    def zap_status(engagement_id: str) -> dict[str, Any]:
-        active_store.get_engagement(engagement_id)
-        client, error = _zap_client()
-        if client is None:
-            raise ContractViolation(error)
-        return client.status()
-
-    @app.post("/engagements/{engagement_id}/zap:spider")
-    def zap_spider(
-        engagement_id: str,
-        request: ZapScanRequest,
-    ) -> dict[str, Any]:
-        engagement = active_store.get_engagement(engagement_id)
-        if engagement.demo_mode:
-            raise ContractViolation("ZAP execution is disabled in demo mode")
-        if not url_allowed_by_scope(
-            request.url,
-            allowed_roots=engagement.scope_snapshot.allowed_roots,
-            denied_patterns=engagement.scope_snapshot.denied_patterns,
-            proof_channels=engagement.scope_snapshot.proof_channels,
-        ):
-            raise ContractViolation("ZAP spider target is outside the approved scope")
-        client, error = _zap_client()
-        if client is None:
-            raise ContractViolation(error)
-        payload = client.spider(request.url, max_depth=request.max_depth)
-        _record_zap_scan_exchange(
-            active_channel_journal_store,
-            http_exchange_store,
-            engagement_id=engagement_id,
-            url=request.url,
-            tool_id="zap_spider",
-            payload=payload,
-            label=f"zap spider {request.url}",
-        )
-        active_store.append_event(
-            engagement_id,
-            event_type="zap.spider_started",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.zap_event/1",
-                "url": request.url,
-                "scan_id": zap_scan_id(payload, kind="spider"),
-                "ok": payload.get("ok", False),
-            },
-        )
-        return payload
-
-    @app.post("/engagements/{engagement_id}/zap:active-scan")
-    def zap_active_scan(
-        engagement_id: str,
-        request: ZapScanRequest,
-    ) -> dict[str, Any]:
-        engagement = active_store.get_engagement(engagement_id)
-        if engagement.demo_mode:
-            raise ContractViolation("ZAP execution is disabled in demo mode")
-        if not url_allowed_by_scope(
-            request.url,
-            allowed_roots=engagement.scope_snapshot.allowed_roots,
-            denied_patterns=engagement.scope_snapshot.denied_patterns,
-            proof_channels=engagement.scope_snapshot.proof_channels,
-        ):
-            raise ContractViolation("ZAP active-scan target is outside the approved scope")
-        client, error = _zap_client()
-        if client is None:
-            raise ContractViolation(error)
-        payload = client.active_scan(request.url)
-        _record_zap_scan_exchange(
-            active_channel_journal_store,
-            http_exchange_store,
-            engagement_id=engagement_id,
-            url=request.url,
-            tool_id="zap_active_scan",
-            payload=payload,
-            label=f"zap active scan {request.url}",
-        )
-        active_store.append_event(
-            engagement_id,
-            event_type="zap.active_scan_started",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.zap_event/1",
-                "url": request.url,
-                "scan_id": zap_scan_id(payload, kind="ascan"),
-                "ok": payload.get("ok", False),
-            },
-        )
-        return payload
-
-    @app.get("/engagements/{engagement_id}/zap:scan-status")
-    def zap_scan_status(
-        engagement_id: str,
-        scan_id: str = Query(min_length=1, max_length=120),
-        kind: str = Query(default="spider", pattern="^(spider|ascan)$"),
-    ) -> dict[str, Any]:
-        active_store.get_engagement(engagement_id)
-        client, error = _zap_client()
-        if client is None:
-            raise ContractViolation(error)
-        payload = client.scan_status(scan_id, kind=kind)
-        return {
-            **payload,
-            "scan_id": scan_id,
-            "kind": kind,
-            "percent": zap_status_percent(payload, kind=kind),
-            "poll_interval_seconds": wait_hint(payload, kind=kind),
-        }
-
-    @app.post("/engagements/{engagement_id}/zap:findings")
-    def zap_findings(
-        engagement_id: str,
-        request: ZapFindingsRequest,
-    ) -> dict[str, Any]:
-        engagement = active_store.get_engagement(engagement_id)
-        if request.base_url and not url_allowed_by_scope(
-            request.base_url,
-            allowed_roots=engagement.scope_snapshot.allowed_roots,
-            denied_patterns=engagement.scope_snapshot.denied_patterns,
-            proof_channels=engagement.scope_snapshot.proof_channels,
-        ):
-            raise ContractViolation("ZAP findings base URL is outside the approved scope")
-        client, error = _zap_client()
-        if client is None:
-            raise ContractViolation(error)
-        payload = client.findings(base_url=request.base_url)
-        alerts = normalize_zap_alerts(payload)
-        return {
-            "ok": payload.get("ok", False),
-            "alert_count": len(alerts),
-            "alerts": alerts,
-            "source": "zap",
-        }
 
 
 
@@ -10681,24 +8943,10 @@ def create_app(
 
 
 
-    @app.get("/engagements/{engagement_id}/capability-usage")
-    def capability_usage_snapshot(engagement_id: str) -> dict[str, Any]:
-        active_store.get_engagement(engagement_id)
-        from agent.core.tool_registry import ToolRegistry
 
-        registered_tool_ids: tuple[str, ...] = ()
-        try:
-            registered_tool_ids = tuple(
-                tool.tool_id
-                for tool in ToolRegistry.from_file(active_settings.tools_path).list()
-            )
-        except Exception:
-            registered_tool_ids = ()
-        return active_capability_telemetry_store.snapshot(
-            engagement_id,
-            channel_entries=active_channel_journal_store.list(engagement_id),
-            registered_tool_ids=registered_tool_ids,
-        )
+
+
+
 
     def _regenerate_learning_recommendations(engagement_id: str, actor_id: str) -> tuple[Any, ...]:
         """Rebuild learning recommendations from the current channel journal."""
@@ -10728,45 +8976,6 @@ def create_app(
 
 
 
-    @app.post(
-        "/engagements/{engagement_id}/subagent-consistency:check",
-        response_model=AgentConsistencyReport,
-    )
-    def check_subagent_consistency(
-        engagement_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-    ) -> AgentConsistencyReport:
-        active_store.get_engagement(engagement_id)
-        report = check_agent_consistency(
-            active_store.list_events(engagement_id),
-            engagement_id=engagement_id,
-        )
-        active_subagent_consistency_store.record(report)
-        active_store.append_event(
-            engagement_id,
-            event_type="subagent_consistency.checked",
-            actor=actor_id,
-            payload={
-                "schema_version": "netsec.subagent_consistency_event/1",
-                "report_id": report.report_id,
-                "passed": report.passed,
-                "checks": [
-                    check.model_dump(mode="json") for check in report.checks
-                ],
-            },
-        )
-        return report
-
-    @app.get(
-        "/engagements/{engagement_id}/subagent-consistency",
-        response_model=AgentConsistencyReport,
-    )
-    def latest_subagent_consistency(engagement_id: str) -> AgentConsistencyReport:
-        active_store.get_engagement(engagement_id)
-        report = active_subagent_consistency_store.latest(engagement_id)
-        if report is None:
-            raise ContractViolation("no sub-agent consistency report yet")
-        return report
 
 
 
@@ -10779,267 +8988,6 @@ def create_app(
 
 
 
-    @app.post(
-        "/engagements/{engagement_id}/payloads:generate",
-        response_model=PayloadResponse,
-    )
-    def generate_payloads_endpoint(
-        engagement_id: str,
-        request: PayloadRequest,
-    ) -> PayloadResponse:
-        active_store.get_engagement(engagement_id)
-        payloads = generate_payloads(
-            request.payload_class,
-            limit=request.limit,
-            encoding=request.encoding,
-        )
-        return PayloadResponse(
-            payload_class=request.payload_class,
-            encoding=request.encoding,
-            payloads=payloads,
-            count=len(payloads),
-        )
-
-    @app.post(
-        "/engagements/{engagement_id}/secret-scan:run",
-        response_model=SecretScanResponse,
-    )
-    def secret_scan_run(
-        engagement_id: str,
-        request: SecretScanRequest,
-    ) -> SecretScanResponse:
-        active_store.get_engagement(engagement_id)
-        target = request.artifact_uri or request.path
-        matches = scan_artifact_path(target)
-        active_store.append_event(
-            engagement_id,
-            event_type="secret_scan.ran",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.secret_scan_event/1",
-                "target": target,
-                "match_count": len(matches),
-                "secret_types": list(dict.fromkeys(item.secret_type for item in matches)),
-            },
-        )
-        return SecretScanResponse(matches=matches, count=len(matches))
-
-    @app.post(
-        "/engagements/{engagement_id}/proxy:start",
-        response_model=ProxySession,
-    )
-    def proxy_session_start(
-        engagement_id: str,
-        request: ProxyStartRequest,
-    ) -> ProxySession:
-        engagement = active_store.get_engagement(engagement_id)
-        if engagement.demo_mode:
-            raise ContractViolation("proxy sessions are disabled in demo mode")
-        if request.kind == "forward" and request.target:
-            host = str(request.target).split(":")[0]
-            if not url_allowed_by_scope(
-                f"http://{host}/",
-                allowed_roots=engagement.scope_snapshot.allowed_roots,
-                denied_patterns=engagement.scope_snapshot.denied_patterns,
-                proof_channels=engagement.scope_snapshot.proof_channels,
-            ):
-                raise ContractViolation("forward target is outside the approved scope")
-        try:
-            session = active_proxy_session_store.start(engagement_id, request)
-        except ValueError as exc:
-            raise ContractViolation(str(exc)) from exc
-        active_store.append_event(
-            engagement_id,
-            event_type="proxy_session.started",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.proxy_session_event/1",
-                "session_id": session.session_id,
-                "kind": session.kind,
-                "listen_port": session.listen_port,
-                "target": session.target,
-            },
-        )
-        return session
-
-    @app.get(
-        "/engagements/{engagement_id}/proxy:status",
-        response_model=ProxySession,
-    )
-    def proxy_session_status(
-        engagement_id: str,
-        session_id: str = Query(min_length=1, max_length=200),
-    ) -> ProxySession:
-        active_store.get_engagement(engagement_id)
-        session = active_proxy_session_store.status(engagement_id, session_id)
-        if session is None:
-            raise ContractViolation("proxy session not found")
-        return session
-
-    @app.post(
-        "/engagements/{engagement_id}/proxy:stop",
-        response_model=ProxySession,
-    )
-    def proxy_session_stop(
-        engagement_id: str,
-        request: ProxyActionRequest,
-    ) -> ProxySession:
-        active_store.get_engagement(engagement_id)
-        session = active_proxy_session_store.stop(engagement_id, request.session_id)
-        if session is None:
-            raise ContractViolation("proxy session not found")
-        active_store.append_event(
-            engagement_id,
-            event_type="proxy_session.stopped",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.proxy_session_event/1",
-                "session_id": session.session_id,
-            },
-        )
-        return session
-
-    @app.get("/engagements/{engagement_id}/channel-graph")
-    def channel_graph_snapshot(engagement_id: str) -> dict[str, Any]:
-        active_store.get_engagement(engagement_id)
-        cached = channel_graph_view_cache.get(engagement_id)
-        if cached is not None:
-            return cached
-        chains = build_attack_chains_from_events(
-            engagement_id=engagement_id,
-            events=active_store.list_recent_events(engagement_id, limit=3000),
-        )
-        result = build_channel_graph(
-            channel_entries=active_channel_journal_store.list(engagement_id),
-            attack_chains=chains,
-        )
-        channel_graph_view_cache.set(engagement_id, result)
-        return result
-
-    @app.post("/engagements/{engagement_id}/evidence-diff:compare")
-    def compare_evidence_diff(
-        engagement_id: str,
-        request: EvidenceDiffCompareRequest,
-    ) -> dict[str, Any]:
-        active_store.get_engagement(engagement_id)
-        result = compare_response_snapshots(
-            request.baseline,
-            request.candidate,
-            markers=request.markers,
-        )
-        active_store.append_event(
-            engagement_id,
-            event_type="evidence_diff.compared",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.evidence_diff/1",
-                "differential": result["differential"],
-                "status_changed": result["status"]["changed"],
-                "length_changed": result["length"]["changed"],
-                "body_similarity": result["body_similarity"],
-                "marker_changed": result["marker_changed"],
-            },
-        )
-        return result
-
-    @app.post("/engagements/{engagement_id}/evidence-diff:recheck")
-    def recheck_evidence_artifact(
-        engagement_id: str,
-        request: EvidenceDiffRecheckRequest,
-    ) -> dict[str, Any]:
-        active_store.get_engagement(engagement_id)
-        result = recheck_artifact(
-            request.artifact_uri,
-            expected_sha256=request.expected_sha256,
-            expected_markers=request.expected_markers,
-        )
-        active_store.append_event(
-            engagement_id,
-            event_type="evidence_diff.rechecked",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.evidence_diff/1",
-                "artifact_uri": request.artifact_uri,
-                "ok": result["ok"],
-                "reason": result.get("reason") or "",
-                "hash_ok": result.get("hash_ok"),
-                "markers_ok": result.get("markers_ok"),
-            },
-        )
-        return result
-
-    @app.get("/engagements/{engagement_id}/analytics")
-    def engagement_run_analytics(
-        engagement_id: str,
-        stage: Literal["all", "stage1_asm", "stage2_host"] = "all",
-    ) -> dict[str, Any]:
-        active_store.get_engagement(engagement_id)
-        cache_key = f"{engagement_id}:{stage}"
-        cached = analytics_view_cache.get(cache_key)
-        if cached is not None:
-            return cached
-        payload = _engagement_run_analytics_payload(
-            active_store.list_recent_events(engagement_id, limit=5000),
-            stage=stage,
-        )
-        analytics_view_cache.set(cache_key, payload)
-        return payload
-
-    @app.get("/engagements/{engagement_id}/spans")
-    def engagement_span_tree(
-        engagement_id: str,
-        run_id: str | None = None,
-        execution_id: str | None = None,
-    ) -> dict[str, Any]:
-        active_store.get_engagement(engagement_id)
-        cache_key = f"{engagement_id}:{run_id or ''}:{execution_id or ''}"
-        cached = spans_view_cache.get(cache_key)
-        if cached is not None:
-            return cached
-        tree = build_span_tree(active_store.list_recent_events(engagement_id, limit=3000))
-        result = filter_span_tree(
-            tree,
-            run_id=run_id or "",
-            execution_id=execution_id or "",
-        )
-        spans_view_cache.set(cache_key, result, prune_to=64)
-        return result
-
-    @app.post(
-        "/engagements/{engagement_id}/agent-proposals:evaluate",
-        response_model=AgentProposalEvaluationResponse,
-    )
-    def evaluate_agent_proposal(
-        engagement_id: str,
-        request: AgentProposalEvaluationRequest,
-    ) -> AgentProposalEvaluationResponse:
-        agent_context = _build_agent_context_response(
-            engagement_id,
-            AgentContextRequest(
-                agent_role=request.agent_role,
-                asset_ids=request.asset_ids,
-                host_run_id=request.host_run_id,
-                explicit_goal=request.description or "Evaluate the next proposed Agent action before execution.",
-                autonomy_mode_override=request.autonomy_mode_override,
-                max_knowledge_hits=5,
-                include_untrusted_knowledge=True,
-                include_expired_knowledge=False,
-            ),
-            store=active_store,
-            model_config_store=active_model_config_store,
-            skill_registry=active_skill_registry,
-            knowledge_registry=active_knowledge_registry,
-            knowledge_sql_store=active_knowledge_sql_store,
-            knowledge_embedding_provider=active_knowledge_embedding_provider,
-            knowledge_catalog_store=active_knowledge_catalog_store,
-            tools_path=active_settings.tools_path,
-            mcp_servers_path=active_mcp_connector_store.catalog_path(),
-        )
-        return _evaluate_agent_proposal(
-            engagement_id=engagement_id,
-            request=request,
-            agent_context=agent_context,
-        )
 
 
 
@@ -11049,62 +8997,17 @@ def create_app(
 
 
 
-    @app.post("/engagements/{engagement_id}/passive-discovery:run", response_model=PassiveDiscoveryResponse)
-    def run_passive_discovery(engagement_id: str, request: PassiveDiscoveryRequest) -> PassiveDiscoveryResponse:
-        record = active_store.get_engagement(engagement_id)
-        runner = None if request.profile.dry_run else LocalPassiveCommandRunner()
-        discovery_run = PassiveDiscoveryWorker(runner=runner).run(record.scope_snapshot, profile=request.profile)
-        event = active_store.append_event(
-            engagement_id,
-            event_type="passive_discovery.completed",
-            actor=request.actor_id,
-            payload={
-                "discovery_count": len(discovery_run.discoveries),
-                "relation_count": len(discovery_run.relations),
-                "connector_names": [result.connector_name for result in discovery_run.connector_results],
-                "planned_commands": [command.model_dump(mode="json") for command in discovery_run.planned_commands],
-                "relations": [relation.model_dump(mode="json") for relation in discovery_run.relations],
-                "warnings": list(discovery_run.warnings),
-                "truncated": discovery_run.truncated,
-                "dry_run": request.profile.dry_run,
-            },
-        )
-        ingestion: AssetIngestionResponse | None = None
-        if request.ingest_candidates and discovery_run.discoveries:
-            ingestion_result = active_store.ingest_discovered_assets(
-                engagement_id,
-                discovery_run.discoveries,
-                actor=request.actor_id,
-            )
-            ingestion = AssetIngestionResponse(
-                engagement_id=ingestion_result.engagement_id,
-                assets=ingestion_result.assets,
-                boundary_assessments=tuple(
-                    item.model_dump(mode="json") for item in ingestion_result.boundary_assessments
-                ),
-                event=ingestion_result.event,
-            )
-        if ingestion is not None and ingestion.assets and not request.profile.dry_run:
-            # New candidates just landed; nudge the authoritative graph so it
-            # re-evaluates discovery/approval and continues probing instead of
-            # waiting for a worker-triggered pass.
-            now = time.monotonic()
-            with _passive_discovery_bootstrap_lock:
-                last_continue = _passive_discovery_graph_continue_last.get(engagement_id, 0.0)
-                if now - last_continue >= _PASSIVE_DISCOVERY_GRAPH_CONTINUE_COOLDOWN_SECONDS:
-                    _passive_discovery_graph_continue_last[engagement_id] = now
-                    threading.Thread(
-                        target=lambda: _continue_graph_after_passive_discovery(
-                            engagement_id, request.actor_id
-                        ),
-                        daemon=True,
-                    ).start()
-        return PassiveDiscoveryResponse(
-            engagement_id=engagement_id,
-            run=discovery_run,
-            ingestion=ingestion,
-            event=event,
-        )
+
+
+
+
+
+
+
+
+
+
+
 
     def _continue_graph_after_passive_discovery(engagement_id: str, actor: str) -> None:
         _continue_engagement_graph(
@@ -11755,114 +9658,6 @@ def create_app(
         finally:
             _cve_enrichment_inflight.discard(engagement_id)
 
-    @app.post("/engagements/{engagement_id}/web-surface:probe", response_model=WebSurfaceProbeResponse)
-    def run_web_surface_probe(engagement_id: str, request: WebSurfaceProbeRequest) -> WebSurfaceProbeResponse:
-        active_store.get_engagement(engagement_id)
-        active_quotas = _active_quotas_for_engagement(active_store, engagement_id)
-        if active_quotas.http_probe < len(request.asset_ids):
-            # An explicit operator probe is an unambiguous intent to cover this
-            # asset set; raise the http_probe allowance instead of failing the
-            # whole pipeline on a default quota.
-            raised_quotas = active_quotas.model_copy(update={"http_probe": len(request.asset_ids)})
-            active_store.adjust_quotas(
-                engagement_id,
-                raised_quotas,
-                actor_id=request.actor_id,
-                reason=(
-                    f"operator requested Web surface probe for {len(request.asset_ids)} assets; "
-                    "auto-raised http_probe quota from {active_quotas.http_probe}"
-                ),
-            )
-            active_quotas = raised_quotas
-        require_quota_available(active_quotas, "http_probe", requested=len(request.asset_ids))
-        selected_tools = set(request.profile.tool_names)
-        naabu_selected = request.profile.include_naabu and (not selected_tools or "naabu" in selected_tools)
-        nmap_selected = request.profile.include_nmap and (not selected_tools or "nmap" in selected_tools)
-        if naabu_selected or nmap_selected:
-            require_quota_available(active_quotas, "port_scan", requested=len(request.asset_ids))
-        assets = tuple(active_store.get_asset(engagement_id, asset_id) for asset_id in request.asset_ids)
-        agent_context = _build_agent_context_response(
-            engagement_id,
-            AgentContextRequest(
-                agent_role="web_asset_intelligence",
-                asset_ids=request.asset_ids,
-                explicit_goal="Run non-destructive Web surface assessment for approved assets",
-                include_untrusted_knowledge=True,
-                include_expired_knowledge=False,
-            ),
-            store=active_store,
-            model_config_store=active_model_config_store,
-            skill_registry=active_skill_registry,
-            knowledge_registry=active_knowledge_registry,
-            knowledge_sql_store=active_knowledge_sql_store,
-            knowledge_embedding_provider=active_knowledge_embedding_provider,
-            knowledge_catalog_store=active_knowledge_catalog_store,
-            tools_path=active_settings.tools_path,
-            mcp_servers_path=active_mcp_connector_store.catalog_path(),
-        )
-        runner = None if request.profile.dry_run else LocalWebSurfaceCommandRunner()
-        artifact_store = None if request.profile.dry_run else WebSurfaceArtifactStore()
-        probe_run = WebSurfaceProbeWorker(runner=runner, artifact_store=artifact_store).run(
-            assets,
-            profile=request.profile,
-            agent_context=agent_context.model_dump(mode="json"),
-        )
-        assessed_asset_ids = _successful_web_surface_asset_ids(probe_run)
-        assessment, event = _record_web_surface_probe_assessment(
-            store=active_store,
-            engagement_id=engagement_id,
-            requested_asset_ids=request.asset_ids,
-            assessed_asset_ids=assessed_asset_ids,
-            probe_run=probe_run,
-            agent_context=agent_context,
-            actor=request.actor_id,
-        )
-        _append_web_repair_action_candidates(
-            store=active_store,
-            engagement_id=engagement_id,
-            actor="agent_action_planner",
-            probe_run=probe_run,
-        )
-        if not probe_run.dry_run and probe_run.evidence_refs:
-            try:
-                _distill_skill_draft_from_web_assessment(
-                    engagement_id,
-                    actor_id="skill_auto_distiller",
-                    name=None,
-                    title=None,
-                    source_run_id=probe_run.run_id,
-                    success_level="l3_candidate" if probe_run.candidate_findings else "stage1_candidate",
-                    include_host_runs=False,
-                    event_type_prefix="skill.auto_draft",
-                )
-            except ContractViolation:
-                pass
-        if assessment is not None and (assessment.web_surface.technologies or assessment.candidate_findings):
-            threading.Thread(
-                target=_auto_cve_enrich_web_assessment,
-                args=(engagement_id,),
-                name=f"cve-enrich-{str(engagement_id)[-10:]}",
-                daemon=True,
-            ).start()
-        _try_sync_asset_graph_neo4j(engagement_id)
-        if not request.profile.dry_run and getattr(probe_run, "assessed_asset_ids", ()):
-            threading.Thread(
-                target=_continue_engagement_graph,
-                args=(
-                    engagement_id,
-                    request.actor_id,
-                    "continue authoritative graph after operator Web surface probe",
-                ),
-                name=f"graph-continue-{str(engagement_id)[-10:]}",
-                daemon=True,
-            ).start()
-        return WebSurfaceProbeResponse(
-            engagement_id=engagement_id,
-            run=probe_run,
-            web_surface=assessment.web_surface,
-            relations=assessment.relations,
-            event=event,
-        )
 
 
 
@@ -16334,29 +14129,6 @@ def create_app(
             cancelled.append(task.task_id)
         return tuple(cancelled)
 
-    @app.post("/engagements/{engagement_id}/handoffs:preview", response_model=HandoffPreviewResponse)
-    def preview_handoffs(engagement_id: str, request: HandoffPreviewRequest) -> HandoffPreviewResponse:
-        built = _build_stage2_handoffs(active_store, engagement_id, request, model_config_store=active_model_config_store)
-        event = active_store.append_event(
-            engagement_id,
-            event_type="handoffs.previewed",
-            actor=request.actor_id,
-            payload={
-                "asset_ids": list(request.asset_ids),
-                "handoff_ids": [handoff.handoff_id for handoff in built.handoffs],
-                "execution_plan_ids": [plan.run_id for plan in built.execution_plans],
-                "model_provider": built.model_provider.model_dump(mode="json"),
-            },
-        )
-        return HandoffPreviewResponse(
-            engagement_id=engagement_id,
-            target_selection=built.target_selection,
-            package=built.package,
-            handoffs=built.handoffs,
-            execution_plans=built.execution_plans,
-            model_provider=built.model_provider,
-            event=event,
-        )
 
 
 
@@ -20813,6 +18585,69 @@ def create_app(
         active_capability_telemetry_store=active_capability_telemetry_store,
         active_stage_gate_store=active_stage_gate_store,
         active_store=active_store,
+    )
+    register_engagement_asset_routes(
+        app,
+        active_knowledge_graph_replica=active_knowledge_graph_replica,
+        active_store=active_store,
+    )
+
+    register_engagement_report_routes(
+        app,
+        _build_evidence_material_index=_build_evidence_material_index,
+        _resolve_report_view=_resolve_report_view,
+        active_model_config_store=active_model_config_store,
+        active_store=active_store,
+        current_engagement_readiness=current_engagement_readiness,
+        current_engagement_report=current_engagement_report,
+    )
+
+    register_engagement_zap_proxy_routes(
+        app,
+        _zap_client=_zap_client,
+        active_channel_journal_store=active_channel_journal_store,
+        active_proxy_session_store=active_proxy_session_store,
+        active_store=active_store,
+        http_exchange_store=http_exchange_store,
+    )
+
+    register_engagement_misc_routes(
+        app,
+        JSONResponse=JSONResponse,
+        _auto_cve_enrich_web_assessment=_auto_cve_enrich_web_assessment,
+        _continue_engagement_graph=_continue_engagement_graph,
+        _continue_graph_after_passive_discovery=_continue_graph_after_passive_discovery,
+        _distill_skill_draft_from_web_assessment=_distill_skill_draft_from_web_assessment,
+        _enqueue_report_writer=_enqueue_report_writer,
+        _run_report_writer=_run_report_writer,
+        _seed_one_click_root_urls=_seed_one_click_root_urls,
+        _tenant_owner_from_request=_tenant_owner_from_request,
+        _try_sync_asset_graph_neo4j=_try_sync_asset_graph_neo4j,
+        active_capability_telemetry_store=active_capability_telemetry_store,
+        active_channel_journal_store=active_channel_journal_store,
+        active_knowledge_catalog_store=active_knowledge_catalog_store,
+        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
+        active_knowledge_registry=active_knowledge_registry,
+        active_knowledge_sql_store=active_knowledge_sql_store,
+        active_mcp_connector_store=active_mcp_connector_store,
+        active_mcp_resource_caller=active_mcp_resource_caller,
+        active_model_config_store=active_model_config_store,
+        active_roe_store=active_roe_store,
+        active_settings=active_settings,
+        active_skill_registry=active_skill_registry,
+        active_store=active_store,
+        active_subagent_consistency_store=active_subagent_consistency_store,
+        analytics_view_cache=analytics_view_cache,
+        channel_graph_view_cache=channel_graph_view_cache,
+        conversations_view_cache=conversations_view_cache,
+        current_engagement_agent_runtime=current_engagement_agent_runtime,
+        current_mission_projection=current_mission_projection,
+        engagements_view_cache=engagements_view_cache,
+        http_exchange_store=http_exchange_store,
+        missions_view_cache=missions_view_cache,
+        report_writer_single_flight=report_writer_single_flight,
+        report_writer_single_flight_guard=report_writer_single_flight_guard,
+        spans_view_cache=spans_view_cache,
     )
     return app
 

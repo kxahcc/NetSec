@@ -1,0 +1,347 @@
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Any, Literal
+from fastapi import Query
+from fastapi.responses import PlainTextResponse
+from fastapi.responses import StreamingResponse
+from netsec_v2_contracts import (
+    ContractViolation,
+)
+from .conformance import ConformanceReportResponse, build_conformance_report
+from .host_evidence import (
+    collect_evidence_refs,
+)
+from .localization import normalize_response_language
+from .readiness import ReadinessResponse
+from .report_lifecycle import (
+    lifecycle_report_payload,
+    project_report_lifecycle,
+    report_document_id,
+)
+from .reporting import (
+    EngagementReportResponse,
+    markdown_report_filename,
+)
+
+
+from .app_helpers import *  # noqa: F403,F405
+from .app_models import *  # noqa: F403,F405
+
+
+def register_engagement_report_routes(
+    app: Any,
+    *,
+    _build_evidence_material_index: Any,
+    _resolve_report_view: Any,
+    active_model_config_store: Any,
+    active_store: Any,
+    current_engagement_readiness: Any,
+    current_engagement_report: Any,
+) -> None:
+    @app.get("/engagements/{engagement_id}/events", response_model=EventListResponse)
+    def list_events(
+        engagement_id: str,
+        after_event_id: str | None = None,
+        limit: int = Query(default=1000, ge=1, le=5000),
+        event_types: str = Query(default="", max_length=2000),
+    ) -> EventListResponse:
+        active_store.get_engagement(engagement_id)
+        total_event_count = active_store.count_events(engagement_id)
+        wanted_types = tuple(
+            item.strip() for item in event_types.split(",") if item.strip()
+        )
+
+        def _filter(events: list[Any]) -> list[Any]:
+            if not wanted_types:
+                return events
+            return [
+                event
+                for event in events
+                if str(getattr(event, "event_type", "") or "") in wanted_types
+            ]
+
+        cursor_found = True
+        if after_event_id:
+            cursor_found = active_store.event_exists(engagement_id, after_event_id)
+            if not cursor_found:
+                selected_events = _filter(active_store.list_recent_events(engagement_id, limit=limit))
+                has_more = total_event_count > len(selected_events)
+                truncated = has_more
+                return EventListResponse(
+                    engagement_id=engagement_id,
+                    events=selected_events,
+                    event_count=len(selected_events),
+                    total_event_count=total_event_count,
+                    after_event_id=after_event_id,
+                    next_cursor=(selected_events[-1].event_id if selected_events else after_event_id),
+                    cursor_found=False,
+                    has_more=has_more,
+                    truncated=truncated,
+                )
+        selected_events = _filter(active_store.list_events_after(
+            engagement_id,
+            after_event_id=after_event_id,
+            limit=limit,
+        ))
+        has_more = len(selected_events) == limit
+        truncated = has_more
+        return EventListResponse(
+            engagement_id=engagement_id,
+            events=selected_events,
+            event_count=len(selected_events),
+            total_event_count=total_event_count,
+            after_event_id=after_event_id,
+            next_cursor=(selected_events[-1].event_id if selected_events else after_event_id),
+            cursor_found=cursor_found,
+            has_more=has_more,
+            truncated=truncated,
+        )
+    @app.get("/engagements/{engagement_id}/events:stream")
+    def stream_events(
+        engagement_id: str,
+        after_event_id: str | None = None,
+        max_events: int = Query(default=1000, ge=1, le=5000),
+        idle_timeout_seconds: float = Query(default=120.0, ge=0.0, le=300.0),
+        poll_interval_seconds: float = Query(default=3.0, ge=2.0, le=15.0),
+    ) -> StreamingResponse:
+        active_store.get_engagement(engagement_id)
+
+        async def event_generator():
+            cursor = after_event_id
+            sent_count = 0
+            idle_deadline = time.monotonic() + idle_timeout_seconds
+            cursor_reset_reported = False
+            while sent_count < max_events:
+                cursor_missing = bool(cursor) and not active_store.event_exists(engagement_id, cursor)
+                if cursor_missing:
+                    selected_events = active_store.list_recent_events(
+                        engagement_id,
+                        limit=max_events - sent_count,
+                    )
+                else:
+                    selected_events = active_store.list_events_after(
+                        engagement_id,
+                        after_event_id=cursor,
+                        limit=max_events - sent_count,
+                    )
+                has_more = len(selected_events) == max(1, max_events - sent_count)
+                truncated = has_more
+                if cursor_missing and not cursor_reset_reported:
+                    cursor_reset_reported = True
+                    yield _sse_frame(
+                        "cursor_reset",
+                        {
+                            "engagement_id": engagement_id,
+                            "requested_cursor": cursor,
+                            "recovered_event_count": len(selected_events),
+                            "total_event_count": active_store.count_events(engagement_id),
+                            "truncated": truncated,
+                        },
+                    )
+                if selected_events:
+                    for event in selected_events:
+                        cursor = event.event_id
+                        sent_count += 1
+                        yield _sse_frame(
+                            "agent_event",
+                            {
+                                "engagement_id": engagement_id,
+                                "cursor": cursor,
+                                "event": event.model_dump(mode="json"),
+                                "sent_count": sent_count,
+                                "has_more": has_more,
+                            },
+                            event_id=cursor,
+                        )
+                    idle_deadline = time.monotonic() + idle_timeout_seconds
+                    if sent_count >= max_events:
+                        break
+                    continue
+                if idle_timeout_seconds <= 0 or time.monotonic() >= idle_deadline:
+                    break
+                yield _sse_frame(
+                    "heartbeat",
+                    {
+                        "engagement_id": engagement_id,
+                        "cursor": cursor,
+                        "total_event_count": active_store.count_events(engagement_id),
+                        "sent_count": sent_count,
+                    },
+                )
+                await asyncio.sleep(poll_interval_seconds)
+            yield _sse_frame(
+                "stream_closed",
+                {
+                    "engagement_id": engagement_id,
+                    "cursor": cursor,
+                    "sent_count": sent_count,
+                    "reason": "max_events" if sent_count >= max_events else "idle_timeout",
+                },
+            )
+
+        return StreamingResponse(
+            event_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
+    @app.get("/engagements/{engagement_id}/evidence", response_model=EvidenceListResponse)
+    def list_evidence(engagement_id: str) -> EvidenceListResponse:
+        active_store.get_engagement(engagement_id)
+        assessment = active_store.get_web_assessment(engagement_id)
+        host_events = active_store.list_events(engagement_id)
+        return EvidenceListResponse(
+            engagement_id=engagement_id,
+            evidence_refs=collect_evidence_refs(
+                assessment_refs=assessment.evidence_refs if assessment else (),
+                host_events=host_events,
+            ),
+        )
+    @app.get("/engagements/{engagement_id}/evidence:material-index")
+    def evidence_material_index(engagement_id: str) -> dict[str, Any]:
+        """Return the tool/material facts behind each evidence id.
+
+        The evidence explorer uses this to show tool/method/URL/summary per
+        evidence instead of raw artifact ids, and the Report Writer agent uses
+        the same structured material when composing PoC/repro fields.
+        """
+        active_store.get_engagement(engagement_id)
+        return {
+            "engagement_id": engagement_id,
+            "entries": _build_evidence_material_index(engagement_id),
+        }
+    @app.get("/engagements/{engagement_id}/web-assessment", response_model=WebAssessmentResponse)
+    def get_web_assessment(engagement_id: str) -> WebAssessmentResponse:
+        active_store.get_engagement(engagement_id)
+        return _web_assessment_response(
+            engagement_id,
+            active_store.get_web_assessment(engagement_id),
+            events=active_store.list_recent_events(engagement_id, limit=5000),
+        )
+    @app.get("/engagements/{engagement_id}/flow-state", response_model=FlowStateResponse)
+    def get_flow_state(engagement_id: str) -> FlowStateResponse:
+        active_store.get_engagement(engagement_id)
+        try:
+            model_provider = active_model_config_store.get_role_status("host_pentest")
+        except ValueError:
+            model_provider = None
+        if model_provider is not None and not model_provider.configured:
+            primary_status = active_model_config_store.get_status()
+            if primary_status.configured:
+                # The host role inherits the configured primary provider; a
+                # missing per-role override must not block Stage 2 readiness.
+                model_provider = model_provider.model_copy(update={"configured": True})
+        return _build_flow_state(
+            engagement_id,
+            assets=active_store.list_assets(engagement_id),
+            assessment=active_store.get_web_assessment(engagement_id),
+            host_runs=active_store.list_host_runs(engagement_id),
+            model_provider=model_provider,
+            events=active_store.list_events(engagement_id),
+        )
+    @app.get("/engagements/{engagement_id}/readiness", response_model=ReadinessResponse)
+    def get_engagement_readiness(engagement_id: str) -> ReadinessResponse:
+        return current_engagement_readiness(engagement_id)
+    @app.get("/engagements/{engagement_id}/conformance", response_model=ConformanceReportResponse)
+    def get_engagement_conformance(
+        engagement_id: str,
+        include_offline_eval: bool = True,
+    ) -> ConformanceReportResponse:
+        engagement = active_store.get_engagement(engagement_id)
+        assets = active_store.list_assets(engagement_id)
+        assessment = active_store.get_web_assessment(engagement_id)
+        host_runs = active_store.list_host_runs(engagement_id)
+        events = active_store.list_events(engagement_id)
+        try:
+            model_provider = active_model_config_store.get_role_status("host_pentest")
+        except ValueError:
+            model_provider = None
+        if model_provider is not None and not model_provider.configured:
+            primary_status = active_model_config_store.get_status()
+            if primary_status.configured:
+                model_provider = model_provider.model_copy(update={"configured": True})
+        flow_state = _build_flow_state(
+            engagement_id,
+            assets=assets,
+            assessment=assessment,
+            host_runs=host_runs,
+            model_provider=model_provider,
+            events=events,
+        )
+        offline_eval = (
+            _offline_eval_for_engagement(engagement)
+            if include_offline_eval
+            else None
+        )
+        return build_conformance_report(
+            engagement=engagement,
+            assets=assets,
+            assessment=assessment,
+            host_runs=host_runs,
+            events=events,
+            flow_state=flow_state,
+            readiness=current_engagement_readiness(engagement_id),
+            offline_eval=offline_eval,
+        )
+    @app.get("/engagements/{engagement_id}/report", response_model=EngagementReportResponse)
+    def get_engagement_report(
+        engagement_id: str,
+        language: str = Query("en-US"),
+        kind: Literal["results", "audit"] = Query("results"),
+        view: Literal["live", "latest", "final"] = Query("live"),
+    ) -> EngagementReportResponse:
+        response_language = normalize_response_language(language)
+        document_id = report_document_id(engagement_id, response_language=response_language, report_kind=kind)
+        if view != "live":
+            events = active_store.list_events(engagement_id)
+            projection = project_report_lifecycle(
+                events,
+                engagement_id=engagement_id,
+                document_id=document_id,
+            )
+            selected = projection.latest_final if view == "final" else projection.latest
+            if selected is not None:
+                payload = lifecycle_report_payload(events, selected.report_id)
+                if payload is not None:
+                    report = EngagementReportResponse.model_validate(payload)
+                    is_current = True
+                    for event in events:
+                        if event.created_at <= report.generated_at:
+                            continue
+                        if str(event.event_type or "").startswith(("report.", "agent_runtime.report_")):
+                            continue
+                        is_current = False
+                        break
+                    return report.model_copy(update={"is_source_current": is_current})
+        live = current_engagement_report(
+            engagement_id,
+            response_language=response_language,
+            report_kind=kind,
+        )
+        return _resolve_report_view(live, view=view)
+    @app.get("/engagements/{engagement_id}/report.md", response_class=PlainTextResponse)
+    def download_engagement_report_markdown(
+        engagement_id: str,
+        language: str = Query("en-US"),
+        allow_unfinalized: bool = Query(False),
+    ) -> PlainTextResponse:
+        live = current_engagement_report(engagement_id, response_language=normalize_response_language(language))
+        report = _resolve_report_view(live, view="final" if not allow_unfinalized else "latest")
+        if not allow_unfinalized and report.lifecycle_status != "final":
+            raise ContractViolation("Markdown export requires a finalized report")
+        return PlainTextResponse(
+            report.markdown,
+            media_type="text/markdown; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{markdown_report_filename(report)}"',
+                "X-NetSec-Report-Id": report.report_id,
+                "X-NetSec-Report-Source-Sha256": report.source_sha256,
+                "X-NetSec-Report-Markdown-Sha256": report.markdown_sha256,
+                "X-NetSec-Report-Lifecycle": report.lifecycle_status,
+                "X-NetSec-Report-Revision": str(report.revision),
+            },
+        )

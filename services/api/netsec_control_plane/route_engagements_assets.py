@@ -1,0 +1,159 @@
+from __future__ import annotations
+
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from typing import Any
+
+from .app_helpers import *  # noqa: F403,F405
+from .app_models import *  # noqa: F403,F405
+
+
+def register_engagement_asset_routes(
+    app: Any,
+    *,
+    active_knowledge_graph_replica: Any,
+    active_store: Any,
+) -> None:
+    @app.post("/engagements/{engagement_id}/assets:ingest", response_model=AssetIngestionResponse)
+    def ingest_assets(engagement_id: str, request: IngestAssetsRequest) -> AssetIngestionResponse:
+        result = active_store.ingest_discovered_assets(engagement_id, request.discoveries)
+        return AssetIngestionResponse(
+            engagement_id=result.engagement_id,
+            assets=result.assets,
+            boundary_assessments=tuple(item.model_dump(mode="json") for item in result.boundary_assessments),
+            event=result.event,
+        )
+    @app.get("/engagements/{engagement_id}/assets", response_model=AssetListResponse)
+    def list_assets(engagement_id: str) -> AssetListResponse:
+        return AssetListResponse(assets=active_store.list_assets(engagement_id))
+    @app.get("/engagements/{engagement_id}/asset-graph", response_model=AssetGraphResponse)
+    def get_asset_graph(engagement_id: str) -> AssetGraphResponse:
+        active_store.get_engagement(engagement_id)
+        return _build_asset_graph(
+            engagement_id,
+            assets=active_store.list_assets(engagement_id),
+            assessment=active_store.get_web_assessment(engagement_id),
+            events=active_store.list_events(engagement_id),
+        )
+    @app.post(
+        "/engagements/{engagement_id}/asset-graph:sync-neo4j",
+        response_model=AssetGraphNeo4jSyncResponse,
+    )
+    def sync_asset_graph_neo4j(engagement_id: str, request: AssetIdsRequest) -> AssetGraphNeo4jSyncResponse:
+        active_store.get_engagement(engagement_id)
+        if active_knowledge_graph_replica is None:
+            return AssetGraphNeo4jSyncResponse(
+                engagement_id=engagement_id,
+                synced=False,
+                reason="Neo4j knowledge graph replica is not enabled (knowledge.graph.provider != neo4j).",
+            )
+        try:
+            counts = active_knowledge_graph_replica.replace_asset_graph(
+                _asset_graph_sync_payload(active_store, engagement_id)
+            )
+            active_store.append_event(
+                engagement_id,
+                event_type="asset_graph.neo4j_synced",
+                actor=request.actor_id,
+                payload={"counts": counts},
+            )
+            return AssetGraphNeo4jSyncResponse(
+                engagement_id=engagement_id,
+                synced=True,
+                counts=counts,
+            )
+        except Exception as exc:  # noqa: BLE001 - surface sync failure to operator.
+            return AssetGraphNeo4jSyncResponse(
+                engagement_id=engagement_id,
+                synced=False,
+                reason=f"{type(exc).__name__}: {exc}",
+            )
+    @app.post(
+        "/engagements/{engagement_id}/attack-graph:expand",
+        response_model=AttackGraphExpandResponse,
+    )
+    def expand_attack_graph(engagement_id: str, request: AttackGraphExpandRequest) -> AttackGraphExpandResponse:
+        active_store.get_engagement(engagement_id)
+        if active_knowledge_graph_replica is None:
+            raise StarletteHTTPException(
+                status_code=409,
+                detail="Neo4j knowledge graph replica is not enabled (knowledge.graph.provider != neo4j).",
+            )
+        try:
+            result = active_knowledge_graph_replica.expand_asset_graph(
+                engagement_id=engagement_id,
+                asset_ids=request.asset_ids,
+                max_hops=request.max_hops,
+            )
+            return AttackGraphExpandResponse(
+                engagement_id=engagement_id,
+                nodes=tuple(result.get("nodes") or ()),
+                edges=tuple(result.get("edges") or ()),
+            )
+        except Exception as exc:  # noqa: BLE001 - surface expand failure to operator.
+            raise StarletteHTTPException(status_code=502, detail=f"{type(exc).__name__}: {exc}")
+    @app.post("/engagements/{engagement_id}/assets:approve", response_model=AssetApprovalResponse)
+    def approve_assets(engagement_id: str, request: AssetIdsRequest) -> AssetApprovalResponse:
+        result = active_store.approve_assets(
+            engagement_id,
+            request.asset_ids,
+            actor_id=request.actor_id,
+            reason=request.reason,
+        )
+        return AssetApprovalResponse(
+            engagement_id=result.engagement_id,
+            decision=result.decision,
+            assets=result.assets,
+            event=result.event,
+        )
+    @app.post("/engagements/{engagement_id}/assets:reject", response_model=AssetApprovalResponse)
+    def reject_assets(engagement_id: str, request: AssetIdsRequest) -> AssetApprovalResponse:
+        result = active_store.reject_assets(
+            engagement_id,
+            request.asset_ids,
+            actor_id=request.actor_id,
+            reason=request.reason,
+        )
+        return AssetApprovalResponse(
+            engagement_id=result.engagement_id,
+            decision=result.decision,
+            assets=result.assets,
+            event=result.event,
+        )
+    @app.post("/engagements/{engagement_id}/targets:select", response_model=TargetSelectionResponse)
+    def select_targets(engagement_id: str, request: AssetIdsRequest) -> TargetSelectionResponse:
+        result = active_store.select_targets(
+            engagement_id,
+            request.asset_ids,
+            actor_id=request.actor_id,
+            quotas=_active_quotas_for_engagement(active_store, engagement_id),
+            reason=request.reason,
+        )
+        return TargetSelectionResponse(
+            engagement_id=result.engagement_id,
+            decision=result.decision,
+            selected_assets=result.selected_assets,
+            event=result.event,
+        )
+    @app.get("/engagements/{engagement_id}/quotas", response_model=QuotaStateResponse)
+    def get_engagement_quotas(engagement_id: str) -> QuotaStateResponse:
+        return _quota_state_response(active_store, engagement_id)
+    @app.post("/engagements/{engagement_id}/quotas:adjust", response_model=QuotaAdjustmentResponse)
+    def adjust_engagement_quotas(engagement_id: str, request: QuotaAdjustmentRequest) -> QuotaAdjustmentResponse:
+        result = active_store.adjust_quotas(
+            engagement_id,
+            request.quotas,
+            actor_id=request.actor_id,
+            reason=request.reason,
+        )
+        state = _quota_state_response(active_store, engagement_id)
+        return QuotaAdjustmentResponse(
+            engagement_id=engagement_id,
+            baseline_quotas=result.baseline_quotas,
+            active_quotas=state.active_quotas,
+            adjustment_count=state.adjustment_count,
+            latest_decision=state.latest_decision,
+            latest_event=state.latest_event,
+            decision=result.decision,
+            event=result.event,
+        )
