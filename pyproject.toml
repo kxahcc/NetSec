@@ -33,5 +33,6 @@ markers = [
 # PhaseR-详细设计.md 1A-4/1A-7 and is resolved when packaging is normalized.
 "services/api/netsec_control_plane/app.py" = ["E402", "F405"]
 "services/api/netsec_control_plane/route_*.py" = ["F405"]
+"services/api/netsec_control_plane/agent_worker_runner.py" = ["F405"]
 "services/api/netsec_control_plane/cli.py" = ["E402"]
 "services/api/netsec_control_plane/server.py" = ["E402"]

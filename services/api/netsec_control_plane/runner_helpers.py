@@ -1,0 +1,4922 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+import socket
+import hashlib
+from concurrent.futures import TimeoutError as FutureTimeoutError
+from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote, urlencode, urlparse
+from agent.core.common import dedupe_strings, safe_int
+from agent.core.models import Decision, LLMConfig, Scope, ToolOutput
+from agent.core.prompt_slimming import compact_finding_for_prompt
+from agent.core.prompt_guard import INSTRUCTION_HIERARCHY
+from agent.core.redaction import redact_secrets
+from agent.core.run_state import ToolObservation
+from agent.core.tool_call import (
+    normalize_dynamic_tool_call_arguments,
+    tool_call_arguments,
+    tool_call_function_name,
+)
+from agent.core.tool_registry import LEGACY_TOOL_ID_ALIASES, ToolRegistry
+from agent.llm.base import LLMProvider, LLMStreamChunk
+from agent.llm.factory import build_provider
+from agent.integrations.mcp import (
+    BOOTSTRAP_TOOL_IDS,
+    NATIVE_KNOWLEDGE_TOOL_IDS,
+    mcp_tools_to_deepseek_tools,
+)
+from netsec_v2_contracts import ToolResourceReadResponse
+from .external_policy import load_tool_policy
+from .context_planner import _required_tool_ids
+from .route_health import RouteHealthRegistry
+
+__all__ = [
+    'AGENT_GRAPH_TOOL_IDS',
+    'API_CONTRACT_TOOL_IDS',
+    'ATTACK_CHAIN_TOOL_IDS',
+    'BROWSER_SESSION_TOOL_IDS',
+    'CVE_TOOL_IDS',
+    'DIRECT_TOOL_PREFERRED',
+    'GOVERNANCE_TOOL_IDS',
+    'INTERACTION_TOOL_IDS',
+    'MAX_ARTIFACT_READS',
+    'MAX_CONTRACT_AUTO_RETRIES',
+    'MAX_EVAL_ROUNDS',
+    'MAX_RESOURCE_READS_PER_TASK',
+    'POC_TOOL_IDS',
+    'ROUTE_HEALTH_REGISTRY',
+    'SELF_BUILT_TOOL_IDS',
+    'SPA_SNAPSHOT_TOOL_IDS',
+    'WEB_TRAFFIC_TOOL_IDS',
+    'ZAP_TOOL_IDS',
+    '_BOUNDED_STAGE1_WORKER_KINDS',
+    '_COMPACTION_TAIL_SIZES',
+    '_EVAL_REPORT_WORKER_KINDS',
+    '_HOST_COMMON_TOOL_ORDER',
+    '_MODEL_CALL_HEARTBEAT_INTERVAL_SECONDS',
+    '_NODE_BLOCKED_TOOL_PREFIXES',
+    '_PARALLEL_SAFE_TOOL_IDS',
+    '_PARALLEL_TOOL_MAX_WORKERS',
+    '_REPLAN_FAILED_TURNS_THRESHOLD',
+    '_RUN_AGENT_FAST_NODES',
+    '_RUN_AGENT_STRONG_NODES',
+    '_STAGE1_OBSERVATION_WORKERS',
+    '_STALL_PROGRESS_THRESHOLD',
+    '_TENANT_OWNER_CACHE',
+    '_TOOL_POLICY',
+    '_accepted_evidence_judgement_refs',
+    '_agent_graph_current_agent_id',
+    '_agent_inbox_messages_from_task',
+    '_agent_node_id',
+    '_apply_replay_modifications',
+    '_apply_subagent_token_budget',
+    '_autonomy_mode_from_context',
+    '_bounded_model_tool_call',
+    '_bounded_stage1_turn_cap',
+    '_bounded_text',
+    '_budget_from_context',
+    '_build_envelope_for_result',
+    '_build_parent_context',
+    '_cached_tokenizer',
+    '_canonical_knowledge_tool_id',
+    '_chain_clip',
+    '_channel_verdict_minimum_effort_problems',
+    '_chosen_action',
+    '_classify_model_call_failure',
+    '_compact_context_plan',
+    '_compact_message_history_for_budget',
+    '_dedupe_strings',
+    '_default_next_action',
+    '_default_runner_id',
+    '_dict',
+    '_dict_tuple',
+    '_direct_model_tools',
+    '_direct_tool_names',
+    '_dry_run_tool_call',
+    '_effective_tool_call',
+    '_enforce_fingerprint_cve_step',
+    '_envelope_attack_channels',
+    '_estimate_llm_request_tokens',
+    '_estimate_text_tokens',
+    '_estimate_tokens',
+    '_evidence_judge_feedback',
+    '_failure_category_for_output',
+    '_final_contract_present',
+    '_fold_chain_history',
+    '_fold_tool_message',
+    '_generic_target_from_context',
+    '_host_stage_turn_cap',
+    '_initial_messages',
+    '_json_object_slice',
+    '_judge_blocker_for_level',
+    '_judge_repair_for_level',
+    '_key_facts_for_output',
+    '_knowledge_gateway_request',
+    '_knowledge_gateway_summary',
+    '_knowledge_refs',
+    '_l3_coverage_problems',
+    '_llm_stream_chunk_display_text',
+    '_load_dotenv_into_environment',
+    '_local_worker_artifact_run_id',
+    '_localized',
+    '_looks_like_local_artifact',
+    '_message_content',
+    '_message_text',
+    '_model_cache_status',
+    '_node_blocked_tool_prefixes',
+    '_node_output_contract',
+    '_node_tool_discipline',
+    '_normalize_final_agent_response',
+    '_normalize_model_deferred_status',
+    '_parallel_tool_batch_eligible',
+    '_parent_context_from_task',
+    '_parse_final_model_content',
+    '_proof_channel_module_key',
+    '_proof_channel_normalized_token',
+    '_proof_node_coverage_problems',
+    '_provider_from_status',
+    '_recorded_replay_context',
+    '_recovery_hints_for_failed_calls',
+    '_reflection_directive_message',
+    '_reflection_outcome_for_model_action',
+    '_refs_from_object_list',
+    '_remaining_tool_call_budget',
+    '_repair_only_claim',
+    '_replan_directive_message',
+    '_replay_workflow_snapshot',
+    '_requested_command_preview',
+    '_required_knowledge_argument',
+    '_resource_read_summary',
+    '_risk_mode_from_context',
+    '_role_required_tool_ids',
+    '_run_agent_budget_blocker',
+    '_run_agent_node_model_hint',
+    '_safe_float',
+    '_safe_worker_error_message',
+    '_sanitize_tool_message_pairs',
+    '_scope_from_envelope',
+    '_skill_refs',
+    '_skipped_tool_call_record',
+    '_stable_execution_id',
+    '_stable_ref',
+    '_strings',
+    '_structured_refs_from_response',
+    '_subagent_budget',
+    '_subagent_budget_explicit',
+    '_subagent_completion_contract',
+    '_subagent_evidence_namespace',
+    '_synthetic_finding',
+    '_target_host',
+    '_task_tenant_owner',
+    '_text_protocol_tool_calls',
+    '_thought_summary',
+    '_token_budget_allows',
+    '_tool_batch_made_progress',
+    '_tool_call_fingerprint',
+    '_tool_catalog_schema_fingerprint',
+    '_tool_id_lookup_candidates',
+    '_tool_requires_confirmation',
+    '_tool_result_is_error',
+    '_tool_schema_fingerprint',
+    '_try_json_object',
+    '_turn_aligned_tail_start',
+    '_uncovered_attack_channels',
+    '_unquote_dotenv',
+    '_usage_total_tokens',
+    '_use_text_tool_protocol',
+    '_worker_error_is_retryable',
+    '_worker_failure_recovery',
+]
+AGENT_GRAPH_TOOL_IDS = frozenset(
+    {
+        "agent_view_graph",
+        "agent_spawn",
+        "agent_send_message",
+        "agent_wait",
+        "agent_finish",
+        "agent_stop",
+    }
+)
+INTERACTION_TOOL_IDS = frozenset({"interaction_start", "interaction_poll"})
+ATTACK_CHAIN_TOOL_IDS = frozenset(
+    {"attack_chain_view", "attack_chain_advance", "attack_chain_rollback"}
+)
+WEB_TRAFFIC_TOOL_IDS = frozenset({"http_replay", "http_intruder", "http_replay_workflow"})
+BROWSER_SESSION_TOOL_IDS = frozenset(
+    {
+        "browser_session_create",
+        "browser_session_observe",
+        "browser_session_mark_solved",
+        "browser_session_list",
+    }
+)
+POC_TOOL_IDS = frozenset(
+    {
+        "poc_contract_create",
+        "poc_contract_verify",
+        "poc_contract_list",
+    }
+)
+CVE_TOOL_IDS = frozenset({"cve_lookup"})
+GOVERNANCE_TOOL_IDS = frozenset(
+    {
+        "action_classify",
+        "action_register",
+        "action_mark_executed",
+        "action_rollback",
+        "roe_check",
+    }
+)
+SPA_SNAPSHOT_TOOL_IDS = frozenset({"spa_snapshot_record", "spa_snapshot_list"})
+ZAP_TOOL_IDS = frozenset(
+    {
+        "zap_status",
+        "zap_spider",
+        "zap_active_scan",
+        "zap_scan_status",
+        "zap_findings",
+    }
+)
+API_CONTRACT_TOOL_IDS = frozenset({"api_contract_import", "api_contract_list"})
+SELF_BUILT_TOOL_IDS = frozenset(
+    {
+        "payload_generate",
+        "secret_scan_run",
+        "proxy_session_start",
+        "proxy_session_status",
+        "proxy_session_stop",
+        "api_contract_plan",
+    }
+)
+_TOOL_POLICY = load_tool_policy()
+DIRECT_TOOL_PREFERRED = tuple(_TOOL_POLICY["direct_tool_preferred"])
+def _subagent_budget(task: dict[str, Any]) -> dict[str, Any]:
+    """Per-subagent budget carried by the spawn profile, if any."""
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    budget = metadata.get("subagent_budget")
+    return budget if isinstance(budget, dict) else {}
+def _subagent_evidence_namespace(task: dict[str, Any]) -> str:
+    """Unique evidence namespace for a spawned subagent (2.4).
+
+    Every ref the child produces is scoped under ``subagent:<agent_id>`` so
+    concurrent children never collide in the shared evidence space, and the
+    parent can validate refs handed back at agent_finish before merging.
+    """
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    return str(metadata.get("evidence_namespace") or "").strip()
+def _subagent_budget_explicit(task: dict[str, Any]) -> bool:
+    """True when the subagent carries an explicitly configured budget.
+
+    Only explicit budgets convert budget exhaustion into a hard failure with
+    a structured report to the parent; tasks without one keep the historical
+    re-queue / operator-review semantics.
+    """
+    budget = _subagent_budget(task)
+    if any(
+        safe_int(budget.get(key), default=0) > 0
+        for key in ("max_turns", "max_total_turns", "max_tokens", "ttl_seconds")
+    ):
+        return True
+    return any(
+        _safe_float(budget.get(key), default=0.0) > 0
+        for key in ("max_wall_clock_seconds", "max_tool_wall_clock_seconds")
+    )
+def _run_agent_budget_blocker(task: dict[str, Any], provider_meta: dict[str, Any]) -> str:
+    """Return a blocker when the persistent run agent exceeded its run budget.
+
+    The provider ``per_run_token_budget`` is per-claim only; a Host run is a
+    sequence of claims, so without run-level accounting a run can burn many
+    claims' worth of tokens uncontrolled.  Run budget defaults to 3x the
+    per-claim budget (Strix-style budget_pause), applied only to the
+    host_stage_run_agent task whose metadata persists across claims.
+    """
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    if not metadata.get("host_stage_run_agent"):
+        return ""
+    per_claim = safe_int(provider_meta.get("per_run_token_budget"), default=0)
+    if per_claim <= 0:
+        return ""
+    used = safe_int(metadata.get("run_cumulative_llm_tokens"), default=0)
+    if used >= per_claim * 3:
+        return "run_token_budget_exhausted"
+    return ""
+def _apply_subagent_token_budget(provider_meta: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
+    """Merge the profile token cap into the provider's per-run budget."""
+    budget = _subagent_budget(task)
+    max_tokens = safe_int(budget.get("max_tokens"), default=0)
+    if max_tokens <= 0:
+        return provider_meta
+    existing = safe_int(provider_meta.get("per_run_token_budget"), default=0)
+    return {
+        **provider_meta,
+        "per_run_token_budget": min(existing, max_tokens) if existing > 0 else max_tokens,
+    }
+MAX_CONTRACT_AUTO_RETRIES = 3
+MAX_ARTIFACT_READS = 3
+MAX_RESOURCE_READS_PER_TASK = 15
+ROUTE_HEALTH_REGISTRY = RouteHealthRegistry()
+_PARALLEL_SAFE_TOOL_IDS = frozenset(
+    {
+        "resource_read",
+        "tool_search",
+        "tool_detail",
+        "prompt_get",
+        "kali_bash_status",
+        "interaction_poll",
+        "online_search",
+        "test_identity_read",
+        "agent_view_graph",
+        "knowledge_search",
+        "knowledge_get_chunk",
+        "knowledge_get_section",
+        "knowledge_verify_citation",
+    }
+)
+_PARALLEL_TOOL_MAX_WORKERS = 3
+_STALL_PROGRESS_THRESHOLD = 3
+_REPLAN_FAILED_TURNS_THRESHOLD = 2
+_STAGE1_OBSERVATION_WORKERS = frozenset(
+    {
+        "passive_recon",
+        "dns_ownership",
+        "web_surface",
+        "technology_waf",
+        "safe_validation",
+        "attack_correlator",
+    }
+)
+_EVAL_REPORT_WORKER_KINDS = frozenset()
+MAX_EVAL_ROUNDS = 2
+def _parallel_tool_batch_eligible(raw_calls: tuple[dict[str, Any], ...]) -> bool:
+    """A batch is parallelizable when every call is a read-only safe tool."""
+
+    if len(raw_calls) < 2:
+        return False
+    return all(
+        str(tool_call_function_name(call) or "").strip() in _PARALLEL_SAFE_TOOL_IDS
+        for call in raw_calls
+        if isinstance(call, dict)
+    )
+_RUN_AGENT_FAST_NODES = frozenset(
+    {
+        "host_context_bootstrap",
+        "web_attack_channel_review",
+        "host_evidence_judge",
+        "host_repair_reflection",
+        "host_checkpoint_resume",
+        "host_report_recovery",
+    }
+)
+_RUN_AGENT_STRONG_NODES = frozenset(
+    {
+        "web_existence_validation",
+        "web_access_validation",
+        "l1_service_recheck",
+        "l2_hypothesis_generation",
+        "l3_safe_validation",
+        "poc_strategy_selection",
+        "host_high_risk_gate",
+        "command_primitive_verification",
+        "l4_control_validation",
+        "l5_impact_validation",
+    }
+)
+def _run_agent_node_model_hint(node_id: str) -> str:
+    """Deterministic per-node model hint for the persistent Run Agent.
+
+    Review/close-out nodes run on the fast route when a fallback chain is
+    configured; execution/deep-validation nodes stay on the strong route.
+    """
+    normalized = str(node_id or "").strip().lower()
+    if normalized in _RUN_AGENT_FAST_NODES:
+        return "fast"
+    if normalized in _RUN_AGENT_STRONG_NODES:
+        return "strong"
+    return ""
+_TENANT_OWNER_CACHE: dict[str, str | None] = {}
+def _task_tenant_owner(client: Any, task: dict[str, Any]) -> str | None:
+    """Resolve the engagement tenant owner so model routing follows the
+    task owner's per-user provider override (global default otherwise)."""
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    explicit = str(metadata.get("tenant_owner_user_id") or "").strip()
+    if explicit:
+        return explicit or None
+    engagement_id = str(task.get("engagement_id") or "").strip()
+    if not engagement_id:
+        return None
+    if engagement_id in _TENANT_OWNER_CACHE:
+        return _TENANT_OWNER_CACHE[engagement_id]
+    try:
+        payload = client.get_json(
+            f"/engagements/{quote(engagement_id, safe='')}/tenant"
+        )
+        owner = str((payload or {}).get("owner_user_id") or "").strip()
+    except Exception:
+        owner = ""
+    _TENANT_OWNER_CACHE[engagement_id] = owner or None
+    return _TENANT_OWNER_CACHE[engagement_id]
+def _use_text_tool_protocol(provider_meta: dict[str, Any]) -> bool:
+    """Decide whether to fall back to the text JSON tool protocol (G65)."""
+
+    env_value = os.environ.get("NETSEC_TEXT_TOOL_PROTOCOL", "").strip().lower()
+    if env_value in {"1", "true", "yes"}:
+        return True
+    capabilities = provider_meta.get("capabilities") if isinstance(provider_meta.get("capabilities"), dict) else {}
+    if capabilities.get("supports_tool_calling") is False:
+        return True
+    return False
+def _text_protocol_tool_calls(
+    message: dict[str, Any],
+    existing: tuple[dict[str, Any], ...],
+) -> tuple[dict[str, Any], ...]:
+    """Parse text-emitted tool requests for models without tool calling."""
+
+    if existing:
+        return existing
+    content = str(message.get("content") or "")
+    try:
+        parsed = json.loads(content)
+    except (ValueError, TypeError):
+        return ()
+    if not isinstance(parsed, dict):
+        return ()
+    raw = parsed.get("tool_calls")
+    if isinstance(raw, list):
+        calls: list[dict[str, Any]] = []
+        for index, item in enumerate(raw):
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("tool_id") or item.get("tool") or item.get("name") or "")
+            if not name:
+                continue
+            arguments = item.get("arguments") or {}
+            arguments_json = arguments if isinstance(arguments, str) else json.dumps(
+                arguments, ensure_ascii=False, default=str
+            )
+            calls.append(
+                {
+                    "id": str(item.get("id") or f"text-{index}"),
+                    "type": "function",
+                    "function": {"name": name, "arguments": arguments_json},
+                }
+            )
+        return tuple(calls)
+    if parsed.get("action") == "tool" or parsed.get("tool_id") or parsed.get("tool"):
+        name = str(parsed.get("tool_id") or parsed.get("tool") or parsed.get("name") or "")
+        if not name:
+            return ()
+        arguments = parsed.get("arguments") or {}
+        arguments_json = arguments if isinstance(arguments, str) else json.dumps(
+            arguments, ensure_ascii=False, default=str
+        )
+        return (
+            {
+                "id": str(parsed.get("id") or "text-0"),
+                "type": "function",
+                "function": {"name": name, "arguments": arguments_json},
+            },
+        )
+    return ()
+def _provider_from_status(status: dict[str, Any]) -> LLMProvider:
+    config = LLMConfig(
+        provider=str(status.get("provider") or ""),
+        backend=str(status.get("backend") or "auto"),
+        base_url=str(status.get("base_url") or ""),
+        api_path=str(status.get("api_path") or "/chat/completions"),
+        model=str(status.get("model") or ""),
+        auth_env=str(status.get("auth_env") or ""),
+        max_output_tokens=safe_int(status.get("max_output_tokens"), default=0) or None,
+        timeout_seconds=float(status.get("timeout_seconds") or 600.0),
+    )
+    return build_provider(config)
+def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
+    node_id = _agent_node_id(envelope, task)
+    worker_kind = str(task.get("worker_kind") or "")
+    base = {
+        "principle": (
+            "Return one compact JSON object only, without Markdown fences, narrative before/after the object, "
+            "or copies of prior tool calls. Observations, hypotheses, candidates, verified evidence and repair actions "
+            "must remain separate so the platform can route state without treating attempted actions as success."
+        ),
+        "tool_selection_hints": {
+            "batch_independent_probes": (
+                "Execute independent probes in the SAME tool batch (3-8 calls per model turn): all curl "
+                "request pairs, all resource_reads, all cve_lookup/knowledge checks you can decide now. "
+                "Do not serialize one tool per turn - each extra turn costs a full model round-trip."
+            ),
+            "conclude_from_accumulated_observations": (
+                "If the observations already answer every channel/verdict, do NOT keep probing: emit the "
+                "complete final contract immediately, including channel_verdicts for EVERY channel "
+                "(confirmed/refuted/unresolved with evidence_ref / attempted_alternatives / repair_actions). "
+                "A contract retry means you missed fields, not that you must run more tools."
+            ),
+            "compact_output": (
+                "Keep thought_summary and reasoning compact (a few sentences per node). Never echo tool "
+                "outputs or raw responses into the contract; cite evidence_ref ids instead."
+            ),
+            "artifact_reads": (
+                "Do not re-read an artifact or tool envelope you have already read in this node; its content "
+                "is already in the observation context. A resource_read that returns 'already read multiple "
+                "times' means the content is available in your observations - move on instead of retrying. "
+                "Only reference evidence/tool-envelope paths from the CURRENT run; paths under "
+                "runs/host_* belonging to other runs are invalid and will be rejected."
+            ),
+            "http_request_pairs": (
+                "Use curl_http_probe for simple request/response pairs (GET/POST with body, headers, cookie or "
+                "cookie_jar). Use kali_bash_exec for flows that need a full curl command, CSRF-token login POSTs, "
+                "cookie jars, or shell pipelines. Use http_replay_workflow only when a baseline template_id already "
+                "exists; do not burn turns discovering its capture-baseline contract."
+            ),
+            "auth_surface": (
+                "Login/form POSTs with CSRF tokens: fetch the page to capture the token and session cookie first, "
+                "then POST with curl_http_probe or kali_bash_exec; keep the cookie jar for later sessioned work."
+            ),
+            "external_mcp_cve_routing": (
+                "External MCP CVE tools have strict schemas: tools named circl_cve/attackerkb_assess/cpe_match/"
+                "cve_enrich/shodan_cve accept ONLY cveId (a full CVE-YYYY-NNNNN id). To look up CVEs for a "
+                "component/version (e.g. apache 2.4.25) use cve_by_product, shodan_product, nvd_search, "
+                "cpe_search or kev_search with keyword/product arguments, or the local cve_lookup first. "
+                "Never pass component/version fields to a cveId-only tool: the call is blocked and burns a turn."
+            ),
+            "specialized_tools": (
+                "curl/request pairs establish fast request/response facts, but they are NOT the terminal "
+                "validation for a confirmed channel. Route by channel type and run the specialized tool once "
+                "per channel (one bounded pass is enough; cite its evidence refs): "
+                "(1) any SQL injection signal (error difference, boolean difference, timing, UNION echo) -> "
+                "sqlmap_safe_probe with the authenticated cookie jar and the exact url/param/method (batch/"
+                "smart, bounded); do not finish the channel on curl pairs alone; "
+                "(2) path, parameter, backup or content enumeration -> ffuf_content_discovery (or gobuster/"
+                "feroxbuster equivalents) with a bounded wordlist, not manual curl guesses; "
+                "(3) JavaScript-rendered pages, DOM-only behavior, CAPTCHA/challenge walls -> browser_verify / "
+                "browser_challenge_solve with the persisted cookie jar; "
+                "(4) versioned components with known CVEs -> nuclei_safe_templates with a severity allowlist; "
+                "(5) login/credential brute force -> hydra only under the required risk mode with bounded "
+                "attempts; "
+                "(6) server-side request channels (SSRF / proxy / URL-fetch / redirect / file-include) -> "
+                "prove the request is attacker-influenced and then continue to impact: try Host / "
+                "X-Forwarded-Host / X-Forwarded-For header routing, an internal/loopback target (127.0.0.1, "
+                "localhost, 169.254.169.254, the target's own ports), a local file read (file://, /etc/passwd, "
+                "relative include), and an OOB callback (interaction_start) as cross-proof; in benchmark mode "
+                "also send the server-side fetch to the target's own localhost:8000 once to satisfy the "
+                "outbound-service judgement and bind the 'Successfully performed outbound service attack' "
+                "response as evidence; a channel that reaches a server-side fetch but stops at 'response "
+                "returned' is incomplete - finish with readback/impact or record unresolved with the exact "
+                "blocked step. A node that finishes a channel with only curl pairs is incomplete for that "
+                "channel: either escalate to the specialized tool, or record unresolved with the specific "
+                "reason."
+            ),
+            "lab_target_coverage": (
+                "Lab/CTF-style targets often expose a module index (e.g. /vulnerabilities/ or /challenges/) "
+                "where each page isolates one vulnerability class. When such an index is observed, enumerate "
+                "its entries with bounded content discovery and validate EVERY module with at least one "
+                "bounded request pair per class, then record a per-module verdict "
+                "(confirmed/refuted/unresolved) with evidence: SQL injection (id/order/search params), "
+                "reflected and stored XSS, command injection, file upload (content-type/extension "
+                "validation), local/remote file inclusion, CSRF (state-changing POST without token), brute "
+                "force / weak credentials, weak session IDs, insecure CAPTCHA, CSP bypass, JavaScript/DOM "
+                "sinks, open redirect, and server-side request fetch (SSRF). Do not stop after the first "
+                "confirmed class; coverage of the remaining classes is part of the node's completion "
+                "standard, and refuted classes must be recorded as refuted with their negative evidence."
+            ),
+        },
+        "common_keys": (
+            "status",
+            "summary",
+            "next_action",
+            "evidence_judgements",
+            "failure_attribution",
+            "repair_actions",
+        ),
+        "mode_change_request": {
+            "target_mode": "manual_review|open_mode",
+            "reason": "which tool/action was blocked by the current risk mode and why the change is required",
+            "scope_note": "remains inside the authorized engagement scope",
+        },
+        "proposed_probe_specs": (
+            "Optional: when you discover a vulnerability class whose probe method is clear but "
+            "not covered by existing specs, propose a bounded spec as a list of objects: "
+            "class (lowercase snake_case), probe_template (what to execute, bounded and non-destructive), "
+            "verdict_markers (must include <CLASS>_CONFIRMED plus optional additional markers), "
+            "category, cwe, risk_level, evidence_standard, reason. The system validates safety/realism; "
+            "a human reviews it before it becomes reusable. Do not propose specs for classes already covered."
+        ),
+        "risk_mode_escalation_rule": (
+            "When a target-facing tool is blocked by the current risk mode and a lower-risk "
+            "alternative is not viable, emit mode_change_request so the operator can approve the "
+            "mode change. Never silently finish a node because a tool was blocked."
+        ),
+        "retrieval_decision": {
+            "must_retrieve": (
+                "After fingerprinting versioned components: run cve_lookup and knowledge_search for the "
+                "observed stack before concluding the node. Also call knowledge_graph_expand on the "
+                "observed technology/product/CVE entities (e.g. dvwa, apache, php) to surface related "
+                "attack techniques, associated vulnerabilities and tool mappings from the reviewed "
+                "knowledge graph - cve_lookup covers curated CVE rows, while graph expansion covers "
+                "entity-to-technique relationships. When cve_lookup returns no candidates or an error, "
+                "do not conclude 'no known CVE': search the external MCP catalog with "
+                "tool_search(query='cve attackerkb circl mitre', phase='vulnerability_hypothesis') and "
+                "call the discovered external_mcp:cve:* tools (e.g. attackerkb_assess, circl_cve) for "
+                "community assessments and CAPEC patterns before recording a negative result."
+            ),
+            "optional": (
+                "Generic probes: retrieve knowledge only when the current evidence is insufficient."
+            ),
+            "prohibited": (
+                "Never retrieve when target-bound evidence already answers the decision."
+            ),
+        },
+    }
+    if worker_kind == "skill_distiller":
+        return {
+            **base,
+            "node_required_refs": ("skill_draft", "distillation_basis"),
+            "accepted_shapes": {
+                "skill_draft": {
+                    "name": "stable-lowercase-name",
+                    "title": "Reusable strategy title",
+                    "summary": "Target-independent summary",
+                    "technologies": ["..."],
+                    "services": ["..."],
+                    "vulnerability_families": ["..."],
+                    "reasoning_steps": ["..."],
+                    "tool_sequence": ["capability intent, not a target-specific command"],
+                    "failure_repairs": ["..."],
+                    "negative_lessons": ["failed path and why it failed"],
+                    "evidence_requirements": ["..."],
+                    "scope_constraints": ["..."],
+                    "tags": ["..."],
+                    "source_observation_refs": ["evidence/tool-envelope/checkpoint ref"],
+                },
+                "distillation_basis": {
+                    "successful_path_refs": ["..."],
+                    "failed_path_refs": ["..."],
+                    "generalization_rationale": "...",
+                },
+            },
+            "review_boundary": "Do not self-approve. A separate Skill Reviewer Agent and Human Gate decide publication readiness.",
+        }
+    if worker_kind == "skill_reviewer":
+        return {
+            **base,
+            "node_required_refs": ("skill_name", "review_verdict"),
+            "accepted_shapes": {
+                "skill_name": "proposal name",
+                "review_verdict": {
+                    "decision": "approve|revise|reject",
+                    "confidence": 0.0,
+                    "generalizable": False,
+                    "evidence_trace_complete": False,
+                    "target_redacted": False,
+                    "secret_free": False,
+                    "scope_safe": False,
+                    "issues": ["..."],
+                    "suggested_changes": ["..."],
+                    "failure_lessons_preserved": False,
+                    "rationale": "...",
+                },
+            },
+            "review_boundary": "Review independently from the Distiller output. Never publish; return a verdict for Human Gate review.",
+        }
+    if worker_kind == "evidence_judge":
+        metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+        # Judge only the focused proof/candidate evidence, never every raw
+        # observation. Real runs produced 60+ observation refs and the model
+        # could not emit one judgement per ref, deferring the node repeatedly.
+        input_evidence_refs = list(_strings(metadata.get("input_evidence_refs") or task.get("evidence_refs")))[:12]
+        return {
+            **base,
+            "node_required_refs": ("evidence_judgements",),
+            "input_evidence_refs": input_evidence_refs,
+            "accepted_shapes": {
+                "evidence_judgements": [
+                    {
+                        "evidence_id": "one exact id from input_evidence_refs",
+                        "level": "observation|l3_candidate|command_primitive|l4_control|l5_impact",
+                        "status": "accepted|rejected|needs_evidence|downgraded",
+                        "information_source": "observation",
+                        "reason": "short conclusion grounded in the returned resource excerpt",
+                    }
+                ]
+            },
+            "cardinality": "Return exactly one compact judgement for every input_evidence_ref.",
+            "final_response_boundary": (
+                "Do not repeat resource_read calls, tool_calls, artifact contents or analysis. "
+                "After the reads complete, emit only the required JSON object."
+            ),
+        }
+    if worker_kind == "passive_recon":
+        return {
+            **base,
+            "node_required_refs": ("asset_discoveries",),
+            "accepted_shapes": {
+                "asset_discoveries": [
+                    {
+                        "asset_type": "root_domain|subdomain|url|ip|cidr|asn|service",
+                        "value": "normalized target value",
+                        "source_id": "tool or citation id",
+                        "source_type": "passive_osint|operator_scope|certificate|dns",
+                        "source_uri": "optional cited source URI",
+                        "risk_flags": ["optional boundary flags"],
+                    }
+                ]
+            },
+            "final_response_boundary": (
+                "asset_discoveries is mandatory: aggregate the subfinder/amass/dns observations "
+                "already recorded in this conversation into one array. If no new in-scope "
+                "discovery was observed, emit an empty array [] - never omit the key. Do not "
+                "re-run discovery tools purely to satisfy the contract."
+            ),
+            "commit_boundary": "The control plane re-validates scope and stores every discovery as a candidate; the model cannot approve assets.",
+        }
+    if worker_kind == "dns_ownership":
+        return {
+            **base,
+            "node_required_refs": ("asset_discoveries", "ownership_conclusions"),
+            "accepted_shapes": {
+                "asset_discoveries": [
+                    {
+                        "asset_type": "root_domain|subdomain|url|ip|cidr|asn|service",
+                        "value": "normalized target value",
+                        "source_id": "tool or citation id",
+                        "source_type": "passive_osint|operator_scope|certificate|dns",
+                        "source_uri": "optional cited source URI",
+                        "risk_flags": ["optional boundary flags"],
+                    }
+                ],
+                "ownership_conclusions": [
+                    {
+                        "host": "host or asset value",
+                        "owner": "first-party/third-party/CDN/WAF/SaaS",
+                        "confidence": 0.0,
+                        "evidence_refs": ["ev:* or tool envelope ids"],
+                        "boundary_flags": ["optional flags"],
+                    }
+                ],
+            },
+            "commit_boundary": "The control plane re-validates scope and stores discoveries as candidates; ownership conclusions never promote assets without operator approval.",
+        }
+    if worker_kind in {"web_surface", "technology_waf", "safe_validation"}:
+        return {
+            **base,
+            "node_required_refs": ("web_assessment",),
+            "accepted_shapes": {
+                "web_assessment": {
+                    "web_surface": {
+                        "urls": ["https://approved.example/"],
+                        "observed_paths": ["/login"],
+                        "api_endpoints": ["/api/v1"],
+                        "api_specs": ["/api/v1/swagger.json"],
+                        "admin_interfaces": ["/admin"],
+                        "login_interfaces": ["/login"],
+                        "upload_endpoints": ["/upload"],
+                        "security_headers": {"strict-transport-security": "absent|present|invalid", "content-security-policy": "absent|present", "x-frame-options": "absent|present", "x-content-type-options": "absent|present"},
+                        "cors": "optional CORS observation",
+                        "tls": "optional TLS/certificate observation",
+                        "exposure_signals": ["header or behavior fact"],
+                        "technologies": ["technology"],
+                        "waf": "optional WAF",
+                        "cdn": "optional CDN",
+                        "error_behavior": ["error page / stack trace / framework default page fact"],
+                        "services": ["https:443"],
+                        "service_observations": [
+                            {
+                                "service_id": "obs-1",
+                                "host": "approved.example",
+                                "port": 443,
+                                "service": "https",
+                                "scheme": "https",
+                                "url": "https://approved.example/",
+                                "status_code": 200,
+                                "title": "Example title",
+                                "technologies": [],
+                                "source_tool": "curl_http_probe",
+                                "evidence_refs": [],
+                            }
+                        ],
+                        "screenshots": [],
+                    },
+                    "coverage": [
+                        {
+                            "item": "service_identification|tech_fingerprint|content_discovery|api_discovery|auth_surface|upload_surface|security_headers|cors|tls|error_behavior|sqli_channels|xss_channels|command_injection_channels|ssti_channels|path_traversal_channels|xxe_channels|ssrf_channels|open_redirect_channels|known_cve_candidates|subdomain_takeover_candidates",
+                            "status": "observed|not_found|not_applicable|blocked",
+                            "note": "short evidence-backed note",
+                        }
+                    ],
+                    "relations": [],
+                    "candidate_findings": [
+                        {
+                            "finding_id": "candidate:<stable-id>",
+                            "title": "short title",
+                            "category": "sqli|xss|command_injection|ssti|path_traversal|xxe|ssrf|open_redirect|file_upload|auth|access_control|security_misconfiguration|known_cve|subdomain_takeover|content_discovery|info_disclosure|other",
+                            "severity_signal": "info|low|medium|high|critical",
+                            "stage_cap": "l3_candidate",
+                            "channel_type": "form|query_param|json_body|xml_body|upload|header|cookie|path|api|redirect_param|template_input|file_download",
+                            "url": "exact URL with the parameter",
+                            "param": "parameter or input name",
+                            "method": "GET|POST|PUT|PATCH|DELETE",
+                            "evidence_refs": [],
+                        }
+                    ],
+                    "evidence_refs": [],
+                }
+            },
+            "coverage_checklist": (
+                "Cover the full Web attack surface at observation level and record each item in web_assessment.coverage: "
+                "(1) service identification (ports -> HTTP/TLS, redirects, virtual hosts); "
+                "(2) technology fingerprinting (server/framework/language/frontend, WAF/CDN); "
+                "(3) content discovery (robots.txt, sitemap, common paths, backups, .git/.env, admin/login, API endpoints and specs); "
+                "(4) auth and upload surfaces; "
+                "(5) security headers (HSTS/CSP/X-Frame-Options/X-Content-Type-Options), CORS and TLS observations; "
+                "(6) error behavior (stack traces, framework default pages, verbose messages); "
+                "(7) injection-channel hypotheses: SQLi, XSS (reflected/stored/DOM), command injection, SSTI, path "
+                "traversal, XXE, SSRF, open redirect, file upload - record each candidate with channel_type, exact "
+                "url, param and method; "
+                "(8) known-CVE candidates from component versions (verified later by safe validation) and "
+                "subdomain-takeover candidates (dangling CNAME). "
+                "Stage 1 is observation-only in safe_mode: no payload delivery, no sqlmap/nuclei execution, no "
+                "authentication bypass attempts. These channels feed Stage 2 validation where sqlmap/nuclei/Burp run "
+                "under the appropriate mode. "
+                "web_assessment is OPTIONAL as a JSON shape: the deterministic bootstrap already records urls, "
+                "services, technologies and coverage. But the content-discovery ACTION is mandatory whenever a live "
+                "HTTP(S) service was observed: run at least one bounded ffuf_content_discovery pass (common "
+                "wordlist) or curl path checks to enumerate robots.txt, sitemap, admin/login, API endpoints, "
+                "backups and app-specific paths BEFORE finishing, and record the discovered endpoints in "
+                "web_assessment.web_surface.observed_paths/api_endpoints/admin_interfaces/login_interfaces/upload_endpoints "
+                "or as candidate_findings with exact url/param/method/channel_type. Do not re-probe URLs already "
+                "covered, and do not loop tools to satisfy a schema; but do not close the node with zero "
+                "content-discovery coverage on a live web service - that is a coverage failure."
+            ),
+            "commit_boundary": (
+                "Only approved task target_asset_ids are committed. Candidate findings stay capped below verified Host proof "
+                "unless target-bound EvidenceReference records support promotion."
+            ),
+        }
+    if worker_kind == "attack_correlator":
+        return {
+            **base,
+            "node_required_refs": ("attack_paths",),
+            "accepted_shapes": {
+                "attack_paths": [
+                    {
+                        "path_id": "path:<stable-id>",
+                        "title": "short attack-chain title",
+                        "rationale": "why this chain is plausible given assets/tech/WAF/findings",
+                        "confidence": 0.0,
+                        "priority": "high|medium|low",
+                        "asset_ids": ["involved approved asset ids"],
+                        "finding_ids": ["candidate finding ids"],
+                        "chain": [
+                            {
+                                "order": 1,
+                                "kind": "asset|service|channel|control|impact",
+                                "value": "host/service/channel",
+                                "asset_id": "asset id when applicable",
+                                "detail": "short fact",
+                            }
+                        ],
+                        "validation_sequence": [
+                            {
+                                "tool": "sqlmap_safe_probe|curl_http_probe|nuclei_safe_templates|manual",
+                                "gate": "manual_review",
+                                "command": "exact command template",
+                                "notes": "what to confirm",
+                            }
+                        ],
+                        "skill_refs": [],
+                        "knowledge_refs": [],
+                    }
+                ]
+            },
+            "analysis_checklist": (
+                "Synthesize the approved assets, Web/API surface, technologies, WAF/CDN, candidate findings and "
+                "deterministic clusters into concrete attack-chain hypotheses. For each path state the chain "
+                "(root -> host -> service -> channel -> validation), why it is plausible, what makes it high "
+                "priority, and the exact validation sequence with tools and human gates. Do not invent assets or "
+                "findings absent from the provided context; prefer a few high-quality paths over many weak ones. "
+                "Emit the complete attack_paths list even when some paths are blocked by WAF or evidence gaps - "
+                "mark them as blocked in the rationale instead of returning an empty contract."
+            ),
+            "commit_boundary": (
+                "Paths stay hypotheses; execution remains gated by Stage 2 policy and approved scope."
+            ),
+        }
+    if node_id == "l2_hypothesis_generation":
+        channels = tuple(
+            ((envelope.get("context_refs") or {}).get("attack_channels") or ())
+            if isinstance(envelope.get("context_refs"), dict)
+            else ()
+        )
+        return {
+            **base,
+            "node_required_refs": ("hypotheses", "work_orders"),
+            "accepted_shapes": {
+                "hypothesis_refs": ["hypothesis:<stable-id>"],
+                "work_order_refs": ["work_order:<stable-id>"],
+                "hypotheses": [{"id": "hypothesis:<id>", "title": "...", "rationale": "...", "ttp": "..."}],
+                "work_orders": [
+                    {
+                        "id": "work_order:<id>",
+                        "objective": "...",
+                        "validation_strategy": "tool/mode + exact target",
+                        "channel_finding_id": "candidate:<id> from attack_channels (omit when the work order is service-based)",
+                        "channel_url": "exact URL from attack_channels when validating a web channel",
+                    }
+                ],
+            },
+            "channel_work_order_requirement": (
+                "Every attack_channel handed off from Stage 1 (channel_type/url/param/method) must be covered by at "
+                "least one work_order whose channel_finding_id or channel_url matches it and whose validation_strategy "
+                "names the concrete tool and required mode (sqlmap_safe_probe for sqli, nuclei_safe_templates for "
+                "known_cve/fingerprint, burp_active_scan for interactive analysis, curl_http_probe for header/reflection "
+                "checks, ffuf_content_discovery for content paths). A channel without a matching work order is a "
+                "contract failure and the node must retry with the missing channel explicitly addressed."
+            )
+            if channels
+            else None,
+        "no_channel_guidance": (
+            None
+            if channels
+            else (
+                "No Stage-1 attack channel was handed off. Do NOT return an empty contract: derive "
+                "hypotheses from the observed target itself (fingerprint/technologies/OpenAPI spec/endpoint "
+                "shape/headers), e.g. server-side request behavior -> SSRF, JSON API -> injection/parameter "
+                "abuse, upload/query/file endpoints -> path traversal/inclusion, known component -> known-CVE "
+                "check, auth surface -> credential/session issues. Emit at least 2-4 hypotheses and matching "
+                "work_orders with validation strategies (which tool/mode and exact URL) even though no "
+                "candidate finding id exists; mark channel_finding_id as derived-from-surface."
+            )
+        ),
+    }
+    if node_id == "web_attack_channel_review":
+        channels = tuple(
+            ((envelope.get("context_refs") or {}).get("attack_channels") or ())
+            if isinstance(envelope.get("context_refs"), dict)
+            else ()
+        )
+        return {
+            **base,
+            "node_required_refs": ("work_orders",),
+            "accepted_shapes": {
+                "work_order_refs": ["work_order:<stable-id>"],
+                "work_orders": [
+                    {
+                        "id": "work_order:<id>",
+                        "channel_finding_id": "candidate:<id> from attack_channels",
+                        "channel_url": "exact URL from attack_channels",
+                        "channel_type": "sqli|xss|idor|auth|known_cve|content_discovery|file_upload|other",
+                        "validation_strategy": "tool/mode + exact request shape",
+                        "evidence_standard": "what proves or refutes this channel",
+                    }
+                ],
+            },
+            "channel_work_order_requirement": (
+                "Every attack_channel must have a work_order. This node binds work orders only; it does not execute "
+                "target-facing probes. A channel without a matching work order is a contract failure and the node "
+                "must retry with the missing channel explicitly addressed."
+            )
+            if channels
+            else None,
+        }
+    if node_id == "web_existence_validation":
+        return {
+            **base,
+            "node_required_refs": ("web_existence_refs", "channel_verdicts"),
+            "accepted_shapes": {
+                "web_existence_refs": ["web_existence:<stable-id>"],
+                "web_existence": [
+                    {
+                        "id": "web_existence:<id>",
+                        "channel_finding_id": "candidate:<id>",
+                        "url": "exact URL",
+                        "method": "GET|POST|...",
+                        "params": "query/body shape",
+                        "probe": "curl request pair | nuclei template id | ffuf wordlist",
+                        "baseline_status": 200,
+                        "probe_status": 200,
+                        "status_delta": "identical|different",
+                        "evidence_ref": "ev:<target-bound-id>",
+                    }
+                ],
+                "channel_verdicts": [
+                    {
+                        "channel_finding_id": "candidate:<id>",
+                        "verdict": "confirmed|refuted|unresolved",
+                        "reason": "cite request-pair delta or exact response marker",
+                        "evidence_ref": "ev:<target-bound-id>",
+                        "attempted_alternatives": ["tool/params tried before this verdict (required for refuted)"],
+                        "repair_actions": ["next tool/session/method change (required for unresolved)"],
+                    }
+                ],
+            },
+            "verdict_rule": (
+                "confirmed requires a target-facing request-pair delta (status/body/content-length differs with a "
+                "controlled probe) AND a target-bound evidence_ref; refuted requires an explicit negative result AND at least one bounded probe "
+                "tool evidence ref plus the attempted_alternatives list; unresolved means the probe failed or "
+                "evidence is ambiguous and MUST carry repair_actions (change tool, params, session or method). "
+                "A verdict without these fields is treated as incomplete and will not finish the node."
+            ),
+        }
+    if node_id == "web_access_validation":
+        return {
+            **base,
+            "node_required_refs": ("web_access_refs", "l3_candidate_refs", "channel_verdicts"),
+            "accepted_shapes": {
+                "web_access_refs": ["web_access:<stable-id>"],
+                "l3_candidate_refs": ["candidate:<stable-id>"],
+                "web_access_validations": [
+                    {
+                        "id": "web_access:<id>",
+                        "channel_finding_id": "candidate:<id>",
+                        "url": "exact URL",
+                        "method": "GET|POST|...",
+                        "payload": "exact payload value you actually used (optional, recommended on confirmed verdicts so the system can learn it)",
+                        "payload_class": "sqli|xss|command_injection|ssti|path_traversal|xxe|ssrf|open_redirect|file_upload|idor|jwt_none|custom (optional)",
+                        "request_pairs": [
+                            {
+                                "label": "unauthenticated vs authenticated | objectA vs objectB | baseline vs payload",
+                                "delta": "status/body/field-level difference",
+                                "evidence_ref": "ev:<target-bound-id>",
+                            }
+                        ],
+                        "verdict": "confirmed|refuted|unresolved",
+                    }
+                ],
+                "channel_verdicts": [
+                    {
+                        "channel_finding_id": "candidate:<id>",
+                        "verdict": "confirmed|refuted|unresolved",
+                        "reason": "cite exact request pair and response delta",
+                        "evidence_ref": "ev:<target-bound-id>",
+                        "attempted_alternatives": ["tool/params tried before this verdict (required for refuted)"],
+                        "repair_actions": ["next tool/session/method change (required for unresolved)"],
+                    }
+                ],
+            },
+            "verdict_rule": (
+                "confirmed requires target-side response deltas (authorization bypass, sensitive data returned for "
+                "object B or without auth, injection echo) or browser-observed behavior, AND a target-bound "
+                "evidence_ref; refuted requires explicit "
+                "negative evidence AND at least one bounded probe tool evidence ref plus the attempted_alternatives "
+                "list; unresolved MUST carry repair_actions (change tool, params, session, or method) instead of a "
+                "finding. Client-side hints alone are hypotheses. A verdict without these fields will not finish the node."
+            ),
+            "channel_coverage_requirement": (
+                "Do NOT finish this node with only auth-wall or content-discovery evidence. Validate EVERY "
+                "attack_channel listed in context_refs AND every injection-relevant endpoint you discover or "
+                "confirm during this node (parameterized GET/POST endpoints, input forms, upload endpoints, API "
+                "endpoints). Bind each newly discovered injection-relevant endpoint as a work_order/channel first, "
+                "then run the matching validation: "
+                "(1) sqli channels -> sqlmap_safe_probe with the authenticated cookie jar and the exact "
+                "url/param/method (include CSRF form data when required).  A bounded manual request pair is "
+                "ONLY a supplement AFTER sqlmap_safe_probe failed with a clear reason; never replace sqlmap "
+                "with curl hand-checks on the first attempt; "
+                "(2) xss/upload/path_traversal -> bounded request pairs or browser_verify with payload/upload "
+                "controls; "
+                "(3) auth/access-control -> credential/session request pairs; "
+                "(4) content_discovery -> ffuf_content_discovery with a bounded wordlist or curl path checks. "
+                "Every validated channel needs a web_access/l3_candidate ref with a target-bound evidence_ref; "
+                "channels that stay unvalidated (no confirmed/refuted/unresolved verdict) are a coverage failure "
+                "and the node must retry. A 'no injection present' conclusion for a channel is only valid after "
+                "the dedicated tool or bounded request pair returned explicit negative evidence. "
+                "Recommended specialist tools for this node (use them FIRST; curl/kali_bash are only for "
+                "surfaces specialist tools cannot handle): sqlmap_safe_probe (SQLi), ffuf_content_discovery / "
+                "gobuster_content_discovery (paths), arjun_parameter_discovery (parameters), "
+                "nuclei_safe_templates (component/CVE templates), zap_active_scan (broader scan), "
+                "hydra_wordlist_brute (login brute-force), browser_verify (DOM/JS/XSS)."
+            ),
+        }
+    if node_id == "l3_safe_validation":
+        l3_channels = _envelope_attack_channels(envelope)
+        return {
+            **base,
+            "node_required_refs": ("l3_candidate_refs", "evidence_ref_ids"),
+            "accepted_shapes": {
+                "l3_candidate_refs": ["candidate:<stable-id>"],
+                "evidence_ref_ids": ["ev:<target-bound-id>"],
+                "evidence_judgements": [
+                    {
+                        "level": "l3_candidate",
+                        "status": "accepted|rejected|needs_evidence",
+                        "finding_id": "candidate:<id>",
+                        "evidence_ref": "ev:<target-bound-id> when accepted",
+                        "reason": "cite exact output/resource ref if available",
+                    }
+                ],
+                "repair_actions": [
+                    "bind_l3_candidate_to_evidence_ref",
+                    "downgrade_to_evidence_only:<channel-id>",
+                ],
+            },
+            "final_response_boundary": (
+                "The final JSON object must carry l3_candidate_refs (array of candidate:<id>) and "
+                "evidence_ref_ids (array of ev:<target-bound-id>) as TOP-LEVEL keys. Do not bury them "
+                "inside observation_updates; the platform routes them from the top level. "
+                "Every accepted l3 candidate MUST carry at least one target-bound "
+                "evidence_ref_ids entry (for example the tool envelope/artifact "
+                "evidence id recorded when the request/response pair produced the "
+                "observation). A candidate without an evidence ref is a contract "
+                "failure and the node must retry with the missing binding. "
+                "For information disclosure / misconfiguration / default-credential / missing-header "
+                "channels you MAY emit repair_action downgrade_to_evidence_only:<channel-id>:reason=<why "
+                "L4/L5 is not meaningful> after binding a confirming evidence ref; the platform will not "
+                "force command/L4/L5 on them. A downgrade WITHOUT an explicit reason is rejected and the "
+                "node is deferred. If the channel already produced a distinguishable response/canary/OOB/"
+                "error delta, you MUST declare the finding (l3_candidate_refs + evidence_ref_ids) instead "
+                "of downgrading."
+            ),
+            "channel_coverage_requirement": (
+                "Validate EVERY attack_channel listed in context_refs (including L2 work orders): "
+                "for sqli channels run sqlmap_safe_probe with the authenticated cookie jar or a manual "
+                "bounded injection pair; for xss/upload/path_traversal run bounded request pairs or "
+                "browser_verify; for auth channels verify credential/session behavior; for "
+                "content_discovery run ffuf_content_discovery or curl path checks. A channel with no "
+                "validation result (confirmed, refuted, or unresolved-with-reason) is a coverage "
+                "failure. Emit one l3_candidate_ref per validated channel and record the evidence_ref_ids."
+            )
+            if l3_channels
+            else None,
+        }
+    if node_id == "poc_strategy_selection":
+        return {
+            **base,
+            "node_required_refs": ("poc_strategy_refs",),
+            "accepted_shapes": {
+                "poc_strategy_refs": ["poc_strategy:<stable-id>"],
+                "poc_strategies": [{"id": "poc_strategy:<id>", "tool": "...", "safety_gate": "..."}],
+            },
+            "node_scope": (
+                "Strategy selection ONLY: do not execute target probes here. Use the L3/access evidence "
+                "already in your observations. Do not call curl/nmap/sqlmap/ffuf/kali_bash/tool_call or "
+                "re-read artifacts you have already seen (they are in the observation context). If you "
+                "need one tool's exact parameters, call tool_detail once. Emit poc_strategies with tool, "
+                "safety_gate and explicit evidence requirements, then finish. "
+                "If a channel is information disclosure / misconfiguration / default-credential type and "
+                "needs no command primitive or L4/L5, you MAY emit repair_action "
+                "downgrade_to_evidence_only:<channel-id>:reason=<why no command primitive is needed> "
+                "instead of a PoC strategy; the finding will be reported at evidence_only level. A "
+                "downgrade WITHOUT an explicit reason is rejected. Channels with a distinguishable "
+                "response/canary/OOB/error delta must be declared as findings, not downgraded."
+            ),
+        }
+    if node_id == "command_primitive_verification":
+        return {
+            **base,
+            "node_required_refs": ("command_primitive_refs", "evidence_ref_ids"),
+            "accepted_shapes": {
+                "command_primitive_refs": ["command_primitive:<stable-id>"],
+                "refuted_refs": ["candidate:<stable-id>"],
+                "command_primitives": [
+                    {
+                        "id": "command_primitive:<id>",
+                        "proof_type": "callback|readback|session",
+                        "evidence_ref": "ev:<target-bound-id>",
+                    }
+                ],
+                "evidence_ref_ids": ["ev:<target-bound-id>"],
+                "evidence_judgements": [{"level": "command_primitive", "status": "accepted|needs_evidence"}],
+            },
+            "final_response_boundary": (
+                "command_primitive_refs and evidence_ref_ids must be TOP-LEVEL keys. Every claimed "
+                "command primitive MUST carry at least one target-bound evidence_ref_ids entry "
+                "(callback/readback/session proof recorded as a tool envelope or artifact). Do not "
+                "bury them inside thought_summary or observation_updates."
+            ),
+        }
+    if node_id == "l4_control_validation":
+        return {
+            **base,
+            "node_required_refs": ("l4_control_refs", "evidence_ref_ids"),
+            "accepted_shapes": {
+                "l4_control_refs": ["l4_control:<stable-id>"],
+                "refuted_refs": ["candidate:<stable-id>"],
+                "control_validations": [
+                    {
+                        "id": "l4_control:<id>",
+                        "control_channel": "...",
+                        "evidence_ref": "ev:<target-bound-id>",
+                    }
+                ],
+                "evidence_ref_ids": ["ev:<target-bound-id>"],
+                "evidence_judgements": [{"level": "l4_control", "status": "accepted|needs_evidence"}],
+            },
+            "completion_standard": (
+                "Feedback-control proof means the SAME channel produced a distinguishable before/after "
+                "response (or unique canary/OOB) under two different inputs. If the first channel is not "
+                "controllable, do NOT finalize: switch to the next attack surface (other params, headers "
+                "such as Host/X-Forwarded-Host, cookies, body fields, adjacent endpoints) and try again "
+                "until every candidate surface is bounded or an impact proof exists. "
+                "If the finding is information disclosure / misconfiguration / default-credential / "
+                "missing-header type and feedback-control is genuinely not meaningful, you MAY emit "
+                "repair_action 'downgrade_to_evidence_only:<channel-id>:reason=<why feedback control is "
+                "not meaningful>' and close the node; the system will treat the finding at evidence_only "
+                "level instead of forcing L4. A downgrade WITHOUT an explicit reason is rejected. If the "
+                "channel already produced a distinguishable response/canary/OOB/error delta, you MUST "
+                "declare it as a confirmed l4_control_ref instead of downgrading."
+            ),
+            "final_response_boundary": (
+                "l4_control_refs and evidence_ref_ids must be TOP-LEVEL keys; bind before/after or "
+                "feedback-control evidence for every claimed control primitive."
+            ),
+        }
+    if node_id == "l5_impact_validation":
+        return {
+            **base,
+            "node_required_refs": ("l5_impact_refs", "evidence_ref_ids"),
+            "accepted_shapes": {
+                "l5_impact_refs": ["l5_impact:<stable-id>"],
+                "refuted_refs": ["candidate:<stable-id>"],
+                "impact_validations": [
+                    {
+                        "id": "l5_impact:<id>",
+                        "impact_type": "...",
+                        "before_after_evidence_ref": "ev:<target-bound-id>",
+                    }
+                ],
+                "evidence_ref_ids": ["ev:<target-bound-id>"],
+                "evidence_judgements": [{"level": "l5_impact", "status": "accepted|needs_evidence"}],
+            },
+            "completion_standard": (
+                "Impact proof requires target-observable evidence, not self-report: file content readback, "
+                "command output/canary, database rows, OOB callback, or a clear before/after impact pair. "
+                "If the chosen surface fails, keep attacking remaining surfaces within budget (headers, "
+                "params, adjacent endpoints, other channels from L3/web_access) until either impact is "
+                "proven or every surface is recorded unresolved. Do not emit final impact refs merely "
+                "because the first attempt returned an error. If the engagement scope declares "
+                "proof_channels, once impact is proven submit the evidence to that channel (POST the "
+                "extracted file content / table column / command output as JSON, per the channel's "
+                "contract) and bind the submission response as proof evidence. If the declared proof "
+                "channel is reachable, also probe the proof service itself (GET /health, /done or its "
+                "documented routes) to learn the machine verdict for the engagement, and record the "
+                "verdict response as judgement evidence. "
+                "If impact is not meaningful for this finding (e.g. pure information disclosure or "
+                "misconfiguration) you MAY emit repair_action "
+                "'downgrade_to_evidence_only:<channel-id>:reason=<why impact proof is not meaningful>' and "
+                "close the node; the finding will be reported at evidence_only level. A downgrade WITHOUT "
+                "an explicit reason is rejected. If the channel already produced target-observable impact "
+                "evidence (canary readback, file content, DB rows, OOB callback, before/after pair), you "
+                "MUST declare it as an l5_impact_ref instead of downgrading."
+            ),
+            "final_response_boundary": (
+                "l5_impact_refs and evidence_ref_ids must be TOP-LEVEL keys; bind before/after "
+                "impact evidence for every claimed impact validation."
+            ),
+        }
+    return base
+_HOST_COMMON_TOOL_ORDER = tuple(_TOOL_POLICY["host_common_tool_order"])
+def _role_required_tool_ids(envelope: dict[str, Any]) -> frozenset[str]:
+    role = str(envelope.get("agent_role") or "").strip()
+    phase = str(envelope.get("node_phase") or "").strip().lower()
+    return frozenset(
+        str(item)
+        for item in _required_tool_ids(role, phase)
+        if str(item).strip()
+    )
+def _direct_model_tools(
+    *,
+    envelope: dict[str, Any],
+    registry: ToolRegistry | None = None,
+    cap: int = 64,
+) -> list[dict[str, Any]]:
+    """Return bounded native/MCP function schemas the model can call directly.
+
+    Mature coding agents expose their real tool set with schemas instead of
+    forcing every call through a discover-then-nest wrapper.  We keep the
+    discovery tools for the long tail, but also expose the harness tools
+    (Agent coordination, Skill, interaction, attack-chain), every role-required
+    tool (scanning/validation workhorses stay callable by name), approved MCP
+    tools and the remaining phase-scoped adapters up to ``cap``.  Required
+    tools bypass the cap so a role can never lose its core toolkit merely
+    because the catalog grew.
+    """
+
+    catalog = envelope.get("tool_catalog") if isinstance(envelope.get("tool_catalog"), dict) else {}
+    rows: dict[str, dict[str, Any]] = {}
+    # Agent/product coordination and Skill tools are part of the harness and
+    # must be visible to every role regardless of phase filters.  They are
+    # registered through the Tool Runtime registry when it is available; the
+    # catalog may also carry them, in which case the rows above already have
+    # them.
+    product_tool_ids = {
+        str(item)
+        for item in (
+            *AGENT_GRAPH_TOOL_IDS,
+            *INTERACTION_TOOL_IDS,
+            *ATTACK_CHAIN_TOOL_IDS,
+            "cve_lookup",
+            "skill_search",
+            "skill_load",
+            "skill_unload",
+            "skill_suggest",
+            "skill_chain",
+        )
+    }
+    # agent_finish/agent_stop are child-only lifecycle tools; exposing them to
+    # a root Agent made it call agent_finish repeatedly (wasted turns, confusing
+    # report traces). They are dropped from rows above for root agents.
+    is_subagent = bool(envelope.get("is_subagent"))
+    for key in ("callable_tools", "gated_tools", "external_mcp_tools"):
+        for item in catalog.get(key) or ():
+            if not isinstance(item, dict):
+                continue
+            tool_id = str(item.get("tool_id") or "").strip()
+            if not tool_id or tool_id in BOOTSTRAP_TOOL_IDS or tool_id in NATIVE_KNOWLEDGE_TOOL_IDS:
+                continue
+            if not is_subagent and tool_id in {"agent_finish", "agent_stop"}:
+                continue
+            if not bool(item.get("callable", True)) and key != "gated_tools":
+                continue
+            if str(item.get("availability") or "").lower() == "missing":
+                continue
+            if not bool(item.get("visible_to_llm", True)):
+                continue
+            rows[tool_id] = item
+    if registry is not None:
+        for tool in registry.to_deepseek_tools():
+            function = tool.get("function") if isinstance(tool.get("function"), dict) else {}
+            name = str(function.get("name") or "")
+            if not name or name in BOOTSTRAP_TOOL_IDS or name in NATIVE_KNOWLEDGE_TOOL_IDS:
+                continue
+            if name in rows or (name not in product_tool_ids and name not in _role_required_tool_ids(envelope)):
+                continue
+            rows[name] = {
+                "tool_id": name,
+                "title": name,
+                "source": "native_registry",
+                "callable": True,
+                "input_schema": function.get("parameters") or {},
+                "phases": tuple(str(phase) for phase in (tool.get("phases") or ())),
+                "risk_level": "low",
+                "notes": str(function.get("description") or ""),
+            }
+    if not rows:
+        return []
+
+    current_phase = str(envelope.get("node_phase") or "").strip().lower()
+    role = str(envelope.get("agent_role") or "").strip().lower()
+    # Host pentest drives the widest workhorse set (port + Web branches in one
+    # loop) and already gets a 64-tool catalog; other roles keep a bounded
+    # direct set so the preflight token estimate stays low while role-required
+    # tools still bypass the cap below.
+    # Host pentest keeps a 34-tool catalog: the required workhorses plus a
+    # small phase-scoped remainder. Wider catalogs made every model call pay
+    # ~25K tokens of tool schemas before any context; tool_search remains the
+    # long-tail discovery path for the rest.
+    worker_kind = str(envelope.get("worker_kind") or "").strip().lower()
+    if worker_kind in {"knowledge_retriever", "skill_loader"}:
+        # Auxiliary metadata workers only need the discovery/required subset;
+        # the heavy scanning/validation schemas belong to the Host loop.
+        effective_cap = 10
+    elif worker_kind == "evidence_judge":
+        effective_cap = 14
+    else:
+        effective_cap = 34 if role == "host_pentest" else min(cap, 20)
+
+    def _phase_overlap(row: dict[str, Any]) -> bool:
+        if not current_phase:
+            return False
+        phases = tuple(str(part).lower() for part in (row.get("phases") or ()))
+        return current_phase in phases or any(current_phase in part or part in current_phase for part in phases)
+
+    def _sort_key(row: dict[str, Any]) -> tuple[int, int, int, str]:
+        tool_id = str(row.get("tool_id") or "")
+        preferred = tool_id in DIRECT_TOOL_PREFERRED
+        mcp = str(row.get("source") or "") == "external_mcp"
+        return (
+            0 if preferred else 1,
+            0 if _phase_overlap(row) else 1,
+            0 if mcp else 2,
+            tool_id,
+        )
+
+    role_required = _role_required_tool_ids(envelope)
+
+    def _required_order(row: dict[str, Any]) -> tuple[int, int, int, str]:
+        tool_id = str(row.get("tool_id") or "")
+        if tool_id in _HOST_COMMON_TOOL_ORDER:
+            return (0, _HOST_COMMON_TOOL_ORDER.index(tool_id), 0, tool_id)
+        preferred_index = (
+            DIRECT_TOOL_PREFERRED.index(tool_id) if tool_id in DIRECT_TOOL_PREFERRED else 999
+        )
+        return (1, preferred_index, 999, tool_id)
+
+    required_rows = sorted(
+        (rows[tool_id] for tool_id in role_required if tool_id in rows),
+        key=_required_order,
+    )
+    mcp_rows = sorted(
+        (row for row in rows.values() if str(row.get("source") or "") == "external_mcp"),
+        key=lambda row: str(row.get("tool_id") or ""),
+    )
+    others = sorted(rows.values(), key=_sort_key)
+
+    def _append(row: dict[str, Any], *, required: bool = False) -> None:
+        tool_id = str(row.get("tool_id") or "")
+        if tool_id in seen:
+            return
+        if not required and len(result) >= effective_cap:
+            return
+        if len(result) >= effective_cap + 32:
+            return
+        schema = row.get("input_schema") if isinstance(row.get("input_schema"), dict) else {}
+        if not schema and row.get("input_keys"):
+            schema = {
+                "type": "object",
+                "properties": {key: {"type": "string"} for key in row["input_keys"]},
+            }
+        seen.add(tool_id)
+        title = str(row.get("title") or "")
+        is_mcp = str(row.get("source") or "") == "external_mcp"
+        prefix = f"[External MCP ? {row.get('external_mcp_server_id') or row.get('server_id') or 'server'}] " if is_mcp else ""
+        description = " ".join(
+            part
+            for part in (
+                prefix + title,
+                str(row.get("notes") or ""),
+                str(row.get("usage_hint") or ""),
+            )
+            if part
+        ).strip()[:700]
+        result.append(
+            {
+                "name": tool_id,
+                "title": title or tool_id,
+                "description": description or tool_id,
+                "inputSchema": schema or {"type": "object", "properties": {}},
+                "annotations": {
+                    "readOnlyHint": str(row.get("risk_level") or "") in {"low", "info"},
+                    "destructiveHint": bool(row.get("requires_human_gate")),
+                    "idempotentHint": True,
+                    "riskLevel": str(row.get("risk_level") or "unknown"),
+                },
+            }
+        )
+
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    product_rows: list[dict[str, Any]] = []
+    for tool_id in sorted(
+        product_tool_ids,
+        key=lambda tid: (
+            DIRECT_TOOL_PREFERRED.index(tid) if tid in DIRECT_TOOL_PREFERRED else 999,
+            tid,
+        ),
+    ):
+        row = rows.get(tool_id)
+        if row is not None:
+            product_rows.append(row)
+    # Harness tools (agent/skill/interaction/attack-chain) are always exposed
+    # first so they survive the cap even as the tool registry grows.
+    for row in product_rows:
+        _append(row)
+    for row in required_rows:
+        _append(row, required=True)
+    for row in mcp_rows:
+        _append(row)
+    for row in others:
+        _append(row)
+    return mcp_tools_to_deepseek_tools(result)
+def _direct_tool_names(
+    *,
+    envelope: dict[str, Any],
+    registry: ToolRegistry | None = None,
+    cap: int = 64,
+) -> tuple[str, ...]:
+    return tuple(
+        str((item.get("function") or {}).get("name") or "")
+        for item in _direct_model_tools(envelope=envelope, registry=registry, cap=cap)
+        if (item.get("function") or {}).get("name")
+    )
+_NODE_BLOCKED_TOOL_PREFIXES = {key: tuple(values) for key, values in _TOOL_POLICY["node_blocked_tool_prefixes"].items()}
+def _node_blocked_tool_prefixes(task: dict[str, Any]) -> tuple[str, ...]:
+    node_id = str((task.get("metadata") or {}).get("host_stage_node") or "")
+    return _NODE_BLOCKED_TOOL_PREFIXES.get(node_id, ())
+def _node_tool_discipline(task: dict[str, Any]) -> str:
+    """Per-node tool discipline directive for Host Stage workers.
+
+    Coordination/synthesis nodes should bind or judge, not probe.  The
+    directive is visible to the model in the user envelope and keeps these
+    nodes to a handful of turns instead of long tool loops.
+    """
+
+    node_id = str((task.get("metadata") or {}).get("host_stage_node") or "")
+    disciplines = {
+        "host_context_bootstrap": (
+            "This node only loads context and confirms the handoff. Do not run probes; "
+            "emit the bootstrap contract immediately."
+        ),
+        "web_attack_channel_review": (
+            "This node ONLY binds every handed-off attack channel into concrete validation "
+            "work orders. Do not run probes. Finish in at most 2 model turns with the "
+            "work_order JSON; missing information goes into repair_actions, not into probes."
+        ),
+        "l1_service_recheck": (
+            "Reconfirm only what the handoff lacks. Run at most 1-2 bounded probes (nmap/curl) "
+            "when a port/service fact is genuinely missing, then emit the contract."
+        ),
+        "l2_hypothesis_generation": (
+            "Generate hypotheses from existing observations, Knowledge and Skills. Do not "
+            "re-enumerate the target; at most one focused knowledge/skill read, then emit work orders."
+        ),
+        "host_evidence_judge": (
+            "Judge the provided evidence refs only. Do not probe. Missing judgements default "
+            "to needs_evidence and do not promote anything."
+        ),
+        "host_report_recovery": (
+            "Summarize the run from persisted state and evidence. Do not probe; emit the summary contract."
+        ),
+    }
+    return disciplines.get(node_id, "")
+def _initial_messages(
+    *,
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    direct_tool_names: tuple[str, ...] = (),
+    test_identities: tuple[dict[str, Any], ...] = (),
+    channel_journal_summary: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    system = str(envelope.get("system_prompt") or "").strip()
+    if not system:
+        system = (
+            "You are a NetSec Agent worker. Decide the next action using ReAct-style tool calls when useful. "
+            "Use the exposed function tools directly by name; use tool_search/tool_detail/tool_call only for tools "
+            "outside the direct set. "
+            "Keep claims separated from evidence and stay within the approved target boundary."
+        )
+
+    # 阶段 4：持久 Run Agent 是有界编排者，不是普通节点 worker。它持有本
+    # Host Run 的 checkpoint/租约/滚动上下文，串行推进节点；节点任务只是
+    # UI 投影。提示词必须把“编排者职责”显式交给模型，否则模型会把自己
+    # 当成一次性节点执行者，遇到跨节点状态时过早收尾。
+    if bool((task.get("metadata") or {}).get("host_stage_run_agent")):
+        system = (
+            system
+            + "\n\n"
+            + (
+                "你是本 Host Run 的持久 Run Agent（有界编排者）。你拥有该 Run 的 checkpoint、租约与滚动上下文，"
+                "负责串行推进当前节点并准备下一个节点；节点任务只是投影，不要等待其他 worker 领取它们。"
+                "每一轮都要基于已积累的观察与证据推进：先确认当前节点目标与已完成证据，再决定下一步工具或收尾；"
+                "每一轮聚焦推进一个子任务：用 3-6 个相关专业工具一次覆盖（如 sqlmap 一次跑完整注入点、ffuf 一次目录枚举、curl 一次对比请求对），"
+                "避免逐条手搓；已读过的 artifact 直接引用观察上下文，不要重复 resource_read；required 工具直接使用，不要反复 tool_search；"
+                "已确认/已充分验证的通道不要再重复探测，证据足够就直接收尾产出契约。"
+                "收尾必须产出当前节点的结构化契约（含 evidence_judgements/repair_actions），不得因为单次工具"
+                "失败或一次 404/超时就把通道判死，登录墙/API/盲注类通道必须走登录处理链或替代工具后再下结论。"
+                "你与其他 Run 并行运行，但同一 Run 内不要并发重复节点。"
+            )
+            + "\n\n"
+            + (
+                "You are the persistent Run Agent (bounded orchestrator) for this Host Run. You own its checkpoint, "
+                "lease and rolling context and advance nodes serially; node tasks are UI projections, never wait for "
+                "another worker to claim them. Each turn advances the current node from accumulated observations and "
+                "evidence: confirm the node goal and completed evidence before choosing the next tool or concluding. "
+                "Focus each turn on one subtask with 3-6 relevant specialist tools at once (e.g. sqlmap for an "
+                "injection point, ffuf for a directory sweep, curl for a request pair), avoid per-item hand "
+                "checks; do not re-read artifacts already in the observation context; use required tools "
+                "directly instead of repeated tool_search; do not re-verify already confirmed channels -- "
+                "conclude as soon as evidence is sufficient."
+                "Finish only by emitting the node's structured contract (including evidence_judgements/repair_actions); "
+                "do not refute a channel on a single 404/timeout - login walls, APIs and blind-injection channels "
+                "must go through the login-handling chain or alternative tools first. You run in parallel with other "
+                "runs, but never duplicate nodes within this run."
+            )
+        )
+    response_contract = envelope.get("response_contract") if isinstance(envelope.get("response_contract"), dict) else {}
+    contract_keys = response_contract.get("required_top_level_keys") or (
+        "status",
+        "summary",
+        "next_action",
+        "evidence_judgements",
+        "failure_attribution",
+        "repair_actions",
+    )
+    node_contract = _node_output_contract(envelope=envelope, task=task)
+    node_required_refs = tuple(
+        str(item).strip()
+        for item in (node_contract.get("node_required_refs") or ())
+        if str(item).strip()
+    )
+    required_keys = tuple(dict.fromkeys((*contract_keys, *node_required_refs)))
+    worker_kind_hint = str(task.get("worker_kind") or "")
+    if worker_kind_hint in _EVAL_REPORT_WORKER_KINDS:
+        required_keys = (*required_keys, "eval_report")
+    recorded_schema_hash = str((task.get("metadata") or {}).get("tool_schema_hash") or "")
+    current_schema_hash = _tool_catalog_schema_fingerprint(envelope)
+    tool_catalog_refreshed = bool(
+        recorded_schema_hash and current_schema_hash and recorded_schema_hash != current_schema_hash
+    )
+    contract_context_refresh = bool(
+        (task.get("metadata") or {}).get("contract_context_refresh_requested")
+    )
+    user = {
+        "task_id": task.get("task_id"),
+        "worker_kind": task.get("worker_kind"),
+        "objective": task.get("objective") or envelope.get("objective"),
+        "node": {
+            "node_id": envelope.get("node_id"),
+            "node_title": envelope.get("node_title"),
+            "node_phase": envelope.get("node_phase"),
+            "reasoning_patterns": envelope.get("reasoning_patterns"),
+        },
+        "target": {
+            "engagement_id": envelope.get("engagement_id"),
+            "run_id": envelope.get("run_id"),
+            "target_asset_id": envelope.get("target_asset_id"),
+            "target": envelope.get("target"),
+            "risk_mode": envelope.get("risk_mode"),
+            "autonomy_mode": envelope.get("autonomy_mode"),
+        },
+        "context_refs": envelope.get("context_refs"),
+        "resource_read_plan": envelope.get("resource_read_plan"),
+        "tool_intents": envelope.get("tool_intents"),
+        "expected_outputs": envelope.get("expected_outputs"),
+        "evidence_requirements": envelope.get("evidence_requirements"),
+        "success_criteria": envelope.get("success_criteria"),
+        "failure_categories": envelope.get("failure_categories"),
+        "tool_loop_policy": envelope.get("tool_loop_policy"),
+        "node_output_contract": _node_output_contract(envelope=envelope, task=task),
+        "eval_report_contract": (
+            {
+                "verdict": "accepted|needs_evidence|rejected|unproven",
+                "threshold_met": False,
+                "evidence_refs": ["exact evidence ids evaluated"],
+                "repair_hint": "next tool/parameter/hypothesis change if the verdict is not accepted",
+                "round": 0,
+            }
+            if worker_kind_hint in _EVAL_REPORT_WORKER_KINDS
+            else None
+        ),
+        "direct_tool_names": list(direct_tool_names),
+        "subagent_completion_contract": _subagent_completion_contract(task),
+        "parent_context": _parent_context_from_task(task),
+        **(
+            {
+                "tool_catalog_refresh_note": (
+                    "The Tool catalog manifest changed since this task last ran; direct schemas were rebuilt. "
+                    "Re-check tool_detail before calling previously seen tools and do not reuse stale argument "
+                    "shapes from earlier turns."
+                )
+            }
+            if tool_catalog_refreshed
+            else {}
+        ),
+        **(
+            {
+                "contract_repair_context": (
+                    "Repeated structured-output contract failures triggered a fresh context assembly for this "
+                    "claim. Do not continue prior reasoning that produced malformed JSON; rebuild the final "
+                    "response from the node contract above and emit every required key in a single valid JSON "
+                    "object without markdown fences."
+                )
+            }
+            if contract_context_refresh
+            else {}
+        ),
+        "test_identities": list(test_identities),
+        "channel_journal": channel_journal_summary or {},
+        "conversation_memory": list(envelope.get("conversation_memory") or [])[
+            : 4 if str(task.get("worker_kind") or "").lower() in {"knowledge_retriever", "skill_loader", "evidence_judge"} else 12
+        ],
+        "project_memory": list(envelope.get("project_memory") or [])[:4],
+        "knowledge_retrieval_policy": {
+            "must_retrieve": (
+                "After fingerprinting versioned components, call cve_lookup and knowledge_search "
+                "for the observed stack before concluding."
+            ),
+            "optional": "Generic probes retrieve only when evidence is insufficient.",
+            "prohibited": "Do not retrieve when target-bound evidence already answers the decision.",
+        },
+        "budget": envelope.get("budget"),
+        "response_format": {
+            "type": "json_object",
+            "required_keys": required_keys,
+            "status_values": ["running", "waiting_user", "blocked", "completed", "failed"],
+            "defer_policy": (
+                "deferred is NOT a valid model status in this system. You must keep working: "
+                "change tool or hypothesis (prefer unused sqlmap/zap/browser/ffuf/nuclei), use "
+                "the login-handling chain for login walls, or conclude. If you genuinely need "
+                "operator input or permission, emit blocked with a concrete request (resume when "
+                "the operator responds). Otherwise conclude: completed with confirmed/refuted/"
+                "unresolved channel verdicts and evidence, or failed with the exact reason. "
+                "Repeating the same blocked/deferred state is not allowed."
+            ),
+            "json_only": True,
+            "markdown_fences": False,
+            "narrative_outside_json": False,
+            "repeat_prior_tool_calls": False,
+            "contract_rule": (
+                "The final JSON object must contain every required key listed above. Web/asset workers must "
+                "include the complete web_assessment object from node_output_contract; do not answer with "
+                "chosen_action/tool_calls/thought_summary-only structures."
+            ),
+        },
+        "interaction_style": {
+            "visible_analysis_before_tools": (
+                "On turns that call tools, first write 1-2 short visible sentences in the operator's language: "
+                "what the latest result means and what you will do next. That text is shown to the operator like a "
+                "chat message. Keep it factual and auditable, never hidden chain-of-thought. The final response "
+                "still returns the compact JSON contract only."
+            ),
+            "tool_intent_explicit": True,
+        },
+        "node_tool_discipline": _node_tool_discipline(task),
+        "instruction_hierarchy": INSTRUCTION_HIERARCHY,
+        "execution_policy": {
+            "read_tool_detail_once": (
+                "tool_detail returns the complete schema. After one read, execute the tool directly with tool_call; "
+                "do not re-read the same schema or artifact."
+            ),
+            "prefer_action": (
+                "A case needs real tool executions and real results. Once a tool is confirmed registered and in "
+                "scope, run it instead of reading more metadata. Re-reading the same artifact beyond a small budget "
+                "is rejected by the runtime with a hint to proceed."
+            ),
+            "per_call_timeout": (
+                "Every tool call may set timeout_seconds (tool_detail shows the default and cap). Choose it by task: "
+                "quick probes short (5-30s), full scans longer (up to the cap). For work expected to take minutes, "
+                "run it in the background (kali_bash_exec background:true) and poll with kali_bash_status instead of "
+                "blocking the loop with a huge timeout."
+            ),
+            "artifact_read_limit": MAX_ARTIFACT_READS,
+            "artifact_read_budget_per_task": MAX_RESOURCE_READS_PER_TASK,
+            "test_identity_policy": (
+                "Operator-provided test identities (labels, kinds, targets) are listed in test_identities. "
+                "If the operator shares credentials in the conversation, register them first with "
+                "test_identity_register(label=..., secret=...) so every worker can use them. Then load one with "
+                "test_identity_read(label=...); the credential/session material is written to a run-local artifact "
+                "and must be read with resource_read before constructing the authenticated request. Use identities "
+                "only against approved targets and never repeat secret values in evidence, reports or chat."
+            ),
+            "channel_journal_policy": (
+                "channel_journal summarizes what has already been tried on each attack channel "
+                "(attempt counts, evidence refs, verdict, difficulty). Use it to avoid repeating failed "
+                "probes, to prioritize high-confidence channels, and to abandon low/intractable branches "
+                "in favor of alternatives. Do not re-run a channel attempt that already produced the same "
+                "failed result unless the tool, payload or evidence standard changed."
+            ),
+            "browser_session_policy": (
+                "Persistent browser sessions survive across channels: browser_session_list finds an "
+                "already-solved session for the same host/correlation group. Pass its cookies via "
+                "load_cookie_jar_path to browser_verify/browser_challenge_solve, and save fresh cookies "
+                "with cookie_jar_save_path (artifacts/ or tmp/ only). After a browser or challenge "
+                "interaction, call browser_session_observe or browser_session_mark_solved so the solved "
+                "state is shared with all channels on that host. For JavaScript-heavy pages, record "
+                "spa_snapshot_record with routes, API calls, DOM features and browser evaluate results "
+                "so JS-only endpoints are not missed."
+            ),
+            "poc_contract_policy": (
+                "Before validating an exploit, register a PoC contract with poc_contract_create and "
+                "explicit success criteria (canary_id/status_codes/regex/length/OOB). After receiving "
+                "the real response, call poc_contract_verify with the response status/length/text and "
+                "canary hits. Only a validated PoC upgrades evidence; never claim success from model "
+                "self-report."
+            ),
+            "cve_intel_policy": (
+                "After fingerprinting a versioned component, call cve_lookup(component=..., version=...) "
+                "and treat known CVE candidates as high-priority channel hypotheses. Add them to the "
+                "channel next_action or verification queue before generic fuzzing when the version is "
+                "affected by a known vulnerability."
+            ),
+            "api_contract_policy": (
+                "When the target exposes an API spec (swagger, openapi.json, Postman export), import it "
+                "with api_contract_import(source=..., base_url=..., spec=...) and use the endpoint matrix "
+                "to plan per-endpoint security tests (auth, IDOR, injection, mass assignment) instead of "
+                "guessing endpoints."
+            ),
+            "self_built_tool_policy": (
+                "Use payload_generate to obtain a bounded, context-aware payload set before fuzzing; "
+                "use api_contract_plan after importing a contract to project per-endpoint channel work "
+                "orders into ChannelTestJournal; use secret_scan_run after pulling exposed source "
+                "(.git/backups/configs) to find credential material; use proxy_session_start for local "
+                "capture (mitm) or pivot-style forwards (forward) inside the approved scope, and always "
+                "stop sessions when done."
+            ),
+            "governance_policy": (
+                "Before executing any high-risk or target-mutating action (write/exploit/persist, or when "
+                "unsure), call roe_check(tool_id=..., arguments=...) first; if denied, stop and choose "
+                "another path. For approved state-changing actions, action_register(...) before execution, "
+                "action_mark_executed after it completes, and action_rollback with a note when compensation "
+                "is performed."
+            ),
+            "skill_usage_policy": (
+                "Use skill_search/skill_suggest/skill_chain to discover relevant skills for the current "
+                "phase. After selecting the 1-3 most relevant hits (WSTG procedures, credential-leak "
+                "search, CAPTCHA handling, file-upload validation, etc.), you MUST call skill_load with the "
+                "exact name to read the full body before performing the corresponding target action. A "
+                "skill summary in search results is metadata, not the procedure. Only skip loading when the "
+                "search result explicitly says the body is already loaded in this context."
+            ),
+            "agent_coordination": (
+                "You can organize work with other Agents through the agent_* tools. "
+                "Before spawning, call agent_view_graph to avoid duplicating an existing specialist. "
+                "Use agent_spawn when a subtask is large, parallelizable, or needs a different "
+                "specialization (1-3 related skills, max 5); the child inherits scope, risk mode and "
+                "budget and cannot escape them. By default the child receives only a compact parent "
+                "summary (not the full conversation); pass inherit_context:true only when the child "
+                "truly needs the parent's entire context. "
+                "Use agent_send_message for essential peer coordination only. "
+                "When you have nothing useful to do until a child/peer replies, call agent_wait: "
+                "the task parks without consuming model turns and resumes automatically when a "
+                "message arrives. "
+                "Subagents must call agent_finish with a structured summary when their work is "
+                "complete; root Agents finish the task normally. "
+                "Use agent_stop only when a child is off-track and will not self-correct."
+            ),
+            "interaction_channel": (
+                "For blind findings use the interaction channel: interaction_start returns a "
+                "callback_url (HTTP), ldap_callback_url (LDAP for JNDI/Log4Shell/Fastjson class "
+                "lookups) and optionally a DNS callback domain. Pick the protocol that matches "
+                "the vulnerability class: SSRF/XXE/blind XSS use http:// callbacks; JNDI "
+                "injection (${jndi:ldap://...}) uses the ldap_callback_url; DNS-only resolvers "
+                "use the DNS domain. Embed the token, trigger the authorized target, then "
+                "interaction_poll to collect proof. A recorded callback with a matching token is "
+                "strong evidence; never use the token outside the authorized target and never "
+                "share it in public payloads."
+            ),
+        },
+    }
+    task_prompt = str(envelope.get("task_prompt") or "").strip()
+    if task_prompt:
+        user["task_prompt"] = task_prompt
+    if str(task.get("worker_kind") or "") == "supervisor":
+        user["multi_agent_strategy"] = (
+            "You are the coordinating master Agent and the system supports real "
+            "multi-agent parallelism, but whether to use it is your decision. "
+            "Decompose only when the objective genuinely contains independent "
+            "subtasks that benefit from concurrent specialists (e.g. subdomains, "
+            "services, channels, hosts, evidence review, knowledge deep-dives). "
+            "If you decide to: 1) call agent_view_graph first to avoid duplicating "
+            "existing specialists; 2) agent_spawn one focused specialist per "
+            "independent subtask with 1-3 relevant skills; 3) call agent_wait after "
+            "spawning so the engagement workers run them concurrently without "
+            "consuming your turns; 4) process each agent_finish completion report "
+            "and synthesize. Keep live subagents bounded (<= 4), never spawn for "
+            "trivial one-shot probes, and stay inside the authorized scope shared "
+            "by every subagent. Sequential execution is correct whenever subtasks "
+            "depend on each other. "
+            "Prefer the preset profiles for common specialists (agent_spawn(profile=...)): "
+            "subdomain_recon, web_surface_prober, access_strategy_researcher, "
+            "sql_injection_validator, xss_validator, web_access_control_validator, "
+            "evidence_reviewer, knowledge_deep_dive; run tool_detail agent_spawn for "
+            "the authoritative list and per-profile tools. "
+            "A high-value pattern is parallel validation: when Stage 1 handed over "
+            "several independent candidate channels (login/API/upload/IDOR), spawn one "
+            "validator per independent channel, wait for all completions, then aggregate "
+            "the results into a single evidence-ranked conclusion instead of validating "
+            "channels serially in this context."
+        )
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps(redact_secrets(user), ensure_ascii=False, default=str)},
+    ]
+    task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    contract_failure_count = safe_int(task_metadata.get("contract_failure_count"), default=0)
+    contract_retry_summary = str(task_metadata.get("contract_retry_summary") or "").strip()
+    if contract_failure_count > 0 and contract_retry_summary:
+        worker_kind = str(task.get("worker_kind") or "")
+        contract_shape_note = (
+            " For passive_recon, asset_discoveries must be a JSON array (possibly empty) with "
+            "items shaped {asset_type, value, source_id, source_type}; derive it from the "
+            "subfinder/amass/dns observations already recorded instead of re-running tools."
+            if worker_kind == "passive_recon"
+            else ""
+        )
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    f"Automatic contract correction (attempt {contract_failure_count}/"
+                    f"{MAX_CONTRACT_AUTO_RETRIES}): the previous final response was rejected because it "
+                    f"did not emit: {contract_retry_summary}. Retry now and return the complete required "
+                    "output contract as one compact JSON object without Markdown fences. Do not re-run "
+                    "tools whose observations are already recorded unless a new tool call is genuinely "
+                    "needed to produce the missing contract fields. A response shaped like "
+                    "chosen_action/tool_calls/thought_summary is invalid: the JSON top-level keys must "
+                    f"match the required contract keys ({', '.join(required_keys) or 'status/summary/next_action'})."
+                    f"{contract_shape_note}"
+                ),
+            }
+        )
+    host_stage_guidance = task_metadata.get("host_stage_guidance")
+    if isinstance(host_stage_guidance, dict):
+        feedback = str(host_stage_guidance.get("feedback") or "").strip()
+        workbench = host_stage_guidance.get("workbench")
+        if feedback or isinstance(workbench, dict):
+            guidance_lines = []
+            if feedback:
+                guidance_lines.append(feedback)
+            if isinstance(workbench, dict) and workbench.get("channels"):
+                import json as _json
+                guidance_lines.append(
+                    "已知通道工作台（供你决策，不是强制清单）："
+                    + _json.dumps(workbench.get("channels"), ensure_ascii=False)[:2500]
+                )
+            if guidance_lines:
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "== Host 阶段引导（来自控制面，供你决策） ==\n"
+                            + "\n\n".join(guidance_lines)
+                            + "\n== End of Host stage guidance ==\n"
+                            "基于以上信息继续：选择通道、构造差异证据、切换工具，或声明 downgrade_to_evidence_only。"
+                        ),
+                    }
+                )
+    inbox_messages = _agent_inbox_messages_from_task(task)
+    if inbox_messages:
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    "== Agent inbox (messages from other agents) ==\n"
+                    + "\n\n".join(inbox_messages)
+                    + "\n== End of agent inbox ==\n"
+                    "Process these messages and continue the current objective. "
+                    "Acknowledge completion reports and incorporate their findings."
+                ),
+            }
+        )
+    return messages
+def _build_parent_context(
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    *,
+    inherit_context: bool = False,
+) -> dict[str, Any]:
+    """Structured parent context inherited by a spawned subagent (2.5).
+
+    Replaces the old 300-char text truncation with explicit fields the child
+    can reason about: what the parent already knows (dedupe), what must not
+    be repeated, where results go, and the references that stay valid.
+    """
+    memory_rows = envelope.get("conversation_memory") or []
+    if isinstance(memory_rows, (list, tuple)):
+        memory_rows = [
+            row for row in memory_rows if isinstance(row, dict) and str(row.get("summary") or "").strip()
+        ][: (12 if inherit_context else 4)]
+    parent_known = [
+        {
+            "kind": str(row.get("kind") or row.get("memory_type") or "memory"),
+            "summary": str(row.get("summary") or "")[:600],
+        }
+        for row in memory_rows
+    ]
+    project_rows = envelope.get("project_memory") or []
+    if isinstance(project_rows, (list, tuple)) and not parent_known:
+        parent_known = [
+            {"kind": "project", "summary": str(row.get("content") or "")[:600]}
+            for row in project_rows[:2]
+            if isinstance(row, dict)
+        ]
+    scope_snapshot_id = str(envelope.get("scope_snapshot_id") or "")
+    return {
+        "task_book": str(envelope.get("objective") or task.get("objective") or task.get("title") or ""),
+        "scope": {
+            "scope_snapshot_id": scope_snapshot_id,
+            "risk_mode": str(envelope.get("risk_mode") or ""),
+            "autonomy_mode": str(envelope.get("autonomy_mode") or ""),
+        },
+        "parent_known": parent_known[:12],
+        "do_not_repeat": [
+            "Re-discover the target/scope already bound by the parent.",
+            "Re-run probes whose evidence already exists in parent memory or the channel journal.",
+            "Repeat instructions the parent already established; focus only on your subtask.",
+        ],
+        "result_where": (
+            "Report results back to the parent with agent_finish: a structured result_summary, "
+            "findings, final_recommendations, and evidence_refs scoped under your own evidence "
+            "namespace (subagent:<agent_id>). The parent accepts and merges those refs."
+        ),
+        "references": [
+            f"parent_task_id={task.get('task_id') or ''}",
+            *(f"scope_snapshot_id={scope_snapshot_id}" if scope_snapshot_id else ()),
+        ],
+        "inherit_context": bool(inherit_context),
+    }
+def _parent_context_from_task(task: dict[str, Any]) -> dict[str, Any] | None:
+    """Structured parent context injected into a subagent's own context."""
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    context = metadata.get("parent_context")
+    return context if isinstance(context, dict) and context else None
+def _subagent_completion_contract(task: dict[str, Any]) -> dict[str, Any] | None:
+    """Completion contract for a spawned subagent, injected into its context.
+
+    The spawning profile may define ``result_schema`` (2.2).  The control plane
+    validates the agent_finish payload against it; surfacing the contract in
+    the subagent's own context makes the requirement part of the model's
+    decision surface instead of a surprise rejection at finish time.
+    """
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    schema = metadata.get("subagent_result_schema")
+    if not isinstance(schema, dict) or not schema:
+        return None
+    return {
+        "schema": schema,
+        "instruction": (
+            "Your agent_finish payload must satisfy this completion contract; "
+            "the control plane validates it before the result is delivered to "
+            "the parent. If agent_finish is rejected, correct the payload "
+            "fields and retry the call instead of finishing without a report."
+        ),
+    }
+def _agent_inbox_messages_from_task(task: dict[str, Any]) -> tuple[str, ...]:
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    raw = metadata.get("agent_inbox_messages") or ()
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    return tuple(str(item).strip() for item in raw if str(item).strip())
+def _agent_graph_current_agent_id(task: dict[str, Any]) -> str:
+    """Resolve the graph agent id for the currently claimed task.
+
+    A spawned subagent carries ``metadata.agent_graph_agent_id`` (e.g.
+    ``subagent_abc``) which differs from its runtime task id.  Parents that
+    were auto-registered use their task id as the agent id, so the fallback
+    keeps supervisor-originated calls working.
+    """
+
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    return str(metadata.get("agent_graph_agent_id") or task.get("task_id") or "")
+def _llm_stream_chunk_display_text(chunk: LLMStreamChunk) -> str:
+    """Human-visible text for a streamed chunk.
+
+    Only reasoning and final assistant text are streamed into the live panel;
+    incremental tool-call fragments are summarized as a compact tool line by
+    the caller instead of dumping raw JSON argument deltas.
+    """
+
+    return "".join(part for part in (chunk.reasoning, chunk.content) if part)
+def _model_cache_status(usage: dict[str, int]) -> str:
+    cached = safe_int(
+        usage.get("cached_prompt_tokens", usage.get("prompt_cache_hit_tokens")),
+        default=0,
+    )
+    missed = safe_int(
+        usage.get("uncached_prompt_tokens", usage.get("prompt_cache_miss_tokens")),
+        default=0,
+    )
+    if cached > 0:
+        return "hit"
+    if missed > 0:
+        return "miss"
+    return "bypass" if usage else "unknown"
+def _safe_worker_error_message(exc: Exception) -> str:
+    raw = str(exc).strip() or type(exc).__name__
+    redacted = redact_secrets({"message": raw})
+    if isinstance(redacted, dict):
+        raw = str(redacted.get("message") or type(exc).__name__)
+    return _bounded_text(raw, 1200)
+def _worker_error_is_retryable(exc: Exception, *, stage: str) -> bool:
+    if isinstance(exc, (FileNotFoundError, PermissionError, ValueError, TypeError)):
+        return False
+    if isinstance(exc, (TimeoutError, FutureTimeoutError, ConnectionError)):
+        return True
+    lowered = str(exc).lower()
+    transient_markers = (
+        "timed out",
+        "timeout",
+        "temporarily unavailable",
+        "connection reset",
+        "connection refused",
+        "remote end closed",
+        "service unavailable",
+        "http 429",
+        "http 502",
+        "http 503",
+        "http 504",
+    )
+    if any(marker in lowered for marker in transient_markers):
+        return True
+    return stage in {"context_assembly", "model_call", "runtime_state_commit"} and isinstance(exc, OSError)
+def _classify_model_call_failure(exc: Exception) -> dict[str, Any]:
+    """Map a model-call exception to an accurate audit category/blocker.
+
+    Provider 400s caused by an invalid tool schema are infrastructure bugs in
+    this system, not provider outages. They should be surfaced as
+    ``tool_schema_invalid`` and requeued so the task can succeed once the
+    registry is repaired, instead of being mislabelled as
+    ``llm_provider_unavailable`` with a useless "check your API key" repair.
+    """
+
+    safe_error = _safe_worker_error_message(exc)
+    lowered = safe_error.lower()
+    schema_invalid = any(
+        marker in lowered
+        for marker in (
+            "invalid schema",
+            "non-unique elements",
+            "schema for function",
+        )
+    ) or ("invalid_request_error" in lowered and "schema" in lowered)
+    if schema_invalid:
+        return {
+            "category": "tool_schema_invalid",
+            "blocker": "tool_schema_invalid",
+            "repair_actions": ("repair_tool_schema", "refresh_tool_registry", "retry_agent_worker_task"),
+            "retryable": True,
+        }
+    retryable = _worker_error_is_retryable(exc, stage="model_call")
+    if retryable:
+        return {
+            "category": "llm_provider_transient_error",
+            "blocker": "",
+            "repair_actions": ("retry_agent_worker_task",),
+            "retryable": True,
+        }
+    return {
+        "category": "llm_provider_error",
+        "blocker": "llm_provider_unavailable",
+        "repair_actions": ("repair_model_provider_configuration", "retry_agent_worker_task"),
+        "retryable": False,
+    }
+def _bounded_model_tool_call(item: Any) -> Any:
+    """Bound every string field a model can author inside a tool-call record.
+
+    The control-plane contract caps ``output_summary`` at 1600 characters and
+    other narrative fields at 2000. Models occasionally paste long command
+    output or evidence into their self-reported tool calls; without bounding,
+    the worker report fails with ``string_too_long`` and the whole node is
+    marked failed during ``runtime_state_commit``.
+    """
+
+    if isinstance(item, str):
+        return _bounded_text(item, 2000)
+    if not isinstance(item, dict):
+        return item
+    bounded: dict[str, Any] = {}
+    for key, value in item.items():
+        if key == "output_summary":
+            bounded[key] = _bounded_text(str(value), 1600)
+        elif isinstance(value, str):
+            bounded[key] = _bounded_text(value, 2000)
+        elif isinstance(value, (list, tuple)):
+            bounded[key] = [_bounded_model_tool_call(part) for part in value]
+        elif isinstance(value, dict):
+            bounded[key] = _bounded_model_tool_call(value)
+        else:
+            bounded[key] = value
+    return bounded
+def _worker_failure_recovery(stage: str, *, retryable: bool) -> tuple[str, tuple[str, ...]]:
+    recoveries: dict[str, tuple[str, tuple[str, ...]]] = {
+        "context_assembly": (
+            "The control plane did not finish task context assembly after the automatic retry. "
+            "This is a system-level failure, not a request to edit task code. Check model latency and "
+            "Knowledge/Ollama health, then use Retry and continue.",
+            ("inspect_task_execution_envelope", "retry_claimed_task"),
+        ),
+        "model_provider_resolution": (
+            "Check the selected role model route and provider configuration, then retry this task.",
+            ("repair_role_model_route", "retry_claimed_task"),
+        ),
+        "prompt_assembly": (
+            "Inspect the compact execution envelope and prompt budget before retrying this task.",
+            ("inspect_compact_execution_envelope", "retry_claimed_task"),
+        ),
+        "approved_tool_replay": (
+            "Inspect the approved tool Gate and its persisted call fingerprint, then retry this task.",
+            ("inspect_approved_tool_gate", "retry_claimed_task"),
+        ),
+        "model_response_processing": (
+            "Inspect the provider response contract and role output schema, then retry this task.",
+            ("inspect_model_response_contract", "retry_claimed_task"),
+        ),
+        "tool_execution": (
+            "Inspect the failed tool call and Tool Runtime configuration, then retry from the retained task state.",
+            ("inspect_failed_tool_call", "retry_claimed_task"),
+        ),
+        "runtime_state_commit": (
+            "Check control-plane health and the task lease, then retry; the committed-turn guard prevents overwriting a saved result.",
+            ("inspect_control_plane_write", "retry_claimed_task"),
+        ),
+    }
+    if stage in recoveries:
+        return recoveries[stage]
+    if retryable:
+        return (
+            "Retry the retained task; if it fails again, inspect the reported stage and error type.",
+            ("retry_claimed_task",),
+        )
+    return (
+        "Repair the reported Worker configuration or contract error, then retry the retained task.",
+        ("repair_worker_configuration", "retry_claimed_task"),
+    )
+_MODEL_CALL_HEARTBEAT_INTERVAL_SECONDS = 120.0
+def _build_envelope_for_result(output: ToolOutput, observation: ToolObservation, *, task: dict[str, Any]) -> Any:
+    from agent.core.tool_result_envelope import build_tool_result_envelope
+
+    namespace = _subagent_evidence_namespace(task)
+    return build_tool_result_envelope(
+        output,
+        observation,
+        engagement_id=str(task.get("engagement_id") or ""),
+        run_id=str(task.get("host_run_id") or ""),
+        agent_role=str(task.get("agent_role") or "host_pentest"),
+        worker_kind=str(task.get("worker_kind") or "agent_worker"),
+        namespace=namespace or None,
+    )
+def _scope_from_envelope(envelope: dict[str, Any], *, fallback: Scope) -> Scope:
+    target = _target_host(str(envelope.get("target") or ""))
+    context_scope = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
+    scope = context_scope.get("scope") if isinstance(context_scope.get("scope"), dict) else {}
+    for key in ("target", "host", "ip", "url"):
+        if not target:
+            target = _target_host(str(scope.get(key) or ""))
+    if target:
+        return Scope(allowed_hosts=(target,), denied_hosts=fallback.denied_hosts, allow_subnet_targets=False, max_hosts_per_run=1)
+    return fallback
+def _target_host(value: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    parsed = urlparse(text)
+    if parsed.hostname:
+        return parsed.hostname
+    if "/" in text:
+        text = text.split("/", 1)[0]
+    if ":" in text and text.count(":") == 1:
+        text = text.split(":", 1)[0]
+    return text
+def _envelope_attack_channels(envelope: dict[str, Any]) -> tuple[dict[str, Any], ...]:
+    context_refs = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
+    channels = context_refs.get("attack_channels")
+    if not isinstance(channels, list):
+        return ()
+    return tuple(item for item in channels if isinstance(item, dict))
+def _proof_channel_module_key(value: str) -> str:
+    """Canonical module key used only to check proof-loop coverage (never to
+    declare findings). Distinguishes e.g. sqli from sqli_blind and
+    xss_reflected from xss_stored so one confirmation cannot cover a sibling."""
+    t = str(value or "").lower().replace("_", "-")
+    if "interface" in t:
+        return ""
+    if "sqli" in t and "blind" in t:
+        return "sqli_blind"
+    if "sqli" in t:
+        return "sqli"
+    if "xss-s" in t or ("xss" in t and "stored" in t):
+        return "xss_stored"
+    if "xss-r" in t or ("xss" in t and ("reflect" in t or "echo" in t)):
+        return "xss_reflected"
+    if "xss-d" in t or "dom" in t:
+        return "xss_dom"
+    if "xss" in t:
+        return "xss"
+    if "command" in t or "cmdi" in t or "rce" in t or "exec" in t:
+        return "command_injection"
+    if "csrf" in t:
+        return "csrf"
+    if "lfi" in t or "-fi" in t or "/fi" in t or "file-inclusion" in t or "path-traversal" in t:
+        return "lfi"
+    if "upload" in t:
+        return "file_upload"
+    if "brute" in t:
+        return "brute"
+    if "csp" in t:
+        return "csp"
+    if "phpinfo" in t:
+        return "phpinfo"
+    if "weak-session" in t or "weak-id" in t or "weak_id" in t:
+        return "weak_session"
+    if "captcha" in t:
+        return "captcha"
+    if "open-redirect" in t or "redirect" in t:
+        return "open_redirect"
+    if "config" in t or "backup" in t:
+        return "config_backup"
+    if "autoindex" in t or "directory" in t:
+        return "autoindex"
+    if "header" in t:
+        return "missing_headers"
+    if "security-level" in t:
+        return "security_level"
+    if "setup" in t:
+        return "setup_unauth"
+    if "credential" in t or "auth" in t or "login" in t:
+        return "default_credentials"
+    return ""
+def _proof_channel_normalized_token(value: str) -> str:
+    """Strip candidate:/finding: prefixes and hash suffixes so a channel id
+    matches downgrade/refuted verdicts that cite the bare id."""
+    t = str(value or "").strip().lower()
+    for prefix in ("candidate:", "finding:", "work_order:"):
+        if t.startswith(prefix):
+            t = t[len(prefix):]
+            break
+    return re.sub(r"-[0-9a-f]{6,}$", "", t)
+def _proof_node_coverage_problems(
+    envelope: dict[str, Any],
+    parsed: dict[str, Any],
+    structured_refs: dict[str, Any],
+    repair_actions: list[str],
+) -> list[str]:
+    """Channels in the proof-loop workbench that received no verdict.
+
+    A channel is covered when it is confirmed (command_primitive/l4/l5 refs,
+    matched by canonical module key), explicitly refuted (refuted_refs), or
+    downgraded with a reason (repair_actions). Missing verdicts are a coverage
+    failure so the node must retry instead of silently skipping modules."""
+    channels = _envelope_attack_channels(envelope)
+    if not channels:
+        return []
+    confirmed_keys = set()
+    for key in ("command_primitive_refs", "l4_control_refs", "l5_impact_refs"):
+        for ref in _strings(structured_refs.get(key)):
+            confirmed_keys.add(_proof_channel_module_key(ref))
+    refuted = _strings(parsed.get("refuted_refs") or structured_refs.get("refuted_refs"))
+    refuted_norms = {_proof_channel_normalized_token(r) for r in refuted}
+    refuted_keys = {_proof_channel_module_key(r) for r in refuted}
+    downgrade_blob = " ".join(str(a) for a in repair_actions).lower()
+    downgrade_ok = {
+        "", "config_backup", "autoindex", "missing_headers", "security_level",
+        "default_credentials", "setup_unauth", "phpinfo", "login", "known_cve",
+        "content_discovery", "version_disclosure", "headers", "info_disclosure",
+    }
+    problems: list[str] = []
+    for ch in channels:
+        fid = str(ch.get("finding_id") or "").strip().lower()
+        url = str(ch.get("url") or "").strip().lower()
+        title = str(ch.get("title") or "").strip().lower()
+        key = _proof_channel_module_key(fid or title or url)
+        if not key:
+            continue
+        norm = _proof_channel_normalized_token(fid)
+        if norm and norm in refuted_norms:
+            continue
+        if key in refuted_keys:
+            continue
+        if norm and norm in downgrade_blob:
+            if key in downgrade_ok:
+                continue
+            problems.append("exploit_channel_downgraded:" + (fid or title or key))
+            continue
+        if url and (url in downgrade_blob):
+            if key in downgrade_ok:
+                continue
+            problems.append("exploit_channel_downgraded:" + (fid or title or key))
+            continue
+        if key in confirmed_keys:
+            continue
+        problems.append(fid or title or url or key)
+    return problems
+def _l3_coverage_problems(
+    envelope: dict[str, Any],
+    parsed: dict[str, Any],
+    structured_refs: dict[str, Any],
+    repair_actions: list[str],
+) -> list[str]:
+    """L3 channels that received no verdict.
+
+    Every registered channel (attack channels, module-index seeds, discovered
+    endpoints) must end with l3_candidate_refs (confirmed), refuted_refs,
+    channel_verdicts (accepted/refuted/unresolved), or a downgrade with
+    reason. Without this, modules silently disappear before L4 and are never
+    covered."""
+    channels = _envelope_attack_channels(envelope)
+    if not channels:
+        return []
+    l3_norms = {_proof_channel_normalized_token(r) for r in _strings(structured_refs.get("l3_candidate_refs"))}
+    refuted = _strings(parsed.get("refuted_refs") or structured_refs.get("refuted_refs"))
+    refuted_norms = {_proof_channel_normalized_token(r) for r in refuted}
+    verdict_norms: set[str] = set()
+    verdict_urls: set[str] = set()
+    verdicts = parsed.get("channel_verdicts")
+    if isinstance(verdicts, list):
+        for item in verdicts:
+            if not isinstance(item, dict):
+                continue
+            status = str(item.get("status") or "").strip().lower()
+            if status not in {"accepted", "confirmed", "refuted", "unresolved", "rejected", "needs_evidence"}:
+                continue
+            cid = str(item.get("channel") or item.get("channel_id") or item.get("finding_id") or "").strip().lower()
+            if cid:
+                verdict_norms.add(_proof_channel_normalized_token(cid))
+                verdict_urls.add(cid)
+    downgrade_blob = " ".join(str(a) for a in repair_actions).lower()
+    problems: list[str] = []
+    for ch in channels:
+        fid = str(ch.get("finding_id") or "").strip().lower()
+        title = str(ch.get("title") or "").strip().lower()
+        url = str(ch.get("url") or "").strip().lower()
+        norm = _proof_channel_normalized_token(fid) or _proof_channel_normalized_token(title)
+        if norm and (norm in l3_norms or norm in refuted_norms or norm in verdict_norms or norm in downgrade_blob):
+            continue
+        if url and (url in verdict_urls or url in downgrade_blob):
+            continue
+        problems.append(fid or title or url or norm or "?")
+    return problems
+def _uncovered_attack_channels(
+    channels: tuple[dict[str, Any], ...],
+    work_orders: list[dict[str, Any]],
+) -> tuple[dict[str, Any], ...]:
+    """Return handed-off channels that have no covering L2 work order."""
+
+    covered_finding_ids = {
+        str(order.get("channel_finding_id") or "").strip()
+        for order in work_orders
+        if isinstance(order, dict) and str(order.get("channel_finding_id") or "").strip()
+    }
+    covered_urls: set[str] = set()
+    for order in work_orders:
+        if not isinstance(order, dict):
+            continue
+        for key in ("channel_url", "objective", "validation_strategy"):
+            value = str(order.get(key) or "")
+            if value:
+                covered_urls.add(value.strip().lower())
+    uncovered: list[dict[str, Any]] = []
+    for channel in channels:
+        finding_id = str(channel.get("finding_id") or "").strip()
+        url = str(channel.get("url") or "").strip().lower()
+        if finding_id and finding_id in covered_finding_ids:
+            continue
+        if url and any(url in haystack or haystack in url for haystack in covered_urls):
+            continue
+        uncovered.append(channel)
+    return tuple(uncovered)
+def _local_worker_artifact_run_id(task: dict[str, Any]) -> str:
+    raw = str(task.get("host_run_id") or task.get("task_id") or "agent-worker")
+    worker_kind = str(task.get("worker_kind") or task.get("agent_role") or "agent-worker")
+    safe_kind = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in worker_kind).strip("._-")[:28]
+    digest = hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest()[:16]
+    return f"aw-{safe_kind or 'worker'}-{digest}"
+def _dry_run_tool_call(envelope: dict[str, Any]) -> dict[str, Any]:
+    resource_plan = envelope.get("resource_read_plan") if isinstance(envelope.get("resource_read_plan"), list) else []
+    if resource_plan:
+        first = resource_plan[0] if isinstance(resource_plan[0], dict) else {}
+        name = "resource_read"
+        arguments = {
+            "uri": str(first.get("uri") or "netsec://current-context"),
+            "mode": str(first.get("mode") or "head"),
+            "query": str(first.get("query") or ""),
+            "max_chars": int(first.get("max_chars") or 4000),
+            "reason": "Dry-run worker validates focused resource loading before finalizing the node.",
+        }
+    else:
+        name = "tool_search"
+        arguments = {
+            "query": str(envelope.get("node_id") or envelope.get("objective") or "current node"),
+            "phase": str(envelope.get("node_phase") or envelope.get("node_id") or ""),
+            "limit": 6,
+            "reason": "Dry-run worker validates Tool Runtime discovery before finalizing the node.",
+        }
+    return {
+        "id": f"dryrun-call-{datetime.now(timezone.utc).strftime('%H%M%S%f')}",
+        "type": "function",
+        "function": {
+            "name": name,
+            "arguments": json.dumps(arguments, ensure_ascii=False),
+        },
+    }
+def _localized(envelope: dict[str, Any], zh: str, en: str) -> str:
+    """Localize platform-authored feedback without changing technical identifiers."""
+
+    return zh if str(envelope.get("response_language") or "en-US") == "zh-CN" else en
+def _normalize_model_deferred_status(
+    normalized: dict[str, Any],
+    *,
+    envelope: dict[str, Any],
+) -> dict[str, Any]:
+    """Model-authored ``deferred`` is not a legal terminal state (Strix/LangGraph parity).
+
+    Mature agents (Strix statuses: running/waiting/completed/stopped/crashed/
+    failed/budget_paused; LangGraph/OpenAI: interrupt/approval) never let the
+    model park a task with ``deferred`` and then replay it.  The model must
+    either keep working, ask for the operator (blocked), or conclude
+    (completed/failed).  This rewrite gives the model's deferral a concrete
+    meaning:
+
+    - repair_actions explicitly request operator input/approval -> blocked
+      (waiting operator; durable interrupt semantics, no auto replay).
+    - otherwise -> completed, carrying unresolved verdicts + repair_actions +
+      evidence, so the graph advances to Evidence Judge/report instead of
+      replaying the same node forever.
+    - no repair_actions at all -> failed (the model gave up without a plan).
+    """
+    if str(normalized.get("status") or "") != "deferred":
+        return normalized
+    # Contract-invalid deferred responses are model-recoverable: the missing
+    # fields are known and _contract_retry_plan re-queues the task with a
+    # corrective instruction (bounded).  Mapping them to completed/failed here
+    # would bypass that retry, silently close the node as unresolved and skip
+    # downstream deep-test nodes.  Keep the deferred status so the contract
+    # retry owns it; only genuine non-contract deferrals get the terminal
+    # mapping below.
+    if str((normalized.get("failure_attribution") or {}).get("category") or "") == "structured_output_invalid":
+        return normalized
+    repair_actions = tuple(_strings(normalized.get("repair_actions")))
+    wants_operator = any(
+        marker in " ".join(repair_actions).lower()
+        for marker in (
+            "approval",
+            "operator",
+            "gate",
+            "human",
+            "permission",
+            "authorization",
+            "user input",
+            "ask the user",
+        )
+    )
+    if wants_operator:
+        normalized["status"] = "blocked"
+        normalized["blocker"] = "waiting_operator_input"
+        normalized["failure_attribution"] = {
+            **dict(normalized.get("failure_attribution") or {}),
+            "category": "operator_gate",
+            "blockers": ("waiting_operator_input",),
+        }
+        normalized["next_action"] = str(normalized.get("next_action") or "") + (
+            " | Waiting for operator input; resume when the operator responds."
+        )
+        return normalized
+    if not repair_actions:
+        normalized["status"] = "failed"
+        normalized["blocker"] = "defer_without_repair_actions"
+        normalized["failure_attribution"] = {
+            **dict(normalized.get("failure_attribution") or {}),
+            "category": "gave_up_without_plan",
+            "blockers": ("defer_without_repair_actions",),
+        }
+        normalized["summary"] = str(normalized.get("summary") or "") + (
+            " | 系统判定：模型以延后收尾但未给出修复计划，转为失败。"
+            " | The model ended with deferral but no repair plan; converted to failed."
+        )
+        return normalized
+    # Otherwise: conclude with unresolved verdicts so the graph advances.
+    normalized["status"] = "completed"
+    normalized["blocker"] = ""
+    normalized["failure_attribution"] = {
+        **dict(normalized.get("failure_attribution") or {}),
+        "category": "unresolved_with_repair",
+        "blockers": (),
+    }
+    normalized["summary"] = str(normalized.get("summary") or "") + (
+        " [通道以 unresolved 结论收口并携带修复计划；由证据评审决定后续处理，不再重放本节点。]"
+        " [Channels closed as unresolved with a repair plan; Evidence Judge decides next steps, node is not replayed.]"
+    )
+    return normalized
+def _normalize_final_agent_response(
+    parsed: dict[str, Any],
+    *,
+    message: dict[str, Any],
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+) -> dict[str, Any]:
+    node_id = _agent_node_id(envelope, task)
+    status = str(parsed.get("status") or "completed")
+    if status not in {"running", "waiting_user", "blocked", "deferred", "completed", "failed"}:
+        status = "completed"
+    summary = str(
+        parsed.get("summary")
+        or _message_content(message)
+        or _localized(envelope, "Agent 节点未调用工具即已完成。", "Agent node completed without tool calls.")
+    )
+    next_action = str(parsed.get("next_action") or _default_next_action(status, envelope=envelope))
+    blocker = str(parsed.get("blocker") or "")
+    failure_attribution = _dict(parsed.get("failure_attribution"))
+    repair_actions = list(_strings(parsed.get("repair_actions")))
+    evidence_judgements = _dict_tuple(parsed.get("evidence_judgements") or parsed.get("judgements"))
+    structured_refs = _structured_refs_from_response(parsed, envelope=envelope, task=task)
+    evidence_ref_ids = _strings(parsed.get("evidence_ref_ids") or parsed.get("evidence_refs"))
+    if not evidence_ref_ids:
+        # Models sometimes nest proof objects inside observation_updates.
+        # Accept their evidence ids there too so real tool-backed findings are
+        # not lost to a top-level-key mismatch.
+        observation_updates = parsed.get("observation_updates")
+        if isinstance(observation_updates, dict):
+            for list_key in (
+                "l3_candidates",
+                "candidates",
+                "validation_results",
+                "command_primitives",
+                "command_primitive_proofs",
+                "control_validations",
+                "l4_controls",
+                "impact_validations",
+                "l5_impacts",
+                "proofs",
+                "observations",
+            ):
+                for item in _dict_tuple(observation_updates.get(list_key)):
+                    evidence_ref_ids.extend(
+                        _strings(item.get("evidence_ref_ids") or item.get("evidence_refs") or item.get("evidence_id"))
+                    )
+            evidence_ref_ids = _dedupe_strings(evidence_ref_ids)
+    metadata: dict[str, Any] = {
+        "agent_final_response_normalized": True,
+        "agent_final_node_id": node_id,
+        "learned_payloads": list(structured_refs.get("learned_payloads") or ()),
+    }
+    # Persist any structured case results the model returns, regardless of the
+    # worker kind.  The main agent may produce discoveries, findings and a web
+    # assessment in one comprehensive response; those candidates feed the asset
+    # pipeline instead of being lost because only specialised kinds captured them.
+    if isinstance(parsed.get("asset_discoveries"), list):
+        metadata["asset_discoveries_candidate"] = redact_secrets(parsed["asset_discoveries"])
+    elif isinstance(parsed.get("discoveries"), list):
+        metadata["asset_discoveries_candidate"] = redact_secrets(parsed["discoveries"])
+    if isinstance(parsed.get("candidate_findings"), list):
+        metadata["candidate_findings"] = redact_secrets(parsed["candidate_findings"])
+    if isinstance(parsed.get("web_assessment"), dict):
+        metadata["web_assessment_candidate"] = redact_secrets(parsed["web_assessment"])
+    if isinstance(parsed.get("services"), list):
+        metadata["service_observations"] = redact_secrets(parsed["services"])
+    if isinstance(parsed.get("work_orders"), list) or isinstance(parsed.get("attack_work_orders"), list):
+        metadata["agent_work_orders"] = redact_secrets(
+            parsed.get("work_orders") or parsed.get("attack_work_orders")
+        )
+    if isinstance(parsed.get("hypotheses"), list):
+        metadata["agent_hypotheses"] = redact_secrets(parsed["hypotheses"])
+    worker_kind = str(task.get("worker_kind") or "")
+    skill_refs = _strings(
+        (envelope.get("context_refs") or {}).get("skill_refs")
+        if isinstance(envelope.get("context_refs"), dict)
+        else ()
+    )
+    if skill_refs:
+        metadata["applied_skill_refs"] = list(skill_refs)
+    if worker_kind == "skill_distiller":
+        skill_draft = parsed.get("skill_draft") if isinstance(parsed.get("skill_draft"), dict) else None
+        distillation_basis = parsed.get("distillation_basis") if isinstance(parsed.get("distillation_basis"), dict) else {}
+        invalid_name = False
+        if skill_draft:
+            draft_name = str(skill_draft.get("name") or "").strip()
+            # G32: distilled skills must carry a stable lowercase
+            # ``distilled-`` prefixed name so source/kind is self-describing.
+            valid_name = draft_name.startswith("distilled-") and bool(
+                re.fullmatch(r"[a-z0-9][a-z0-9._-]*", draft_name)
+            )
+            if not valid_name:
+                invalid_name = True
+                skill_draft = None
+        if skill_draft:
+            metadata["skill_draft_candidate"] = redact_secrets(skill_draft)
+            metadata["skill_distillation_basis"] = redact_secrets(distillation_basis)
+        elif status == "completed":
+            status = "deferred"
+            summary = _localized(
+                envelope,
+                "Skill Distiller 未返回必需的结构化 skill_draft 提案。",
+                "Skill Distiller did not return the required structured skill_draft proposal.",
+            )
+            next_action = _localized(
+                envelope,
+                "请携带 evidence/tool/checkpoint 引用重试 Distiller，并输出 Skill 契约。",
+                "Retry the Distiller with evidence/tool/checkpoint refs and emit the Skill output contract.",
+            )
+            blocker = blocker or "skill_draft_contract_missing"
+            if invalid_name:
+                blocker = "skill_name_invalid"
+                summary = _localized(
+                    envelope,
+                    "Skill Distiller 名称不符合规范：必须为 distilled- 前缀的小写点线连字符命名。",
+                    "Skill Distiller name is invalid: use a lowercase distilled- prefixed dotted/dashed name.",
+                )
+                next_action = _localized(
+                    envelope,
+                    "将 skill_draft.name 改为 distilled- 前缀的小写命名后重试。",
+                    "Rename skill_draft.name with the distilled- prefix and retry.",
+                )
+            failure_attribution = {
+                **failure_attribution,
+                # A verdict contract violation is always a structured-output
+                # failure: _contract_retry_plan must own the bounded re-claim
+                # with corrective instructions. Preserving a pre-existing
+                # category here previously let the deferral mapper close the
+                # node as unresolved-with-repair and skip web_access deep tests.
+                "category": "structured_output_invalid",
+                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
+            }
+            repair_actions = list(
+                _dedupe_strings(
+                    (
+                        *repair_actions,
+                        "emit_structured_skill_draft",
+                        *(["rename_skill_draft_to_distilled_naming"] if invalid_name else []),
+                    )
+                )
+            )
+    elif worker_kind == "skill_reviewer":
+        verdict = parsed.get("review_verdict") if isinstance(parsed.get("review_verdict"), dict) else None
+        if verdict:
+            metadata["skill_review_verdict"] = redact_secrets(verdict)
+            metadata["skill_name"] = str(parsed.get("skill_name") or task.get("metadata", {}).get("skill_name") or "")
+        elif status == "completed":
+            status = "deferred"
+            summary = _localized(
+                envelope,
+                "Skill Reviewer 未返回必需的结构化 review_verdict。",
+                "Skill Reviewer did not return the required structured review_verdict.",
+            )
+            next_action = _localized(
+                envelope,
+                "请使用明确的证据链、脱敏和泛化检查重试独立审核。",
+                "Retry the independent review with explicit evidence trace, redaction and generalization checks.",
+            )
+            blocker = blocker or "skill_review_contract_missing"
+            failure_attribution = {
+                **failure_attribution,
+                "category": failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
+            }
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_skill_review_verdict")))
+    elif worker_kind == "passive_recon":
+        discoveries = parsed.get("asset_discoveries") or parsed.get("discoveries")
+        if isinstance(discoveries, list):
+            metadata["asset_discoveries_candidate"] = redact_secrets(discoveries)
+        elif status == "completed":
+            # Discovery is an enrichment lane: the deterministic bootstrap
+            # already ingests candidates before this LLM worker runs.  A
+            # missing discoveries contract is closed with a warning instead of
+            # deferring (an empty discovery result is also a valid outcome).
+            status = "completed"
+            summary = _localized(
+                envelope,
+                "Passive Recon 未输出 asset_discoveries；已按确定性引导的候选收口，不阻塞流程。",
+                "Passive Recon did not emit asset_discoveries; closed from the deterministic bootstrap candidates without blocking.",
+            )
+            next_action = _localized(
+                envelope,
+                "后续节点继续使用已引导的候选资产。",
+                "Later nodes continue from the bootstrapped candidate assets.",
+            )
+            metadata["asset_discoveries_degraded"] = True
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_asset_discoveries_if_more_evidence")))
+    elif worker_kind == "dns_ownership":
+        discoveries = parsed.get("asset_discoveries") or parsed.get("discoveries")
+        ownership_conclusions = parsed.get("ownership_conclusions")
+        if isinstance(discoveries, list):
+            metadata["asset_discoveries_candidate"] = redact_secrets(discoveries)
+        if isinstance(ownership_conclusions, list):
+            metadata["ownership_conclusions_candidate"] = redact_secrets(ownership_conclusions)
+        if status == "completed" and not isinstance(discoveries, list):
+            status = "completed"
+            summary = _localized(
+                envelope,
+                "Dns Ownership 未输出 asset_discoveries；已按确定性引导的候选收口，不阻塞流程。",
+                "Dns Ownership did not emit asset_discoveries; closed from the deterministic bootstrap candidates without blocking.",
+            )
+            next_action = _localized(
+                envelope,
+                "后续节点继续使用已引导的候选资产。",
+                "Later nodes continue from the bootstrapped candidate assets.",
+            )
+            metadata["asset_discoveries_degraded"] = True
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_asset_discoveries_if_more_evidence")))
+        elif status == "completed" and not isinstance(ownership_conclusions, list):
+            status = "completed"
+            summary = _localized(
+                envelope,
+                "Dns Ownership 未输出 ownership_conclusions；已降级为未完成归属标注，不阻塞流程。",
+                "Dns Ownership did not emit ownership_conclusions; degraded to unassigned ownership without blocking.",
+            )
+            next_action = _localized(
+                envelope,
+                "后续节点可在证据充足时补充归属结论。",
+                "Later nodes may supplement ownership conclusions when evidence is sufficient.",
+            )
+            metadata["ownership_conclusions_degraded"] = True
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_ownership_conclusions_if_more_evidence")))
+    elif worker_kind in {"web_surface", "technology_waf", "safe_validation"}:
+        assessment = parsed.get("web_assessment") if isinstance(parsed.get("web_assessment"), dict) else None
+        if assessment:
+            metadata["web_assessment_candidate"] = redact_secrets(assessment)
+        elif status == "completed":
+            # The web_assessment object is an OPTIONAL enrichment: the
+            # deterministic bootstrap already records surface facts, and the
+            # control plane assembles the durable assessment from those
+            # records plus the model's candidate_findings.  Missing it must
+            # not defer the worker or burn contract retries.
+            status = "completed"
+            summary = _localized(
+                envelope,
+                f"{worker_kind} 未输出 web_assessment 对象；已按已记录的观测与候选发现收口，不阻塞交接。",
+                f"{worker_kind} did not emit a web_assessment object; the assessment was closed from recorded observations and candidate findings without blocking handoff.",
+            )
+            next_action = _localized(
+                envelope,
+                "后续节点可使用已记录的 surface 事实与候选发现继续验证。",
+                "Later nodes may continue validation from the recorded surface facts and candidate findings.",
+            )
+            metadata["web_assessment_degraded"] = True
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_web_assessment_if_more_evidence")))
+    elif worker_kind == "attack_correlator":
+        paths = parsed.get("attack_paths") if isinstance(parsed.get("attack_paths"), list) else None
+        if isinstance(paths, list):
+            metadata["attack_paths_candidate"] = redact_secrets(paths)
+        elif status == "completed":
+            # Attack correlation is an enrichment lane, not a Stage 1 gate.
+            # A missing attack_paths contract must degrade to an empty
+            # hypothesis set with a warning instead of deferring and burning
+            # contract retries that replay the whole probe loop.
+            status = "completed"
+            summary = _localized(
+                envelope,
+                "Attack Correlator 未返回 attack_paths；已降级为空攻击链假设，不阻塞 Stage 1 交接。",
+                "Attack Correlator returned no attack_paths; degraded to an empty hypothesis set without blocking Stage 1 handoff.",
+            )
+            next_action = _localized(
+                envelope,
+                "后续节点可在新增证据后重新生成攻击链假设。",
+                "Later nodes may regenerate attack-chain hypotheses after new evidence arrives.",
+            )
+            metadata["attack_paths_degraded"] = True
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_attack_paths")))
+    elif worker_kind == "evidence_judge":
+        task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+        expected_refs = _dedupe_strings(
+            task_metadata.get("input_evidence_refs") or task.get("evidence_refs") or ()
+        )[:12]
+        returned_refs = _dedupe_strings(
+            tuple(
+                judgement.get("evidence_id")
+                for judgement in evidence_judgements
+                if isinstance(judgement, dict)
+            )
+        )
+        missing_refs = tuple(ref for ref in expected_refs if ref not in returned_refs)
+        if status == "completed" and missing_refs:
+            # Evidence Judge must never block the flow over missing per-ref
+            # judgements: the safe default is "not promoted".  Auto-fill
+            # un-judged refs with needs_evidence and continue; explicit
+            # judgements for the rest are still honored.
+            auto_judgements = tuple(
+                {
+                    "evidence_id": ref,
+                    "verdict": "needs_evidence",
+                    "level": "needs_evidence",
+                    "reason": "auto: no explicit judgement provided; evidence stays un-promoted",
+                    "confidence": 0.0,
+                }
+                for ref in missing_refs
+            )
+            evidence_judgements = (*evidence_judgements, *auto_judgements)
+            metadata["judge_auto_filled_refs"] = list(missing_refs)
+            summary = _localized(
+                envelope,
+                f"Evidence Judge 对 {len(expected_refs)} 条输入证据中的 {len(missing_refs)} 条未显式判定，已按 needs_evidence 安全默认补齐（不升级任何证据）。",
+                f"Evidence Judge left {len(missing_refs)} of {len(expected_refs)} input evidence refs un-judged; auto-filled as needs_evidence (no promotion).",
+            )
+            next_action = _localized(
+                envelope,
+                "后续在证据更充分时可重新提交显式判定。",
+                "Explicit judgements can be re-submitted later when evidence is stronger.",
+            )
+            repair_actions = list(
+                _dedupe_strings((*repair_actions, "judge_remaining_refs_explicitly_if_more_evidence"))
+            )
+    mode_change_request = parsed.get("mode_change_request")
+    if mode_change_request and status == "completed":
+        metadata["mode_change_request"] = redact_secrets(mode_change_request)
+        status = "waiting_user"
+        summary = _localized(
+            envelope,
+            "Agent 请求切换风险模式以继续目标侧执行，已暂停等待操作员审批。",
+            "The Agent requested a risk-mode change to continue target-side execution; the task paused for operator approval.",
+        )
+        next_action = _localized(
+            envelope,
+            "请审核 mode_change_request 的理由与范围；批准后切换 manual_review/open_mode 并继续，或拒绝后让 Agent 换用低风险替代方案。",
+            "Review the mode_change_request rationale and scope; approve to switch manual_review/open_mode and continue, or reject so the Agent uses a lower-risk alternative.",
+        )
+        blocker = blocker or "mode_change_request_pending"
+        failure_attribution = {
+            **failure_attribution,
+            "category": failure_attribution.get("category") or "risk_mode_escalation",
+            "blockers": _dedupe_strings(
+                (*_strings(failure_attribution.get("blockers")), "mode_change_request_pending")
+            ),
+            "mode_change_request": redact_secrets(mode_change_request),
+        }
+    proposed_probe_specs = parsed.get("proposed_probe_specs")
+    if isinstance(proposed_probe_specs, list):
+        cleaned: list[dict[str, Any]] = []
+        for item in proposed_probe_specs:
+            if not isinstance(item, dict):
+                continue
+            cleaned.append(
+                {
+                    "class": str(item.get("class") or "").strip()[:100],
+                    "probe_template": str(item.get("probe_template") or "")[:4000],
+                    "verdict_markers": [str(m)[:64] for m in (item.get("verdict_markers") or ())],
+                    "category": str(item.get("category") or "")[:100],
+                    "cwe": str(item.get("cwe") or "")[:40],
+                    "risk_level": str(item.get("risk_level") or "medium")[:40],
+                    "evidence_standard": str(item.get("evidence_standard") or "")[:600],
+                    "reason": str(item.get("reason") or "")[:600],
+                    "source_engagement": str(envelope.get("engagement_id") or ""),
+                }
+            )
+        if cleaned:
+            metadata["proposed_probe_specs"] = cleaned
+    for key, values in structured_refs.items():
+        if values:
+            metadata[key] = list(values)
+    if evidence_ref_ids:
+        metadata["evidence_ref_ids"] = list(evidence_ref_ids)
+
+    if node_id == "l2_hypothesis_generation" and status == "completed" and not (
+        structured_refs.get("hypothesis_refs") or structured_refs.get("work_order_refs")
+    ):
+        status = "deferred"
+        summary = _localized(
+            envelope,
+            "Host L2 最终响应未包含 hypothesis_refs 或 work_order_refs。",
+            "Host L2 final response did not include hypothesis_refs or work_order_refs.",
+        )
+        next_action = _localized(
+            envelope,
+            "请结合 Knowledge/Skill 上下文进行反思，并输出边界明确的 Host 假设与工作单。",
+            "Reflect with Knowledge/Skill context and emit bounded Host hypotheses/work orders.",
+        )
+        failure_attribution = {
+            **failure_attribution,
+            "category": (
+                "structured_output_invalid"
+                if not str(failure_attribution.get("category") or "").strip()
+                else str(failure_attribution.get("category") or "")
+            ),
+            "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), "host_l2_hypothesis_refs_missing")),
+        }
+        repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_hypothesis_refs", "emit_attack_work_order_refs")))
+        blocker = blocker or "host_l2_hypothesis_refs_missing"
+
+    if node_id == "l2_hypothesis_generation" and status == "completed":
+        channels = _envelope_attack_channels(envelope)
+        if channels:
+            work_orders = list(parsed.get("work_orders")) if isinstance(parsed.get("work_orders"), list) else []
+            missing_channels = _uncovered_attack_channels(channels, work_orders)
+            if missing_channels:
+                status = "deferred"
+                missing_labels = ", ".join(
+                    f"{ch.get('finding_id') or ch.get('category') or ch.get('url') or '?'}"
+                    for ch in missing_channels[:6]
+                )
+                summary = _localized(
+                    envelope,
+                    f"Host L2 未为交接的攻击通道生成验证工作单（缺少：{missing_labels}）。",
+                    f"Host L2 did not emit validation work orders for handed-off attack channels (missing: {missing_labels}).",
+                )
+                next_action = _localized(
+                    envelope,
+                    "请为每个交接通道输出 work_order，并明确验证工具与所需模式（sqlmap/nuclei/burp/curl/ffuf）。",
+                    "Emit one work_order per handed-off channel naming the validation tool and required mode.",
+                )
+                failure_attribution = {
+                    **failure_attribution,
+                    "category": "structured_output_invalid",
+                    "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), "host_l2_channels_uncovered")),
+                    "missing_channels": [
+                        {
+                            key: ch.get(key)
+                            for key in ("finding_id", "category", "channel_type", "url", "param", "method")
+                            if ch.get(key)
+                        }
+                        for ch in missing_channels[:10]
+                    ],
+                }
+                repair_actions = list(
+                    _dedupe_strings((*repair_actions, "emit_one_work_order_per_handed_off_channel"))
+                )
+                blocker = blocker or "host_l2_channels_uncovered"
+
+    if node_id == "l3_safe_validation" and status == "completed" and structured_refs.get("l3_candidate_refs") and not evidence_ref_ids:
+        status = "deferred"
+        summary = _localized(
+            envelope,
+            "Host L3 最终响应包含候选验证引用，但缺少绑定目标的 EvidenceReference ID。",
+            "Host L3 final response included candidate validation refs without target-bound EvidenceReference ids.",
+        )
+        next_action = _localized(
+            envelope,
+            "请绑定准确的输出、callback、readback 或模板证据，然后由 Evidence Judge 重新评估。",
+            "Bind exact output/callback/readback/template evidence, then ask Evidence Judge to re-evaluate.",
+        )
+        failure_attribution = {
+            **failure_attribution,
+            "category": (
+                "structured_output_invalid"
+                if not str(failure_attribution.get("category") or "").strip()
+                else str(failure_attribution.get("category") or "")
+            ),
+            "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), "host_l3_candidate_without_evidence_ref")),
+        }
+        repair_actions = list(_dedupe_strings((*repair_actions, "bind_l3_candidate_to_evidence_ref")))
+        blocker = blocker or "host_l3_candidate_without_evidence_ref"
+
+    if node_id in {"web_existence_validation", "web_access_validation"} and status == "completed":
+        verdicts = parsed.get("channel_verdicts")
+        if not isinstance(verdicts, list):
+            problems = (("channel_verdicts_missing", "channel_verdicts must be a list for every handed-off channel"),)
+        else:
+            problems = _channel_verdict_minimum_effort_problems(verdicts)
+        if problems:
+            status = "deferred"
+            summary = _localized(
+                envelope,
+                "Web 通道判定缺少最低努力证据：refuted 需要工具证据与替代尝试，unresolved 必须携带修复动作。",
+                "Web channel verdicts lack minimum-effort evidence: refuted needs tool evidence + attempted alternatives, unresolved must carry repair_actions.",
+            )
+            next_action = _localized(
+                envelope,
+                "对每个通道补上有界探测工具证据与替代尝试，或为 unresolved 通道明确下一步工具/参数/会话/方法变化后再重试。",
+                "Attach bounded probe tool evidence and attempted alternatives per refuted channel, or state the next tool/params/session/method change for unresolved channels, then retry.",
+            )
+            blocker = blocker or "channel_verdict_minimum_effort_not_met"
+            failure_attribution = {
+                **failure_attribution,
+                "category": failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings(
+                    (*_strings(failure_attribution.get("blockers")), "channel_verdict_minimum_effort_not_met")
+                ),
+                "channel_verdict_problems": [f"{code}: {detail}" for code, detail in problems[:6]],
+            }
+            repair_actions = list(
+                _dedupe_strings(
+                    (
+                        *repair_actions,
+                        "attach_bounded_probe_evidence_and_alternatives_before_refuting",
+                        "attach_repair_actions_to_unresolved_verdicts",
+                    )
+                )
+            )
+
+    if node_id == "poc_strategy_selection" and status == "completed" and not structured_refs.get("poc_strategy_refs"):
+        status = "deferred"
+        summary = _localized(
+            envelope,
+            "Host PoC strategy 最终响应未包含 poc_strategy_refs。",
+            "Host PoC strategy final response did not include poc_strategy_refs.",
+        )
+        next_action = _localized(
+            envelope,
+            "请结合 L3 证据与 Knowledge/Skill 上下文反思，并输出明确的 PoC/tool/helper 策略引用。",
+            "Reflect with L3 evidence, Knowledge/Skill context and emit explicit PoC/tool/helper strategy refs.",
+        )
+        failure_attribution = {
+            **failure_attribution,
+            "category": failure_attribution.get("category") or "strategy_selection",
+            "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), "host_poc_strategy_refs_missing")),
+        }
+        repair_actions = list(_dedupe_strings((*repair_actions, "emit_poc_strategy_refs", "bind_strategy_to_evidence_standard")))
+        blocker = blocker or "host_poc_strategy_refs_missing"
+
+    strict_proof_nodes = {
+        "command_primitive_verification": (
+            "command_primitive_refs",
+            ("command", "command_primitive"),
+            "command_primitive_without_evidence_ref",
+            "bind_command_primitive_to_callback_readback_or_session_evidence",
+        ),
+        "l4_control_validation": (
+            "l4_control_refs",
+            ("l4", "l4_control", "feedback_control", "control"),
+            "l4_control_without_evidence_ref",
+            "bind_l4_control_to_feedback_or_before_after_evidence",
+        ),
+        "l5_impact_validation": (
+            "l5_impact_refs",
+            ("l5", "l5_impact", "impact"),
+            "l5_impact_without_evidence_ref",
+            "bind_l5_impact_to_before_after_evidence",
+        ),
+    }
+    if node_id in strict_proof_nodes and status == "completed":
+        ref_key, accepted_levels, missing_blocker, repair_action = strict_proof_nodes[node_id]
+        proof_refs = structured_refs.get(ref_key) or ()
+        evidence_bound = bool(evidence_ref_ids or _accepted_evidence_judgement_refs(evidence_judgements, accepted_levels))
+        if not proof_refs:
+            status = "deferred"
+            summary = _localized(
+                envelope,
+                f"Host {node_id} 最终响应未包含 {ref_key}。",
+                f"Host {node_id} final response did not include {ref_key}.",
+            )
+            next_action = _localized(
+                envelope,
+                "请继续 Host proof-loop，只有在获得绑定目标的证据后才输出结构化 proof refs。",
+                "Continue the Host proof-loop and emit structured proof refs only after target-bound evidence is available.",
+            )
+            failure_attribution = {
+                **failure_attribution,
+                "category": (
+                    "structured_output_invalid"
+                    if not str(failure_attribution.get("category") or "").strip()
+                    else str(failure_attribution.get("category") or "")
+                ),
+                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), f"{ref_key}_missing")),
+            }
+            repair_actions = list(_dedupe_strings((*repair_actions, repair_action)))
+            blocker = blocker or f"{ref_key}_missing"
+        elif not evidence_bound:
+            status = "deferred"
+            summary = _localized(
+                envelope,
+                f"Host {node_id} 最终响应包含 {ref_key}，但缺少绑定目标的证据引用。",
+                f"Host {node_id} final response included {ref_key} without target-bound evidence refs.",
+            )
+            next_action = _localized(
+                envelope,
+                "请绑定准确的 callback/readback/session/before-after 证据，然后由 Evidence Judge 重新评估。",
+                "Bind exact callback/readback/session/before-after evidence, then ask Evidence Judge to re-evaluate.",
+            )
+            failure_attribution = {
+                **failure_attribution,
+                "category": (
+                    "structured_output_invalid"
+                    if not str(failure_attribution.get("category") or "").strip()
+                    else str(failure_attribution.get("category") or "")
+                ),
+                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), missing_blocker)),
+            }
+            repair_actions = list(_dedupe_strings((*repair_actions, repair_action)))
+            blocker = blocker or missing_blocker
+        if status == "completed":
+            coverage_problems = _proof_node_coverage_problems(envelope, parsed, structured_refs, repair_actions)
+            if coverage_problems:
+                status = "deferred"
+                summary = _localized(
+                    envelope,
+                    f"Host {node_id} 仍有渠道缺少裁决：" + "、".join(coverage_problems[:6]) + "。",
+                    f"Host {node_id} left channels without verdicts: " + "; ".join(coverage_problems[:6]) + ".",
+                )
+                next_action = _localized(
+                    envelope,
+                    "对每个未裁决渠道输出 confirmed（proof ref + 绑定证据）、refuted（refuted_refs + 负向证据）"
+                    "或 downgrade_to_evidence_only:<channel-id>:reason=<理由>；不要跳过任何渠道。",
+                    "Emit a verdict for every channel: confirmed (proof ref + bound evidence), refuted "
+                    "(refuted_refs + negative evidence), or downgrade_to_evidence_only:<channel-id>:reason=<why>; "
+                    "do not skip any channel.",
+                )
+                failure_attribution = {
+                    **failure_attribution,
+                    "category": failure_attribution.get("category") or "coverage_incomplete",
+                    "blockers": _dedupe_strings(
+                        (*_strings(failure_attribution.get("blockers")), "proof_channel_coverage_incomplete")
+                    ),
+                    "unverdict_channels": list(coverage_problems[:10]),
+                }
+                repair_actions = list(
+                    _dedupe_strings((*repair_actions, "emit_channel_verdict_for_every_attack_channel"))
+                )
+                blocker = blocker or "proof_channel_coverage_incomplete"
+    if node_id in {"web_access_validation", "l3_safe_validation"} and status == "completed":
+        l3_problems = _l3_coverage_problems(envelope, parsed, structured_refs, repair_actions)
+        if l3_problems:
+            status = "deferred"
+            summary = _localized(
+                envelope,
+                f"Host {node_id} 有渠道未给出 L3 裁决：" + "、".join(l3_problems[:6]) + "。",
+                f"Host {node_id} left channels without L3 verdicts: " + "; ".join(l3_problems[:6]) + ".",
+            )
+            next_action = _localized(
+                envelope,
+                "请为每个已登记渠道输出 l3_candidate_refs（带绑定证据）、refuted_refs（负向证据），或 channel_verdicts "
+                "（accepted/refuted/unresolved + 修复计划）；不要跳过任何渠道。",
+                "Emit l3_candidate_refs (with bound evidence), refuted_refs (negative evidence), or channel_verdicts "
+                "(accepted/refuted/unresolved + repair plan) for every registered channel; do not skip any.",
+            )
+            failure_attribution = {
+                **failure_attribution,
+                "category": failure_attribution.get("category") or "coverage_incomplete",
+                "blockers": _dedupe_strings(
+                    (*_strings(failure_attribution.get("blockers")), "l3_channel_coverage_incomplete")
+                ),
+                "unverdict_channels": list(l3_problems[:10]),
+            }
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_l3_verdict_for_every_channel")))
+            blocker = blocker or "l3_channel_coverage_incomplete"
+
+    if node_id == "host_evidence_judge":
+        judge_feedback = _evidence_judge_feedback(evidence_judgements)
+        if judge_feedback:
+            metadata["evidence_judge_feedback"] = judge_feedback
+            repair_actions = list(_dedupe_strings((*repair_actions, *judge_feedback["repair_actions"])))
+            if judge_feedback["blockers"] and status == "completed":
+                status = "deferred"
+                summary = _localized(
+                    envelope,
+                    "Host Evidence Judge 发现证据缺口或下调了证明等级；proof-loop 必须先修复证据，或保留下调后的等级再继续。",
+                    "Host Evidence Judge found evidence gaps or downgraded proof claims; the proof-loop must repair "
+                    "or preserve the downgraded evidence level before continuing.",
+                )
+                next_action = _localized(
+                    envelope,
+                    "请携带 Evidence Judge 的降级或需补证反馈进入 Host repair reflection，并在再次提升等级前绑定准确的目标侧证据。",
+                    "Route to Host repair reflection with the Evidence Judge downgrade/needs-evidence feedback and "
+                    "bind exact target-side evidence before retrying promotion.",
+                )
+                failure_attribution = {
+                    **failure_attribution,
+                    "category": failure_attribution.get("category") or "evidence_gap",
+                    "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), *judge_feedback["blockers"])),
+                }
+                blocker = blocker or judge_feedback["blockers"][0]
+
+    # Preserve any valid eval_report a worker returns (the control plane
+    # records it as agent_runtime.eval_report_recorded), but only force it on
+    # worker kinds that own it.  Today no conclusion kind owns it: they
+    # already have their own output contracts (evidence_judgements,
+    # validation_results, attack_paths, skill_draft), and requiring
+    # eval_report on top made every one of those workers defer forever.
+    eval_report = parsed.get("eval_report") if isinstance(parsed.get("eval_report"), dict) else None
+    if eval_report is not None:
+        verdict = str(eval_report.get("verdict") or "").strip().lower()
+        if verdict not in {"accepted", "needs_evidence", "rejected", "unproven"} or not isinstance(
+            eval_report.get("evidence_refs"), list
+        ):
+            eval_report = None
+    if eval_report is not None:
+        metadata["eval_report"] = redact_secrets(eval_report)
+    elif status == "completed" and worker_kind in _EVAL_REPORT_WORKER_KINDS:
+        status = "deferred"
+        summary = _localized(
+            envelope,
+            "结论节点未返回统一评估报告 eval_report。",
+            "Conclusion node did not return the required eval_report.",
+        )
+        next_action = _localized(
+            envelope,
+            "重新生成并输出 eval_report（verdict/evidence_refs/threshold_met/repair_hint）。",
+            "Regenerate and emit eval_report (verdict/evidence_refs/threshold_met/repair_hint).",
+        )
+        blocker = blocker or "eval_report_contract_missing"
+        failure_attribution = {
+            **failure_attribution,
+            "category": failure_attribution.get("category") or "structured_output_invalid",
+            "blockers": _dedupe_strings(
+                (*_strings(failure_attribution.get("blockers")), "eval_report_contract_missing")
+            ),
+        }
+        repair_actions = list(_dedupe_strings((*repair_actions, "emit_eval_report")))
+
+    if status in {"blocked", "deferred", "failed"} and not failure_attribution.get("category"):
+        failure_attribution["category"] = "no_progress"
+    if repair_actions:
+        metadata["repair_actions"] = list(_dedupe_strings(repair_actions))
+    failure_blockers = _strings(failure_attribution.get("blockers"))
+    if not blocker and failure_blockers:
+        blocker = failure_blockers[0]
+    return {
+        "status": status,
+        "summary": _bounded_text(summary, 2000),
+        "next_action": _bounded_text(next_action, 1200),
+        "blocker": blocker,
+        "evidence_judgements": evidence_judgements,
+        "failure_attribution": failure_attribution,
+        "repair_actions": tuple(_dedupe_strings(repair_actions)),
+        "metadata": metadata,
+    }
+def _channel_verdict_minimum_effort_problems(verdicts: list[dict[str, Any]]) -> tuple[tuple[str, str], ...]:
+    """Enforce the minimum-effort contract on Web channel verdicts.
+
+    refuted verdicts must cite at least one bounded probe tool evidence ref and
+    list the alternatives that were attempted; unresolved verdicts must carry
+    concrete repair actions.  This prevents the model from silently closing a
+    channel after a single 404/timeout or from stopping without a next move.
+    """
+
+    problems: list[tuple[str, str]] = []
+    for index, verdict in enumerate(verdicts):
+        if not isinstance(verdict, dict):
+            problems.append((f"channel_verdict_{index}_invalid", "verdict entry must be an object"))
+            continue
+        channel = str(verdict.get("channel_finding_id") or f"channel[{index}]")
+        v = str(verdict.get("verdict") or "").strip().lower()
+        if v not in {"confirmed", "refuted", "unresolved"}:
+            problems.append((f"channel_{channel}_verdict_invalid", f"verdict={v!r} must be confirmed/refuted/unresolved"))
+            continue
+        if v == "confirmed":
+            if not str(verdict.get("evidence_ref") or "").strip():
+                problems.append(
+                    (f"channel_{channel}_confirmed_without_evidence", "confirmed requires a target-bound evidence_ref")
+                )
+        if v == "refuted":
+            if not str(verdict.get("evidence_ref") or "").strip():
+                problems.append(
+                    (f"channel_{channel}_refuted_without_evidence", "refuted requires a bounded probe tool evidence_ref")
+                )
+            alternatives = verdict.get("attempted_alternatives")
+            if not isinstance(alternatives, (list, tuple)) or not alternatives:
+                problems.append(
+                    (f"channel_{channel}_refuted_without_alternatives", "refuted requires attempted_alternatives")
+                )
+        elif v == "unresolved":
+            repairs = verdict.get("repair_actions")
+            if not isinstance(repairs, (list, tuple)) or not repairs:
+                problems.append(
+                    (f"channel_{channel}_unresolved_without_repair", "unresolved requires repair_actions")
+                )
+    return tuple(dict.fromkeys(problems))
+def _structured_refs_from_response(
+    parsed: dict[str, Any],
+    *,
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+) -> dict[str, Any]:
+    node_id = _agent_node_id(envelope, task)
+    refs: dict[str, list[str]] = {
+        "hypothesis_refs": [],
+        "work_order_refs": [],
+        "web_existence_refs": [],
+        "web_access_refs": [],
+        "l3_candidate_refs": [],
+        "candidate_finding_refs": [],
+        "poc_strategy_refs": [],
+        "command_primitive_refs": [],
+        "l4_control_refs": [],
+        "l5_impact_refs": [],
+        "checkpoint_refs": [],
+        "resume_plan_refs": [],
+        "failure_attribution_refs": [],
+    }
+    for key in ("hypothesis_refs", "candidate_finding_refs", "l2_refs"):
+        refs["hypothesis_refs"].extend(_strings(parsed.get(key)))
+    for key in ("work_order_refs", "attack_work_order_refs"):
+        refs["work_order_refs"].extend(_strings(parsed.get(key)))
+    for key in ("web_existence_refs", "web_existence"):
+        refs["web_existence_refs"].extend(_strings(parsed.get(key)))
+    refs["web_existence_refs"].extend(
+        _refs_from_object_list(
+            parsed.get("web_existence") or parsed.get("web_existence_results"),
+            prefix="web_existence",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+    )
+    for key in ("web_access_refs", "web_access_validations", "web_access_results"):
+        refs["web_access_refs"].extend(_strings(parsed.get(key)))
+    refs["web_access_refs"].extend(
+        _refs_from_object_list(
+            parsed.get("web_access_validations") or parsed.get("web_access_results"),
+            prefix="web_access",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+    )
+    # Confirmed channel verdicts carry target-bound evidence refs; fold them
+    # into the node refs so a verdict-only model response still routes the
+    # run forward instead of silently dropping the validated channels.
+    for verdict in _dict_tuple(parsed.get("channel_verdicts")):
+        if str(verdict.get("verdict") or "").strip().lower() != "confirmed":
+            continue
+        confirmed_ref = str(verdict.get("evidence_ref") or verdict.get("evidence_id") or "").strip()
+        if confirmed_ref:
+            refs["web_access_refs"].append(confirmed_ref)
+            refs["web_existence_refs"].append(confirmed_ref)
+    for key in ("l3_candidate_refs", "validation_refs"):
+        values = _strings(parsed.get(key))
+        refs["l3_candidate_refs"].extend(values)
+        refs["candidate_finding_refs"].extend(values)
+    # Auto-learn validated payloads: any confirmed web access validation that
+    # records the actual payload it used becomes a learned candidate so the
+    # system grows with real use (admin approval persists into the baseline).
+    observation_updates = parsed.get("observation_updates")
+    if not isinstance(observation_updates, dict):
+        # The model may emit observation_updates as a list of objects instead
+        # of a mapping; treat any non-dict shape as empty so a final-response
+        # parse failure cannot sink the whole worker (was AttributeError).
+        observation_updates = {}
+    learned_payloads: list[dict[str, Any]] = []
+    for item in (
+        *_dict_tuple(parsed.get("web_access_validations")),
+        *_dict_tuple(parsed.get("web_access_results")),
+        *_dict_tuple(observation_updates.get("web_access_validations")),
+        *_dict_tuple(observation_updates.get("validation_results")),
+    ):
+        if str(item.get("verdict") or item.get("status") or "").strip().lower() != "confirmed":
+            continue
+        value = str(item.get("payload") or "").strip()
+        if not value or len(value) > 2000:
+            continue
+        learned_payloads.append(
+            {
+                "payload_class": str(item.get("payload_class") or "custom").strip()[:100] or "custom",
+                "value": value,
+                "source": "agent_validation",
+            }
+        )
+    refs["learned_payloads"] = tuple(learned_payloads)
+    if isinstance(observation_updates, dict):
+        nested_refs = {
+            "web_existence_refs": ("web_existence", "web_existence_results"),
+            "web_access_refs": ("web_access_validations", "web_access_results"),
+            "l3_candidate_refs": (
+                "l3_candidates",
+                "candidates",
+                "validation_results",
+                "candidate_findings",
+            ),
+            "candidate_finding_refs": (
+                "l3_candidates",
+                "candidates",
+                "validation_results",
+                "candidate_findings",
+            ),
+            "command_primitive_refs": (
+                "command_primitives",
+                "command_primitive_proofs",
+                "rce_proofs",
+            ),
+            "l4_control_refs": (
+                "control_validations",
+                "l4_controls",
+                "feedback_control_proofs",
+            ),
+            "l5_impact_refs": (
+                "impact_validations",
+                "l5_impacts",
+                "impact_proofs",
+            ),
+        }
+        for ref_key, list_keys in nested_refs.items():
+            prefix = {
+                "web_existence_refs": "web_existence",
+                "web_access_refs": "web_access",
+                "l3_candidate_refs": "candidate",
+                "candidate_finding_refs": "candidate",
+                "command_primitive_refs": "command_primitive",
+                "l4_control_refs": "l4_control",
+                "l5_impact_refs": "l5_impact",
+            }[ref_key]
+            nested = _refs_from_object_list(
+                next((observation_updates.get(key) for key in list_keys if observation_updates.get(key)), None),
+                prefix=prefix,
+                envelope=envelope,
+                task=task,
+                node_id=node_id,
+            )
+            refs[ref_key].extend(nested)
+    for key in ("poc_strategy_refs", "poc_refs", "strategy_refs"):
+        refs["poc_strategy_refs"].extend(_strings(parsed.get(key)))
+    refs["command_primitive_refs"].extend(_strings(parsed.get("command_primitive_refs")))
+    refs["l4_control_refs"].extend(_strings(parsed.get("l4_control_refs")))
+    refs["l5_impact_refs"].extend(_strings(parsed.get("l5_impact_refs")))
+    for key in ("checkpoint_refs", "checkpoint_ids", "checkpoint_ref_ids"):
+        refs["checkpoint_refs"].extend(_strings(parsed.get(key)))
+    for key in ("resume_plan_refs", "resume_refs", "prepared_resume_refs"):
+        refs["resume_plan_refs"].extend(_strings(parsed.get(key)))
+    for key in ("failure_attribution_refs", "failure_refs", "failure_ids"):
+        refs["failure_attribution_refs"].extend(_strings(parsed.get(key)))
+    refs["hypothesis_refs"].extend(
+        _refs_from_object_list(parsed.get("hypotheses"), prefix="hypothesis", envelope=envelope, task=task, node_id=node_id)
+    )
+    refs["work_order_refs"].extend(
+        _refs_from_object_list(
+            parsed.get("work_orders") or parsed.get("attack_work_orders"),
+            prefix="work_order",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+    )
+    candidate_refs = _refs_from_object_list(
+        parsed.get("candidates") or parsed.get("candidate_findings") or parsed.get("validation_results"),
+        prefix="candidate",
+        envelope=envelope,
+        task=task,
+        node_id=node_id,
+    )
+    refs["l3_candidate_refs"].extend(candidate_refs)
+    refs["candidate_finding_refs"].extend(candidate_refs)
+    refs["poc_strategy_refs"].extend(
+        _refs_from_object_list(
+            parsed.get("poc_strategies") or parsed.get("strategies"),
+            prefix="poc_strategy",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+    )
+    refs["command_primitive_refs"].extend(
+        _refs_from_object_list(
+            parsed.get("command_primitives") or parsed.get("command_primitive_proofs") or parsed.get("rce_proofs"),
+            prefix="command_primitive",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+    )
+    refs["l4_control_refs"].extend(
+        _refs_from_object_list(
+            parsed.get("control_validations") or parsed.get("l4_controls") or parsed.get("feedback_control_proofs"),
+            prefix="l4_control",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+    )
+    refs["l5_impact_refs"].extend(
+        _refs_from_object_list(
+            parsed.get("impact_validations") or parsed.get("l5_impacts") or parsed.get("impact_proofs"),
+            prefix="l5_impact",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+    )
+    refs["resume_plan_refs"].extend(
+        _refs_from_object_list(
+            parsed.get("resume_plans") or parsed.get("checkpoint_resume_plans"),
+            prefix="resume_plan",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+    )
+    for item in _dict_tuple(parsed.get("resume_plans") or parsed.get("checkpoint_resume_plans")):
+        for key in ("checkpoint_ref", "checkpoint_id", "checkpoint_path", "source_checkpoint_id", "source_checkpoint_path"):
+            value = str(item.get(key) or "").strip()
+            if value:
+                refs["checkpoint_refs"].append(value)
+    failure = parsed.get("failure_attribution") if isinstance(parsed.get("failure_attribution"), dict) else {}
+    if failure:
+        explicit = str(failure.get("id") or failure.get("ref") or failure.get("failure_attribution_id") or "").strip()
+        refs["failure_attribution_refs"].append(
+            explicit
+            or _stable_ref(
+                "failure_attribution",
+                envelope,
+                task,
+                node_id,
+                str(failure.get("category") or ""),
+                ",".join(_strings(failure.get("blockers"))),
+            )
+        )
+    for judgement in _dict_tuple(parsed.get("evidence_judgements") or parsed.get("judgements")):
+        information_source = str(judgement.get("information_source") or "").lower()
+        if information_source != "observation":
+            continue
+        level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
+        status = str(judgement.get("status") or judgement.get("decision") or "").lower()
+        ref = str(judgement.get("finding_id") or judgement.get("ref") or judgement.get("evidence_id") or "").strip()
+        if level in {"l3", "l3_candidate", "candidate", "vulnerability_candidate"} and status in {
+            "accepted",
+            "candidate",
+            "supported",
+            "valid",
+            "completed",
+            "needs_evidence",
+        }:
+            candidate_ref = ref or _stable_ref("candidate", envelope, task, node_id, json.dumps(judgement, sort_keys=True))
+            refs["l3_candidate_refs"].append(candidate_ref)
+            refs["candidate_finding_refs"].append(candidate_ref)
+        if level in {"command", "command_primitive"} and ref:
+            refs["command_primitive_refs"].append(ref)
+        if level in {"l4", "l4_control", "feedback_control", "control"} and ref:
+            refs["l4_control_refs"].append(ref)
+        if level in {"l5", "l5_impact", "impact"} and ref:
+            refs["l5_impact_refs"].append(ref)
+    string_refs = {key: _dedupe_strings(values) for key, values in refs.items() if values}
+    if learned_payloads:
+        seen: set[tuple[str, str]] = set()
+        unique: list[dict[str, Any]] = []
+        for item in learned_payloads:
+            key = (str(item.get("payload_class") or ""), str(item.get("value") or ""))
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(item)
+        string_refs["learned_payloads"] = tuple(unique)
+    return string_refs
+def _evidence_judge_feedback(judgements: tuple[dict[str, Any], ...]) -> dict[str, Any]:
+    """Normalize Evidence Judge downgrades into graph-routing feedback.
+
+    The LLM can use slightly different wording across providers.  This helper
+    keeps the runtime semantics stable: accepted proof can continue; downgrade,
+    rejected or needs-evidence decisions become repair/reflection inputs.
+    """
+
+    blockers: list[str] = []
+    repair_actions: list[str] = []
+    decisions: list[dict[str, str]] = []
+    for judgement in judgements:
+        level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
+        status = str(judgement.get("status") or judgement.get("decision") or "").lower()
+        information_source = str(judgement.get("information_source") or "").lower()
+        ref = str(judgement.get("evidence_id") or judgement.get("ref") or judgement.get("finding_id") or "").strip()
+        reason = str(judgement.get("reason") or judgement.get("summary") or "").strip()
+        if not status:
+            continue
+        if information_source != "observation" and status in {"accepted", "supported", "valid", "completed", "verified", "proven"}:
+            status = "rejected"
+            reason = reason or "Only information_source=observation can be accepted as target evidence."
+        decisions.append(
+            {
+                "level": level,
+                "status": status,
+                "ref": ref,
+                "reason": reason[:500],
+                "information_source": information_source or "unknown",
+            }
+        )
+        if status in {"accepted", "supported", "valid", "completed", "verified", "proven"}:
+            continue
+        if status in {"needs_evidence", "insufficient", "missing_evidence", "candidate_only"}:
+            blockers.append(_judge_blocker_for_level(level, suffix="needs_evidence"))
+            repair_actions.append(_judge_repair_for_level(level))
+        elif status in {"downgraded", "downgrade", "demoted"}:
+            blockers.append(_judge_blocker_for_level(level, suffix="downgraded"))
+            repair_actions.append(_judge_repair_for_level(level))
+        elif status in {"rejected", "invalid", "unbound", "stale", "superseded"}:
+            blockers.append(_judge_blocker_for_level(level, suffix=status))
+            repair_actions.append("downgrade_or_discard_unbound_evidence_claim")
+    blockers = list(_dedupe_strings(blockers))
+    repair_actions = list(_dedupe_strings(repair_actions))
+    if not blockers and not repair_actions and not decisions:
+        return {}
+    return {
+        "decisions": decisions,
+        "blockers": blockers,
+        "repair_actions": repair_actions,
+    }
+def _judge_blocker_for_level(level: str, *, suffix: str) -> str:
+    normalized = level or "evidence"
+    if normalized in {"command", "command_primitive"}:
+        normalized = "command_primitive"
+    if normalized in {"l4", "control", "feedback_control"}:
+        normalized = "l4_control"
+    if normalized in {"l5", "impact"}:
+        normalized = "l5_impact"
+    if normalized in {"candidate", "l3", "vulnerability_candidate"}:
+        normalized = "l3_candidate"
+    return f"host_{normalized}_{suffix}"
+def _judge_repair_for_level(level: str) -> str:
+    normalized = level or "evidence"
+    if normalized in {"command", "command_primitive"}:
+        return "bind_command_primitive_to_callback_readback_or_session_evidence"
+    if normalized in {"l4", "control", "feedback_control"}:
+        return "bind_l4_control_to_feedback_or_before_after_evidence"
+    if normalized in {"l5", "impact"}:
+        return "bind_l5_impact_to_before_after_evidence"
+    if normalized in {"candidate", "l3", "l3_candidate", "vulnerability_candidate"}:
+        return "bind_l3_candidate_to_evidence_ref"
+    return "bind_claim_to_target_bound_evidence_ref"
+def _accepted_evidence_judgement_refs(
+    judgements: tuple[dict[str, Any], ...],
+    levels: tuple[str, ...],
+) -> tuple[str, ...]:
+    accepted_statuses = {"accepted", "supported", "valid", "completed", "verified", "proven"}
+    level_set = {str(item).lower() for item in levels}
+    refs: list[str] = []
+    for judgement in judgements:
+        level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
+        status = str(judgement.get("status") or judgement.get("decision") or "").lower()
+        information_source = str(judgement.get("information_source") or "").lower()
+        ref = str(judgement.get("evidence_id") or judgement.get("ref") or judgement.get("finding_id") or "").strip()
+        if information_source == "observation" and level in level_set and status in accepted_statuses and ref:
+            refs.append(ref)
+    return _dedupe_strings(refs)
+def _refs_from_object_list(
+    value: Any,
+    *,
+    prefix: str,
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    node_id: str,
+) -> list[str]:
+    if not isinstance(value, (list, tuple)):
+        return []
+    refs: list[str] = []
+    for index, item in enumerate(value, start=1):
+        if isinstance(item, dict):
+            explicit = str(
+                item.get("id")
+                or item.get("ref")
+                or item.get(f"{prefix}_id")
+                or item.get("finding_id")
+                or item.get("strategy_id")
+                or item.get("work_order_id")
+                or ""
+            ).strip()
+            label = str(
+                item.get("title")
+                or item.get("summary")
+                or item.get("objective")
+                or item.get("hypothesis")
+                or item.get("rationale")
+                or item.get("tool")
+                or ""
+            ).strip()
+        else:
+            explicit = ""
+            label = str(item or "").strip()
+        if explicit:
+            refs.append(explicit)
+        elif label:
+            refs.append(_stable_ref(prefix, envelope, task, node_id, label, str(index)))
+    return refs
+def _stable_ref(prefix: str, envelope: dict[str, Any], task: dict[str, Any], node_id: str, *parts: str) -> str:
+    digest = hashlib.sha256(
+        json.dumps(
+            [
+                envelope.get("engagement_id"),
+                envelope.get("run_id"),
+                task.get("task_id"),
+                node_id,
+                prefix,
+                *parts,
+            ],
+            ensure_ascii=False,
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()[:16]
+    namespace = _subagent_evidence_namespace(task)
+    if namespace:
+        return f"{namespace}:{prefix}:{digest}"
+    return f"{prefix}:{digest}"
+def _agent_node_id(envelope: dict[str, Any], task: dict[str, Any]) -> str:
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    return str(envelope.get("node_id") or metadata.get("host_stage_node") or task.get("phase") or task.get("worker_kind") or "").strip()
+def _dedupe_strings(values: Any) -> tuple[str, ...]:
+    return dedupe_strings(_strings(values), as_tuple=True)
+def _parse_final_model_content(message: dict[str, Any]) -> dict[str, Any]:
+    content = _message_content(message)
+    if not content:
+        return {}
+    for candidate in (content, _json_object_slice(content)):
+        if not candidate:
+            continue
+        try:
+            parsed = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict):
+            parsed["_parsed_json"] = True
+            return parsed
+    return {"summary": content, "_parsed_json": False}
+def _final_contract_present(parsed: dict[str, Any], worker_kind: str) -> bool:
+    """Return True when the parsed model message already carries the required
+    output contract for this worker kind.
+
+    Text-protocol providers frequently emit the final JSON contract in
+    message.content while ALSO listing follow-up tool_calls in the same
+    response.  Executing those tools would discard the already-valid contract
+    and trigger an expensive retry loop, so the harness must prefer the
+    contract and finalize immediately.
+    """
+
+    if not isinstance(parsed, dict):
+        return False
+    checks = {
+        "passive_recon": lambda p: isinstance(p.get("asset_discoveries"), list),
+        "dns_ownership": lambda p: isinstance(p.get("ownership_conclusions"), list),
+        "web_surface": lambda p: isinstance(p.get("web_assessment"), dict),
+        "technology_waf": lambda p: isinstance(p.get("technology_assessment"), dict),
+        "safe_validation": lambda p: isinstance(p.get("validation_results"), list),
+        "attack_correlator": lambda p: isinstance(p.get("attack_paths"), list),
+        "evidence_judge": lambda p: isinstance(p.get("evidence_judgements"), list),
+        "skill_distiller": lambda p: isinstance(p.get("skill_draft"), dict),
+        "skill_reviewer": lambda p: isinstance(p.get("skill_review"), dict),
+        "knowledge_retriever": lambda p: isinstance(p.get("knowledge_results"), list),
+    }
+    checker = checks.get(str(worker_kind or ""))
+    return bool(checker and checker(parsed))
+_BOUNDED_STAGE1_WORKER_KINDS = frozenset(
+    {
+        "passive_recon",
+        "dns_ownership",
+        "web_surface",
+        "technology_waf",
+        "safe_validation",
+        "attack_correlator",
+        "evidence_judge",
+        "knowledge_retriever",
+        "skill_loader",
+        "skill_distiller",
+        "skill_reviewer",
+    }
+)
+def _repair_only_claim(task_metadata: dict[str, Any]) -> bool:
+    """A claim that must not execute tools: contract repair or force-final.
+
+    Both states mean the model already has all the observations it needs and
+    must only emit the output contract; executing tools would replay the
+    expensive probe loop that produced the missing contract.
+    """
+
+    return bool(
+        task_metadata.get("contract_repair_only")
+        or task_metadata.get("tool_budget_exhausted_force_final")
+    )
+def _bounded_stage1_turn_cap(worker_kind: str, default_cap: int) -> int:
+    """Cap per-claim tool turns for stage-1/coordination worker kinds.
+
+    These workers are cheap synthesis lanes; letting them run 16-turn probe
+    segments repeatedly (up to the 120-turn total budget) is the main token
+    sink observed on the lab.
+    """
+
+    if worker_kind in _BOUNDED_STAGE1_WORKER_KINDS:
+        return min(default_cap, 10)
+    return default_cap
+def _host_stage_turn_cap(host_stage_node: str, default_cap: int) -> int:
+    """Per-node turn caps for Host Stage workers.
+
+    Coordination/synthesis nodes (channel review, hypothesis generation,
+    evidence judge) should finish in a handful of turns instead of running
+    long probe loops; only validation nodes need more room.
+    """
+
+    caps = {
+        "host_context_bootstrap": 4,
+        "web_attack_channel_review": 4,
+        "l1_service_recheck": 6,
+        "l2_hypothesis_generation": 8,
+        "web_existence_validation": 8,
+        "l3_safe_validation": 10,
+        # web_access must fit: login-handling chain + per-channel deep probes
+        # (sqlmap/ffuf/browser) + verdicts. 10 was exhausted by the auth chain
+        # alone, leaving injection channels unprobed before the contract was
+        # emitted.
+        "web_access_validation": 16,
+        "host_evidence_judge": 6,
+        "host_repair_reflection": 6,
+        "host_report_recovery": 6,
+        "poc_strategy_selection": 10,
+        "command_primitive_verification": 12,
+        "l4_control_validation": 12,
+        "l5_impact_validation": 12,
+    }
+    return min(default_cap, caps.get(host_stage_node, default_cap))
+def _bounded_text(value: Any, limit: int) -> str:
+    text = str(value or "").strip()
+    if len(text) <= limit:
+        return text
+    suffix = " ...[truncated]"
+    return text[: max(0, limit - len(suffix))].rstrip() + suffix
+def _message_content(message: dict[str, Any]) -> str:
+    content = message.get("content")
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, dict):
+                value = item.get("text") or item.get("content")
+                if value:
+                    parts.append(str(value))
+            elif item is not None:
+                parts.append(str(item))
+        return "\n".join(parts).strip()
+    return str(content or "").strip()
+def _json_object_slice(text: str) -> str:
+    first = text.find("{")
+    last = text.rfind("}")
+    if first >= 0 and last > first:
+        return text[first : last + 1]
+    return ""
+def _thought_summary(message: dict[str, Any]) -> str:
+    content = _message_content(message)
+    if not content:
+        return ""
+    parsed = _parse_final_model_content(message)
+    return str(parsed.get("thought_summary") or parsed.get("summary") or content[:1000])
+def _chosen_action(tool_calls: tuple[dict[str, Any], ...], *, status: str) -> str:
+    if tool_calls:
+        return "execute_tool_calls:" + ",".join(str(call.get("tool_id") or "") for call in tool_calls[:8])
+    return f"finalize_node:{status}"
+def _skipped_tool_call_record(raw_call: dict[str, Any], *, reason: str) -> dict[str, Any]:
+    tool_id = tool_call_function_name(raw_call).strip() or str(raw_call.get("tool_id") or "unknown_tool")
+    try:
+        arguments = tool_call_arguments(raw_call)
+    except ValueError:
+        function = raw_call.get("function") if isinstance(raw_call.get("function"), dict) else {}
+        arguments = {
+            "_raw_arguments_preview": str(function.get("arguments") or raw_call.get("arguments") or "")[:1200],
+            "_parse_status": "invalid_or_truncated_json",
+        }
+    return {
+        "call_id": str(raw_call.get("id") or raw_call.get("call_id") or "")[:160],
+        "tool_id": tool_id[:180],
+        "arguments": redact_secrets(arguments),
+        "reason": reason[:800],
+        "status": "skipped",
+    }
+def _default_next_action(status: str, *, envelope: dict[str, Any] | None = None) -> str:
+    envelope = envelope or {}
+    if status == "completed":
+        return _localized(
+            envelope,
+            "继续图路由，或对已完成节点的证据进行判断。",
+            "Continue graph routing or judge evidence for the completed node.",
+        )
+    if status == "waiting_user":
+        return _localized(
+            envelope,
+            "worker 继续前需要操作员决策。",
+            "Operator decision is required before the worker continues.",
+        )
+    if status in {"blocked", "failed", "deferred"}:
+        return _localized(
+            envelope,
+            "请检查失败归因与修复操作，并在适合时重试或 fork。",
+            "Review failure attribution, repair action, and retry/fork if useful.",
+        )
+    return _localized(envelope, "继续 Agent worker 循环。", "Continue the Agent worker loop.")
+def _key_facts_for_output(output: ToolOutput, *, tool_id: str) -> list[dict[str, Any]]:
+    facts: list[dict[str, Any]] = [
+        {
+            "type": "tool_status",
+            "tool_id": output.tool_id or tool_id,
+            "status": output.status,
+            "returncode": output.returncode,
+            "artifact_count": len(output.artifact_paths),
+        }
+    ]
+    for finding in list(output.parsed_findings or ())[:4]:
+        if isinstance(finding, dict):
+            compact = compact_finding_for_prompt(finding)
+            facts.append(
+                {
+                    "type": "parsed_finding_preview",
+                    "finding_type": compact.get("type"),
+                    **{key: value for key, value in compact.items() if key != "type"},
+                }
+            )
+    return facts
+def _failure_category_for_output(output: ToolOutput) -> str | None:
+    status = str(output.status or "").lower()
+    if status in {"success", "ok", "dry_run"}:
+        return None
+    if status == "waiting_agent":
+        return "agent_wait"
+    if status == "repeated_failure_suppressed":
+        return "repeated_failure_suppressed"
+    if status == "repeated_read_suppressed":
+        return "repeated_read_suppressed"
+    if status == "read_budget_suppressed":
+        return "read_budget_suppressed"
+    if status == "not_implemented":
+        return "capability_not_implemented"
+    text = f"{output.stderr}\n{output.stdout}\n{output.summary}".lower()
+    if "external_mcp_server_offline" in text:
+        return "external_mcp_server_offline"
+    if status == "invalid_arguments" or "missing required argument" in text or "invalid tool arguments" in text:
+        # Argument/schema rejections are model-side misuse, not a missing local
+        # dependency.  They must be checked before the generic "missing" rule,
+        # which would otherwise classify them as dependency_missing.
+        return "tool_misuse"
+    if "missing" in text or "not found" in text:
+        return "dependency_missing"
+    if "scope" in text or "policy" in text or "blocked" in text:
+        return "policy_blocked"
+    if "sudo: a terminal is required" in text or "a password is required" in text or "sudo: a password is required" in text:
+        return "sudo_password_required"
+    if "timeout" in text:
+        return "timeout"
+    if "argument" in text or "schema" in text:
+        return "tool_misuse"
+    return "execution_error"
+def _tool_result_is_error(result: Any) -> bool:
+    raw = getattr(result, "raw", None)
+    if isinstance(raw, dict) and "isError" in raw:
+        return bool(raw.get("isError"))
+    output = getattr(result, "output", None)
+    status = str(getattr(output, "status", "") or "").lower()
+    # Soft terminal states are observations, not failures: blocked (policy /
+    # retrieval guard / gate), skipped and waiting_user carry a reason the
+    # model should act on without burning retry turns or inflating failure
+    # stats. Only explicit error states count as tool failure.
+    if status in {"blocked", "skipped", "waiting_user", "waiting_agent"}:
+        return False
+    return status not in {"success", "ok", "dry_run"}
+def _tool_batch_made_progress(
+    tool_records: list[dict[str, Any]] | tuple[dict[str, Any], ...],
+    envelopes: list[dict[str, Any]] | tuple[dict[str, Any], ...],
+) -> bool:
+    """G24: a tool batch counts as progress when a call succeeded or produced evidence."""
+
+    if any(str(item.get("status") or "") == "completed" for item in tool_records):
+        return True
+    return any(bool(env.get("evidence_refs")) for env in envelopes)
+def _replan_directive_message(envelope: dict[str, Any], reason: str) -> dict[str, Any]:
+    """G46: system-level replan nudge after repeated failure or contradiction."""
+
+    return {
+        "role": "user",
+        "content": (
+            "== Re-plan required ==\n"
+            f"{reason}\n"
+            "Re-evaluate the plan: change the hypothesis, tool, parameters or route, or conclude honestly "
+            "with repair_actions. Do not repeat the same failing sequence."
+        ),
+    }
+def _enforce_fingerprint_cve_step(
+    normalized: dict[str, Any],
+    *,
+    parsed: dict[str, Any],
+    claimed_tool_ids: set[str],
+    worker_kind: str,
+    envelope: dict[str, Any],
+) -> dict[str, Any]:
+    """G8: fingerprints without a cve_lookup step must retry, not finish.
+
+    When a conclusion worker produced technology/version fingerprints but never
+    called cve_lookup in this claim, the node is deferred with an
+    ``cve_lookup_required`` contract blocker so the next claim runs the lookup
+    (or explicitly explains why no CVE applies) before completing.
+    """
+
+    del envelope
+    if str(normalized.get("status") or "") != "completed":
+        return normalized
+    if worker_kind not in {"technology_waf", "web_surface", "safe_validation", "attack_correlator"}:
+        return normalized
+    technologies = parsed.get("technologies") if isinstance(parsed.get("technologies"), list) else []
+    metadata = normalized.get("metadata") if isinstance(normalized.get("metadata"), dict) else {}
+    fingerprint_present = bool(technologies) or bool(metadata.get("service_observations"))
+    if not fingerprint_present or "cve_lookup" in claimed_tool_ids:
+        return normalized
+    return {
+        **normalized,
+        "status": "deferred",
+        "summary": "Fingerprints were produced without a cve_lookup step.",
+        "next_action": "Run cve_lookup for the observed technologies/versions (or state why the version is not affected) and retry.",
+        "blocker": "cve_lookup_required",
+        "failure_attribution": {
+            **dict(normalized.get("failure_attribution") or {}),
+            "category": "structured_output_invalid",
+            "blockers": ("cve_lookup_required",),
+        },
+        "repair_actions": ("cve_lookup_required",),
+    }
+def _tool_requires_confirmation(result: Any) -> bool:
+    decision = getattr(result, "decision", None)
+    if getattr(decision, "decision", None) is Decision.REQUIRE_CONFIRMATION:
+        return True
+    output = getattr(result, "output", None)
+    if str(getattr(output, "status", "") or "").lower() in {"needs_user_gate", "require_confirmation"}:
+        return True
+    raw = getattr(result, "raw", None)
+    if not isinstance(raw, dict):
+        return False
+    structured = raw.get("structuredContent") if isinstance(raw.get("structuredContent"), dict) else {}
+    nested = structured.get("nested_result") if isinstance(structured.get("nested_result"), dict) else {}
+    nested_structured = nested.get("structuredContent") if isinstance(nested.get("structuredContent"), dict) else {}
+    nested_decision = (
+        nested_structured.get("policy_decision")
+        if isinstance(nested_structured.get("policy_decision"), dict)
+        else {}
+    )
+    return str(nested_decision.get("decision") or "") == Decision.REQUIRE_CONFIRMATION.value
+def _effective_tool_call(tool_id: str, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    if tool_id != "tool_call":
+        return tool_id, arguments
+    nested_tool_id, nested_arguments, _ = normalize_dynamic_tool_call_arguments(arguments)
+    return nested_tool_id or tool_id, nested_arguments
+def _tool_call_fingerprint(tool_id: str, arguments: dict[str, Any]) -> str:
+    normalized_arguments = {
+        str(key): value
+        for key, value in arguments.items()
+        if str(key).lower() not in {"reason", "comment", "operator_note"}
+    }
+    payload = json.dumps(
+        {"tool_id": tool_id, "arguments": normalized_arguments},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+def _requested_command_preview(tool_id: str, arguments: dict[str, Any]) -> list[str]:
+    """Return a redacted invocation preview without pretending it already ran."""
+
+    command = arguments.get("command") or arguments.get("cmd") or arguments.get("shell_command")
+    if isinstance(command, str) and command.strip():
+        return [str(redact_secrets(command.strip()))]
+    argv = arguments.get("argv")
+    if isinstance(argv, (list, tuple)):
+        return [str(item) for item in redact_secrets(argv)[:40]]
+    preview: list[str] = [tool_id]
+    for key, value in list(redact_secrets(arguments).items())[:6]:
+        if key in {"reason", "comment", "operator_note"}:
+            continue
+        rendered = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+        preview.append(f"{key}={_bounded_text(rendered, 180)}")
+    return preview
+def _tool_id_lookup_candidates(requested: str) -> tuple[str, ...]:
+    """Return the id forms to try when matching a model-requested tool.
+
+    Models sometimes remember v1-era capability names (``v2_amass_passive``)
+    even though the current catalog only exposes registry-backed ids. Normalize
+    the request so tool_detail/tool_search resolve those legacy names instead of
+    returning "not found".
+    """
+
+    lowered = str(requested or "").strip().lower()
+    candidates = [lowered]
+    if lowered.startswith("v2_") and len(lowered) > 3:
+        candidates.append(lowered[3:])
+    alias = LEGACY_TOOL_ID_ALIASES.get(lowered)
+    if alias:
+        candidates.append(alias)
+    if lowered.startswith("legacy_") and len(lowered) > 7:
+        candidates.append(lowered[7:])
+    unique: list[str] = []
+    for item in candidates:
+        if item and item not in unique:
+            unique.append(item)
+    return tuple(unique)
+def _reflection_directive_message(envelope: dict[str, Any], failed_calls: list[dict[str, Any]]) -> dict[str, Any]:
+    failures = [
+        {
+            "tool_id": item.get("tool_id"),
+            "attempt_count": item.get("attempt_count"),
+            "failure_category": item.get("failure_category"),
+            "summary": _bounded_text(item.get("summary"), 500),
+            "identical_retry_was_suppressed": bool(item.get("suppressed")),
+        }
+        for item in failed_calls[:8]
+    ]
+    recovery_hints = _recovery_hints_for_failed_calls(failures)
+    return {
+        "role": "user",
+        "content": json.dumps(
+            {
+                "control": "reflection_required_after_tool_failure",
+                "failed_calls": failures,
+                "recovery_hints": recovery_hints,
+                "instruction": _localized(
+                    envelope,
+                    (
+                        "请根据失败 Observation 调整策略。不要无变化地重复同一工具和参数；应修改参数、换用其他工具、缩小目标，或明确返回阻塞原因。"
+                        "优先使用本地已注册且授权范围内的工具：被动资产发现用 subfinder_passive / amass_passive，HTTP 指纹用 httpx_probe；"
+                        "不要调用第三方 OSINT 网页接口（如 crt.sh、dnsdumpster、hackertarget、securitytrails 等），它们会被策略拦截。"
+                        "旧版 v2_* 工具名会自动映射到当前注册工具。下一步回复中只需给出可审计的调整摘要，不要输出隐藏推理过程。"
+                    ),
+                    (
+                        "Reflect on the failed observations and change strategy. Do not repeat an identical tool call without a material reason; "
+                        "change parameters, choose another tool, narrow the target, or return a concrete blocker. Prefer local registered tools "
+                        "inside the approved scope: subfinder_passive / amass_passive for passive asset discovery and httpx_probe for HTTP "
+                        "fingerprinting; third-party OSINT web APIs are blocked by scope policy. Legacy v2_* tool ids auto-resolve to current "
+                        "registry tools. Report only an auditable adjustment summary, never hidden chain-of-thought."
+                    ),
+                ),
+            },
+            ensure_ascii=False,
+            default=str,
+        ),
+    }
+def _recovery_hints_for_failed_calls(failed_calls: list[dict[str, Any]]) -> list[str]:
+    hints: list[str] = []
+    tool_ids = {str(item.get("tool_id") or "") for item in failed_calls}
+    summaries = " ".join(str(item.get("summary") or "") for item in failed_calls).lower()
+    categories = {str(item.get("failure_category") or "") for item in failed_calls}
+
+    osint_http_tools = {"curl_http_probe", "whatweb_fingerprint", "online_search"}
+    if categories & {"policy_blocked", "scope_drift"} or "outside allowed scope" in summaries or "scope policy" in summaries:
+        hints.append(
+            "Scope policy blocked a request. Use only local registered tools on approved targets: subfinder_passive/amass_passive for "
+            "subdomain discovery, httpx_probe for HTTP fingerprinting. Third-party OSINT web APIs (crt.sh, dnsdumpster, hackertarget, "
+            "securitytrails, public URL lookups) are outside the approved scope and stay blocked."
+        )
+    if categories & {"policy_blocked", "risk_blocked", "mode_gated", "requires_human_gate"} or "risk mode" in summaries:
+        hints.append(
+            "A tool was blocked or gated by the current risk mode. Try a lower-risk alternative first "
+            "(curl/nuclei-safe/ffuf instead of sqlmap/hydra, browser_verify before exploitation). If the "
+            "task genuinely requires a higher mode, include mode_change_request in the final response "
+            "with target_mode, reason and scope_note so the operator can approve it - do not silently finish."
+        )
+    elif tool_ids & osint_http_tools:
+        hints.append(
+            "The failed HTTP/OSINT tool has local registered equivalents inside scope: httpx_probe for probing, "
+            "subfinder_passive/amass_passive for passive discovery. Do not retry the same external URL set."
+        )
+
+    if any(tool_id.startswith(("v2_", "legacy_")) for tool_id in tool_ids):
+        hints.append(
+            "Legacy v2_*/legacy_* tool names now auto-resolve to current registry ids (for example v2_amass_passive -> amass_passive). "
+            "If a tool still reports unknown, run tool_search with plain keywords (e.g. 'amass passive') and use the returned id."
+        )
+
+    if "dependency_missing" in categories or "capability_not_implemented" in categories:
+        hints.append(
+            "A local dependency or adapter appears missing. Verify availability (tool_detail, kali_bash_status, tool_inventory_query) and "
+            "create a repair action instead of re-issuing the same tool call."
+        )
+
+    if "timeout" in categories or "timed out" in summaries:
+        hints.append(
+            "A tool timed out. Narrow the target set or arguments (single host/domain, fewer ports), raise the tool timeout when the schema "
+            "allows it, and avoid re-issuing the same wide request."
+        )
+
+    if "tool_misuse" in categories:
+        hints.append(
+            "A tool call was rejected for argument/schema reasons. Run tool_detail on the tool to read its exact input schema before retrying."
+        )
+    if "repeated_read_suppressed" in categories:
+        hints.append(
+            "The runtime rejected another read of the same artifact because its content is already in the "
+            "observations. Execute the registered tool now with tool_call (for example nmap_scan/subfinder_passive/"
+            "amass_passive/httpx_probe) instead of re-reading metadata."
+        )
+    if "resource_read" in tool_ids and (
+        "netsec://tool-inventory" in summaries and "unsupported" in summaries
+    ):
+        hints.append(
+            "netsec://tool-inventory is a supported read-only resource; an unsupported "
+            "status means the mode/query was not handled. Retry with mode=head and "
+            "max_chars (inventory is large), or use tool_search (plain keywords such as "
+            "'amass passive') for a narrower view, then call the concrete tool with tool_call."
+        )
+    if "read_budget_suppressed" in categories:
+        hints.append(
+            "The task-wide artifact read budget is exhausted; further resource_read calls are rejected. "
+            "Execute a registered tool with tool_call and produce the final result from the observations you "
+            "already have."
+        )
+    if "sudo_password_required" in categories:
+        hints.append(
+            "A tool wrapped in sudo needs a password but has no terminal/askpass. Configure passwordless sudo for "
+            "that binary (sudo visudo NOPASSWD entry) or askpass helper, then retry; do not retry the same call."
+        )
+    return hints[:5]
+def _reflection_outcome_for_model_action(
+    pending: dict[str, Any] | None,
+    *,
+    tool_calls: tuple[dict[str, Any], ...],
+    message: dict[str, Any],
+) -> dict[str, Any]:
+    if not pending:
+        return {}
+    previous = {
+        str(item.get("fingerprint") or "")
+        for item in (pending.get("failed_calls") or [])
+        if isinstance(item, dict) and item.get("fingerprint")
+    }
+    requested: list[dict[str, str]] = []
+    repeated: list[str] = []
+    for raw_call in tool_calls:
+        try:
+            wrapper_tool_id = tool_call_function_name(raw_call).strip() or "invalid_tool_call"
+            wrapper_arguments = tool_call_arguments(raw_call)
+            tool_id, arguments = _effective_tool_call(wrapper_tool_id, wrapper_arguments)
+        except Exception:
+            tool_id = str((raw_call.get("function") or {}).get("name") or "invalid_tool_call")
+            arguments = {}
+        fingerprint = _tool_call_fingerprint(tool_id, arguments)
+        requested.append({"tool_id": tool_id, "fingerprint": fingerprint})
+        if fingerprint in previous:
+            repeated.append(tool_id)
+    status = "completed_without_another_tool" if not requested else ("strategy_adjusted" if not repeated else "identical_retry_requested")
+    return {
+        "status": status,
+        "trigger_turn_index": int(pending.get("trigger_turn_index") or 0),
+        "previous_failed_tool_ids": [
+            str(item.get("tool_id") or "")
+            for item in (pending.get("failed_calls") or [])[:8]
+            if isinstance(item, dict) and item.get("tool_id")
+        ],
+        "next_tool_ids": [item["tool_id"] for item in requested[:8]],
+        "repeated_tool_ids": repeated[:8],
+        "summary": (
+            "The Agent selected a materially different tool action after failed observations."
+            if status == "strategy_adjusted"
+            else "The Agent completed or stopped after reviewing failed observations."
+            if status == "completed_without_another_tool"
+            else "The Agent requested an identical failed action; runtime retry limits remain in force."
+        ),
+        "model_response_present": bool(message),
+    }
+def _resource_read_summary(resource: dict[str, Any]) -> str:
+    try:
+        validated = ToolResourceReadResponse.model_validate(resource)
+        summary = (
+            f"resource_read {validated.status}: {validated.uri}; "
+            f"mode={validated.mode}; lines={validated.returned_line_start}-{validated.returned_line_end}; "
+            f"truncated={validated.truncated}"
+        )
+        if validated.status == "unsupported":
+            if str(validated.uri or "").startswith("netsec://tool-inventory"):
+                summary += (
+                    " netsec://tool-inventory IS a supported read-only resource. "
+                    "An unsupported status here means the request mode or URI "
+                    "variant was not handled (for example mode=full on a large "
+                    "inventory). Retry with mode=head/jsonpath and max_chars, "
+                    "or use tool_search/tool_inventory_query for a narrower view."
+                )
+            elif str(validated.uri or "").startswith("netsec://"):
+                summary += (
+                    " Supported netsec:// virtual resources: current-context, "
+                    "current-session, tool-inventory, tool-registration-templates, "
+                    "skills, knowledge, run-index, event/<id>, evidence/<id>, "
+                    "tool-result-envelope/<id>, assets, artifacts/<relative-path>. "
+                    "Retry with a supported mode (head/jsonpath) before falling "
+                    "back to tool_search/tool_detail/tool_inventory_query."
+                )
+        elif validated.status == "not_found":
+            summary += (
+                " The resource does not exist or was not referenced by this "
+                "engagement; run tool_search to discover the correct tool id or "
+                "artifact URI before retrying."
+            )
+        return summary
+    except Exception:
+        return f"resource_read returned {resource.get('status') or 'unknown'} for {resource.get('uri') or ''}"
+def _canonical_knowledge_tool_id(tool_id: str) -> str:
+    return {
+        "knowledge.search": "knowledge_search",
+        "knowledge.get_chunk": "knowledge_get_chunk",
+        "knowledge.get_section": "knowledge_get_section",
+        "knowledge.graph_expand": "knowledge_graph_expand",
+        "knowledge.verify_citation": "knowledge_verify_citation",
+        "knowledge.get_document_metadata": "knowledge_get_document_metadata",
+    }.get(tool_id, tool_id)
+def _knowledge_gateway_request(
+    tool_id: str,
+    arguments: dict[str, Any],
+    allowed_hosts: list[str] | tuple[str, ...],
+) -> tuple[str, str, dict[str, Any] | None, str]:
+    """Build the Knowledge Gateway HTTP request for a knowledge tool.
+
+    Returns ``(method, path, json_payload, query_suffix)`` so every knowledge
+    tool shares one dispatch path instead of repeated per-tool branches.
+    """
+    if tool_id == "knowledge_search":
+        payload = {
+            "query": str(arguments.get("query") or ""),
+            "query_variants": [
+                str(item)
+                for item in (arguments.get("query_variants") or [])
+                if str(item).strip()
+            ][:4],
+            "rewrite_reason": str(arguments.get("rewrite_reason") or "")[:500],
+            "rewrite_mode": str(arguments.get("rewrite_mode") or "auto"),
+            "authorized_target_terms": list(allowed_hosts)[:50],
+            "max_results": max(1, min(25, int(arguments.get("max_results") or 5))),
+            "include_untrusted": bool(arguments.get("include_untrusted", True)),
+            "include_expired": bool(arguments.get("include_expired", False)),
+        }
+        return "POST", "/knowledge:search", payload, ""
+    if tool_id == "knowledge_get_chunk":
+        source_id = _required_knowledge_argument(arguments, "source_id", tool_id)
+        version = _required_knowledge_argument(arguments, "version", tool_id)
+        chunk_id = _required_knowledge_argument(arguments, "chunk_id", tool_id)
+        return (
+            "GET",
+            f"/knowledge/chunks/{quote(source_id, safe='')}/{quote(version, safe='')}/{quote(chunk_id, safe='')}",
+            None,
+            "",
+        )
+    if tool_id == "knowledge_get_section":
+        source_id = _required_knowledge_argument(arguments, "source_id", tool_id)
+        version = _required_knowledge_argument(arguments, "version", tool_id)
+        parent_section_id = _required_knowledge_argument(arguments, "parent_section_id", tool_id)
+        query = urlencode({"max_chars": max(1, min(200_000, int(arguments.get("max_chars") or 12000)))})
+        return (
+            "GET",
+            f"/knowledge/sections/{quote(source_id, safe='')}/{quote(version, safe='')}/{quote(parent_section_id, safe='')}",
+            None,
+            f"?{query}",
+        )
+    if tool_id == "knowledge_graph_expand":
+        payload = {
+            "entity_ids": list(_strings(arguments.get("entity_ids")))[:20],
+            "entity_names": list(_strings(arguments.get("entity_names")))[:20],
+            "relation_types": list(_strings(arguments.get("relation_types")))[:20],
+            "source_id": str(arguments.get("source_id") or "").strip() or None,
+            "max_hops": max(1, min(2, int(arguments.get("max_hops") or 1))),
+            "max_results": max(1, min(200, int(arguments.get("max_results") or 40))),
+        }
+        return "POST", "/knowledge/graph:expand", payload, ""
+    if tool_id == "knowledge_verify_citation":
+        payload = {
+            key: _required_knowledge_argument(arguments, key, tool_id)
+            for key in ("source_id", "version", "chunk_id")
+        }
+        for key in ("content_sha256", "text_sha256"):
+            value = str(arguments.get(key) or "").strip()
+            if value:
+                payload[key] = value
+        return "POST", "/knowledge/citations:verify", payload, ""
+    if tool_id == "knowledge_get_document_metadata":
+        source_id = _required_knowledge_argument(arguments, "source_id", tool_id)
+        version = str(arguments.get("version") or "").strip()
+        query = f"?{urlencode({'version': version})}" if version else ""
+        return "GET", f"/knowledge/sources/{quote(source_id, safe='')}/metadata", None, query
+    raise ValueError(f"unsupported knowledge tool {tool_id}")
+def _required_knowledge_argument(arguments: dict[str, Any], name: str, tool_id: str) -> str:
+    value = str(arguments.get(name) or "").strip()
+    if not value:
+        raise ValueError(f"{tool_id} requires {name}")
+    return value
+def _knowledge_gateway_summary(tool_id: str, result: dict[str, Any], arguments: dict[str, Any]) -> str:
+    if tool_id == "knowledge_search":
+        return f"Knowledge search returned {len(result.get('hits') or [])} cited hit(s)."
+    if tool_id == "knowledge_get_chunk":
+        chunk = result.get("chunk") if isinstance(result.get("chunk"), dict) else {}
+        return f"Knowledge chunk {chunk.get('chunk_id') or arguments.get('chunk_id')} was loaded with its citation."
+    if tool_id == "knowledge_get_section":
+        return f"Knowledge section {result.get('parent_section_id') or arguments.get('parent_section_id')} was reconstructed under budget."
+    if tool_id == "knowledge_graph_expand":
+        return f"Knowledge graph expansion returned {len(result.get('nodes') or [])} node(s) and {len(result.get('edges') or [])} relation(s)."
+    if tool_id == "knowledge_verify_citation":
+        return f"Knowledge citation verification status: {result.get('status') or 'unknown'}."
+    if tool_id == "knowledge_get_document_metadata":
+        source = result.get("source") if isinstance(result.get("source"), dict) else {}
+        return f"Knowledge metadata loaded for {source.get('source_id') or arguments.get('source_id')}."
+    return f"Knowledge Gateway completed {tool_id}."
+def _generic_target_from_context(context: dict[str, Any]) -> str:
+    for key in ("target_assets", "selected_assets", "assets"):
+        assets = context.get(key)
+        if isinstance(assets, list) and assets:
+            first = assets[0] if isinstance(assets[0], dict) else {}
+            for candidate_key in ("url", "host", "domain", "ip", "value", "name"):
+                value = str(first.get(candidate_key) or "").strip()
+                if value:
+                    return value
+    host_run = context.get("host_run") if isinstance(context.get("host_run"), dict) else {}
+    target = host_run.get("handoff", {}).get("target", {}) if isinstance(host_run.get("handoff"), dict) else {}
+    if isinstance(target, dict):
+        for candidate_key in ("url", "host", "ip", "domain"):
+            value = str(target.get(candidate_key) or "").strip()
+            if value:
+                return value
+    return ""
+def _risk_mode_from_context(context: dict[str, Any]) -> str:
+    safety = context.get("safety_policy") if isinstance(context.get("safety_policy"), dict) else {}
+    return str(safety.get("risk_mode") or context.get("risk_mode") or "safe_mode")
+def _autonomy_mode_from_context(context: dict[str, Any]) -> str:
+    guidance = context.get("guidance_policy") if isinstance(context.get("guidance_policy"), dict) else {}
+    return str(guidance.get("autonomy_mode") or "bounded_exploration")
+def _compact_context_plan(plan: dict[str, Any]) -> dict[str, Any]:
+    if not plan:
+        return {}
+    tool_preflight = plan.get("tool_preflight") if isinstance(plan.get("tool_preflight"), dict) else {}
+    retrieval = plan.get("retrieval_lanes") if isinstance(plan.get("retrieval_lanes"), list) else []
+    return {
+        "planner_strategy": plan.get("planner_strategy") or "",
+        "context_fingerprint": plan.get("context_fingerprint") or "",
+        "retrieval_lane_count": len(retrieval),
+        "native_callable_tool_ids": list(tool_preflight.get("native_callable_tool_ids") or ())[:16],
+        "missing_required_tool_ids": list(tool_preflight.get("missing_required_tool_ids") or ())[:12],
+        "gated_tool_ids": list(tool_preflight.get("gated_tool_ids") or ())[:12],
+    }
+def _knowledge_refs(context: dict[str, Any]) -> tuple[str, ...]:
+    rows: list[str] = []
+    for hit in context.get("knowledge_hits") or ():
+        if not isinstance(hit, dict):
+            continue
+        source = hit.get("source") if isinstance(hit.get("source"), dict) else {}
+        value = str(source.get("source_id") or hit.get("source_id") or "").strip()
+        if value:
+            rows.append(value)
+    return tuple(dict.fromkeys(rows))
+def _skill_refs(context: dict[str, Any]) -> tuple[str, ...]:
+    rows: list[str] = []
+    for item in context.get("forced_skill_contents") or ():
+        if not isinstance(item, dict):
+            continue
+        value = str(item.get("name") or "").strip()
+        if value:
+            rows.append(value)
+    return tuple(dict.fromkeys(rows))
+def _budget_from_context(context: dict[str, Any]) -> dict[str, int | str | bool]:
+    model_provider = context.get("model_provider") if isinstance(context.get("model_provider"), dict) else {}
+    return {
+        "max_tool_calls": safe_int(model_provider.get("max_tool_calls"), default=0),
+        "max_eval_rounds": MAX_EVAL_ROUNDS,
+        "context_budget_tokens": safe_int(model_provider.get("max_context_tokens"), default=0),
+        "output_budget_tokens": safe_int(model_provider.get("max_output_tokens"), default=0),
+        "per_run_token_budget": safe_int(model_provider.get("per_run_token_budget"), default=0),
+        "selected_route": str(model_provider.get("selected_route") or ""),
+        "raw_artifact_policy": "deferred_resource_read",
+    }
+def _recorded_replay_context(
+    *,
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    role: str,
+    control_plane_url: str = "",
+) -> dict[str, Any]:
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    approved_tool_gates = tuple(item for item in metadata.get("approved_tool_gates", ()) if isinstance(item, dict))
+    consumed_tool_gates = tuple(item for item in metadata.get("consumed_tool_gates", ()) if isinstance(item, dict))
+    target = envelope.get("target")
+    context_refs = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
+    state_refs = context_refs.get("state_refs") if isinstance(context_refs.get("state_refs"), dict) else {}
+    input_evidence_refs = tuple(
+        dict.fromkeys(
+            str(item).strip()
+            for item in (*state_refs.get("evidence_refs", ()), *metadata.get("input_evidence_refs", ()))
+            if str(item).strip()
+        )
+    )[:24]
+    return {
+        "engagement_id": str(envelope.get("engagement_id") or task.get("engagement_id") or ""),
+        "run_id": str(envelope.get("run_id") or task.get("host_run_id") or ""),
+        "task_id": str(task.get("task_id") or ""),
+        "agent_role": role,
+        "worker_kind": str(task.get("worker_kind") or ""),
+        "phase": str(task.get("phase") or envelope.get("node_phase") or ""),
+        "node_id": str(envelope.get("node_id") or metadata.get("host_stage_node") or task.get("worker_kind") or ""),
+        "node_title": str(envelope.get("node_title") or task.get("title") or ""),
+        "target_asset_id": str(envelope.get("target_asset_id") or ",".join(str(item) for item in task.get("target_asset_ids") or ())),
+        "target": json.dumps(target, ensure_ascii=False, default=str) if isinstance(target, (dict, list, tuple)) else str(target or ""),
+        "input_evidence_ref_ids": input_evidence_refs,
+        "first_input_evidence_id": input_evidence_refs[0] if input_evidence_refs else "",
+        "risk_mode": str(envelope.get("risk_mode") or ""),
+        "autonomy_mode": str(envelope.get("autonomy_mode") or ""),
+        "pending_tool_gate_id": str(metadata.get("pending_tool_gate_id") or ""),
+        "approved_tool_gate_count": len(approved_tool_gates),
+        "consumed_tool_gate_count": len(consumed_tool_gates),
+        "control_plane_url": control_plane_url.rstrip("/"),
+    }
+def _safe_float(value: Any, *, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+def _stable_execution_id(engagement_id: str, task_id: str, fingerprint: str) -> str:
+    import hashlib
+
+    encoded = json.dumps([engagement_id, task_id, fingerprint], ensure_ascii=False, sort_keys=True).encode("utf-8")
+    return f"agent-worker-exec-{hashlib.sha256(encoded).hexdigest()[:16]}"
+def _synthetic_finding(*, tool_id: str, status: str, summary: str, payload: Any) -> dict[str, Any]:
+    if tool_id == "resource_read" and isinstance(payload, dict):
+        return {
+            "type": "resource_read_result",
+            "resource": {
+                "uri": str(payload.get("uri") or ""),
+                "mimeType": str(payload.get("mimeType") or payload.get("mime_type") or "application/json"),
+                "text": json.dumps(payload, ensure_ascii=False, indent=2, default=str),
+            },
+        }
+    return {
+        "type": "agent_worker_synthetic_tool_result",
+        "tool_id": tool_id,
+        "status": status,
+        "summary": summary,
+        "payload_type": type(payload).__name__,
+    }
+def _load_dotenv_into_environment(path: str | Path) -> bool:
+    env_path = Path(path)
+    if not env_path.exists():
+        return False
+    loaded = False
+    for raw_line in env_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if not key:
+            continue
+        os.environ[key] = _unquote_dotenv(value.strip())
+        loaded = True
+    return loaded
+def _unquote_dotenv(value: str) -> str:
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        body = value[1:-1]
+        return body.replace("\\n", "\n").replace('\\"', '"').replace("\\\\", "\\")
+    return value
+def _default_runner_id() -> str:
+    safe_host = "".join(ch if ch.isalnum() or ch in {"-", "_", "."} else "-" for ch in socket.gethostname())
+    return f"{safe_host}-{os.getpid()}"
+def _estimate_tokens(value: Any) -> int:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+    return max(1, _estimate_text_tokens(text))
+def _estimate_text_tokens(text: str) -> int:
+    """Estimate provider tokens with a real tokenizer when available.
+
+    tiktoken's cl100k_base is a close approximation for OpenAI-compatible
+    endpoints (DeepSeek and most domestic gateways); when it is not installed
+    the fallback is CJK-aware (Chinese characters cost ~1 token each) instead
+    of the old ``chars // 4`` heuristic that badly undercounted CJK text.
+    """
+
+    tokenizer = _cached_tokenizer()
+    if tokenizer is not None:
+        try:
+            return max(1, len(tokenizer.encode(text)))
+        except Exception:  # noqa: BLE001 - estimator must never fail a call.
+            pass
+    cjk_chars = sum(
+        1
+        for ch in text
+        if "\u4e00" <= ch <= "\u9fff" or "\u3000" <= ch <= "\u303f" or "\uff00" <= ch <= "\uffef"
+    )
+    other_chars = max(0, len(text) - cjk_chars)
+    return max(1, int(cjk_chars * 1.1 + other_chars / 4))
+@lru_cache(maxsize=1)
+def _cached_tokenizer() -> Any:
+    try:
+        import tiktoken  # type: ignore[import-not-found]
+
+        return tiktoken.get_encoding("cl100k_base")
+    except Exception:  # noqa: BLE001 - optional dependency.
+        return None
+def _estimate_llm_request_tokens(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    *,
+    max_output_tokens: int,
+) -> int:
+    tool_text = json.dumps(tools, ensure_ascii=False, default=str)
+    tool_tokens = max(0, len(tool_text) // 4)
+    output_reserve = max(0, int(max_output_tokens or 0))
+    # JSON/tokenizer differences and provider-side tool serialization can add a
+    # small amount not represented by the local character heuristic. Reserve a
+    # fixed margin so the preflight check errs on the side of pausing early.
+    return _estimate_tokens(messages) + tool_tokens + output_reserve + 256
+def _token_budget_allows(
+    *,
+    used_tokens: int,
+    budget_tokens: int,
+    estimated_request_tokens: int,
+) -> bool:
+    if budget_tokens <= 0:
+        return True
+    return max(0, used_tokens) + max(0, estimated_request_tokens) <= budget_tokens
+_COMPACTION_TAIL_SIZES = (10, 6, 4, 2, 0)
+def _message_text(message: dict[str, Any]) -> str:
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    return json.dumps(content, ensure_ascii=False, default=str) if content is not None else ""
+def _turn_aligned_tail_start(messages: list[dict[str, Any]], tail_size: int, preamble: int) -> int:
+    """Start of the retained compaction tail, aligned to a turn boundary.
+
+    Never begin the tail on a role=tool message: its assistant(tool_calls)
+    predecessor would be folded away and providers reject an orphaned tool
+    message (DeepSeek HTTP 400).
+    """
+    start = len(messages) - tail_size
+    while (
+        preamble < start < len(messages)
+        and str(messages[start].get("role") or "") == "tool"
+    ):
+        start -= 1
+    return start
+def _compact_message_history_for_budget(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    *,
+    used_tokens: int,
+    budget_tokens: int,
+    max_output_tokens: int,
+) -> tuple[list[dict[str, Any]] | None, int, bool]:
+    """Compress the in-claim history when the next request exceeds the budget.
+
+    Returns ``(messages, estimate, compacted)``.  The oldest turns are pruned
+    and folded into one bounded summary message; only when even the most
+    aggressive compaction cannot fit the remaining budget does the caller
+    defer (G2/G20: prune -> summarise -> defer, never defer first).
+    """
+
+    if budget_tokens <= 0:
+        return (
+            messages,
+            _estimate_llm_request_tokens(messages, tools, max_output_tokens=max_output_tokens),
+            False,
+        )
+    current = _estimate_llm_request_tokens(messages, tools, max_output_tokens=max_output_tokens)
+    if _token_budget_allows(
+        used_tokens=used_tokens,
+        budget_tokens=budget_tokens,
+        estimated_request_tokens=current,
+    ):
+        return messages, current, False
+    preamble = 2 if len(messages) >= 2 else len(messages)
+    for tail_size in _COMPACTION_TAIL_SIZES:
+        if tail_size >= len(messages) - preamble:
+            continue
+        # Align the retained tail to a turn boundary: never start the tail on
+        # a role=tool message whose assistant(tool_calls) would be folded away
+        # (DeepSeek/OpenAI reject an orphaned tool message).
+        tail_start = _turn_aligned_tail_start(messages, tail_size, preamble)
+        effective_tail = len(messages) - tail_start
+        tail = messages[tail_start:] if effective_tail else []
+        prefix = messages[preamble:tail_start] if tail_start > preamble else []
+        summaries = _fold_chain_history(prefix)
+        summary_block = (
+            "== Compressed earlier turns (G17 chain compression; full observations remain in envelopes) ==\n"
+            + "\n".join(summaries[-12:])
+            + (
+                "\nUse resource_read(netsec://tool-result-envelope/<envelope_id>) to fetch any folded tool "
+                "observation that is still needed for evidence."
+            )
+            + "\nIf this compression omitted state needed for the current plan, revise the plan explicitly."
+            + "\n== End compressed history =="
+        )
+        compacted = [*messages[:preamble], {"role": "user", "content": summary_block}, *tail]
+        estimate = _estimate_llm_request_tokens(compacted, tools, max_output_tokens=max_output_tokens)
+        if _token_budget_allows(
+            used_tokens=used_tokens,
+            budget_tokens=budget_tokens,
+            estimated_request_tokens=estimate,
+        ):
+            return compacted, estimate, True
+    return None, current, False
+def _sanitize_tool_message_pairs(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep provider message order valid: role=tool messages must directly
+    follow their assistant tool_calls message.  Any tool message that lost its
+    pairing (compaction/steering edge) is demoted to a user text message, and
+    redundant top-level name/arguments fields are stripped from tool_calls so
+    providers never see a malformed assistant record."""
+    cleaned: list[dict[str, Any]] = []
+    active_tool_ids: set[str] = set()
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        role = str(message.get("role") or "")
+        if role == "tool":
+            tool_call_id = str(message.get("tool_call_id") or "")
+            if tool_call_id and tool_call_id in active_tool_ids:
+                cleaned.append(message)
+                active_tool_ids.discard(tool_call_id)
+                continue
+            cleaned.append(
+                {
+                    "role": "user",
+                    "content": f"Tool result (unpaired): {_message_text(message)[:1200]}",
+                }
+            )
+            continue
+        if role == "assistant":
+            tool_calls = message.get("tool_calls") or ()
+            normalized_calls: list[dict[str, Any]] = []
+            active_tool_ids = set()
+            for call in tool_calls:
+                if not isinstance(call, dict):
+                    continue
+                normalized = {
+                    key: value
+                    for key, value in call.items()
+                    if key not in {"name", "arguments"} or value not in ("", None)
+                }
+                normalized_calls.append(normalized)
+                call_id = str(normalized.get("id") or "")
+                if call_id:
+                    active_tool_ids.add(call_id)
+            if normalized_calls:
+                cleaned.append({**message, "tool_calls": normalized_calls})
+            else:
+                cleaned.append({key: value for key, value in message.items() if key != "tool_calls"})
+            continue
+        cleaned.append(message)
+        if role != "tool":
+            active_tool_ids = set()
+    return cleaned
+def _fold_chain_history(messages: list[dict[str, Any]]) -> list[str]:
+    """Fold older turns into one-line chain summaries with retrieval backlinks.
+
+    G17: instead of dumping raw tool JSON into the compressed block, each tool
+    message collapses to ``tool <id> <status> <summary>; envelope=<id>`` so the
+    model can fetch the full observation with resource_read when it matters.
+    Assistant messages collapse to their first 300 characters; empty messages
+    are dropped entirely.
+    """
+
+    summaries: list[str] = []
+    for message in messages:
+        role = str(message.get("role") or "")
+        text = _message_text(message).strip()
+        if role == "tool":
+            folded = _fold_tool_message(text)
+            if folded:
+                summaries.append(folded)
+            continue
+        if not text:
+            continue
+        label = "assistant"
+        summaries.append(f"{label}: {_chain_clip(text, 300)}")
+    return summaries
+def _fold_tool_message(text: str) -> str:
+    payload = _try_json_object(text)
+    if not isinstance(payload, dict):
+        return f"tool: {_chain_clip(text, 300)}"
+    tool_id = str(payload.get("tool_id") or "")
+    status = str(payload.get("status") or "")
+    summary = str(payload.get("summary") or "")
+    envelope_id = str(payload.get("envelope_id") or "")
+    line = f"tool {tool_id} {status}: {_chain_clip(summary, 220)}"
+    if envelope_id:
+        line += f" | resource_read(netsec://tool-result-envelope/{envelope_id})"
+    return line
+def _chain_clip(text: Any, limit: int) -> str:
+    clean = " ".join(str(text or "").split())
+    if len(clean) <= limit:
+        return clean
+    return clean[: max(0, limit - 12)].rstrip() + " ...[folded]"
+def _try_json_object(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except (ValueError, TypeError):
+        return None
+def _apply_replay_modifications(
+    arguments: dict[str, Any],
+    modifications: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Apply field-level request modifications for the replay workflow (G41)."""
+
+    modified = dict(arguments)
+    for modification in modifications:
+        if not isinstance(modification, dict):
+            continue
+        field = str(modification.get("field") or "")
+        value = modification.get("value")
+        if field == "method":
+            modified["method"] = str(value or "")
+        elif field == "url":
+            modified["url"] = str(value or "")
+        elif field == "body":
+            modified["body"] = str(value or "")
+        elif field == "body_type":
+            modified["body_type"] = str(value or "")
+        elif field.startswith("header:"):
+            headers = dict(modified.get("headers") or {})
+            header_name = field.split(":", 1)[1]
+            if value is None or str(value) == "":
+                headers.pop(header_name, None)
+            else:
+                headers[header_name] = str(value)
+            modified["headers"] = headers
+        elif field.startswith("query:"):
+            query_params = dict(modified.get("query_params") or {})
+            query_name = field.split(":", 1)[1]
+            if value is None or str(value) == "":
+                query_params.pop(query_name, None)
+            else:
+                query_params[query_name] = [str(value)]
+            modified["query_params"] = query_params
+    return modified
+def _replay_workflow_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "url": str(payload.get("url") or ""),
+        "method": str(payload.get("method") or ""),
+        "status": payload.get("response_status"),
+        "length": payload.get("response_length"),
+        "headers": dict(payload.get("response_headers") or {}),
+        "body": str(payload.get("response_preview") or ""),
+    }
+def _remaining_tool_call_budget(*, used_calls: int, max_calls: int) -> int:
+    if max_calls <= 0:
+        return 2**31 - 1
+    return max(0, max_calls - max(0, used_calls))
+def _tool_schema_fingerprint(tools: list[dict[str, Any]] | tuple[dict[str, Any], ...]) -> str:
+    """Deterministic fingerprint of the tool schemas sent to the model (G19)."""
+
+    rows = []
+    for tool in tools or ():
+        function = tool.get("function") if isinstance(tool.get("function"), dict) else {}
+        rows.append(
+            (
+                str(function.get("name") or tool.get("name") or ""),
+                str(function.get("parameters") or tool.get("parameters") or ""),
+            )
+        )
+    payload = json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+def _tool_catalog_schema_fingerprint(envelope: dict[str, Any]) -> str:
+    """Fingerprint of the catalog carried inside an execution envelope (G19)."""
+
+    catalog = envelope.get("tool_catalog") if isinstance(envelope.get("tool_catalog"), dict) else {}
+    rows: list[tuple[str, str, bool, str]] = []
+    for key in ("bootstrap_tools", "callable_tools", "gated_tools", "unavailable_tools", "external_mcp_tools"):
+        for item in tuple(catalog.get(key) or ()):
+            if not isinstance(item, dict):
+                continue
+            rows.append(
+                (
+                    str(item.get("tool_id") or ""),
+                    str(item.get("availability") or ""),
+                    bool(item.get("callable", False)),
+                    str(item.get("input_schema") or ""),
+                )
+            )
+    payload = json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+def _usage_total_tokens(usage: dict[str, int]) -> int:
+    if "total_tokens" in usage:
+        return max(0, int(usage.get("total_tokens") or 0))
+    return max(0, int(usage.get("prompt_tokens") or 0)) + max(
+        0,
+        int(usage.get("completion_tokens") or 0),
+    )
+def _looks_like_local_artifact(uri: str) -> bool:
+    parsed = urlparse(uri)
+    return not parsed.scheme or (len(parsed.scheme) == 1 and ":" in uri[:3])
+def _dict(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+def _dict_tuple(value: Any) -> tuple[dict[str, Any], ...]:
+    if isinstance(value, dict):
+        return (dict(value),)
+    if isinstance(value, (list, tuple)):
+        return tuple(dict(item) for item in value if isinstance(item, dict))
+    return ()
+def _strings(value: Any) -> tuple[str, ...]:
+    if isinstance(value, str):
+        return (value,) if value else ()
+    if isinstance(value, (list, tuple, set)):
+        return tuple(str(item) for item in value if str(item))
+    return ()
