@@ -20,6 +20,10 @@ package-dir = { "netsec_v2_contracts" = "packages/contracts/netsec_v2_contracts"
 testpaths = ["tests"]
 norecursedirs = ["ref", "runtime", "artifacts", "output", ".tmp", ".git", "node_modules"]
 addopts = "--basetemp=.tmp/pytest"
+markers = [
+    "slow: long-running or environment-dependent tests (excluded from the quick regression channel)",
+    "integration: requires real services or network",
+]
 
 
 [tool.ruff.lint.per-file-ignores]
