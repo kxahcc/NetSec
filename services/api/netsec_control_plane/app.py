@@ -671,6 +671,7 @@ from .tool_capabilities import (
 from .worker_pool_service_preflight import WorkerPoolServicePreflightConfig, run_worker_pool_service_preflight
 from .app_models import *  # noqa: F403,F405
 from .app_helpers import *  # noqa: F403,F405
+from .route_secrets import register_secrets_routes
 
 logger = logging.getLogger("netsec.control_plane")
 
@@ -29599,38 +29600,12 @@ def create_app(
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
-    @app.get("/secrets")
-    def list_secrets() -> dict[str, Any]:
-        _require_admin()
-        return {"secrets": list(active_secret_store.list_names())}
-
-    @app.put("/secrets/{name}")
-    def set_secret(name: str, request: dict[str, Any]) -> dict[str, Any]:
-        _require_admin()
-        value = str(request.get("value") or "")
-        if not value:
-            raise ContractViolation("secret value is required")
-        active_secret_store.set_secret(name, value)
-        _audit_governance(
-            "secret.updated",
-            {"name": name, "encrypted": True},
-            actor=str(request.get("actor_id") or "operator"),
-        )
-        return {"name": name, "encrypted": True}
-
-    @app.delete("/secrets/{name}")
-    def delete_secret(name: str) -> dict[str, Any]:
-        _require_admin()
-        deleted = active_secret_store.delete(name)
-        _audit_governance("secret.deleted", {"name": name})
-        return {"name": name, "deleted": deleted}
-
-    @app.post("/secrets:rotate")
-    def rotate_secrets() -> dict[str, Any]:
-        _require_admin()
-        result = active_secret_store.rotate()
-        _audit_governance("secret.rotated", result)
-        return result
+    register_secrets_routes(
+        app,
+        active_secret_store=active_secret_store,
+        _require_admin=_require_admin,
+        _audit_governance=_audit_governance,
+    )
 
     @app.post("/retention:run")
     def run_retention_route(
