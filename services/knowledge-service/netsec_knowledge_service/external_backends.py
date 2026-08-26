@@ -263,7 +263,7 @@ class OpenSearchKnowledgeIndex:
     def _cleanup_old_generations(self, client: Any, *, keep: set[str]) -> None:
         try:
             indices = client.indices.get(index=f"{self.index_name}-*")
-        except Exception:
+        except Exception:  # noqa: BLE001 - cleanup of old generations is best-effort.
             return
         for index in sorted(str(item) for item in indices):
             if index not in keep:

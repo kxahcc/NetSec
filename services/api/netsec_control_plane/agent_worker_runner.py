@@ -8542,7 +8542,7 @@ def _heartbeat_task(
                 "message": f"agent worker turn {turn_index}",
             },
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - heartbeat is best-effort and must never abort the model call.
         return
 
 

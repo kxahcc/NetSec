@@ -1144,7 +1144,7 @@ def run_textual_workbench(config_path: str | Path, tools_path: str | Path, outpu
         def _set_input(self, name: str, value: str) -> None:
             try:
                 widget = self.query_one(f"#{name}", Input)
-            except Exception:
+            except Exception:  # noqa: BLE001 - widget may not exist yet; skip best-effort sync.
                 return
             try:
                 widget.value = value

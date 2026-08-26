@@ -233,7 +233,7 @@ class _BashSession:
         except Exception:
             try:
                 self.process.terminate()
-            except Exception:
+            except Exception:  # noqa: BLE001 - process already gone; shutdown is best-effort.
                 return
         try:
             self.process.wait(timeout=1)
@@ -243,7 +243,7 @@ class _BashSession:
             except Exception:
                 try:
                     self.process.kill()
-                except Exception:
+                except Exception:  # noqa: BLE001 - process already gone; shutdown is best-effort.
                     return
 
     def _write(self, text: str) -> None:
@@ -349,7 +349,7 @@ def _drain_pipe(pipe: Any, output: queue.Queue[str]) -> None:
     try:
         for line in pipe:
             output.put(str(line))
-    except Exception:
+    except Exception:  # noqa: BLE001 - pipe closed; drain thread exits silently.
         return
 
 
