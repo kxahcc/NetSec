@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from agent.core.common import compact_plain_lines
 from dataclasses import asdict, dataclass
 import os
 import queue
@@ -386,9 +387,7 @@ def _parse_background_marker(line: str) -> dict[str, Any] | None:
 
 
 def _clip(text: str, max_chars: int) -> str:
-    if len(text) <= max_chars:
-        return text
-    return text[:max_chars] + "\n...[truncated]"
+    return compact_plain_lines(text, limit=max_chars)
 
 
 _MANAGER = KaliBashManager()

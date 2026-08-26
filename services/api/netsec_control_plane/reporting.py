@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from netsec_v2_contracts import AgentEvent, Asset, EvidenceReference, HostRunRecord, ScopePolicySnapshot
 
+from agent.core.common import dedupe_strings as _dedupe_strings
 from .conformance import ConformanceReportResponse
 from .evidence_signals import collect_signal_findings, merge_signal_findings
 from .host_evidence import (
@@ -2287,16 +2288,6 @@ def _string_list(value: Any) -> list[str]:
     return _dedupe_strings(str(item).strip() for item in value if str(item).strip())
 
 
-def _dedupe_strings(values: Any) -> list[str]:
-    seen: set[str] = set()
-    deduped: list[str] = []
-    for value in values:
-        text = str(value).strip()
-        if not text or text in seen:
-            continue
-        seen.add(text)
-        deduped.append(text)
-    return deduped
 
 
 def _task_cue_summary(cues: tuple[dict[str, Any], ...]) -> list[str]:

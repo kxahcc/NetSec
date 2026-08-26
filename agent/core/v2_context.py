@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from agent.core.common import compact_collapsed, dedupe_strings as _dedupe
 import hashlib
 import json
 from pathlib import Path
@@ -307,25 +308,8 @@ def _strings(value: Any, *, limit: int, chars: int = 160) -> list[str]:
     return [_clip(item, chars) for item in _list(value)[:limit] if str(item).strip()]
 
 
-def _dedupe(values: list[str]) -> list[str]:
-    """Return non-empty strings once while preserving observation order."""
-
-    seen: set[str] = set()
-    ordered: list[str] = []
-    for raw in values:
-        value = str(raw).strip()
-        if not value or value in seen:
-            continue
-        seen.add(value)
-        ordered.append(value)
-    return ordered
-
-
 def _clip(value: Any, limit: int) -> str:
-    text = " ".join(str(value or "").split())
-    if len(text) <= limit:
-        return text
-    return text[: max(0, limit - 15)].rstrip() + " ...[truncated]"
+    return compact_collapsed(value, limit=limit)
 
 
 def _target_assets(value: Any) -> list[dict[str, str]]:

@@ -6,6 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from agent.core.common import compact_collapsed, dedupe_strings as _dedupe
 from agent.core.models import ToolSpec
 from agent.core.tool_discovery import compact_tool_inventory
 from agent.core.tool_registry import ToolRegistry, is_internal_binary
@@ -346,19 +347,6 @@ def _stable_hash(payload: dict[str, Any]) -> str:
 
 
 def _clip(value: Any, limit: int) -> str:
-    text = " ".join(str(value or "").split())
-    if len(text) <= limit:
-        return text
-    return text[: max(0, limit - 15)].rstrip() + " ...[truncated]"
+    return compact_collapsed(value, limit=limit)
 
 
-def _dedupe(values: list[str] | tuple[str, ...]) -> list[str]:
-    seen: set[str] = set()
-    result: list[str] = []
-    for raw in values:
-        item = str(raw or "").strip()
-        if not item or item in seen:
-            continue
-        seen.add(item)
-        result.append(item)
-    return result

@@ -4,6 +4,7 @@ import json
 from dataclasses import replace
 from typing import Any
 
+from agent.core.common import compact_text
 from agent.core.observation_packet import compact_observation_packet
 from agent.core.run_state import ToolObservation
 from agent.core.tool_result_envelope import compact_tool_result_envelope
@@ -525,12 +526,7 @@ def _compact_value(value: Any, *, limit: int) -> Any:
 
 
 def _compact_text(value: Any, *, limit: int, preserve_lines: bool = False) -> str:
-    text = str(value or "")
-    if not preserve_lines:
-        text = " ".join(text.split())
-    if len(text) <= limit:
-        return text
-    return text[: max(0, limit - 15)].rstrip() + " ...[truncated]"
+    return compact_text(value, limit=limit, collapse_whitespace=not preserve_lines)
 
 
 def _json_object(text: str) -> dict[str, Any] | None:

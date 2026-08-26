@@ -5,17 +5,13 @@ from dataclasses import asdict, is_dataclass
 from hashlib import sha256
 import json
 import threading
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from agent.core.common import utc_now_iso
 from agent.core.models import Scope
 from agent.core.tool_registry import ToolRegistry
 from agent.core.redaction import redact_secrets
-
-
-def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 class SessionStore:
@@ -98,8 +94,8 @@ class SessionStore:
         self._update_index(
             {
                 "run_id": self.run_id,
-                "created_at": self._index.get("created_at") or utc_now(),
-                "updated_at": utc_now(),
+                "created_at": self._index.get("created_at") or utc_now_iso(),
+                "updated_at": utc_now_iso(),
                 "turn_count": int(self._index.get("turn_count", 0)),
                 "checkpoint_count": int(self._index.get("checkpoint_count", 0)),
                 "latest_checkpoint": self._index.get("latest_checkpoint"),
@@ -175,7 +171,7 @@ class SessionStore:
         with self._lock:
             self._ensure_dirs()
             line = {
-                "timestamp": utc_now(),
+                "timestamp": utc_now_iso(),
                 "event_type": event_type,
                 "payload": _jsonable(payload),
             }
@@ -192,7 +188,7 @@ class SessionStore:
         source: str = "runtime_context",
     ) -> Path:
         self._ensure_dirs()
-        created_at = utc_now()
+        created_at = utc_now_iso()
         payload = {
             "run_id": self.run_id,
             "created_at": created_at,
@@ -215,7 +211,7 @@ class SessionStore:
         self._update_index(
             {
                 **self._index,
-                "updated_at": utc_now(),
+                "updated_at": utc_now_iso(),
                 "recap_path": str(self.recap_path),
                 "latest_recap_at": created_at,
                 "latest_recap_phase": phase,
@@ -228,7 +224,7 @@ class SessionStore:
         self._ensure_dirs()
         snapshot = {
             "run_id": self.run_id,
-            "created_at": utc_now(),
+            "created_at": utc_now_iso(),
             **_jsonable(payload),
         }
         self.context_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -245,7 +241,7 @@ class SessionStore:
         self._update_index(
             {
                 **self._index,
-                "updated_at": utc_now(),
+                "updated_at": utc_now_iso(),
                 "context_path": str(self.context_path),
                 "latest_context_at": snapshot["created_at"],
                 "latest_context_phase": str(payload.get("phase") or self._index.get("latest_context_phase", "")),
@@ -268,7 +264,7 @@ class SessionStore:
         self._ensure_dirs()
         context = {
             "run_id": self.run_id,
-            "created_at": utc_now(),
+            "created_at": utc_now_iso(),
             **_jsonable(payload),
         }
         self.v2_agent_context_path.write_text(json.dumps(context, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -288,7 +284,7 @@ class SessionStore:
         self._update_index(
             {
                 **self._index,
-                "updated_at": utc_now(),
+                "updated_at": utc_now_iso(),
                 "v2_agent_context_path": str(self.v2_agent_context_path),
                 "v2_agent_context_snapshot": str(snapshot_path),
                 "v2_agent_context_fingerprint": fingerprint,
@@ -309,7 +305,7 @@ class SessionStore:
         self._ensure_dirs()
         manifest = {
             "run_id": self.run_id,
-            "created_at": utc_now(),
+            "created_at": utc_now_iso(),
             **_jsonable(payload),
         }
         self.tool_runtime_manifest_path.write_text(
@@ -337,7 +333,7 @@ class SessionStore:
         self._update_index(
             {
                 **self._index,
-                "updated_at": utc_now(),
+                "updated_at": utc_now_iso(),
                 "tool_runtime_manifest_path": str(self.tool_runtime_manifest_path),
                 "tool_runtime_manifest_snapshot": str(snapshot_path),
                 "tool_runtime_manifest_hash": manifest_hash,
@@ -357,7 +353,7 @@ class SessionStore:
         self._ensure_dirs()
         state = {
             "run_id": self.run_id,
-            "created_at": utc_now(),
+            "created_at": utc_now_iso(),
             **_jsonable(payload),
         }
         self.metasploit_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -372,7 +368,7 @@ class SessionStore:
         self._update_index(
             {
                 **self._index,
-                "updated_at": utc_now(),
+                "updated_at": utc_now_iso(),
                 "metasploit_path": str(self.metasploit_path),
                 "latest_metasploit_at": state["created_at"],
                 "latest_metasploit_kind": str(payload.get("kind") or ""),
@@ -398,7 +394,7 @@ class SessionStore:
                 **(sessions.get(session_id) if isinstance(sessions.get(session_id), dict) else {}),
                 **_jsonable(payload.get("session") if isinstance(payload.get("session"), dict) else {}),
                 "session_id": session_id,
-                "updated_at": utc_now(),
+                "updated_at": utc_now_iso(),
             }
         if job_id:
             jobs[job_id] = {
@@ -406,10 +402,10 @@ class SessionStore:
                 **_jsonable(payload.get("job") if isinstance(payload.get("job"), dict) else {}),
                 "job_id": job_id,
                 "session_id": session_id,
-                "updated_at": utc_now(),
+                "updated_at": utc_now_iso(),
             }
         event = {
-            "timestamp": utc_now(),
+            "timestamp": utc_now_iso(),
             "kind": str(payload.get("kind") or ""),
             "session_id": session_id,
             "job_id": job_id,
@@ -418,7 +414,7 @@ class SessionStore:
         events.append(event)
         state = {
             "run_id": self.run_id,
-            "updated_at": utc_now(),
+            "updated_at": utc_now_iso(),
             "sessions": sessions,
             "jobs": jobs,
             "events": events[-200:],
@@ -437,7 +433,7 @@ class SessionStore:
         self._update_index(
             {
                 **self._index,
-                "updated_at": utc_now(),
+                "updated_at": utc_now_iso(),
                 "kali_shell_path": str(self.kali_shell_path),
                 "latest_kali_shell_at": state["updated_at"],
                 "latest_kali_shell_kind": event["kind"],
@@ -470,7 +466,7 @@ class SessionStore:
         records = existing.get("records") if isinstance(existing.get("records"), list) else []
         routes = existing.get("routes") if isinstance(existing.get("routes"), list) else []
         record = {
-            "timestamp": utc_now(),
+            "timestamp": utc_now_iso(),
             "source": str(source or ""),
             "phase": str(phase or ""),
             "step_index": int(step_index or 0),
@@ -516,7 +512,7 @@ class SessionStore:
         self._update_index(
             {
                 **self._index,
-                "updated_at": utc_now(),
+                "updated_at": utc_now_iso(),
                 "latest_checkpoint": checkpoint.get("checkpoint_path"),
                 "latest_checkpoint_at": checkpoint.get("created_at"),
                 "latest_phase": str(checkpoint.get("phase") or ""),
@@ -549,7 +545,7 @@ class SessionStore:
         self._update_index(
             {
                 **self._index,
-                "updated_at": utc_now(),
+                "updated_at": utc_now_iso(),
                 "source_run_id": source_run_id,
                 "source_checkpoint_id": str(source_checkpoint.get("checkpoint_id") or ""),
                 "source_checkpoint_path": str(source_checkpoint.get("checkpoint_path") or ""),
@@ -579,7 +575,7 @@ class SessionStore:
         self._update_index(
             {
                 **self._index,
-                "updated_at": utc_now(),
+                "updated_at": utc_now_iso(),
                 "turn_count": int(self._index.get("turn_count", 0)) + 1,
                 "llm_usage_totals": usage_totals,
                 "llm_usage_path": str(self.llm_usage_path),
@@ -637,7 +633,7 @@ class SessionStore:
         self._update_index(
             {
                 **self._index,
-                "updated_at": utc_now(),
+                "updated_at": utc_now_iso(),
                 "llm_usage_path": str(self.llm_usage_path),
                 "llm_usage_totals": totals,
                 "llm_budget": budget_payload or _dict_payload(self._index.get("llm_budget")),
@@ -654,7 +650,7 @@ class SessionStore:
             "checkpoint_id": checkpoint_name.removesuffix(".json"),
             "checkpoint_path": str(path),
             "run_id": self.run_id,
-            "created_at": utc_now(),
+            "created_at": utc_now_iso(),
             **_jsonable(payload),
         }
         path.write_text(json.dumps(checkpoint_payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -684,7 +680,7 @@ class SessionStore:
         self._update_index(
             {
                 **self._index,
-                "updated_at": utc_now(),
+                "updated_at": utc_now_iso(),
                 "checkpoint_count": checkpoint_count,
                 "latest_checkpoint": str(path),
                 "latest_checkpoint_at": checkpoint_payload["created_at"],
@@ -1301,7 +1297,7 @@ class SessionStore:
                 "path": str(path),
                 "sha256": _sha256_file(path),
                 "bytes": path.stat().st_size,
-                "updated_at": utc_now(),
+                "updated_at": utc_now_iso(),
             }
         )
         files.sort(key=lambda item: str(item.get("name", "")))

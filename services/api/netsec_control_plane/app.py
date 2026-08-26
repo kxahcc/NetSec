@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import bindparam, create_engine, text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from agent.core.common import dedupe_strings, safe_int
 from agent.core.config import apply_network_context_environment, apply_runtime_environment, load_app_config
 from agent.core.models import LLMConfig
 from agent.core.prompt_guard import detect_prompt_injection
@@ -8573,12 +8574,12 @@ def create_app(
                 objective_template=effective_profile.objective_template,
                 phases=effective_profile.phases,
                 result_schema=effective_profile.result_schema,
-                max_turns=_safe_int(effective_profile.budget.get("max_turns"), default=0),
-                max_total_turns=_safe_int(effective_profile.budget.get("max_total_turns"), default=0),
-                max_tokens=_safe_int(effective_profile.budget.get("max_tokens"), default=0),
+                max_turns=safe_int(effective_profile.budget.get("max_turns"), default=0),
+                max_total_turns=safe_int(effective_profile.budget.get("max_total_turns"), default=0),
+                max_tokens=safe_int(effective_profile.budget.get("max_tokens"), default=0),
                 max_wall_clock_seconds=_safe_float(effective_profile.budget.get("max_wall_clock_seconds")),
                 max_tool_wall_clock_seconds=_safe_float(effective_profile.budget.get("max_tool_wall_clock_seconds")),
-                ttl_seconds=_safe_int(effective_profile.budget.get("ttl_seconds"), default=0),
+                ttl_seconds=safe_int(effective_profile.budget.get("ttl_seconds"), default=0),
             )
         profile_overrides: dict[str, Any] = {}
         if profile is not None:
@@ -36328,16 +36329,6 @@ def _proposal_transition_requires_gate(transition: str) -> bool:
     return any(term in transition_lower for term in gated_terms)
 
 
-def _dedupe_strings(values: Iterable[str]) -> list[str]:
-    seen: set[str] = set()
-    deduped: list[str] = []
-    for value in values:
-        text = " ".join(str(value or "").split())
-        if not text or text in seen:
-            continue
-        seen.add(text)
-        deduped.append(text)
-    return deduped
 
 
 def _agent_proposal_prompt_hint(
@@ -36786,6 +36777,10 @@ def _host_stage_context_payload(
             ),
         },
     }
+
+
+def _dedupe_strings(values: Iterable[str]) -> list[str]:
+    return dedupe_strings(values, collapse_whitespace=True)
 
 
 def _agent_role_stage(agent_role: str) -> str:
@@ -38980,13 +38975,6 @@ def _host_stage_requires_explicit_runtime_start(state: HostPentestStageState) ->
     if bool(state.metadata.get("execution_requested")):
         return False
     return "host_runtime_start" in set(state.pending_gate_ids)
-
-
-def _safe_int(value: Any, *, default: int) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _safe_float(value: Any, *, default: float = 0.0) -> float:

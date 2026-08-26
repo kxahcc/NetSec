@@ -11,6 +11,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent.core.common import dedupe_strings as _dedupe_strings
 from agent.core.tool_discovery import (
     clear_tool_discovery_cache,
     compact_tool_inventory,
@@ -1336,16 +1337,6 @@ def _dedupe_capabilities(capabilities: tuple[AgentToolCapability, ...]) -> tuple
     return tuple(by_id.values())
 
 
-def _dedupe_strings(values: Any) -> list[str]:
-    seen: set[str] = set()
-    result: list[str] = []
-    for raw in values or ():
-        text = str(raw).strip()
-        if not text or text in seen:
-            continue
-        seen.add(text)
-        result.append(text)
-    return result
 
 
 def _string_tuple(value: Any) -> tuple[str, ...]:

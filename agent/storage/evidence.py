@@ -9,12 +9,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from agent.core.common import utc_now_iso
 from agent.core.models import PolicyDecision, ToolOutput
 from agent.core.redaction import redact_secrets
-
-
-def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 class EvidenceStore:
@@ -34,7 +31,7 @@ class EvidenceStore:
     def record_event(self, event_type: str, payload: dict[str, Any]) -> None:
         with self._lock:
             event = {
-                "timestamp": utc_now(),
+                "timestamp": utc_now_iso(),
                 "event_type": event_type,
                 "payload": _jsonable(payload),
             }
@@ -84,7 +81,7 @@ class EvidenceStore:
             except OSError:
                 latest = path
             record = {
-                "timestamp": utc_now(),
+                "timestamp": utc_now_iso(),
                 "sequence": self._artifact_counter,
                 "tool_id": tool_id,
                 "stream": stream,

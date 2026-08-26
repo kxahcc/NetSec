@@ -6,6 +6,7 @@ import xml.etree.ElementTree as ET
 from typing import Any
 from urllib.parse import urlparse
 
+from agent.core.common import safe_int
 from agent.core.parser_registry import get_parser
 from agent.core.run_state import ServiceFinding, TargetCandidate
 
@@ -394,15 +395,15 @@ def _fscan_record_to_findings(item: dict[str, Any]) -> list[dict[str, Any]]:
         host_match = re.search(r"\b(?P<host>\d+\.\d+\.\d+\.\d+)\b", raw_target)
         host = host_match.group("host") if host_match else ""
     port_value = item.get("port") or item.get("rport")
-    port = _safe_int(port_value)
+    port = safe_int(port_value)
     if not port and parsed_url and parsed_url.port:
         port = parsed_url.port
     if not port:
         port_match = re.search(r":(?P<port>\d{1,5})(?:\D|$)", raw_target)
-        port = _safe_int(port_match.group("port")) if port_match else 0
+        port = safe_int(port_match.group("port")) if port_match else 0
     service = str(item.get("service") or item.get("protocol") or item.get("type") or item.get("module") or "").strip().lower() or "unknown"
     title = str(item.get("title") or item.get("web_title") or "")
-    status_code = _safe_int(item.get("status") or item.get("status_code") or item.get("code"))
+    status_code = safe_int(item.get("status") or item.get("status_code") or item.get("code"))
     banner = str(item.get("banner") or item.get("info") or item.get("result") or item.get("message") or item.get("raw") or item)
     findings: list[dict[str, Any]] = []
     if host and port:
@@ -506,17 +507,10 @@ def _parse_fscan_text_line(line: str) -> list[dict[str, Any]]:
 def _fscan_finding_key(finding: dict[str, Any]) -> tuple[str, int, str, str]:
     return (
         str(finding.get("host") or ""),
-        _safe_int(finding.get("port")),
+        safe_int(finding.get("port")),
         str(finding.get("service") or ""),
         str(finding.get("type") or ""),
     )
-
-
-def _safe_int(value: Any) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return 0
 
 
 def _record_fast_service(

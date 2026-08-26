@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import urlparse
 
+from agent.core.common import dedupe_strings
 from agent.core.models import ToolSpec
 
 
@@ -409,15 +410,7 @@ def _strings(value: Any) -> tuple[str, ...]:
 
 
 def _dedupe(values: list[str] | tuple[str, ...]) -> list[str]:
-    seen: set[str] = set()
-    deduped: list[str] = []
-    for value in values:
-        text = " ".join(str(value or "").split())
-        if not text or text in seen:
-            continue
-        seen.add(text)
-        deduped.append(text)
-    return deduped
+    return dedupe_strings(values, collapse_whitespace=True)
 
 
 def _prompt_hint(

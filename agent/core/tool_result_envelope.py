@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 from pydantic import ValidationError
 
+from agent.core.common import compact_plain_lines as _compact_text
 from agent.core.models import ToolOutput
 from agent.core.redaction import redact_secrets
 from agent.core.run_state import ToolObservation
@@ -751,11 +752,6 @@ def _compact_value(value: Any, *, limit: int) -> Any:
     return value
 
 
-def _compact_text(value: Any, *, limit: int) -> str:
-    text = str(value or "")
-    if len(text) <= limit:
-        return text
-    return text[:limit] + "\n...[truncated]"
 
 
 def _list(value: Any) -> list[Any]:

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
+from agent.core.common import utc_now_iso
 from agent.integrations.metasploit import (
     MetasploitRPCClient,
     MetasploitRPCConfig,
@@ -174,7 +175,7 @@ class ToolExecutor:
             self.evidence_store.record_tool_output(output)
             return output
 
-        started_at = _now()
+        started_at = utc_now_iso()
         try:
             plan = builder(tool, arguments)
             if isinstance(plan, list):
@@ -199,7 +200,7 @@ class ToolExecutor:
                 stdout="",
                 stderr=str(exc),
                 started_at=started_at,
-                ended_at=_now(),
+                ended_at=utc_now_iso(),
                 parsed_findings=tuple(findings),
                 summary=f"Invalid tool arguments: {exc}",
                 request_arguments=_redacted_arguments(arguments, tool=tool),
@@ -256,7 +257,7 @@ class ToolExecutor:
                 stdout="",
                 stderr="",
                 started_at=started_at,
-                ended_at=_now(),
+                ended_at=utc_now_iso(),
                 summary=summary,
                 request_arguments=_redacted_arguments(arguments, tool=tool),
             )
@@ -304,7 +305,7 @@ class ToolExecutor:
                 stdout="",
                 stderr=f"Binary not found: {plan.argv[0]}",
                 started_at=started_at,
-                ended_at=_now(),
+                ended_at=utc_now_iso(),
                 parsed_findings=tuple(findings),
                 summary=f"Cannot execute {tool.id}; binary {plan.argv[0]} was not found.",
                 request_arguments=_redacted_arguments(arguments, tool=tool),
@@ -374,7 +375,7 @@ class ToolExecutor:
             stdout=stdout,
             stderr=stderr,
             started_at=started_at,
-            ended_at=_now(),
+            ended_at=utc_now_iso(),
             artifact_paths=tuple(artifact_paths),
             parsed_findings=tuple(findings),
             summary=summary,
@@ -478,7 +479,7 @@ class ToolExecutor:
             stdout=stdout,
             stderr=stderr,
             started_at=started_at,
-            ended_at=_now(),
+            ended_at=utc_now_iso(),
             artifact_paths=tuple(artifact_paths),
             parsed_findings=tuple(findings),
             summary=_summary_with_failure_class(tool.id, status, stdout, stderr),
@@ -564,7 +565,7 @@ class ToolExecutor:
             stdout=stdout,
             stderr=stderr,
             started_at=started_at,
-            ended_at=_now(),
+            ended_at=utc_now_iso(),
             artifact_paths=(str(stdout_path), str(stderr_path)),
             parsed_findings=tuple(_parse_tool_findings(tool, stdout, stderr, arguments)),
             summary=_summarize(stdout, stderr),
@@ -965,7 +966,7 @@ class ToolExecutor:
             stdout=stdout,
             stderr=stderr,
             started_at=started_at,
-            ended_at=_now(),
+            ended_at=utc_now_iso(),
             artifact_paths=tuple(artifact_paths),
             parsed_findings=tuple(findings),
             summary=_summary_with_failure_class(tool.id, status, stdout, stderr),
@@ -1022,7 +1023,7 @@ class ToolExecutor:
                         ),
                         stderr="",
                         started_at=started_at,
-                        ended_at=_now(),
+                        ended_at=utc_now_iso(),
                         summary="Dry-run only. Burp active scan was not launched.",
                         request_arguments=_redacted_arguments(arguments, tool=tool),
                     )
@@ -1077,7 +1078,7 @@ class ToolExecutor:
                 stdout=stdout,
                 stderr=str(exc)[:2000],
                 started_at=started_at,
-                ended_at=_now(),
+                ended_at=utc_now_iso(),
                 artifact_paths=(),
                 parsed_findings=parsed_findings,
                 summary=f"Burp {tool.id} failed: {str(exc)[:200]}",
@@ -1095,7 +1096,7 @@ class ToolExecutor:
             stdout=stdout,
             stderr="",
             started_at=started_at,
-            ended_at=_now(),
+            ended_at=utc_now_iso(),
             artifact_paths=(str(artifact_path),),
             parsed_findings=parsed_findings,
             summary=f"Burp {tool.id} completed.",
@@ -1189,7 +1190,7 @@ class ToolExecutor:
             stdout=stdout,
             stderr=stderr,
             started_at=started_at,
-            ended_at=_now(),
+            ended_at=utc_now_iso(),
             artifact_paths=(str(stdout_path), str(stderr_path)),
             parsed_findings=tuple(findings),
             summary=_summary_with_failure_class(tool.id, status, stdout, stderr),
@@ -1245,7 +1246,7 @@ class ToolExecutor:
             stdout=stdout,
             stderr=stderr,
             started_at=started_at,
-            ended_at=_now(),
+            ended_at=utc_now_iso(),
             artifact_paths=(str(stdout_path), str(stderr_path)),
             parsed_findings=tuple(findings),
             summary=_summary_with_failure_class(tool.id, status, stdout, stderr),
@@ -1403,7 +1404,7 @@ class ToolExecutor:
             stdout=stdout,
             stderr=stderr,
             started_at=started_at,
-            ended_at=_now(),
+            ended_at=utc_now_iso(),
             artifact_paths=tuple(artifact_paths),
             parsed_findings=parsed_findings,
             summary=_summarize(stdout, stderr),
@@ -1414,7 +1415,7 @@ class ToolExecutor:
 
 
 def _blocked_output(tool: ToolSpec, call: ToolCall, reason: str) -> ToolOutput:
-    now = _now()
+    now = utc_now_iso()
     return ToolOutput(
         tool_id=tool.id,
         command=(),
@@ -1673,7 +1674,7 @@ def _redacted_arguments(arguments: dict[str, Any], *, tool: ToolSpec | None = No
 
 
 def _not_implemented_output(tool: ToolSpec, call: ToolCall) -> ToolOutput:
-    now = _now()
+    now = utc_now_iso()
     return ToolOutput(
         tool_id=tool.id,
         command=(),
@@ -3788,10 +3789,6 @@ def _metasploit_payload_is_generic(payload: Any) -> bool:
 
 def _binary(tool: ToolSpec) -> str:
     return tool.binary or tool.id
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _stderr_indicates_execution_failure(stderr: str) -> bool:

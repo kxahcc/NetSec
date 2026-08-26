@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from agent.core.common import safe_int, utc_now_iso
 from .agent_worker_runner import (
     AgentWorkerExecutionError,
     AgentWorkerRunnerConfig,
@@ -21,21 +22,10 @@ from .agent_runtime_config import load_agent_runtime_limits
 from .worker_pool_runner import UrlLibJsonHttpClient
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
 _ACTIVE_PHASES = {
     "stage2_handoff", "web_surface_assessment", "host_run_start",
     "host_pentest_running", "reporting",
 }
-
-
-def _safe_int(value: Any, *, default: int) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 @dataclass(frozen=True)
@@ -327,7 +317,7 @@ class AgentWorkerDaemon:
         if self._thread is not None and self._thread.is_alive():
             return
         self._stop.clear()
-        self._set_state(status="starting", started_at=_utc_now(), stop_reason="")
+        self._set_state(status="starting", started_at=utc_now_iso(), stop_reason="")
         self._thread = threading.Thread(
             target=self._run,
             name="netsec-agent-worker-daemon",
@@ -406,7 +396,7 @@ class AgentWorkerDaemon:
             except Exception as exc:  # noqa: BLE001 - daemon reports state and retries.
                 self._set_state(
                     status="degraded",
-                    last_error_at=_utc_now(),
+                    last_error_at=utc_now_iso(),
                     last_error=f"{type(exc).__name__}: {exc}"[:1200],
                     active_engagement_id="",
                 )
@@ -444,7 +434,7 @@ class AgentWorkerDaemon:
         rows.sort(key=_activity_key)
         self._set_state(
             status="running",
-            last_poll_at=_utc_now(),
+            last_poll_at=utc_now_iso(),
             engagement_count=len(rows),
             active_engagement_id="",
         )
@@ -520,7 +510,7 @@ class AgentWorkerDaemon:
         if engagement_errors:
             self._set_state(
                 status="degraded",
-                last_success_at=_utc_now() if successful_engagement_count else self.snapshot().get("last_success_at", ""),
+                last_success_at=utc_now_iso() if successful_engagement_count else self.snapshot().get("last_success_at", ""),
                 last_error=" | ".join(engagement_errors)[-1200:],
                 active_engagement_id="",
             )
@@ -532,7 +522,7 @@ class AgentWorkerDaemon:
             had_worker_error = bool(prior.get("last_error") or "")
             self._set_state(
                 status="running",
-                last_success_at=_utc_now(),
+                last_success_at=utc_now_iso(),
                 last_error=prior.get("last_error", "") if had_worker_error else "",
                 last_failed_engagement_id=(
                     prior.get("last_failed_engagement_id", "") if had_worker_error else ""
@@ -657,7 +647,7 @@ class AgentWorkerDaemon:
                 self._set_state(
                     last_failed_engagement_id=engagement_id,
                     last_error=f"{engagement_id}: worker future: {type(exc).__name__}: {exc}"[:1200],
-                    last_error_at=_utc_now(),
+                    last_error_at=utc_now_iso(),
                 )
                 return None
 
@@ -917,7 +907,7 @@ class AgentWorkerDaemon:
             self._set_state(
                 engagement_error_count=self._state_value("engagement_error_count") + 1,
                 last_failed_engagement_id=engagement_id,
-                last_error_at=_utc_now(),
+                last_error_at=utc_now_iso(),
                 last_error=detail,
             )
         return {"claimed_ids": claimed, "errors": errors, "success": success}
@@ -1025,10 +1015,10 @@ class AgentWorkerDaemon:
                 except Exception:  # noqa: BLE001 - one promotion failure must not break the poll.
                     pass
                 continue
-            attempt = _safe_int(task.get("attempt"), default=1)
+            attempt = safe_int(task.get("attempt"), default=1)
             chain = _retry_chain_rows(rows, task_id)
             chain_max_attempt = max(
-                (_safe_int(item.get("attempt"), default=1) for item in chain),
+                (safe_int(item.get("attempt"), default=1) for item in chain),
                 default=attempt,
             )
             if chain_max_attempt >= 4:
@@ -1640,10 +1630,10 @@ def _row_structurally_finished(row: dict[str, Any]) -> bool:
     """
     phase = str(row.get("current_phase") or "").strip()
     metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
-    host_run_count = _safe_int(metrics.get("host_run_count"), default=0)
-    running = _safe_int(metrics.get("running_host_run_count"), default=0)
-    prepared = _safe_int(metrics.get("prepared_host_run_count"), default=0)
-    completed = _safe_int(metrics.get("completed_host_run_count"), default=0)
+    host_run_count = safe_int(metrics.get("host_run_count"), default=0)
+    running = safe_int(metrics.get("running_host_run_count"), default=0)
+    prepared = safe_int(metrics.get("prepared_host_run_count"), default=0)
+    completed = safe_int(metrics.get("completed_host_run_count"), default=0)
     if host_run_count <= 0:
         return False
     return phase == "host_run_review" and running == 0 and prepared == 0 and completed == host_run_count

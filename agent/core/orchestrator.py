@@ -16,6 +16,7 @@ from typing import Any
 
 from agent.core.budget import fit_context_to_budget, resolve_context_token_budget
 from agent.core.config import load_app_config
+from agent.core.common import compact_collapsed as _compact_text
 from agent.core.attack_paths import (
     attack_surface_queue,
     has_unresolved_attack_surfaces,
@@ -4607,9 +4608,9 @@ def _first_web_service(state: RunState) -> Any | None:
 
 def _deferred_retry_output(tool_id: str, arguments: dict[str, Any], deferred: dict[str, Any]) -> ToolOutput:
     from agent.core.redaction import redact_secrets
-    from agent.storage.evidence import utc_now
+    from agent.core.common import utc_now_iso
 
-    now = utc_now()
+    now = utc_now_iso()
     redacted = redact_secrets(dict(arguments))
     request_arguments = redacted if isinstance(redacted, dict) else {}
     summary = (
@@ -8000,10 +8001,3 @@ def _tool_usage_digest(tool: Any) -> dict[str, Any]:
     }
 
 
-def _compact_text(value: Any, *, limit: int) -> str:
-    if value is None:
-        return ""
-    text = " ".join(str(value).split())
-    if len(text) <= limit:
-        return text
-    return text[: limit - 15].rstrip() + " ...[truncated]"

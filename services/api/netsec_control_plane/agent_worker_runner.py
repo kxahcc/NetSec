@@ -17,6 +17,7 @@ from typing import Any, Protocol
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlparse
 
+from agent.core.common import dedupe_strings, safe_int
 from agent.core.config import apply_runtime_environment, load_app_config
 from agent.core.models import Decision, LLMConfig, Scope, ToolOutput
 from agent.core.prompt_slimming import compact_finding_for_prompt
@@ -176,7 +177,7 @@ def _subagent_budget_explicit(task: dict[str, Any]) -> bool:
     """
     budget = _subagent_budget(task)
     if any(
-        _safe_int(budget.get(key), default=0) > 0
+        safe_int(budget.get(key), default=0) > 0
         for key in ("max_turns", "max_total_turns", "max_tokens", "ttl_seconds")
     ):
         return True
@@ -199,12 +200,12 @@ def _apply_subagent_budget_to_config(
     budget = _subagent_budget(task)
     if not budget:
         return config
-    max_turns = _safe_int(budget.get("max_turns"), default=0)
-    max_total_turns = _safe_int(budget.get("max_total_turns"), default=0)
-    max_tokens = _safe_int(budget.get("max_tokens"), default=0)
+    max_turns = safe_int(budget.get("max_turns"), default=0)
+    max_total_turns = safe_int(budget.get("max_total_turns"), default=0)
+    max_tokens = safe_int(budget.get("max_tokens"), default=0)
     max_wall_clock = _safe_float(budget.get("max_wall_clock_seconds"), default=0.0)
     max_tool_wall_clock = _safe_float(budget.get("max_tool_wall_clock_seconds"), default=0.0)
-    ttl_seconds = _safe_int(budget.get("ttl_seconds"), default=0)
+    ttl_seconds = safe_int(budget.get("ttl_seconds"), default=0)
     if not any((max_turns, max_total_turns, max_tokens, max_wall_clock, max_tool_wall_clock, ttl_seconds)):
         return config
     effective_wall_clock = config.max_task_wall_clock_seconds
@@ -246,10 +247,10 @@ def _run_agent_budget_blocker(task: dict[str, Any], provider_meta: dict[str, Any
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     if not metadata.get("host_stage_run_agent"):
         return ""
-    per_claim = _safe_int(provider_meta.get("per_run_token_budget"), default=0)
+    per_claim = safe_int(provider_meta.get("per_run_token_budget"), default=0)
     if per_claim <= 0:
         return ""
-    used = _safe_int(metadata.get("run_cumulative_llm_tokens"), default=0)
+    used = safe_int(metadata.get("run_cumulative_llm_tokens"), default=0)
     if used >= per_claim * 3:
         return "run_token_budget_exhausted"
     return ""
@@ -258,10 +259,10 @@ def _run_agent_budget_blocker(task: dict[str, Any], provider_meta: dict[str, Any
 def _apply_subagent_token_budget(provider_meta: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
     """Merge the profile token cap into the provider's per-run budget."""
     budget = _subagent_budget(task)
-    max_tokens = _safe_int(budget.get("max_tokens"), default=0)
+    max_tokens = safe_int(budget.get("max_tokens"), default=0)
     if max_tokens <= 0:
         return provider_meta
-    existing = _safe_int(provider_meta.get("per_run_token_budget"), default=0)
+    existing = safe_int(provider_meta.get("per_run_token_budget"), default=0)
     return {
         **provider_meta,
         "per_run_token_budget": min(existing, max_tokens) if existing > 0 else max_tokens,
@@ -735,7 +736,7 @@ def _run_claimed_task_impl(
     clear_agent_task_interrupt(config.engagement_id, task_id)
     claim_started_at = time.monotonic()
     claimed_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-    profile_max_tool_calls = _safe_int(
+    profile_max_tool_calls = safe_int(
         claimed_metadata.get("profile_max_tool_calls"),
         default=0,
     )
@@ -764,7 +765,7 @@ def _run_claimed_task_impl(
     # 2.3 durable TTL: the first claim stamps an absolute deadline; a later
     # claim that starts after it fails the subagent with a structured report
     # to the parent instead of re-claiming forever.
-    subagent_budget_ttl = _safe_int(_subagent_budget(task).get("ttl_seconds"), default=0)
+    subagent_budget_ttl = safe_int(_subagent_budget(task).get("ttl_seconds"), default=0)
     if subagent_budget_ttl > 0:
         deadline_epoch = _safe_float(claimed_metadata.get("subagent_budget_deadline_epoch"), default=0.0)
         if not deadline_epoch:
@@ -1032,9 +1033,9 @@ def _run_claimed_task_impl(
             final_status = "blocked"
             final_summary = _localized(
                 envelope,
-                f"Host run 已耗尽 run 级 token 预算（{_safe_int((task.get('metadata') or {}).get('run_cumulative_llm_tokens'), default=0)} tokens），已暂停等待操作员审核。",
+                f"Host run 已耗尽 run 级 token 预算（{safe_int((task.get('metadata') or {}).get('run_cumulative_llm_tokens'), default=0)} tokens），已暂停等待操作员审核。",
                 f"Host run exhausted its run-level token budget "
-                f"({_safe_int((task.get('metadata') or {}).get('run_cumulative_llm_tokens'), default=0)} tokens); paused for operator review.",
+                f"({safe_int((task.get('metadata') or {}).get('run_cumulative_llm_tokens'), default=0)} tokens); paused for operator review.",
             )
             final_next_action = _localized(
                 envelope,
@@ -1068,7 +1069,7 @@ def _run_claimed_task_impl(
                     "route": route_meta,
                     "runner_id": runner_id,
                     "run_budget_exhausted": True,
-                    "run_cumulative_llm_tokens": _safe_int(
+                    "run_cumulative_llm_tokens": safe_int(
                         (task.get("metadata") or {}).get("run_cumulative_llm_tokens"), default=0
                     ),
                 },
@@ -1168,8 +1169,8 @@ def _run_claimed_task_impl(
                 },
             )
             break
-        token_budget = _safe_int(provider_meta.get("per_run_token_budget"), default=0)
-        max_output_tokens = _safe_int(provider_meta.get("max_output_tokens"), default=0)
+        token_budget = safe_int(provider_meta.get("per_run_token_budget"), default=0)
+        max_output_tokens = safe_int(provider_meta.get("max_output_tokens"), default=0)
         context_compacted = False
         messages, estimated_request_tokens, context_compacted = _compact_message_history_for_budget(
             messages,
@@ -1981,7 +1982,7 @@ def _run_claimed_task_impl(
                     "usage": usage,
                     "runner_id": runner_id,
                     "final_content_json": bool(parsed.get("_parsed_json")),
-                    "contract_retries_exhausted": _safe_int(
+                    "contract_retries_exhausted": safe_int(
                         task_metadata.get("contract_failure_count"), default=0
                     )
                     >= MAX_CONTRACT_AUTO_RETRIES,
@@ -1990,7 +1991,7 @@ def _run_claimed_task_impl(
             )
             break
 
-        max_tool_calls = _safe_int(provider_meta.get("max_tool_calls"), default=0)
+        max_tool_calls = safe_int(provider_meta.get("max_tool_calls"), default=0)
         if profile_max_tool_calls > 0:
             max_tool_calls = (
                 profile_max_tool_calls
@@ -2211,7 +2212,7 @@ def _run_claimed_task_impl(
             requested_tool_id = str(item.get("requested_tool_id") or "invalid_tool_call")
             effective_arguments = item.get("effective_arguments") or {}
             tool_fingerprint = str(item.get("tool_fingerprint") or "")
-            prior_failures = _safe_int(item.get("prior_failures"), default=0)
+            prior_failures = safe_int(item.get("prior_failures"), default=0)
             suppress_repeated_failure = bool(item.get("suppress_repeated_failure"))
             tool_started = float(item.get("started_at") or time.perf_counter())
             tool_status = str(call_record.get("status") or "completed")
@@ -2455,9 +2456,9 @@ def _run_claimed_task_impl(
             messages.append(_reflection_directive_message(envelope, failed_batch_calls))
     else:
         task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-        auto_continue_count = _safe_int(task_metadata.get("auto_continue_count"), default=0)
+        auto_continue_count = safe_int(task_metadata.get("auto_continue_count"), default=0)
         total_turns_consumed = (
-            _safe_int(task_metadata.get("total_turns_consumed"), default=0) + per_claim_turn_cap
+            safe_int(task_metadata.get("total_turns_consumed"), default=0) + per_claim_turn_cap
         )
         progress_note = _localized(
             envelope,
@@ -4491,7 +4492,7 @@ class _TaskToolRuntime:
         payload: dict[str, Any] = {
             "actor_id": self.config.actor_id,
             "template_id": template_id,
-            "timeout_seconds": max(1, min(60, _safe_int(arguments.get("timeout_seconds"), default=15))),
+            "timeout_seconds": max(1, min(60, safe_int(arguments.get("timeout_seconds"), default=15))),
         }
         if arguments.get("method"):
             payload["method"] = str(arguments["method"])
@@ -4713,7 +4714,7 @@ class _TaskToolRuntime:
                     "insertion_point": insertion_point,
                     "payloads": [str(item) for item in payloads[:200]],
                     "match_conditions": conditions,
-                    "timeout_seconds": max(1, min(60, _safe_int(arguments.get("timeout_seconds"), default=15))),
+                    "timeout_seconds": max(1, min(60, safe_int(arguments.get("timeout_seconds"), default=15))),
                 },
             )
             results = response.get("results") if isinstance(response.get("results"), list) else []
@@ -5296,7 +5297,7 @@ class _TaskToolRuntime:
                     {
                         "actor_id": self.config.actor_id,
                         "url": str(arguments.get("url") or ""),
-                        "max_depth": max(0, min(10, _safe_int(arguments.get("max_depth"), default=2))),
+                        "max_depth": max(0, min(10, safe_int(arguments.get("max_depth"), default=2))),
                         "reason": str(arguments.get("reason") or "Agent ZAP spider"),
                     },
                 )
@@ -5307,7 +5308,7 @@ class _TaskToolRuntime:
                     {
                         "actor_id": self.config.actor_id,
                         "url": str(arguments.get("url") or ""),
-                        "max_depth": max(0, min(10, _safe_int(arguments.get("max_depth"), default=2))),
+                        "max_depth": max(0, min(10, safe_int(arguments.get("max_depth"), default=2))),
                         "reason": str(arguments.get("reason") or "Agent ZAP active scan"),
                     },
                 )
@@ -5441,7 +5442,7 @@ class _TaskToolRuntime:
                     {
                         "actor_id": self.config.actor_id,
                         "payload_class": str(arguments.get("payload_class") or ""),
-                        "limit": max(1, min(100, _safe_int(arguments.get("limit"), default=20))),
+                        "limit": max(1, min(100, safe_int(arguments.get("limit"), default=20))),
                         "encoding": str(arguments.get("encoding") or "none"),
                         "reason": str(arguments.get("reason") or "Agent payload generation"),
                     },
@@ -5466,7 +5467,7 @@ class _TaskToolRuntime:
                     {
                         "actor_id": self.config.actor_id,
                         "kind": str(arguments.get("kind") or "mitm"),
-                        "listen_port": max(1024, min(65535, _safe_int(arguments.get("listen_port"), default=8081))),
+                        "listen_port": max(1024, min(65535, safe_int(arguments.get("listen_port"), default=8081))),
                         "target": str(arguments.get("target") or ""),
                         "reason": str(arguments.get("reason") or "Agent proxy session"),
                     },
@@ -6217,7 +6218,7 @@ def _build_task_provider(
                         base_url=str(route.get("base_url") or ""),
                         api_path=str(route.get("api_path") or "/chat/completions"),
                         auth_env=str(route.get("auth_env") or ""),
-                        max_output_tokens=_safe_int(route.get("max_output_tokens"), default=0) or None,
+                        max_output_tokens=safe_int(route.get("max_output_tokens"), default=0) or None,
                         timeout_seconds=float(route.get("timeout_seconds") or 600.0),
                     )
                 ),
@@ -6320,7 +6321,7 @@ def _provider_from_status(status: dict[str, Any]) -> LLMProvider:
         api_path=str(status.get("api_path") or "/chat/completions"),
         model=str(status.get("model") or ""),
         auth_env=str(status.get("auth_env") or ""),
-        max_output_tokens=_safe_int(status.get("max_output_tokens"), default=0) or None,
+        max_output_tokens=safe_int(status.get("max_output_tokens"), default=0) or None,
         timeout_seconds=float(status.get("timeout_seconds") or 600.0),
     )
     return build_provider(config)
@@ -7723,7 +7724,7 @@ def _initial_messages(
         {"role": "user", "content": json.dumps(redact_secrets(user), ensure_ascii=False, default=str)},
     ]
     task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-    contract_failure_count = _safe_int(task_metadata.get("contract_failure_count"), default=0)
+    contract_failure_count = safe_int(task_metadata.get("contract_failure_count"), default=0)
     contract_retry_summary = str(task_metadata.get("contract_retry_summary") or "").strip()
     if contract_failure_count > 0 and contract_retry_summary:
         worker_kind = str(task.get("worker_kind") or "")
@@ -8041,7 +8042,7 @@ def _post_model_call_event(
                 "metadata": {
                     "role": str(provider_meta.get("role") or ""),
                     "backend": str(provider_meta.get("resolved_backend") or provider_meta.get("backend") or ""),
-                    "fallback_count": _safe_int(provider_meta.get("fallback_count"), default=0),
+                    "fallback_count": safe_int(provider_meta.get("fallback_count"), default=0),
                     **(metadata or {}),
                 },
             },
@@ -8094,11 +8095,11 @@ def _llm_stream_chunk_display_text(chunk: LLMStreamChunk) -> str:
 
 
 def _model_cache_status(usage: dict[str, int]) -> str:
-    cached = _safe_int(
+    cached = safe_int(
         usage.get("cached_prompt_tokens", usage.get("prompt_cache_hit_tokens")),
         default=0,
     )
-    missed = _safe_int(
+    missed = safe_int(
         usage.get("uncached_prompt_tokens", usage.get("prompt_cache_miss_tokens")),
         default=0,
     )
@@ -8247,7 +8248,7 @@ def _post_tool_loop_turn(
         usage_meta = (metadata or {}).get("usage")
         usage_tokens = _usage_total_tokens(usage_meta if isinstance(usage_meta, dict) else {})
         if usage_tokens > 0:
-            prev_used = _safe_int(task_metadata_for_meta.get("run_cumulative_llm_tokens"), default=0)
+            prev_used = safe_int(task_metadata_for_meta.get("run_cumulative_llm_tokens"), default=0)
             metadata = {**(metadata or {}), "run_cumulative_llm_tokens": prev_used + usage_tokens}
     return client.post_json(
         f"{task_path}/tool-loop:turn",
@@ -8342,7 +8343,7 @@ def _recover_committed_task_result(
     turn = max(
         matching,
         key=lambda item: (
-            _safe_int(item.get("turn_index"), default=0),
+            safe_int(item.get("turn_index"), default=0),
             str(item.get("created_at") or ""),
         ),
     )
@@ -8358,7 +8359,7 @@ def _recover_committed_task_result(
         host_run_id=str(task.get("host_run_id") or ""),
         lease_id=lease_id,
         status=status,
-        turn_count=_safe_int(turn.get("turn_index"), default=0),
+        turn_count=safe_int(turn.get("turn_index"), default=0),
         tool_call_count=len(turn.get("tool_calls") or ()),
         envelope_count=len(turn.get("tool_result_envelope_refs") or ()),
         summary=str(turn.get("summary") or f"Recovered committed turn after {type(exc).__name__}."),
@@ -8382,7 +8383,7 @@ def _next_tool_loop_turn_index(client: JsonHttpClient, task_path: str) -> int:
         return 1
     turns = history.get("turns") if isinstance(history.get("turns"), list) else []
     highest = max(
-        (_safe_int(turn.get("turn_index"), default=0) for turn in turns if isinstance(turn, dict)),
+        (safe_int(turn.get("turn_index"), default=0) for turn in turns if isinstance(turn, dict)),
         default=0,
     )
     return min(10_000, max(1, highest + 1))
@@ -8988,8 +8989,8 @@ def _contract_retry_plan(
     failure_attribution = normalized.get("failure_attribution") or {}
     if str(failure_attribution.get("category") or "") != "structured_output_invalid":
         return None
-    previous_attempts = _safe_int(task_metadata.get("contract_failure_count"), default=0)
-    total_turns_consumed = _safe_int(task_metadata.get("total_turns_consumed"), default=0) + max(1, turn_index)
+    previous_attempts = safe_int(task_metadata.get("contract_failure_count"), default=0)
+    total_turns_consumed = safe_int(task_metadata.get("total_turns_consumed"), default=0) + max(1, turn_index)
     if previous_attempts >= MAX_CONTRACT_AUTO_RETRIES or total_turns_consumed >= config.max_total_turns_per_task:
         return None
     attempt = previous_attempts + 1
@@ -10331,15 +10332,7 @@ def _agent_node_id(envelope: dict[str, Any], task: dict[str, Any]) -> str:
 
 
 def _dedupe_strings(values: Any) -> tuple[str, ...]:
-    seen: set[str] = set()
-    result: list[str] = []
-    for value in _strings(values):
-        text = str(value or "").strip()
-        if not text or text in seen:
-            continue
-        seen.add(text)
-        result.append(text)
-    return tuple(result)
+    return dedupe_strings(_strings(values), as_tuple=True)
 
 
 def _parse_final_model_content(message: dict[str, Any]) -> dict[str, Any]:
@@ -11156,11 +11149,11 @@ def _skill_refs(context: dict[str, Any]) -> tuple[str, ...]:
 def _budget_from_context(context: dict[str, Any]) -> dict[str, int | str | bool]:
     model_provider = context.get("model_provider") if isinstance(context.get("model_provider"), dict) else {}
     return {
-        "max_tool_calls": _safe_int(model_provider.get("max_tool_calls"), default=0),
+        "max_tool_calls": safe_int(model_provider.get("max_tool_calls"), default=0),
         "max_eval_rounds": MAX_EVAL_ROUNDS,
-        "context_budget_tokens": _safe_int(model_provider.get("max_context_tokens"), default=0),
-        "output_budget_tokens": _safe_int(model_provider.get("max_output_tokens"), default=0),
-        "per_run_token_budget": _safe_int(model_provider.get("per_run_token_budget"), default=0),
+        "context_budget_tokens": safe_int(model_provider.get("max_context_tokens"), default=0),
+        "output_budget_tokens": safe_int(model_provider.get("max_output_tokens"), default=0),
+        "per_run_token_budget": safe_int(model_provider.get("per_run_token_budget"), default=0),
         "selected_route": str(model_provider.get("selected_route") or ""),
         "raw_artifact_policy": "deferred_resource_read",
     }
@@ -11206,13 +11199,6 @@ def _recorded_replay_context(
         "consumed_tool_gate_count": len(consumed_tool_gates),
         "control_plane_url": control_plane_url.rstrip("/"),
     }
-
-
-def _safe_int(value: Any, *, default: int) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _safe_float(value: Any, *, default: float = 0.0) -> float:

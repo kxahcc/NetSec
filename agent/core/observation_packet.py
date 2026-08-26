@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlparse
 
+from agent.core.common import compact_collapsed as _compact_text
 from agent.core.models import ToolOutput
 from agent.core.run_state import ToolObservation
 
@@ -441,8 +442,3 @@ def _compact_list(value: Any, *, limit: int) -> list[Any]:
     return rows
 
 
-def _compact_text(value: Any, *, limit: int) -> str:
-    text = " ".join(str(value or "").split())
-    if len(text) <= limit:
-        return text
-    return text[: max(0, limit - 15)].rstrip() + " ...[truncated]"
