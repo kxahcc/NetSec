@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from agent.core.models import Scope
-from agent.core.run_state import load_run_state
 from agent.core.tool_registry import ToolRegistry
 from agent.core.redaction import redact_secrets
 
@@ -1261,10 +1260,6 @@ class SessionStore:
                 "latest_recap_at": "",
                 "latest_recap_phase": "",
                 "latest_recap_step_index": 0,
-                "context_path": str(self.context_path),
-                "latest_context_at": "",
-                "latest_context_phase": "",
-                "latest_context_step_index": 0,
                 "metasploit_path": str(self.metasploit_path),
                 "latest_metasploit_at": "",
                 "latest_metasploit_kind": "",

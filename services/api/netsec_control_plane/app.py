@@ -15,7 +15,7 @@ import time
 from collections import deque
 from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
-from dataclasses import dataclass, replace as _dataclass_replace
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sys
@@ -23,8 +23,6 @@ from typing import Any, Literal
 from urllib.parse import parse_qs, quote, unquote, urlparse
 import urllib.request
 from uuid import uuid4
-
-logger = logging.getLogger("netsec.control_plane")
 
 from fastapi import FastAPI, File, Form, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -61,8 +59,6 @@ from netsec_agent_framework import (
     AgentGraphRunRequest,
     AgentGraphRunResponse,
     AgentGraphSpec,
-    AgentRuntimeServiceCall,
-    AgentRuntimeServiceResult,
     HostPentestStageState,
     LLMIntakeRouter,
     NetSecAgentGlobalState,
@@ -257,7 +253,6 @@ from netsec_web_intel_agent import (
 )
 
 from .agent_actions import (
-    MAX_RUNTIME_AUTO_RETRIES,
     append_runtime_worker_report_action_candidates,
     collect_agent_action_candidates,
 )
@@ -333,7 +328,6 @@ from .agent_graph import (
     new_agent_id,
     new_message_id,
 )
-from .agent_interrupts import signal_agent_task_interrupt
 from .interactions import (
     InteractionPollRequest,
     InteractionPollResponse,
@@ -386,7 +380,7 @@ from .secret_store import SecretStore
 from .retention import RetentionPolicy, run_retention
 from .config_audit import ConfigSnapshotStore
 from .auth import auth_required, auth_role, auth_token, authenticate, is_loopback_host, origin_allowed
-from .playbooks import PlaybookRegistry, playbook_run_payload, render_arguments, summarize_playbook_runs
+from .playbooks import PlaybookRegistry, playbook_run_payload, summarize_playbook_runs
 from .regression_suite import (
     evaluate_regression_case,
     load_regression_suite,
@@ -414,7 +408,6 @@ from .provider_capabilities import probe_provider_capabilities
 from .project_memory import (
     LocalProjectMemoryStore,
     ProjectMemoryDocument,
-    ProjectMemorySection,
     ProjectMemoryUpdateRequest,
     compact_project_memory_for_prompt,
 )
@@ -518,11 +511,9 @@ from .probe_spec_registry import (
 )
 from .evidence_learning import (
     EVIDENCE_LEARNED_PATH,
-    _entry_id,
     _read_evidence_learned,
     _write_evidence_learned,
     distill_evidence_learned,
-    evidence_learned_rows,
     suggested_learning_summary,
 )
 from .reporting import (
@@ -540,10 +531,8 @@ from .runtime_status import control_plane_contract, database_runtime_status
 from .server import ServerSettings, require_safe_bind, resolve_server_settings_paths
 from .system_config import (
     DatabaseConfigCheckRequest,
-    DatabaseConfigDocument,
     DatabaseMigrationRequest,
     EmbeddingConfigCheckRequest,
-    EmbeddingConfigDocument,
     KnowledgeGraphConfigCheckRequest,
     KnowledgeObjectStorageConfigCheckRequest,
     LocalSystemConfigStore,
@@ -552,7 +541,6 @@ from .system_config import (
     RerankerConfigCheckRequest,
     SearchIndexConfigCheckRequest,
     SystemConfigUpdate,
-    VectorIndexConfigDocument,
 )
 from .agent_runtime_config import (
     AgentRuntimeConfigResponse,
@@ -618,7 +606,6 @@ from .poc_contracts import (
     verify_poc_response,
 )
 from .browser_sessions import (
-    BrowserSession,
     BrowserSessionCreateRequest,
     BrowserSessionListResponse,
     BrowserSessionMutationResponse,
@@ -656,7 +643,6 @@ from .zap_bridge import (
     ZapApiClient,
     ZapFindingsRequest,
     ZapScanRequest,
-    ZapStatusRequest,
     normalize_zap_alerts,
     wait_hint,
     zap_scan_id,
@@ -672,7 +658,6 @@ from .api_contracts import (
 from .payload_generator import (
     PayloadRequest,
     PayloadResponse,
-    PayloadClass,
     PayloadLearnRequest,
     _learned_entry_id,
     _load_payload_library,
@@ -712,7 +697,6 @@ from .channel_graph import build_channel_graph
 from .learning_loop import (
     DEFAULT_SKILL_CATALOG,
     LearningLoopStore,
-    LearningRecommendation,
     build_learning_recommendations,
 )
 from .subagent_consistency import (
@@ -742,6 +726,8 @@ from .tool_capabilities import (
     build_platform_tool_inventory,
 )
 from .worker_pool_service_preflight import WorkerPoolServicePreflightConfig, run_worker_pool_service_preflight
+
+logger = logging.getLogger("netsec.control_plane")
 
 _SAFE_RUNTIME_DISPATCH_WORKERS = {
     "passive_recon",
@@ -4166,7 +4152,7 @@ def create_app(
     # The admin user is bootstrapped on first startup.
     # ------------------------------------------------------------------
     from .auth_users import AuthConfig, AuthTokenService
-    from .auth_backend import AuthBackend, SystemAdminUser, auth_exempt_path
+    from .auth_backend import AuthBackend, auth_exempt_path
     from .auth_router import create_auth_router
     from .auth_store import InMemoryUserStore, SqlUserStore, generate_auth_secret
     from .sql_store import SqlControlPlaneStore as _SqlControlPlaneStore
@@ -13189,7 +13175,6 @@ def create_app(
                                 lines.append(f"- **{key}**：{value}")
                 elif section.section_id == "vulnerability_findings":
                     title_value = str(item.get("title") or "")
-                    verified = bool(item.get("verified"))
                     lines.append(f"### {title_value}")
                     lines.append("")
                     for key, label in (
@@ -13330,7 +13315,6 @@ def create_app(
         """
         try:
             projection = current_mission_projection(engagement_id)
-            events = active_store.list_events(engagement_id)
             for mission in projection.missions:
                 conversation_id = mission.primary_conversation_id or ""
                 lifecycle = _report_lifecycle_projection(
@@ -19002,7 +18986,6 @@ def create_app(
     ) -> dict[str, Any]:
         """Manually distill confirmed findings into learned candidates for all
         terminal host runs (also runs automatically before report generation)."""
-        events = tuple(active_store.list_events(engagement_id))
         total = 0
         details: list[dict[str, Any]] = []
         for host_run in active_store.list_host_runs(engagement_id):
@@ -20889,7 +20872,7 @@ def create_app(
 
     @app.post("/engagements/{engagement_id}/web-surface:probe", response_model=WebSurfaceProbeResponse)
     def run_web_surface_probe(engagement_id: str, request: WebSurfaceProbeRequest) -> WebSurfaceProbeResponse:
-        record = active_store.get_engagement(engagement_id)
+        active_store.get_engagement(engagement_id)
         active_quotas = _active_quotas_for_engagement(active_store, engagement_id)
         if active_quotas.http_probe < len(request.asset_ids):
             # An explicit operator probe is an unambiguous intent to cover this
@@ -23281,7 +23264,7 @@ def create_app(
         task_id: str,
         request: AgentModelStreamDeltaRequest,
     ) -> AgentModelStreamTailResponse:
-        task = _runtime_task_light_by_id(engagement_id, task_id)
+        _runtime_task_light_by_id(engagement_id, task_id)
         key = f"{engagement_id}:{task_id}:{request.execution_id}"
         with model_stream_lock:
             entries = model_stream_store.setdefault(key, deque())
@@ -31805,7 +31788,6 @@ def create_app(
 
     @app.middleware("http")
     async def _governance_auth_middleware(request: Any, call_next: Any) -> Any:
-        host = str(getattr(request.url, "host", "") or "")
         bind_host = str(getattr(active_settings, "host", "") or "")
         require = auth_required() or (bind_host and not is_loopback_host(bind_host))
         if require:
@@ -36926,7 +36908,7 @@ def _host_run_capability_probe_pass(
                 tail = suffix if suffix.endswith(".php") else suffix + "/"
                 candidates.setdefault(key, set()).add(origin.rstrip("/") + root + tail)
     print(
-        f"[capability-probe] candidates="
+        "[capability-probe] candidates="
         + json.dumps({k: sorted(v) for k, v in candidates.items()}, ensure_ascii=False),
         flush=True,
     )

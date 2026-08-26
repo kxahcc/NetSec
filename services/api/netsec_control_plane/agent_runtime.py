@@ -1302,7 +1302,6 @@ def build_agent_runtime_context_window(
     latest = _dict(latest_context)
     safety = _dict(latest.get("safety_policy"))
     guidance = _dict(latest.get("guidance_policy"))
-    prompt_brief = _dict(latest.get("prompt_brief"))
     tool_catalog = _dict(latest.get("tool_catalog"))
     context_plan = _dict(latest.get("context_plan"))
     context_cache = _dict(latest.get("context_cache"))

@@ -36,7 +36,7 @@ from agent.core.tool_call import tool_call_from_deepseek, tool_call_from_json
 from agent.core.tool_call import tool_call_arguments, tool_call_function_name
 from agent.core.tool_arguments import normalize_tool_arguments
 from agent.core.tool_registry import ToolRegistry, is_internal_binary
-from agent.core.targets import candidate_rows, format_candidate_table
+from agent.core.targets import format_candidate_table
 from agent.core.skills import load_skill_by_name, load_skill_memory, search_skills
 from agent.core.tool_discovery import discover_known_tools
 from agent.core.v2_context import load_v2_agent_context_file

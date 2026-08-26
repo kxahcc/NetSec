@@ -23,7 +23,7 @@ from agent.core.attack_paths import (
     unresolved_attack_surface_summary,
 )
 from agent.core.context import build_runtime_context, prompt_delta_from_runtime, tool_output_feedback
-from agent.core.critic import assess_latest_feedback, build_critic_messages, parse_control_json
+from agent.core.critic import assess_latest_feedback, parse_control_json
 from agent.core.models import Decision, LLMConfig, RunConfig, Scope, ToolCall, ToolOutput
 from agent.core.memory import build_phase_memory
 from agent.core.observer import (
@@ -5076,7 +5076,6 @@ def _service_cve_hint_candidates(state: RunState) -> list[dict[str, Any]]:
     for service in state.services:
         if service.state != "open":
             continue
-        text = " ".join([service.service, service.product, service.version, service.banner]).lower()
         if _service_looks_like_activemq_openwire_cve_candidate(service):
             rows.append(
                 {

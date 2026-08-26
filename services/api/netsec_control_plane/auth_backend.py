@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timezone
-from typing import Any
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import HTTPException, status
 
 from .auth_users import (
     AuthConfig,
@@ -15,7 +14,6 @@ from .auth_users import (
     UserStore,
     hash_password,
     make_user_id,
-    public_user,
     sha256_token,
     validate_password,
     validate_username,

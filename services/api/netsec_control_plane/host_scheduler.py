@@ -9,7 +9,7 @@ from typing import Any, Protocol
 
 from agent.storage.session import SessionStore
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from netsec_v2_contracts import ContractViolation, HostRunRecord, HostRunStatus
 

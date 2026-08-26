@@ -674,7 +674,6 @@ def _route_after_l4(state: HostPentestLangGraphState) -> str:
 
 
 def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
-    repair_actions = tuple(str(item) for item in state.get("repair_actions") or [])
     blockers = tuple(str(item) for item in state.get("blockers") or [])
     # Only unresolved blockers or judge-authored failure attribution should
     # send the run back into repair. Historical repair notes accumulated from

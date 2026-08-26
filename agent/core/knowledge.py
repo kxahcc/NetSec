@@ -11,7 +11,6 @@ if str(_KNOWLEDGE_SERVICE_ROOT) not in sys.path:
     sys.path.insert(0, str(_KNOWLEDGE_SERVICE_ROOT))
 
 from netsec_knowledge_service import (  # noqa: E402
-    KnowledgeApplicability,
     KnowledgeChunk,
     KnowledgeQuery,
     KnowledgeRegistry,
@@ -19,7 +18,6 @@ from netsec_knowledge_service import (  # noqa: E402
     KnowledgeSource,
     KnowledgeSourceType,
     KnowledgeStatus,
-    KnowledgeTrustLevel,
     default_knowledge_root,
     default_runtime_knowledge_root,
 )

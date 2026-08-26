@@ -381,7 +381,6 @@ class ChannelJournalStore:
         touched: dict[str, ChannelEntry] = {}
         host_run_id = str(metadata.get("host_run_id") or task.get("host_run_id") or "").strip()
         task_id = str(task.get("task_id") or "").strip()
-        worker_kind = str(task.get("worker_kind") or task.get("agent_role") or "").strip()
         for envelope in tool_result_envelopes:
             if not isinstance(envelope, dict):
                 continue
@@ -390,7 +389,7 @@ class ChannelJournalStore:
                 host_run_id=host_run_id,
                 task_id=task_id,
             )
-            entry = self.ensure(
+            self.ensure(
                 engagement_id,
                 channel_id=channel_id,
                 kind=kind,
@@ -431,7 +430,7 @@ class ChannelJournalStore:
                 host_run_id=host_run_id,
                 task_id=task_id,
             )
-            entry = self.ensure(
+            self.ensure(
                 engagement_id,
                 channel_id=channel_id,
                 kind=kind,

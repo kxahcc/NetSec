@@ -20,7 +20,7 @@ def tool_call_arguments(raw_tool_call: dict[str, Any]) -> dict[str, Any]:
     if isinstance(raw_arguments, str):
         try:
             parsed = json.loads(raw_arguments)
-        except json.JSONDecodeError as exc:
+        except json.JSONDecodeError:
             try:
                 return parse_tool_arguments_lenient(raw_arguments)
             except ValueError as repaired_exc:

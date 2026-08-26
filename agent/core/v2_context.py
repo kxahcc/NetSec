@@ -209,7 +209,7 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
         f"- tool_catalog callable={tool_catalog.get('callable_tool_count') or 0} missing={tool_catalog.get('missing_tool_count') or 0} top={', '.join(_strings(tool_catalog.get('top_callable_tools'), limit=8, chars=80))}",
         f"- tool_strategy={tool_catalog.get('discovery_strategy') or ''}",
         f"- tool_result_envelopes count={len(tool_result_envelopes)} hot={', '.join(_tool_result_envelope_labels(tool_result_envelopes, limit=5)) or 'none'}",
-        f"- tool_result_policy=consume compact envelope facts first; refresh stale/superseded observations; load exact raw output via resource_hints/artifact_uri only when evidence detail is required.",
+        "- tool_result_policy=consume compact envelope facts first; refresh stale/superseded observations; load exact raw output via resource_hints/artifact_uri only when evidence detail is required.",
         f"- context_plan strategy={context_plan.get('planner_strategy') or ''}",
         f"- retrieval_lanes={', '.join(_context_lane_labels(context_plan.get('retrieval_lanes'), limit=4))}",
         f"- tool_preflight native={len(_list(tool_preflight.get('native_callable_tool_ids')))} external_mcp={len(_list(tool_preflight.get('external_mcp_tool_ids')))} missing={', '.join(_strings(tool_preflight.get('missing_required_tool_ids'), limit=6, chars=80)) or 'none'} gated={', '.join(_strings(tool_preflight.get('gated_tool_ids'), limit=6, chars=80)) or 'none'}",

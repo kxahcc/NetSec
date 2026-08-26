@@ -180,7 +180,7 @@ def _merge_pricing_archive(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(f"model pricing archive {archive_path} must declare a models object")
     target = payload.get("models")
     if not isinstance(target, dict):
-        raise ValueError(f"model pricing file must declare a models object")
+        raise ValueError("model pricing file must declare a models object")
     for name, entry in models.items():
         if name not in target and isinstance(entry, dict):
             target[name] = entry

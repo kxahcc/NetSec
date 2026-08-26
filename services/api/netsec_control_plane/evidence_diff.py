@@ -10,7 +10,6 @@ byte-level facts.
 from __future__ import annotations
 
 import hashlib
-import json
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any

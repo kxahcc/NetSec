@@ -2244,7 +2244,6 @@ def _candidate_findings_from_web_classification(
     url: str,
     classification: Mapping[str, Sequence[str]],
 ) -> tuple[CandidateFinding, ...]:
-    findings: list[CandidateFinding] = []
     families: list[tuple[str, str, str]] = []
     lowered = url.lower()
     if url in classification.get("admin_interfaces", ()):

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from sqlalchemy import Column, DateTime, Integer, String, Table, delete, select
 from sqlalchemy.engine import Engine
 
-from .auth_users import UserRecord, sha256_token
+from .auth_users import UserRecord
 
 
 def _now() -> datetime:

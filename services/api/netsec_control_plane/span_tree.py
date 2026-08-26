@@ -26,7 +26,6 @@ def build_span_tree(events: tuple[Any, ...]) -> dict[str, Any]:
         turn_id = f"{execution_id}:turn:{turn_index}" if execution_id and turn_index is not None else ""
         tool_call_id = str(payload.get("tool_call_id") or "")
         tool_id = str(payload.get("tool_id") or "")
-        event_type = str(event.event_type or "")
 
         if run_id and run_id not in runs:
             runs[run_id] = _span_node(

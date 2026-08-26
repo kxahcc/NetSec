@@ -20,3 +20,13 @@ package-dir = { "netsec_v2_contracts" = "packages/contracts/netsec_v2_contracts"
 testpaths = ["tests"]
 norecursedirs = ["ref", "runtime", "artifacts", "output", ".tmp", ".git", "node_modules"]
 addopts = "--basetemp=.tmp/pytest"
+
+
+[tool.ruff.lint.per-file-ignores]
+# E402 here is caused by the intentional sys.path bootstrap for the
+# knowledge-service/agent-framework local packages (they are not installed as
+# distribution dependencies yet). This is structural debt tracked in
+# PhaseR-详细设计.md 1A-4/1A-7 and is resolved when packaging is normalized.
+"services/api/netsec_control_plane/app.py" = ["E402"]
+"services/api/netsec_control_plane/cli.py" = ["E402"]
+"services/api/netsec_control_plane/server.py" = ["E402"]

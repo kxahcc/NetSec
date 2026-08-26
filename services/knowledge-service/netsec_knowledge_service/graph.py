@@ -14,8 +14,6 @@ from .llm_json import StructuredTextRunnable
 from .models import (
     KnowledgeChunk,
     KnowledgeGraphCandidateStatus,
-    KnowledgeGraphEntity,
-    KnowledgeGraphRelation,
     KnowledgeQuery,
     KnowledgeSource,
 )

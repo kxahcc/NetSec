@@ -36,7 +36,6 @@ def run_textual_browser(output_root: str | Path, run_id: str | None = None) -> N
     from textual.widgets import Footer, Header, ListItem, ListView, Static
 
     output_root = Path(output_root)
-    skills_root = output_root / "skills"
 
     class RunBrowser(App):
         CSS = """

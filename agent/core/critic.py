@@ -35,7 +35,6 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
 
     status = str(feedback.get("status") or "")
     failure_category = str(feedback.get("failure_category") or "")
-    warnings: list[str] = []
 
     credential_gap = _credential_candidate_gap(state)
     if credential_gap and _last_control_asks_for_credentials(state):

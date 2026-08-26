@@ -769,7 +769,6 @@ def _cwe_for_category(category: str) -> str:
         "file_upload": "CWE-434",
         "file_inclusion": "CWE-98",
         "command_injection": "CWE-78",
-        "captcha": "CWE-307",
         "login interface": "CWE-287",
         "login-interface": "CWE-287",
         "weak session": "CWE-384",
@@ -1554,7 +1553,6 @@ def _host_validation_findings(
             continue
         if key not in grouped:
             order.append(key)
-            base = dict(row)
             title = str(row.get("title") or "").strip() or ref_label
             category = str(row.get("category") or "").strip() or _derive_host_finding_category(ref_label, str(row.get("summary") or ""))
             grouped[key] = {

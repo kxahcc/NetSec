@@ -19,7 +19,7 @@ from agent.core.render import (
 )
 from agent.core.run_state import RunState
 from agent.core.skills import load_skill_by_name, load_skill_memory, search_skills
-from agent.core.targets import candidate_dicts, scope_for_authorized_cidr, scope_for_direct_target, target_from_manifest
+from agent.core.targets import candidate_dicts, scope_for_authorized_cidr, scope_for_direct_target
 from agent.integrations.skills import export_run_skill
 from agent.storage.session import SessionStore
 
@@ -1443,9 +1443,9 @@ def _apply_llm_overrides(app_config: Any, spec: LaunchSpec):
         "api_path": spec.api_path,
         "auth_env": spec.auth_env,
     }
-    for field, value in mapping.items():
+    for field_name, value in mapping.items():
         if value:
-            payload[field] = value
+            payload[field_name] = value
     return type(app_config.llm)(**payload)
 
 

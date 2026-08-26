@@ -2871,7 +2871,6 @@ def _build_evil_winrm_noninteractive_command(tool: ToolSpec, args: dict[str, Any
 
 
 def _build_ffuf_content_discovery(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
-    import tempfile
 
     args = _apply_tool_defaults(tool, args)
     wordlist_value = args.get("wordlist")

@@ -4468,7 +4468,7 @@ class _TaskToolRuntime:
                     "cookies": dict(arguments.get("cookies") or {}),
                 },
             )
-        except Exception as exc:  # noqa: BLE001 - template creation failures are observable
+        except Exception:  # noqa: BLE001 - template creation failures are observable
             return ""
         return str((payload or {}).get("template_id") or "")
 
@@ -7234,10 +7234,6 @@ def _direct_model_tools(
             tool_id,
         )
 
-    preferred = sorted(
-        (row for row in rows.values() if str(row.get("tool_id") or "") in DIRECT_TOOL_PREFERRED),
-        key=lambda row: (DIRECT_TOOL_PREFERRED.index(str(row.get("tool_id") or "")), str(row.get("tool_id") or "")),
-    )
     role_required = _role_required_tool_ids(envelope)
 
     def _required_order(row: dict[str, Any]) -> tuple[int, int, int, str]:

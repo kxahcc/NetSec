@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import asdict
 from hashlib import sha1
 import json
 from typing import Any

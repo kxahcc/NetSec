@@ -16,7 +16,6 @@ from agent.llm.litellm_provider import (
     litellm_model_name,
     provider_key,
     provider_prefers_direct_client,
-    provider_requires_litellm,
 )
 
 MODEL_CONFIG_SCHEMA_VERSION = "netsec-v2-model-provider/1"

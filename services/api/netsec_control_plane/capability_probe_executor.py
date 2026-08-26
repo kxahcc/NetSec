@@ -16,18 +16,15 @@ Design rules:
 """
 from __future__ import annotations
 
-import hashlib
 import http.cookiejar
 import json
 import re
 import subprocess
 import sys
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 

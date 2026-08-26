@@ -1594,10 +1594,6 @@ class AgentWorkerDaemon:
             print(f"[daemon] idle-advance {engagement_id}: graph:run failed: {type(exc).__name__}: {exc}", flush=True)
             return
         self._last_idle_graph_advance_at[engagement_id] = now
-        executed = 0
-        metrics = response.get("metrics") if isinstance(response, dict) else None
-        if isinstance(metrics, dict):
-            executed = int(metrics.get("executed_node_count") or 0)
         materializations = response.get("host_stage_materializations") if isinstance(response, dict) else ()
         created = 0
         if isinstance(materializations, list):

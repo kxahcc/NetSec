@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import threading
 import ipaddress
 import json
@@ -36,7 +37,6 @@ from netsec_v2_contracts import (
     AssetRelation,
     AssetType,
     AssetStatus,
-    CandidateFinding,
     EvidenceReference,
     HostRunRecord,
     RelationType,
@@ -47,11 +47,6 @@ from netsec_v2_contracts import (
 from netsec_web_intel_agent.domains import is_subdomain, registrable_domain
 
 
-# G64: node-level model hints so planning/judging use the strong route and
-# fast discovery/probing uses the fast route. The hint rides in task metadata
-# and is resolved by the worker against the role profile's primary/fallback
-# routes (or an explicit provider/model override).
-_NODE_MODEL_HINTS = dict(load_model_hints()["node_model_hints"])
 from .conversation_memory import ConversationMemoryQuery, build_conversation_memory_snapshot
 from .host_evidence import collect_evidence_refs
 from .mission_identity import (
@@ -68,7 +63,13 @@ from .agent_runtime import (
 )
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
-import os
+
+
+# G64: node-level model hints so planning/judging use the strong route and
+# fast discovery/probing uses the fast route. The hint rides in task metadata
+# and is resolved by the worker against the role profile's primary/fallback
+# routes (or an explicit provider/model override).
+_NODE_MODEL_HINTS = dict(load_model_hints()["node_model_hints"])
 
 
 class EngagementAgentFrameworkStateResponse(BaseModel):

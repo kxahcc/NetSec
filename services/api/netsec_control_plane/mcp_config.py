@@ -363,7 +363,7 @@ class LocalMCPConnectorConfigStore:
 
         normalized_id = MCPConnectorDocument(server_id=server_id).server_id
         document, _source, _warnings = self.get_document_with_source()
-        connector = _require_connector(document, normalized_id)
+        _require_connector(document, normalized_id)
         other_tools = [tool for tool in document.tool_schemas if tool.server_id != normalized_id]
         discovered: list[MCPToolSchemaDocument] = []
         seen: set[str] = set()
