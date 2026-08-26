@@ -145,6 +145,7 @@ from .agent_framework_bridge import (
     web_assessment_id,
 )
 
+from .agent_graph import AgentGraphSnapshot
 from .agent_runtime import (
     AgentRuntimeSnapshot,
     AgentRuntimeTask,
@@ -634,6 +635,8 @@ __all__ = [
     '_subagent_profile_registry',
     '_build_llm_intake_router_from_model_config',
     '_load_json_object_from_model_content',
+    '_require_configured_model_role',
+    '_agent_is_descendant',
 ]
 
 _knowledge_bootstrap_cache: dict[str, tuple[float, tuple[Any, ...]]] = {}
@@ -10575,3 +10578,28 @@ def _load_json_object_from_model_content(content: str) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("LLM intake router did not return a JSON object")
     return payload
+
+def _require_configured_model_role(
+    model_config_store: LocalModelConfigStore,
+    role: str,
+    *,
+    operation: str,
+) -> None:
+    try:
+        status = model_config_store.get_role_status(role)
+    except ValueError as exc:
+        raise ContractViolation(f"model_route_invalid: {exc}") from exc
+    if status.configured and status.model:
+        return
+    raise ContractViolation(
+        "model_provider_not_configured: "
+        f"configure the {role} model route and required API key before {operation}"
+    )
+
+def _agent_is_descendant(graph: AgentGraphSnapshot, ancestor_id: str, agent_id: str) -> bool:
+    current = next((item for item in graph.agents if item.agent_id == agent_id), None)
+    while current is not None and current.parent_id:
+        if current.parent_id == ancestor_id:
+            return True
+        current = next((item for item in graph.agents if item.agent_id == current.parent_id), None)
+    return False

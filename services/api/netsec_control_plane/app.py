@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
-import httpx
 import json
 import logging
 import os
@@ -28,7 +27,6 @@ from fastapi.responses import RedirectResponse
 from fastapi.responses import StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from agent.core.common import safe_int
 from agent.core.config import apply_network_context_environment, apply_runtime_environment, load_app_config
 from agent.core.models import LLMConfig
 from agent.llm.factory import build_provider
@@ -116,7 +114,6 @@ from netsec_v2_contracts import (
     Mission,
     MissionStatus,
     MissionType,
-    PentestHandoff,
     RelationType,
     ToolResourceReadRequest,
     ToolResourceReadResponse,
@@ -162,16 +159,8 @@ from .agent_runtime import (
     sweep_expired_task_leases,
 )
 from .agent_graph import (
-    AgentGraphAckRequest,
-    AgentGraphAgentCreateRequest,
-    AgentGraphFinishRequest,
-    AgentGraphMessageRequest,
-    AgentGraphMutationResponse,
     AgentGraphSnapshot,
-    AgentGraphStopRequest,
-    AgentGraphWaitRequest,
     build_agent_graph_snapshot,
-    new_agent_id,
     new_message_id,
 )
 from .interactions import (
@@ -185,26 +174,20 @@ from .interactions import (
     InteractionStore,
 )
 from .dns_interactions import DnsInteractionServer
-from .http_exchanges import HttpExchange, HttpExchangeStore
+from .http_exchanges import HttpExchangeStore
 from .attack_chains import (
     AttackChainAdvanceRequest,
-    AttackChainRollbackRequest,
     advance_attack_chain as advance_attack_chain_execution,
     build_attack_chains_from_events,
     materialize_attack_chains,
     orchestrate_attack_chains,
-    rollback_attack_chain,
 )
-from .subagent_profiles import SubagentProfile, apply_profile_to_spawn
 from .conformance import ConformanceReportResponse, build_conformance_report
 from .costing import estimate_llm_cost
 from .external_policy import load_model_pricing
 from .conversation_memory import (
-    ConversationMemoryAnnotateRequest,
-    ConversationMemoryMutationResponse,
     ConversationMemoryQuery,
     ConversationMemorySnapshot,
-    annotation_from_request,
     build_conversation_memory_snapshot,
 )
 from .context_planner import _required_tool_ids
@@ -228,11 +211,7 @@ from .span_tree import build_span_tree, filter_span_tree
 
 
 from .host_evidence import (
-    HostRunEvidenceSyncResponse,
     collect_evidence_refs,
-    collect_host_run_evidence_sync_records,
-    find_host_run_evidence_sync_event,
-    find_host_run_evidence_sync_record,
     sync_host_run_evidence,
 )
 from .host_scheduler import GraphHostRunExecutor, HostRunExecutor, HostRunScheduler
@@ -291,7 +270,6 @@ from .report_lifecycle import (
     report_document_id,
     report_revision_id,
 )
-from .capability_probe_executor import discover_cookie_jars, discover_credentials
 from .probe_spec_registry import (
     load_probe_specs,
 )
@@ -319,7 +297,6 @@ from .agent_runtime_config import (
 )
 from .subagent_profile_config import (
     LocalSubagentProfileConfigStore,
-    effective_subagent_profiles,
 )
 from .test_identities import (
     TestIdentityCreateRequest,
@@ -345,18 +322,7 @@ from .canary_validation import (
     CanaryStore,
 )
 from .web_traffic import (
-    HttpRequestTemplate,
-    IntruderRun,
-    IntruderListResponse,
-    IntruderRequest,
-    ReplayRequest,
-    ReplayResponse,
-    TemplateCreateRequest,
-    TemplateListResponse,
     WebTrafficStore,
-    build_request,
-    intelligence_from_request,
-    run_intruder,
     url_allowed_by_scope,
 )
 from .poc_contracts import (
@@ -522,6 +488,12 @@ from .route_workers import register_workers_routes
 from .route_regression import register_regression_routes
 from .route_agent_conversations import register_agent_conversations_routes
 from .route_engagements_runtime import register_engagement_agent_runtime_routes
+from .route_engagements_hosts import register_engagement_host_routes
+from .route_engagements_agent_graph import register_engagement_agent_graph_routes
+from .route_engagements_agent_actions import register_engagement_agent_actions_routes
+from .route_engagements_attack_chains import register_engagement_attack_chain_routes
+from .route_engagements_web_traffic import register_engagement_web_traffic_routes
+from .route_engagements_conversation_memory import register_engagement_conversation_memory_routes
 
 logger = logging.getLogger("netsec.control_plane")
 
@@ -1431,22 +1403,6 @@ AgentRuntimeSessionCockpitResponse.model_rebuild()
 
 
 
-def _require_configured_model_role(
-    model_config_store: LocalModelConfigStore,
-    role: str,
-    *,
-    operation: str,
-) -> None:
-    try:
-        status = model_config_store.get_role_status(role)
-    except ValueError as exc:
-        raise ContractViolation(f"model_route_invalid: {exc}") from exc
-    if status.configured and status.model:
-        return
-    raise ContractViolation(
-        "model_provider_not_configured: "
-        f"configure the {role} model route and required API key before {operation}"
-    )
 
 
 
@@ -1482,13 +1438,6 @@ def _host_agent_environment(model_config_store: LocalModelConfigStore, *, runtim
 
 
 
-def _agent_is_descendant(graph: AgentGraphSnapshot, ancestor_id: str, agent_id: str) -> bool:
-    current = next((item for item in graph.agents if item.agent_id == agent_id), None)
-    while current is not None and current.parent_id:
-        if current.parent_id == ancestor_id:
-            return True
-        current = next((item for item in graph.agents if item.agent_id == current.parent_id), None)
-    return False
 
 
 def _report_bounded_sentences(value: Any, limit: int) -> str:
@@ -5197,81 +5146,8 @@ def create_app(
             embedding_provider=active_knowledge_embedding_provider,
         )
 
-    @app.get("/engagements/{engagement_id}/conversation-memory", response_model=ConversationMemorySnapshot)
-    def get_engagement_conversation_memory(engagement_id: str) -> ConversationMemorySnapshot:
-        return current_engagement_conversation_memory(engagement_id)
 
-    @app.post("/engagements/{engagement_id}/conversation-memory:query", response_model=ConversationMemorySnapshot)
-    def query_engagement_conversation_memory(
-        engagement_id: str,
-        request: ConversationMemoryQuery,
-    ) -> ConversationMemorySnapshot:
-        return current_engagement_conversation_memory(engagement_id, request)
 
-    @app.post(
-        "/engagements/{engagement_id}/conversation-memory:annotate",
-        response_model=ConversationMemoryMutationResponse,
-    )
-    def annotate_engagement_conversation_memory(
-        engagement_id: str,
-        request: ConversationMemoryAnnotateRequest,
-    ) -> ConversationMemoryMutationResponse:
-        before = current_engagement_conversation_memory(
-            engagement_id,
-            ConversationMemoryQuery(max_items=200, include_deferred=True),
-        )
-        source = next(
-            (
-                item
-                for item in before.items
-                if item.memory_id == request.source_memory_id or item.source_event_id == request.source_event_id
-            ),
-            None,
-        )
-        if source is None:
-            raise ContractViolation("unknown conversation memory item for this engagement")
-        normalized_request = request.model_copy(
-            update={
-                "source_memory_id": source.memory_id,
-                "source_event_id": source.source_event_id,
-            }
-        )
-        annotation = annotation_from_request(
-            engagement_id=engagement_id,
-            request=normalized_request,
-            mission_id=source.mission_id,
-            conversation_id=source.conversation_id,
-            graph_run_id=source.graph_run_id,
-        )
-        event = active_store.append_event(
-            engagement_id,
-            event_type="conversation_memory.annotated",
-            actor=request.actor_id,
-            mission_id=source.mission_id or None,
-            conversation_id=source.conversation_id or None,
-            graph_run_id=source.graph_run_id or None,
-            payload={
-                "annotation": annotation.model_dump(mode="json"),
-                "source_memory_id": source.memory_id,
-                "source_event_id": source.source_event_id,
-                "label": request.label,
-            },
-        )
-        return ConversationMemoryMutationResponse(
-            engagement_id=engagement_id,
-            annotation=annotation,
-            event=event,
-            snapshot=current_engagement_conversation_memory(
-                engagement_id,
-                ConversationMemoryQuery(
-                    mission_id=source.mission_id,
-                    conversation_id=source.conversation_id,
-                    graph_run_id=source.graph_run_id,
-                    max_items=32,
-                    include_deferred=True,
-                ),
-            ),
-        )
 
     def _memory_item_or_raise(engagement_id: str, memory_id: str) -> Any:
         snapshot = current_engagement_conversation_memory(
@@ -5283,101 +5159,8 @@ def create_app(
             raise ContractViolation(f"unknown conversation memory item {memory_id}")
         return source
 
-    @app.delete("/engagements/{engagement_id}/conversation-memory/{memory_id}")
-    def delete_conversation_memory_item(
-        engagement_id: str,
-        memory_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-        reason: str = Query(default="delete memory item from Web UI", max_length=800),
-    ) -> dict[str, Any]:
-        source = _memory_item_or_raise(engagement_id, memory_id)
-        event = active_store.append_event(
-            engagement_id,
-            event_type="conversation_memory.deleted",
-            actor=actor_id,
-            mission_id=source.mission_id or None,
-            conversation_id=source.conversation_id or None,
-            graph_run_id=source.graph_run_id or None,
-            payload={
-                "schema_version": "netsec.conversation_memory_ops/1",
-                "memory_id": memory_id,
-                "source_event_id": source.source_event_id,
-                "reason": reason,
-            },
-        )
-        return {
-            "memory_id": memory_id,
-            "deleted": True,
-            "event": event.model_dump(mode="json"),
-            "snapshot": current_engagement_conversation_memory(
-                engagement_id,
-                ConversationMemoryQuery(max_items=200, include_deferred=True),
-            ).model_dump(mode="json"),
-        }
 
-    @app.post("/engagements/{engagement_id}/conversation-memory/{memory_id}:merge")
-    def merge_conversation_memory_items(
-        engagement_id: str,
-        memory_id: str,
-        request: ConversationMemoryMergeRequest,
-    ) -> dict[str, Any]:
-        target = _memory_item_or_raise(engagement_id, memory_id)
-        for source_id in request.source_memory_ids:
-            _memory_item_or_raise(engagement_id, source_id)
-        event = active_store.append_event(
-            engagement_id,
-            event_type="conversation_memory.merged",
-            actor=request.actor_id,
-            mission_id=target.mission_id or None,
-            conversation_id=target.conversation_id or None,
-            graph_run_id=target.graph_run_id or None,
-            payload={
-                "schema_version": "netsec.conversation_memory_ops/1",
-                "target_memory_id": memory_id,
-                "source_memory_ids": list(request.source_memory_ids),
-                "reason": request.reason,
-            },
-        )
-        return {
-            "memory_id": memory_id,
-            "merged": True,
-            "event": event.model_dump(mode="json"),
-            "snapshot": current_engagement_conversation_memory(
-                engagement_id,
-                ConversationMemoryQuery(max_items=200, include_deferred=True),
-            ).model_dump(mode="json"),
-        }
 
-    @app.post("/engagements/{engagement_id}/conversation-memory/{memory_id}:correct")
-    def correct_conversation_memory_item(
-        engagement_id: str,
-        memory_id: str,
-        request: ConversationMemoryCorrectRequest,
-    ) -> dict[str, Any]:
-        target = _memory_item_or_raise(engagement_id, memory_id)
-        event = active_store.append_event(
-            engagement_id,
-            event_type="conversation_memory.corrected",
-            actor=request.actor_id,
-            mission_id=target.mission_id or None,
-            conversation_id=target.conversation_id or None,
-            graph_run_id=target.graph_run_id or None,
-            payload={
-                "schema_version": "netsec.conversation_memory_ops/1",
-                "memory_id": memory_id,
-                "corrected_summary": request.corrected_summary,
-                "reason": request.reason,
-            },
-        )
-        return {
-            "memory_id": memory_id,
-            "corrected": True,
-            "event": event.model_dump(mode="json"),
-            "snapshot": current_engagement_conversation_memory(
-                engagement_id,
-                ConversationMemoryQuery(max_items=200, include_deferred=True),
-            ).model_dump(mode="json"),
-        }
 
 
 
@@ -5563,888 +5346,13 @@ def create_app(
         )
 
 
-    @app.get(
-        "/engagements/{engagement_id}/agent-graph",
-        response_model=AgentGraphSnapshot,
-    )
-    def get_engagement_agent_graph(engagement_id: str) -> AgentGraphSnapshot:
-        active_store.get_engagement(engagement_id)
-        events = active_store.list_events(engagement_id)
-        return build_agent_graph_snapshot(engagement_id=engagement_id, events=events)
 
-    @app.get("/engagements/{engagement_id}/agent-graph/agents/{agent_id}/events")
-    def get_engagement_agent_graph_agent_events(
-        engagement_id: str,
-        agent_id: str,
-        limit: int = Query(default=30, ge=1, le=200),
-    ) -> dict[str, object]:
-        graph = build_agent_graph_snapshot(
-            engagement_id=engagement_id,
-            events=active_store.list_events(engagement_id),
-        )
-        agent = next((item for item in graph.agents if item.agent_id == agent_id), None)
-        if agent is None:
-            raise ContractViolation(f"unknown agent {agent_id}")
-        task = next(
-            (
-                item
-                for item in current_engagement_agent_runtime(engagement_id).tasks
-                if item.task_id == (agent.task_id or agent.agent_id)
-            ),
-            None,
-        )
-        conversation_id = task.conversation_id if task is not None else ""
-        events = active_store.list_events(engagement_id)
-        selected = []
-        for event in reversed(events):
-            payload = event.payload if isinstance(event.payload, dict) else {}
-            matches_task = str(payload.get("task_id") or "") == (agent.task_id or agent.agent_id)
-            matches_conversation = bool(conversation_id) and event.conversation_id == conversation_id
-            if not (matches_task or matches_conversation):
-                continue
-            selected.append(
-                {
-                    "event_id": event.event_id,
-                    "event_type": event.event_type,
-                    "actor": event.actor,
-                    "summary": _operator_event_summary(event),
-                    "created_at": event.created_at.isoformat(),
-                }
-            )
-            if len(selected) >= limit:
-                break
-        return {
-            "agent_id": agent_id,
-            "task_id": agent.task_id or agent.agent_id,
-            "events": selected,
-        }
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-graph/agents",
-        response_model=AgentGraphMutationResponse,
-    )
-    def create_engagement_agent_graph_agent(
-        engagement_id: str,
-        request: AgentGraphAgentCreateRequest,
-    ) -> AgentGraphMutationResponse:
-        active_store.get_engagement(engagement_id)
-        events = active_store.list_events(engagement_id)
-        graph = build_agent_graph_snapshot(engagement_id=engagement_id, events=events)
-        parent_id = str(request.parent_agent_id or "").strip()
-        parent_registration_events: list[AgentEvent] = []
-        if parent_id:
-            parent = next((agent for agent in graph.agents if agent.agent_id == parent_id), None)
-            if parent is None:
-                # A Supervisor may spawn before it was ever registered in the
-                # graph.  Auto-register the parent from its runtime task so the
-                # child completion report can reach it and the Web tree shows
-                # the full lineage.
-                parent_task = next(
-                    (
-                        item
-                        for item in current_engagement_agent_runtime(engagement_id).tasks
-                        if item.task_id == parent_id
-                    ),
-                    None,
-                )
-                if parent_task is None:
-                    raise ContractViolation(f"unknown parent agent {parent_id}")
-                parent_registration_events.append(
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="agent_graph.registered",
-                        actor=request.actor_id,
-                        run_id=parent_task.host_run_id,
-                        mission_id=parent_task.mission_id or None,
-                        conversation_id=parent_task.conversation_id or None,
-                        graph_run_id=parent_task.graph_run_id or None,
-                        payload={
-                            "agent_id": parent_id,
-                            "parent_id": parent_task.parent_task_id or "",
-                            "name": parent_task.title or "Supervisor",
-                            "role": parent_task.agent_role,
-                            "worker_kind": parent_task.worker_kind,
-                            "task_id": parent_task.task_id,
-                            "skills": [],
-                            "objective": parent_task.objective,
-                            "status": "running",
-                            "metadata": {"source": "agent_spawn_auto_parent"},
-                        },
-                    )
-                )
-        elif graph.agents:
-            parent_id = graph.roots[0] if graph.roots else graph.agents[0].agent_id
-        agent_id = new_agent_id("subagent")
-        requested_skills = tuple(
-            str(item).strip()
-            for item in request.skills
-            if str(item).strip()
-        )[:5]
-        profile = None
-        if request.profile.strip():
-            effective_profile = next(
-                (
-                    item
-                    for item in effective_subagent_profiles(
-                        _subagent_profile_registry().list(),
-                        active_subagent_profile_config_store,
-                    )
-                    if item.profile_id == request.profile.strip()
-                ),
-                None,
-            )
-            if effective_profile is None:
-                raise ContractViolation(
-                    f"unknown subagent profile {request.profile!r}; "
-                    "list available profiles with tool_detail agent_spawn."
-                )
-            if not effective_profile.enabled:
-                raise ContractViolation(
-                    f"subagent profile {request.profile!r} is disabled in Agent settings; "
-                    "enable it before spawning this specialist."
-                )
-            profile = SubagentProfile(
-                profile_id=effective_profile.profile_id,
-                name=effective_profile.name,
-                description=effective_profile.description,
-                skills=effective_profile.skills,
-                agent_role=effective_profile.agent_role,
-                worker_kind=effective_profile.worker_kind,
-                required_tools=effective_profile.required_tools,
-                max_tool_calls=effective_profile.max_tool_calls,
-                objective_template=effective_profile.objective_template,
-                phases=effective_profile.phases,
-                result_schema=effective_profile.result_schema,
-                max_turns=safe_int(effective_profile.budget.get("max_turns"), default=0),
-                max_total_turns=safe_int(effective_profile.budget.get("max_total_turns"), default=0),
-                max_tokens=safe_int(effective_profile.budget.get("max_tokens"), default=0),
-                max_wall_clock_seconds=_safe_float(effective_profile.budget.get("max_wall_clock_seconds")),
-                max_tool_wall_clock_seconds=_safe_float(effective_profile.budget.get("max_tool_wall_clock_seconds")),
-                ttl_seconds=safe_int(effective_profile.budget.get("ttl_seconds"), default=0),
-            )
-        profile_overrides: dict[str, Any] = {}
-        if profile is not None:
-            profile_overrides = apply_profile_to_spawn(
-                profile,
-                requested_name=request.name,
-                requested_task=request.task,
-                requested_skills=requested_skills,
-                requested_agent_role=request.agent_role,
-                requested_worker_kind=request.worker_kind,
-            )
-        name = str(profile_overrides.get("name") or request.name)
-        task_objective = str(profile_overrides.get("task") or request.task)
-        suggested_profiles: list[str] = []
-        if profile is None:
-            # G40: offer specialist profiles by task keywords (suggestion only,
-            # never a gate).
-            lowered_objective = task_objective.lower()
-            keyword_map = {
-                "subdomain_recon": ("subdomain", "dns", "enumerate", "asset discovery"),
-                "web_surface_prober": ("web", "http", "surface", "probe", "url", "endpoint"),
-                "access_strategy_researcher": ("login", "credential", "access", "auth", "bypass"),
-                "sql_injection_validator": ("sql", "injection", "sqli", "parameter"),
-                "xss_validator": ("xss", "cross-site", "script", "reflected"),
-                "web_access_control_validator": ("idor", "authorization", "access control", "role", "privilege"),
-                "evidence_reviewer": ("evidence", "judge", "review", "verify"),
-                "knowledge_deep_dive": ("knowledge", "rag", "research", "retrieval"),
-            }
-            for profile_id, keywords in keyword_map.items():
-                if any(keyword in lowered_objective for keyword in keywords):
-                    suggested_profiles.append(profile_id)
-        skills = tuple(str(item).strip() for item in profile_overrides.get("skills") or requested_skills)[:5]
-        role = str(profile_overrides.get("agent_role") or request.agent_role)
-        worker_kind = str(profile_overrides.get("worker_kind") or request.worker_kind)
-        spawn_metadata = dict(profile_overrides.get("metadata") or {})
-        if skills:
-            known_skills = {
-                skill.name
-                for skill in active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))
-            }
-            missing_skills = [skill for skill in requested_skills if skill not in known_skills]
-            if missing_skills:
-                raise ContractViolation(
-                    "agent_spawn references unknown or unapproved skills: "
-                    + ", ".join(missing_skills[:5])
-                    + "; list approved skills with skill_search and retry with valid names."
-                )
-            # Profile-suggested skills that are not yet approved are dropped
-            # (with a hint) instead of failing the spawn.
-            skills = tuple(skill for skill in skills if skill in known_skills)
-        role = (
-            role
-            if role in _SUBAGENT_AGENT_ROLES
-            else "web_asset_intelligence"
-        )
-        worker_kind = (
-            worker_kind
-            if worker_kind in _SUBAGENT_WORKER_KINDS
-            else "subagent"
-        )
-        task = task_from_create_request(
-            engagement_id=engagement_id,
-            current_phase="subagent",
-            request=AgentRuntimeTaskCreateRequest(
-                agent_role=role,
-                status="ready",
-                mission_id="",
-                conversation_id=f"session.{engagement_id}.subagent.{agent_id}",
-                graph_run_id="",
-                parent_mission_id="",
-                title=name,
-                objective=task_objective,
-                phase="subagent",
-                worker_kind=worker_kind,
-                parent_task_id=parent_id or None,
-                target_asset_ids=(),
-                host_run_id=None,
-                context_fingerprint="",
-                priority=request.priority,
-                actor_id=request.actor_id,
-                metadata={
-                    "source": "agent_spawn",
-                    "agent_graph_parent": parent_id or "",
-                    "agent_graph_agent_id": agent_id,
-                    "skills": list(skills),
-                    **spawn_metadata,
-                    **({"suggested_profiles": suggested_profiles} if suggested_profiles else {}),
-                    "scope_snapshot_id": request.scope_snapshot_id,
-                    "risk_mode": request.risk_mode,
-                    "inherit_context": request.inherit_context,
-                    "agent_spawned_by": parent_id or "operator",
-                    # 2.4: every spawned child gets its own evidence namespace so
-                    # concurrent subagents never collide and the parent can
-                    # validate the refs a child hands back at agent_finish.
-                    "evidence_namespace": f"subagent:{agent_id}",
-                    **(
-                        {"subagent_result_schema": profile_overrides["result_schema"]}
-                        if profile_overrides.get("result_schema")
-                        else {}
-                    ),
-                },
-            ),
-        )
-        created_event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.task_created",
-            actor=request.actor_id,
-            run_id=task.host_run_id,
-            mission_id=task.mission_id or None,
-            conversation_id=task.conversation_id or None,
-            graph_run_id=task.graph_run_id or None,
-            payload={
-                "task": task.model_dump(mode="json"),
-                "runtime_plan_id": f"agent_graph_spawn_{agent_id}",
-                "source": "agent_spawn",
-            },
-        )
-        registered_event = active_store.append_event(
-            engagement_id,
-            event_type="agent_graph.registered",
-            actor=request.actor_id,
-            run_id=task.host_run_id,
-            mission_id=task.mission_id or None,
-            conversation_id=task.conversation_id or None,
-            graph_run_id=task.graph_run_id or None,
-            payload={
-                "agent_id": agent_id,
-                "parent_id": parent_id or "",
-                "name": name,
-                "role": task.agent_role,
-                "worker_kind": task.worker_kind,
-                "task_id": task.task_id,
-                "skills": list(skills),
-                "objective": task_objective,
-                "scope_snapshot_id": request.scope_snapshot_id,
-                "risk_mode": request.risk_mode,
-                "status": "running",
-                "metadata": {
-                    "source": "agent_spawn",
-                    "inherit_context": request.inherit_context,
-                    "priority": request.priority,
-                    "actor_id": request.actor_id,
-                    "evidence_namespace": f"subagent:{agent_id}",
-                    **spawn_metadata,
-                    **({"suggested_profiles": suggested_profiles} if suggested_profiles else {}),
-                },
-            },
-        )
-        return AgentGraphMutationResponse(
-            engagement_id=engagement_id,
-            event_ids=(
-                *(event.event_id for event in parent_registration_events),
-                created_event.event_id,
-                registered_event.event_id,
-            ),
-            result={
-                "agent_id": agent_id,
-                "task_id": task.task_id,
-                "name": request.name,
-                "parent_id": parent_id or "",
-                "status": "running",
-                **({"suggested_profiles": suggested_profiles} if suggested_profiles else {}),
-            },
-            snapshot=build_agent_graph_snapshot(
-                engagement_id=engagement_id,
-                events=active_store.list_events(engagement_id),
-            ),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-graph/agents/{agent_id}:message",
-        response_model=AgentGraphMutationResponse,
-    )
-    def deliver_engagement_agent_graph_message(
-        engagement_id: str,
-        agent_id: str,
-        request: AgentGraphMessageRequest,
-    ) -> AgentGraphMutationResponse:
-        active_store.get_engagement(engagement_id)
-        graph = build_agent_graph_snapshot(
-            engagement_id=engagement_id,
-            events=active_store.list_events(engagement_id),
-        )
-        target = next((agent for agent in graph.agents if agent.agent_id == agent_id), None)
-        if target is None:
-            raise ContractViolation(f"unknown target agent {agent_id}")
-        if request.target_agent_id and request.target_agent_id != agent_id:
-            raise ContractViolation("target_agent_id must match the endpoint agent_id")
-        message_id = new_message_id()
-        delivered_event = active_store.append_event(
-            engagement_id,
-            event_type="agent_graph.message_delivered",
-            actor=request.actor_id,
-            run_id="",
-            mission_id=None,
-            conversation_id=_task_conversation_id_for_agent(engagement_id, target.task_id or target.agent_id),
-            graph_run_id=None,
-            payload={
-                "message_id": message_id,
-                "target_agent_id": target.agent_id,
-                "from_agent_id": request.from_agent_id,
-                "message_type": request.message_type,
-                "priority": request.priority,
-                "content": request.message,
-            },
-        )
-        wake_events = _deliver_agent_inbox(
-            engagement_id=engagement_id,
-            agent_id=target.agent_id,
-            task_id=target.task_id or target.agent_id,
-            pending_messages=target.pending_message_count + 1,
-            inbox_text=_agent_inbox_text(graph, target.agent_id, message_id, request.from_agent_id, request.message_type, request.message),
-            message_ids=(
-                *(
-                    message.message_id
-                    for message in graph.messages
-                    if message.target_agent_id == target.agent_id
-                    and message.consumed_at is None
-                ),
-                message_id,
-            ),
-            actor_id=request.actor_id,
-        )
-        return AgentGraphMutationResponse(
-            engagement_id=engagement_id,
-            event_ids=tuple(event.event_id for event in (delivered_event, *wake_events)),
-            result={
-                "message_id": message_id,
-                "target_agent_id": target.agent_id,
-                "from_agent_id": request.from_agent_id,
-                "delivery_status": "delivered",
-                "woke_parked_agent": bool(wake_events),
-            },
-            snapshot=build_agent_graph_snapshot(
-                engagement_id=engagement_id,
-                events=active_store.list_events(engagement_id),
-            ),
-        )
 
-    @app.post("/engagements/{engagement_id}/agent-graph/agents/{agent_id}:ack")
-    def ack_engagement_agent_graph_messages(
-        engagement_id: str,
-        agent_id: str,
-        request: AgentGraphAckRequest,
-    ) -> dict[str, object]:
-        active_store.get_engagement(engagement_id)
-        graph = build_agent_graph_snapshot(
-            engagement_id=engagement_id,
-            events=active_store.list_events(engagement_id),
-        )
-        agent = next((item for item in graph.agents if item.agent_id == agent_id), None)
-        if agent is None:
-            raise ContractViolation(f"unknown agent {agent_id}")
-        requested = set(request.message_ids)
-        acked: list[str] = []
-        events: list[AgentEvent] = []
-        for message in graph.messages:
-            if (
-                message.message_id in requested
-                and message.target_agent_id == agent_id
-                and message.consumed_at is None
-            ):
-                events.append(
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="agent_graph.message_consumed",
-                        actor=request.actor_id,
-                        run_id="",
-                        payload={
-                            "message_id": message.message_id,
-                            "target_agent_id": agent_id,
-                        },
-                    )
-                )
-                acked.append(message.message_id)
-        return {
-            "engagement_id": engagement_id,
-            "agent_id": agent_id,
-            "acked_message_ids": acked,
-            "event_ids": [event.event_id for event in events],
-        }
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-graph/agents/{agent_id}:wait",
-        response_model=AgentGraphMutationResponse,
-    )
-    def wait_engagement_agent_graph_agent(
-        engagement_id: str,
-        agent_id: str,
-        request: AgentGraphWaitRequest,
-    ) -> AgentGraphMutationResponse:
-        active_store.get_engagement(engagement_id)
-        graph = build_agent_graph_snapshot(
-            engagement_id=engagement_id,
-            events=active_store.list_events(engagement_id),
-        )
-        agent = next((item for item in graph.agents if item.agent_id == agent_id), None)
-        if agent is None:
-            raise ContractViolation(f"unknown agent {agent_id}")
-        task = next(
-            (
-                item
-                for item in current_engagement_agent_runtime(engagement_id).tasks
-                if item.task_id == (agent.task_id or agent.agent_id)
-            ),
-            None,
-        )
-        pending_messages = tuple(
-            message
-            for message in graph.messages
-            if message.target_agent_id == agent_id and message.consumed_at is None
-        )
-        events: list[AgentEvent] = []
-        wait_outcome = "timeout"
-        if pending_messages:
-            wait_outcome = "message_arrived"
-            for message in pending_messages:
-                events.append(
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="agent_graph.message_consumed",
-                        actor=request.actor_id,
-                        run_id="",
-                        payload={
-                            "message_id": message.message_id,
-                            "target_agent_id": agent_id,
-                        },
-                    )
-                )
-            if task is not None and task.status == "waiting_agent":
-                # Messages are consumed and returned directly to the running
-                # model turn; only a task that is somehow already parked needs
-                # waking (no extra interrupt for the normal running case).
-                events.extend(
-                    _deliver_agent_inbox(
-                        engagement_id=engagement_id,
-                        agent_id=agent_id,
-                        task_id=agent.task_id or agent.agent_id,
-                        pending_messages=0,
-                        inbox_text="",
-                        actor_id=request.actor_id,
-                    )
-                )
-        else:
-            wait_outcome = "waiting"
-            if task is not None and task.status != "waiting_agent":
-                events.append(
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="agent_runtime.task_updated",
-                        actor=request.actor_id,
-                        run_id=task.host_run_id,
-                        payload={
-                            "task_id": task.task_id,
-                            "update": {
-                                "status": "waiting_agent",
-                                "next_action": "Agent is parked waiting for messages from other agents.",
-                                "blockers": [],
-                                "evidence_refs": [],
-                                "summary": str(request.reason or "Agent parked waiting for messages."),
-                                "metadata": {
-                                    "agent_wait_state": "parked",
-                                    "agent_wait_reason": str(request.reason or ""),
-                                    "agent_wait_timeout_seconds": request.timeout_seconds,
-                                    "agent_pending_messages": 0,
-                                    "agent_inbox_messages": [],
-                                },
-                            },
-                        },
-                    )
-                )
-        return AgentGraphMutationResponse(
-            engagement_id=engagement_id,
-            event_ids=tuple(event.event_id for event in events),
-            result={
-                "agent_id": agent_id,
-                "wait_outcome": wait_outcome,
-                "pending_messages": [
-                    {
-                        "message_id": message.message_id,
-                        "from_agent_id": message.from_agent_id,
-                        "message_type": message.message_type,
-                        "priority": message.priority,
-                        "content": message.content,
-                    }
-                    for message in pending_messages
-                ],
-                "reason": request.reason,
-            },
-            snapshot=build_agent_graph_snapshot(
-                engagement_id=engagement_id,
-                events=active_store.list_events(engagement_id),
-            ),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-graph/agents/{agent_id}:finish",
-        response_model=AgentGraphMutationResponse,
-    )
-    def finish_engagement_agent_graph_agent(
-        engagement_id: str,
-        agent_id: str,
-        request: AgentGraphFinishRequest,
-    ) -> AgentGraphMutationResponse:
-        active_store.get_engagement(engagement_id)
-        graph = build_agent_graph_snapshot(
-            engagement_id=engagement_id,
-            events=active_store.list_events(engagement_id),
-        )
-        agent = next((item for item in graph.agents if item.agent_id == agent_id), None)
-        if agent is None:
-            raise ContractViolation(f"unknown agent {agent_id}")
-        if agent.parent_id is None and request.report_to_parent:
-            raise ContractViolation("root agents cannot report to a parent; finish the task normally")
-        # 2.2 structured completion contract: if the spawning profile defined a
-        # result_schema, validate the finish payload before accepting it.
-        agent_task = next(
-            (
-                item
-                for item in current_engagement_agent_runtime(engagement_id).tasks
-                if item.task_id == agent.task_id
-            ),
-            None,
-        )
-        result_schema = (agent_task.metadata or {}).get("subagent_result_schema") if agent_task is not None else None
-        if isinstance(result_schema, dict) and result_schema:
-            contract_errors = _validate_subagent_result_contract(
-                result_schema,
-                result_summary=request.result_summary,
-                findings=request.findings,
-                final_recommendations=request.final_recommendations,
-            )
-            if contract_errors:
-                raise StarletteHTTPException(
-                    status_code=422,
-                    detail={
-                        "contract_errors": contract_errors,
-                        "agent_id": agent.agent_id,
-                        "message": "Subagent completion does not satisfy the profile result contract; fix the payload and retry.",
-                    },
-                )
-        # 2.4: evidence refs handed back must live in the child's own evidence
-        # namespace (set at spawn), so one subagent can never inject another
-        # agent's refs into the parent's accepted evidence set.
-        evidence_namespace = str((agent_task.metadata or {}).get("evidence_namespace") or "") if agent_task is not None else ""
-        if request.evidence_refs:
-            if not evidence_namespace:
-                raise StarletteHTTPException(
-                    status_code=422,
-                    detail={
-                        "agent_id": agent.agent_id,
-                        "message": "This agent has no evidence namespace; agent_finish cannot hand over evidence_refs.",
-                    },
-                )
-            invalid_refs = [
-                ref
-                for ref in request.evidence_refs
-                if not str(ref).startswith(f"{evidence_namespace}:")
-            ]
-            if invalid_refs:
-                raise StarletteHTTPException(
-                    status_code=422,
-                    detail={
-                        "agent_id": agent.agent_id,
-                        "evidence_namespace": evidence_namespace,
-                        "invalid_refs": invalid_refs[:16],
-                        "message": "agent_finish evidence_refs must stay inside the child evidence namespace.",
-                    },
-                )
-        completion_message_id = new_message_id()
-        completion_event = active_store.append_event(
-            engagement_id,
-            event_type="agent_graph.completed",
-            actor=request.actor_id,
-            run_id="",
-            mission_id=None,
-            conversation_id=_task_conversation_id_for_agent(engagement_id, agent.task_id or agent.agent_id),
-            graph_run_id=None,
-            payload={
-                "agent_id": agent.agent_id,
-                "task_id": agent.task_id or agent.agent_id,
-                "message_id": completion_message_id,
-                "success": request.success,
-                "result_summary": request.result_summary,
-                "findings": list(request.findings),
-                "final_recommendations": list(request.final_recommendations),
-                "report_to_parent": request.report_to_parent,
-                "evidence_refs": list(request.evidence_refs),
-                "accept_evidence": request.accept_evidence,
-            },
-        )
-        events: list[AgentEvent] = [completion_event]
-        if request.report_to_parent and agent.parent_id:
-            parent = next((item for item in graph.agents if item.agent_id == agent.parent_id), None)
-            if parent is not None:
-                report_lines = [
-                    f"== Completion report from {agent.name} ({agent.agent_id}) ==",
-                    f"Status: {'SUCCESS' if request.success else 'FAILED'}",
-                    "",
-                    "Summary:",
-                    request.result_summary,
-                ]
-                if request.findings:
-                    report_lines.append("")
-                    report_lines.append("Findings:")
-                    report_lines.extend(f"- {item}" for item in request.findings)
-                if request.final_recommendations:
-                    report_lines.append("")
-                    report_lines.append("Recommendations:")
-                    report_lines.extend(f"- {item}" for item in request.final_recommendations)
-                if request.evidence_refs:
-                    report_lines.append("")
-                    report_lines.append("Evidence refs (child namespace):")
-                    report_lines.extend(f"- {item}" for item in request.evidence_refs)
-                    if request.accept_evidence:
-                        report_lines.append("")
-                        report_lines.append(
-                            "These refs were accepted into the parent's agent_child_evidence_refs "
-                            "ledger under this child's id; cite them directly in your report."
-                        )
-                if not request.success:
-                    report_lines.append("")
-                    report_lines.append(
-                        "System suggestion: options are (a) retry with adjusted parameters/hypothesis, "
-                        "(b) fork this child as a new branch, or (c) redistribute the subtask to another "
-                        "specialist. Review the failure before repeating identical work."
-                    )
-                # The agent_graph.completed projection already delivers exactly
-                # one completion message to the parent's inbox; writing another
-                # message_delivered here duplicated the report and inflated the
-                # pending counter.  Only wake/queue the parent inbox here.
-                events.extend(
-                    _deliver_agent_inbox(
-                        engagement_id=engagement_id,
-                        agent_id=parent.agent_id,
-                        task_id=parent.task_id or parent.agent_id,
-                        pending_messages=parent.pending_message_count + 1,
-                        inbox_text=_agent_inbox_text(
-                            graph,
-                            parent.agent_id,
-                            completion_message_id,
-                            agent.agent_id,
-                            "completion",
-                            "\n".join(report_lines),
-                        ),
-                        message_ids=(
-                            *(
-                                message.message_id
-                                for message in graph.messages
-                                if message.target_agent_id == parent.agent_id
-                                and message.consumed_at is None
-                            ),
-                            completion_message_id,
-                        ),
-                        actor_id=request.actor_id,
-                    )
-                )
-                # 2.4: accept the child's evidence into the parent's ledger.
-                # The projection merges agent_child_evidence_append against the
-                # latest parent task, so concurrent children never clobber each
-                # other's accepted refs.
-                if request.evidence_refs and request.accept_evidence:
-                    parent_task = next(
-                        (
-                            item
-                            for item in current_engagement_agent_runtime(engagement_id).tasks
-                            if item.task_id == (parent.task_id or parent.agent_id)
-                        ),
-                        None,
-                    )
-                    if parent_task is not None:
-                        events.append(
-                            active_store.append_event(
-                                engagement_id,
-                                event_type="agent_runtime.task_updated",
-                                actor=request.actor_id,
-                                run_id=parent_task.host_run_id,
-                                payload={
-                                    "task_id": parent_task.task_id,
-                                    "update": {
-                                        "status": parent_task.status,
-                                        "next_action": parent_task.next_action,
-                                        "blockers": list(parent_task.blockers),
-                                        "evidence_refs": list(parent_task.evidence_refs),
-                                        "summary": str(parent_task.metadata.get("summary") or ""),
-                                        "metadata": {
-                                            "agent_child_evidence_append": {
-                                                agent.agent_id: list(request.evidence_refs)
-                                            },
-                                        },
-                                    },
-                                },
-                            )
-                        )
-                        # 2.6: first-class result acceptance audit event so the
-                        # Agent timeline and consistency checks can observe
-                        # which child evidence the parent accepted/merged.
-                        events.append(
-                            active_store.append_event(
-                                engagement_id,
-                                event_type="agent_graph.evidence_accepted",
-                                actor=request.actor_id,
-                                run_id=parent_task.host_run_id,
-                                conversation_id=parent_task.conversation_id or None,
-                                payload={
-                                    "parent_agent_id": parent.agent_id,
-                                    "parent_task_id": parent_task.task_id,
-                                    "child_agent_id": agent.agent_id,
-                                    "child_task_id": agent.task_id or agent.agent_id,
-                                    "evidence_refs": list(request.evidence_refs),
-                                    "accepted": True,
-                                },
-                            )
-                        )
-        return AgentGraphMutationResponse(
-            engagement_id=engagement_id,
-            event_ids=tuple(event.event_id for event in events),
-            result={
-                "agent_id": agent.agent_id,
-                "completed": True,
-                "parent_notified": request.report_to_parent and bool(agent.parent_id),
-                "summary": request.result_summary,
-                "findings_count": len(request.findings),
-                "evidence_accepted_count": (
-                    len(request.evidence_refs)
-                    if request.evidence_refs and request.accept_evidence
-                    else 0
-                ),
-            },
-            snapshot=build_agent_graph_snapshot(
-                engagement_id=engagement_id,
-                events=active_store.list_events(engagement_id),
-            ),
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-graph/agents/{agent_id}:stop",
-        response_model=AgentGraphMutationResponse,
-    )
-    def stop_engagement_agent_graph_agent(
-        engagement_id: str,
-        agent_id: str,
-        request: AgentGraphStopRequest,
-    ) -> AgentGraphMutationResponse:
-        active_store.get_engagement(engagement_id)
-        graph = build_agent_graph_snapshot(
-            engagement_id=engagement_id,
-            events=active_store.list_events(engagement_id),
-        )
-        agent = next((item for item in graph.agents if item.agent_id == agent_id), None)
-        if agent is None:
-            raise ContractViolation(f"unknown agent {agent_id}")
-        stop_event = active_store.append_event(
-            engagement_id,
-            event_type="agent_graph.stopped",
-            actor=request.actor_id,
-            run_id="",
-            payload={
-                "agent_id": agent_id,
-                "cascade": request.cascade,
-                "reason": request.reason,
-            },
-        )
-        events: list[AgentEvent] = [stop_event]
-        target_ids = [agent_id]
-        if request.cascade:
-            target_ids = [
-                item.agent_id
-                for item in graph.agents
-                if item.agent_id == agent_id or _agent_is_descendant(graph, agent_id, item.agent_id)
-            ]
-        for target_id in target_ids:
-            target = next((item for item in graph.agents if item.agent_id == target_id), None)
-            if target is None:
-                continue
-            task = next(
-                (
-                    item
-                    for item in current_engagement_agent_runtime(engagement_id).tasks
-                    if item.task_id == (target.task_id or target.agent_id)
-                ),
-                None,
-            )
-            if task is None or task.status in {"completed", "cancelled"}:
-                continue
-            events.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.task_updated",
-                    actor=request.actor_id,
-                    run_id=task.host_run_id,
-                    payload={
-                        "task_id": task.task_id,
-                        "update": {
-                            "status": "cancelled",
-                            "next_action": "Agent was stopped by another agent or the operator.",
-                            "blockers": ["agent_stopped"],
-                            "evidence_refs": [],
-                            "summary": str(request.reason or "Agent subtree stopped."),
-                            "metadata": {"agent_stop_reason": request.reason or "", "agent_stop_cascade": request.cascade},
-                        },
-                    },
-                )
-            )
-            if task.status == "running" and task.lease is not None and task.lease.status == "active":
-                signal_agent_task_interrupt(
-                    engagement_id,
-                    task.task_id,
-                    reason="agent_stop",
-                )
-        return AgentGraphMutationResponse(
-            engagement_id=engagement_id,
-            event_ids=tuple(event.event_id for event in events),
-            result={
-                "agent_id": agent_id,
-                "stopped": True,
-                "cascade": request.cascade,
-                "stopped_ids": target_ids,
-            },
-            snapshot=build_agent_graph_snapshot(
-                engagement_id=engagement_id,
-                events=active_store.list_events(engagement_id),
-            ),
-        )
 
     @app.post("/interactions:start", response_model=InteractionStartResponse)
     def start_interaction(request: InteractionStartRequest) -> InteractionStartResponse:
@@ -6549,119 +5457,10 @@ def create_app(
             ],
         }
 
-    @app.get("/engagements/{engagement_id}/attack-chains")
-    def list_engagement_attack_chains(engagement_id: str) -> dict[str, object]:
-        active_store.get_engagement(engagement_id)
-        chains = build_attack_chains_from_events(
-            engagement_id=engagement_id,
-            events=active_store.list_events(engagement_id),
-        )
-        return {
-            "engagement_id": engagement_id,
-            "chains": [chain.model_dump(mode="json") for chain in chains],
-        }
 
-    @app.post("/engagements/{engagement_id}/attack-chains:materialize")
-    def materialize_engagement_attack_chains(
-        engagement_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-    ) -> dict[str, object]:
-        active_store.get_engagement(engagement_id)
-        events = materialize_attack_chains(
-            active_store,
-            engagement_id,
-            actor_id=actor_id,
-        )
-        return {
-            "engagement_id": engagement_id,
-            "created_event_count": len(events),
-            "chains": [
-                chain.model_dump(mode="json")
-                for chain in build_attack_chains_from_events(
-                    engagement_id=engagement_id,
-                    events=active_store.list_events(engagement_id),
-                )
-            ],
-        }
 
-    @app.post("/engagements/{engagement_id}/attack-chains:orchestrate")
-    def orchestrate_engagement_attack_chains(
-        engagement_id: str,
-        actor_id: str = Query(default="attack_chain_orchestrator", min_length=1, max_length=120),
-    ) -> dict[str, object]:
-        active_store.get_engagement(engagement_id)
-        events = orchestrate_attack_chains(
-            active_store,
-            engagement_id,
-            actor_id=actor_id,
-        )
-        return {
-            "engagement_id": engagement_id,
-            "event_count": len(events),
-            "chains": [
-                chain.model_dump(mode="json")
-                for chain in build_attack_chains_from_events(
-                    engagement_id=engagement_id,
-                    events=active_store.list_events(engagement_id),
-                )
-            ],
-        }
 
-    @app.post("/engagements/{engagement_id}/attack-chains/{chain_id}:advance-step")
-    def advance_engagement_attack_chain_step(
-        engagement_id: str,
-        chain_id: str,
-        request: AttackChainAdvanceRequest,
-    ) -> dict[str, object]:
-        active_store.get_engagement(engagement_id)
-        try:
-            chain, events = advance_attack_chain_execution(
-                active_store,
-                engagement_id,
-                chain_id,
-                request,
-            )
-        except ValueError as exc:
-            raise ContractViolation(str(exc)) from exc
-        return {
-            "engagement_id": engagement_id,
-            "chain": chain.model_dump(mode="json"),
-            "event_ids": [event.event_id for event in events],
-        }
 
-    @app.post("/engagements/{engagement_id}/attack-chains/{chain_id}:rollback")
-    def rollback_engagement_attack_chain(
-        engagement_id: str,
-        chain_id: str,
-        request: AttackChainRollbackRequest,
-    ) -> dict[str, object]:
-        active_store.get_engagement(engagement_id)
-        chains = build_attack_chains_from_events(
-            engagement_id=engagement_id,
-            events=active_store.list_events(engagement_id),
-        )
-        chain = next(
-            (item for item in chains if item.chain_id == chain_id),
-            None,
-        )
-        if chain is None:
-            raise ContractViolation("attack chain not found")
-        rolled = rollback_attack_chain(chain, note=request.note)
-        event = active_store.append_event(
-            engagement_id,
-            event_type="attack_chain.rolled_back",
-            actor=request.actor_id,
-            payload={
-                "chain_id": chain_id,
-                "chain": rolled.model_dump(mode="json"),
-                "note": request.note,
-            },
-        )
-        return {
-            "engagement_id": engagement_id,
-            "chain": rolled.model_dump(mode="json"),
-            "event_id": event.event_id,
-        }
 
     def _deliver_agent_inbox(
         *,
@@ -10667,53 +9466,7 @@ def create_app(
         except Exception as exc:  # noqa: BLE001 - surface expand failure to operator.
             raise StarletteHTTPException(status_code=502, detail=f"{type(exc).__name__}: {exc}")
 
-    @app.post(
-        "/engagements/{engagement_id}/attack-chains/{chain_id}:publish-artifact",
-        response_model=HostRunRecord,
-    )
-    def publish_chain_artifact(
-        engagement_id: str,
-        chain_id: str,
-        request: ChainArtifactPublishRequest,
-    ) -> HostRunRecord:
-        active_store.get_engagement(engagement_id)
-        return active_host_scheduler.publish_chain_artifact(
-            engagement_id,
-            chain_id,
-            source_asset_id=request.asset_id,
-            artifact=request.artifact,
-            actor=request.actor_id,
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/attack-chains/{chain_id}:advance",
-        response_model=ChainAdvanceResponse,
-    )
-    def advance_attack_chain(
-        engagement_id: str,
-        chain_id: str,
-        request: AssetIdsRequest,
-    ) -> ChainAdvanceResponse:
-        active_store.get_engagement(engagement_id)
-        started = active_host_scheduler.advance_chain(
-            engagement_id,
-            chain_id,
-            actor=request.actor_id,
-        )
-        if started is None:
-            return ChainAdvanceResponse(
-                engagement_id=engagement_id,
-                chain_id=chain_id,
-                status="idle",
-                message="No prepared next step; earlier steps may still be running.",
-            )
-        return ChainAdvanceResponse(
-            engagement_id=engagement_id,
-            chain_id=chain_id,
-            started_run_id=started.run_id,
-            status=started.status.value,
-            message="Chain advanced to the next prepared step.",
-        )
 
     @app.post("/engagements/{engagement_id}/assets:approve", response_model=AssetApprovalResponse)
     def approve_assets(engagement_id: str, request: AssetIdsRequest) -> AssetApprovalResponse:
@@ -11064,213 +9817,11 @@ def create_app(
         except WebSocketDisconnect:
             return
 
-    @app.get("/engagements/{engagement_id}/agent-actions", response_model=AgentActionCandidateListResponse)
-    def list_agent_action_candidates(engagement_id: str) -> AgentActionCandidateListResponse:
-        active_store.get_engagement(engagement_id)
-        candidates = _actionable_agent_action_candidates(
-            engagement_id,
-            collect_agent_action_candidates(active_store.list_events(engagement_id)),
-            host_runs=active_store.list_host_runs(engagement_id),
-            runtime_snapshot_builder=current_engagement_agent_runtime,
-        )
-        return AgentActionCandidateListResponse(
-            engagement_id=engagement_id,
-            candidates=candidates,
-            metrics={
-                "total": len(candidates),
-                "awaiting_user": sum(
-                    1 for candidate in candidates if candidate.status is AgentActionCandidateStatus.AWAITING_USER
-                ),
-                "ready_for_retry": sum(
-                    1 for candidate in candidates if candidate.status is AgentActionCandidateStatus.READY_FOR_RETRY
-                ),
-                "auto_retry_eligible": sum(1 for candidate in candidates if candidate.auto_retry_eligible),
-                "rejected": sum(1 for candidate in candidates if candidate.status is AgentActionCandidateStatus.REJECTED),
-                "completed": sum(1 for candidate in candidates if candidate.status is AgentActionCandidateStatus.COMPLETED),
-            },
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-actions/{action_id}:approve",
-        response_model=AgentActionCandidateMutationResponse,
-    )
-    def approve_agent_action_candidate(
-        engagement_id: str,
-        action_id: str,
-        request: AgentActionDecisionRequest,
-    ) -> AgentActionCandidateMutationResponse:
-        candidate, event = _decide_agent_action_candidate(
-            store=active_store,
-            engagement_id=engagement_id,
-            action_id=action_id,
-            decision="approve",
-            actor_id=request.actor_id,
-            reason=request.reason,
-        )
-        return AgentActionCandidateMutationResponse(engagement_id=engagement_id, candidate=candidate, event=event)
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-actions/{action_id}:reject",
-        response_model=AgentActionCandidateMutationResponse,
-    )
-    def reject_agent_action_candidate(
-        engagement_id: str,
-        action_id: str,
-        request: AgentActionDecisionRequest,
-    ) -> AgentActionCandidateMutationResponse:
-        candidate, event = _decide_agent_action_candidate(
-            store=active_store,
-            engagement_id=engagement_id,
-            action_id=action_id,
-            decision="reject",
-            actor_id=request.actor_id,
-            reason=request.reason,
-        )
-        return AgentActionCandidateMutationResponse(engagement_id=engagement_id, candidate=candidate, event=event)
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-actions/{action_id}:complete",
-        response_model=AgentActionCandidateMutationResponse,
-    )
-    def complete_agent_action_candidate(
-        engagement_id: str,
-        action_id: str,
-        request: AgentActionDecisionRequest,
-    ) -> AgentActionCandidateMutationResponse:
-        candidate, event = _decide_agent_action_candidate(
-            store=active_store,
-            engagement_id=engagement_id,
-            action_id=action_id,
-            decision="complete",
-            actor_id=request.actor_id,
-            reason=request.reason,
-        )
-        return AgentActionCandidateMutationResponse(engagement_id=engagement_id, candidate=candidate, event=event)
 
-    @app.get(
-        "/engagements/{engagement_id}/agent-actions/{action_id}/retry-preview",
-        response_model=AgentActionRetryPreviewResponse,
-    )
-    def preview_agent_action_retry(engagement_id: str, action_id: str) -> AgentActionRetryPreviewResponse:
-        return _build_agent_action_retry_preview(active_store, engagement_id, action_id)
 
-    @app.post(
-        "/engagements/{engagement_id}/agent-actions/{action_id}:retry",
-        response_model=AgentActionRetryResponse,
-    )
-    def execute_agent_action_retry(
-        engagement_id: str,
-        action_id: str,
-        request: AgentActionRetryRequest,
-    ) -> AgentActionRetryResponse:
-        preview = _build_agent_action_retry_preview(active_store, engagement_id, action_id)
-        if not preview.ready:
-            raise ContractViolation("retry preview is not ready: " + "; ".join(preview.blockers))
-        execution_profile = preview.profile.model_copy(update={"dry_run": False})
-        assets = tuple(active_store.get_asset(engagement_id, asset_id) for asset_id in preview.asset_ids)
-        agent_context = _build_agent_context_response(
-            engagement_id,
-            AgentContextRequest(
-                agent_role="web_asset_intelligence",
-                asset_ids=preview.asset_ids,
-                explicit_goal=f"Execute operator-approved safe retry for Agent Action {action_id}",
-                include_untrusted_knowledge=True,
-                include_expired_knowledge=False,
-            ),
-            store=active_store,
-            model_config_store=active_model_config_store,
-            skill_registry=active_skill_registry,
-            knowledge_registry=active_knowledge_registry,
-            knowledge_sql_store=active_knowledge_sql_store,
-            knowledge_embedding_provider=active_knowledge_embedding_provider,
-            knowledge_catalog_store=active_knowledge_catalog_store,
-            tools_path=active_settings.tools_path,
-            mcp_servers_path=active_mcp_connector_store.catalog_path(),
-        )
-        probe_run = WebSurfaceProbeWorker(
-            runner=LocalWebSurfaceCommandRunner(),
-            artifact_store=WebSurfaceArtifactStore(),
-        ).run(
-            assets,
-            profile=execution_profile,
-            agent_context=agent_context.model_dump(mode="json"),
-        )
-        assessed_asset_ids = _successful_web_surface_asset_ids(probe_run)
-        assessment, assessment_event = _record_web_surface_probe_assessment(
-            store=active_store,
-            engagement_id=engagement_id,
-            requested_asset_ids=preview.asset_ids,
-            assessed_asset_ids=assessed_asset_ids,
-            probe_run=probe_run,
-            agent_context=agent_context,
-            actor=request.actor_id,
-            extra_payload={
-                "source": "agent_action_retry",
-                "action_id": action_id,
-                "source_plan_id": preview.candidate.source_plan_id,
-                "retry_preview_ready": preview.ready,
-            },
-        )
-        _append_web_repair_action_candidates(
-            store=active_store,
-            engagement_id=engagement_id,
-            actor="agent_retry_planner",
-            probe_run=probe_run,
-        )
-        retry_event = active_store.append_event(
-            engagement_id,
-            event_type="agent_action.retry_executed",
-            actor=request.actor_id,
-            run_id=probe_run.run_id,
-            payload={
-                "schema_version": "netsec.agent_action_retry/1",
-                "action_id": action_id,
-                "source_plan_id": preview.candidate.source_plan_id,
-                "probe_run_id": probe_run.run_id,
-                "outcome": "succeeded" if not probe_run.command_failures else "degraded",
-                "assessed_asset_ids": list(assessed_asset_ids),
-                "planned_command_count": len(probe_run.planned_commands),
-                "command_result_count": len(probe_run.command_results),
-                "command_failure_count": len(probe_run.command_failures),
-                "evidence_ref_count": len(probe_run.evidence_refs),
-                "repair_plan": probe_run.repair_plan.model_dump(mode="json") if probe_run.repair_plan else None,
-                "reason": request.reason,
-            },
-        )
-        completed_candidate, completion_event = _decide_agent_action_candidate(
-            store=active_store,
-            engagement_id=engagement_id,
-            action_id=action_id,
-            decision="complete",
-            actor_id=request.actor_id,
-            reason=request.reason or f"Safe retry executed with outcome {retry_event.payload['outcome']}.",
-        )
-        if probe_run.evidence_refs:
-            try:
-                _distill_skill_draft_from_web_assessment(
-                    engagement_id,
-                    actor_id="skill_auto_distiller",
-                    name=None,
-                    title=None,
-                    source_run_id=probe_run.run_id,
-                    success_level="l3_candidate" if probe_run.candidate_findings else "stage1_candidate",
-                    include_host_runs=False,
-                    event_type_prefix="skill.auto_draft",
-                )
-            except ContractViolation:
-                pass
-        return AgentActionRetryResponse(
-            engagement_id=engagement_id,
-            action_id=action_id,
-            candidate=completed_candidate,
-            preview=preview,
-            run=probe_run,
-            web_surface=assessment.web_surface,
-            relations=assessment.relations,
-            assessment_event=assessment_event,
-            retry_event=retry_event,
-            completion_event=completion_event,
-        )
 
     @app.get("/engagements/{engagement_id}/evidence", response_model=EvidenceListResponse)
     def list_evidence(engagement_id: str) -> EvidenceListResponse:
@@ -11299,98 +9850,8 @@ def create_app(
             "entries": _build_evidence_material_index(engagement_id),
         }
 
-    @app.get("/engagements/{engagement_id}/host-runs/evidence-syncs", response_model=HostRunEvidenceSyncListResponse)
-    def list_host_evidence_syncs(engagement_id: str, run_id: str | None = None) -> HostRunEvidenceSyncListResponse:
-        active_store.get_engagement(engagement_id)
-        syncs = collect_host_run_evidence_sync_records(active_store.list_events(engagement_id))
-        if run_id:
-            syncs = tuple(sync for sync in syncs if sync.run_id == run_id)
-        latest_sync = syncs[0] if syncs else None
-        return HostRunEvidenceSyncListResponse(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            syncs=syncs,
-            latest_sync=latest_sync,
-            metrics={
-                "sync_count": len(syncs),
-                "run_count": len({sync.run_id for sync in syncs}),
-                "evidence_ref_count": sum(sync.evidence_ref_count for sync in syncs),
-                "artifact_count": sum(sync.artifact_count for sync in syncs),
-                "raw_artifact_count": sum(sync.raw_artifact_count for sync in syncs),
-                "support_artifact_count": sum(sync.support_artifact_count for sync in syncs),
-                "latest_sync_at": latest_sync.synced_at.isoformat() if latest_sync else "",
-            },
-        )
 
-    @app.get(
-        "/engagements/{engagement_id}/host-runs/evidence-syncs/{sync_id}",
-        response_model=HostRunEvidenceSyncResponse,
-    )
-    def get_host_evidence_sync(engagement_id: str, sync_id: str) -> HostRunEvidenceSyncResponse:
-        active_store.get_engagement(engagement_id)
-        events = active_store.list_events(engagement_id)
-        sync = find_host_run_evidence_sync_record(events, sync_id)
-        if sync is None:
-            raise ContractViolation(f"unknown host evidence sync {sync_id}")
-        event = find_host_run_evidence_sync_event(events, sync_id)
-        if event is None:
-            raise ContractViolation(f"host evidence sync {sync_id} is missing its source event")
-        record = active_store.get_host_run(engagement_id, sync.run_id)
-        try:
-            recovery = build_host_run_recovery_response(engagement_id, record, events=events)
-        except ValueError as exc:
-            raise ContractViolation(str(exc)) from exc
-        return HostRunEvidenceSyncResponse(
-            engagement_id=engagement_id,
-            host_run=record,
-            recovery=recovery,
-            sync=sync,
-            event=event,
-        )
 
-    @app.post("/engagements/{engagement_id}/host-runs/{run_id}:run-capability-probes", response_model=dict)
-    def run_host_run_capability_probes(
-        engagement_id: str,
-        run_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-        force: bool = Query(False),
-    ) -> dict:
-        """Run bounded system-side class probes (weak_session / dom_xss /
-        setup_unauth) against the host run's channels and append their
-        evidence into the engagement event stream for report confirmation."""
-        host_run = active_store.get_host_run(engagement_id, run_id)
-        events = tuple(store.list_events(engagement_id))
-        probed, appended = _host_run_capability_probe_pass(
-            store=active_store,
-            engagement_id=engagement_id,
-            host_run=host_run,
-            events=events,
-            actor_id=actor_id,
-            force=force,
-        )
-        channels = _host_stage_attack_channels(host_run, events, store=active_store)
-        return {
-            "engagement_id": engagement_id,
-            "run_id": run_id,
-            "probed": probed,
-            "appended_event_count": len(appended),
-            "appended_event_ids": [ev.event_id for ev in appended],
-            "debug": {
-                "channel_count": len(channels),
-                "channels": [
-                    {
-                        "finding_id": ch.get("finding_id"),
-                        "title": str(ch.get("title"))[:80],
-                        "category": ch.get("category"),
-                        "url": ch.get("url"),
-                    }
-                    for ch in channels[:30]
-                ],
-                "credentials": list(discover_credentials(events))[:3],
-                "cookie_jars": list(discover_cookie_jars(events))[:8],
-                "base_url": str(getattr(getattr(host_run, "handoff", None), "target", None) and host_run.handoff.target.url or ""),
-            },
-        }
 
     @app.get("/engagements/{engagement_id}/web-assessment", response_model=WebAssessmentResponse)
     def get_web_assessment(engagement_id: str) -> WebAssessmentResponse:
@@ -12401,326 +10862,13 @@ def create_app(
             canary=record.model_dump(mode="json"),
         )
 
-    @app.get("/engagements/{engagement_id}/web-traffic/exchanges")
-    def list_web_traffic_exchanges(
-        engagement_id: str,
-        limit: int = Query(default=50, ge=1, le=300),
-    ) -> dict[str, Any]:
-        active_store.get_engagement(engagement_id)
-        exchanges = tuple(
-            exchange.to_dict()
-            for exchange in http_exchange_store.list(engagement_id, limit=limit)
-        )
-        return {
-            "engagement_id": engagement_id,
-            "exchanges": exchanges,
-            "count": len(exchanges),
-        }
 
-    @app.post(
-        "/engagements/{engagement_id}/web-traffic/templates",
-        response_model=HttpRequestTemplate,
-    )
-    def create_web_traffic_template(
-        engagement_id: str,
-        request: TemplateCreateRequest,
-    ) -> HttpRequestTemplate:
-        active_store.get_engagement(engagement_id)
-        template = active_web_traffic_store.create_template(engagement_id, request)
-        active_store.append_event(
-            engagement_id,
-            event_type="web_traffic.template_created",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.web_traffic_event/1",
-                "template_id": template.template_id,
-                "method": template.method,
-                "url": template.url,
-                "source_exchange_id": template.source_exchange_id,
-            },
-        )
-        return HttpRequestTemplate.model_validate(template.model_dump(mode="json"))
 
-    @app.get(
-        "/engagements/{engagement_id}/web-traffic/templates",
-        response_model=TemplateListResponse,
-    )
-    def list_web_traffic_templates(engagement_id: str) -> TemplateListResponse:
-        active_store.get_engagement(engagement_id)
-        templates = tuple(
-            template.model_dump(mode="json")
-            for template in active_web_traffic_store.list_templates(engagement_id)
-        )
-        return TemplateListResponse(
-            engagement_id=engagement_id,
-            templates=templates,
-            count=len(templates),
-        )
 
-    @app.get(
-        "/engagements/{engagement_id}/web-traffic/templates/{template_id}",
-        response_model=HttpRequestTemplate,
-    )
-    def get_web_traffic_template(
-        engagement_id: str,
-        template_id: str,
-    ) -> HttpRequestTemplate:
-        active_store.get_engagement(engagement_id)
-        template = active_web_traffic_store.get_template(engagement_id, template_id)
-        if template is None:
-            raise ContractViolation("web traffic template not found")
-        return HttpRequestTemplate.model_validate(template.model_dump(mode="json"))
 
-    @app.post(
-        "/engagements/{engagement_id}/web-traffic/replay",
-        response_model=ReplayResponse,
-    )
-    def replay_web_traffic_template(
-        engagement_id: str,
-        request: ReplayRequest,
-    ) -> ReplayResponse:
-        engagement = active_store.get_engagement(engagement_id)
-        if engagement.demo_mode:
-            raise ContractViolation("web traffic execution is disabled in demo mode")
-        template = active_web_traffic_store.get_template(engagement_id, request.template_id)
-        if template is None:
-            raise ContractViolation("web traffic template not found")
-        url, headers, query_params, body = build_request(template)
-        headers = _merge_browser_session_headers(
-            active_browser_session_store,
-            engagement_id,
-            url,
-            headers,
-        )
-        if not url_allowed_by_scope(
-            url,
-            allowed_roots=engagement.scope_snapshot.allowed_roots,
-            denied_patterns=engagement.scope_snapshot.denied_patterns,
-            proof_channels=engagement.scope_snapshot.proof_channels,
-        ):
-            raise ContractViolation("web traffic target is outside the approved scope")
-        method = str(request.method or template.method)
-        started = time.perf_counter()
-        error = ""
-        response_status: int | None = None
-        response_headers: dict[str, str] = {}
-        response_text = ""
-        try:
-            with httpx.Client(timeout=request.timeout_seconds, follow_redirects=True) as client:
-                response = client.request(
-                    method,
-                    url,
-                    headers=headers or None,
-                    params={
-                        key: values[0] if len(values) == 1 else values
-                        for key, values in query_params.items()
-                    }
-                    or None,
-                    content=body if body else None,
-                )
-                response_status = response.status_code
-                response_headers = {
-                    key: value for key, value in response.headers.items()
-                } if response.headers else {}
-                response_text = response.text[:800]
-        except Exception as exc:  # noqa: BLE001 - replay errors become observable results
-            error = f"{type(exc).__name__}: {str(exc)[:400]}"
-        duration_ms = max(0, round((time.perf_counter() - started) * 1000))
-        intelligence = intelligence_from_request(
-            url=url,
-            method=method,
-            headers=headers,
-            body=body,
-            response_status=response_status,
-            response_length=len(response_text) if response_text else None,
-            summary="replay" if not error else f"replay failed: {error}",
-            failure_category="",
-        )
-        exchange = HttpExchange(
-            exchange_id=f"http_ex_{uuid4().hex[:16]}",
-            engagement_id=engagement_id,
-            task_id="",
-            worker_kind="web_traffic_replay",
-            tool_id="http_replay",
-            target=url[:500],
-            method=method[:40],
-            url=url[:800],
-            status=f"HTTP {response_status}" if response_status is not None else "error",
-            returncode=response_status,
-            summary="replay" if not error else f"replay failed: {error}",
-            result_preview=response_text[:1200],
-            intelligence=intelligence.model_dump(mode="json"),
-        )
-        http_exchange_store.record(exchange)
-        _project_web_traffic_channel_attempt(
-            active_channel_journal_store,
-            engagement_id=engagement_id,
-            channel_id=url.strip().lower(),
-            label=url,
-            target=url,
-            attempt_id=f"attempt_{exchange.exchange_id}",
-            tool_id="http_replay",
-            status="failed" if error else "completed",
-            summary="replay" if not error else f"replay failed: {error}",
-            failure_category=(
-                "waf_blocked"
-                if response_status in {403, 429} or "challenge" in response_text[:400].lower()
-                else ""
-            ),
-            duration_ms=duration_ms,
-        )
-        return ReplayResponse(
-            exchange_id=exchange.exchange_id,
-            template_id=request.template_id,
-            method=method,
-            url=url,
-            response_status=response_status,
-            response_length=len(response_text) if response_text else None,
-            duration_ms=duration_ms,
-            response_headers=response_headers,
-            response_preview=response_text[:800],
-            error=error[:400],
-        )
 
-    @app.post(
-        "/engagements/{engagement_id}/web-traffic/intruder:run",
-        response_model=IntruderRun,
-    )
-    def run_web_traffic_intruder(
-        engagement_id: str,
-        request: IntruderRequest,
-    ) -> IntruderRun:
-        engagement = active_store.get_engagement(engagement_id)
-        if engagement.demo_mode:
-            raise ContractViolation("web traffic execution is disabled in demo mode")
-        template = active_web_traffic_store.get_template(engagement_id, request.template_id)
-        if template is None:
-            raise ContractViolation("web traffic template not found")
-        if not url_allowed_by_scope(
-            template.url,
-            allowed_roots=engagement.scope_snapshot.allowed_roots,
-            denied_patterns=engagement.scope_snapshot.denied_patterns,
-            proof_channels=engagement.scope_snapshot.proof_channels,
-        ):
-            raise ContractViolation("web traffic target is outside the approved scope")
-        run = active_web_traffic_store.create_run(engagement_id, request)
-        try:
-            with httpx.Client(timeout=request.timeout_seconds, follow_redirects=True) as client:
-                baseline, results, summary = run_intruder(
-                    template,
-                    insertion_point=request.insertion_point,
-                    payloads=request.payloads,
-                    match_conditions=request.match_conditions,
-                    client=client,
-                    timeout_seconds=request.timeout_seconds,
-                    headers_override=_merge_browser_session_headers(
-                        active_browser_session_store,
-                        engagement_id,
-                        template.url,
-                        template.headers,
-                    ),
-                )
-            completed = active_web_traffic_store.finish_run(
-                run,
-                baseline=baseline,
-                results=results,
-                status="completed",
-                summary=summary,
-            )
-        except Exception as exc:  # noqa: BLE001 - intruder failures are observable
-            completed = active_web_traffic_store.finish_run(
-                run,
-                baseline={},
-                results=(),
-                status="failed",
-                summary=f"intruder failed: {type(exc).__name__}: {str(exc)[:400]}",
-            )
-        intelligence = intelligence_from_request(
-            url=template.url,
-            method=template.method,
-            headers=template.headers,
-            body=template.body,
-            summary=f"intruder {completed.run_id} insertion_point={request.insertion_point}",
-            failure_category="",
-        )
-        matched_count = sum(1 for result in completed.results if result.matched)
-        exchange = HttpExchange(
-            exchange_id=f"http_ex_{uuid4().hex[:16]}",
-            engagement_id=engagement_id,
-            task_id="",
-            worker_kind="web_traffic_intruder",
-            tool_id="http_intruder",
-            target=template.url[:500],
-            method=template.method,
-            url=template.url[:800],
-            status="completed" if completed.status == "completed" else "error",
-            returncode=None,
-            summary=f"intruder {len(completed.results)} payloads, {matched_count} matched",
-            result_preview=f"run_id={completed.run_id} insertion_point={request.insertion_point}",
-            intelligence=intelligence.model_dump(mode="json"),
-        )
-        http_exchange_store.record(exchange)
-        _project_web_traffic_channel_attempt(
-            active_channel_journal_store,
-            engagement_id=engagement_id,
-            channel_id=template.url.strip().lower(),
-            label=template.url,
-            target=template.url,
-            attempt_id=f"attempt_{exchange.exchange_id}",
-            tool_id="http_intruder",
-            status="completed" if completed.status == "completed" else "failed",
-            summary=(
-                f"intruder {len(completed.results)} payloads, {matched_count} matched "
-                f"({request.insertion_point})"
-            ),
-            failure_category="",
-            duration_ms=0,
-        )
-        active_store.append_event(
-            engagement_id,
-            event_type="web_traffic.intruder_completed",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.web_traffic_event/1",
-                "run_id": completed.run_id,
-                "template_id": completed.template_id,
-                "insertion_point": completed.insertion_point,
-                "status": completed.status,
-                "payload_count": len(completed.results),
-                "matched_count": matched_count,
-            },
-        )
-        return completed
 
-    @app.get(
-        "/engagements/{engagement_id}/web-traffic/intruder",
-        response_model=IntruderListResponse,
-    )
-    def list_web_traffic_intruder_runs(engagement_id: str) -> IntruderListResponse:
-        active_store.get_engagement(engagement_id)
-        runs = tuple(
-            run.model_dump(mode="json")
-            for run in active_web_traffic_store.list_runs(engagement_id)
-        )
-        return IntruderListResponse(
-            engagement_id=engagement_id,
-            runs=runs,
-            count=len(runs),
-        )
 
-    @app.get(
-        "/engagements/{engagement_id}/web-traffic/intruder/{run_id}",
-        response_model=IntruderRun,
-    )
-    def get_web_traffic_intruder_run(
-        engagement_id: str,
-        run_id: str,
-    ) -> IntruderRun:
-        active_store.get_engagement(engagement_id)
-        run = active_web_traffic_store.get_run(engagement_id, run_id)
-        if run is None:
-            raise ContractViolation("intruder run not found")
-        return run
 
     @app.get("/engagements/{engagement_id}/pocs", response_model=PoCListResponse)
     def list_poc_contracts(engagement_id: str) -> PoCListResponse:
@@ -19354,181 +17502,7 @@ def create_app(
             event=event,
         )
 
-    @app.post("/engagements/{engagement_id}/host-runs:prepare", response_model=HostRunPrepareResponse)
-    def prepare_host_runs(engagement_id: str, request: HandoffPreviewRequest) -> HostRunPrepareResponse:
-        built = _build_stage2_handoffs(active_store, engagement_id, request, model_config_store=active_model_config_store)
-        engagement = active_store.get_engagement(engagement_id)
-        risk_mode_value = str(
-            getattr(getattr(engagement.scope_snapshot, "risk_mode", None), "value", "")
-            or getattr(engagement.scope_snapshot, "risk_mode", "")
-            or ""
-        )
-        # G7: auto-start Stage 2 when the operator asks for it or the risk
-        # mode explicitly allows unattended progression.  Human gates for
-        # high-risk tool actions remain untouched.
-        start_runtime = (
-            request.auto_start_stage2
-            if request.auto_start_stage2 is not None
-            else risk_mode_value == "open_mode"
-        )
-        host_runs: list[HostRunRecord] = []
-        resolved_handoffs: list[PentestHandoff] = []
-        context_files: list[str] = []
-        context_fingerprints: list[str] = []
-        reusable_runs = {
-            run.handoff.target.asset_id: run
-            for run in active_store.list_host_runs(engagement_id)
-            if run.status.value in {"prepared", "running"}
-        }
-        reused_run_ids: list[str] = []
-        direct_host_entry = _latest_intake_is_direct_host(active_store.list_events(engagement_id))
-        intake_conversation_id = runtime_conversation_id(engagement_id, "supervisor")
-        for handoff_index, handoff in enumerate(built.handoffs):
-            existing = reusable_runs.get(handoff.target.asset_id)
-            if existing is not None:
-                _ensure_host_mission_control_records(existing, actor_id=request.actor_id)
-                _inherit_host_mission_context(existing, actor_id=request.actor_id)
-                existing = _initialize_prepared_host_graph(
-                    existing,
-                    actor_id=request.actor_id,
-                    reason=f"initialize prepared Host Mission graph for {existing.run_id}",
-                    start_runtime=start_runtime,
-                )
-                context_file = active_host_scheduler.context_envelope_path(existing.run_id)
-                host_runs.append(existing)
-                resolved_handoffs.append(existing.handoff)
-                context_files.append(str(context_file))
-                context_fingerprints.append(_host_agent_context_file_fingerprint(context_file))
-                reused_run_ids.append(existing.run_id)
-                continue
-            context_file = active_host_scheduler.context_envelope_path(handoff.run_isolation.run_namespace)
-            # A concrete IP/service intake is already an authorized Stage 2
-            # mission.  Promote the conversation the operator is currently in
-            # to the first Host Mission instead of creating a hidden planning
-            # conversation and making the user jump to a second one.  Further
-            # targets remain isolated Host conversations.
-            host_conversation_id = (
-                intake_conversation_id
-                if direct_host_entry and handoff_index == 0
-                else runtime_conversation_id(
-                    engagement_id,
-                    "host_pentest",
-                    handoff.run_isolation.run_namespace,
-                )
-            )
-            record = active_store.create_host_run(
-                HostRunRecord(
-                    run_id=handoff.run_isolation.run_namespace,
-                    engagement_id=engagement_id,
-                    mission_id=host_mission_id(engagement_id, handoff.run_isolation.run_namespace),
-                    conversation_id=host_conversation_id,
-                    graph_run_id=graph_run_id_for(host_conversation_id),
-                    handoff=handoff,
-                    execution_backend="langgraph_agent_worker",
-                    graph_entrypoint="host_context_bootstrap",
-                    execution_requested=False,
-                ),
-                actor=request.actor_id,
-            )
-            _ensure_host_mission_control_records(record, actor_id=request.actor_id)
-            _inherit_host_mission_context(record, actor_id=request.actor_id)
-            context = _build_agent_context_response(
-                engagement_id,
-                AgentContextRequest(
-                    agent_role="host_pentest",
-                    mission_id=record.mission_id,
-                    conversation_id=record.conversation_id,
-                    graph_run_id=record.graph_run_id,
-                    asset_ids=(handoff.target.asset_id,),
-                    host_run_id=record.run_id,
-                    explicit_goal=request.reason or "Start Host Pentest Agent from approved V2 handoff",
-                    include_untrusted_knowledge=True,
-                    include_expired_knowledge=False,
-                ),
-                store=active_store,
-                model_config_store=active_model_config_store,
-                skill_registry=active_skill_registry,
-                knowledge_registry=active_knowledge_registry,
-                knowledge_sql_store=active_knowledge_sql_store,
-                knowledge_embedding_provider=active_knowledge_embedding_provider,
-                knowledge_catalog_store=active_knowledge_catalog_store,
-                tools_path=active_settings.tools_path,
-                mcp_servers_path=active_mcp_connector_store.catalog_path(),
-            )
-            _write_host_agent_context_file(context_file, context)
-            host_runs.append(record)
-            resolved_handoffs.append(handoff)
-            context_files.append(str(context_file))
-            context_fingerprints.append(context.context_fingerprint)
-            record = _initialize_prepared_host_graph(
-                record,
-                actor_id=request.actor_id,
-                reason=f"initialize Host Mission graph for {record.run_id}",
-                start_runtime=start_runtime,
-            )
-            host_runs[-1] = record
-            final_context_fingerprint = _host_agent_context_file_fingerprint(context_file)
-            if final_context_fingerprint and final_context_fingerprint != context_fingerprints[-1]:
-                context_fingerprints[-1] = final_context_fingerprint
-        summary_mission_id = (
-            host_runs[0].mission_id if direct_host_entry and host_runs else stage1_mission_id(engagement_id)
-        )
-        summary_conversation_id = (
-            host_runs[0].conversation_id
-            if direct_host_entry and host_runs
-            else runtime_conversation_id(engagement_id, "supervisor")
-        )
-        summary_graph_run_id = (
-            host_runs[0].graph_run_id
-            if direct_host_entry and host_runs
-            else graph_run_id_for(summary_conversation_id)
-        )
-        event = active_store.append_event(
-            engagement_id,
-            event_type="host_runs.prepared",
-            actor=request.actor_id,
-            mission_id=summary_mission_id,
-            conversation_id=summary_conversation_id,
-            graph_run_id=summary_graph_run_id,
-            payload={
-                "run_ids": [record.run_id for record in host_runs],
-                "handoff_ids": [record.handoff.handoff_id for record in host_runs],
-                "execution_requested": start_runtime,
-                "execution_backend": "langgraph_agent_worker",
-                "model_provider": built.model_provider.model_dump(mode="json"),
-                "agent_context_files": context_files,
-                "agent_context_fingerprints": context_fingerprints,
-                "reused_run_ids": reused_run_ids,
-                "host_missions": [
-                    {
-                        "mission_id": record.mission_id,
-                        "conversation_id": record.conversation_id,
-                        "graph_run_id": record.graph_run_id,
-                        "host_run_id": record.run_id,
-                        "target": _host_stage_target_label(record),
-                    }
-                    for record in host_runs
-                ],
-            },
-        )
-        return HostRunPrepareResponse(
-            engagement_id=engagement_id,
-            target_selection=built.target_selection,
-            package=built.package,
-            handoffs=tuple(resolved_handoffs),
-            execution_plans=tuple(
-                plan
-                for plan in built.execution_plans
-                if plan.run_id in {record.run_id for record in host_runs}
-            ),
-            model_provider=built.model_provider,
-            host_runs=tuple(host_runs),
-            event=event,
-        )
 
-    @app.get("/engagements/{engagement_id}/host-runs", response_model=HostRunListResponse)
-    def list_host_runs(engagement_id: str) -> HostRunListResponse:
-        return HostRunListResponse(host_runs=active_store.list_host_runs(engagement_id))
 
 
 
@@ -23250,103 +21224,10 @@ def create_app(
             ),
         )
 
-    @app.post("/engagements/{engagement_id}/host-runs/{run_id}:start", response_model=HostRunStartResponse)
-    def start_host_run(
-        engagement_id: str,
-        run_id: str,
-        request: HostRunStartRequest,
-    ) -> HostRunStartResponse:
-        record = active_store.get_host_run(engagement_id, run_id)
-        if record.status.value == "prepared":
-            _require_configured_model_role(
-                active_model_config_store,
-                "host_pentest",
-                operation="starting the Host Agent runtime",
-            )
-            record = _initialize_prepared_host_graph(
-                record,
-                actor_id=request.actor_id,
-                reason=f"activate Host Mission graph for {run_id}",
-                start_runtime=True,
-            )
-        return HostRunStartResponse(engagement_id=engagement_id, host_run=record)
 
-    @app.post("/engagements/{engagement_id}/host-runs/{run_id}:cancel", response_model=HostRunCancelResponse)
-    def cancel_host_run(
-        engagement_id: str,
-        run_id: str,
-        request: HostRunCancelRequest,
-    ) -> HostRunCancelResponse:
-        record = active_host_scheduler.cancel_host_run(
-            engagement_id,
-            run_id,
-            actor=request.actor_id,
-            reason=request.reason,
-            terminate_process=request.terminate_process,
-        )
-        _cancel_host_runtime_tasks(
-            record,
-            actor_id=request.actor_id,
-            reason=request.reason,
-        )
-        return HostRunCancelResponse(engagement_id=engagement_id, host_run=record)
 
-    @app.post("/engagements/{engagement_id}/host-runs/{run_id}:prepare-resume", response_model=HostRunResumeResponse)
-    def prepare_resume_host_run(
-        engagement_id: str,
-        run_id: str,
-        request: HostRunResumeRequest,
-    ) -> HostRunResumeResponse:
-        record = active_host_scheduler.prepare_resume_host_run(
-            engagement_id,
-            run_id,
-            checkpoint=request.checkpoint,
-            actor=request.actor_id,
-        )
-        record = _initialize_prepared_host_graph(
-            record,
-            actor_id=request.actor_id,
-            reason=f"resume Host Mission {run_id} from durable checkpoint",
-        )
-        recovery = build_host_run_recovery_response(
-            engagement_id,
-            record,
-            events=active_store.list_events(engagement_id),
-        )
-        return HostRunResumeResponse(engagement_id=engagement_id, host_run=record, recovery=recovery)
 
-    @app.post("/engagements/{engagement_id}/host-runs/{run_id}:sync-evidence", response_model=HostRunEvidenceSyncResponse)
-    def sync_host_run_evidence_route(
-        engagement_id: str,
-        run_id: str,
-        request: HostRunEvidenceSyncRequest,
-    ) -> HostRunEvidenceSyncResponse:
-        record = active_store.get_host_run(engagement_id, run_id)
-        try:
-            recovery = build_host_run_recovery_response(
-                engagement_id,
-                record,
-                events=active_store.list_events(engagement_id),
-            )
-            return sync_host_run_evidence(
-                active_store,
-                engagement_id,
-                record,
-                actor=request.actor_id,
-                recovery=recovery,
-            )
-        except ValueError as exc:
-            raise ContractViolation(str(exc)) from exc
 
-    @app.get("/engagements/{engagement_id}/host-runs/{run_id}/recovery", response_model=HostRunRecoveryApiResponse)
-    def get_host_run_recovery(engagement_id: str, run_id: str) -> HostRunRecoveryApiResponse:
-        record = active_store.get_host_run(engagement_id, run_id)
-        recovery = build_host_run_recovery_response(
-            engagement_id,
-            record,
-            events=active_store.list_events(engagement_id),
-        )
-        return HostRunRecoveryApiResponse(engagement_id=engagement_id, recovery=recovery)
 
     # ------------------------------------------------------------------
     # Stage I: governance & support (hooks, schedules, workers,
@@ -23921,6 +21802,72 @@ def create_app(
         report_engagement_agent_runtime_worker_result=report_engagement_agent_runtime_worker_result,
         tick_engagement_agent_runtime_scheduler=tick_engagement_agent_runtime_scheduler,
         tool_gate_consume_lock=tool_gate_consume_lock,
+    )
+    register_engagement_host_routes(
+        app,
+        _cancel_host_runtime_tasks=_cancel_host_runtime_tasks,
+        _ensure_host_mission_control_records=_ensure_host_mission_control_records,
+        _inherit_host_mission_context=_inherit_host_mission_context,
+        _initialize_prepared_host_graph=_initialize_prepared_host_graph,
+        active_host_scheduler=active_host_scheduler,
+        active_knowledge_catalog_store=active_knowledge_catalog_store,
+        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
+        active_knowledge_registry=active_knowledge_registry,
+        active_knowledge_sql_store=active_knowledge_sql_store,
+        active_mcp_connector_store=active_mcp_connector_store,
+        active_model_config_store=active_model_config_store,
+        active_settings=active_settings,
+        active_skill_registry=active_skill_registry,
+        active_store=active_store,
+        store=store,
+    )
+
+    register_engagement_agent_graph_routes(
+        app,
+        _agent_inbox_text=_agent_inbox_text,
+        _deliver_agent_inbox=_deliver_agent_inbox,
+        _task_conversation_id_for_agent=_task_conversation_id_for_agent,
+        active_skill_registry=active_skill_registry,
+        active_store=active_store,
+        active_subagent_profile_config_store=active_subagent_profile_config_store,
+        current_engagement_agent_runtime=current_engagement_agent_runtime,
+    )
+
+    register_engagement_agent_actions_routes(
+        app,
+        _distill_skill_draft_from_web_assessment=_distill_skill_draft_from_web_assessment,
+        active_knowledge_catalog_store=active_knowledge_catalog_store,
+        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
+        active_knowledge_registry=active_knowledge_registry,
+        active_knowledge_sql_store=active_knowledge_sql_store,
+        active_mcp_connector_store=active_mcp_connector_store,
+        active_model_config_store=active_model_config_store,
+        active_settings=active_settings,
+        active_skill_registry=active_skill_registry,
+        active_store=active_store,
+        current_engagement_agent_runtime=current_engagement_agent_runtime,
+    )
+
+    register_engagement_attack_chain_routes(
+        app,
+        active_host_scheduler=active_host_scheduler,
+        active_store=active_store,
+    )
+
+    register_engagement_web_traffic_routes(
+        app,
+        active_browser_session_store=active_browser_session_store,
+        active_channel_journal_store=active_channel_journal_store,
+        active_store=active_store,
+        active_web_traffic_store=active_web_traffic_store,
+        http_exchange_store=http_exchange_store,
+    )
+
+    register_engagement_conversation_memory_routes(
+        app,
+        _memory_item_or_raise=_memory_item_or_raise,
+        active_store=active_store,
+        current_engagement_conversation_memory=current_engagement_conversation_memory,
     )
     return app
 
