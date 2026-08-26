@@ -620,6 +620,8 @@ __all__ = [
     '_mission_projection_cache',
     '_mission_projection_cache_lock',
     '_MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS',
+    '_system_status_recommended_actions',
+    '_install_hint_for_system_tool',
 ]
 
 _knowledge_bootstrap_cache: dict[str, tuple[float, tuple[Any, ...]]] = {}
@@ -10345,3 +10347,38 @@ _mission_projection_cache: dict[str, tuple[float, str, Any, tuple[AgentEvent, ..
 _mission_projection_cache_lock = threading.Lock()
 
 _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS = 60.0
+
+def _system_status_recommended_actions(
+    *,
+    model_configured: bool,
+    database_configured: bool,
+    embedding_configured: bool,
+    missing_tool_count: int,
+) -> list[str]:
+    actions: list[str] = []
+    if not model_configured:
+        actions.append("Configure a model provider and API key from Settings before real LLM execution.")
+    if not database_configured:
+        actions.append("Use PostgreSQL/pgvector for persistent Kali validation; in-memory mode is only for local smoke checks.")
+    if not embedding_configured:
+        actions.append("Enable an embedding provider such as Ollama bge-m3 or an OpenAI-compatible embedding route before production RAG.")
+    if missing_tool_count:
+        actions.append("Install or add missing native Kali tools to PATH, then refresh Tool Runtime status.")
+    if not actions:
+        actions.append("Create an Agent task from the cockpit, then validate engagement readiness.")
+    return actions
+
+def _install_hint_for_system_tool(binary: str) -> str:
+    hints = {
+        "subfinder": "go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest",
+        "amass": "sudo apt install -y amass",
+        "pd-httpx": "go install github.com/projectdiscovery/httpx/cmd/httpx@latest && install -m 755 \"$(go env GOPATH)/bin/httpx\" \"$HOME/.local/bin/pd-httpx\"",
+        "tlsx": "go install github.com/projectdiscovery/tlsx/cmd/tlsx@latest",
+        "wafw00f": "sudo apt install -y wafw00f",
+        "cdncheck": "go install github.com/projectdiscovery/cdncheck/cmd/cdncheck@latest",
+        "katana": "go install github.com/projectdiscovery/katana/cmd/katana@latest",
+        "nuclei": "go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest",
+        "naabu": "go install github.com/projectdiscovery/naabu/v2/cmd/naabu@latest",
+        "nmap": "sudo apt install -y nmap",
+    }
+    return hints.get(binary, f"Install {binary} and ensure it is visible on PATH.")

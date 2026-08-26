@@ -649,6 +649,7 @@ from .route_missions import register_missions_routes
 from .route_skills import register_skills_routes
 from .route_conversations import register_conversations_routes
 from .route_runtime_config import register_runtime_config_routes
+from .route_system import register_system_routes
 
 logger = logging.getLogger("netsec.control_plane")
 
@@ -1769,41 +1770,8 @@ def _host_agent_environment(model_config_store: LocalModelConfigStore, *, runtim
     return env
 
 
-def _system_status_recommended_actions(
-    *,
-    model_configured: bool,
-    database_configured: bool,
-    embedding_configured: bool,
-    missing_tool_count: int,
-) -> list[str]:
-    actions: list[str] = []
-    if not model_configured:
-        actions.append("Configure a model provider and API key from Settings before real LLM execution.")
-    if not database_configured:
-        actions.append("Use PostgreSQL/pgvector for persistent Kali validation; in-memory mode is only for local smoke checks.")
-    if not embedding_configured:
-        actions.append("Enable an embedding provider such as Ollama bge-m3 or an OpenAI-compatible embedding route before production RAG.")
-    if missing_tool_count:
-        actions.append("Install or add missing native Kali tools to PATH, then refresh Tool Runtime status.")
-    if not actions:
-        actions.append("Create an Agent task from the cockpit, then validate engagement readiness.")
-    return actions
 
 
-def _install_hint_for_system_tool(binary: str) -> str:
-    hints = {
-        "subfinder": "go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest",
-        "amass": "sudo apt install -y amass",
-        "pd-httpx": "go install github.com/projectdiscovery/httpx/cmd/httpx@latest && install -m 755 \"$(go env GOPATH)/bin/httpx\" \"$HOME/.local/bin/pd-httpx\"",
-        "tlsx": "go install github.com/projectdiscovery/tlsx/cmd/tlsx@latest",
-        "wafw00f": "sudo apt install -y wafw00f",
-        "cdncheck": "go install github.com/projectdiscovery/cdncheck/cmd/cdncheck@latest",
-        "katana": "go install github.com/projectdiscovery/katana/cmd/katana@latest",
-        "nuclei": "go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest",
-        "naabu": "go install github.com/projectdiscovery/naabu/v2/cmd/naabu@latest",
-        "nmap": "sudo apt install -y nmap",
-    }
-    return hints.get(binary, f"Install {binary} and ensure it is visible on PATH.")
 
 
 
@@ -8641,208 +8609,6 @@ def create_app(
 
 
 
-    @app.get("/system/status")
-    def system_status() -> dict[str, Any]:
-        """Global first-run status before an engagement exists.
-
-        Engagement readiness remains the source of truth for a concrete run.
-        This endpoint is intentionally engagement-free so the Web product can
-        guide first-time operators through API, model, Knowledge, embedding,
-        MCP and native Kali Tool Runtime setup before they create a task.
-        """
-
-        model_provider_status = active_model_config_store.get_status()
-        model_capability = model_provider_capability(model_provider_status)
-        role_statuses = active_model_config_store.list_role_statuses()
-        knowledge_entries = active_knowledge_catalog_store.list_catalog(
-            statuses=tuple(KnowledgeStatus),
-            include_expired=True,
-        )
-        try:
-            skill_draft_count = len(active_skill_draft_store.list_draft_records())
-            skill_draft_error = None
-        except Exception as exc:
-            skill_draft_count = 0
-            skill_draft_error = str(exc)
-        passive_tools = LocalPassiveCommandRunner().inspect_tools()
-        web_tools = LocalWebSurfaceCommandRunner().inspect_tools()
-        mcp_status = active_mcp_connector_store.response()
-        tool_inventory = build_platform_tool_inventory(
-            tools_path=active_settings.tools_path,
-            mcp_servers_path=active_mcp_connector_store.catalog_path(),
-            mcp_runtime_store_path=str(active_mcp_connector_store.config_path),
-        )
-        embedding_config = active_settings.knowledge_embedding
-        knowledge_schema = (
-            active_knowledge_sql_store.schema_status()
-            if active_knowledge_sql_store is not None
-            else None
-        )
-        database_status = database_runtime_status(
-            active_settings.database_url,
-            engine=getattr(active_store, "engine", None),
-            embedding_enabled=embedding_config.provider != "disabled",
-            pgvector_retrieval_enabled=bool(
-                knowledge_schema and knowledge_schema.get("retrieval_backend") == "pgvector_ann"
-            ),
-        )
-        litellm_missing = not model_capability.litellm_available
-        auto_litellm_fallback = (
-            model_provider_status.backend in {"", "auto"}
-            and model_provider_status.resolved_backend != "litellm"
-            and litellm_missing
-        )
-        selected_backend_unavailable = model_provider_status.resolved_backend == "litellm" and litellm_missing
-        backend_status = (
-            "fallback"
-            if auto_litellm_fallback
-            else ("unavailable" if selected_backend_unavailable else "ready")
-        )
-        role_configured_count = sum(1 for item in role_statuses if item.configured)
-        missing_tool_count = int(tool_inventory.metrics.get("missing_dependency_count") or 0)
-        blockers: list[str] = []
-        warnings: list[str] = []
-        if not model_provider_status.configured:
-            blockers.append("model_provider_not_configured")
-        if not database_status.persistent:
-            warnings.append("database_not_persistent")
-        if not database_status.connected:
-            blockers.append("database_connection_failed")
-        if database_status.mode == "postgresql" and not database_status.pgvector_available:
-            warnings.append("pgvector_extension_missing")
-        if embedding_config.provider == "disabled":
-            warnings.append("knowledge_embedding_disabled")
-        if missing_tool_count:
-            warnings.append("native_kali_tools_missing")
-        if skill_draft_error:
-            warnings.append("skill_draft_store_has_invalid_entries")
-        agent_worker_status = _agent_worker_status_snapshot()
-        return {
-            "schema_version": "netsec.system_status/2",
-            "generated_at": datetime.now(timezone.utc).isoformat(),
-            "api": {
-                "schema_version": "netsec.control_plane_health/2",
-                **control_plane_contract().model_dump(mode="json"),
-                "status": "ok",
-                "host": active_settings.host,
-                "port": active_settings.port,
-                "auth_enabled": active_settings.auth_enabled,
-                "websocket_supported": _websocket_transport_supported(),
-                "sse_supported": True,
-            },
-            "runtime": {
-                "runtime_config_path": active_settings.runtime_config_path,
-                "tools_path": active_settings.tools_path,
-                "database_mode": database_status.mode,
-                "database_configured": database_status.configured,
-                "database_persistent": database_status.persistent,
-                "database_connected": database_status.connected,
-                "database_dialect": database_status.dialect,
-                "database_driver": database_status.driver,
-                "database_location": database_status.location,
-                "database_error": database_status.error,
-                "pgvector_available": database_status.pgvector_available,
-                "pgvector_version": database_status.pgvector_version,
-                "vector_retrieval_backend": database_status.vector_retrieval_backend,
-                "langgraph_checkpoint_uri": _redacted_checkpoint_location(_langgraph_checkpoint_uri(active_settings)),
-                "agent_worker": agent_worker_status,
-                "agent_execution": {
-                    "primary_runtime": "embedded_agent_worker_llm_tool_loop"
-                    if active_settings.agent_worker_mode == "embedded"
-                    else (
-                        "external_agent_worker_llm_tool_loop"
-                        if active_settings.agent_worker_mode == "external"
-                        else "disabled"
-                    ),
-                    "graph_runtime": "langgraph",
-                    "normal_task_owner": "agent_worker_llm_tool_loop",
-                    "maintenance_dispatcher": "explicit_worker_kinds_only",
-                    "worker_pool_role": "maintenance_and_observability",
-                    "production_fallbacks": [],
-                },
-                "configuration": runtime_config_snapshot(),
-            },
-            "model": {
-                "configured": model_provider_status.configured,
-                "provider": model_provider_status.provider,
-                "model": model_provider_status.model,
-                "backend": model_provider_status.backend,
-                "resolved_backend": model_provider_status.resolved_backend,
-                "litellm_available": model_capability.litellm_available,
-                "backend_available": not selected_backend_unavailable,
-                "backend_status": backend_status,
-                "fallback_active": auto_litellm_fallback,
-                "fallback_reason": (
-                    "litellm_dependency_unavailable_using_compatible_backend"
-                    if auto_litellm_fallback
-                    else ("litellm_dependency_unavailable" if selected_backend_unavailable else None)
-                ),
-                "capability_warnings": list(model_capability.warnings),
-                "role_count": len(role_statuses),
-                "role_configured_count": role_configured_count,
-            },
-            "knowledge": {
-                "source_count": len(knowledge_entries),
-                "active_source_count": sum(1 for item in knowledge_entries if item.source.status == KnowledgeStatus.ACTIVE),
-                "embedding_provider": embedding_config.provider,
-                "embedding_model": embedding_config.model,
-                "embedding_configured": embedding_config.provider != "disabled",
-                "vector_retrieval_backend": database_status.vector_retrieval_backend,
-                "pgvector_available": database_status.pgvector_available,
-                "sql_schema": (
-                    knowledge_schema
-                ),
-            },
-            "skills": {
-                "approved_count": len(active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))),
-                "draft_count": skill_draft_count,
-                "draft_error": skill_draft_error,
-            },
-            "mcp": {
-                "connector_count": mcp_status.metrics.get("connector_count", 0),
-                "enabled_count": mcp_status.metrics.get("enabled_count", 0),
-                "approved_server_count": mcp_status.metrics.get("approved_server_count", 0),
-                "available_tool_count": mcp_status.metrics.get("available_tool_count", 0),
-                "source": mcp_status.source,
-            },
-            "tools": {
-                "registry_path": tool_inventory.registry_path,
-                "inventory_schema_version": tool_inventory.schema_version,
-                "builtin_total": int(tool_inventory.metrics.get("builtin_total") or 0),
-                "builtin_callable": int(tool_inventory.metrics.get("builtin_callable") or 0),
-                "adapter_total": int(tool_inventory.metrics.get("adapter_total") or 0),
-                "adapter_callable": int(tool_inventory.metrics.get("adapter_callable") or 0),
-                "kali_known": int(tool_inventory.metrics.get("kali_known") or 0),
-                "kali_detected": int(tool_inventory.metrics.get("kali_detected") or 0),
-                "kali_registered": int(tool_inventory.metrics.get("kali_registered") or 0),
-                "kali_callable": int(tool_inventory.metrics.get("kali_callable") or 0),
-                "external_mcp_total": int(tool_inventory.metrics.get("external_mcp_total") or 0),
-                "external_mcp_callable": int(tool_inventory.metrics.get("external_mcp_callable") or 0),
-                "passive_total": len(passive_tools),
-                "passive_available": sum(1 for item in passive_tools if item.available),
-                "web_total": len(web_tools),
-                "web_available": sum(1 for item in web_tools if item.available),
-                "missing_count": missing_tool_count,
-                "missing": [
-                    {
-                        "name": item.item_id,
-                        "binary": item.binary,
-                        "install_hint": item.repair_hint or _install_hint_for_system_tool(item.binary),
-                        "stage": "native_tool_runtime",
-                    }
-                    for item in tool_inventory.items
-                    if item.layer == "native_adapter" and item.availability == "missing"
-                ][:32],
-            },
-            "blockers": blockers,
-            "warnings": warnings,
-            "recommended_actions": _system_status_recommended_actions(
-                model_configured=model_provider_status.configured,
-                database_configured=database_status.persistent and database_status.connected,
-                embedding_configured=embedding_config.provider != "disabled",
-                missing_tool_count=missing_tool_count,
-            ),
-        }
 
     @app.get("/agent-framework", response_model=AgentFrameworkOverviewResponse)
     def agent_framework_overview() -> AgentFrameworkOverviewResponse:
@@ -28156,102 +27922,7 @@ def create_app(
             "role": auth_role(),
         }
 
-    @app.get("/system/perf:context-assembly")
-    def perf_context_assembly() -> dict[str, Any]:
-        engagements = active_store.list_engagements()
-        if not engagements:
-            return {"status": "skipped", "reason": "no_engagement", "duration_ms": 0}
-        engagement_id = engagements[-1].engagement_id
-        started = time.perf_counter()
-        try:
-            _build_agent_context_response(
-                engagement_id,
-                AgentContextRequest(
-                    agent_role="supervisor",
-                    explicit_goal="context assembly performance benchmark",
-                    max_knowledge_hits=1,
-                    include_untrusted_knowledge=False,
-                ),
-                store=active_store,
-                model_config_store=active_model_config_store,
-                skill_registry=active_skill_registry,
-                knowledge_registry=active_knowledge_registry,
-                knowledge_sql_store=active_knowledge_sql_store,
-                knowledge_embedding_provider=active_knowledge_embedding_provider,
-                knowledge_catalog_store=active_knowledge_catalog_store,
-                tools_path=active_settings.tools_path,
-                mcp_servers_path=active_mcp_connector_store.catalog_path(),
-            )
-            duration_ms = round((time.perf_counter() - started) * 1000, 1)
-        except Exception as exc:  # noqa: BLE001 - benchmark failures are diagnostic.
-            duration_ms = round((time.perf_counter() - started) * 1000, 1)
-            return {"status": "failed", "error": str(exc)[:300], "duration_ms": duration_ms}
-        return {"status": "ok", "engagement_id": engagement_id, "duration_ms": duration_ms}
 
-    @app.get("/system/perf:context-assembly:breakdown")
-    def perf_context_assembly_breakdown() -> dict[str, Any]:
-        engagements = active_store.list_engagements()
-        if not engagements:
-            return {"status": "skipped", "reason": "no_engagement"}
-        engagement_id = engagements[-1].engagement_id
-        events = active_store.list_events(engagement_id)
-        breakdown: dict[str, Any] = {"engagement_id": engagement_id, "event_count": len(events)}
-
-        def timed(name: str, callback: Any) -> None:
-            started = time.perf_counter()
-            try:
-                callback()
-                breakdown[name] = round((time.perf_counter() - started) * 1000, 1)
-            except Exception as exc:  # noqa: BLE001 - breakdown is diagnostic.
-                breakdown[name] = {
-                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
-                    "error": str(exc)[:200],
-                }
-
-        def skills_step() -> None:
-            active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))
-
-        def tool_catalog_step() -> None:
-            build_agent_tool_catalog(
-                agent_role="supervisor",
-                current_phase="web_surface_assessment",
-                tools_path=active_settings.tools_path,
-                mcp_servers_path=active_mcp_connector_store.catalog_path(),
-                include_hidden=False,
-                include_unregistered=True,
-                required_tool_ids=_required_tool_ids("supervisor", "web_surface_assessment"),
-            )
-
-        def memory_step() -> None:
-            build_conversation_memory_snapshot(
-                engagement_id=engagement_id,
-                events=events,
-                query=ConversationMemoryQuery(max_items=40, include_deferred=True),
-                embedding_provider=active_knowledge_embedding_provider,
-            )
-
-        def knowledge_step() -> None:
-            _search_agent_knowledge(
-                KnowledgeQuery(query="login sql injection", max_results=4),
-                knowledge_registry=active_knowledge_registry,
-                knowledge_sql_store=active_knowledge_sql_store,
-                knowledge_embedding_provider=active_knowledge_embedding_provider,
-                knowledge_catalog_store=active_knowledge_catalog_store,
-            )
-
-        def assessment_step() -> None:
-            active_store.get_web_assessment(engagement_id)
-
-        def host_runs_step() -> None:
-            active_store.list_host_runs(engagement_id)
-
-        timed("skills", skills_step)
-        timed("tool_catalog", tool_catalog_step)
-        timed("conversation_memory", memory_step)
-        timed("knowledge_search", knowledge_step)
-        timed("web_assessment", assessment_step)
-        timed("host_runs", host_runs_step)
-        return {"status": "ok", "breakdown": breakdown}
 
     @app.get("/playbooks")
     def list_playbooks() -> dict[str, Any]:
@@ -28542,6 +28213,21 @@ def create_app(
         active_knowledge_sql_store=active_knowledge_sql_store,
         active_settings=active_settings,
         active_system_config_store=active_system_config_store,
+        runtime_config_snapshot=runtime_config_snapshot,
+    )
+    register_system_routes(
+        app,
+        _agent_worker_status_snapshot=_agent_worker_status_snapshot,
+        active_knowledge_catalog_store=active_knowledge_catalog_store,
+        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
+        active_knowledge_registry=active_knowledge_registry,
+        active_knowledge_sql_store=active_knowledge_sql_store,
+        active_mcp_connector_store=active_mcp_connector_store,
+        active_model_config_store=active_model_config_store,
+        active_settings=active_settings,
+        active_skill_draft_store=active_skill_draft_store,
+        active_skill_registry=active_skill_registry,
+        active_store=active_store,
         runtime_config_snapshot=runtime_config_snapshot,
     )
     return app
