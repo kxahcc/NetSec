@@ -229,8 +229,9 @@ def test_g48_span_tree_builds_run_execution_turn_tool_chain() -> None:
 
 
 def test_g49_cost_estimation_and_analytics_tool_costs() -> None:
-    # deepseek-v4-pro from LiteLLM bundled cost map: 0.435 input + 0.87 output
-    assert estimate_llm_cost("deepseek_official", "deepseek-v4-pro", 1_000_000, 1_000_000) == 1.305
+    # deepseek-v4-pro uses the operator-reviewed config price (1.32 input + 3.96 output),
+    # which takes precedence over the LiteLLM bundled cost map snapshot.
+    assert estimate_llm_cost("deepseek_official", "deepseek-v4-pro", 1_000_000, 1_000_000) == 5.28
     assert estimate_llm_cost("ollama", "local-model", 1_000_000, 1_000_000) == 0.0
 
     store = InMemoryControlPlaneStore()

@@ -694,6 +694,7 @@ def test_mcp_prompts_expose_run_skill_and_metasploit_briefs(tmp_path: Path) -> N
         "netsec-knowledge-brief",
         "netsec-trace-brief",
         "netsec-tool-service-brief",
+        "netsec-evidence-judge-brief",
     }
 
     run_brief = mcp_prompt_content("netsec-run-brief", config_path=config, tools_path="configs/tool-registry.yaml")

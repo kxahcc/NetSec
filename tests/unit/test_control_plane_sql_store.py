@@ -648,7 +648,7 @@ def test_control_plane_api_persists_host_evidence_sync_events_with_sql_store() -
         restarted_client = TestClient(create_app(settings=settings))
         evidence = restarted_client.get("/engagements/eng-api-host-evidence-sql-1/evidence")
         events_response = restarted_client.get("/engagements/eng-api-host-evidence-sql-1/events")
-        report = restarted_client.get("/engagements/eng-api-host-evidence-sql-1/report")
+        report = restarted_client.get("/engagements/eng-api-host-evidence-sql-1/report?kind=audit")
 
         assert sync.status_code == 200
         assert sync.json()["sync"]["artifacts"]

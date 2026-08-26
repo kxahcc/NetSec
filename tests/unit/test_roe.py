@@ -44,6 +44,7 @@ def test_roe_upsert_replaces_active_and_enforces_scope(tmp_path: Path) -> None:
             scope_roots=("app.example.test",),
             allowed_methods=("GET",),
             destructive_max_score=1,
+            allow_canary=False,
             actor_id="operator",
         ),
     )

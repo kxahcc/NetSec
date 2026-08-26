@@ -10457,6 +10457,9 @@ def _build_operator_intake_plan_for_control_plane(
         ),
     )
 
+_SUBAGENT_PROFILE_REGISTRY: SubagentProfileRegistry | None = None
+
+
 def _subagent_profile_registry() -> SubagentProfileRegistry:
     global _SUBAGENT_PROFILE_REGISTRY
     if _SUBAGENT_PROFILE_REGISTRY is None:
