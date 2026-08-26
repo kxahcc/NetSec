@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
 import os
@@ -883,6 +883,7 @@ def _run_claimed_task_impl(
                 for prefix in blocked_prefixes
             )
         ]
+    first_llm_turn = 1
     tool_schema_hash = _tool_schema_fingerprint(tools)
     recorded_schema_hash = str((task.get("metadata") or {}).get("tool_schema_hash") or "")
     if recorded_schema_hash and recorded_schema_hash != tool_schema_hash:
@@ -924,12 +925,12 @@ def _run_claimed_task_impl(
     last_degradation_turn = 0
     degradation: dict[str, Any] | None = None
     claimed_tool_ids: set[str] = set()
+    route_meta: dict[str, Any] | None = None
     final_status = "deferred"
     final_summary = ""
     final_next_action = ""
     final_blocker = ""
     last_turn_index = 0
-    first_llm_turn = 1
     failed_call_attempts: dict[str, int] = {}
     pending_reflection: dict[str, Any] | None = None
     steering_cursor = _latest_engagement_event_cursor(client, config.engagement_id)
@@ -3513,8 +3514,8 @@ class _TaskToolRuntime:
                 # repeat, where results go, and the necessary refs.  With
                 # inherit_context=true more parent memory rows are included.
                 parent_context = _build_parent_context(
-                    envelope,
-                    task,
+                    self.envelope,
+                    self.task,
                     inherit_context=bool(arguments.get("inherit_context", False)),
                 )
                 response = self.client.post_json(

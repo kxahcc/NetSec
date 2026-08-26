@@ -1,4 +1,4 @@
-﻿"""Deterministic evidence-completion layer.
+"""Deterministic evidence-completion layer.
 
 Scans tool-loop envelopes for explicit confirmation signals (canary echo,
 stored payload persistence, no-token state change, upload success, CSP
@@ -11,7 +11,8 @@ L4/L5 refs for evidence it already produced.
 from __future__ import annotations
 
 import re
-from typing import Any
+from pathlib import Path
+from typing import Any, Iterable
 
 from .probe_specs import CLASS_PROBE_SPECS
 

@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 import contextlib
@@ -465,6 +465,7 @@ from .mcp_probe import (
     MCPConnectorProbeRequest,
     MCPConnectorProbeResponse,
     MCPConnectorProber,
+    MCPProbeRuntimeError,
     mark_persisted_discovered_tools,
 )
 from .mcp_tool_call import (
@@ -5483,7 +5484,7 @@ def create_app(
             # the Web still holds the conversation id.  Return an empty list
             # instead of a 500 so stale conversation pages degrade gracefully.
             return ActionRequestListResponse(action_requests=(), pending_count=0)
-        requests = tuple(item for item in projection.action_requests if item.conversation_id == _conversation.conversation_id)
+        requests = tuple(item for item in projection.action_requests if item.conversation_id == conversation_id)
         return ActionRequestListResponse(
             action_requests=requests,
             pending_count=sum(1 for item in requests if item.status.value in {"proposed", "waiting_user", "failed"}),
@@ -15490,6 +15491,7 @@ def create_app(
             engagement_id,
             collect_agent_action_candidates(active_store.list_events(engagement_id)),
             host_runs=active_store.list_host_runs(engagement_id),
+            runtime_snapshot_builder=current_engagement_agent_runtime,
         )
         return AgentActionCandidateListResponse(
             engagement_id=engagement_id,
@@ -15777,7 +15779,7 @@ def create_app(
         setup_unauth) against the host run's channels and append their
         evidence into the engagement event stream for report confirmation."""
         host_run = active_store.get_host_run(engagement_id, run_id)
-        events = tuple(active_store.list_events(engagement_id))
+        events = tuple(store.list_events(engagement_id))
         probed, appended = _host_run_capability_probe_pass(
             store=active_store,
             engagement_id=engagement_id,
@@ -15786,7 +15788,7 @@ def create_app(
             actor_id=actor_id,
             force=force,
         )
-        channels = _host_stage_attack_channels(host_run, events)
+        channels = _host_stage_attack_channels(host_run, events, store=active_store)
         return {
             "engagement_id": engagement_id,
             "run_id": run_id,
@@ -28409,7 +28411,7 @@ def create_app(
             status=status,
             risk_mode=host_run.handoff.risk_mode.value,
             autonomy_mode=_host_stage_autonomy_mode(host_run),
-            attack_channels=_host_stage_attack_channels(host_run, events),
+            attack_channels=_host_stage_attack_channels(host_run, events, store=active_store),
             service_finding_refs=service_finding_refs,
             hypothesis_refs=hypothesis_refs,
             work_order_refs=work_order_refs,
@@ -33212,6 +33214,7 @@ def _actionable_agent_action_candidates(
     candidates: tuple[AgentActionCandidate, ...],
     *,
     host_runs: tuple[Any, ...] = (),
+    runtime_snapshot_builder: Any = None,
 ) -> tuple[AgentActionCandidate, ...]:
     """Hide repair candidates whose source runtime task is no longer actionable.
 
@@ -33230,7 +33233,11 @@ def _actionable_agent_action_candidates(
         str(getattr(run.status, "value", run.status)) == "succeeded" for run in host_runs
     )
     try:
-        snapshot = current_engagement_agent_runtime(engagement_id, lightweight=True)
+        snapshot = (
+            runtime_snapshot_builder(engagement_id, lightweight=True)
+            if runtime_snapshot_builder is not None
+            else None
+        )
     except Exception:  # noqa: BLE001 - never let a projection failure resurface stale cards as errors.
         snapshot = None
     tasks_by_id = {task.task_id: task for task in snapshot.tasks} if snapshot is not None else {}
@@ -33271,6 +33278,8 @@ def _actionable_agent_action_candidates(
 
 
 def _bounded_agent_runtime_snapshot_for_web(snapshot: AgentRuntimeSnapshot) -> AgentRuntimeSnapshot:
+    from .agent_runtime import AgentRuntimeContextWindow
+
     """Trim per-session context refs for the interactive read model.
 
     The full snapshot is the authoritative in-process view; the Web board only
@@ -36839,7 +36848,7 @@ def _host_run_capability_probe_pass(
         return [], []
     parsed_base = urlparse(base_url)
     origin = f"{parsed_base.scheme}://{parsed_base.netloc}" if parsed_base.netloc else base_url
-    channels = _host_stage_attack_channels(host_run, events)
+    channels = _host_stage_attack_channels(host_run, events, store=store)
     already = {str(f.get("signal") or "") for f in collect_signal_findings(events)}
     credentials = list(_lab_default_credentials()) + list(discover_credentials(events))
     cookie_jars = discover_cookie_jars(events)
@@ -37152,7 +37161,12 @@ def _host_stage_work_orders_from_events(events: tuple[AgentEvent, ...]) -> tuple
     return tuple(orders)
 
 
-def _host_stage_attack_channels(host_run: HostRunRecord, events: tuple[AgentEvent, ...]) -> tuple[dict[str, Any], ...]:
+def _host_stage_attack_channels(
+    host_run: HostRunRecord,
+    events: tuple[AgentEvent, ...],
+    *,
+    store: Any,
+) -> tuple[dict[str, Any], ...]:
     """Merge Stage 1 handed-off channels with L2-authored attack work orders.
 
     L2 may generate SQLi/XSS/upload/LFI work orders even when Stage 1 produced
@@ -37230,7 +37244,7 @@ def _host_stage_attack_channels(host_run: HostRunRecord, events: tuple[AgentEven
     seen_finding_ids = {str(ch.get("finding_id") or "").strip().lower() for ch in channels}
     observed_paths: list[str] = []
     try:
-        assessment = active_store.get_web_assessment(host_run.engagement_id)
+        assessment = store.get_web_assessment(host_run.engagement_id)
         observed_paths = list(
             getattr(getattr(assessment, "web_surface", None), "observed_paths", ()) or ()
         )

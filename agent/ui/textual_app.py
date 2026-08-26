@@ -281,6 +281,7 @@ def _render_mode(output_root: Path, run_dir: Path, run_id: str, mode: str) -> st
     if mode == "skills":
         from agent.core.skills import load_skill_memory
 
+        skills_root = output_root / "skills"
         if not skills_root.exists():
             return "No skills directory."
         skills = load_skill_memory(skills_root=skills_root, state=state, max_skills=10)

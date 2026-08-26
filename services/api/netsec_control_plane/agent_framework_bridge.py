@@ -15,6 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from .external_policy import load_model_hints
 
 from netsec_agent_framework import (
+    AgentGraphCheckpointRecord,
+    AgentGraphNodeRunRecord,
     AgentGraphRunRequest,
     AgentGraphRunResponse,
     AgentGraphRuntimeConfig,

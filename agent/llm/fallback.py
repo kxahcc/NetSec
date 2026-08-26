@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Any
 import time
 
-from agent.llm.base import LLMProvider, LLMResult
+from agent.llm.base import LLMProvider, LLMResult, LLMStreamChunk
 
 
 @dataclass(frozen=True)
