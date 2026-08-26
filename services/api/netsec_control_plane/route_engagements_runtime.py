@@ -24,8 +24,6 @@ from .agent_runtime import (
     AgentRuntimeMutationResponse,
     AgentRuntimeLeaseSweepRequest,
     AgentRuntimeLeaseSweepResponse,
-    AgentRuntimePlanRequest,
-    AgentRuntimePlanResponse,
     AgentRuntimeSnapshot,
     AgentRuntimeTaskCancelRequest,
     AgentRuntimeTaskClaimRequest,
@@ -38,9 +36,7 @@ from .agent_runtime import (
     AgentRuntimeWorkerReportRequest,
     AgentRuntimeWorkerReportResponse,
     claimable_task_from_snapshot,
-    materializable_tasks_from_snapshot,
     task_from_retry_request,
-    task_created_ids_from_events,
     task_with_heartbeat,
     task_with_lease,
     task_with_release,
@@ -50,9 +46,6 @@ from .agent_conversations import (
     AgentRuntimeSessionArchiveResponse,
 )
 from .http_exchanges import exchange_from_envelope
-from .host_evidence import (
-    collect_evidence_refs,
-)
 from .mission_identity import (
     graph_run_id_for,
     runtime_conversation_id,
@@ -401,79 +394,6 @@ def register_engagement_agent_runtime_routes(
             events=tuple(events),
             worker_pool_status=worker_pool_status,
             snapshot=updated_snapshot,
-        )
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime:materialize-plan",
-        response_model=AgentRuntimePlanResponse,
-    )
-    def materialize_engagement_agent_runtime_plan(
-        engagement_id: str,
-        request: AgentRuntimePlanRequest,
-    ) -> AgentRuntimePlanResponse:
-        events_before = active_store.list_events(engagement_id)
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        plan_id = f"runtime_plan_{uuid4().hex}"
-        assessment = active_store.get_web_assessment(engagement_id)
-        evidence_refs = tuple(
-            dict.fromkeys(
-                ref.evidence_id
-                for ref in collect_evidence_refs(
-                    assessment_refs=assessment.evidence_refs if assessment else (),
-                    host_events=events_before,
-                )
-                if ref.evidence_id
-            )
-        )
-        tasks, skipped_task_ids = materializable_tasks_from_snapshot(
-            snapshot,
-            request,
-            existing_task_ids=task_created_ids_from_events(events_before),
-            plan_id=plan_id,
-            evidence_refs=evidence_refs,
-        )
-        created_events: list[AgentEvent] = []
-        for task in tasks:
-            created_events.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.task_created",
-                    actor=request.actor_id,
-                    run_id=task.host_run_id,
-                    mission_id=task.mission_id or None,
-                    conversation_id=task.conversation_id or task.session_id or None,
-                    graph_run_id=task.graph_run_id or None,
-                    payload={
-                        "task": task.model_dump(mode="json"),
-                        "runtime_plan_id": plan_id,
-                        "source": "runtime_worker_plan",
-                        "session_id": task.session_id,
-                    },
-                )
-            )
-        plan_event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.plan_materialized",
-            actor=request.actor_id,
-            mission_id=stage1_mission_id(engagement_id),
-            conversation_id=runtime_conversation_id(engagement_id, "supervisor"),
-            graph_run_id=graph_run_id_for(runtime_conversation_id(engagement_id, "supervisor")),
-            payload={
-                "plan_id": plan_id,
-                "reason": request.reason,
-                "created_task_ids": [task.task_id for task in tasks],
-                "skipped_task_ids": list(skipped_task_ids),
-                "include_supervisor": request.include_supervisor,
-                "include_completed": request.include_completed,
-                "worker_kinds": list(request.worker_kinds),
-            },
-        )
-        return AgentRuntimePlanResponse(
-            engagement_id=engagement_id,
-            plan_id=plan_id,
-            created_task_ids=tuple(task.task_id for task in tasks),
-            skipped_task_ids=skipped_task_ids,
-            events=(*created_events, plan_event),
-            snapshot=current_engagement_agent_runtime(engagement_id),
         )
     @app.post(
         "/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
