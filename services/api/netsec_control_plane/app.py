@@ -325,12 +325,11 @@ from .engagements import EngagementCreateRequest
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .gate_timeout import apply_gate_timeout_policy
 from .hooks import HookRegistry, dispatch_hooks
-from .schedules import ScheduleRegistry, ScheduleRule, due_schedules
+from .schedules import ScheduleRegistry
 from .worker_registry import WorkerRegistry, WorkerRegistration
 from .notifications import (
     NotificationOutbox,
     NotificationRegistry,
-    NotificationRule,
     dispatch_notifications,
     ensure_default_notification_rules,
 )
@@ -673,6 +672,8 @@ from .app_helpers import *  # noqa: F403,F405
 from .route_secrets import register_secrets_routes
 from .route_settings import register_settings_routes
 from .route_hooks import register_hooks_routes
+from .route_notifications import register_notifications_routes
+from .route_schedules import register_schedules_routes
 
 logger = logging.getLogger("netsec.control_plane")
 
@@ -29399,92 +29400,14 @@ def create_app(
         active_hook_registry=active_hook_registry,
     )
 
-    @app.get("/schedules")
-    def list_schedules() -> dict[str, Any]:
-        return {"schedules": [rule.__dict__ for rule in active_schedule_registry.list()]}
-
-    @app.put("/schedules/{schedule_id}")
-    def upsert_schedule(schedule_id: str, request: dict[str, Any]) -> dict[str, Any]:
-        _require_admin()
-        rule = ScheduleRule(
-            schedule_id=schedule_id,
-            cron=str(request.get("cron") or "0 3 * * 0"),
-            action=str(request.get("action") or "rescan"),
-            engagement_id=str(request.get("engagement_id") or ""),
-            payload=dict(request.get("payload") or {}),
-            enabled=bool(request.get("enabled", True)),
-        )
-        return {"schedule": active_schedule_registry.upsert(rule).__dict__}
-
-    @app.delete("/schedules/{schedule_id}")
-    def delete_schedule(schedule_id: str) -> dict[str, Any]:
-        _require_admin()
-        return {"deleted": active_schedule_registry.delete(schedule_id)}
-
-    @app.post("/schedules:check")
-    def check_schedules() -> dict[str, Any]:
-        _require_admin()
-        now = datetime.now(timezone.utc)
-        triggered: list[dict[str, Any]] = []
-        for rule in due_schedules(active_schedule_registry, now):
-            payload = {
-                    "schedule_id": rule.schedule_id,
-                    "cron": rule.cron,
-                    "action": rule.action,
-                    "engagement_id": rule.engagement_id,
-                    "payload": rule.payload or {},
-                    "triggered_at": now.isoformat(),
-                }
-            action_result: dict[str, Any] = {"action": rule.action}
-            if rule.engagement_id:
-                try:
-                    active_store.get_engagement(rule.engagement_id)
-                    event = active_store.append_event(
-                        rule.engagement_id,
-                        event_type="schedule.triggered",
-                        actor="system:schedules",
-                        payload=payload,
-                    )
-                    event_id = event.event_id
-                    if rule.action == "rescan":
-                        created = create_engagement_agent_runtime_task(
-                            rule.engagement_id,
-                            AgentRuntimeTaskCreateRequest(
-                                agent_role="web_asset_intelligence",
-                                worker_kind="passive_recon",
-                                title="Scheduled passive rescan",
-                                objective=(
-                                    "Scheduled passive rescan: rediscover candidate assets and "
-                                    "refresh boundary evidence without target-facing actions."
-                                ),
-                                    priority=80,
-                                    actor_id="system:schedules",
-                            ),
-                        )
-                        action_result["task_id"] = created.task.task_id
-                    elif rule.action == "report":
-                        active_store.append_event(
-                            rule.engagement_id,
-                            event_type="report.generation_requested",
-                            actor="system:schedules",
-                            payload={"schedule_id": rule.schedule_id, "payload": rule.payload or {}},
-                        )
-                except Exception:  # noqa: BLE001 - fall back to governance audit.
-                    _audit_governance("schedule.triggered", payload, actor="system:schedules")
-                    event_id = ""
-            else:
-                _audit_governance("schedule.triggered", payload, actor="system:schedules")
-                event_id = ""
-            triggered.append(
-                {
-                    "schedule_id": rule.schedule_id,
-                    "action": rule.action,
-                    "event_id": event_id,
-                    "engagement_id": rule.engagement_id,
-                    **action_result,
-                }
-            )
-        return {"checked_at": now.isoformat(), "triggered": triggered}
+    register_schedules_routes(
+        app,
+        _audit_governance=_audit_governance,
+        _require_admin=_require_admin,
+        active_schedule_registry=active_schedule_registry,
+        active_store=active_store,
+        create_engagement_agent_runtime_task=create_engagement_agent_runtime_task,
+    )
 
     @app.post("/workers:register")
     def register_worker(request: dict[str, Any]) -> dict[str, Any]:
@@ -29521,65 +29444,12 @@ def create_app(
         leader = active_worker_registry.leader()
         return {"leader": leader.__dict__ if leader else None}
 
-    @app.get("/notifications/rules")
-    def list_notification_rules() -> dict[str, Any]:
-        return {"rules": [rule.__dict__ for rule in active_notification_registry.list()]}
-
-    @app.put("/notifications/rules/{rule_id}")
-    def upsert_notification_rule(rule_id: str, request: dict[str, Any]) -> dict[str, Any]:
-        _require_admin()
-        rule = NotificationRule(
-            rule_id=rule_id,
-            event_types=tuple(str(item) for item in (request.get("event_types") or ())),
-            channel=str(request.get("channel") or "desktop"),
-            webhook_url=str(request.get("webhook_url") or ""),
-            enabled=bool(request.get("enabled", True)),
-            dedupe_window_seconds=int(request.get("dedupe_window_seconds") or 300),
-            rate_limit_per_hour=int(request.get("rate_limit_per_hour") or 10),
-        )
-        return {"rule": active_notification_registry.upsert(rule).__dict__}
-
-    @app.delete("/notifications/rules/{rule_id}")
-    def delete_notification_rule(rule_id: str) -> dict[str, Any]:
-        _require_admin()
-        return {"deleted": active_notification_registry.delete(rule_id)}
-
-    @app.get("/notifications/outbox")
-    def list_notification_outbox(limit: int = Query(default=100, ge=1, le=500)) -> dict[str, Any]:
-        return {"notifications": list(active_notification_outbox.list(limit=limit))}
-
-    @app.get("/notifications/stream")
-    def stream_notifications() -> StreamingResponse:
-        def generator():
-            # Only freshly enqueued notifications are pushed.  Replaying the
-            # whole outbox on every reconnect would re-pop old tool-failure
-            # noise each time the page refreshes; consumers (browser
-            # notifications / Outbox panel) get new rows only.
-            seen: set[str] = set()
-            while True:
-                now_mono = time.monotonic()
-                for row in active_notification_outbox.list(limit=200):
-                    try:
-                        enqueued = float(row.get("enqueued_at_monotonic") or 0)
-                    except (TypeError, ValueError):
-                        enqueued = 0.0
-                    if now_mono - enqueued > 60.0:
-                        continue
-                    key = (
-                        f"{row.get('enqueued_at_monotonic')}:{row.get('event_id') or ''}:"
-                        f"{row.get('rule_id') or ''}"
-                    )
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    yield f"data: {json.dumps(row, ensure_ascii=False)}\n\n"
-                time.sleep(1.0)
-
-        return StreamingResponse(
-            generator(),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
+    register_notifications_routes(
+        app,
+        _require_admin=_require_admin,
+        active_notification_outbox=active_notification_outbox,
+        active_notification_registry=active_notification_registry,
+    )
 
     register_secrets_routes(
         app,
