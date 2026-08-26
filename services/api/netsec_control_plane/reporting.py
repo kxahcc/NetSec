@@ -11,7 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from netsec_v2_contracts import AgentEvent, Asset, EvidenceReference, HostRunRecord, ScopePolicySnapshot
 
-from agent.core.common import dedupe_strings as _dedupe_strings
+from agent.core.common import dedupe_strings
+
 from .conformance import ConformanceReportResponse
 from .evidence_signals import collect_signal_findings, merge_signal_findings
 from .host_evidence import (
@@ -84,6 +85,10 @@ class EngagementReportResponse(BaseModel):
     metrics: dict[str, int | bool | str]
     sections: tuple[ReportSection, ...]
     markdown: str
+
+
+def _dedupe_strings(values: Any) -> list[str]:
+    return dedupe_strings(values, none_as_string=True)
 
 
 def build_engagement_report(

@@ -29,17 +29,19 @@ def dedupe_strings(
     *,
     collapse_whitespace: bool = False,
     as_tuple: bool = False,
+    none_as_string: bool = False,
 ) -> list[str] | tuple[str, ...]:
     """Return non-empty strings once, preserving first-seen order.
 
     By default each item is stripped; set collapse_whitespace=True to first
     fold all internal whitespace runs into single spaces (the historical
-    proposal-guard behavior).
+    proposal-guard behavior). Set none_as_string=True to preserve the legacy
+    ``str(None)`` behavior instead of treating None as empty.
     """
     seen: set[str] = set()
     result: list[str] = []
     for raw in values:
-        text = str(raw or "")
+        text = str(raw) if none_as_string else str(raw or "")
         if collapse_whitespace:
             text = " ".join(text.split())
         else:

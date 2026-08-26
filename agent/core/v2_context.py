@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from agent.core.common import compact_collapsed, dedupe_strings as _dedupe
+from agent.core.common import compact_collapsed, dedupe_strings
 import hashlib
 import json
 from pathlib import Path
@@ -306,6 +306,10 @@ def _list(value: Any) -> list[Any]:
 
 def _strings(value: Any, *, limit: int, chars: int = 160) -> list[str]:
     return [_clip(item, chars) for item in _list(value)[:limit] if str(item).strip()]
+
+
+def _dedupe(values: list[str]) -> list[str]:
+    return dedupe_strings(values, none_as_string=True)
 
 
 def _clip(value: Any, limit: int) -> str:

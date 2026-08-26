@@ -11,7 +11,8 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from agent.core.common import dedupe_strings as _dedupe_strings
+from agent.core.common import dedupe_strings
+
 from agent.core.tool_discovery import (
     clear_tool_discovery_cache,
     compact_tool_inventory,
@@ -123,6 +124,10 @@ _WEB_ASSET_REQUIRED_CATALOG_IDS = frozenset(
         "knowledge_search",
     }
 )
+
+
+def _dedupe_strings(values: Any) -> list[str]:
+    return dedupe_strings(values, none_as_string=True)
 
 
 def _display_path(value: str | os.PathLike[str]) -> str:

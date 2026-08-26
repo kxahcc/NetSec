@@ -33430,6 +33430,34 @@ def _merge_browser_session_headers(
     return headers
 
 
+def _validate_external_mcp_tool_arguments(schema: Any, arguments: dict[str, Any]) -> str:
+    """Validate required JSON-Schema fields, accepting separator-insensitive aliases.
+
+    Returns an error message naming the first missing required field, or an
+    empty string when every required field is satisfied (exact key, snake_case,
+    camelCase or kebab-case are all normalized to the same comparison key).
+    """
+
+    def _norm(key: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", str(key).lower())
+
+    input_schema = getattr(schema, "input_schema", None) or schema
+    if not isinstance(input_schema, dict):
+        return ""
+    properties = input_schema.get("properties")
+    if not isinstance(properties, dict):
+        return ""
+    required = input_schema.get("required")
+    if not isinstance(required, list):
+        return ""
+    normalized_args = {_norm(str(key)): True for key in (arguments or {})}
+    for field in required:
+        name = str(field)
+        if _norm(name) not in normalized_args:
+            return f"missing required argument: {name}"
+    return ""
+
+
 def _cve_candidates_from_mcp_payload(payload: dict[str, Any]) -> list[dict[str, Any]]:
     """Extract CVE candidates from an external MCP tool-call response.
 

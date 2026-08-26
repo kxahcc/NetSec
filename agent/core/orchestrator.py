@@ -4635,9 +4635,9 @@ def _deferred_retry_output(tool_id: str, arguments: dict[str, Any], deferred: di
 
 def _deferred_semantic_output(tool_id: str, arguments: dict[str, Any], feedback: dict[str, Any]) -> ToolOutput:
     from agent.core.redaction import redact_secrets
-    from agent.storage.evidence import utc_now
+    from agent.core.common import utc_now_iso
 
-    now = utc_now()
+    now = utc_now_iso()
     redacted = redact_secrets(dict(arguments))
     request_arguments = redacted if isinstance(redacted, dict) else {}
     return ToolOutput(
@@ -7577,9 +7577,9 @@ def _append_tool_analysis_summary(summary: str, findings: tuple[dict[str, Any], 
 
 def _invalid_tool_call_output(tool_id: str, arguments: dict[str, Any], error: str) -> ToolOutput:
     from agent.core.redaction import redact_secrets
-    from agent.storage.evidence import utc_now
+    from agent.core.common import utc_now_iso
 
-    now = utc_now()
+    now = utc_now_iso()
     redacted = redact_secrets(dict(arguments))
     request_arguments = redacted if isinstance(redacted, dict) else {}
     payload = {
@@ -7617,9 +7617,9 @@ def _invalid_tool_call_output(tool_id: str, arguments: dict[str, Any], error: st
 
 
 def _control_metadata_tool_call_output(function_name: str, raw_tool_call: dict[str, Any]) -> ToolOutput:
-    from agent.storage.evidence import utc_now
+    from agent.core.common import utc_now_iso
 
-    now = utc_now()
+    now = utc_now_iso()
     payload = {
         "type": "malformed_control_tool_call",
         "tool_id": function_name or "malformed_control_tool_call",
@@ -7660,9 +7660,9 @@ def _tool_execution_exception_output(
     confirmed_retry: bool = False,
 ) -> ToolOutput:
     from agent.core.redaction import redact_secrets
-    from agent.storage.evidence import utc_now
+    from agent.core.common import utc_now_iso
 
-    now = utc_now()
+    now = utc_now_iso()
     redacted = redact_secrets(dict(arguments))
     request_arguments = redacted if isinstance(redacted, dict) else {}
     error = str(exc)
