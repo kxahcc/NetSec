@@ -1,0 +1,397 @@
+from __future__ import annotations
+
+from urllib.parse import quote
+from fastapi import Query
+from netsec_skill_service import SkillStatus
+from netsec_skill_service import (
+    SkillEvaluationListResponse,
+    SkillEvaluationRequest,
+    SkillEvaluationResponse,
+    SkillExportResponse,
+    SkillDiffRequest,
+    SkillDiffResponse,
+    SkillImportRequest,
+    SkillPerformanceSummary,
+    SkillABComparison,
+    SkillRollbackRequest,
+    SkillStatusUpdateRequest,
+    SkillVersionListResponse,
+)
+from netsec_v2_contracts import (
+    ActionRequest,
+    ActionRequestStatus,
+    ContractViolation,
+)
+from .mission_identity import (
+    graph_run_id_for,
+    runtime_conversation_id,
+    stage1_mission_id,
+)
+from .missions import (
+    ActionRequestDecisionRequest,
+)
+
+from typing import Any
+
+from .app_helpers import *  # noqa: F403,F405
+from .app_models import *  # noqa: F403,F405
+
+
+def register_skills_routes(
+    app: Any,
+    *,
+    _distill_skill_draft_from_web_assessment: Any,
+    _ensure_skill_publication_action_request: Any,
+    active_model_config_store: Any,
+    active_skill_draft_store: Any,
+    active_skill_learning_store: Any,
+    active_skill_lifecycle_store: Any,
+    active_skill_registry: Any,
+    active_store: Any,
+    current_mission_projection: Any,
+    decide_action_request: Any,
+) -> None:
+    @app.get("/skills", response_model=SkillListResponse)
+    def list_skills(include_non_production: bool = False) -> SkillListResponse:
+        statuses = tuple(SkillStatus) if include_non_production else (SkillStatus.APPROVED,)
+        skills = active_skill_registry.list_skills(statuses=statuses, include_disabled=True)
+        if not include_non_production:
+            curated = tuple(
+                skill
+                for skill in skills
+                if skill.kind.value == "experience"
+                or skill.metadata.get("upstream") == "cyberstrike"
+                or not _skill_path_under(skill, "cyberstrike")
+            )
+            return SkillListResponse(
+                skills=tuple(
+                    _skill_summary(skill, enabled=active_skill_registry.is_enabled(skill.name))
+                    for skill in curated
+                ),
+                total_skills=active_skill_registry.library_total(),
+            )
+        return SkillListResponse(
+            skills=tuple(
+                _skill_summary(skill, enabled=active_skill_registry.is_enabled(skill.name))
+                for skill in skills
+            ),
+            total_skills=active_skill_registry.library_total(),
+        )
+    @app.get("/skills:search", response_model=SkillSearchResponse)
+    def search_skills(
+        q: str = Query(default="", min_length=1, max_length=200),
+        limit: int = Query(default=30, ge=1, le=100),
+    ) -> SkillSearchResponse:
+        query = q.strip()
+        if not query:
+            return SkillSearchResponse(query=query, total=0, skills=())
+        ranked = active_skill_registry.search(query, max_results=limit)
+        return SkillSearchResponse(
+            query=query,
+            total=len(ranked),
+            skills=tuple(
+                _skill_summary(skill, enabled=active_skill_registry.is_enabled(skill.name))
+                for skill, _score, _reasons in ranked
+            ),
+        )
+    @app.post("/skills", response_model=SkillPluginCreateResponse)
+    def create_skill_plugin(request: SkillPluginCreateRequest) -> SkillPluginCreateResponse:
+        try:
+            skill, path = active_skill_registry.create_plugin(
+                name=request.name,
+                description=request.description,
+                body=request.body,
+                replace_existing=request.replace_existing,
+            )
+        except (FileExistsError, OSError, TypeError, ValueError) as exc:
+            raise ContractViolation(str(exc)) from exc
+        active_skill_registry.set_enabled(skill.name, True)
+        return SkillPluginCreateResponse(
+            skill=_skill_summary(skill, enabled=True),
+            path=str(path),
+        )
+    @app.get("/skills/{skill_name}/detail", response_model=SkillDetailResponse)
+    def get_skill_detail(skill_name: str) -> SkillDetailResponse:
+        try:
+            skill = active_skill_registry.get_skill(skill_name, include_disabled=True)
+            enabled = active_skill_registry.is_enabled(skill.name)
+        except FileNotFoundError:
+            try:
+                skill = active_skill_draft_store.get_draft(skill_name)
+            except FileNotFoundError as exc:
+                raise ContractViolation(str(exc)) from exc
+            enabled = False
+        return SkillDetailResponse(
+            skill=_skill_summary(skill, enabled=enabled),
+            body=skill.body,
+            resource_uri=f"netsec://skills/{quote(skill.name, safe='')}",
+            resources=_skill_resource_summaries(active_skill_registry, skill.name),
+            metadata=dict(skill.metadata),
+        )
+    @app.get(
+        "/skills/{skill_name}/resources/{resource_path:path}",
+        response_model=SkillResourceContentResponse,
+    )
+    def get_skill_resource(skill_name: str, resource_path: str) -> SkillResourceContentResponse:
+        try:
+            metadata, content = active_skill_registry.read_resource(skill_name, resource_path, allow_disabled=True)
+        except (FileNotFoundError, OSError, UnicodeError, ValueError) as exc:
+            raise ContractViolation(str(exc)) from exc
+        summary = _skill_resource_summary(skill_name, metadata)
+        return SkillResourceContentResponse(
+            skill_name=skill_name,
+            resource=summary,
+            content=content,
+            truncated=bool(metadata.get("truncated")),
+        )
+    @app.put("/skills/{skill_name}:availability", response_model=SkillAvailabilityResponse)
+    def update_skill_availability(
+        skill_name: str,
+        request: SkillAvailabilityRequest,
+    ) -> SkillAvailabilityResponse:
+        try:
+            skill = active_skill_registry.set_enabled(skill_name, request.enabled)
+        except FileNotFoundError as exc:
+            raise ContractViolation(str(exc)) from exc
+        if not request.enabled:
+            for engagement in active_store.list_engagements():
+                events = active_store.list_events(engagement.engagement_id)
+                projection = current_mission_projection(engagement.engagement_id)
+                for conversation in projection.conversations:
+                    selected, _event = _engagement_skill_selection(
+                        events,
+                        mission_id=conversation.mission_id,
+                        conversation_id=conversation.conversation_id,
+                    )
+                    if skill.name not in selected:
+                        continue
+                    active_store.append_event(
+                        engagement.engagement_id,
+                        event_type="agent_context.skills_selected",
+                        actor=request.actor_id,
+                        mission_id=conversation.mission_id,
+                        conversation_id=conversation.conversation_id,
+                        graph_run_id=conversation.active_graph_run_id or graph_run_id_for(conversation.conversation_id),
+                        payload={
+                            "schema_version": "netsec.mission_skill_selection/1",
+                            "mission_id": conversation.mission_id,
+                            "conversation_id": conversation.conversation_id,
+                            "skill_refs": [item for item in selected if item != skill.name],
+                            "loaded_skill_refs": [item for item in selected if item != skill.name],
+                            "reason": f"Skill {skill.name} was disabled globally.",
+                        },
+                    )
+        return SkillAvailabilityResponse(
+            skill=_skill_summary(skill, enabled=request.enabled),
+        )
+    @app.post("/skills:recommend", response_model=SkillRecommendationResponse)
+    def recommend_skills(request: SkillRecommendationRequest) -> SkillRecommendationResponse:
+        return _recommend_skills_with_llm(
+            request,
+            skill_registry=active_skill_registry,
+            model_config_store=active_model_config_store,
+            environ=active_model_config_store.effective_environment(),
+        )
+    @app.get(
+        "/engagements/{engagement_id}/skills:selection",
+        response_model=EngagementSkillSelectionResponse,
+    )
+    def get_engagement_skill_selection(engagement_id: str) -> EngagementSkillSelectionResponse:
+        active_store.get_engagement(engagement_id)
+        mission_id = stage1_mission_id(engagement_id)
+        conversation_id = runtime_conversation_id(engagement_id, "supervisor")
+        skill_refs, event = _engagement_skill_selection(
+            active_store.list_events(engagement_id),
+            mission_id=mission_id,
+            conversation_id=conversation_id,
+        )
+        return EngagementSkillSelectionResponse(
+            engagement_id=engagement_id,
+            mission_id=mission_id,
+            conversation_id=conversation_id,
+            skill_refs=skill_refs,
+            event=event,
+        )
+    @app.get("/skills/drafts", response_model=SkillDraftListResponse)
+    def list_skill_drafts() -> SkillDraftListResponse:
+        return SkillDraftListResponse(
+            drafts=tuple(_skill_draft_summary(record) for record in active_skill_draft_store.list_draft_records())
+        )
+    @app.post(
+        "/engagements/{engagement_id}/skills/drafts/{skill_name}:request-publication",
+        response_model=ActionRequest,
+    )
+    def request_skill_publication_review(
+        engagement_id: str,
+        skill_name: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+    ) -> ActionRequest:
+        active_store.get_engagement(engagement_id)
+        try:
+            return _ensure_skill_publication_action_request(
+                engagement_id,
+                skill_name,
+                actor_id=actor_id,
+            )
+        except FileNotFoundError as exc:
+            raise ContractViolation(str(exc)) from exc
+    @app.post("/skills/drafts/{skill_name}:review")
+    def review_skill_draft(
+        skill_name: str,
+        request: SkillDraftReviewRequest,
+    ) -> dict[str, object]:
+        """Review a draft from the Skills product page without changing task focus.
+
+        Distillation creates a durable Skill publication ActionRequest on the
+        source Mission.  The global Skills page resolves that immutable gate
+        from the draft identity, preserving the original conversation and
+        graph lineage even when the operator is currently viewing another
+        task.
+        """
+
+        try:
+            record = active_skill_draft_store.get_draft_record(skill_name)
+        except FileNotFoundError as exc:
+            raise ContractViolation(str(exc)) from exc
+
+        publication_action: ActionRequest | None = None
+        source_engagement_id = ""
+        for engagement in active_store.list_engagements():
+            projection = current_mission_projection(engagement.engagement_id)
+            publication_action = next(
+                (
+                    item
+                    for item in projection.action_requests
+                    if item.gate_type == "skill_publication"
+                    and item.status in {
+                        ActionRequestStatus.PROPOSED,
+                        ActionRequestStatus.WAITING_USER,
+                        ActionRequestStatus.FAILED,
+                    }
+                    and str(item.resume_payload.get("skill_name") or "") == record.skill.name
+                    and str(item.resume_payload.get("skill_version") or "") == record.skill.version
+                ),
+                None,
+            )
+            if publication_action is not None:
+                source_engagement_id = engagement.engagement_id
+                break
+
+        if publication_action is None:
+            source_ref = str(record.skill.source_run_id or "").strip()
+            for engagement in active_store.list_engagements():
+                events = active_store.list_events(engagement.engagement_id)
+                host_runs = active_store.list_host_runs(engagement.engagement_id)
+                if (
+                    engagement.engagement_id == source_ref
+                    or any(run.run_id == source_ref or run.graph_run_id == source_ref for run in host_runs)
+                    or any(
+                        event.run_id == source_ref or event.graph_run_id == source_ref
+                        for event in events
+                    )
+                ):
+                    source_engagement_id = engagement.engagement_id
+                    break
+            if not source_engagement_id:
+                raise ContractViolation(
+                    f"Skill draft {record.skill.name} has no durable source Mission publication gate"
+                )
+            publication_action = _ensure_skill_publication_action_request(
+                source_engagement_id,
+                record.skill.name,
+                actor_id=request.actor_id,
+                source_run_id=source_ref,
+            )
+
+        return decide_action_request(
+            publication_action.action_request_id,
+            ActionRequestDecisionRequest(
+                decision=request.decision,
+                actor_id=request.actor_id,
+                reason=request.notes
+                or (
+                    "Operator approved the experience Skill from Skill management."
+                    if request.decision == "approve"
+                    else "Operator rejected the experience Skill from Skill management."
+                ),
+                resume_payload={},
+            ),
+        )
+    @app.post("/engagements/{engagement_id}/skills:draft", response_model=SkillDraftDistillationResponse)
+    def distill_skill_draft(
+        engagement_id: str,
+        request: SkillDraftDistillationRequest,
+    ) -> SkillDraftDistillationResponse:
+        return _distill_skill_draft_from_web_assessment(
+            engagement_id,
+            actor_id=request.actor_id,
+            name=request.name,
+            title=request.title,
+            source_run_id=request.source_run_id,
+            success_level=request.success_level,
+            include_host_runs=request.include_host_runs,
+            event_type_prefix="skill.draft",
+        )
+    @app.post("/skills:import", response_model=SkillLifecycleMutationResponse)
+    def import_skill(request: SkillImportRequest) -> SkillLifecycleMutationResponse:
+        try:
+            skill, path = active_skill_lifecycle_store.import_skill(request)
+        except (ValueError, FileNotFoundError) as exc:
+            raise ContractViolation(str(exc)) from exc
+        return SkillLifecycleMutationResponse(skill=skill, path=str(path))
+    @app.get("/skills/{skill_name}:export", response_model=SkillExportResponse)
+    def export_skill(skill_name: str) -> SkillExportResponse:
+        try:
+            return active_skill_lifecycle_store.export_skill(skill_name)
+        except FileNotFoundError as exc:
+            raise ContractViolation(str(exc)) from exc
+    @app.get("/skills/{skill_name}/versions", response_model=SkillVersionListResponse)
+    def list_skill_versions(skill_name: str) -> SkillVersionListResponse:
+        return active_skill_lifecycle_store.list_skill_versions(skill_name)
+    @app.post("/skills/{skill_name}/versions:diff", response_model=SkillDiffResponse)
+    def diff_skill_versions(skill_name: str, request: SkillDiffRequest) -> SkillDiffResponse:
+        try:
+            return active_skill_lifecycle_store.diff_skill_versions(skill_name, request)
+        except (FileNotFoundError, ValueError) as exc:
+            raise ContractViolation(str(exc)) from exc
+    @app.post("/skills/{skill_name}:rollback", response_model=SkillLifecycleMutationResponse)
+    def rollback_skill(skill_name: str, request: SkillRollbackRequest) -> SkillLifecycleMutationResponse:
+        try:
+            skill, path = active_skill_lifecycle_store.rollback_skill(skill_name, request)
+        except (FileNotFoundError, ValueError) as exc:
+            raise ContractViolation(str(exc)) from exc
+        return SkillLifecycleMutationResponse(skill=skill, path=str(path))
+    @app.post("/skills/{skill_name}:status", response_model=SkillLifecycleMutationResponse)
+    def update_skill_status(
+        skill_name: str,
+        request: SkillStatusUpdateRequest,
+    ) -> SkillLifecycleMutationResponse:
+        try:
+            skill, path = active_skill_lifecycle_store.update_status(skill_name, request)
+        except (ValueError, FileNotFoundError) as exc:
+            raise ContractViolation(str(exc)) from exc
+        return SkillLifecycleMutationResponse(skill=skill, path=str(path))
+    @app.post("/skills/{skill_name}:evaluate", response_model=SkillEvaluationResponse)
+    def evaluate_skill(
+        skill_name: str,
+        request: SkillEvaluationRequest,
+    ) -> SkillEvaluationResponse:
+        try:
+            return active_skill_lifecycle_store.evaluate_skill(skill_name, request)
+        except FileNotFoundError as exc:
+            raise ContractViolation(str(exc)) from exc
+    @app.get("/skills/evaluations", response_model=SkillEvaluationListResponse)
+    def list_skill_evaluations(skill_name: str | None = None) -> SkillEvaluationListResponse:
+        return SkillEvaluationListResponse(
+            evaluations=active_skill_lifecycle_store.list_evaluations(skill_name=skill_name)
+        )
+    @app.get("/skills/{skill_name}/performance", response_model=SkillPerformanceSummary)
+    def skill_performance(skill_name: str, version: str | None = None) -> SkillPerformanceSummary:
+        return active_skill_learning_store.summarize(skill_name, version)
+    @app.get("/skills/{skill_name}/performance:compare", response_model=SkillABComparison)
+    def compare_skill_performance(
+        skill_name: str,
+        left_version: str = Query(min_length=1, max_length=80),
+        right_version: str = Query(min_length=1, max_length=80),
+    ) -> SkillABComparison:
+        return active_skill_learning_store.compare(skill_name, left_version, right_version)

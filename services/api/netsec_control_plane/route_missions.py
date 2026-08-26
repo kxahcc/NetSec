@@ -1,0 +1,373 @@
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Literal
+from fastapi import Query, Request
+from fastapi.responses import PlainTextResponse
+from netsec_knowledge_service import (
+    KnowledgeStatus,
+)
+from netsec_v2_contracts import (
+    ContractViolation,
+)
+from .localization import normalize_response_language
+from .missions import (
+    MissionDetailResponse,
+    MissionListResponse,
+)
+from .report_lifecycle import (
+    ReportDraftRequest,
+    ReportLifecycleListResponse,
+    lifecycle_report_payload,
+    project_report_lifecycle,
+    report_document_id,
+)
+from .reporting import (
+    EngagementReportResponse,
+    markdown_report_filename,
+)
+
+
+from .app_helpers import *  # noqa: F403,F405
+from .app_models import *  # noqa: F403,F405
+
+
+def register_missions_routes(
+    app: Any,
+    *,
+    _create_persisted_report_draft: Any,
+    _load_mission_report_scopes: Any,
+    _report_lifecycle_projection: Any,
+    _resolve_report_view: Any,
+    _tenant_owner_from_request: Any,
+    _visible_mission_list: Any,
+    active_knowledge_registry: Any,
+    active_store: Any,
+    current_mission_projection: Any,
+    current_mission_report: Any,
+    locate_mission: Any,
+    missions_view_cache: Any,
+    update_engagement_skill_selection: Any,
+) -> None:
+    @app.get("/missions", response_model=MissionListResponse)
+    def list_missions(request: Request) -> MissionListResponse:
+        owner, _is_admin = _tenant_owner_from_request(request)
+        cache_key = f"{owner or 'system'}:{active_store.mutation_version}"
+        cached = missions_view_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        records = active_store.list_engagements(owner_user_id=owner)
+
+        def _visible_missions(record: Any) -> tuple[Any, ...]:
+            return _visible_mission_list(record.engagement_id)
+
+        with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
+            per_engagement = tuple(pool.map(_visible_missions, records))
+        missions = tuple(mission for group in per_engagement for mission in group)
+        result = MissionListResponse(
+            missions=tuple(sorted(missions, key=lambda item: (item.updated_at, item.created_at), reverse=True))
+        )
+        missions_view_cache.set(cache_key, result)
+        return result
+    @app.get("/engagements/{engagement_id}/missions", response_model=MissionListResponse)
+    def list_engagement_missions(engagement_id: str) -> MissionListResponse:
+        def _visible_mission_list_for_engagement():
+            projection = current_mission_projection(engagement_id)
+            archived_conversation_ids = {
+                conversation.conversation_id
+                for conversation in projection.conversations
+                if conversation.archived
+            }
+            return tuple(
+                mission
+                for mission in projection.missions
+                if str(mission.primary_conversation_id or "") not in archived_conversation_ids
+            )
+
+        return MissionListResponse(missions=_visible_mission_list_for_engagement())
+    @app.get(
+        "/engagements/{engagement_id}/missions/{mission_id}",
+        response_model=MissionDetailResponse,
+    )
+    def get_engagement_mission(engagement_id: str, mission_id: str) -> MissionDetailResponse:
+        """Read a Mission from its known Engagement without a global scan.
+
+        The Web client already carries both identifiers. Keeping this scoped
+        route avoids rebuilding every historical Engagement projection merely
+        to resolve a Mission id.
+        """
+        projection = current_mission_projection(engagement_id)
+        mission = next((item for item in projection.missions if item.mission_id == mission_id), None)
+        if mission is None:
+            raise ValueError(f"unknown mission {mission_id} in engagement {engagement_id}")
+        return MissionDetailResponse(
+            mission=mission,
+            conversations=tuple(item for item in projection.conversations if item.mission_id == mission_id),
+            graph_runs=tuple(item for item in projection.graph_runs if item.mission_id == mission_id),
+            action_requests=tuple(item for item in projection.action_requests if item.mission_id == mission_id),
+        )
+    @app.get("/missions/{mission_id}", response_model=MissionDetailResponse)
+    def get_mission(mission_id: str) -> MissionDetailResponse:
+        _engagement_id, mission, projection = locate_mission(mission_id)
+        return MissionDetailResponse(
+            mission=mission,
+            conversations=tuple(item for item in projection.conversations if item.mission_id == mission_id),
+            graph_runs=tuple(item for item in projection.graph_runs if item.mission_id == mission_id),
+            action_requests=tuple(item for item in projection.action_requests if item.mission_id == mission_id),
+        )
+    @app.get("/missions/{mission_id}/conversations")
+    def list_mission_conversations(mission_id: str) -> dict[str, object]:
+        _engagement_id, _mission, projection = locate_mission(mission_id)
+        return {
+            "mission_id": mission_id,
+            "conversations": [
+                item.model_dump(mode="json") for item in projection.conversations if item.mission_id == mission_id
+            ],
+        }
+    @app.get("/missions/{mission_id}/report", response_model=EngagementReportResponse)
+    def get_mission_report(
+        mission_id: str,
+        language: str = Query("en-US"),
+        conversation_id: str = Query(default="", max_length=180),
+        kind: Literal["results", "audit"] = Query("results"),
+        view: Literal["live", "latest", "final"] = Query("live"),
+    ) -> EngagementReportResponse:
+        response_language = normalize_response_language(language)
+        cached_scope = _load_mission_report_scopes().get(mission_id)
+        if cached_scope and cached_scope.get("engagement_id") and cached_scope.get("conversation_id"):
+            engagement_id = cached_scope["engagement_id"]
+            selected_conversation_id = cached_scope["conversation_id"]
+            mission = None
+            projection = None
+        else:
+            engagement_id, mission, projection = locate_mission(mission_id)
+            selected_conversation_id = _mission_conversation_id(
+                mission=mission,
+                projection=projection,
+                requested_conversation_id=conversation_id,
+            )
+        document_id = report_document_id(
+            engagement_id,
+            mission_id,
+            selected_conversation_id,
+            response_language,
+            report_kind=kind,
+        )
+        if view != "live":
+            events = active_store.list_events(engagement_id)
+            projection_reports = project_report_lifecycle(
+                events,
+                engagement_id=engagement_id,
+                mission_id=mission_id,
+                conversation_id=selected_conversation_id,
+                document_id=document_id,
+            )
+            selected = projection_reports.latest_final if view == "final" else projection_reports.latest
+            if selected is not None:
+                payload = lifecycle_report_payload(events, selected.report_id)
+                if payload is not None:
+                    report = EngagementReportResponse.model_validate(payload)
+                    is_current = True
+                    for event in events:
+                        if event.created_at <= report.generated_at:
+                            continue
+                        if str(event.event_type or "").startswith(("report.", "agent_runtime.report_")):
+                            continue
+                        is_current = False
+                        break
+                    return report.model_copy(update={"is_source_current": is_current})
+        live = current_mission_report(
+            mission_id,
+            conversation_id=conversation_id,
+            response_language=response_language,
+            report_kind=kind,
+        )
+        return _resolve_report_view(live, view=view)
+    @app.get("/missions/{mission_id}/reports", response_model=ReportLifecycleListResponse)
+    def list_mission_reports(
+        mission_id: str,
+        conversation_id: str = Query(default="", max_length=180),
+        language: str = Query("en-US"),
+        kind: Literal["results", "audit"] = Query("results"),
+    ) -> ReportLifecycleListResponse:
+        cached_scope = _load_mission_report_scopes().get(mission_id)
+        if cached_scope and cached_scope.get("engagement_id") and cached_scope.get("conversation_id"):
+            engagement_id = cached_scope["engagement_id"]
+            selected_conversation_id = cached_scope["conversation_id"]
+        else:
+            engagement_id, mission, projection = locate_mission(mission_id)
+            selected_conversation_id = _mission_conversation_id(
+                mission=mission,
+                projection=projection,
+                requested_conversation_id=conversation_id,
+            )
+        return _report_lifecycle_projection(
+            engagement_id=engagement_id,
+            mission_id=mission_id,
+            conversation_id=selected_conversation_id,
+            document_id=report_document_id(
+                engagement_id,
+                mission_id,
+                selected_conversation_id,
+                normalize_response_language(language),
+                report_kind=kind,
+            ),
+        )
+    @app.post("/missions/{mission_id}/reports:draft", response_model=EngagementReportResponse)
+    def create_mission_report_draft(
+        mission_id: str,
+        request: ReportDraftRequest,
+    ) -> EngagementReportResponse:
+        live = current_mission_report(
+            mission_id,
+            conversation_id=request.conversation_id,
+            response_language=request.response_language,
+            report_kind=request.report_kind,
+        )
+        return _create_persisted_report_draft(live, actor_id=request.actor_id, note=request.note)
+    @app.get("/missions/{mission_id}/report.md", response_class=PlainTextResponse)
+    def download_mission_report_markdown(
+        mission_id: str,
+        language: str = Query("en-US"),
+        conversation_id: str = Query(default="", max_length=180),
+        allow_unfinalized: bool = Query(False),
+    ) -> PlainTextResponse:
+        live = current_mission_report(
+            mission_id,
+            conversation_id=conversation_id,
+            response_language=normalize_response_language(language),
+        )
+        report = _resolve_report_view(live, view="final" if not allow_unfinalized else "latest")
+        if not allow_unfinalized and report.lifecycle_status != "final":
+            raise ContractViolation("Markdown export requires a finalized report")
+        return PlainTextResponse(
+            report.markdown,
+            media_type="text/markdown; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{markdown_report_filename(report)}"',
+                "X-NetSec-Report-Id": report.report_id,
+                "X-NetSec-Report-Source-Sha256": report.source_sha256,
+                "X-NetSec-Report-Markdown-Sha256": report.markdown_sha256,
+                "X-NetSec-Report-Lifecycle": report.lifecycle_status,
+                "X-NetSec-Report-Revision": str(report.revision),
+            },
+        )
+    @app.get("/missions/{mission_id}/skills:selection", response_model=EngagementSkillSelectionResponse)
+    def get_mission_skill_selection(
+        mission_id: str,
+        conversation_id: str = Query(default="", max_length=180),
+    ) -> EngagementSkillSelectionResponse:
+        engagement_id, mission, projection = locate_mission(mission_id)
+        selected_conversation_id = _mission_conversation_id(
+            mission=mission,
+            projection=projection,
+            requested_conversation_id=conversation_id,
+        )
+        skill_refs, event = _engagement_skill_selection(
+            active_store.list_events(engagement_id),
+            mission_id=mission_id,
+            conversation_id=selected_conversation_id,
+        )
+        return EngagementSkillSelectionResponse(
+            engagement_id=engagement_id,
+            mission_id=mission_id,
+            conversation_id=selected_conversation_id,
+            skill_refs=skill_refs,
+            event=event,
+        )
+    @app.put("/missions/{mission_id}/skills:selection", response_model=EngagementSkillSelectionResponse)
+    def update_mission_skill_selection(
+        mission_id: str,
+        request: EngagementSkillSelectionRequest,
+    ) -> EngagementSkillSelectionResponse:
+        engagement_id, mission, projection = locate_mission(mission_id)
+        conversation_id = _mission_conversation_id(
+            mission=mission,
+            projection=projection,
+            requested_conversation_id=request.conversation_id,
+        )
+        scoped_request = request.model_copy(
+            update={
+                "mission_id": mission_id,
+                "conversation_id": conversation_id,
+            }
+        )
+        return update_engagement_skill_selection(engagement_id, scoped_request)
+    @app.get("/missions/{mission_id}/knowledge:selection", response_model=MissionKnowledgeSelectionResponse)
+    def get_mission_knowledge_selection(
+        mission_id: str,
+        conversation_id: str = Query(default="", max_length=180),
+    ) -> MissionKnowledgeSelectionResponse:
+        engagement_id, mission, projection = locate_mission(mission_id)
+        selected_conversation_id = _mission_conversation_id(
+            mission=mission,
+            projection=projection,
+            requested_conversation_id=conversation_id,
+        )
+        refs, event = _mission_knowledge_selection(
+            active_store.list_events(engagement_id),
+            mission_id=mission_id,
+            conversation_id=selected_conversation_id,
+        )
+        return MissionKnowledgeSelectionResponse(
+            engagement_id=engagement_id,
+            mission_id=mission_id,
+            conversation_id=selected_conversation_id,
+            knowledge_refs=refs,
+            event=event,
+        )
+    @app.put("/missions/{mission_id}/knowledge:selection", response_model=MissionKnowledgeSelectionResponse)
+    def update_mission_knowledge_selection(
+        mission_id: str,
+        request: MissionKnowledgeSelectionRequest,
+    ) -> MissionKnowledgeSelectionResponse:
+        engagement_id, mission, projection = locate_mission(mission_id)
+        conversation_id = _mission_conversation_id(
+            mission=mission,
+            projection=projection,
+            requested_conversation_id=request.conversation_id,
+        )
+        selected = tuple(dict.fromkeys(ref.strip().lower() for ref in request.knowledge_refs if ref.strip()))
+        invalid: list[str] = []
+        for source_id in selected:
+            try:
+                source, _chunks = active_knowledge_registry.find_source(
+                    source_id,
+                    statuses=(KnowledgeStatus.ACTIVE,),
+                )
+            except FileNotFoundError:
+                invalid.append(source_id)
+                continue
+            if source.ttl_state() == "expired":
+                invalid.append(source_id)
+        if invalid:
+            raise ContractViolation(
+                "Only active, non-expired Knowledge sources can be attached to a Mission: " + ", ".join(invalid)
+            )
+        graph_run_id = _mission_conversation_graph_run_id(
+            mission=mission,
+            projection=projection,
+            conversation_id=conversation_id,
+        )
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_context.knowledge_selected",
+            actor=request.actor_id,
+            mission_id=mission_id,
+            conversation_id=conversation_id,
+            graph_run_id=graph_run_id,
+            payload={
+                "schema_version": "netsec.mission_knowledge_selection/1",
+                "mission_id": mission_id,
+                "conversation_id": conversation_id,
+                "knowledge_refs": list(selected),
+                "reason": request.reason,
+            },
+        )
+        return MissionKnowledgeSelectionResponse(
+            engagement_id=engagement_id,
+            mission_id=mission_id,
+            conversation_id=conversation_id,
+            knowledge_refs=selected,
+            event=event,
+        )

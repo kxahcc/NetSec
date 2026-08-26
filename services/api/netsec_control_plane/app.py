@@ -72,27 +72,15 @@ from netsec_agent_framework.langgraph_backend import AgentFrameworkDependencyErr
 from netsec_skill_service import SkillRegistry, SkillStatus
 from netsec_skill_service.registry import reset_skill_user_overlay, set_skill_user_overlay
 from netsec_skill_service import (
-    SkillEvaluationListResponse,
-    SkillEvaluationRequest,
-    SkillEvaluationResponse,
-    SkillExportResponse,
-    SkillDiffRequest,
-    SkillDiffResponse,
     SkillDistillationInput,
     SkillDistillationRequest,
     SkillDistiller,
     SkillLLMDraftProposal,
     SkillLLMReviewVerdict,
     SkillDraftStore,
-    SkillImportRequest,
     SkillLifecycleStore,
     SkillLearningStore,
     SkillRunOutcome,
-    SkillPerformanceSummary,
-    SkillABComparison,
-    SkillRollbackRequest,
-    SkillStatusUpdateRequest,
-    SkillVersionListResponse,
 )
 from netsec_knowledge_service import (
     KnowledgeCatalogEntry,
@@ -388,8 +376,6 @@ from .missions import (
     ActionRequestDecisionRequest,
     ActionRequestListResponse,
     ConversationTimelineResponse,
-    MissionDetailResponse,
-    MissionListResponse,
     build_mission_control_projection,
     conversation_timeline,
 )
@@ -674,6 +660,8 @@ from .route_settings import register_settings_routes
 from .route_hooks import register_hooks_routes
 from .route_notifications import register_notifications_routes
 from .route_schedules import register_schedules_routes
+from .route_missions import register_missions_routes
+from .route_skills import register_skills_routes
 
 logger = logging.getLogger("netsec.control_plane")
 
@@ -3501,85 +3489,10 @@ def create_app(
             conversations_view_cache.set(cache_key, result)
         return result
 
-    @app.get("/missions", response_model=MissionListResponse)
-    def list_missions(request: Request) -> MissionListResponse:
-        owner, _is_admin = _tenant_owner_from_request(request)
-        cache_key = f"{owner or 'system'}:{active_store.mutation_version}"
-        cached = missions_view_cache.get(cache_key)
-        if cached is not None:
-            return cached
-        records = active_store.list_engagements(owner_user_id=owner)
 
-        def _visible_missions(record: Any) -> tuple[Any, ...]:
-            return _visible_mission_list(record.engagement_id)
 
-        with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
-            per_engagement = tuple(pool.map(_visible_missions, records))
-        missions = tuple(mission for group in per_engagement for mission in group)
-        result = MissionListResponse(
-            missions=tuple(sorted(missions, key=lambda item: (item.updated_at, item.created_at), reverse=True))
-        )
-        missions_view_cache.set(cache_key, result)
-        return result
 
-    @app.get("/engagements/{engagement_id}/missions", response_model=MissionListResponse)
-    def list_engagement_missions(engagement_id: str) -> MissionListResponse:
-        def _visible_mission_list_for_engagement():
-            projection = current_mission_projection(engagement_id)
-            archived_conversation_ids = {
-                conversation.conversation_id
-                for conversation in projection.conversations
-                if conversation.archived
-            }
-            return tuple(
-                mission
-                for mission in projection.missions
-                if str(mission.primary_conversation_id or "") not in archived_conversation_ids
-            )
 
-        return MissionListResponse(missions=_visible_mission_list_for_engagement())
-
-    @app.get(
-        "/engagements/{engagement_id}/missions/{mission_id}",
-        response_model=MissionDetailResponse,
-    )
-    def get_engagement_mission(engagement_id: str, mission_id: str) -> MissionDetailResponse:
-        """Read a Mission from its known Engagement without a global scan.
-
-        The Web client already carries both identifiers. Keeping this scoped
-        route avoids rebuilding every historical Engagement projection merely
-        to resolve a Mission id.
-        """
-        projection = current_mission_projection(engagement_id)
-        mission = next((item for item in projection.missions if item.mission_id == mission_id), None)
-        if mission is None:
-            raise ValueError(f"unknown mission {mission_id} in engagement {engagement_id}")
-        return MissionDetailResponse(
-            mission=mission,
-            conversations=tuple(item for item in projection.conversations if item.mission_id == mission_id),
-            graph_runs=tuple(item for item in projection.graph_runs if item.mission_id == mission_id),
-            action_requests=tuple(item for item in projection.action_requests if item.mission_id == mission_id),
-        )
-
-    @app.get("/missions/{mission_id}", response_model=MissionDetailResponse)
-    def get_mission(mission_id: str) -> MissionDetailResponse:
-        _engagement_id, mission, projection = locate_mission(mission_id)
-        return MissionDetailResponse(
-            mission=mission,
-            conversations=tuple(item for item in projection.conversations if item.mission_id == mission_id),
-            graph_runs=tuple(item for item in projection.graph_runs if item.mission_id == mission_id),
-            action_requests=tuple(item for item in projection.action_requests if item.mission_id == mission_id),
-        )
-
-    @app.get("/missions/{mission_id}/conversations")
-    def list_mission_conversations(mission_id: str) -> dict[str, object]:
-        _engagement_id, _mission, projection = locate_mission(mission_id)
-        return {
-            "mission_id": mission_id,
-            "conversations": [
-                item.model_dump(mode="json") for item in projection.conversations if item.mission_id == mission_id
-            ],
-        }
 
     @app.get("/conversations/{conversation_id}/timeline", response_model=ConversationTimelineResponse)
     def get_conversation_timeline(conversation_id: str) -> ConversationTimelineResponse:
@@ -14109,137 +14022,9 @@ def create_app(
             },
         )
 
-    @app.get("/missions/{mission_id}/report", response_model=EngagementReportResponse)
-    def get_mission_report(
-        mission_id: str,
-        language: str = Query("en-US"),
-        conversation_id: str = Query(default="", max_length=180),
-        kind: Literal["results", "audit"] = Query("results"),
-        view: Literal["live", "latest", "final"] = Query("live"),
-    ) -> EngagementReportResponse:
-        response_language = normalize_response_language(language)
-        cached_scope = _load_mission_report_scopes().get(mission_id)
-        if cached_scope and cached_scope.get("engagement_id") and cached_scope.get("conversation_id"):
-            engagement_id = cached_scope["engagement_id"]
-            selected_conversation_id = cached_scope["conversation_id"]
-            mission = None
-            projection = None
-        else:
-            engagement_id, mission, projection = locate_mission(mission_id)
-            selected_conversation_id = _mission_conversation_id(
-                mission=mission,
-                projection=projection,
-                requested_conversation_id=conversation_id,
-            )
-        document_id = report_document_id(
-            engagement_id,
-            mission_id,
-            selected_conversation_id,
-            response_language,
-            report_kind=kind,
-        )
-        if view != "live":
-            events = active_store.list_events(engagement_id)
-            projection_reports = project_report_lifecycle(
-                events,
-                engagement_id=engagement_id,
-                mission_id=mission_id,
-                conversation_id=selected_conversation_id,
-                document_id=document_id,
-            )
-            selected = projection_reports.latest_final if view == "final" else projection_reports.latest
-            if selected is not None:
-                payload = lifecycle_report_payload(events, selected.report_id)
-                if payload is not None:
-                    report = EngagementReportResponse.model_validate(payload)
-                    is_current = True
-                    for event in events:
-                        if event.created_at <= report.generated_at:
-                            continue
-                        if str(event.event_type or "").startswith(("report.", "agent_runtime.report_")):
-                            continue
-                        is_current = False
-                        break
-                    return report.model_copy(update={"is_source_current": is_current})
-        live = current_mission_report(
-            mission_id,
-            conversation_id=conversation_id,
-            response_language=response_language,
-            report_kind=kind,
-        )
-        return _resolve_report_view(live, view=view)
 
-    @app.get("/missions/{mission_id}/reports", response_model=ReportLifecycleListResponse)
-    def list_mission_reports(
-        mission_id: str,
-        conversation_id: str = Query(default="", max_length=180),
-        language: str = Query("en-US"),
-        kind: Literal["results", "audit"] = Query("results"),
-    ) -> ReportLifecycleListResponse:
-        cached_scope = _load_mission_report_scopes().get(mission_id)
-        if cached_scope and cached_scope.get("engagement_id") and cached_scope.get("conversation_id"):
-            engagement_id = cached_scope["engagement_id"]
-            selected_conversation_id = cached_scope["conversation_id"]
-        else:
-            engagement_id, mission, projection = locate_mission(mission_id)
-            selected_conversation_id = _mission_conversation_id(
-                mission=mission,
-                projection=projection,
-                requested_conversation_id=conversation_id,
-            )
-        return _report_lifecycle_projection(
-            engagement_id=engagement_id,
-            mission_id=mission_id,
-            conversation_id=selected_conversation_id,
-            document_id=report_document_id(
-                engagement_id,
-                mission_id,
-                selected_conversation_id,
-                normalize_response_language(language),
-                report_kind=kind,
-            ),
-        )
 
-    @app.post("/missions/{mission_id}/reports:draft", response_model=EngagementReportResponse)
-    def create_mission_report_draft(
-        mission_id: str,
-        request: ReportDraftRequest,
-    ) -> EngagementReportResponse:
-        live = current_mission_report(
-            mission_id,
-            conversation_id=request.conversation_id,
-            response_language=request.response_language,
-            report_kind=request.report_kind,
-        )
-        return _create_persisted_report_draft(live, actor_id=request.actor_id, note=request.note)
 
-    @app.get("/missions/{mission_id}/report.md", response_class=PlainTextResponse)
-    def download_mission_report_markdown(
-        mission_id: str,
-        language: str = Query("en-US"),
-        conversation_id: str = Query(default="", max_length=180),
-        allow_unfinalized: bool = Query(False),
-    ) -> PlainTextResponse:
-        live = current_mission_report(
-            mission_id,
-            conversation_id=conversation_id,
-            response_language=normalize_response_language(language),
-        )
-        report = _resolve_report_view(live, view="final" if not allow_unfinalized else "latest")
-        if not allow_unfinalized and report.lifecycle_status != "final":
-            raise ContractViolation("Markdown export requires a finalized report")
-        return PlainTextResponse(
-            report.markdown,
-            media_type="text/markdown; charset=utf-8",
-            headers={
-                "Content-Disposition": f'attachment; filename="{markdown_report_filename(report)}"',
-                "X-NetSec-Report-Id": report.report_id,
-                "X-NetSec-Report-Source-Sha256": report.source_sha256,
-                "X-NetSec-Report-Markdown-Sha256": report.markdown_sha256,
-                "X-NetSec-Report-Lifecycle": report.lifecycle_status,
-                "X-NetSec-Report-Revision": str(report.revision),
-            },
-        )
 
     @app.get("/reports/{report_id}", response_model=EngagementReportResponse)
     def get_persisted_report(report_id: str) -> EngagementReportResponse:
@@ -14303,359 +14088,19 @@ def create_app(
     def inspect_web_surface_tools() -> WebSurfaceToolAvailabilityResponse:
         return WebSurfaceToolAvailabilityResponse(tools=LocalWebSurfaceCommandRunner().inspect_tools())
 
-    @app.get("/skills", response_model=SkillListResponse)
-    def list_skills(include_non_production: bool = False) -> SkillListResponse:
-        statuses = tuple(SkillStatus) if include_non_production else (SkillStatus.APPROVED,)
-        skills = active_skill_registry.list_skills(statuses=statuses, include_disabled=True)
-        if not include_non_production:
-            curated = tuple(
-                skill
-                for skill in skills
-                if skill.kind.value == "experience"
-                or skill.metadata.get("upstream") == "cyberstrike"
-                or not _skill_path_under(skill, "cyberstrike")
-            )
-            return SkillListResponse(
-                skills=tuple(
-                    _skill_summary(skill, enabled=active_skill_registry.is_enabled(skill.name))
-                    for skill in curated
-                ),
-                total_skills=active_skill_registry.library_total(),
-            )
-        return SkillListResponse(
-            skills=tuple(
-                _skill_summary(skill, enabled=active_skill_registry.is_enabled(skill.name))
-                for skill in skills
-            ),
-            total_skills=active_skill_registry.library_total(),
-        )
 
-    @app.get("/skills:search", response_model=SkillSearchResponse)
-    def search_skills(
-        q: str = Query(default="", min_length=1, max_length=200),
-        limit: int = Query(default=30, ge=1, le=100),
-    ) -> SkillSearchResponse:
-        query = q.strip()
-        if not query:
-            return SkillSearchResponse(query=query, total=0, skills=())
-        ranked = active_skill_registry.search(query, max_results=limit)
-        return SkillSearchResponse(
-            query=query,
-            total=len(ranked),
-            skills=tuple(
-                _skill_summary(skill, enabled=active_skill_registry.is_enabled(skill.name))
-                for skill, _score, _reasons in ranked
-            ),
-        )
 
-    @app.post("/skills", response_model=SkillPluginCreateResponse)
-    def create_skill_plugin(request: SkillPluginCreateRequest) -> SkillPluginCreateResponse:
-        try:
-            skill, path = active_skill_registry.create_plugin(
-                name=request.name,
-                description=request.description,
-                body=request.body,
-                replace_existing=request.replace_existing,
-            )
-        except (FileExistsError, OSError, TypeError, ValueError) as exc:
-            raise ContractViolation(str(exc)) from exc
-        active_skill_registry.set_enabled(skill.name, True)
-        return SkillPluginCreateResponse(
-            skill=_skill_summary(skill, enabled=True),
-            path=str(path),
-        )
 
-    @app.get("/skills/{skill_name}/detail", response_model=SkillDetailResponse)
-    def get_skill_detail(skill_name: str) -> SkillDetailResponse:
-        try:
-            skill = active_skill_registry.get_skill(skill_name, include_disabled=True)
-            enabled = active_skill_registry.is_enabled(skill.name)
-        except FileNotFoundError:
-            try:
-                skill = active_skill_draft_store.get_draft(skill_name)
-            except FileNotFoundError as exc:
-                raise ContractViolation(str(exc)) from exc
-            enabled = False
-        return SkillDetailResponse(
-            skill=_skill_summary(skill, enabled=enabled),
-            body=skill.body,
-            resource_uri=f"netsec://skills/{quote(skill.name, safe='')}",
-            resources=_skill_resource_summaries(active_skill_registry, skill.name),
-            metadata=dict(skill.metadata),
-        )
 
-    @app.get(
-        "/skills/{skill_name}/resources/{resource_path:path}",
-        response_model=SkillResourceContentResponse,
-    )
-    def get_skill_resource(skill_name: str, resource_path: str) -> SkillResourceContentResponse:
-        try:
-            metadata, content = active_skill_registry.read_resource(skill_name, resource_path, allow_disabled=True)
-        except (FileNotFoundError, OSError, UnicodeError, ValueError) as exc:
-            raise ContractViolation(str(exc)) from exc
-        summary = _skill_resource_summary(skill_name, metadata)
-        return SkillResourceContentResponse(
-            skill_name=skill_name,
-            resource=summary,
-            content=content,
-            truncated=bool(metadata.get("truncated")),
-        )
 
-    @app.put("/skills/{skill_name}:availability", response_model=SkillAvailabilityResponse)
-    def update_skill_availability(
-        skill_name: str,
-        request: SkillAvailabilityRequest,
-    ) -> SkillAvailabilityResponse:
-        try:
-            skill = active_skill_registry.set_enabled(skill_name, request.enabled)
-        except FileNotFoundError as exc:
-            raise ContractViolation(str(exc)) from exc
-        if not request.enabled:
-            for engagement in active_store.list_engagements():
-                events = active_store.list_events(engagement.engagement_id)
-                projection = current_mission_projection(engagement.engagement_id)
-                for conversation in projection.conversations:
-                    selected, _event = _engagement_skill_selection(
-                        events,
-                        mission_id=conversation.mission_id,
-                        conversation_id=conversation.conversation_id,
-                    )
-                    if skill.name not in selected:
-                        continue
-                    active_store.append_event(
-                        engagement.engagement_id,
-                        event_type="agent_context.skills_selected",
-                        actor=request.actor_id,
-                        mission_id=conversation.mission_id,
-                        conversation_id=conversation.conversation_id,
-                        graph_run_id=conversation.active_graph_run_id or graph_run_id_for(conversation.conversation_id),
-                        payload={
-                            "schema_version": "netsec.mission_skill_selection/1",
-                            "mission_id": conversation.mission_id,
-                            "conversation_id": conversation.conversation_id,
-                            "skill_refs": [item for item in selected if item != skill.name],
-                            "loaded_skill_refs": [item for item in selected if item != skill.name],
-                            "reason": f"Skill {skill.name} was disabled globally.",
-                        },
-                    )
-        return SkillAvailabilityResponse(
-            skill=_skill_summary(skill, enabled=request.enabled),
-        )
 
-    @app.post("/skills:recommend", response_model=SkillRecommendationResponse)
-    def recommend_skills(request: SkillRecommendationRequest) -> SkillRecommendationResponse:
-        return _recommend_skills_with_llm(
-            request,
-            skill_registry=active_skill_registry,
-            model_config_store=active_model_config_store,
-            environ=active_model_config_store.effective_environment(),
-        )
 
-    @app.get(
-        "/engagements/{engagement_id}/skills:selection",
-        response_model=EngagementSkillSelectionResponse,
-    )
-    def get_engagement_skill_selection(engagement_id: str) -> EngagementSkillSelectionResponse:
-        active_store.get_engagement(engagement_id)
-        mission_id = stage1_mission_id(engagement_id)
-        conversation_id = runtime_conversation_id(engagement_id, "supervisor")
-        skill_refs, event = _engagement_skill_selection(
-            active_store.list_events(engagement_id),
-            mission_id=mission_id,
-            conversation_id=conversation_id,
-        )
-        return EngagementSkillSelectionResponse(
-            engagement_id=engagement_id,
-            mission_id=mission_id,
-            conversation_id=conversation_id,
-            skill_refs=skill_refs,
-            event=event,
-        )
 
-    @app.put(
-        "/engagements/{engagement_id}/skills:selection",
-        response_model=EngagementSkillSelectionResponse,
-    )
-    def update_engagement_skill_selection(
-        engagement_id: str,
-        request: EngagementSkillSelectionRequest,
-    ) -> EngagementSkillSelectionResponse:
-        active_store.get_engagement(engagement_id)
-        mission_id = request.mission_id or stage1_mission_id(engagement_id)
-        conversation_id = request.conversation_id or runtime_conversation_id(engagement_id, "supervisor")
-        approved_names = {skill.name for skill in active_skill_registry.list_skills()}
-        selected = tuple(dict.fromkeys(ref.strip() for ref in request.skill_refs if ref.strip()))
-        unknown = tuple(ref for ref in selected if ref not in approved_names)
-        if unknown:
-            raise ContractViolation(
-                "Only approved Skills can be attached to an engagement: " + ", ".join(unknown)
-            )
-        projection = current_mission_projection(engagement_id)
-        mission = next((item for item in projection.missions if item.mission_id == mission_id), None)
-        if mission is None:
-            raise ContractViolation(f"unknown Mission {mission_id} for engagement {engagement_id}")
-        conversation_id = _mission_conversation_id(
-            mission=mission,
-            projection=projection,
-            requested_conversation_id=conversation_id,
-        )
-        graph_run_id = _mission_conversation_graph_run_id(
-            mission=mission,
-            projection=projection,
-            conversation_id=conversation_id,
-        )
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_context.skills_selected",
-            actor=request.actor_id,
-            mission_id=mission_id,
-            conversation_id=conversation_id,
-            graph_run_id=graph_run_id,
-            payload={
-                "schema_version": "netsec.mission_skill_selection/1",
-                "mission_id": mission_id,
-                "conversation_id": conversation_id,
-                "skill_refs": list(selected),
-                "loaded_skill_refs": list(selected),
-                "reason": request.reason,
-            },
-        )
-        return EngagementSkillSelectionResponse(
-            engagement_id=engagement_id,
-            mission_id=mission_id,
-            conversation_id=conversation_id,
-            skill_refs=selected,
-            event=event,
-        )
 
-    @app.get("/missions/{mission_id}/skills:selection", response_model=EngagementSkillSelectionResponse)
-    def get_mission_skill_selection(
-        mission_id: str,
-        conversation_id: str = Query(default="", max_length=180),
-    ) -> EngagementSkillSelectionResponse:
-        engagement_id, mission, projection = locate_mission(mission_id)
-        selected_conversation_id = _mission_conversation_id(
-            mission=mission,
-            projection=projection,
-            requested_conversation_id=conversation_id,
-        )
-        skill_refs, event = _engagement_skill_selection(
-            active_store.list_events(engagement_id),
-            mission_id=mission_id,
-            conversation_id=selected_conversation_id,
-        )
-        return EngagementSkillSelectionResponse(
-            engagement_id=engagement_id,
-            mission_id=mission_id,
-            conversation_id=selected_conversation_id,
-            skill_refs=skill_refs,
-            event=event,
-        )
 
-    @app.put("/missions/{mission_id}/skills:selection", response_model=EngagementSkillSelectionResponse)
-    def update_mission_skill_selection(
-        mission_id: str,
-        request: EngagementSkillSelectionRequest,
-    ) -> EngagementSkillSelectionResponse:
-        engagement_id, mission, projection = locate_mission(mission_id)
-        conversation_id = _mission_conversation_id(
-            mission=mission,
-            projection=projection,
-            requested_conversation_id=request.conversation_id,
-        )
-        scoped_request = request.model_copy(
-            update={
-                "mission_id": mission_id,
-                "conversation_id": conversation_id,
-            }
-        )
-        return update_engagement_skill_selection(engagement_id, scoped_request)
 
-    @app.get("/missions/{mission_id}/knowledge:selection", response_model=MissionKnowledgeSelectionResponse)
-    def get_mission_knowledge_selection(
-        mission_id: str,
-        conversation_id: str = Query(default="", max_length=180),
-    ) -> MissionKnowledgeSelectionResponse:
-        engagement_id, mission, projection = locate_mission(mission_id)
-        selected_conversation_id = _mission_conversation_id(
-            mission=mission,
-            projection=projection,
-            requested_conversation_id=conversation_id,
-        )
-        refs, event = _mission_knowledge_selection(
-            active_store.list_events(engagement_id),
-            mission_id=mission_id,
-            conversation_id=selected_conversation_id,
-        )
-        return MissionKnowledgeSelectionResponse(
-            engagement_id=engagement_id,
-            mission_id=mission_id,
-            conversation_id=selected_conversation_id,
-            knowledge_refs=refs,
-            event=event,
-        )
 
-    @app.put("/missions/{mission_id}/knowledge:selection", response_model=MissionKnowledgeSelectionResponse)
-    def update_mission_knowledge_selection(
-        mission_id: str,
-        request: MissionKnowledgeSelectionRequest,
-    ) -> MissionKnowledgeSelectionResponse:
-        engagement_id, mission, projection = locate_mission(mission_id)
-        conversation_id = _mission_conversation_id(
-            mission=mission,
-            projection=projection,
-            requested_conversation_id=request.conversation_id,
-        )
-        selected = tuple(dict.fromkeys(ref.strip().lower() for ref in request.knowledge_refs if ref.strip()))
-        invalid: list[str] = []
-        for source_id in selected:
-            try:
-                source, _chunks = active_knowledge_registry.find_source(
-                    source_id,
-                    statuses=(KnowledgeStatus.ACTIVE,),
-                )
-            except FileNotFoundError:
-                invalid.append(source_id)
-                continue
-            if source.ttl_state() == "expired":
-                invalid.append(source_id)
-        if invalid:
-            raise ContractViolation(
-                "Only active, non-expired Knowledge sources can be attached to a Mission: " + ", ".join(invalid)
-            )
-        graph_run_id = _mission_conversation_graph_run_id(
-            mission=mission,
-            projection=projection,
-            conversation_id=conversation_id,
-        )
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_context.knowledge_selected",
-            actor=request.actor_id,
-            mission_id=mission_id,
-            conversation_id=conversation_id,
-            graph_run_id=graph_run_id,
-            payload={
-                "schema_version": "netsec.mission_knowledge_selection/1",
-                "mission_id": mission_id,
-                "conversation_id": conversation_id,
-                "knowledge_refs": list(selected),
-                "reason": request.reason,
-            },
-        )
-        return MissionKnowledgeSelectionResponse(
-            engagement_id=engagement_id,
-            mission_id=mission_id,
-            conversation_id=conversation_id,
-            knowledge_refs=selected,
-            event=event,
-        )
 
-    @app.get("/skills/drafts", response_model=SkillDraftListResponse)
-    def list_skill_drafts() -> SkillDraftListResponse:
-        return SkillDraftListResponse(
-            drafts=tuple(_skill_draft_summary(record) for record in active_skill_draft_store.list_draft_records())
-        )
 
     def _ensure_skill_publication_action_request(
         engagement_id: str,
@@ -14748,107 +14193,7 @@ def create_app(
         )
         return action_request
 
-    @app.post(
-        "/engagements/{engagement_id}/skills/drafts/{skill_name}:request-publication",
-        response_model=ActionRequest,
-    )
-    def request_skill_publication_review(
-        engagement_id: str,
-        skill_name: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-    ) -> ActionRequest:
-        active_store.get_engagement(engagement_id)
-        try:
-            return _ensure_skill_publication_action_request(
-                engagement_id,
-                skill_name,
-                actor_id=actor_id,
-            )
-        except FileNotFoundError as exc:
-            raise ContractViolation(str(exc)) from exc
 
-    @app.post("/skills/drafts/{skill_name}:review")
-    def review_skill_draft(
-        skill_name: str,
-        request: SkillDraftReviewRequest,
-    ) -> dict[str, object]:
-        """Review a draft from the Skills product page without changing task focus.
-
-        Distillation creates a durable Skill publication ActionRequest on the
-        source Mission.  The global Skills page resolves that immutable gate
-        from the draft identity, preserving the original conversation and
-        graph lineage even when the operator is currently viewing another
-        task.
-        """
-
-        try:
-            record = active_skill_draft_store.get_draft_record(skill_name)
-        except FileNotFoundError as exc:
-            raise ContractViolation(str(exc)) from exc
-
-        publication_action: ActionRequest | None = None
-        source_engagement_id = ""
-        for engagement in active_store.list_engagements():
-            projection = current_mission_projection(engagement.engagement_id)
-            publication_action = next(
-                (
-                    item
-                    for item in projection.action_requests
-                    if item.gate_type == "skill_publication"
-                    and item.status in {
-                        ActionRequestStatus.PROPOSED,
-                        ActionRequestStatus.WAITING_USER,
-                        ActionRequestStatus.FAILED,
-                    }
-                    and str(item.resume_payload.get("skill_name") or "") == record.skill.name
-                    and str(item.resume_payload.get("skill_version") or "") == record.skill.version
-                ),
-                None,
-            )
-            if publication_action is not None:
-                source_engagement_id = engagement.engagement_id
-                break
-
-        if publication_action is None:
-            source_ref = str(record.skill.source_run_id or "").strip()
-            for engagement in active_store.list_engagements():
-                events = active_store.list_events(engagement.engagement_id)
-                host_runs = active_store.list_host_runs(engagement.engagement_id)
-                if (
-                    engagement.engagement_id == source_ref
-                    or any(run.run_id == source_ref or run.graph_run_id == source_ref for run in host_runs)
-                    or any(
-                        event.run_id == source_ref or event.graph_run_id == source_ref
-                        for event in events
-                    )
-                ):
-                    source_engagement_id = engagement.engagement_id
-                    break
-            if not source_engagement_id:
-                raise ContractViolation(
-                    f"Skill draft {record.skill.name} has no durable source Mission publication gate"
-                )
-            publication_action = _ensure_skill_publication_action_request(
-                source_engagement_id,
-                record.skill.name,
-                actor_id=request.actor_id,
-                source_run_id=source_ref,
-            )
-
-        return decide_action_request(
-            publication_action.action_request_id,
-            ActionRequestDecisionRequest(
-                decision=request.decision,
-                actor_id=request.actor_id,
-                reason=request.notes
-                or (
-                    "Operator approved the experience Skill from Skill management."
-                    if request.decision == "approve"
-                    else "Operator rejected the experience Skill from Skill management."
-                ),
-                resume_payload={},
-            ),
-        )
 
     def _distill_skill_draft_from_web_assessment(
         engagement_id: str,
@@ -14952,94 +14297,16 @@ def create_app(
             event=event,
         )
 
-    @app.post("/engagements/{engagement_id}/skills:draft", response_model=SkillDraftDistillationResponse)
-    def distill_skill_draft(
-        engagement_id: str,
-        request: SkillDraftDistillationRequest,
-    ) -> SkillDraftDistillationResponse:
-        return _distill_skill_draft_from_web_assessment(
-            engagement_id,
-            actor_id=request.actor_id,
-            name=request.name,
-            title=request.title,
-            source_run_id=request.source_run_id,
-            success_level=request.success_level,
-            include_host_runs=request.include_host_runs,
-            event_type_prefix="skill.draft",
-        )
 
-    @app.post("/skills:import", response_model=SkillLifecycleMutationResponse)
-    def import_skill(request: SkillImportRequest) -> SkillLifecycleMutationResponse:
-        try:
-            skill, path = active_skill_lifecycle_store.import_skill(request)
-        except (ValueError, FileNotFoundError) as exc:
-            raise ContractViolation(str(exc)) from exc
-        return SkillLifecycleMutationResponse(skill=skill, path=str(path))
 
-    @app.get("/skills/{skill_name}:export", response_model=SkillExportResponse)
-    def export_skill(skill_name: str) -> SkillExportResponse:
-        try:
-            return active_skill_lifecycle_store.export_skill(skill_name)
-        except FileNotFoundError as exc:
-            raise ContractViolation(str(exc)) from exc
 
-    @app.get("/skills/{skill_name}/versions", response_model=SkillVersionListResponse)
-    def list_skill_versions(skill_name: str) -> SkillVersionListResponse:
-        return active_skill_lifecycle_store.list_skill_versions(skill_name)
 
-    @app.post("/skills/{skill_name}/versions:diff", response_model=SkillDiffResponse)
-    def diff_skill_versions(skill_name: str, request: SkillDiffRequest) -> SkillDiffResponse:
-        try:
-            return active_skill_lifecycle_store.diff_skill_versions(skill_name, request)
-        except (FileNotFoundError, ValueError) as exc:
-            raise ContractViolation(str(exc)) from exc
 
-    @app.post("/skills/{skill_name}:rollback", response_model=SkillLifecycleMutationResponse)
-    def rollback_skill(skill_name: str, request: SkillRollbackRequest) -> SkillLifecycleMutationResponse:
-        try:
-            skill, path = active_skill_lifecycle_store.rollback_skill(skill_name, request)
-        except (FileNotFoundError, ValueError) as exc:
-            raise ContractViolation(str(exc)) from exc
-        return SkillLifecycleMutationResponse(skill=skill, path=str(path))
 
-    @app.post("/skills/{skill_name}:status", response_model=SkillLifecycleMutationResponse)
-    def update_skill_status(
-        skill_name: str,
-        request: SkillStatusUpdateRequest,
-    ) -> SkillLifecycleMutationResponse:
-        try:
-            skill, path = active_skill_lifecycle_store.update_status(skill_name, request)
-        except (ValueError, FileNotFoundError) as exc:
-            raise ContractViolation(str(exc)) from exc
-        return SkillLifecycleMutationResponse(skill=skill, path=str(path))
 
-    @app.post("/skills/{skill_name}:evaluate", response_model=SkillEvaluationResponse)
-    def evaluate_skill(
-        skill_name: str,
-        request: SkillEvaluationRequest,
-    ) -> SkillEvaluationResponse:
-        try:
-            return active_skill_lifecycle_store.evaluate_skill(skill_name, request)
-        except FileNotFoundError as exc:
-            raise ContractViolation(str(exc)) from exc
 
-    @app.get("/skills/evaluations", response_model=SkillEvaluationListResponse)
-    def list_skill_evaluations(skill_name: str | None = None) -> SkillEvaluationListResponse:
-        return SkillEvaluationListResponse(
-            evaluations=active_skill_lifecycle_store.list_evaluations(skill_name=skill_name)
-        )
 
-    @app.get("/skills/{skill_name}/performance", response_model=SkillPerformanceSummary)
-    def skill_performance(skill_name: str, version: str | None = None) -> SkillPerformanceSummary:
-        return active_skill_learning_store.summarize(skill_name, version)
 
-    @app.get("/skills/{skill_name}/performance:compare", response_model=SkillABComparison)
-    def compare_skill_performance(
-        skill_name: str,
-        left_version: str = Query(min_length=1, max_length=80),
-        right_version: str = Query(min_length=1, max_length=80),
-    ) -> SkillABComparison:
-        return active_skill_learning_store.compare(skill_name, left_version, right_version)
 
     @app.get("/knowledge/sources", response_model=KnowledgeSourceListResponse)
     def list_knowledge_sources(include_non_production: bool = False, include_expired: bool = False) -> KnowledgeSourceListResponse:
@@ -29784,6 +29051,92 @@ def create_app(
                 return JSONResponse(status_code=403, content={"detail": "viewer_role_read_only"})
         return await call_next(request)
 
+    @app.put(
+        "/engagements/{engagement_id}/skills:selection",
+        response_model=EngagementSkillSelectionResponse,
+    )
+    def update_engagement_skill_selection(
+        engagement_id: str,
+        request: EngagementSkillSelectionRequest,
+    ) -> EngagementSkillSelectionResponse:
+        active_store.get_engagement(engagement_id)
+        mission_id = request.mission_id or stage1_mission_id(engagement_id)
+        conversation_id = request.conversation_id or runtime_conversation_id(engagement_id, "supervisor")
+        approved_names = {skill.name for skill in active_skill_registry.list_skills()}
+        selected = tuple(dict.fromkeys(ref.strip() for ref in request.skill_refs if ref.strip()))
+        unknown = tuple(ref for ref in selected if ref not in approved_names)
+        if unknown:
+            raise ContractViolation(
+                "Only approved Skills can be attached to an engagement: " + ", ".join(unknown)
+            )
+        projection = current_mission_projection(engagement_id)
+        mission = next((item for item in projection.missions if item.mission_id == mission_id), None)
+        if mission is None:
+            raise ContractViolation(f"unknown Mission {mission_id} for engagement {engagement_id}")
+        conversation_id = _mission_conversation_id(
+            mission=mission,
+            projection=projection,
+            requested_conversation_id=conversation_id,
+        )
+        graph_run_id = _mission_conversation_graph_run_id(
+            mission=mission,
+            projection=projection,
+            conversation_id=conversation_id,
+        )
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_context.skills_selected",
+            actor=request.actor_id,
+            mission_id=mission_id,
+            conversation_id=conversation_id,
+            graph_run_id=graph_run_id,
+            payload={
+                "schema_version": "netsec.mission_skill_selection/1",
+                "mission_id": mission_id,
+                "conversation_id": conversation_id,
+                "skill_refs": list(selected),
+                "loaded_skill_refs": list(selected),
+                "reason": request.reason,
+            },
+        )
+        return EngagementSkillSelectionResponse(
+            engagement_id=engagement_id,
+            mission_id=mission_id,
+            conversation_id=conversation_id,
+            skill_refs=selected,
+            event=event,
+        )
+
+    register_missions_routes(
+        app,
+        _create_persisted_report_draft=_create_persisted_report_draft,
+        _load_mission_report_scopes=_load_mission_report_scopes,
+        _report_lifecycle_projection=_report_lifecycle_projection,
+        _resolve_report_view=_resolve_report_view,
+        _tenant_owner_from_request=_tenant_owner_from_request,
+        _visible_mission_list=_visible_mission_list,
+        active_knowledge_registry=active_knowledge_registry,
+        active_store=active_store,
+        current_mission_projection=current_mission_projection,
+        current_mission_report=current_mission_report,
+        locate_mission=locate_mission,
+        missions_view_cache=missions_view_cache,
+        update_engagement_skill_selection=update_engagement_skill_selection,
+    )
+
+    register_skills_routes(
+        app,
+        _distill_skill_draft_from_web_assessment=_distill_skill_draft_from_web_assessment,
+        _ensure_skill_publication_action_request=_ensure_skill_publication_action_request,
+        active_model_config_store=active_model_config_store,
+        active_skill_draft_store=active_skill_draft_store,
+        active_skill_learning_store=active_skill_learning_store,
+        active_skill_lifecycle_store=active_skill_lifecycle_store,
+        active_skill_registry=active_skill_registry,
+        active_store=active_store,
+        current_mission_projection=current_mission_projection,
+        decide_action_request=decide_action_request,
+    )
     return app
 
 
