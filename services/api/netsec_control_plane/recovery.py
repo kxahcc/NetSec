@@ -528,13 +528,13 @@ def _session_replay_summary(host_run: HostRunRecord, *, run_dir: Path | None, li
         return {}
     try:
         session = SessionStore.open_existing(run_dir, host_run.run_id)
-    except Exception:
+    except Exception:  # noqa: BLE001 - replay summary is best-effort during recovery.
         return {}
     try:
         if not session.has_session_data():
             return {}
         return session.build_replay_summary(limit=max(1, limit))
-    except Exception:
+    except Exception:  # noqa: BLE001 - replay summary is best-effort during recovery.
         return {}
 
 

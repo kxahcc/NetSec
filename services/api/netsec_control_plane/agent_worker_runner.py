@@ -701,7 +701,7 @@ def _fetch_channel_journal_summary(
         payload = client.get_json(
             f"/engagements/{quote(engagement_id, safe='')}/channel-journal"
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - channel journal summary is best-effort.
         return {}
     if not isinstance(payload, dict):
         return {}
@@ -2867,7 +2867,7 @@ class _TaskToolRuntime:
         if tool_id == "tool_call":
             try:
                 nested_tool_id, nested_arguments, _ = normalize_dynamic_tool_call_arguments(arguments)
-            except Exception:
+            except Exception:  # noqa: BLE001 - malformed nested call yields no resource URI.
                 return ""
             if nested_tool_id == "resource_read":
                 return str(nested_arguments.get("uri") or "").strip()
@@ -10893,7 +10893,7 @@ def _reflection_outcome_for_model_action(
 def _latest_engagement_event_cursor(client: JsonHttpClient, engagement_id: str) -> str:
     try:
         payload = client.get_json(f"/engagements/{quote(engagement_id, safe='')}/events?limit=300")
-    except Exception:
+    except Exception:  # noqa: BLE001 - event cursor is best-effort for steering.
         return ""
     return str(payload.get("next_cursor") or "")
 

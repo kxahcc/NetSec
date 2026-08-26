@@ -260,7 +260,7 @@ def _semantic_sections(
     )
     try:
         semantic_documents = splitter.create_documents([body])
-    except Exception:
+    except Exception:  # noqa: BLE001 - semantic splitter is optional; fall back to recursive splitting.
         return ()
     recursive = _recursive_text_splitter(config)
     output: list[_Section] = []

@@ -505,7 +505,7 @@ class HostRunScheduler:
             if latest_id:
                 ids.append(latest_id)
             return tuple(dict.fromkeys(ids))
-        except Exception:
+        except Exception:  # noqa: BLE001 - checkpoint recovery is best-effort; empty fallback is safe.
             return ()
 
 
