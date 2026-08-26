@@ -325,7 +325,7 @@ from .context_planner import _required_tool_ids
 from .engagements import EngagementCreateRequest
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .gate_timeout import apply_gate_timeout_policy
-from .hooks import HookRegistry, HookRule, dispatch_hooks
+from .hooks import HookRegistry, dispatch_hooks
 from .schedules import ScheduleRegistry, ScheduleRule, due_schedules
 from .worker_registry import WorkerRegistry, WorkerRegistration
 from .notifications import (
@@ -672,6 +672,8 @@ from .worker_pool_service_preflight import WorkerPoolServicePreflightConfig, run
 from .app_models import *  # noqa: F403,F405
 from .app_helpers import *  # noqa: F403,F405
 from .route_secrets import register_secrets_routes
+from .route_settings import register_settings_routes
+from .route_hooks import register_hooks_routes
 
 logger = logging.getLogger("netsec.control_plane")
 
@@ -8963,14 +8965,9 @@ def create_app(
             ),
         }
 
-    @app.get("/settings/report-config")
-    def get_report_config() -> dict[str, Any]:
-        return {"language": _load_report_language()}
-
-    @app.put("/settings/report-config")
-    def update_report_config(request: ReportConfigUpdateRequest) -> dict[str, Any]:
-        _save_report_language(request.language)
-        return {"language": _load_report_language()}
+    register_settings_routes(
+        app,
+    )
 
     @app.get("/runtime-config")
     def get_runtime_config() -> dict[str, Any]:
@@ -29397,26 +29394,11 @@ def create_app(
                     },
                 )
 
-    @app.get("/hooks")
-    def list_hooks() -> dict[str, Any]:
-        return {"hooks": [rule.__dict__ for rule in active_hook_registry.list()]}
-
-    @app.put("/hooks/{hook_id}")
-    def upsert_hook(hook_id: str, request: dict[str, Any]) -> dict[str, Any]:
-        _require_admin()
-        rule = HookRule(
-            hook_id=hook_id,
-            event_patterns=tuple(str(item) for item in request.get("event_patterns") or ("agent_runtime.",)),
-            actions=tuple(str(item) for item in request.get("actions") or ("notify",)),
-            script=str(request.get("script") or ""),
-            enabled=bool(request.get("enabled", True)),
-        )
-        return {"hook": active_hook_registry.upsert(rule).__dict__}
-
-    @app.delete("/hooks/{hook_id}")
-    def delete_hook(hook_id: str) -> dict[str, Any]:
-        _require_admin()
-        return {"deleted": active_hook_registry.delete(hook_id)}
+    register_hooks_routes(
+        app,
+        _require_admin=_require_admin,
+        active_hook_registry=active_hook_registry,
+    )
 
     @app.get("/schedules")
     def list_schedules() -> dict[str, Any]:
