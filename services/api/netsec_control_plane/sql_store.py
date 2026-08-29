@@ -902,7 +902,7 @@ class SqlControlPlaneStore:
             self._mutation_version += 1
         with self.engine.begin() as conn:
             self._get_engagement(conn, engagement_id)
-            return self._append_event(
+            event = self._append_event(
                 conn,
                 engagement_id,
                 event_type=event_type,
@@ -914,6 +914,8 @@ class SqlControlPlaneStore:
                 graph_run_id=graph_run_id,
                 evidence_refs=evidence_refs,
             )
+            self._append_projected_workspace_events(conn, event)
+            return event
 
     def create_host_run(self, record: HostRunRecord, *, actor: str = "control_plane") -> HostRunRecord:
         with self.engine.begin() as conn:
@@ -1180,6 +1182,35 @@ class SqlControlPlaneStore:
             )
         )
         return event
+
+    def _append_projected_workspace_events(self, conn: Connection, event: AgentEvent) -> None:
+        """Feature-gated bridge: project legacy Host proof refs into workspace events.
+
+        The callback is set by the app only when ``host_state_machine.enabled``
+        is true.  It is additive and does not replace the legacy fixed-node
+        graph.
+        """
+        projector = getattr(self, "workspace_event_projector", None)
+        if projector is None:
+            return
+        if str(event.event_type or "") != "agent_runtime.tool_loop_turn_recorded":
+            return
+        try:
+            derived = projector(event.model_dump(mode="json"))
+        except Exception:  # noqa: BLE001 - projection is best-effort, never fails the source event
+            return
+        for item in derived or ():
+            self._append_event(
+                conn,
+                event.engagement_id,
+                event_type=str(item.get("event_type") or ""),
+                actor="workspace_projector",
+                payload=dict(item.get("payload") or {}),
+                run_id=event.run_id,
+                mission_id=event.mission_id,
+                conversation_id=event.conversation_id,
+                graph_run_id=event.graph_run_id,
+            )
 
 
 def _migrate_schema(conn: Connection, current_version: str) -> None:

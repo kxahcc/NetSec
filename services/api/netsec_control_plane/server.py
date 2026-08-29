@@ -68,6 +68,7 @@ class ServerSettings(BaseModel):
     agent_worker_max_turns_per_task: int = Field(default=12, ge=1, le=64)
     agent_worker_max_total_turns_per_task: int = Field(default=48, ge=1, le=500)
     agent_worker_execute_tools: bool = True
+    host_state_machine_enabled: bool = False
     agent_runtime_config_path: str = "runtime/config/agent-runtime.json"
     subagent_profile_config_path: str = "runtime/config/subagent-profiles.json"
     test_identities_path: str = "runtime/state/test-identities.json"

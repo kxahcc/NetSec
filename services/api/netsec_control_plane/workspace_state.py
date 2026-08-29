@@ -248,17 +248,25 @@ def apply_event(state: WorkspaceState, event: Mapping[str, Any]) -> WorkspaceSta
         if err:
             return new_state
         ch_id = str(norm["id"])
-        channel = new_state.channels.get(ch_id) or Channel(channel_id=ch_id)
-        updated, err = apply_channel_transition(
-            channel,
-            norm["status"],
-            evidence_refs=norm["evidence_refs"],
-            reason=norm["reason"],
-            validation_depth=norm.get("validation_depth"),
-        )
-        if err:
-            return new_state
-        new_state.channels[ch_id] = updated
+        if ch_id not in new_state.channels and norm["status"] == CANDIDATE:
+            new_state.channels[ch_id] = Channel(
+                channel_id=ch_id,
+                status=CANDIDATE,
+                evidence_refs=norm["evidence_refs"],
+                validation_depth=norm.get("validation_depth") or VALIDATION_NONE,
+            )
+        else:
+            channel = new_state.channels.get(ch_id) or Channel(channel_id=ch_id)
+            updated, err = apply_channel_transition(
+                channel,
+                norm["status"],
+                evidence_refs=norm["evidence_refs"],
+                reason=norm["reason"],
+                validation_depth=norm.get("validation_depth"),
+            )
+            if err:
+                return new_state
+            new_state.channels[ch_id] = updated
     elif event_type in FINDING_EVENT_TYPES:
         norm, err = normalize_channel_update(payload)
         if err:

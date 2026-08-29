@@ -181,3 +181,13 @@ def test_apply_event_finalized_sets_phase():
     ws = WorkspaceState(engagement_id="eng_1", phase="reporting")
     ws = apply_event(ws, {"event_type": "workspace.finalized", "payload": {}})
     assert ws.phase == "finalize"
+
+
+def test_apply_event_seeds_new_candidate_channel():
+    from netsec_control_plane.workspace_state import apply_event
+    ws = WorkspaceState(engagement_id="eng_1")
+    ws = apply_event(ws, {
+        "event_type": "workspace.channel_updated",
+        "payload": {"channel_id": "candidate:sql-module-sqli", "status": "candidate", "validation_depth": "evidence_only"},
+    })
+    assert ws.channels["candidate:sql-module-sqli"].status == CANDIDATE
