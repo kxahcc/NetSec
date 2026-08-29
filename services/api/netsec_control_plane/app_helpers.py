@@ -3620,6 +3620,19 @@ def _build_agent_context_response_impl(
         context_plan=context_plan,
         mcp_servers_path=mcp_servers_path,
     )
+    _scope = engagement.scope_snapshot
+    _intake_goal = str(intake_history.latest_plan.normalized_goal or "") if intake_history.latest_plan else ""
+    task_instruction = {
+        "goal": _intake_goal or _scope.title,
+        "notes": _scope.roe_notes,
+        "objectives": _scope.objectives,
+        "lab_profile_ref": _scope.lab_profile_ref,
+        "targets": list(_scope.allowed_roots),
+        "credential_refs": [
+            ref.model_dump(mode="json") if hasattr(ref, "model_dump") else ref
+            for ref in _scope.credential_refs
+        ],
+    }
     runtime_context_payload = {
         "engagement_id": engagement_id,
         "mission_id": mission_id,
@@ -3629,6 +3642,7 @@ def _build_agent_context_response_impl(
         "requested_goal": effective_request.explicit_goal,
         "current_phase": flow_state.current_phase,
         "scope_snapshot": engagement.scope_snapshot.model_dump(mode="json"),
+        "task_instruction": task_instruction,
         "target_asset_ids": [asset.asset_id for asset in target_assets],
         "target_assets": [asset.model_dump(mode="json") for asset in target_assets],
         "host_run": host_run.model_dump(mode="json") if host_run else None,

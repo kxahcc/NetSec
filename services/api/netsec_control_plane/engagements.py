@@ -32,6 +32,8 @@ class EngagementCreateRequest(BaseModel):
     time_window_start: datetime | None = None
     time_window_end: datetime | None = None
     roe_notes: str = Field(default="", max_length=4000)
+    objectives: str = Field(default="", max_length=4000)
+    lab_profile_ref: str = Field(default="", max_length=500)
     demo_mode: bool = False
 
     @field_validator("root_domains", "root_urls", "cidrs", "asns", "denied_patterns")
@@ -58,6 +60,9 @@ def create_scope_policy_snapshot(request: EngagementCreateRequest) -> ScopePolic
         quotas=request.quotas,
         proof_channels=tuple(sorted(set(item.strip() for item in request.proof_channels if item.strip()))),
         benchmark_mode=request.benchmark_mode,
+        roe_notes=request.roe_notes.strip(),
+        objectives=request.objectives.strip(),
+        lab_profile_ref=request.lab_profile_ref.strip(),
         title=request.title.strip(),
     )
 

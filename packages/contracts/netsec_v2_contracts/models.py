@@ -281,6 +281,13 @@ class ScopePolicySnapshot(ContractModel):
     # workers, concentrating tokens on the main agent. Ordinary engagements
     # leave this false; NETSEC_BENCHMARK_MODE env is the process-wide default.
     benchmark_mode: bool = False
+    # Operator free-text task instruction carried permanently in the pinned
+    # task_instruction context section (Strix-style instruction file):
+    # RoE notes, benchmark objectives/submission hints, and an optional
+    # per-project lab-module-profiles reference.
+    roe_notes: str = Field(default="", max_length=4000)
+    objectives: str = Field(default="", max_length=4000)
+    lab_profile_ref: str = Field(default="", max_length=500)
     created_at: datetime = Field(default_factory=utc_now)
 
     @field_validator("allowed_roots")

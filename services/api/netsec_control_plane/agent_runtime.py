@@ -1319,6 +1319,15 @@ def build_agent_runtime_context_window(
             reason="Authorization and scope cannot be compressed away.",
         ),
         _section(
+            "task_instruction",
+            "Operator task instruction (goal / objectives / credentials / lab profile)",
+            "TaskInstruction",
+            "pinned",
+            _dict(latest.get("task_instruction")),
+            refs=_strings((str(_dict(latest.get("task_instruction")).get("lab_profile_ref") or ""), engagement_id), limit=2),
+            reason="Operator task instruction is static and must never be compressed away.",
+        ),
+        _section(
             "target_assets",
             "Approved targets and selected assets",
             "AgentContext.target_assets",
