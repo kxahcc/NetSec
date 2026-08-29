@@ -8047,7 +8047,7 @@ def test_host_evidence_lifecycle_keeps_judge_and_skill_inputs_bound_to_one_run()
         event_type="agent_runtime.host_stage_node_executed",
         actor="agent_worker",
         run_id="host-run-b",
-        payload={"host_run_id": "host-run-b", "node_id": "report_recovery", "status": "completed"},
+        payload={"host_run_id": "host-run-b", "node_id": "host_report_recovery", "status": "completed"},
     )
     observations, accepted, report_ready = _host_run_evidence_lifecycle(
         store=store,
@@ -8063,7 +8063,7 @@ def test_host_evidence_lifecycle_keeps_judge_and_skill_inputs_bound_to_one_run()
         event_type="agent_runtime.host_stage_node_executed",
         actor="agent_worker",
         run_id="host-run-a",
-        payload={"host_run_id": "host-run-a", "node_id": "report_recovery", "status": "completed"},
+        payload={"host_run_id": "host-run-a", "node_id": "host_report_recovery", "status": "completed"},
     )
     _, accepted, report_ready = _host_run_evidence_lifecycle(
         store=store,

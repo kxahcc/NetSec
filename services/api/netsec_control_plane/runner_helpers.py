@@ -2560,6 +2560,30 @@ def _normalize_model_deferred_status(
         " [Channels closed as unresolved with a repair plan; Evidence Judge decides next steps, node is not replayed.]"
     )
     return normalized
+def _normalize_evidence_judgement_schema(judgements: tuple[dict[str, Any], ...]) -> tuple[dict[str, Any], ...]:
+    """Canonicalize Evidence Judge judgement dicts to one field vocabulary.
+
+    The model may emit ``status``, ``decision`` or ``verdict`` and may omit
+    ``information_source``.  Downstream consumers read ``status`` and
+    ``information_source`` (and optionally ``evidence_id``/``ref``), so normalize
+    here instead of duplicating fallbacks everywhere.
+    """
+    normalized: list[dict[str, Any]] = []
+    for raw in judgements:
+        if not isinstance(raw, dict):
+            continue
+        item = dict(raw)
+        status = str(item.get("status") or item.get("decision") or item.get("verdict") or "").strip().lower()
+        if status:
+            item["status"] = status
+            item.pop("decision", None)
+            item.pop("verdict", None)
+        source = str(item.get("information_source") or "").strip().lower()
+        item["information_source"] = source or "observation"
+        normalized.append(item)
+    return tuple(normalized)
+
+
 def _normalize_final_agent_response(
     parsed: dict[str, Any],
     *,
@@ -2581,6 +2605,7 @@ def _normalize_final_agent_response(
     failure_attribution = _dict(parsed.get("failure_attribution"))
     repair_actions = list(_strings(parsed.get("repair_actions")))
     evidence_judgements = _dict_tuple(parsed.get("evidence_judgements") or parsed.get("judgements"))
+    evidence_judgements = _normalize_evidence_judgement_schema(evidence_judgements)
     structured_refs = _structured_refs_from_response(parsed, envelope=envelope, task=task)
     evidence_ref_ids = _strings(parsed.get("evidence_ref_ids") or parsed.get("evidence_refs"))
     if not evidence_ref_ids:
@@ -2848,7 +2873,8 @@ def _normalize_final_agent_response(
             auto_judgements = tuple(
                 {
                     "evidence_id": ref,
-                    "verdict": "needs_evidence",
+                    "status": "needs_evidence",
+                    "information_source": "observation",
                     "level": "needs_evidence",
                     "reason": "auto: no explicit judgement provided; evidence stays un-promoted",
                     "confidence": 0.0,

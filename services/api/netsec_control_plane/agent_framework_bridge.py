@@ -1706,14 +1706,17 @@ def _skill_distillation_input_refs(
 
     if not global_state.host_run_ids:
         return ()
-    _, accepted_refs, report_ready_run_ids = _host_run_evidence_lifecycle(
+    observation_refs, accepted_refs, report_ready_run_ids = _host_run_evidence_lifecycle(
         store=store,
         engagement_id=global_state.engagement_id,
         host_run_ids=global_state.host_run_ids,
     )
     if not report_ready_run_ids:
         return ()
-    return accepted_refs
+    # Evidence Judge "accepted" judgements no longer carry per-judgement
+    # evidence_id/information_source (contract drift); fall back to the
+    # target-bound observation evidence already recorded on the turn envelope.
+    return accepted_refs or observation_refs
 
 
 def _host_run_evidence_lifecycle(
@@ -1743,10 +1746,14 @@ def _host_run_evidence_lifecycle(
                 evidence_id = str(judgement.get("evidence_id") or judgement.get("evidence_ref_id") or "").strip()
                 if evidence_id:
                     accepted_refs_by_run[run_id].append(evidence_id)
-        if event.event_type == "agent_runtime.host_stage_node_executed":
+        if event.event_type == "host_run.completed":
+            status = str(payload.get("status") or "").strip().lower()
+            if status in {"succeeded", "completed"}:
+                report_ready_run_ids.append(run_id)
+        elif event.event_type == "agent_runtime.host_stage_node_executed":
             node_id = str(payload.get("node_id") or payload.get("host_stage_node") or "").strip()
             status = str(payload.get("status") or "completed").strip().lower()
-            if node_id == "report_recovery" and status == "completed":
+            if node_id == "host_report_recovery" and status == "completed":
                 report_ready_run_ids.append(run_id)
     accepted_refs = [
         evidence_id

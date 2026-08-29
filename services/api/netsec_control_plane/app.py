@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 import urllib.request
 from uuid import uuid4
 
-from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -1342,7 +1342,7 @@ def create_app(
     @app.post("/action-requests/{action_request_id}:decide")
     def decide_action_request(
         action_request_id: str,
-        request: ActionRequestDecisionRequest,
+        request: ActionRequestDecisionRequest = Body(...),
     ) -> dict[str, object]:
         selected = None
         selected_engagement_id = ""
