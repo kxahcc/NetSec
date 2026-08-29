@@ -902,6 +902,66 @@ def _report_bounded_sentences(value: Any, limit: int) -> str:
     return text[:limit].rstrip() + "……"
 
 
+_CVSS_REFERENCE_BY_CATEGORY: dict[str, tuple[float, str]] = {
+    "command_injection": (8.8, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"),
+    "rce": (8.8, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"),
+    "sqli": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
+    "file_upload": (8.8, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"),
+    "path_traversal": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"),
+    "lfi": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"),
+    "xss": (6.1, "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"),
+    "csrf": (8.1, "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"),
+    "brute_force": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
+    "default_credential": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
+    "auth": (5.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"),
+    "weak_session": (5.3, "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"),
+    "access_control": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
+    "info_disclosure": (5.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"),
+    "security_misconfiguration": (5.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"),
+    "csp": (4.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:L/A:N"),
+    "captcha": (5.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"),
+    "open_redirect": (6.1, "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"),
+    "known_cve": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
+    "login-interface": (0.0, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"),
+    "content_discovery": (0.0, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"),
+}
+
+
+def _cvss_reference_for_finding(category: Any, risk_level: Any) -> tuple[float, str]:
+    """Return a CVSS 3.1 reference baseline (score + vector) for a finding.
+
+    This is a *reference only*, not the final rating: the Report Writer agent
+    evaluates the actual CVSS from the demonstrated impact and may adjust up or
+    down (e.g. stored XSS or a real account-takeover chain should score higher).
+    Unknown categories fall back to a risk-level-derived baseline.  The system
+    only validates the final score range and vector shape, not this reference.
+    """
+    key = str(category or "").strip().lower()
+    if key in _CVSS_REFERENCE_BY_CATEGORY:
+        return _CVSS_REFERENCE_BY_CATEGORY[key]
+    risk = str(risk_level or "").strip().lower()
+    if risk in {"critical", "high"}:
+        return (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N")
+    if risk == "medium":
+        return (5.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N")
+    if risk == "low":
+        return (3.1, "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N")
+    return (0.0, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N")
+
+
+def _risk_level_from_cvss(score: float) -> str:
+    """Map a CVSS 3.1 score to the report risk band (consistent with CVSS)."""
+    if score >= 9.0:
+        return "critical"
+    if score >= 7.0:
+        return "high"
+    if score >= 4.0:
+        return "medium"
+    if score >= 0.1:
+        return "low"
+    return "info"
+
+
 def create_app(
     *,
     store: ControlPlaneStore | None = None,
@@ -6792,6 +6852,7 @@ def create_app(
         for section in results.sections:
             if section.section_id == "vulnerability_findings":
                 for item in section.items:
+                    _cvss_score, _cvss_vector = _cvss_reference_for_finding(item.get("category"), item.get("risk_level"))
                     findings.append(
                         {
                             "finding_id": str(item.get("finding_id") or ""),
@@ -6799,7 +6860,9 @@ def create_app(
                             "category": str(item.get("category") or ""),
                             "category_label": str(item.get("category_label") or ""),
                             "cwe": str(item.get("cwe") or ""),
-                            "risk_level": str(item.get("risk_level") or ""),
+                            "risk_level": _risk_level_from_cvss(_cvss_score),
+                            "cvss_reference_score": _cvss_score,
+                            "cvss_reference_vector": _cvss_vector,
                             "target": str(item.get("target") or ""),
                             "param": str(item.get("param") or ""),
                             "method": str(item.get("method") or ""),
@@ -7565,7 +7628,7 @@ def create_app(
                 "在 `## 漏洞发现` 下用 `### 已确认漏洞` 与 `### 候选发现与观察` 组织。"
                 f"事实上下文中共有 {confirmed_total} 条已确认发现、{candidate_total} 条候选发现，必须全部写入，"
                 "不得合并、省略或降级。每条发现请包含完整字段：\n"
-                "```\n#### <序号>. <标题>\n- **风险等级**：<critical/high/medium/low/info>\n"
+                "```\n#### <序号>. <标题>\n- **风险等级**：<critical/high/medium/low/info>\n- **CVSS 3.1**：<分数>（<向量>；基于证据与影响自行评估，事实上下文给出 cvss_reference_score / cvss_reference_vector 作为参考基线，可依据具体影响调整，但不得脱离影响编造；风险等级应与 CVSS 一致：critical≥9.0 / high≥7.0 / medium≥4.0 / low≥0.1 / else info）\n"
                 "- **类别**：<类别中文>\n- **CWE**：CWE-xxx\n- **目标**：<URL>\n"
                 "- **参数**：<参数或 ->\n- **方法**：<GET/POST/...>\n"
                 "- **影响/描述**：<2-4 句专业中文说明，基于事实>\n- **PoC**：<请求/命令要点>\n"
@@ -7600,7 +7663,7 @@ def create_app(
                     "Under `## Vulnerability Findings`, use `### Confirmed Findings` and `### Candidate Findings & Observations`. "
                     f"The factual context contains {confirmed_total} confirmed finding(s) and {candidate_total} candidate finding(s); "
                     "include ALL of them; do not merge, omit, or downgrade. Each finding must include these fields:\n"
-                    "```\n#### <No>. <Title>\n- **Risk Level**: <critical/high/medium/low/info>\n"
+                    "```\n#### <No>. <Title>\n- **Risk Level**: <critical/high/medium/low/info>\n- **CVSS 3.1**: <score> (<vector>; evaluate yourself from evidence and impact; the factual context gives cvss_reference_score / cvss_reference_vector as a reference baseline — you may adjust for specific impact but must not invent beyond impact; the Risk Level must match CVSS: critical>=9.0 / high>=7.0 / medium>=4.0 / low>=0.1 / else info)\n"
                     "- **Category**: <category in English>\n- **CWE**: CWE-xxx\n- **Target**: <URL>\n"
                     "- **Parameter**: <parameter or ->\n- **Method**: <GET/POST/...>\n"
                     "- **Impact/Description**: <2-4 professional English sentences based on facts>\n- **PoC**: <request/command essentials>\n"
@@ -7696,6 +7759,17 @@ def create_app(
                     raise ValueError(
                         f"自报覆盖与实际不符：事实为已确认 {confirmed_total}、候选 {candidate_total}，"
                         f"报告自报已确认 {m.group(1)}、候选 {m.group(2)}，请补全后重新输出完整报告"
+                    )
+            # CVSS 3.1 sanity check: every rendered score must be a number in
+            # [0, 10]; reject out-of-range scores so the report stays coherent.
+            for _score_text in _re.findall(r"CVSS[^:：]*[:：]\s*(\d+(?:\.\d+)?)\s*[（(]", markdown):
+                try:
+                    _score = float(_score_text)
+                except ValueError:
+                    continue
+                if _score < 0.0 or _score > 10.0:
+                    raise ValueError(
+                        f"CVSS 分数越界：{_score_text}，应在 0.0-10.0 之间，请修正后重新输出完整报告"
                     )
 
         last_error = ""
