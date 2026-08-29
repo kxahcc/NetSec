@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from "react";
+import type { ChangeEvent, Dispatch, SetStateAction } from "react";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeftOutlined,
@@ -108,6 +108,9 @@ export function ScopePage({
   const [createRoeOob, setCreateRoeOob] = useState(true);
   const [createRoeDenied, setCreateRoeDenied] = useState("");
   const [createRoeNotes, setCreateRoeNotes] = useState("");
+  const [createObjectives, setCreateObjectives] = useState("");
+  const [createLabProfileContent, setCreateLabProfileContent] = useState("");
+  const [createLabProfileName, setCreateLabProfileName] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
 
@@ -141,6 +144,8 @@ export function ScopePage({
         allow_oob: createRoeOob,
         denied_patterns: splitLines(createRoeDenied),
         roe_notes: createRoeNotes.trim(),
+        objectives: createObjectives.trim(),
+        lab_profile_content: createLabProfileContent.trim(),
       })) as EngagementSummary;
       await selectExistingEngagement(payload.engagement_id);
     } catch (error) {
@@ -148,6 +153,22 @@ export function ScopePage({
     } finally {
       setCreating(false);
     }
+  }
+
+  function handleLabProfileFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > 200_000) {
+      setCreateError(L("scope.labProfileTooLarge"));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setCreateLabProfileContent(String(reader.result || ""));
+      setCreateLabProfileName(file.name);
+    };
+    reader.readAsText(file);
   }
 
   function handleRenameProject(engagement: EngagementSummary) {
@@ -308,6 +329,32 @@ export function ScopePage({
                     </Form.Item>
                     <Form.Item label={L("scope.roeNotes")} style={{ gridColumn: "1 / -1" }}>
                       <Input.TextArea rows={2} value={createRoeNotes} onChange={(event) => setCreateRoeNotes(event.target.value)} />
+                    </Form.Item>
+                    <Form.Item label={L("scope.objectives")} style={{ gridColumn: "1 / -1" }}>
+                      <Input.TextArea rows={2} placeholder={L("scope.objectivesPlaceholder")} value={createObjectives} onChange={(event) => setCreateObjectives(event.target.value)} />
+                    </Form.Item>
+                    <Form.Item label={L("scope.labProfile")} style={{ gridColumn: "1 / -1" }}>
+                      <Space direction="vertical" style={{ width: "100%" }}>
+                        <input id="lab-profile-file" type="file" accept=".yaml,.yml" style={{ display: "none" }} onChange={handleLabProfileFile} />
+                        <Space wrap>
+                          <Button onClick={() => document.getElementById("lab-profile-file")?.click()}>
+                            {L("scope.labProfileSelect")}
+                          </Button>
+                          {createLabProfileName ? (
+                            <Typography.Text type="secondary">{L("scope.labProfileLoaded", { name: createLabProfileName })}</Typography.Text>
+                          ) : (
+                            <Typography.Text type="secondary">{L("scope.labProfileHint")}</Typography.Text>
+                          )}
+                          {createLabProfileContent ? (
+                            <Button size="small" onClick={() => {
+                              setCreateLabProfileContent("");
+                              setCreateLabProfileName("");
+                            }}>
+                              {L("scope.labProfileClear")}
+                            </Button>
+                          ) : null}
+                        </Space>
+                      </Space>
                     </Form.Item>
                   </div>
                 </div>

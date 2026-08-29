@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
+from pathlib import Path
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -34,6 +36,7 @@ class EngagementCreateRequest(BaseModel):
     roe_notes: str = Field(default="", max_length=4000)
     objectives: str = Field(default="", max_length=4000)
     lab_profile_ref: str = Field(default="", max_length=500)
+    lab_profile_content: str = Field(default="", max_length=200_000)
     demo_mode: bool = False
 
     @field_validator("root_domains", "root_urls", "cidrs", "asns", "denied_patterns")
@@ -45,6 +48,9 @@ class EngagementCreateRequest(BaseModel):
     @classmethod
     def normalize_allowed_methods(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         return tuple(dict.fromkeys(item.strip().upper() for item in value if item.strip()))
+
+
+_LAB_PROFILE_DIR = Path("runtime/state/lab-profiles")
 
 
 def create_scope_policy_snapshot(request: EngagementCreateRequest) -> ScopePolicySnapshot:
@@ -62,9 +68,52 @@ def create_scope_policy_snapshot(request: EngagementCreateRequest) -> ScopePolic
         benchmark_mode=request.benchmark_mode,
         roe_notes=request.roe_notes.strip(),
         objectives=request.objectives.strip(),
-        lab_profile_ref=request.lab_profile_ref.strip(),
+        lab_profile_ref=_resolve_lab_profile_ref(request),
         title=request.title.strip(),
     )
+
+
+def _resolve_lab_profile_ref(request: EngagementCreateRequest) -> str:
+    """Resolve the optional per-project lab profile reference.
+
+    Either the operator uploads a YAML profile inline (``lab_profile_content``),
+    in which case we persist it under ``runtime/state/lab-profiles`` and return a
+    stable relative path, or they select an existing profile under ``configs/``
+    or ``runtime/state/lab-profiles`` via ``lab_profile_ref``.
+    """
+    content = request.lab_profile_content.strip()
+    if content:
+        try:
+            import yaml  # noqa: PLC0415 - local import keeps startup light
+            parsed = yaml.safe_load(content)
+        except Exception as exc:  # noqa: BLE001 - wrap for a clean API error
+            raise ValueError(f"lab_profile_content is not valid YAML: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise ValueError("lab_profile_content must be a YAML mapping")
+        _LAB_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
+        target = _LAB_PROFILE_DIR / f"{digest}.yaml"
+        target.write_text(content, encoding="utf-8")
+        return _relative_to_cwd(target)
+
+    ref = request.lab_profile_ref.strip()
+    if not ref:
+        return ""
+    path = Path(ref)
+    if not path.is_file():
+        raise ValueError(f"lab_profile_ref does not exist: {ref}")
+    resolved = path.resolve()
+    allowed_roots = (_LAB_PROFILE_DIR.resolve(), Path("configs").resolve())
+    if not any(resolved == root or root in resolved.parents for root in allowed_roots):
+        raise ValueError("lab_profile_ref must point under configs/ or runtime/state/lab-profiles/")
+    return _relative_to_cwd(resolved)
+
+
+def _relative_to_cwd(path: Path) -> str:
+    try:
+        return str(path.resolve().relative_to(Path.cwd().resolve()))
+    except ValueError as exc:
+        raise ValueError(f"lab profile path must be inside the workspace: {path}") from exc
 
 
 def _normalized_allowed_roots(request: EngagementCreateRequest) -> tuple[str, ...]:

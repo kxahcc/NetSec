@@ -490,7 +490,13 @@ export function AssetsPage({
   }
   const coverageSummary = String(
     flowState?.web_coverage_summary ||
-      `live ${coverageCounts.live} / no_response ${coverageCounts.no_response} / waf_blocked ${coverageCounts.waf_blocked} / uncovered ${coverageCounts.uncovered} / probing ${coverageCounts.probing}`,
+      L("generated.coverageSummary", {
+        live: coverageCounts.live,
+        no_response: coverageCounts.no_response,
+        waf_blocked: coverageCounts.waf_blocked,
+        uncovered: coverageCounts.uncovered,
+        probing: coverageCounts.probing,
+      }),
   );
   const discoveryWarnings = flowState?.discovery_warnings || [];
 
@@ -538,7 +544,7 @@ export function AssetsPage({
         />
       ) : null}
 
-      <Panel title={L("generated.stage1Flow")} eyebrow="Web Asset Agent" span="span-12">
+      <Panel title={L("generated.stage1Flow")} eyebrow={L("generated.webAssetAgentEyebrow")} span="span-12">
         <div className="stage-step-strip">
           {stageSteps.map((step, index) => (
             <div className={`stage-step ${step.done ? "done" : ""} ${step.active ? "active" : ""}`} key={step.label}>
@@ -600,7 +606,7 @@ export function AssetsPage({
         <AssetGraphViz graph={assetGraph} selectedAssetIds={selectedAssetIds} onToggleAsset={toggleAsset} />
       </Panel>
 
-      <Panel title={L("generated.stage1Operations")} eyebrow="Web Asset Agent" span="span-5">
+      <Panel title={L("generated.stage1Operations")} eyebrow={L("generated.webAssetAgentEyebrow")} span="span-5">
         <div className="soft-result-card stage-action-card">
           <strong>{stageActionTitle({ assets, selectedAssetIds, selectedApprovedCount, handoffReadyAssetCount: selectedHandoffReadyAssetIds.length, hostRuns: selectedHostRuns }, L)}</strong>
           <span>
@@ -709,7 +715,7 @@ export function AssetsPage({
         </div>
       </Panel>
 
-      <Panel title={L("generated.stage1Recommendations")} eyebrow="Stage 2 guidance" span="span-12">
+      <Panel title={L("generated.stage1Recommendations")} eyebrow={L("generated.stage2GuidanceEyebrow")} span="span-12">
         {recommendations.length ? (
           <div className="recommendation-list">
             {recommendations.map((recommendation) => (
@@ -744,7 +750,7 @@ export function AssetsPage({
         )}
       </Panel>
 
-      <Panel title={L("generated.stage1Correlations")} eyebrow="ASM correlation" span="span-12">
+      <Panel title={L("generated.stage1Correlations")} eyebrow={L("generated.asmCorrelationEyebrow")} span="span-12">
         {correlations &&
         (correlations.clusters.length || correlations.candidate_paths.length || correlations.attack_paths.length) ? (
           <>
@@ -796,7 +802,7 @@ export function AssetsPage({
                     <div className="attack-path-head">
                       <strong>{path.title}</strong>
                       <Badge tone={path.priority === "high" ? "danger" : path.priority === "medium" ? "warn" : "ok"}>
-                        {path.priority}
+                        {riskFlagLabel(path.priority, L)}
                       </Badge>
                       <span className="muted">
                         {L("generated.confidence")}: {Math.round(path.confidence * 100)}%
@@ -827,7 +833,7 @@ export function AssetsPage({
         )}
       </Panel>
 
-      <Panel title={L("generated.graphExplorer")} eyebrow="Neo4j" span="span-12">
+      <Panel title={L("generated.graphExplorer")} eyebrow={L("generated.neo4jEyebrow")} span="span-12">
         <Space wrap style={{ marginBottom: 12 }}>
           <span className="muted">{L("generated.graphExpandHint")}</span>
           <span className="muted">{L("generated.graphMaxHops")}:</span>
@@ -856,7 +862,7 @@ export function AssetsPage({
               <Badge tone="neutral">{L("generated.graphExpansionEdges", { value1: graphExpand.edges.length })}</Badge>
             </Space>
             <div className="graph-node-groups">
-              {Object.entries(groupGraphNodes(graphExpand.nodes)).map(([label, items]) => (
+              {Object.entries(groupGraphNodes(graphExpand.nodes, L)).map(([label, items]) => (
                 <div className="graph-node-group" key={label}>
                   <strong>
                     {graphNodeLabel(label, L)} ({items.length})
@@ -876,7 +882,7 @@ export function AssetsPage({
                 <ul className="path-list">
                   {graphExpand.edges.slice(0, 30).map((edge, index) => (
                     <li key={index}>
-                      <span className="analysis-tag">{edge.type}</span>
+                      <span className="analysis-tag">{graphRelationLabel(edge.type, L)}</span>
                       <span className="muted">
                         {graphEdgeEndpointValue(edge.start, edge.start_value, graphExpand.nodes)} →{" "}
                         {graphEdgeEndpointValue(edge.end, edge.end_value, graphExpand.nodes)}
@@ -892,7 +898,7 @@ export function AssetsPage({
         )}
       </Panel>
 
-      <Panel title={L("generated.assets.476cac07")} eyebrow="Inventory" span="span-12">
+      <Panel title={L("generated.assets.476cac07")} eyebrow={L("generated.inventoryEyebrow")} span="span-12">
         <Space wrap style={{ marginBottom: 12 }}>
           <span className="muted">{L("generated.attention")}:</span>
           <Select
@@ -1128,7 +1134,7 @@ export function AssetsPage({
         </div>
       </Panel>
 
-      <Panel title={L("generated.webAssessmentResults")} eyebrow="Surface" span="span-12">
+      <Panel title={L("generated.webAssessmentResults")} eyebrow={L("generated.surfaceEyebrow")} span="span-12">
         {webAssessment?.assessment_present || lastWebProbe ? (
           <Stage1ResultDetails
             status={flowState?.ready_for_handoff ? "handoff_ready" : "running"}
@@ -1150,12 +1156,12 @@ export function AssetsPage({
         ) : <Empty>{L("generated.noWebAssessmentCandidatesYet")}</Empty>}
         <Space wrap style={{ marginTop: 12 }}>
           <Badge tone="neutral">{L("generated.technologies")}: {webAssessment?.web_surface?.technologies?.join(" / ") || "-"}</Badge>
-          <Badge tone="neutral">WAF/CDN: {wafCdnSummary}</Badge>
+          <Badge tone="neutral">{L("generated.wafCdn")}: {wafCdnSummary}</Badge>
           {findingCount ? <Button onClick={onOpenReports}>{L("conversation.stage1.openReports")}</Button> : null}
         </Space>
       </Panel>
 
-      <Panel title={L("generated.testIdentities")} eyebrow="Test Identities" span="span-12">
+      <Panel title={L("generated.testIdentities")} eyebrow={L("generated.testIdentitiesEyebrow")} span="span-12">
         <Space direction="vertical" size={12} style={{ width: "100%" }}>
           {testIdentities.length ? (
             <ul style={{ margin: 0, paddingLeft: 16 }}>
@@ -1163,10 +1169,10 @@ export function AssetsPage({
                 <li key={item.identity_id} style={{ marginBottom: 6 }}>
                   <Space wrap>
                     <strong>{item.label}</strong>
-                    <Badge tone={item.kind === "session" ? "warn" : "neutral"}>{item.kind}</Badge>
+                    <Badge tone={item.kind === "session" ? "warn" : "neutral"}>{testIdentityKindLabel(item.kind, L)}</Badge>
                     <span>{item.target || "-"}</span>
                     <span>{item.username || "-"}</span>
-                    {item.has_secret ? <Badge tone="ok">secret</Badge> : null}
+                    {item.has_secret ? <Badge tone="ok">{L("generated.testIdentityHasSecret")}</Badge> : null}
                     <Button size="small" onClick={() => revokeTestIdentity(item.identity_id)}>
                       {L("generated.revoke")}
                     </Button>
@@ -1189,9 +1195,9 @@ export function AssetsPage({
               style={{ width: 110 }}
               onChange={(kind) => setIdentityForm({ ...identityForm, kind })}
               options={[
-                { value: "login", label: "login" },
-                { value: "session", label: "session" },
-                { value: "api_key", label: "api_key" },
+                { value: "login", label: L("generated.testIdentityKindLogin") },
+                { value: "session", label: L("generated.testIdentityKindSession") },
+                { value: "api_key", label: L("generated.testIdentityKindApiKey") },
               ]}
             />
             <Input
@@ -1224,28 +1230,33 @@ export function AssetsPage({
         </Space>
       </Panel>
 
-      <Panel title={L("generated.runAnalytics")} eyebrow="Analytics" span="span-12">
+      <Panel title={L("generated.runAnalytics")} eyebrow={L("generated.analyticsEyebrow")} span="span-12">
         {runAnalytics ? (
           <Space direction="vertical" size={8} style={{ width: "100%" }}>
             <span>
-              {L("generated.analyticsTotals")}: {(runAnalytics.totals?.task_count || runAnalytics.task_count || 0)} tasks ·{" "}
-              {runAnalytics.totals?.tool_call_count || 0} tool calls · {runAnalytics.llm_usage?.model_call_count || 0} LLM calls ·{" "}
-              {(runAnalytics.llm_usage?.total_tokens ?? runAnalytics.totals?.total_tokens) || 0} tokens ·{" "}
-              {Math.round((runAnalytics.totals?.latency_ms || 0) / 1000)}s · failed {runAnalytics.totals?.failed || 0} · blocked{" "}
-              {runAnalytics.totals?.blocked || 0}
+              {L("generated.analyticsTotals")}:{" "}
+              {L("generated.analyticsSummary", {
+                tasks: runAnalytics.totals?.task_count || runAnalytics.task_count || 0,
+                tools: runAnalytics.totals?.tool_call_count || 0,
+                llmCalls: runAnalytics.llm_usage?.model_call_count || 0,
+                tokens: runAnalytics.llm_usage?.total_tokens ?? runAnalytics.totals?.total_tokens ?? 0,
+                seconds: Math.round((runAnalytics.totals?.latency_ms || 0) / 1000),
+                failed: runAnalytics.totals?.failed || 0,
+                blocked: runAnalytics.totals?.blocked || 0,
+              })}
             </span>
             {runAnalytics.by_worker_kind?.length ? (
               <table className="product-table-shell" style={{ width: "100%" }}>
                 <thead>
                   <tr>
-                    <th>worker</th>
-                    <th>tasks</th>
-                    <th>done</th>
-                    <th>fail</th>
-                    <th>blocked</th>
-                    <th>tools</th>
-                    <th>tokens</th>
-                    <th>s</th>
+                    <th>{L("generated.analyticsWorker")}</th>
+                    <th>{L("generated.analyticsTasks")}</th>
+                    <th>{L("generated.analyticsDone")}</th>
+                    <th>{L("generated.analyticsFail")}</th>
+                    <th>{L("generated.analyticsBlocked")}</th>
+                    <th>{L("generated.analyticsTools")}</th>
+                    <th>{L("generated.analyticsTokens")}</th>
+                    <th>{L("generated.analyticsSeconds")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1413,10 +1424,10 @@ function clusterTypeLabel(
   return labels[clusterType] || clusterType.replace(/_/g, " ");
 }
 
-function groupGraphNodes(nodes: GraphExpandNode[]): Record<string, GraphExpandNode[]> {
+function groupGraphNodes(nodes: GraphExpandNode[], L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): Record<string, GraphExpandNode[]> {
   const groups: Record<string, GraphExpandNode[]> = {};
   for (const node of nodes) {
-    const label = node.labels?.[0] || "Other";
+    const label = node.labels?.[0] || L("generated.other");
     (groups[label] ||= []).push(node);
   }
   return groups;
@@ -1585,6 +1596,16 @@ function assetStatusLabel(value: string | null | undefined, L: (keyOrZh: string,
   };
   const label = labels[normalized];
   return label ? L(label) : String(value || "-").replace(/_/g, " ");
+}
+
+function testIdentityKindLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const normalized = String(value || "").toLowerCase();
+  const labels: Record<string, string> = {
+    login: L("generated.testIdentityKindLogin"),
+    session: L("generated.testIdentityKindSession"),
+    api_key: L("generated.testIdentityKindApiKey"),
+  };
+  return labels[normalized] || String(value || "-");
 }
 
 function ownershipLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {

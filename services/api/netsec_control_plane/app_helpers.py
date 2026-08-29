@@ -5613,7 +5613,7 @@ def _host_run_capability_probe_pass(
     origin = f"{parsed_base.scheme}://{parsed_base.netloc}" if parsed_base.netloc else base_url
     channels = _host_stage_attack_channels(host_run, events, store=store)
     already = {str(f.get("signal") or "") for f in collect_signal_findings(events)}
-    credentials = list(_lab_default_credentials()) + list(discover_credentials(events))
+    credentials = list(_lab_default_credentials(_host_lab_profile_ref(host_run))) + list(discover_credentials(events))
     cookie_jars = discover_cookie_jars(events)
     run_dir = ""
     for ev in events:
@@ -5657,7 +5657,7 @@ def _host_run_capability_probe_pass(
     # Deterministic module-profile fallback: seed class URLs from the lab
     # module index profile so probes never depend on event phrasing or on the
     # run having seeded a channel.
-    profile = _load_module_index_profile()
+    profile = _load_module_index_profile(_host_lab_profile_ref(host_run))
     for name, (_category, hint) in profile.items():
         hint_text = str(hint or name).lower()
         if "xss" in hint_text and ("dom" in hint_text or hint_text.endswith("d")):
@@ -6076,8 +6076,9 @@ def _host_stage_attack_channels(
             pos = low.find(suffix + "/")
             if pos >= 0:
                 index_urls.append(str(p).strip().rstrip("/")[: pos + len(suffix)])
-    profile = _load_module_index_profile()
-    profile_require_children = _module_profile_requires_observed_children()
+    _lab_profile = _host_lab_profile_ref(host_run)
+    profile = _load_module_index_profile(_lab_profile)
+    profile_require_children = _module_profile_requires_observed_children(_lab_profile)
     for index_url in sorted(set(index_urls)):
         if not index_url:
             continue
@@ -8325,14 +8326,29 @@ def _save_report_language(language: str) -> None:
 
 _MODULE_PROFILE_PATH = Path("configs/lab-module-profiles.yaml")
 
-def _load_module_index_profile() -> dict[str, tuple[str, str]]:
-    """Load the configurable lab module-index profile (data, not code).
 
-    Falls back to the built-in OWASP wordlist when the file is missing,
-    unreadable, or disabled."""
+def _host_lab_profile_ref(host_run: HostRunRecord) -> str:
+    """Return the per-project lab-module-profile path selected at task creation."""
+    try:
+        scope = getattr(getattr(host_run, "handoff", None), "scope_snapshot", None)
+        return str(getattr(scope, "lab_profile_ref", "") or "").strip()
+    except Exception:  # noqa: BLE001 - best-effort
+        return ""
+
+
+def _load_module_index_profile(profile_path: str = "") -> dict[str, tuple[str, str]]:
+    """Load a per-project lab module-index profile (data, not code).
+
+    Empty ``profile_path`` means "no lab profile selected": the module-index
+    expansion is skipped and the model relies on the operator's free-text
+    instruction and its own discovery.  This mirrors Strix's optional
+    instruction file instead of a process-wide default.
+    """
+    if not profile_path:
+        return {}
     try:
         import yaml  # noqa: PLC0415 - local import keeps startup light
-        raw = _MODULE_PROFILE_PATH.read_text(encoding="utf-8")
+        raw = Path(profile_path).read_text(encoding="utf-8")
         data = yaml.safe_load(raw)
         if not isinstance(data, dict) or not bool(data.get("enabled", True)):
             return {}
@@ -8347,14 +8363,16 @@ def _load_module_index_profile() -> dict[str, tuple[str, str]]:
                 continue
             out[name] = (category, str(entry.get("module_hint") or name).strip() or category)
         return out
-    except Exception:  # noqa: BLE001 - config is best-effort; fall back to defaults
-        return dict(_DEFAULT_MODULE_INDEX_WORDLIST)
+    except Exception:  # noqa: BLE001 - a missing/bad per-project profile means "no profile"
+        return {}
 
-def _lab_default_credentials() -> list[tuple[str, str]]:
-    """Lab default credentials from the module profile (data, not code)."""
+def _lab_default_credentials(profile_path: str = "") -> list[tuple[str, str]]:
+    """Lab default credentials from a selected per-project profile (data)."""
+    if not profile_path:
+        return []
     try:
         import yaml  # noqa: PLC0415
-        raw = _MODULE_PROFILE_PATH.read_text(encoding="utf-8")
+        raw = Path(profile_path).read_text(encoding="utf-8")
         data = yaml.safe_load(raw)
         rows = data.get("default_credentials") or ()
         out: list[tuple[str, str]] = []
@@ -8369,10 +8387,12 @@ def _lab_default_credentials() -> list[tuple[str, str]]:
     except Exception:  # noqa: BLE001 - default empty
         return []
 
-def _module_profile_requires_observed_children() -> bool:
+def _module_profile_requires_observed_children(profile_path: str = "") -> bool:
+    if not profile_path:
+        return False
     try:
         import yaml  # noqa: PLC0415
-        raw = _MODULE_PROFILE_PATH.read_text(encoding="utf-8")
+        raw = Path(profile_path).read_text(encoding="utf-8")
         data = yaml.safe_load(raw)
         if isinstance(data, dict):
             return bool(data.get("require_observed_children", False))
