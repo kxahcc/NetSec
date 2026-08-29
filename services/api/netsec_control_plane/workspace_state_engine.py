@@ -1,0 +1,200 @@
+"""Data-driven Host state machine engine (V2-C-2 / C-2b).
+
+Pure functions only.  They consume the declarative definitions from
+``configs/host-state-machine.yaml`` and a WorkspaceState snapshot, and return
+the constrained decision space (state snapshot / legal next phases /
+unadjudicated channels) or apply a model turn.
+
+This module does not touch the runtime or the legacy fixed-node graph yet.
+"""
+
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Mapping
+
+from .workspace_state import (
+    CANDIDATE,
+    CONFIRMED,
+    DEGRADED,
+    REFUTED,
+    TERMINAL_STATUSES,
+    VALIDATION_NONE,
+    _VALIDATION_DEPTH_RANK,
+    Channel,
+    WorkspaceState,
+    normalize_channel_update,
+    apply_channel_transition,
+)
+
+DEFAULT_DEFINITIONS_PATH = Path("configs/host-state-machine.yaml")
+
+
+@dataclass
+class StateSnapshot:
+    engagement_id: str = ""
+    phase: str = "recon"
+    legal_next_phases: tuple[str, ...] = ()
+    unadjudicated_channels: tuple[dict[str, Any], ...] = ()
+    budget: dict[str, Any] = field(default_factory=dict)
+
+
+def load_definitions(path: str | Path = DEFAULT_DEFINITIONS_PATH) -> dict[str, Any]:
+    import yaml  # noqa: PLC0415 - local import keeps module light
+
+    raw = Path(path).read_text(encoding="utf-8")
+    data = yaml.safe_load(raw)
+    if not isinstance(data, dict):
+        raise ValueError("host state machine definitions must be a YAML mapping")
+    return data
+
+
+def legal_next_phases(definitions: Mapping[str, Any], phase: str) -> tuple[str, ...]:
+    transitions = definitions.get("legal_phase_transitions") or {}
+    return tuple(str(item) for item in (transitions.get(phase) or ()))
+
+
+def required_depth_for(
+    definitions: Mapping[str, Any],
+    coverage_depth: str,
+    category: str,
+) -> str:
+    coverage = definitions.get("coverage_depths") or {}
+    profile = coverage.get(coverage_depth) or coverage.get(
+        definitions.get("default_coverage_depth") or "standard"
+    ) or {}
+    if not isinstance(profile, dict):
+        return profile or VALIDATION_NONE
+    return str(profile.get(category) or profile.get("default") or VALIDATION_NONE)
+
+
+def _channel_ready(channel: Channel, required_depth: str) -> bool:
+    if channel.status not in TERMINAL_STATUSES:
+        return False
+    current_rank = _VALIDATION_DEPTH_RANK.get(channel.validation_depth, 0)
+    required_rank = _VALIDATION_DEPTH_RANK.get(required_depth, 0)
+    return current_rank >= required_rank
+
+
+def check_completion(
+    state: WorkspaceState,
+    definitions: Mapping[str, Any],
+) -> tuple[bool, tuple[dict[str, Any], ...]]:
+    """Return (ready, blockers) against coverage-depth completion invariants."""
+    coverage_depth = state.coverage_depth or str(
+        definitions.get("default_coverage_depth") or "standard"
+    )
+    blockers: list[dict[str, Any]] = []
+    for channel in state.channels.values():
+        required = required_depth_for(definitions, coverage_depth, channel.category)
+        if not _channel_ready(channel, required):
+            blockers.append(
+                {
+                    "channel_id": channel.channel_id,
+                    "status": channel.status,
+                    "validation_depth": channel.validation_depth,
+                    "required_depth": required,
+                }
+            )
+    return (not blockers, tuple(blockers))
+
+
+def evaluate_state(
+    state: WorkspaceState,
+    definitions: Mapping[str, Any],
+) -> StateSnapshot:
+    phase = state.phase or "recon"
+    _, blockers = check_completion(state, definitions)
+    return StateSnapshot(
+        engagement_id=state.engagement_id,
+        phase=phase,
+        legal_next_phases=legal_next_phases(definitions, phase),
+        unadjudicated_channels=blockers,
+        budget=dict(state.budget or {}),
+    )
+
+
+def _copy_state(state: WorkspaceState) -> WorkspaceState:
+    return copy.deepcopy(state)
+
+
+def apply_model_turn(
+    state: WorkspaceState,
+    turn: Mapping[str, Any],
+    definitions: Mapping[str, Any],
+) -> tuple[WorkspaceState, tuple[str, ...], tuple[dict[str, Any], ...]]:
+    """Apply one structured model turn to a copy of the workspace state.
+
+    Returns ``(new_state, errors, journal_entries)``.  The input state is never
+    mutated.  Unknown/illegal updates are reported as errors and not applied.
+    """
+    new_state = _copy_state(state)
+    errors: list[str] = []
+    journal: list[dict[str, Any]] = []
+
+    decision = str(turn.get("decision") or "continue").strip().lower()
+    if decision not in {"continue", "request_gate", "finalize"}:
+        errors.append(f"unknown decision {decision!r}")
+
+    for update in turn.get("channel_updates") or ():
+        normalized, error = normalize_channel_update(update)
+        if error:
+            errors.append(f"channel update rejected: {error}")
+            continue
+        channel_id = str(normalized["id"])
+        channel = new_state.channels.get(channel_id) or Channel(channel_id=channel_id)
+        updated, error = apply_channel_transition(
+            channel,
+            normalized["status"],
+            evidence_refs=normalized["evidence_refs"],
+            reason=normalized["reason"],
+            validation_depth=normalized.get("validation_depth"),
+        )
+        if error:
+            errors.append(f"channel {channel_id!r} transition rejected: {error}")
+            continue
+        new_state.channels[channel_id] = updated
+        journal.append(
+            {
+                "entity_kind": "channel",
+                "entity_id": channel_id,
+                "status": updated.status,
+                "validation_depth": updated.validation_depth,
+                "reason": normalized["reason"],
+            }
+        )
+
+    for update in turn.get("finding_updates") or ():
+        normalized, error = normalize_channel_update(update)
+        if error:
+            errors.append(f"finding update rejected: {error}")
+            continue
+        finding_id = str(normalized["id"])
+        if not finding_id:
+            errors.append("finding update is missing finding_id")
+            continue
+        status = normalized["status"]
+        if status not in (CONFIRMED, REFUTED, DEGRADED, CANDIDATE):
+            errors.append(f"finding {finding_id!r} has unknown status {status!r}")
+            continue
+        new_state.findings[finding_id] = {
+            "status": status,
+            "evidence_refs": normalized["evidence_refs"],
+            "validation_depth": normalized.get("validation_depth") or VALIDATION_NONE,
+        }
+        journal.append(
+            {
+                "entity_kind": "finding",
+                "entity_id": finding_id,
+                "status": status,
+                "validation_depth": normalized.get("validation_depth") or VALIDATION_NONE,
+            }
+        )
+
+    next_phase = str(turn.get("next_phase_hint") or "").strip().lower()
+    if next_phase and next_phase in legal_next_phases(definitions, new_state.phase):
+        new_state.phase = next_phase
+
+    return new_state, tuple(errors), tuple(journal)

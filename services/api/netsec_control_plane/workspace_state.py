@@ -27,6 +27,37 @@ DEGRADED = "degraded"
 
 TERMINAL_STATUSES: frozenset[str] = frozenset({CONFIRMED, REFUTED, DEGRADED})
 
+VALIDATION_NONE = "none"
+VALIDATION_EVIDENCE_ONLY = "evidence_only"
+VALIDATION_COMMAND_PRIMITIVE = "command_primitive"
+VALIDATION_L4_CONTROL = "l4_control"
+VALIDATION_L5_IMPACT = "l5_impact"
+
+VALIDATION_DEPTHS: tuple[str, ...] = (
+    VALIDATION_NONE,
+    VALIDATION_EVIDENCE_ONLY,
+    VALIDATION_COMMAND_PRIMITIVE,
+    VALIDATION_L4_CONTROL,
+    VALIDATION_L5_IMPACT,
+)
+
+_VALIDATION_DEPTH_RANK: Mapping[str, int] = {
+    depth: index for index, depth in enumerate(VALIDATION_DEPTHS)
+}
+
+_VALIDATION_DEPTH_ALIASES: Mapping[str, str] = {
+    "none": VALIDATION_NONE,
+    "info": VALIDATION_EVIDENCE_ONLY,
+    "information": VALIDATION_EVIDENCE_ONLY,
+    "evidence": VALIDATION_EVIDENCE_ONLY,
+    "command": VALIDATION_COMMAND_PRIMITIVE,
+    "command_primitive": VALIDATION_COMMAND_PRIMITIVE,
+    "l4": VALIDATION_L4_CONTROL,
+    "control": VALIDATION_L4_CONTROL,
+    "l5": VALIDATION_L5_IMPACT,
+    "impact": VALIDATION_L5_IMPACT,
+}
+
 # Legal forward transitions.  Terminal statuses accept no forward move; any
 # rollback must be an explicit, separately-logged event, never an implicit one.
 _FORWARD_TRANSITIONS: Mapping[str, frozenset[str]] = {
@@ -54,7 +85,7 @@ _STATUS_ALIASES: Mapping[str, str] = {
 # Known entity-update fields (for the strict-but-tolerant contract parser).
 _KNOWN_FIELDS: frozenset[str] = frozenset({
     "channel_id", "finding_id", "hypothesis_id", "status", "evidence_refs",
-    "reason", "level", "category", "target",
+    "reason", "level", "category", "target", "validation_depth",
 })
 
 
@@ -66,12 +97,21 @@ class Channel:
     status: str = CANDIDATE
     evidence_refs: list[str] = field(default_factory=list)
     degraded_reason: str = ""
+    validation_depth: str = VALIDATION_NONE
+    required_depth: str = VALIDATION_NONE
+    seed_source: str = ""
+    attempt_count: int = 0
+    last_error: str = ""
 
 
 @dataclass
 class WorkspaceState:
     schema_version: str = "netsec.workspace/1"
     engagement_id: str = ""
+    phase: str = "recon"
+    coverage_depth: str = "standard"
+    budget: dict[str, Any] = field(default_factory=dict)
+    seeded_module_ids: list[str] = field(default_factory=list)
     channels: dict[str, Channel] = field(default_factory=dict)
     findings: dict[str, dict[str, Any]] = field(default_factory=dict)
     hypotheses: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -82,6 +122,14 @@ def normalize_status(value: Any) -> str | None:
     """Map a model-supplied status to the canonical vocabulary, or None."""
     key = str(value or "").strip().lower()
     return _STATUS_ALIASES.get(key)
+
+
+def normalize_validation_depth(value: Any) -> str | None:
+    """Map a model/definitions value to the canonical validation depth."""
+    key = str(value or VALIDATION_NONE).strip().lower()
+    if key in _VALIDATION_DEPTH_RANK:
+        return key
+    return _VALIDATION_DEPTH_ALIASES.get(key)
 
 
 def validate_transition(
@@ -122,6 +170,7 @@ def apply_channel_transition(
     *,
     evidence_refs: Sequence[str] = (),
     reason: str = "",
+    validation_depth: str | None = None,
 ) -> tuple[Channel | None, str | None]:
     """Return the channel after a validated transition, or an error."""
     canonical, error = validate_transition(
@@ -133,6 +182,12 @@ def apply_channel_transition(
     )
     if error:
         return None, error
+    next_depth = channel.validation_depth
+    if validation_depth is not None:
+        canonical_depth = normalize_validation_depth(validation_depth)
+        if canonical_depth is None:
+            return None, f"unknown validation_depth {validation_depth!r}"
+        next_depth = canonical_depth
     updated = Channel(
         channel_id=channel.channel_id,
         category=channel.category,
@@ -140,6 +195,11 @@ def apply_channel_transition(
         status=canonical or channel.status,
         evidence_refs=list(evidence_refs) if evidence_refs else list(channel.evidence_refs),
         degraded_reason=reason if canonical == DEGRADED else channel.degraded_reason,
+        validation_depth=next_depth,
+        required_depth=channel.required_depth,
+        seed_source=channel.seed_source,
+        attempt_count=channel.attempt_count,
+        last_error=channel.last_error,
     )
     return updated, None
 
@@ -179,6 +239,7 @@ def apply_event(state: WorkspaceState, event: Mapping[str, Any]) -> WorkspaceSta
             norm["status"],
             evidence_refs=norm["evidence_refs"],
             reason=norm["reason"],
+            validation_depth=norm.get("validation_depth"),
         )
         if err:
             return new_state
@@ -256,4 +317,9 @@ def normalize_channel_update(raw: Any) -> tuple[dict[str, Any] | None, str | Non
         str(r) for r in (item.get("evidence_refs") or ()) if str(r).strip()
     ]
     normalized["reason"] = str(item.get("reason") or "").strip()
+    if item.get("validation_depth") is not None:
+        validation_depth = normalize_validation_depth(item.get("validation_depth"))
+        if validation_depth is None:
+            return None, f"unknown validation_depth {item.get('validation_depth')!r}"
+        normalized["validation_depth"] = validation_depth
     return normalized, None

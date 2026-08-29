@@ -1,0 +1,130 @@
+from netsec_control_plane.workspace_state import (
+    CONFIRMED,
+    VALIDATION_L4_CONTROL,
+    VALIDATION_L5_IMPACT,
+    Channel,
+    WorkspaceState,
+)
+from netsec_control_plane.workspace_state_engine import (
+    apply_model_turn,
+    check_completion,
+    evaluate_state,
+    legal_next_phases,
+    required_depth_for,
+)
+
+
+DEFS = {
+    "legal_phase_transitions": {
+        "recon": ["hypothesis", "validation", "reporting"],
+        "hypothesis": ["validation", "reporting"],
+        "validation": ["reporting"],
+        "reporting": ["finalize"],
+        "finalize": [],
+    },
+    "coverage_depths": {
+        "standard": {"default": "l4_control", "command_injection": "l5_impact"},
+        "quick": {"default": "evidence_only"},
+    },
+    "default_coverage_depth": "standard",
+}
+
+
+def _state():
+    return WorkspaceState(
+        engagement_id="eng_1",
+        phase="validation",
+        coverage_depth="standard",
+        channels={
+            "sqli": Channel(channel_id="sqli", category="sqli"),
+            "rce": Channel(channel_id="rce", category="command_injection"),
+        },
+    )
+
+
+def test_legal_next_phases():
+    assert legal_next_phases(DEFS, "recon") == ("hypothesis", "validation", "reporting")
+    assert legal_next_phases(DEFS, "finalize") == ()
+
+
+def test_required_depth_for():
+    assert required_depth_for(DEFS, "standard", "sqli") == "l4_control"
+    assert required_depth_for(DEFS, "standard", "command_injection") == "l5_impact"
+    assert required_depth_for(DEFS, "quick", "sqli") == "evidence_only"
+
+
+def test_check_completion_requires_depth_and_terminal_status():
+    state = _state()
+    ready, blockers = check_completion(state, DEFS)
+    assert ready is False
+    assert {blocker["channel_id"] for blocker in blockers} == {"sqli", "rce"}
+
+    state.channels["sqli"].status = CONFIRMED
+    state.channels["sqli"].validation_depth = VALIDATION_L4_CONTROL
+    state.channels["rce"].status = CONFIRMED
+    state.channels["rce"].validation_depth = VALIDATION_L5_IMPACT
+    ready, blockers = check_completion(state, DEFS)
+    assert ready is True and blockers == ()
+
+
+def test_evaluate_state_returns_constrained_decision_space():
+    state = _state()
+    snap = evaluate_state(state, DEFS)
+    assert snap.phase == "validation"
+    assert snap.legal_next_phases == ("reporting",)
+    assert len(snap.unadjudicated_channels) == 2
+
+
+def test_apply_model_turn_confirms_channel_with_depth():
+    state = _state()
+    new_state, errors, journal = apply_model_turn(
+        state,
+        {
+            "decision": "continue",
+            "channel_updates": [
+                {
+                    "channel_id": "sqli",
+                    "status": "confirmed",
+                    "validation_depth": "l4_control",
+                    "evidence_refs": ["ev_1"],
+                }
+            ],
+            "next_phase_hint": "reporting",
+        },
+        DEFS,
+    )
+    assert errors == ()
+    assert new_state.channels["sqli"].status == CONFIRMED
+    assert new_state.channels["sqli"].validation_depth == VALIDATION_L4_CONTROL
+    assert new_state.phase == "reporting"
+    assert journal[0]["entity_id"] == "sqli"
+
+
+def test_apply_model_turn_rejects_unknown_update_field():
+    state = _state()
+    new_state, errors, _ = apply_model_turn(
+        state,
+        {
+            "decision": "continue",
+            "channel_updates": [{"channel_id": "sqli", "status": "confirmed", "bogus": 1}],
+        },
+        DEFS,
+    )
+    assert errors
+    assert new_state.channels["sqli"].status != CONFIRMED
+
+
+def test_apply_model_turn_does_not_mutate_input():
+    state = _state()
+    original_status = state.channels["sqli"].status
+    apply_model_turn(
+        state,
+        {
+            "decision": "continue",
+            "channel_updates": [
+                {"channel_id": "sqli", "status": "confirmed", "evidence_refs": ["ev_1"]}
+            ],
+        },
+        DEFS,
+    )
+    assert state.channels["sqli"].status == original_status

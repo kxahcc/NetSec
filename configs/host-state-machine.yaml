@@ -1,0 +1,52 @@
+# Data-driven Host state machine definition (V2-C-2 / C-2b).
+# This file is read by the new state machine engine; it is NOT used by the
+# legacy fixed-node graph. Keep it declarative: no per-target or code rules.
+
+schema_version: netsec.host_state_machine/1
+
+phase_skeleton:
+  - recon
+  - hypothesis
+  - validation
+  - reporting
+  - finalize
+
+legal_phase_transitions:
+  recon: [hypothesis, validation, reporting]
+  hypothesis: [validation, reporting]
+  validation: [reporting]
+  reporting: [finalize]
+  finalize: []
+
+legal_transitions:
+  candidate: [confirmed, refuted, degraded]
+  confirmed: []
+  refuted: []
+  degraded: []
+
+evidence_promotion:
+  evidence_only: candidate
+  command_primitive: confirmed
+  l4_control: confirmed
+  l5_impact: confirmed
+
+coverage_depths:
+  quick:
+    default: evidence_only
+    command_injection: l4_control
+    sqli: l4_control
+    upload: l4_control
+    lfi: l4_control
+  standard:
+    default: l4_control
+    command_injection: l5_impact
+    upload: l5_impact
+  full:
+    default: l5_impact
+
+default_coverage_depth: standard
+
+budget_defaults:
+  max_turns: 48
+  max_tokens: null
+  wall_seconds: null
