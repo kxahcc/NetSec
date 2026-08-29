@@ -144,6 +144,58 @@ def apply_channel_transition(
     return updated, None
 
 
+def apply_event(state: WorkspaceState, event: Mapping[str, Any]) -> WorkspaceState:
+    """Apply one journal event to the workspace state (event-sourced write).
+
+    Handles the coverage-relevant event kinds (channel update / finding
+    promotion) plus a journal append.  Contract violations and illegal
+    transitions are *not* applied to the state (they are reported via the
+    parser / transition error and expected to be logged by the caller), so a
+    malformed event can never silently corrupt the state.
+    """
+    event_type = str(event.get("event_type") or event.get("type") or "")
+    payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+    journal_entry = {
+        "event_type": event_type,
+        "at": event.get("at") or event.get("created_at") or "",
+    }
+    new_state = WorkspaceState(
+        schema_version=state.schema_version,
+        engagement_id=state.engagement_id,
+        channels=dict(state.channels),
+        findings=dict(state.findings),
+        hypotheses=dict(state.hypotheses),
+        journal=[*state.journal, journal_entry],
+    )
+
+    if event_type in ("channel.update", "channel.verdict", "channel_update", "channel_verdict"):
+        norm, err = normalize_channel_update(payload)
+        if err:
+            return new_state
+        ch_id = str(norm["id"])
+        channel = new_state.channels.get(ch_id) or Channel(channel_id=ch_id)
+        updated, err = apply_channel_transition(
+            channel,
+            norm["status"],
+            evidence_refs=norm["evidence_refs"],
+            reason=norm["reason"],
+        )
+        if err:
+            return new_state
+        new_state.channels[ch_id] = updated
+    elif event_type in ("finding.promoted", "finding.update"):
+        finding_id = str(payload.get("finding_id") or "")
+        status = normalize_status(payload.get("status")) or CONFIRMED
+        if finding_id:
+            new_state.findings[finding_id] = {
+                "status": status,
+                "evidence_refs": [
+                    str(r) for r in (payload.get("evidence_refs") or ()) if str(r).strip()
+                ],
+            }
+    return new_state
+
+
 def check_completion(channels: Mapping[str, Channel]) -> tuple[bool, list[str]]:
     """Completion invariant: every seeded channel must reach a terminal status.
 

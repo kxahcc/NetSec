@@ -114,3 +114,31 @@ def test_contract_missing_id_rejected():
 def test_workspace_state_smoke():
     ws = WorkspaceState(engagement_id="eng_1", channels={"c1": _ch("c1")})
     assert ws.engagement_id == "eng_1" and check_completion(ws.channels)[0] is False
+
+
+def test_apply_event_replay_reconstructs_state():
+    from netsec_control_plane.workspace_state import apply_event
+    ws = WorkspaceState(engagement_id="eng_1", channels={"c1": Channel(channel_id="c1"), "c2": Channel(channel_id="c2")})
+    events = [
+        {"event_type": "tool.executed", "payload": {"tool_id": "curl"}},
+        {"event_type": "channel.update", "payload": {"channel_id": "c1", "status": "accepted", "evidence_refs": ["ev_1"]}},
+        {"event_type": "channel.update", "payload": {"channel_id": "c2", "status": "refuted", "reason": "404"}},
+        {"event_type": "finding.promoted", "payload": {"finding_id": "f_1", "status": "confirmed", "evidence_refs": ["ev_1"]}},
+    ]
+    for e in events:
+        ws = apply_event(ws, e)
+    assert ws.channels["c1"].status == CONFIRMED
+    assert ws.channels["c2"].status == REFUTED
+    assert ws.findings["f_1"]["status"] == CONFIRMED
+    assert len(ws.journal) == 4
+    ready, _ = check_completion(ws.channels)
+    assert ready is True
+
+
+def test_apply_event_illegal_transition_is_not_applied():
+    from netsec_control_plane.workspace_state import apply_event
+    ws = WorkspaceState(engagement_id="eng_1", channels={"c1": Channel(channel_id="c1", status=CONFIRMED, evidence_refs=["ev_1"])})
+    # terminal -> refuted is illegal forward move; must be ignored
+    ws = apply_event(ws, {"event_type": "channel.update", "payload": {"channel_id": "c1", "status": "refuted", "reason": "x"}})
+    assert ws.channels["c1"].status == CONFIRMED
+
