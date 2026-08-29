@@ -204,6 +204,21 @@ def apply_channel_transition(
     return updated, None
 
 
+CHANNEL_EVENT_TYPES: frozenset[str] = frozenset({
+    "channel.update", "channel.verdict", "channel_update", "channel_verdict",
+    "workspace.channel_updated",
+})
+FINDING_EVENT_TYPES: frozenset[str] = frozenset({
+    "finding.promoted", "finding.update", "workspace.finding_promoted",
+})
+WORKSPACE_LIFECYCLE_EVENT_TYPES: frozenset[str] = frozenset({
+    "workspace.turn_recorded",
+    "workspace.finalize_requested",
+    "workspace.finalize_rejected",
+    "workspace.finalized",
+})
+
+
 def apply_event(state: WorkspaceState, event: Mapping[str, Any]) -> WorkspaceState:
     """Apply one journal event to the workspace state (event-sourced write).
 
@@ -228,7 +243,7 @@ def apply_event(state: WorkspaceState, event: Mapping[str, Any]) -> WorkspaceSta
         journal=[*state.journal, journal_entry],
     )
 
-    if event_type in ("channel.update", "channel.verdict", "channel_update", "channel_verdict"):
+    if event_type in CHANNEL_EVENT_TYPES:
         norm, err = normalize_channel_update(payload)
         if err:
             return new_state
@@ -244,16 +259,23 @@ def apply_event(state: WorkspaceState, event: Mapping[str, Any]) -> WorkspaceSta
         if err:
             return new_state
         new_state.channels[ch_id] = updated
-    elif event_type in ("finding.promoted", "finding.update"):
-        finding_id = str(payload.get("finding_id") or "")
-        status = normalize_status(payload.get("status")) or CONFIRMED
+    elif event_type in FINDING_EVENT_TYPES:
+        norm, err = normalize_channel_update(payload)
+        if err:
+            return new_state
+        finding_id = str(norm["id"])
         if finding_id:
             new_state.findings[finding_id] = {
-                "status": status,
-                "evidence_refs": [
-                    str(r) for r in (payload.get("evidence_refs") or ()) if str(r).strip()
-                ],
+                "status": norm["status"],
+                "evidence_refs": norm["evidence_refs"],
+                "validation_depth": norm.get("validation_depth") or VALIDATION_NONE,
             }
+    elif event_type == "workspace.finalized":
+        new_state.phase = "finalize"
+    elif event_type == "workspace.turn_recorded":
+        phase = str(payload.get("next_phase_hint") or "").strip().lower()
+        if phase:
+            new_state.phase = phase
     return new_state
 
 

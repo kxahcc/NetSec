@@ -142,3 +142,42 @@ def test_apply_event_illegal_transition_is_not_applied():
     ws = apply_event(ws, {"event_type": "channel.update", "payload": {"channel_id": "c1", "status": "refuted", "reason": "x"}})
     assert ws.channels["c1"].status == CONFIRMED
 
+
+
+def test_apply_event_new_channel_event_with_validation_depth():
+    from netsec_control_plane.workspace_state import apply_event, VALIDATION_L4_CONTROL
+    ws = WorkspaceState(engagement_id="eng_1", channels={"c1": Channel(channel_id="c1")})
+    ws = apply_event(ws, {
+        "event_type": "workspace.channel_updated",
+        "payload": {
+            "channel_id": "c1",
+            "status": "confirmed",
+            "validation_depth": "l4_control",
+            "evidence_refs": ["ev_1"],
+        },
+    })
+    assert ws.channels["c1"].status == CONFIRMED
+    assert ws.channels["c1"].validation_depth == VALIDATION_L4_CONTROL
+
+
+def test_apply_event_new_finding_event():
+    from netsec_control_plane.workspace_state import apply_event, VALIDATION_L5_IMPACT
+    ws = WorkspaceState(engagement_id="eng_1")
+    ws = apply_event(ws, {
+        "event_type": "workspace.finding_promoted",
+        "payload": {
+            "finding_id": "f1",
+            "status": "confirmed",
+            "validation_depth": "l5_impact",
+            "evidence_refs": ["ev_1"],
+        },
+    })
+    assert ws.findings["f1"]["status"] == CONFIRMED
+    assert ws.findings["f1"]["validation_depth"] == VALIDATION_L5_IMPACT
+
+
+def test_apply_event_finalized_sets_phase():
+    from netsec_control_plane.workspace_state import apply_event
+    ws = WorkspaceState(engagement_id="eng_1", phase="reporting")
+    ws = apply_event(ws, {"event_type": "workspace.finalized", "payload": {}})
+    assert ws.phase == "finalize"
