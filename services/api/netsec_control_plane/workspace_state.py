@@ -1,0 +1,207 @@
+"""Event-sourced workspace state + data-driven state machine (V2-C-1).
+
+Landing of the Section-3 design in parallel-write mode:
+
+* a single factual state (channels / findings / hypotheses / journal) plus the
+  state-machine rules that guarantee coverage (legal transitions, a completion
+  invariant, and strict-but-tolerant contract parsing);
+* written alongside the existing event projection, but NOT yet the read source;
+* the completion invariant is implemented and unit-tested here, but is not
+  wired into finalize until C-2/C-6.
+
+The rules are data-driven (status vocabulary + alias table + forward-transition
+table), not a stack of per-entity ``if`` checks.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Mapping, Sequence
+
+# ---- canonical status vocabulary ------------------------------------------
+
+CANDIDATE = "candidate"
+CONFIRMED = "confirmed"
+REFUTED = "refuted"
+DEGRADED = "degraded"
+
+TERMINAL_STATUSES: frozenset[str] = frozenset({CONFIRMED, REFUTED, DEGRADED})
+
+# Legal forward transitions.  Terminal statuses accept no forward move; any
+# rollback must be an explicit, separately-logged event, never an implicit one.
+_FORWARD_TRANSITIONS: Mapping[str, frozenset[str]] = {
+    CANDIDATE: frozenset({CONFIRMED, REFUTED, DEGRADED}),
+    CONFIRMED: frozenset(),
+    REFUTED: frozenset(),
+    DEGRADED: frozenset(),
+}
+
+# Tolerant status aliases (known spellings -> canonical).  Unknown spellings are
+# rejected explicitly by normalize_status, never silently mapped or dropped.
+_STATUS_ALIASES: Mapping[str, str] = {
+    "accepted": CONFIRMED,
+    "supported": CONFIRMED,
+    "validated": CONFIRMED,
+    "verified": CONFIRMED,
+    "confirmed": CONFIRMED,
+    "refuted": REFUTED,
+    "rejected": REFUTED,
+    "degraded": DEGRADED,
+    "downgraded": DEGRADED,
+    "candidate": CANDIDATE,
+}
+
+# Known entity-update fields (for the strict-but-tolerant contract parser).
+_KNOWN_FIELDS: frozenset[str] = frozenset({
+    "channel_id", "finding_id", "hypothesis_id", "status", "evidence_refs",
+    "reason", "level", "category", "target",
+})
+
+
+@dataclass
+class Channel:
+    channel_id: str
+    category: str = ""
+    target: str = ""
+    status: str = CANDIDATE
+    evidence_refs: list[str] = field(default_factory=list)
+    degraded_reason: str = ""
+
+
+@dataclass
+class WorkspaceState:
+    schema_version: str = "netsec.workspace/1"
+    engagement_id: str = ""
+    channels: dict[str, Channel] = field(default_factory=dict)
+    findings: dict[str, dict[str, Any]] = field(default_factory=dict)
+    hypotheses: dict[str, dict[str, Any]] = field(default_factory=dict)
+    journal: list[dict[str, Any]] = field(default_factory=list)
+
+
+def normalize_status(value: Any) -> str | None:
+    """Map a model-supplied status to the canonical vocabulary, or None."""
+    key = str(value or "").strip().lower()
+    return _STATUS_ALIASES.get(key)
+
+
+def validate_transition(
+    current: str,
+    new: str,
+    *,
+    entity_kind: str,
+    evidence_refs: Sequence[str] = (),
+    reason: str = "",
+) -> tuple[str | None, str | None]:
+    """Validate a forward state transition. Returns (canonical_new, error).
+
+    Enforces: unknown statuses are rejected; terminals cannot move forward;
+    ``confirmed`` requires at least one evidence_ref; ``refuted``/``degraded``
+    require a non-empty reason.
+    """
+    current = (current or CANDIDATE).strip().lower()
+    new = (new or "").strip().lower()
+    if current not in _FORWARD_TRANSITIONS:
+        return None, f"unknown current status {current!r} for {entity_kind}"
+    if new not in _FORWARD_TRANSITIONS:
+        return None, f"unknown target status {new!r} for {entity_kind}"
+    if new not in _FORWARD_TRANSITIONS[current]:
+        return None, (
+            f"{entity_kind} is terminal ({current}); re-transition to {new} "
+            "requires an explicit rollback event, not a forward transition"
+        )
+    if new == CONFIRMED and not tuple(evidence_refs):
+        return None, f"confirmed {entity_kind} requires at least one evidence_ref"
+    if new in (REFUTED, DEGRADED) and not reason.strip():
+        return None, f"{new} {entity_kind} requires a non-empty reason"
+    return new, None
+
+
+def apply_channel_transition(
+    channel: Channel,
+    new: str,
+    *,
+    evidence_refs: Sequence[str] = (),
+    reason: str = "",
+) -> tuple[Channel | None, str | None]:
+    """Return the channel after a validated transition, or an error."""
+    canonical, error = validate_transition(
+        channel.status,
+        new,
+        entity_kind="channel",
+        evidence_refs=evidence_refs,
+        reason=reason,
+    )
+    if error:
+        return None, error
+    updated = Channel(
+        channel_id=channel.channel_id,
+        category=channel.category,
+        target=channel.target,
+        status=canonical or channel.status,
+        evidence_refs=list(evidence_refs) if evidence_refs else list(channel.evidence_refs),
+        degraded_reason=reason if canonical == DEGRADED else channel.degraded_reason,
+    )
+    return updated, None
+
+
+def check_completion(channels: Mapping[str, Channel]) -> tuple[bool, list[str]]:
+    """Completion invariant: every seeded channel must reach a terminal status.
+
+    Returns ``(ready, unadjudicated_channel_ids)``.
+    """
+    unadjudicated = [
+        c.channel_id for c in channels.values() if c.status not in TERMINAL_STATUSES
+    ]
+    return (not unadjudicated, unadjudicated)
+
+
+def _entity_id(raw: Mapping[str, Any]) -> str:
+    return str(
+        raw.get("channel_id") or raw.get("finding_id") or raw.get("hypothesis_id") or ""
+    ).strip()
+
+
+def normalize_channel_update(raw: Any) -> tuple[dict[str, Any] | None, str | None]:
+    """Strict-but-tolerant contract parser for a single channel update.
+
+    Accepts a flat dict or a wrapped ``{"channel_updates": [ ... ]}`` list of
+    exactly one element.  Known alias spellings are normalized; unknown fields
+    and unknown statuses are reported explicitly (never silently dropped).
+    Returns ``(normalized_update, error)``.
+    """
+    if isinstance(raw, dict):
+        if "channel_updates" in raw:
+            inner = raw["channel_updates"]
+            if isinstance(inner, list):
+                if len(inner) != 1:
+                    return None, "channel_updates must contain exactly one update"
+                item = inner[0]
+            else:
+                item = inner
+        else:
+            item = raw
+    elif isinstance(raw, (list, tuple)) and len(raw) == 1:
+        item = raw[0]
+    else:
+        return None, "channel update must be a dict or a one-element channel_updates list"
+    if not isinstance(item, dict):
+        return None, "channel update item must be a dict"
+
+    unknown = [k for k in item if k not in _KNOWN_FIELDS]
+    if unknown:
+        return None, "unknown field(s): " + ", ".join(sorted(unknown)[:8])
+
+    entity_id = _entity_id(item)
+    if not entity_id:
+        return None, "channel update is missing channel_id/finding_id"
+
+    status = normalize_status(item.get("status"))
+    if not status:
+        return None, f"unknown status {item.get('status')!r}"
+
+    normalized: dict[str, Any] = {"id": entity_id, "status": status}
+    normalized["evidence_refs"] = [
+        str(r) for r in (item.get("evidence_refs") or ()) if str(r).strip()
+    ]
+    normalized["reason"] = str(item.get("reason") or "").strip()
+    return normalized, None
