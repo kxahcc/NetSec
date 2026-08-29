@@ -20,7 +20,6 @@ from .workspace_state import (
     CONFIRMED,
     DEGRADED,
     REFUTED,
-    TERMINAL_STATUSES,
     VALIDATION_NONE,
     _VALIDATION_DEPTH_RANK,
     Channel,
@@ -71,7 +70,11 @@ def required_depth_for(
 
 
 def _channel_ready(channel: Channel, required_depth: str) -> bool:
-    if channel.status not in TERMINAL_STATUSES:
+    # Refuted/degraded are terminal verdicts and do not need to satisfy a
+    # validation depth; only confirmed channels are held to the coverage depth.
+    if channel.status in (REFUTED, DEGRADED):
+        return True
+    if channel.status != CONFIRMED:
         return False
     current_rank = _VALIDATION_DEPTH_RANK.get(channel.validation_depth, 0)
     required_rank = _VALIDATION_DEPTH_RANK.get(required_depth, 0)
