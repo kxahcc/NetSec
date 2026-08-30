@@ -29,6 +29,7 @@ from .workspace_state import (
     normalize_channel_update,
     apply_channel_transition,
 )
+from .host_phase_policy import legal_phase_transitions_for
 
 DEFAULT_DEFINITIONS_PATH = Path("configs/host-state-machine.yaml")
 
@@ -53,6 +54,9 @@ def load_definitions(path: str | Path = DEFAULT_DEFINITIONS_PATH) -> dict[str, A
 
 
 def legal_next_phases(definitions: Mapping[str, Any], phase: str) -> tuple[str, ...]:
+    code_owned = legal_phase_transitions_for(phase)
+    if code_owned:
+        return code_owned
     transitions = definitions.get("legal_phase_transitions") or {}
     return tuple(str(item) for item in (transitions.get(phase) or ()))
 
