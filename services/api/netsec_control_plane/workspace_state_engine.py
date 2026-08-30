@@ -25,6 +25,7 @@ from .workspace_state import (
     Channel,
     WorkspaceState,
     apply_event,
+    apply_legacy_event_refs,
     normalize_channel_update,
     apply_channel_transition,
 )
@@ -232,5 +233,6 @@ def build_workspace_state_from_events(
     """Fold workspace events into a WorkspaceState snapshot (C-2/V2-C-4)."""
     state = WorkspaceState(engagement_id=engagement_id)
     for event in events:
+        state = apply_legacy_event_refs(state, event)
         state = apply_event(state, event)
     return state

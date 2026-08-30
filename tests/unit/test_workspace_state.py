@@ -6,6 +6,7 @@ from netsec_control_plane.workspace_state import (
     Channel,
     WorkspaceState,
     apply_channel_transition,
+    apply_legacy_event_refs,
     check_completion,
     normalize_channel_update,
     normalize_status,
@@ -198,3 +199,18 @@ def test_apply_event_seeds_new_candidate_channel():
         "payload": {"channel_id": "candidate:sql-module-sqli", "status": "candidate", "validation_depth": "evidence_only"},
     })
     assert ws.channels["candidate:sql-module-sqli"].status == CANDIDATE
+
+
+def test_apply_legacy_event_refs_seeds_channels_and_depth():
+    ws = WorkspaceState(engagement_id="eng_1")
+    ws = apply_legacy_event_refs(ws, {
+        "payload": {
+            "attack_channels": [{"channel_id": "candidate:sql-login", "category": "sqli", "url": "/login"}],
+            "l3_candidate_refs": ["l3:sql-login"],
+            "command_primitive_refs": ["command:sql-login"],
+        },
+    })
+    assert ws.channels["candidate:sql-login"].status == CANDIDATE
+    assert ws.channels["l3:sql-login"].status == CANDIDATE
+    assert ws.channels["command:sql-login"].status == CONFIRMED
+    assert ws.channels["command:sql-login"].validation_depth == "command_primitive"
