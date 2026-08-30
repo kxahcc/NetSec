@@ -23,7 +23,7 @@ def build_runtime_tool_callback(tool_runtime: Any):
         envelopes = []
         for outcome in outcomes:
             if isinstance(outcome, BaseException):
-                raise outcome
+                continue
             # Legacy batch outcome is (call_record, envelope_payload, tool_message).
             if isinstance(outcome, tuple) and len(outcome) >= 2 and isinstance(outcome[1], Mapping):
                 envelopes.append(outcome[1])

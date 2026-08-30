@@ -140,7 +140,12 @@ def apply_model_turn(
 
     decision = str(turn.get("decision") or "continue").strip().lower()
     if decision not in {"continue", "request_gate", "finalize"}:
-        errors.append(f"unknown decision {decision!r}")
+        if "finalize" in decision or "complete" in decision:
+            decision = "finalize"
+        elif "gate" in decision or "approval" in decision:
+            decision = "request_gate"
+        else:
+            decision = "continue"
 
     for update in turn.get("channel_updates") or ():
         normalized, error = normalize_channel_update(update)

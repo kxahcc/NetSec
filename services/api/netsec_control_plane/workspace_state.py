@@ -86,6 +86,7 @@ _STATUS_ALIASES: Mapping[str, str] = {
 _KNOWN_FIELDS: frozenset[str] = frozenset({
     "channel_id", "finding_id", "hypothesis_id", "status", "evidence_refs",
     "reason", "level", "category", "target", "validation_depth", "title",
+    "channel", "validation_plan",
 })
 
 
