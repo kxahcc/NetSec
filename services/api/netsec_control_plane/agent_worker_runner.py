@@ -597,7 +597,7 @@ def _run_claimed_task_impl(
         candidate_refs = tuple(dict.fromkeys(
             str(item)
             for key in candidate_keys
-            for item in (task_metadata.get(key) or ())
+            for item in (claimed_metadata.get(key) or ())
             if str(item).strip()
         ))
         initial_state = build_initial_state(
