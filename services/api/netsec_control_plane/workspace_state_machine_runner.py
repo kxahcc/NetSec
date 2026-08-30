@@ -204,6 +204,31 @@ class WorkspaceStateMachineRunner:
                         ]
                         if evidence_events:
                             event_callback(tuple(evidence_events))
+                        try:
+                            from .workspace_live_projector import project_signal_findings
+
+                            signal_events = [
+                                {"payload": {"tool_result_envelopes": [evidence.get("raw_envelope") or evidence]}}
+                                for evidence_id, evidence in state.evidence.items()
+                                if isinstance(evidence, dict)
+                                and evidence_id not in previous_evidence_ids
+                                and (evidence.get("raw_envelope") or evidence)
+                            ]
+                            projected = project_signal_findings(signal_events)
+                            if projected:
+                                event_callback(tuple(projected))
+                        except Exception as exc:  # noqa: BLE001 - signal projection is best-effort
+                            if event_callback is not None:
+                                event_callback((
+                                    {
+                                        "event_type": "workspace.turn_recorded",
+                                        "payload": {
+                                            "decision": "continue",
+                                            "phase": state.phase,
+                                            "errors": [f"signal projection failed: {type(exc).__name__}: {exc}"],
+                                        },
+                                    },
+                                ))
                     tool_results += len(actions)
                 except Exception as exc:  # noqa: BLE001 - dry-run scaffold
                     message = f"tool_callback failed: {type(exc).__name__}: {exc}"

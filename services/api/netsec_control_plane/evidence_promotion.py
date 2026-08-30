@@ -89,6 +89,7 @@ def record_tool_envelopes(
             "artifact_uri": _as_str(envelope.get("artifact_uri") or envelope.get("resource_uri"))
             or _first_artifact_uri(envelope, evidence_id),
             "observed_at": observed_at,
+            "raw_envelope": dict(envelope),
         }
     return new_state
 
