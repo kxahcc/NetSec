@@ -250,6 +250,12 @@ def _parse_json_object(text: str) -> dict[str, Any]:
             return parsed
     except json.JSONDecodeError:
         pass
+    try:
+        parsed, _ = json.JSONDecoder().raw_decode(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
     start = cleaned.find("{")
     end = cleaned.rfind("}")
     if start >= 0 and end > start:

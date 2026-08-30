@@ -56,6 +56,8 @@ _VALIDATION_DEPTH_ALIASES: Mapping[str, str] = {
     "control": VALIDATION_L4_CONTROL,
     "l5": VALIDATION_L5_IMPACT,
     "impact": VALIDATION_L5_IMPACT,
+    "l2_behavior": VALIDATION_EVIDENCE_ONLY,
+    "l2_behaviour": VALIDATION_EVIDENCE_ONLY,
 }
 
 # Legal forward transitions.  Terminal statuses accept no forward move; any
@@ -86,7 +88,7 @@ _STATUS_ALIASES: Mapping[str, str] = {
 _KNOWN_FIELDS: frozenset[str] = frozenset({
     "channel_id", "finding_id", "hypothesis_id", "status", "evidence_refs",
     "reason", "level", "category", "target", "validation_depth", "title",
-    "channel", "validation_plan",
+    "channel", "validation_plan", "note", "recommended_next",
 })
 
 

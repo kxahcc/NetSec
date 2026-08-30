@@ -27,6 +27,11 @@ class _FakeFencedJsonProvider:
         return type("Resp", (), {"raw": {"choices": [{"message": {"content": "```json\n{\"decision\": \"continue\"}\n```"}}]}})
 
 
+class _FakeTrailingJsonProvider:
+    def chat(self, **kwargs):
+        return type("Resp", (), {"raw": {"choices": [{"message": {"content": "{\"decision\": \"continue\"}\n{\"ignored\": true}"}}]}})
+
+
 def test_build_llm_callback_parses_json():
     state = WorkspaceState(engagement_id="eng_1", phase="recon")
     snapshot = evaluate_state(state, {"legal_phase_transitions": {}})
@@ -58,6 +63,14 @@ def test_build_llm_callback_extracts_fenced_json_object():
     callback = build_llm_callback(_FakeFencedJsonProvider())
     turn = callback(snapshot, state)
     assert turn == {"decision": "continue"}
+
+
+def test_build_llm_callback_extracts_first_json_object_with_trailing_data():
+    state = WorkspaceState(engagement_id="eng_1", phase="recon")
+    snapshot = evaluate_state(state, {"legal_phase_transitions": {}})
+    callback = build_llm_callback(_FakeTrailingJsonProvider())
+    turn = callback(snapshot, state)
+    assert turn["decision"] == "continue"
 
 
 def test_build_tool_callback_delegates():
