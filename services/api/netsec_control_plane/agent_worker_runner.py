@@ -593,12 +593,19 @@ def _run_claimed_task_impl(
         from .workspace_state_engine import load_definitions
 
         definitions = load_definitions()
+        candidate_keys = ("candidate_finding_refs", "work_order_refs", "poc_strategy_refs", "l3_candidate_refs")
+        candidate_refs = tuple(dict.fromkeys(
+            str(item)
+            for key in candidate_keys
+            for item in (task_metadata.get(key) or ())
+            if str(item).strip()
+        ))
         initial_state = build_initial_state(
             config.engagement_id,
             definitions,
             coverage_depth="standard",
             budget={},
-            candidate_refs=(),
+            candidate_refs=candidate_refs,
         )
         outcome = run_host_state_machine(
             provider,
