@@ -1021,6 +1021,18 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
     const urls = (webSurface as Record<string, unknown>).urls;
     return Array.isArray(urls) ? urls.map((url) => cleanText(String(url))).filter(Boolean) : [] as string[];
   })();
+  const thoughtBlock = summaryText ? (
+    <div className="model-thought-block">
+      <Typography.Text strong>{L("generated.modelThinking")}</Typography.Text>
+      <Typography.Paragraph style={{ whiteSpace: "pre-wrap", marginBlock: 4 }}>{summaryText}</Typography.Paragraph>
+    </div>
+  ) : null;
+  const intentBlock = chosenActionText ? (
+    <div className="model-intent-block">
+      <Typography.Text strong>{L("generated.agentIntent")}</Typography.Text>
+      <Typography.Text>{chosenActionText}</Typography.Text>
+    </div>
+  ) : null;
   return {
     id: turn.turn_id,
     role: visibleModelText ? "agent" : "tool",
@@ -1033,7 +1045,6 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
     body: [
       conclusionText || visibleModelText,
       resultCounts ? `${L("generated.agentResultSummary")}: ${resultCounts}` : "",
-      !isFinalContract && !visibleModelText ? summaryText : "",
       chosenActionText ? `${L("generated.agentIntent")}: ${chosenActionText}` : "",
       finalNextAction || nextAction ? `${L("generated.next")}: ${finalNextAction || nextAction}` : "",
       failureCategory ? `${L("generated.failureAttribution")}: ${failureCategory}` : "",
@@ -1068,6 +1079,8 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
     rawBody: rawPayload && !parsedSummary ? rawSummary : undefined,
     details: isFinalContract && (findingTitles.length || discoveryValues.length || surfaceUrls.length) ? (
       <div className="tool-turn-details">
+        {thoughtBlock}
+        {intentBlock}
         {findingTitles.length ? (
           <div className="tool-finding-chips">
             <Typography.Text strong>{L("conversation.stage1.candidateFindings")}</Typography.Text>
@@ -1101,6 +1114,8 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
       </div>
     ) : effectiveToolCalls.length || envelopes.length || envelopeRefs.length || evidenceJudgements.length || repairActions.length ? (
       <div className="tool-turn-details">
+        {thoughtBlock}
+        {intentBlock}
         <ToolTurnDetails turn={{ ...turn, tool_calls: effectiveToolCalls }} L={L} />
         {evidenceJudgements.length ? (
           <div className="tool-judge-strip">
