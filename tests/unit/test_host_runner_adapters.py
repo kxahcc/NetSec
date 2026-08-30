@@ -12,10 +12,23 @@ class _FakeProvider:
         return type("Resp", (), {"content": self.content})
 
 
+class _FakeRawProvider:
+    def chat(self, **kwargs):
+        return type("Resp", (), {"raw": {"choices": [{"message": {"content": '{"decision": "continue"}'}}]}})
+
+
 def test_build_llm_callback_parses_json():
     state = WorkspaceState(engagement_id="eng_1", phase="recon")
     snapshot = evaluate_state(state, {"legal_phase_transitions": {}})
     callback = build_llm_callback(_FakeProvider(json.dumps({"decision": "continue"})))
+    turn = callback(snapshot, state)
+    assert turn == {"decision": "continue"}
+
+
+def test_build_llm_callback_parses_langchain_llm_result_raw():
+    state = WorkspaceState(engagement_id="eng_1", phase="recon")
+    snapshot = evaluate_state(state, {"legal_phase_transitions": {}})
+    callback = build_llm_callback(_FakeRawProvider())
     turn = callback(snapshot, state)
     assert turn == {"decision": "continue"}
 

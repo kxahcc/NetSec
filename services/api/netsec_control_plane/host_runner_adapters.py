@@ -58,7 +58,37 @@ def _normalize_content(value: Any) -> str:
     return str(value or "").strip()
 
 
+def _content_from_mapping(raw: Any) -> str:
+    if not isinstance(raw, Mapping):
+        return ""
+    choices = raw.get("choices")
+    if isinstance(choices, (list, tuple)) and choices:
+        first = choices[0]
+        if isinstance(first, Mapping):
+            message = first.get("message")
+            if isinstance(message, Mapping):
+                content = _normalize_content(message.get("content"))
+                if content:
+                    return content
+            content = _normalize_content(first.get("text"))
+            if content:
+                return content
+    message = raw.get("message")
+    if isinstance(message, Mapping):
+        content = _normalize_content(message.get("content"))
+        if content:
+            return content
+    content = _normalize_content(raw.get("content"))
+    if content:
+        return content
+    return _normalize_content(raw.get("text"))
+
+
 def _extract_content(response: Any) -> str:
+    if isinstance(response, Mapping):
+        content = _content_from_mapping(response)
+        if content:
+            return content
     content = _normalize_content(getattr(response, "content", None))
     if content:
         return content
@@ -77,6 +107,18 @@ def _extract_content(response: Any) -> str:
                 if content:
                     return content
             content = _normalize_content(getattr(first, "text", None))
+            if content:
+                return content
+    raw = getattr(response, "raw", None)
+    if raw is not None:
+        content = _content_from_mapping(raw)
+        if content:
+            return content
+        content = _normalize_content(getattr(raw, "content", None))
+        if content:
+            return content
+        if isinstance(raw, Mapping):
+            content = _content_from_mapping(raw)
             if content:
                 return content
     return _normalize_content(getattr(response, "text", None))
