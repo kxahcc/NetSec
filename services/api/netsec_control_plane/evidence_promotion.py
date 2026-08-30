@@ -7,6 +7,7 @@ changing the legacy evidence-signal pipeline.
 
 from __future__ import annotations
 
+import ast
 import copy
 from typing import Any, Mapping, Sequence
 
@@ -19,6 +20,104 @@ def _as_str(value: Any, default: str = "") -> str:
     if isinstance(value, str):
         return value.strip()
     return str(value).strip()
+
+
+def _collapse_text(value: Any, limit: int = 600) -> str:
+    """Collapse whitespace/newlines into a single human-readable line."""
+    return " ".join(str(value or "").split())[:limit].strip()
+
+
+def _looks_like_raw_output(value: Any) -> bool:
+    """Return True when a summary looks like a raw HTTP response or markup dump."""
+    text = str(value or "")
+    if not text:
+        return False
+    lowered = text.lower()
+    markers = (
+        "<!doctype",
+        "<html",
+        "content-type:",
+        "http/1.",
+        "http/2",
+        "transfer-encoding:",
+    )
+    if any(marker in lowered for marker in markers):
+        return True
+    return text.count("\n") > 20
+
+
+def _facts_to_text(facts: Any) -> str:
+    """Flatten tool ``key_facts`` / finding previews into a compact fact line."""
+    if not isinstance(facts, (list, tuple)):
+        return ""
+    chunks: list[str] = []
+    for fact in facts:
+        if isinstance(fact, Mapping):
+            label = _as_str(fact.get("label") or fact.get("key") or fact.get("name"))
+            value = _as_str(
+                fact.get("value")
+                or fact.get("summary")
+                or fact.get("finding")
+                or fact.get("description")
+            )
+            if label and value:
+                chunks.append(f"{label}: {value}")
+            elif value:
+                chunks.append(value)
+        else:
+            value = _as_str(fact)
+            if value:
+                chunks.append(value)
+    return _collapse_text(" · ".join(chunks), 600)
+
+
+def _command_to_text(value: Any, limit: int = 600) -> str:
+    """Normalize a command tuple/list or legacy stringified list into one line."""
+    if isinstance(value, (list, tuple)):
+        parts = [str(part).strip() for part in value if str(part).strip()]
+        return " ".join(parts)[:limit]
+    text = str(value or "").strip()
+    if text.startswith("[") and text.endswith("]"):
+        try:
+            parsed = ast.literal_eval(text)
+            if isinstance(parsed, (list, tuple)):
+                return _command_to_text(parsed, limit)
+        except (SyntaxError, ValueError):
+            pass
+    return _collapse_text(text, limit)
+
+
+def _tool_summary(envelope: Mapping[str, Any]) -> str:
+    """Prefer compact facts over raw HTTP/stdout for evidence and reports."""
+    preview = _collapse_text(envelope.get("result_preview"), 600)
+    if preview and not _looks_like_raw_output(preview):
+        return preview
+
+    facts = _facts_to_text(envelope.get("key_facts"))
+    if facts and not _looks_like_raw_output(facts):
+        return facts
+
+    summary = _collapse_text(envelope.get("summary"), 600)
+    if summary and not _looks_like_raw_output(summary):
+        return summary
+
+    parsed_findings = _facts_to_text(
+        envelope.get("parsed_findings_preview") or envelope.get("analyst_findings")
+    )
+    if parsed_findings and not _looks_like_raw_output(parsed_findings):
+        return parsed_findings
+
+    tool_id = _as_str(envelope.get("tool_id")) or "tool"
+    status = _as_str(envelope.get("status")) or "completed"
+    target = _as_str(
+        envelope.get("target")
+        or (
+            envelope.get("request_arguments").get("url")
+            if isinstance(envelope.get("request_arguments"), Mapping)
+            else ""
+        )
+    )
+    return f"{tool_id} {status}{(' for ' + target) if target else ''}."
 
 
 def _evidence_id(envelope: Mapping[str, Any]) -> str:
@@ -75,16 +174,17 @@ def record_tool_envelopes(
         args = envelope.get("request_arguments") if isinstance(envelope.get("request_arguments"), Mapping) else {}
         target_binding = envelope.get("target_binding") if isinstance(envelope.get("target_binding"), Mapping) else {}
         observed_at = _as_str(envelope.get("observed_at"))
+        command = _command_to_text(envelope.get("command"))
         new_state.evidence[evidence_id] = {
             "evidence_id": evidence_id,
             "tool_id": _as_str(envelope.get("tool_id")),
             "information_source": _as_str(envelope.get("information_source")),
-            "summary": _as_str(envelope.get("summary")),
+            "summary": _tool_summary(envelope),
             "target": _as_str(envelope.get("target") or args.get("url")),
             "target_binding": target_binding,
             "method": _as_str(args.get("method")),
             "url": _as_str(args.get("url")),
-            "command": _as_str(envelope.get("command")),
+            "command": command,
             "key_facts": list(envelope.get("key_facts") or ()),
             "artifact_uri": _as_str(envelope.get("artifact_uri") or envelope.get("resource_uri"))
             or _first_artifact_uri(envelope, evidence_id),

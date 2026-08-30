@@ -469,17 +469,18 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
     const actionCount = Number(payload.action_count || 0);
     const channelCount = Number(payload.channel_update_count || 0);
     const findingCount = Number(payload.finding_update_count || 0);
+    const decision = cleanText(String(payload.decision || payload.phase || "continue"));
     return {
       id: event.event_id,
       role: "agent",
-      title: "V2 状态机轮次",
+      title: L("conversation.workspace.turn"),
       tone: errors.length ? "warn" : "neutral",
       body: [
-        cleanText(String(payload.decision || payload.phase || "continue")),
-        actionCount ? `${L("generated.tools")} ${actionCount}` : "",
-        channelCount ? `Channels +${channelCount}` : "",
-        findingCount ? `Findings +${findingCount}` : "",
-        errors.length ? `Errors: ${errors.slice(0, 2).map(cleanText).join(" / ")}` : "",
+        decision,
+        actionCount ? `${actionCount} ${L("generated.tools.d0cfd990")}` : "",
+        channelCount ? L("conversation.workspace.channelsUpdated", { count: channelCount }) : "",
+        findingCount ? L("conversation.workspace.findingsUpdated", { count: findingCount }) : "",
+        errors.length ? `${L("conversation.workspace.errors")}: ${errors.slice(0, 2).map(cleanText).join(" / ")}` : "",
       ].filter(Boolean).join(" · "),
       time: event.created_at,
       tags: baseTags,
@@ -487,16 +488,20 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
   }
 
   if (eventType === "workspace.evidence_recorded") {
-    const toolId = cleanText(String(payload.tool_id || payload.evidence_id || ""));
+    const toolId = cleanText(String(payload.tool_id || ""));
+    const method = cleanText(String(payload.method || "")).toUpperCase();
+    const target = cleanText(String(payload.url || payload.target || ""));
     const summary = cleanText(String(payload.summary || "")).slice(0, 180);
+    const contextLine = [method, target].filter(Boolean).join(" · ");
     return {
       id: event.event_id,
       role: "tool",
-      title: toolId || "V2 Evidence",
+      title: toolId || L("conversation.workspace.evidence"),
       tone: "neutral",
-      body: summary || L("generated.toolObservationRecorded.5ac83d9f"),
+      body: [contextLine, summary].filter(Boolean).join("\n") || L("generated.toolObservationRecorded.5ac83d9f"),
       time: event.created_at,
       tags: baseTags,
+      command: payload.command ? cleanText(String(payload.command)).slice(0, 600) : null,
     };
   }
 
@@ -504,7 +509,7 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
     return {
       id: event.event_id,
       role: "system",
-      title: "V2 Channel",
+      title: L("conversation.workspace.channel"),
       tone: cleanText(String(payload.status || "")).includes("confirmed") ? "ok" : "neutral",
       body: [
         cleanText(String(payload.channel_id || "")),
@@ -520,7 +525,7 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
     return {
       id: event.event_id,
       role: "system",
-      title: "V2 Finding",
+      title: L("conversation.workspace.finding"),
       tone: "ok",
       body: [
         cleanText(String(payload.finding_id || "")),

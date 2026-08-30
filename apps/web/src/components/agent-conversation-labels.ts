@@ -97,6 +97,10 @@ export function eventTypeLabel(value: string | null | undefined, L: (keyOrZh: st
     "agent_runtime.session_continued": L("generated.conversationContinued"),
     "agent_runtime.session_forked": L("generated.conversationForked"),
     "operator.message": L("generated.operatorMessage"),
+    "workspace.turn_recorded": L("conversation.workspace.turn"),
+    "workspace.evidence_recorded": L("conversation.workspace.evidence"),
+    "workspace.channel_updated": L("conversation.workspace.channel"),
+    "workspace.finding_promoted": L("conversation.workspace.finding"),
   };
   return labels[value || ""] || cleanText(value || "");
 }

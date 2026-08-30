@@ -51,3 +51,23 @@ def test_report_findings_from_state_includes_confirmed_channels():
     )
     items = report_findings_from_state(state)
     assert any(item["finding_id"] == "candidate:observed-setup" for item in items)
+
+
+def test_workspace_validation_findings_clean_raw_evidence():
+    state = WorkspaceState(
+        engagement_id="eng_1",
+        findings={"f1": {"status": "confirmed", "evidence_refs": ["ev_raw"], "category": "auth", "validation_depth": "l5_impact"}},
+        evidence={"ev_raw": {
+            "evidence_id": "ev_raw",
+            "tool_id": "curl_http_probe",
+            "summary": "HTTP/1.1 200 OK\nContent-Type: text/html\n\n<!DOCTYPE html><html>",
+            "command": ["curl", "-i", "-sS", "http://t/login.php"],
+            "url": "http://t/login.php",
+            "artifact_uri": "artifacts/runs/x",
+        }},
+    )
+    rows = workspace_validation_findings(state)
+    assert rows
+    assert "HTTP/1.1" not in rows[0]["summary"]
+    assert rows[0]["poc"] == "curl -i -sS http://t/login.php"
+    assert not rows[0]["poc"].startswith("[")

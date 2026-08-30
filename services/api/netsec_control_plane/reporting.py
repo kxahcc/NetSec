@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import re
@@ -1102,6 +1103,39 @@ def _cvss_reference_for_category(category: str, risk_level: str) -> tuple[float,
     return (0.0, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N")
 
 
+def _report_description(value: Any) -> str:
+    """Keep raw HTTP/HTML dumps out of report descriptions."""
+    text = " ".join(str(value or "").split())
+    if not text:
+        return ""
+    lowered = text.lower()
+    if any(marker in lowered for marker in (
+        "<!doctype",
+        "<html",
+        "content-type:",
+        "http/1.",
+        "http/2",
+        "transfer-encoding:",
+    )):
+        return ""
+    return _bounded_sentences(text, 600)
+
+
+def _report_command(value: Any) -> str:
+    """Normalize command tuples or legacy stringified lists to a clean one-liner."""
+    if isinstance(value, (list, tuple)):
+        return " ".join(str(part).strip() for part in value if str(part).strip())[:600]
+    text = str(value or "").strip()
+    if text.startswith("[") and text.endswith("]"):
+        try:
+            parsed = ast.literal_eval(text)
+            if isinstance(parsed, (list, tuple)):
+                return _report_command(parsed)
+        except (SyntaxError, ValueError):
+            pass
+    return " ".join(text.split())[:600]
+
+
 def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) -> dict[str, Any]:
     category = str(row.get("category") or "")
     channel = str(row.get("channel") or "")
@@ -1126,12 +1160,12 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
         "target": str(row.get("target") or ""),
         "param": str(row.get("param") or ""),
         "method": str(row.get("method") or ""),
-        "description": _bounded_sentences(str(row.get("summary") or ""), 600),
+        "description": _report_description(row.get("summary")) or _impact_for_category(category, response_language),
         "impact": _impact_for_category(category, response_language),
-        "poc": str(row.get("poc") or ""),
-        "repro": str(row.get("repro") or ""),
+        "poc": _report_command(row.get("poc")),
+        "repro": _report_command(row.get("repro")),
         "test_tool": test_tool,
-        "test_command": str(row.get("repro") or ""),
+        "test_command": _report_command(row.get("repro")),
         "remediation": _remediation_for_category(category, response_language),
         "evidence_ids": list(dict.fromkeys(_strings_from_any(row.get("evidence_refs")))),
         "artifact_uris": list(dict.fromkeys(_strings_from_any(row.get("artifact_uris")))),

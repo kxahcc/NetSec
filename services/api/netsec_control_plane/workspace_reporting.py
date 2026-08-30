@@ -18,6 +18,24 @@ from netsec_v2_contracts import (
 )
 
 from .workspace_state import CONFIRMED, WorkspaceState
+from .evidence_promotion import _collapse_text, _command_to_text, _facts_to_text, _looks_like_raw_output
+
+
+def _evidence_summary(evidence: dict[str, Any]) -> str:
+    """Return a human-readable evidence summary, never a raw HTTP/HTML dump."""
+    facts = _facts_to_text(evidence.get("key_facts"))
+    if facts and not _looks_like_raw_output(facts):
+        return facts[:600]
+
+    summary = _collapse_text(evidence.get("summary"), 600)
+    if summary and not _looks_like_raw_output(summary):
+        return summary
+
+    tool_id = _collapse_text(evidence.get("tool_id"), 80)
+    target = _collapse_text(evidence.get("target") or evidence.get("url"), 160)
+    if tool_id:
+        return f"{tool_id} observation{(' for ' + target) if target else ''}."
+    return "Tool observation."
 
 
 _CATEGORY_LABELS: dict[str, tuple[str, str]] = {
@@ -83,7 +101,7 @@ def _evidence_parts(state: WorkspaceState, refs: list[str]) -> dict[str, Any]:
         evidence = state.evidence.get(ref)
         if not isinstance(evidence, dict):
             continue
-        summary = str(evidence.get("summary") or "").strip()
+        summary = _evidence_summary(evidence)
         if summary:
             summaries.append(summary)
         target = str(evidence.get("target") or evidence.get("url") or "").strip()
@@ -95,7 +113,7 @@ def _evidence_parts(state: WorkspaceState, refs: list[str]) -> dict[str, Any]:
         artifact = str(evidence.get("artifact_uri") or "").strip()
         if artifact:
             artifacts.append(artifact)
-        command = str(evidence.get("command") or "").strip()
+        command = _command_to_text(evidence.get("command"))
         if command:
             commands.append(command)
     parts["summary"] = " ".join(dict.fromkeys(summaries))[:600]
