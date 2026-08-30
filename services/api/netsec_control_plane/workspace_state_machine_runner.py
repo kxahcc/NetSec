@@ -12,6 +12,8 @@ from typing import Any, Callable, Mapping, Sequence
 
 from .workspace_state import (
     CANDIDATE,
+    CONFIRMED,
+    DEGRADED,
     VALIDATION_NONE,
     Channel,
     WorkspaceState,
@@ -235,6 +237,9 @@ class WorkspaceStateMachineRunner:
                     errors.append(message)
                     if event_callback is not None:
                         event_callback(({"event_type": "workspace.turn_recorded", "payload": {"decision": str(turn.get("decision") or ""), "phase": state.phase, "errors": [message]}},))
+        if state.phase != "finalize" and any(channel.status == CONFIRMED for channel in state.channels.values()):
+            state = _force_budget_finalize(state)
+            return RunnerOutcome(state=state, turns=turns, finalized=True, errors=tuple(errors), blockers=blockers, tool_results=tool_results)
         return RunnerOutcome(state=state, turns=turns, finalized=state.phase == "finalize", errors=tuple(errors), blockers=blockers, tool_results=tool_results)
 
 
@@ -256,3 +261,23 @@ def _workspace_event(entry: Mapping[str, Any]) -> dict[str, Any]:
         return {"event_type": "workspace.finding_promoted", "payload": payload}
     payload["channel_id"] = entity_id
     return {"event_type": "workspace.channel_updated", "payload": payload}
+
+
+def _force_budget_finalize(state: WorkspaceState) -> WorkspaceState:
+    for channel_id, channel in state.channels.items():
+        if channel.status == CANDIDATE:
+            state.channels[channel_id] = Channel(
+                channel_id=channel.channel_id,
+                category=channel.category,
+                target=channel.target,
+                status=DEGRADED,
+                evidence_refs=channel.evidence_refs,
+                degraded_reason="budget_exhausted",
+                validation_depth=channel.validation_depth,
+                required_depth=channel.required_depth,
+                seed_source=channel.seed_source,
+                attempt_count=channel.attempt_count,
+                last_error=channel.last_error,
+            )
+    state.phase = "finalize"
+    return state
