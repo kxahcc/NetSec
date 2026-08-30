@@ -1159,6 +1159,29 @@ def _host_description(row: dict[str, Any], response_language: ResponseLanguage) 
     return f"{label} identified on target {target}{suffix}."
 
 
+def _clean_evidence_ids(value: Any) -> list[str]:
+    ids: list[str] = []
+    for item in _strings_from_any(value):
+        if item.lower() in {"none", "null", "undefined", "nan"}:
+            continue
+        ids.append(item)
+    return list(dict.fromkeys(ids))
+
+
+def _clean_artifact_uris(value: Any) -> list[str]:
+    uris: list[str] = []
+    for item in value if isinstance(value, (list, tuple)) else ():
+        if isinstance(item, dict):
+            uri = str(item.get("artifact_uri") or "").strip()
+            if uri:
+                uris.append(uri)
+            continue
+        text = str(item or "").strip()
+        if text and text.lower() != "none" and not text.startswith("{") and text not in uris:
+            uris.append(text)
+    return uris
+
+
 def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) -> dict[str, Any]:
     category = str(row.get("category") or "")
     channel = str(row.get("channel") or "")
@@ -1193,8 +1216,8 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
         "test_tool": test_tool,
         "test_command": _report_command(row.get("repro")),
         "remediation": _remediation_for_category(category, response_language),
-        "evidence_ids": list(dict.fromkeys(_strings_from_any(row.get("evidence_refs")))),
-        "artifact_uris": list(dict.fromkeys(_strings_from_any(row.get("artifact_uris")))),
+        "evidence_ids": _clean_evidence_ids(row.get("evidence_refs")),
+        "artifact_uris": _clean_artifact_uris(row.get("artifact_uris")),
         "evidence_notes": list(dict.fromkeys(str(x) for x in (row.get("evidence_notes") or ()))),
         "evidence_targets": list(dict.fromkeys(str(x) for x in (row.get("evidence_targets") or ()))),
         "evidence_methods": list(dict.fromkeys(str(x) for x in (row.get("evidence_methods") or ()))),

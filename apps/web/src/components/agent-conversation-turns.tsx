@@ -62,7 +62,7 @@ function parseStructuredAgentSummary(value: string): string {
   const trimmed = String(value || "").trim();
   if (!trimmed) return "";
   const fencedMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
-  const candidate = fencedMatch?.[1]?.trim() || trimmed;
+  const candidate = (fencedMatch?.[1]?.trim() || trimmed).replace(/\\_/g, "_");
   try {
     const payload = JSON.parse(candidate) as Record<string, unknown>;
     if (Array.isArray(payload)) {
@@ -121,7 +121,7 @@ function isRawAgentPayload(value: string): boolean {
 function parseAgentFinalPayload(value: string): Record<string, unknown> | null {
   const trimmed = String(value || "").trim();
   const fencedMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
-  const candidate = fencedMatch?.[1]?.trim() || trimmed;
+  const candidate = (fencedMatch?.[1]?.trim() || trimmed).replace(/\\_/g, "_");
   try {
     const parsed = JSON.parse(candidate) as Record<string, unknown>;
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
@@ -945,15 +945,29 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
   const primaryTool = turn.tool_calls[0] || {};
   const command = toolCommand(primaryTool);
   const rawSummary = turn.summary || turn.thought_summary || turn.chosen_action || "";
-  const structuredSummary = parseStructuredAgentSummary(rawSummary);
+  const normalizedSummary = String(rawSummary || "").replace(/\\_/g, "_");
+  const structuredSummary = parseStructuredAgentSummary(normalizedSummary);
   const rawPayload = isRawAgentPayload(rawSummary);
-  const summary = rawPayload && !structuredSummary
+  const parsedSummary = parseAgentFinalPayload(normalizedSummary);
+  const summaryText = cleanText(String(parsedSummary?.thought_summary || parsedSummary?.summary || structuredSummary || rawSummary || ""));
+  const chosenActionText = cleanText(String(parsedSummary?.chosen_action || turn.chosen_action || ""));
+  const summary = rawPayload && !parsedSummary
     ? L("generated.agentExecutionSummary")
-    : agentSummaryLabel(structuredSummary || rawSummary || L("generated.toolObservationRecorded.5ac83d9f"), L);
+    : agentSummaryLabel(summaryText || L("generated.toolObservationRecorded.5ac83d9f"), L);
   const llmMessage = turn.llm_message && typeof turn.llm_message === "object" ? turn.llm_message : {};
   const rawModelText = modelContentText(llmMessage.content);
-  const repairActions = turn.repair_actions ?? [];
-  const evidenceJudgements = turn.evidence_judgements ?? [];
+  const parsedToolCalls = Array.isArray(parsedSummary?.tool_calls)
+    ? parsedSummary.tool_calls.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+    : [];
+  const parsedRepairs = Array.isArray(parsedSummary?.repair_actions)
+    ? parsedSummary.repair_actions.map((item) => String(item)).filter(Boolean)
+    : [];
+  const parsedJudgements = Array.isArray(parsedSummary?.evidence_judgements)
+    ? parsedSummary.evidence_judgements.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+    : [];
+  const repairActions = turn.repair_actions?.length ? turn.repair_actions : parsedRepairs;
+  const evidenceJudgements = turn.evidence_judgements?.length ? turn.evidence_judgements : parsedJudgements;
+  const effectiveToolCalls = turn.tool_calls.length ? turn.tool_calls : parsedToolCalls;
   const finalPayload = parseAgentFinalPayload(rawModelText);
   const isFinalContract = Boolean(
     finalPayload &&
@@ -1019,7 +1033,8 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
     body: [
       conclusionText || visibleModelText,
       resultCounts ? `${L("generated.agentResultSummary")}: ${resultCounts}` : "",
-      !isFinalContract && !visibleModelText ? `${L("generated.agentIntent")}: ${summary}` : "",
+      !isFinalContract && !visibleModelText ? summaryText : "",
+      chosenActionText ? `${L("generated.agentIntent")}: ${chosenActionText}` : "",
       finalNextAction || nextAction ? `${L("generated.next")}: ${finalNextAction || nextAction}` : "",
       failureCategory ? `${L("generated.failureAttribution")}: ${failureCategory}` : "",
       finalRepairs.length ? `${L("generated.repairActions")}: ${finalRepairs.slice(0, 2).map((item) => compact(item, 46)).join(" / ")}` : "",
@@ -1050,7 +1065,7 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
       failureCategory,
     ].filter(Boolean),
     refs: turn.evidence_ref_ids.slice(0, 4),
-    rawBody: rawPayload ? rawSummary : undefined,
+    rawBody: rawPayload && !parsedSummary ? rawSummary : undefined,
     details: isFinalContract && (findingTitles.length || discoveryValues.length || surfaceUrls.length) ? (
       <div className="tool-turn-details">
         {findingTitles.length ? (
@@ -1084,9 +1099,9 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
           </div>
         ) : null}
       </div>
-    ) : turn.tool_calls.length || envelopes.length || envelopeRefs.length || evidenceJudgements.length || repairActions.length ? (
+    ) : effectiveToolCalls.length || envelopes.length || envelopeRefs.length || evidenceJudgements.length || repairActions.length ? (
       <div className="tool-turn-details">
-        <ToolTurnDetails turn={turn} L={L} />
+        <ToolTurnDetails turn={{ ...turn, tool_calls: effectiveToolCalls }} L={L} />
         {evidenceJudgements.length ? (
           <div className="tool-judge-strip">
             {evidenceJudgements.slice(0, 4).map((judgement, index) => {
