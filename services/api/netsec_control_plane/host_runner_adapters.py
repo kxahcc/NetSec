@@ -125,6 +125,26 @@ def _extract_content(response: Any) -> str:
     return _normalize_content(getattr(response, "text", None))
 
 
+def _extract_reasoning_content(response: Any) -> str:
+    message = getattr(response, "message", None)
+    if isinstance(message, Mapping):
+        value = message.get("reasoning_content")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    raw = getattr(response, "raw", None)
+    if isinstance(raw, Mapping):
+        choices = raw.get("choices")
+        if isinstance(choices, (list, tuple)) and choices:
+            first = choices[0]
+            if isinstance(first, Mapping):
+                message = first.get("message")
+                if isinstance(message, Mapping):
+                    value = message.get("reasoning_content")
+                    if isinstance(value, str) and value.strip():
+                        return value.strip()
+    return ""
+
+
 def _extract_tool_calls(response: Any) -> list[dict[str, Any]]:
     tool_calls = getattr(response, "tool_calls", None)
     if isinstance(tool_calls, (list, tuple)) and tool_calls:
@@ -195,12 +215,21 @@ def build_llm_callback(
         if not content and not tool_calls:
             raise ValueError(f"model response did not contain content: type={type(response).__name__}, repr={str(response)[:600]}")
         parsed: dict[str, Any] = {}
-        if content:
+        last_exc: Exception | None = None
+        for candidate in dict.fromkeys([content, _extract_reasoning_content(response)]):
+            if not candidate:
+                continue
             try:
-                parsed = _parse_json_object(str(content))
-            except json.JSONDecodeError as exc:
-                if not tool_calls:
-                    raise ValueError(f"model response is not valid JSON: {exc}") from exc
+                parsed = _parse_json_object(str(candidate))
+                break
+            except (json.JSONDecodeError, ValueError) as exc:
+                last_exc = exc
+        if not parsed and not tool_calls:
+            raise ValueError(
+                "model response is not valid JSON: "
+                f"{last_exc}; type={type(response).__name__}; tool_calls={len(tool_calls)}; "
+                f"repr={str(response)[:1200]}"
+            )
         if tool_calls:
             parsed.setdefault("actions", tool_calls)
         if not isinstance(parsed, dict):
