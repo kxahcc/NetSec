@@ -28,6 +28,7 @@ import {
   toolOutputSummary,
   toolStatus,
 } from "./agent-conversation-labels";
+import { normalizeAgentTurnPresentation } from "./agent-conversation-presentation";
 import type {
   ActionRequest,
   AgentEvent,
@@ -958,39 +959,20 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
 }
 
 export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): ConversationTurnView {
-  const primaryTool = turn.tool_calls[0] || {};
+  const presentation = normalizeAgentTurnPresentation(turn);
+  const effectiveToolCalls = presentation.toolCalls;
+  const primaryTool = effectiveToolCalls[0] || {};
   const command = toolCommand(primaryTool);
-  const rawSummary = turn.summary || turn.thought_summary || turn.chosen_action || "";
-  const normalizedSummary = String(rawSummary || "").replace(/\\_/g, "_");
-  const structuredSummary = parseStructuredAgentSummary(normalizedSummary);
-  const rawPayload = isRawAgentPayload(rawSummary);
-  const embeddedPayload = parseEmbeddedAgentPayload(normalizedSummary);
-  const parsedSummary = embeddedPayload || parseAgentFinalPayload(normalizedSummary);
-  const jsonStart = normalizedSummary.indexOf("{");
-  const narrativeSummary = jsonStart >= 0
-    ? cleanText(normalizedSummary.slice(0, jsonStart).replace(/\s+$/, ""))
-    : cleanText(structuredSummary || normalizedSummary);
-  const parsedThought = cleanText(String(parsedSummary?.thought_summary || parsedSummary?.summary || ""));
-  const summaryText = [narrativeSummary, parsedThought].filter(Boolean).join("\n\n");
-  const chosenActionText = cleanText(String(parsedSummary?.chosen_action || turn.chosen_action || ""));
-  const summary = rawPayload && !parsedSummary
+  const rawSummary = presentation.rawPayload || presentation.narrative || presentation.thinking || presentation.intent || "";
+  const summaryText = [presentation.narrative, presentation.thinking].filter(Boolean).join("\n\n");
+  const chosenActionText = presentation.intent;
+  const summary = presentation.rawPayload && !presentation.narrative && !presentation.thinking
     ? L("generated.agentExecutionSummary")
-    : agentSummaryLabel(summaryText || L("generated.toolObservationRecorded.5ac83d9f"), L);
+    : agentSummaryLabel(summaryText || rawSummary || L("generated.toolObservationRecorded.5ac83d9f"), L);
   const llmMessage = turn.llm_message && typeof turn.llm_message === "object" ? turn.llm_message : {};
   const rawModelText = modelContentText(llmMessage.content);
-  const parsedToolCalls = Array.isArray(parsedSummary?.tool_calls)
-    ? parsedSummary.tool_calls.map((item) => typeof item === "string" ? { tool: item, status: "completed" } : item)
-        .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
-    : [];
-  const parsedRepairs = Array.isArray(parsedSummary?.repair_actions)
-    ? parsedSummary.repair_actions.map((item) => String(item)).filter(Boolean)
-    : [];
-  const parsedJudgements = Array.isArray(parsedSummary?.evidence_judgements)
-    ? parsedSummary.evidence_judgements.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
-    : [];
-  const repairActions = turn.repair_actions?.length ? turn.repair_actions : parsedRepairs;
-  const evidenceJudgements = turn.evidence_judgements?.length ? turn.evidence_judgements : parsedJudgements;
-  const effectiveToolCalls = turn.tool_calls.length ? turn.tool_calls : parsedToolCalls;
+  const repairActions = presentation.repairs;
+  const evidenceJudgements = presentation.evidence;
   const modelJsonStart = rawModelText.indexOf("{");
   const modelNarrative = modelJsonStart >= 0
     ? cleanText(rawModelText.slice(0, modelJsonStart).replace(/\s+$/, ""))
@@ -1103,7 +1085,7 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
       failureCategory,
     ].filter(Boolean),
     refs: turn.evidence_ref_ids.slice(0, 4),
-    rawBody: rawPayload && !parsedSummary ? rawSummary : undefined,
+    rawBody: presentation.rawPayload ? rawSummary : undefined,
     details: isFinalContract && (findingTitles.length || discoveryValues.length || surfaceUrls.length) ? (
       <div className="tool-turn-details">
         {thoughtBlock}
