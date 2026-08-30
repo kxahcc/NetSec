@@ -413,6 +413,23 @@ def register_engagement_misc_routes(
             appended += 1
         return {"engagement_id": engagement_id, "appended": appended}
 
+    @app.get("/engagements/{engagement_id}/workspace-evidence")
+    def workspace_evidence(engagement_id: str) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        from .workspace_state_engine import build_workspace_state_from_events
+        events = active_store.list_events(engagement_id)
+        state = build_workspace_state_from_events(engagement_id, [e.model_dump(mode="json") for e in events])
+        return {"engagement_id": engagement_id, "evidence": list(state.evidence.values())}
+
+    @app.get("/engagements/{engagement_id}/workspace-report")
+    def workspace_report(engagement_id: str) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        from .workspace_state_engine import build_workspace_state_from_events
+        from .workspace_reporting import report_findings_from_state
+        events = active_store.list_events(engagement_id)
+        state = build_workspace_state_from_events(engagement_id, [e.model_dump(mode="json") for e in events])
+        return {"engagement_id": engagement_id, "findings": report_findings_from_state(state)}
+
     @app.post("/engagements", response_model=EngagementResponse)
     def create_engagement(request: Request, body: EngagementCreateRequest) -> EngagementResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
