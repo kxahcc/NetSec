@@ -607,7 +607,17 @@ def _run_claimed_task_impl(
             budget={},
             candidate_refs=candidate_refs,
         )
-        workspace_tools = tuple(native_tool_runtime_model_tools(include_knowledge=True))
+        workspace_tools = list(native_tool_runtime_model_tools(include_knowledge=True))
+        workspace_tools.extend(_direct_model_tools(envelope=envelope, registry=runtime.registry, cap=64))
+        seen_workspace_tool_names: set[str] = set()
+        deduped_workspace_tools: list[dict[str, Any]] = []
+        for tool in workspace_tools:
+            tool_name = str((tool.get("function") or {}).get("name") or "").strip()
+            if not tool_name or tool_name in seen_workspace_tool_names:
+                continue
+            seen_workspace_tool_names.add(tool_name)
+            deduped_workspace_tools.append(tool)
+        workspace_tools = tuple(deduped_workspace_tools)
         def _workspace_event_callback(events):
             items = []
             for event in events:
