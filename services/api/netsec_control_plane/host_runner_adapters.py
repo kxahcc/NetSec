@@ -71,6 +71,15 @@ def _snapshot_prompt(
         "Do not read the same artifact twice. As soon as a probe returns a signal, "
         "emit channel_updates/finding_updates with confirmed/refuted and evidence_refs."
     )
+    lines.append(
+        "Every batch of tool results must be followed by channel_updates and/or "
+        "finding_updates for every seeded channel you now have enough evidence to judge."
+    )
+    lines.append(
+        "Example update object: {\"channel_id\":\"candidate:observed-setup\","
+        "\"status\":\"confirmed\",\"evidence_refs\":[\"toolenv_...\"],"
+        "\"validation_depth\":\"l4_control\",\"target\":\"/setup.php\"}."
+    )
     for item in unadjudicated[:20]:
         lines.append(
             f"- {item.get('channel_id')} status={item.get('status')} depth={item.get('validation_depth')} required={item.get('required_depth')}"
