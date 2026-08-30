@@ -606,6 +606,9 @@ def _run_claimed_task_impl(
             initial_state,
             definitions,
             provider_meta=provider_meta,
+            base_context=chr(10).join(
+                str(envelope.get(key) or "") for key in ("objective", "task_prompt") if str(envelope.get(key) or "")
+            ),
             max_turns=max(1, config.max_turns_per_task),
         )
         return AgentWorkerTaskSummary(

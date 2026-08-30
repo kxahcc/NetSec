@@ -18,15 +18,18 @@ ModelTurnCallback = Callable[[StateSnapshot, WorkspaceState], Mapping[str, Any]]
 ToolCallback = Callable[[Sequence[Any], WorkspaceState], Sequence[Mapping[str, Any]]]
 
 
-def _snapshot_prompt(snapshot: StateSnapshot, state: WorkspaceState) -> str:
+def _snapshot_prompt(snapshot: StateSnapshot, state: WorkspaceState, base_context: str = "") -> str:
     unadjudicated = snapshot.unadjudicated_channels
     lines = [
         "You are the Host deep-test state machine operator.",
         f"Current phase: {snapshot.phase}",
         f"Legal next phases: {', '.join(snapshot.legal_next_phases)}",
         f"Unadjudicated channels: {len(unadjudicated)}",
-        "Respond with one JSON object containing actions/channel_updates/finding_updates/decision.",
     ]
+    if base_context.strip():
+        lines.append("Task context:")
+        lines.append(base_context.strip()[:4000])
+    lines.append("Respond with one JSON object containing actions/channel_updates/finding_updates/decision.")
     for item in unadjudicated[:20]:
         lines.append(
             f"- {item.get('channel_id')} status={item.get('status')} depth={item.get('validation_depth')} required={item.get('required_depth')}"
@@ -38,12 +41,13 @@ def build_llm_callback(
     provider: Any,
     *,
     provider_meta: Mapping[str, Any] | None = None,
+    base_context: str = "",
 ) -> ModelTurnCallback:
     """Build a callback that calls ``provider`` and parses a JSON turn."""
     meta = dict(provider_meta or {})
 
     def callback(snapshot: StateSnapshot, state: WorkspaceState) -> Mapping[str, Any]:
-        prompt = _snapshot_prompt(snapshot, state)
+        prompt = _snapshot_prompt(snapshot, state, base_context=base_context)
         temperature = float(meta.get("temperature", 0.2))
         response = provider.chat(
             messages=[{"role": "user", "content": prompt}],
