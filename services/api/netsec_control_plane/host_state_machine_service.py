@@ -49,7 +49,13 @@ def run_host_state_machine(
     runner = WorkspaceStateMachineRunner(definitions)
     return runner.run(
         state,
-        llm_callback=build_llm_callback(provider, provider_meta=provider_meta, base_context=base_context, tools=tools),
+        llm_callback=build_llm_callback(
+            provider,
+            provider_meta=provider_meta,
+            base_context=base_context,
+            tools=tools,
+            max_turns=max_turns,
+        ),
         tool_callback=build_runtime_tool_callback(tool_runtime),
         event_callback=event_callback,
         max_turns=max_turns,

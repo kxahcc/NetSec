@@ -24,26 +24,63 @@ def _snapshot_prompt(
     state: WorkspaceState,
     base_context: str = "",
     tool_names: Sequence[str] = (),
+    max_turns: int = 0,
 ) -> str:
     unadjudicated = snapshot.unadjudicated_channels
     lines = [
         "You are the Host deep-test state machine operator.",
+        "Drive a concrete penetration test against the approved target, not a document-reading loop.",
         f"Current phase: {snapshot.phase}",
         f"Legal next phases: {', '.join(snapshot.legal_next_phases)}",
         f"Unadjudicated channels: {len(unadjudicated)}",
+        f"Recorded evidence facts: {len(state.evidence)}",
+        f"Journal entries so far: {len(state.journal)}",
     ]
     if tool_names:
         lines.append("Available tools: " + ", ".join(tool_names[:40]))
     if base_context.strip():
         lines.append("Task context:")
         lines.append(base_context.strip()[:4000])
+    if state.evidence:
+        lines.append("Recent evidence:")
+        for evidence_id, evidence in list(state.evidence.items())[-8:]:
+            if not isinstance(evidence, dict):
+                continue
+            snippet = " ".join(
+                str(evidence.get(key) or "") for key in ("tool_id", "target", "url", "summary")
+            ).strip()[:240]
+            if snippet:
+                lines.append(f"- {evidence_id}: {snippet}")
+    if state.journal:
+        lines.append("Recent journal:")
+        for entry in state.journal[-6:]:
+            if not isinstance(entry, dict):
+                continue
+            entity_id = str(entry.get("entity_id") or entry.get("entity_kind") or "")
+            status = str(entry.get("status") or "")
+            lines.append(f"- {entity_id} {status}".strip())
     lines.append(
         "Respond with one JSON object: actions (OpenAI tool-call objects), channel_updates, finding_updates, decision."
+    )
+    lines.append(
+        "Rules: batch 3-6 target-facing tools per turn; prefer curl_http_probe, "
+        "sqlmap_safe_probe, nuclei_safe_templates, browser_verify, kali_bash_exec, "
+        "and only use resource_read for a specific unresolved artifact/ref."
+    )
+    lines.append(
+        "Do not read the same artifact twice. As soon as a probe returns a signal, "
+        "emit channel_updates/finding_updates with confirmed/refuted and evidence_refs."
     )
     for item in unadjudicated[:20]:
         lines.append(
             f"- {item.get('channel_id')} status={item.get('status')} depth={item.get('validation_depth')} required={item.get('required_depth')}"
         )
+    if max_turns > 0:
+        turn_index = len(state.journal)
+        remaining = max(0, max_turns - turn_index)
+        lines.append(f"Budget remaining (approximate): {remaining} turns.")
+        if remaining <= 3:
+            lines.append("Finalize now, or refute remaining channels; do not start new reconnaissance.")
     return chr(10).join(lines)
 
 
@@ -194,6 +231,7 @@ def build_llm_callback(
     provider_meta: Mapping[str, Any] | None = None,
     base_context: str = "",
     tools: Sequence[Mapping[str, Any]] = (),
+    max_turns: int = 0,
 ) -> ModelTurnCallback:
     """Build a callback that calls ``provider`` and parses a JSON turn."""
     meta = dict(provider_meta or {})
@@ -202,7 +240,13 @@ def build_llm_callback(
     )
 
     def callback(snapshot: StateSnapshot, state: WorkspaceState) -> Mapping[str, Any]:
-        prompt = _snapshot_prompt(snapshot, state, base_context=base_context, tool_names=tool_names)
+        prompt = _snapshot_prompt(
+            snapshot,
+            state,
+            base_context=base_context,
+            tool_names=tool_names,
+            max_turns=max_turns,
+        )
         temperature = float(meta.get("temperature", 0.2))
         response = provider.chat(
             messages=[{"role": "user", "content": prompt}],
