@@ -106,7 +106,7 @@ def build_llm_callback(
         )
         content = _extract_content(response)
         if not content:
-            raise ValueError("model response did not contain content")
+            raise ValueError(f"model response did not contain content: type={type(response).__name__}, repr={str(response)[:600]}")
         try:
             parsed = json.loads(str(content))
         except json.JSONDecodeError as exc:
