@@ -128,7 +128,10 @@ class WorkspaceStateMachineRunner:
             try:
                 turn = dict(llm_callback(snapshot, state) or {})
             except Exception as exc:  # noqa: BLE001 - skeleton must not crash on callback failure
-                errors.append(f"llm_callback failed: {type(exc).__name__}: {exc}")
+                message = f"llm_callback failed: {type(exc).__name__}: {exc}"
+                errors.append(message)
+                if event_callback is not None:
+                    event_callback(({"event_type": "workspace.turn_recorded", "payload": {"decision": "", "phase": state.phase, "errors": [message]}},))
                 break
             state, turn_errors, journal = apply_model_turn(state, turn, self.definitions)
             errors.extend(turn_errors)
@@ -155,7 +158,10 @@ class WorkspaceStateMachineRunner:
                     state = record_tool_envelopes(state, envelopes)
                     tool_results += len(actions)
                 except Exception as exc:  # noqa: BLE001 - dry-run scaffold
-                    errors.append(f"tool_callback failed: {type(exc).__name__}: {exc}")
+                    message = f"tool_callback failed: {type(exc).__name__}: {exc}"
+                    errors.append(message)
+                    if event_callback is not None:
+                        event_callback(({"event_type": "workspace.turn_recorded", "payload": {"decision": str(turn.get("decision") or ""), "phase": state.phase, "errors": [message]}},))
         return RunnerOutcome(state=state, turns=turns, finalized=state.phase == "finalize", errors=tuple(errors), blockers=blockers, tool_results=tool_results)
 
 
