@@ -62,3 +62,32 @@ def test_runner_does_not_finalize_incomplete_state():
     outcome = runner.run(state, llm_callback=llm, max_turns=2)
     assert outcome.finalized is False
     assert outcome.blockers and outcome.blockers[0]["channel_id"] == "candidate:sqli"
+
+
+def test_runner_records_tool_envelopes_as_evidence():
+    runner = WorkspaceStateMachineRunner(DEFS)
+    state = build_initial_state("eng_1", DEFS, candidate_refs=["candidate:sqli"])
+    calls = {"n": 0}
+
+    def llm(snapshot, current_state):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return {
+                "decision": "continue",
+                "actions": ["curl"],
+                "next_phase_hint": "reporting",
+            }
+        return {
+            "decision": "finalize",
+            "channel_updates": [
+                {"channel_id": "candidate:sqli", "status": "confirmed", "validation_depth": "l4_control", "evidence_refs": ["ev_1"]}
+            ],
+        }
+
+    def tools(actions, current_state):
+        return [{"evidence_id": "ev_1", "tool_id": "curl", "summary": "ok"}]
+
+    outcome = runner.run(state, llm_callback=llm, tool_callback=tools, max_turns=2)
+    assert outcome.finalized is True
+    assert "ev_1" in outcome.state.evidence
+    assert outcome.state.channels["candidate:sqli"].status == CONFIRMED

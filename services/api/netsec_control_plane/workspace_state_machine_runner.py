@@ -23,6 +23,7 @@ from .workspace_state_engine import (
     required_depth_for,
 )
 from .finalize_gate import apply_finalize_decision
+from .evidence_promotion import record_tool_envelopes
 
 ModelTurnCallback = Callable[[StateSnapshot, WorkspaceState], Mapping[str, Any]]
 ToolCallback = Callable[[Sequence[Any], WorkspaceState], Sequence[Mapping[str, Any]]]
@@ -137,7 +138,8 @@ class WorkspaceStateMachineRunner:
             actions = tuple(turn.get("actions") or ())
             if actions and tool_callback is not None:
                 try:
-                    tool_callback(actions, state)
+                    envelopes = tool_callback(actions, state) or ()
+                    state = record_tool_envelopes(state, envelopes)
                     tool_results += len(actions)
                 except Exception as exc:  # noqa: BLE001 - dry-run scaffold
                     errors.append(f"tool_callback failed: {type(exc).__name__}: {exc}")

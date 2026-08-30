@@ -115,6 +115,7 @@ class WorkspaceState:
     channels: dict[str, Channel] = field(default_factory=dict)
     findings: dict[str, dict[str, Any]] = field(default_factory=dict)
     hypotheses: dict[str, dict[str, Any]] = field(default_factory=dict)
+    evidence: dict[str, dict[str, Any]] = field(default_factory=dict)
     journal: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -237,9 +238,14 @@ def apply_event(state: WorkspaceState, event: Mapping[str, Any]) -> WorkspaceSta
     new_state = WorkspaceState(
         schema_version=state.schema_version,
         engagement_id=state.engagement_id,
+        phase=state.phase,
+        coverage_depth=state.coverage_depth,
+        budget=dict(state.budget),
+        seeded_module_ids=list(state.seeded_module_ids),
         channels=dict(state.channels),
         findings=dict(state.findings),
         hypotheses=dict(state.hypotheses),
+        evidence=dict(state.evidence),
         journal=[*state.journal, journal_entry],
     )
 
