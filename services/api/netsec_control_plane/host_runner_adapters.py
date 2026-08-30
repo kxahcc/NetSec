@@ -81,8 +81,12 @@ def _snapshot_prompt(
         "\"validation_depth\":\"l4_control\",\"target\":\"/setup.php\"}."
     )
     for item in unadjudicated[:20]:
+        category = str(item.get("category") or "").lower()
+        suggested = _suggested_tool_for_category(category)
         lines.append(
-            f"- {item.get('channel_id')} status={item.get('status')} depth={item.get('validation_depth')} required={item.get('required_depth')}"
+            f"- {item.get('channel_id')} status={item.get('status')} "
+            f"depth={item.get('validation_depth')} required={item.get('required_depth')} "
+            f"suggested_tool={suggested}"
         )
     if max_turns > 0:
         turn_index = len(state.journal)
@@ -91,6 +95,27 @@ def _snapshot_prompt(
         if remaining <= 3:
             lines.append("Finalize now, or refute remaining channels; do not start new reconnaissance.")
     return chr(10).join(lines)
+
+
+def _suggested_tool_for_category(category: str) -> str:
+    lowered = str(category or "").lower()
+    if "sqli" in lowered:
+        return "sqlmap_safe_probe"
+    if "command" in lowered or "exec" in lowered or "rce" in lowered:
+        return "kali_bash_exec or curl_http_probe with a canary/readback"
+    if "upload" in lowered:
+        return "kali_bash_exec or curl_http_probe (multipart upload + marker retrieval)"
+    if "lfi" in lowered or "file" in lowered or "path" in lowered:
+        return "curl_http_probe or kali_bash_exec (traversal payload)"
+    if "xss" in lowered:
+        return "browser_verify or curl_http_probe (reflected payload)"
+    if "csrf" in lowered:
+        return "browser_verify or curl_http_probe (token replay)"
+    if "auth" in lowered or "cred" in lowered or "login" in lowered:
+        return "hydra_configured_credential_check or curl_http_probe"
+    if "info" in lowered or "config" in lowered or "misconfiguration" in lowered:
+        return "nuclei_safe_templates or curl_http_probe"
+    return "curl_http_probe"
 
 
 def _normalize_content(value: Any) -> str:
