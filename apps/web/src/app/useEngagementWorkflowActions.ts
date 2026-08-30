@@ -690,6 +690,9 @@ export function useEngagementWorkflowActions({
     }
     const selected = engagements.find((engagement) => engagement.engagement_id === engagementId);
     setCurrentEngagementId(engagementId);
+    setSelectedMissionId("");
+    setSelectedConversationId("");
+    setPreferredConversationSessionId("");
     setEngagementForm((current) => ({
       ...current,
       engagementId,

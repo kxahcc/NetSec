@@ -135,6 +135,7 @@ def build_engagement_report(
     conversation_id: str = "",
     mission_title: str = "",
     workspace_validation_findings: tuple[dict[str, Any], ...] = (),
+    workspace_only: bool = False,
 ) -> EngagementReportResponse:
     flow = flow_state.model_dump(mode="json")
     generated_at = datetime.now(timezone.utc)
@@ -146,11 +147,14 @@ def build_engagement_report(
     host_syncs_by_run = _syncs_by_run(host_evidence_syncs)
     agent_actions = collect_agent_action_candidates(events)
     dispatch_decisions = _runtime_dispatch_decisions(events)
-    host_validation_findings = merge_signal_findings(
-        _host_validation_findings(events),
-        collect_signal_findings(events),
-    )
-    if workspace_validation_findings:
+    if workspace_only:
+        host_validation_findings = tuple(workspace_validation_findings)
+    else:
+        host_validation_findings = merge_signal_findings(
+            _host_validation_findings(events),
+            collect_signal_findings(events),
+        )
+    if workspace_validation_findings and not workspace_only:
         host_validation_findings = _merge_host_validation_findings(
             host_validation_findings,
             workspace_validation_findings,
@@ -195,7 +199,7 @@ def build_engagement_report(
             _asset_section(assets),
             _web_surface_section(assessment),
             _vulnerability_findings_section(
-                candidate_findings,
+                () if workspace_only else candidate_findings,
                 host_validation_findings,
                 response_language=response_language,
                 auth_gated_paths=_auth_gated_url_paths(assessment, events),
@@ -1064,6 +1068,40 @@ def _candidate_finding_row(
     }
 
 
+_REPORT_CVSS_REFERENCE: dict[str, tuple[float, str]] = {
+    "command_injection": (8.8, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"),
+    "rce": (8.8, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"),
+    "sqli": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
+    "file_upload": (8.8, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"),
+    "upload": (8.8, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"),
+    "path_traversal": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"),
+    "lfi": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"),
+    "xss": (6.1, "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"),
+    "csrf": (8.1, "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"),
+    "brute_force": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
+    "default_credentials": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
+    "auth": (5.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"),
+    "access_control": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
+    "info_disclosure": (5.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"),
+    "security_misconfiguration": (5.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"),
+    "known_cve": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
+}
+
+
+def _cvss_reference_for_category(category: str, risk_level: str) -> tuple[float, str]:
+    key = str(category or "").strip().lower()
+    if key in _REPORT_CVSS_REFERENCE:
+        return _REPORT_CVSS_REFERENCE[key]
+    risk = str(risk_level or "").strip().lower()
+    if risk in {"critical", "high"}:
+        return (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N")
+    if risk in {"medium"}:
+        return (5.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N")
+    if risk in {"low"}:
+        return (3.1, "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N")
+    return (0.0, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N")
+
+
 def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) -> dict[str, Any]:
     category = str(row.get("category") or "")
     channel = str(row.get("channel") or "")
@@ -1073,6 +1111,7 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
         "l4_control": "L4 控制验证",
         "l5_impact": "L5 影响验证",
     }
+    cvss_score, cvss_vector = _cvss_reference_for_category(category, str(row.get("risk_level") or "info"))
     test_tool = tool_map.get(channel, "Host 验证")
     return {
         "finding_id": str(row.get("finding_id") or ""),
@@ -1082,6 +1121,8 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
         "cwe": str(row.get("cwe") or _cwe_for_category(category)),
         "risk_level": str(row.get("risk_level") or "info"),
         "risk_label": _zh_risk_label(str(row.get("risk_level") or "info")),
+        "cvss_reference_score": cvss_score,
+        "cvss_reference_vector": cvss_vector,
         "target": str(row.get("target") or ""),
         "param": str(row.get("param") or ""),
         "method": str(row.get("method") or ""),
@@ -2786,6 +2827,8 @@ def _markdown_findings_blocks(
         risk = str(item.get("risk_label") or item.get("risk_level") or "")
         category = str(item.get("category_label") or item.get("category") or "")
         cwe = str(item.get("cwe") or "")
+        cvss_score = item.get("cvss_reference_score")
+        cvss_vector = str(item.get("cvss_reference_vector") or "")
         verified = bool(item.get("verified"))
         lines.extend([
             f"### {title}",
@@ -2794,6 +2837,8 @@ def _markdown_findings_blocks(
         if zh:
             status = "已验证" if verified else "候选"
             lines.append(f"- 风险等级：{risk}  |  状态：{status}")
+            if cvss_score is not None:
+                lines.append(f"- CVSS 3.1：{cvss_score}（{cvss_vector}）")
             if category or cwe:
                 lines.append(f"- 类别/CWE：{category}{' / ' + cwe if cwe else ''}")
             if item.get("target"):
@@ -2815,6 +2860,8 @@ def _markdown_findings_blocks(
         else:
             status = "verified" if verified else "candidate"
             lines.append(f"- Risk: {risk} | Status: {status}")
+            if cvss_score is not None:
+                lines.append(f"- CVSS 3.1: {cvss_score} ({cvss_vector})")
             if category or cwe:
                 lines.append(f"- Category/CWE: {category}{' / ' + cwe if cwe else ''}")
             if item.get("target"):

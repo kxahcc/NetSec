@@ -106,6 +106,14 @@ def _evidence_parts(state: WorkspaceState, refs: list[str]) -> dict[str, Any]:
     return parts
 
 
+def _clean_refs(refs: Any) -> list[str]:
+    return [
+        str(ref).strip()
+        for ref in (refs or ())
+        if str(ref).strip() and str(ref).strip().lower() != "none"
+    ]
+
+
 def _title_for_finding(finding_id: str, category: str) -> str:
     explicit = str(finding_id or "").strip()
     label = _CATEGORY_LABELS.get(category)
@@ -123,7 +131,7 @@ def _finding_items(state: WorkspaceState) -> list[dict[str, Any]]:
         if finding.get("status") != CONFIRMED:
             continue
         category = str(finding.get("category") or _category_for_ref(finding_id))
-        evidence_refs = [str(ref) for ref in finding.get("evidence_refs") or ()]
+        evidence_refs = _clean_refs(finding.get("evidence_refs"))
         evidence = _evidence_parts(state, evidence_refs)
         items.append({
             "finding_id": finding_id,
@@ -139,7 +147,7 @@ def _finding_items(state: WorkspaceState) -> list[dict[str, Any]]:
         if getattr(channel, "status", "") != CONFIRMED:
             continue
         category = str(getattr(channel, "category", "") or _category_for_ref(channel_id))
-        evidence_refs = [str(ref) for ref in getattr(channel, "evidence_refs", ()) or ()]
+        evidence_refs = _clean_refs(getattr(channel, "evidence_refs", ()))
         evidence = _evidence_parts(state, evidence_refs)
         items.append({
             "finding_id": channel_id,
@@ -171,7 +179,7 @@ def workspace_validation_findings(state: WorkspaceState) -> list[dict[str, Any]]
         if finding.get("status") != CONFIRMED:
             continue
         category = str(finding.get("category") or _category_for_ref(finding_id))
-        evidence_refs = [str(ref) for ref in finding.get("evidence_refs") or ()]
+        evidence_refs = _clean_refs(finding.get("evidence_refs"))
         evidence = _evidence_parts(state, evidence_refs)
         validation_depth = str(finding.get("validation_depth") or "l5_impact")
         title = str(finding.get("title") or _title_for_finding(finding_id, category))
@@ -199,7 +207,7 @@ def workspace_validation_findings(state: WorkspaceState) -> list[dict[str, Any]]
         if getattr(channel, "status", "") != CONFIRMED:
             continue
         category = str(getattr(channel, "category", "") or _category_for_ref(channel_id))
-        evidence_refs = [str(ref) for ref in getattr(channel, "evidence_refs", ()) or ()]
+        evidence_refs = _clean_refs(getattr(channel, "evidence_refs", ()))
         evidence = _evidence_parts(state, evidence_refs)
         validation_depth = str(getattr(channel, "validation_depth", "") or "l5_impact")
         rows.append({

@@ -132,6 +132,48 @@ def register_engagement_host_routes(
     @app.get("/engagements/{engagement_id}/host-runs", response_model=HostRunListResponse)
     def list_host_runs(engagement_id: str) -> HostRunListResponse:
         return HostRunListResponse(host_runs=active_store.list_host_runs(engagement_id))
+
+    @app.post("/engagements/{engagement_id}/workspace-host-runs/{run_id}:complete")
+    def complete_workspace_host_run(engagement_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Terminal completion hook for the V2 workspace state-machine runner."""
+        active_store.get_engagement(engagement_id)
+        record = active_store.get_host_run(engagement_id, run_id)
+        if str(getattr(record.status, "value", record.status or "")).lower() == "succeeded":
+            return {"engagement_id": engagement_id, "host_run_id": run_id, "status": "succeeded", "already_terminal": True}
+        try:
+            record = active_host_scheduler.complete_host_run(
+                engagement_id,
+                run_id,
+                actor=str(body.get("actor_id") or "agent_runtime"),
+                message=str(body.get("message") or "Host Mission completed by the V2 workspace state-machine runner."),
+                metadata=body.get("metadata") if isinstance(body.get("metadata"), dict) else None,
+            )
+        except ContractViolation:
+            current = active_store.get_host_run(engagement_id, run_id)
+            if str(getattr(current.status, "value", current.status or "")).lower() == "succeeded":
+                return {"engagement_id": engagement_id, "host_run_id": run_id, "status": "succeeded", "already_terminal": True}
+            raise
+        task_id = str(body.get("task_id") or "").strip()
+        if task_id:
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.task_updated",
+                actor="agent_runtime",
+                run_id=run_id,
+                payload={
+                    "task_id": task_id,
+                    "update": {
+                        "status": "completed",
+                        "next_action": "V2 workspace state-machine run completed.",
+                        "metadata": {"host_state_machine_completed": True},
+                    },
+                },
+            )
+        return {
+            "engagement_id": engagement_id,
+            "host_run_id": run_id,
+            "status": str(getattr(record.status, "value", record.status or "")),
+        }
     @app.post("/engagements/{engagement_id}/host-runs/{run_id}:start", response_model=HostRunStartResponse)
     def start_host_run(
         engagement_id: str,

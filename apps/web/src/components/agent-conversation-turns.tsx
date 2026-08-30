@@ -388,6 +388,10 @@ export function isOperationalConversationEvent(eventType: string | null | undefi
     "skill.draft.created",
     "skill.published",
     "report.generated",
+    "workspace.turn_recorded",
+    "workspace.evidence_recorded",
+    "workspace.channel_updated",
+    "workspace.finding_promoted",
   ]).has(eventType || "");
 }
 
@@ -457,6 +461,73 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
       body: cleanText(String(payload.message || payload.operator_message || "")),
       time: event.created_at,
       tags: [L("generated.missionMessage")],
+    };
+  }
+
+  if (eventType === "workspace.turn_recorded") {
+    const errors = arrayField(payload.errors);
+    const actionCount = Number(payload.action_count || 0);
+    const channelCount = Number(payload.channel_update_count || 0);
+    const findingCount = Number(payload.finding_update_count || 0);
+    return {
+      id: event.event_id,
+      role: "agent",
+      title: "V2 状态机轮次",
+      tone: errors.length ? "warn" : "neutral",
+      body: [
+        cleanText(String(payload.decision || payload.phase || "continue")),
+        actionCount ? `${L("generated.tools")} ${actionCount}` : "",
+        channelCount ? `Channels +${channelCount}` : "",
+        findingCount ? `Findings +${findingCount}` : "",
+        errors.length ? `Errors: ${errors.slice(0, 2).map(cleanText).join(" / ")}` : "",
+      ].filter(Boolean).join(" · "),
+      time: event.created_at,
+      tags: baseTags,
+    };
+  }
+
+  if (eventType === "workspace.evidence_recorded") {
+    const toolId = cleanText(String(payload.tool_id || payload.evidence_id || ""));
+    const summary = cleanText(String(payload.summary || "")).slice(0, 180);
+    return {
+      id: event.event_id,
+      role: "tool",
+      title: toolId || "V2 Evidence",
+      tone: "neutral",
+      body: summary || L("generated.toolObservationRecorded.5ac83d9f"),
+      time: event.created_at,
+      tags: baseTags,
+    };
+  }
+
+  if (eventType === "workspace.channel_updated") {
+    return {
+      id: event.event_id,
+      role: "system",
+      title: "V2 Channel",
+      tone: cleanText(String(payload.status || "")).includes("confirmed") ? "ok" : "neutral",
+      body: [
+        cleanText(String(payload.channel_id || "")),
+        cleanText(String(payload.status || "")),
+        cleanText(String(payload.validation_depth || "")),
+      ].filter(Boolean).join(" · "),
+      time: event.created_at,
+      tags: baseTags,
+    };
+  }
+
+  if (eventType === "workspace.finding_promoted") {
+    return {
+      id: event.event_id,
+      role: "system",
+      title: "V2 Finding",
+      tone: "ok",
+      body: [
+        cleanText(String(payload.finding_id || "")),
+        cleanText(String(payload.status || "confirmed")),
+      ].filter(Boolean).join(" · "),
+      time: event.created_at,
+      tags: baseTags,
     };
   }
 

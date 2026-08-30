@@ -646,31 +646,7 @@ def _run_claimed_task_impl(
                 continue
             seen_workspace_tool_names.add(tool_name)
             deduped_workspace_tools.append(tool)
-        workspace_bootstrap_tool_names = {
-            "tool_search",
-            "tool_detail",
-            "tool_call",
-            "resource_read",
-            "prompt_get",
-            "online_search",
-            "knowledge_search",
-            "knowledge_get_chunk",
-            "knowledge_get_section",
-            "knowledge_graph_expand",
-            "knowledge_verify_citation",
-            "knowledge_get_document_metadata",
-            "skill_search",
-            "skill_load",
-            "attack_chain_view",
-            "agent_view_graph",
-            "test_identity_read",
-        }
-        workspace_tools = tuple(
-            tool
-            for tool in deduped_workspace_tools
-            if str((tool.get("function") or {}).get("name") or "").strip()
-            not in workspace_bootstrap_tool_names
-        )
+        workspace_tools = tuple(deduped_workspace_tools)
         def _workspace_event_callback(events):
             items = []
             for event in events:
@@ -698,6 +674,19 @@ def _run_claimed_task_impl(
             event_callback=_workspace_event_callback,
             max_turns=max(1, config.max_turns_per_task),
         )
+        host_run_id = str(task.get("host_run_id") or "")
+        if outcome.finalized and host_run_id:
+            try:
+                client.post_json(
+                    f"/engagements/{engagement}/workspace-host-runs/{quote(host_run_id, safe='')}:complete",
+                    {
+                        "actor_id": config.actor_id,
+                        "task_id": task_id,
+                        "message": "V2 workspace state-machine run finalized.",
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - terminal completion is best-effort
+                print(f"[host-sm] complete host run {host_run_id} failed: {type(exc).__name__}: {exc}", flush=True)
         return AgentWorkerTaskSummary(
             task_id=task_id,
             agent_role=str(task.get("agent_role") or ""),

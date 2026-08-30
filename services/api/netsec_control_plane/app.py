@@ -4092,7 +4092,8 @@ def create_app(
                 report_kind=report_kind,
                 aggregates_from=aggregates_from,
                 child_mission_reports=tuple(child_mission_reports),
-                workspace_validation_findings=_workspace_validation_findings(engagement_id, events),
+                workspace_validation_findings=(workspace_validation_findings := _workspace_validation_findings(engagement_id, events)),
+                workspace_only=bool(workspace_validation_findings),
             )
 
         return _live_report_cached(cache_key, signature, _build)
@@ -4178,7 +4179,8 @@ def create_app(
                 mission_id=mission_id,
                 conversation_id=selected_conversation_id,
                 mission_title=str(getattr(mission, "title", "") or ""),
-                workspace_validation_findings=_workspace_validation_findings(engagement_id, events),
+                workspace_validation_findings=(workspace_validation_findings := _workspace_validation_findings(engagement_id, events)),
+                workspace_only=bool(workspace_validation_findings),
             )
 
         return _live_report_cached(cache_key, signature, _build)
