@@ -18,7 +18,12 @@ ModelTurnCallback = Callable[[StateSnapshot, WorkspaceState], Mapping[str, Any]]
 ToolCallback = Callable[[Sequence[Any], WorkspaceState], Sequence[Mapping[str, Any]]]
 
 
-def _snapshot_prompt(snapshot: StateSnapshot, state: WorkspaceState, base_context: str = "") -> str:
+def _snapshot_prompt(
+    snapshot: StateSnapshot,
+    state: WorkspaceState,
+    base_context: str = "",
+    tool_names: Sequence[str] = (),
+) -> str:
     unadjudicated = snapshot.unadjudicated_channels
     lines = [
         "You are the Host deep-test state machine operator.",
@@ -26,10 +31,14 @@ def _snapshot_prompt(snapshot: StateSnapshot, state: WorkspaceState, base_contex
         f"Legal next phases: {', '.join(snapshot.legal_next_phases)}",
         f"Unadjudicated channels: {len(unadjudicated)}",
     ]
+    if tool_names:
+        lines.append("Available tools: " + ", ".join(tool_names[:40]))
     if base_context.strip():
         lines.append("Task context:")
         lines.append(base_context.strip()[:4000])
-    lines.append("Respond with one JSON object containing actions/channel_updates/finding_updates/decision.")
+    lines.append(
+        "Respond with one JSON object: actions (OpenAI tool-call objects), channel_updates, finding_updates, decision."
+    )
     for item in unadjudicated[:20]:
         lines.append(
             f"- {item.get('channel_id')} status={item.get('status')} depth={item.get('validation_depth')} required={item.get('required_depth')}"
@@ -42,16 +51,20 @@ def build_llm_callback(
     *,
     provider_meta: Mapping[str, Any] | None = None,
     base_context: str = "",
+    tools: Sequence[Mapping[str, Any]] = (),
 ) -> ModelTurnCallback:
     """Build a callback that calls ``provider`` and parses a JSON turn."""
     meta = dict(provider_meta or {})
+    tool_names = tuple(
+        str((tool.get("function") or {}).get("name") or "") for tool in tools if str((tool.get("function") or {}).get("name") or "")
+    )
 
     def callback(snapshot: StateSnapshot, state: WorkspaceState) -> Mapping[str, Any]:
-        prompt = _snapshot_prompt(snapshot, state, base_context=base_context)
+        prompt = _snapshot_prompt(snapshot, state, base_context=base_context, tool_names=tool_names)
         temperature = float(meta.get("temperature", 0.2))
         response = provider.chat(
             messages=[{"role": "user", "content": prompt}],
-            tools=None,
+            tools=list(tools) if tools else None,
             temperature=temperature,
             tool_choice="auto",
         )

@@ -42,12 +42,13 @@ def run_host_state_machine(
     *,
     provider_meta: Mapping[str, Any] | None = None,
     base_context: str = "",
+    tools: tuple[Mapping[str, Any], ...] = (),
     max_turns: int = 48,
 ) -> RunnerOutcome:
     runner = WorkspaceStateMachineRunner(definitions)
     return runner.run(
         state,
-        llm_callback=build_llm_callback(provider, provider_meta=provider_meta, base_context=base_context),
+        llm_callback=build_llm_callback(provider, provider_meta=provider_meta, base_context=base_context, tools=tools),
         tool_callback=build_runtime_tool_callback(tool_runtime),
         max_turns=max_turns,
     )

@@ -607,6 +607,7 @@ def _run_claimed_task_impl(
             budget={},
             candidate_refs=candidate_refs,
         )
+        workspace_tools = tuple(native_tool_runtime_model_tools(include_knowledge=True))
         outcome = run_host_state_machine(
             provider,
             runtime,
@@ -616,6 +617,7 @@ def _run_claimed_task_impl(
             base_context=chr(10).join(
                 str(envelope.get(key) or "") for key in ("objective", "task_prompt") if str(envelope.get(key) or "")
             ),
+            tools=workspace_tools,
             max_turns=max(1, config.max_turns_per_task),
         )
         return AgentWorkerTaskSummary(
