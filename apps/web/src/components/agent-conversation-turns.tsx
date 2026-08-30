@@ -447,6 +447,24 @@ function contextAssemblySummary(
   return L("cockpit.activity.contextFailedDetail");
 }
 
+function workspaceCommand(value: unknown): string | null {
+  if (Array.isArray(value)) {
+    const joined = value.map((part) => String(part ?? "").trim()).filter(Boolean).join(" ");
+    return joined.slice(0, 600) || null;
+  }
+  const text = String(value ?? "").trim();
+  if (!text) return null;
+  if (text.startsWith("[") && text.endsWith("]")) {
+    const parts = text
+      .slice(1, -1)
+      .split(/,\s*/)
+      .map((part) => part.trim().replace(/^['"]|['"]$/g, ""))
+      .filter(Boolean);
+    return parts.join(" ").slice(0, 600) || null;
+  }
+  return text.slice(0, 600);
+}
+
 export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): ConversationTurnView {
   const payload = event.payload || {};
   const eventType = event.event_type;
@@ -491,7 +509,10 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
     const toolId = cleanText(String(payload.tool_id || ""));
     const method = cleanText(String(payload.method || "")).toUpperCase();
     const target = cleanText(String(payload.url || payload.target || ""));
-    const summary = cleanText(String(payload.summary || "")).slice(0, 180);
+    const rawSummary = cleanText(String(payload.summary || ""));
+    const looksRaw = /(?:HTTP\/1\.|<!DOCTYPE|<html|Content-Type:|Transfer-Encoding:)/i.test(rawSummary);
+    const summary = looksRaw ? "" : rawSummary.slice(0, 180);
+    const command = workspaceCommand(payload.command);
     const contextLine = [method, target].filter(Boolean).join(" · ");
     return {
       id: event.event_id,
@@ -501,7 +522,7 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
       body: [contextLine, summary].filter(Boolean).join("\n") || L("generated.toolObservationRecorded.5ac83d9f"),
       time: event.created_at,
       tags: baseTags,
-      command: payload.command ? cleanText(String(payload.command)).slice(0, 600) : null,
+      command,
     };
   }
 
