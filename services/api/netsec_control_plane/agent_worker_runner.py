@@ -590,7 +590,7 @@ def _run_claimed_task_impl(
     if config.host_state_machine_enabled and bool(claimed_metadata.get("host_stage_run_agent")):
         from .host_state_machine_service import run_host_state_machine
         from .workspace_state_machine_runner import build_initial_state
-        from .workspace_state_engine import load_definitions
+        from .workspace_state_engine import build_workspace_state_from_events, load_definitions
 
         definitions = load_definitions()
         candidate_keys = ("candidate_finding_refs", "work_order_refs", "poc_strategy_refs", "l3_candidate_refs")
@@ -612,7 +612,7 @@ def _run_claimed_task_impl(
             for channel in attack_channels
             if isinstance(channel, dict) and str(channel.get("finding_id") or channel.get("channel_id") or "").strip()
         )
-        initial_state = build_initial_state(
+        seeded_state = build_initial_state(
             config.engagement_id,
             definitions,
             coverage_depth="standard",
@@ -620,6 +620,22 @@ def _run_claimed_task_impl(
             candidate_refs=candidate_refs,
             seeded_channels=seeded_channels,
         )
+        initial_state = seeded_state
+        try:
+            workspace_event_rows = client.get_json(
+                f"/engagements/{engagement}/events?limit=5000"
+            ).get("events") or []
+            persisted_state = build_workspace_state_from_events(
+                config.engagement_id,
+                [event for event in workspace_event_rows if isinstance(event, dict)],
+            )
+            if persisted_state.channels or persisted_state.findings or persisted_state.evidence:
+                initial_state = persisted_state
+                # Re-seed any handoff channel that was not already persisted.
+                for channel_id, channel in seeded_state.channels.items():
+                    initial_state.channels.setdefault(channel_id, channel)
+        except Exception as exc:  # noqa: BLE001 - best-effort state reload; fresh seed is safe fallback
+            print(f"[host-sm] workspace state reload failed for {engagement}: {type(exc).__name__}: {exc}", flush=True)
         workspace_tools = list(native_tool_runtime_model_tools(include_knowledge=True))
         workspace_tools.extend(_direct_model_tools(envelope=envelope, registry=runtime.registry, cap=64))
         seen_workspace_tool_names: set[str] = set()

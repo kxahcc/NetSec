@@ -135,6 +135,22 @@ def _finding_items(state: WorkspaceState) -> list[dict[str, Any]]:
             "summary": evidence["summary"],
             "verified": True,
         })
+    for channel_id, channel in state.channels.items():
+        if getattr(channel, "status", "") != CONFIRMED:
+            continue
+        category = str(getattr(channel, "category", "") or _category_for_ref(channel_id))
+        evidence_refs = [str(ref) for ref in getattr(channel, "evidence_refs", ()) or ()]
+        evidence = _evidence_parts(state, evidence_refs)
+        items.append({
+            "finding_id": channel_id,
+            "title": _title_for_finding(channel_id, category),
+            "category": category,
+            "risk_level": _RISK_BY_CATEGORY.get(category, "medium"),
+            "target": str(getattr(channel, "target", "") or evidence["target"]),
+            "evidence_ids": evidence_refs,
+            "summary": evidence["summary"],
+            "verified": True,
+        })
     return items
 
 
@@ -174,6 +190,33 @@ def workspace_validation_findings(state: WorkspaceState) -> list[dict[str, Any]]
             "proof_type": "workspace",
             "note": "",
             "summary": evidence["summary"] or title,
+            "evidence_refs": evidence_refs,
+            "artifact_uris": evidence["artifact_uris"],
+            "poc": evidence["command"] or evidence["summary"],
+            "repro": evidence["command"],
+        })
+    for channel_id, channel in state.channels.items():
+        if getattr(channel, "status", "") != CONFIRMED:
+            continue
+        category = str(getattr(channel, "category", "") or _category_for_ref(channel_id))
+        evidence_refs = [str(ref) for ref in getattr(channel, "evidence_refs", ()) or ()]
+        evidence = _evidence_parts(state, evidence_refs)
+        validation_depth = str(getattr(channel, "validation_depth", "") or "l5_impact")
+        rows.append({
+            "task_id": "",
+            "status": "completed",
+            "channel": validation_depth,
+            "finding_id": channel_id,
+            "title": _title_for_finding(channel_id, category),
+            "category": category,
+            "risk_level": _RISK_BY_CATEGORY.get(category, "medium"),
+            "target": str(getattr(channel, "target", "") or evidence["target"]),
+            "param": "",
+            "method": evidence["method"],
+            "proof_refs": [channel_id],
+            "proof_type": "workspace",
+            "note": "",
+            "summary": evidence["summary"] or _title_for_finding(channel_id, category),
             "evidence_refs": evidence_refs,
             "artifact_uris": evidence["artifact_uris"],
             "poc": evidence["command"] or evidence["summary"],

@@ -1,4 +1,5 @@
 from netsec_control_plane.workspace_state import WorkspaceState
+from netsec_control_plane.workspace_state import Channel, CONFIRMED
 from netsec_control_plane.workspace_reporting import (
     report_findings_from_state,
     workspace_evidence_refs,
@@ -40,3 +41,13 @@ def test_workspace_evidence_refs_shape():
     assert len(refs) == 1
     assert refs[0].evidence_id == "ev_1"
     assert refs[0].target_binding.url == "http://t"
+
+
+def test_report_findings_from_state_includes_confirmed_channels():
+    state = WorkspaceState(
+        engagement_id="eng_1",
+        channels={"candidate:observed-setup": Channel(channel_id="candidate:observed-setup", category="access_control", target="/setup.php", status=CONFIRMED, evidence_refs=["ev_1"])},
+        evidence={"ev_1": {"evidence_id": "ev_1", "tool_id": "curl_http_probe", "summary": "setup accessible", "url": "/setup.php"}},
+    )
+    items = report_findings_from_state(state)
+    assert any(item["finding_id"] == "candidate:observed-setup" for item in items)
