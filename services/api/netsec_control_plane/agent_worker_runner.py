@@ -630,7 +630,30 @@ def _run_claimed_task_impl(
                 continue
             seen_workspace_tool_names.add(tool_name)
             deduped_workspace_tools.append(tool)
-        workspace_tools = tuple(deduped_workspace_tools)
+        workspace_bootstrap_tool_names = {
+            "tool_search",
+            "tool_detail",
+            "resource_read",
+            "prompt_get",
+            "online_search",
+            "knowledge_search",
+            "knowledge_get_chunk",
+            "knowledge_get_section",
+            "knowledge_graph_expand",
+            "knowledge_verify_citation",
+            "knowledge_get_document_metadata",
+            "skill_search",
+            "skill_load",
+            "attack_chain_view",
+            "agent_view_graph",
+            "test_identity_read",
+        }
+        workspace_tools = tuple(
+            tool
+            for tool in deduped_workspace_tools
+            if str((tool.get("function") or {}).get("name") or "").strip()
+            not in workspace_bootstrap_tool_names
+        )
         def _workspace_event_callback(events):
             items = []
             for event in events:
