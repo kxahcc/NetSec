@@ -22,6 +22,11 @@ class _FakeToolCallProvider:
         return type("Resp", (), {"raw": {"choices": [{"message": {"content": "", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "curl_http_probe", "arguments": "{}"}}]}}]}})
 
 
+class _FakeFencedJsonProvider:
+    def chat(self, **kwargs):
+        return type("Resp", (), {"raw": {"choices": [{"message": {"content": "```json\n{\"decision\": \"continue\"}\n```"}}]}})
+
+
 def test_build_llm_callback_parses_json():
     state = WorkspaceState(engagement_id="eng_1", phase="recon")
     snapshot = evaluate_state(state, {"legal_phase_transitions": {}})
@@ -45,6 +50,14 @@ def test_build_llm_callback_uses_tool_calls_when_content_is_empty():
     turn = callback(snapshot, state)
     assert turn["decision"] == "continue"
     assert turn["actions"][0]["function"]["name"] == "curl_http_probe"
+
+
+def test_build_llm_callback_extracts_fenced_json_object():
+    state = WorkspaceState(engagement_id="eng_1", phase="recon")
+    snapshot = evaluate_state(state, {"legal_phase_transitions": {}})
+    callback = build_llm_callback(_FakeFencedJsonProvider())
+    turn = callback(snapshot, state)
+    assert turn == {"decision": "continue"}
 
 
 def test_build_tool_callback_delegates():

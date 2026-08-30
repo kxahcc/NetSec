@@ -9,6 +9,7 @@ their internals.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Callable, Mapping, Sequence
 
 from .workspace_state import WorkspaceState
@@ -147,6 +148,26 @@ def _extract_tool_calls(response: Any) -> list[dict[str, Any]]:
     return []
 
 
+def _parse_json_object(text: str) -> dict[str, Any]:
+    cleaned = text.strip()
+    fenced = re.match(r"^```(?:json)?\s*([\s\S]*?)\s*```$", cleaned, flags=re.IGNORECASE)
+    if fenced:
+        cleaned = fenced.group(1).strip()
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start >= 0 and end > start:
+        parsed = json.loads(cleaned[start:end + 1])
+        if isinstance(parsed, dict):
+            return parsed
+    raise ValueError("model response is not a JSON object")
+
+
 def build_llm_callback(
     provider: Any,
     *,
@@ -176,11 +197,10 @@ def build_llm_callback(
         parsed: dict[str, Any] = {}
         if content:
             try:
-                parsed_value = json.loads(str(content))
-                if isinstance(parsed_value, dict):
-                    parsed = parsed_value
+                parsed = _parse_json_object(str(content))
             except json.JSONDecodeError as exc:
-                raise ValueError(f"model response is not valid JSON: {exc}") from exc
+                if not tool_calls:
+                    raise ValueError(f"model response is not valid JSON: {exc}") from exc
         if tool_calls:
             parsed.setdefault("actions", tool_calls)
         if not isinstance(parsed, dict):
