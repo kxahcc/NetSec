@@ -130,6 +130,22 @@ function parseAgentFinalPayload(value: string): Record<string, unknown> | null {
   }
 }
 
+function parseEmbeddedAgentPayload(value: string): Record<string, unknown> | null {
+  const trimmed = String(value || "").trim();
+  if (!trimmed) return null;
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  try {
+    const parsed = JSON.parse(trimmed.slice(start, end + 1)) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function buildConversationTurns({
   L,
   plan,
@@ -948,8 +964,14 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
   const normalizedSummary = String(rawSummary || "").replace(/\\_/g, "_");
   const structuredSummary = parseStructuredAgentSummary(normalizedSummary);
   const rawPayload = isRawAgentPayload(rawSummary);
-  const parsedSummary = parseAgentFinalPayload(normalizedSummary);
-  const summaryText = cleanText(String(parsedSummary?.thought_summary || parsedSummary?.summary || structuredSummary || rawSummary || ""));
+  const embeddedPayload = parseEmbeddedAgentPayload(normalizedSummary);
+  const parsedSummary = embeddedPayload || parseAgentFinalPayload(normalizedSummary);
+  const jsonStart = normalizedSummary.indexOf("{");
+  const narrativeSummary = jsonStart >= 0
+    ? cleanText(normalizedSummary.slice(0, jsonStart).replace(/\s+$/, ""))
+    : cleanText(structuredSummary || normalizedSummary);
+  const parsedThought = cleanText(String(parsedSummary?.thought_summary || parsedSummary?.summary || ""));
+  const summaryText = [narrativeSummary, parsedThought].filter(Boolean).join("\n\n");
   const chosenActionText = cleanText(String(parsedSummary?.chosen_action || turn.chosen_action || ""));
   const summary = rawPayload && !parsedSummary
     ? L("generated.agentExecutionSummary")
@@ -957,7 +979,8 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
   const llmMessage = turn.llm_message && typeof turn.llm_message === "object" ? turn.llm_message : {};
   const rawModelText = modelContentText(llmMessage.content);
   const parsedToolCalls = Array.isArray(parsedSummary?.tool_calls)
-    ? parsedSummary.tool_calls.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+    ? parsedSummary.tool_calls.map((item) => typeof item === "string" ? { tool: item, status: "completed" } : item)
+        .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
     : [];
   const parsedRepairs = Array.isArray(parsedSummary?.repair_actions)
     ? parsedSummary.repair_actions.map((item) => String(item)).filter(Boolean)
