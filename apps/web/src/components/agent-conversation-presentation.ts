@@ -17,7 +17,11 @@ function clean(value: unknown): string {
 }
 
 function normalizeJsonText(value: unknown): string {
-  return String(value ?? "").replace(/\\_/g, "_").trim();
+  return String(value ?? "")
+    .replace(/\\_/g, "_")
+    .replace(/\\"/g, '"')
+    .replace(/\\\\/g, "\\")
+    .trim();
 }
 
 function parseObject(value: string): Record<string, unknown> | null {

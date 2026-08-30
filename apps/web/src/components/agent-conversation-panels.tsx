@@ -625,7 +625,7 @@ function AgentTurnCard({ turn, presentation, L }: { turn: ConversationTurnView; 
         </AdvancedSection>
       ) : null}
       {presentation.toolCalls.length ? (
-        <AdvancedSection title={`${L("generated.tools")} ${presentation.toolCalls.length}`} className="agent-tools compact-advanced">
+        <AdvancedSection title={`${presentation.toolCalls.length} ${L("generated.tools.d0cfd990")}`} className="agent-tools compact-advanced">
           <div className="agent-tool-list">
             {presentation.toolCalls.slice(0, 12).map((call, index) => (
               <div className="agent-tool-row" key={`${turn.id}-tool-${index}`}>
@@ -637,15 +637,18 @@ function AgentTurnCard({ turn, presentation, L }: { turn: ConversationTurnView; 
         </AdvancedSection>
       ) : null}
       {presentation.evidence.length ? (
-        <AdvancedSection title={`${L("generated.evidence")} ${presentation.evidence.length}`} className="agent-evidence compact-advanced">
+        <AdvancedSection title={`${presentation.evidence.length} ${L("generated.evidence")}`} className="agent-evidence compact-advanced">
           <div className="agent-evidence-list">
             {presentation.evidence.slice(0, 12).map((item, index) => {
               const level = cleanText(String(item.level || item.evidence_level || ""));
               const status = cleanText(String(item.status || ""));
               return (
-                <Badge key={`${turn.id}-evidence-${index}`} tone={status.includes("accepted") || status.includes("confirmed") ? "ok" : status.includes("needs") ? "warn" : "neutral"}>
-                  {compact([level, status].filter(Boolean).join(" · "), 54)}
-                </Badge>
+                <span className="agent-evidence-chip" key={`${turn.id}-evidence-${index}`}>
+                  <Badge tone={status.includes("accepted") || status.includes("confirmed") ? "ok" : status.includes("needs") ? "warn" : "neutral"}>
+                    {level || L("generated.evidence")}
+                  </Badge>
+                  <span>{status}</span>
+                </span>
               );
             })}
           </div>
