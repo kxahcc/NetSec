@@ -1,0 +1,144 @@
+"""Workspace state-machine Host runner skeleton (C-2c runtime step 1).
+
+This module is a dry-run scaffold.  It does not yet integrate with the control
+plane, model providers, or tool execution; it only exercises the pure state
+machine loop so the runtime wiring can be added behind the feature flag later.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Callable, Mapping, Sequence
+
+from .workspace_state import (
+    CANDIDATE,
+    VALIDATION_NONE,
+    Channel,
+    WorkspaceState,
+)
+from .workspace_state_engine import (
+    StateSnapshot,
+    apply_model_turn,
+    evaluate_state,
+    required_depth_for,
+)
+from .finalize_gate import apply_finalize_decision
+
+ModelTurnCallback = Callable[[StateSnapshot, WorkspaceState], Mapping[str, Any]]
+ToolCallback = Callable[[Sequence[Any], WorkspaceState], Sequence[Mapping[str, Any]]]
+
+
+@dataclass
+class RunnerOutcome:
+    state: WorkspaceState
+    turns: int = 0
+    finalized: bool = False
+    errors: tuple[str, ...] = ()
+    blockers: tuple[dict[str, Any], ...] = ()
+    tool_results: int = 0
+
+
+def _prefix_and_suffix(ref: str) -> tuple[str, str]:
+    text = str(ref).strip()
+    if ":" not in text:
+        return "", text
+    prefix, suffix = text.split(":", 1)
+    return prefix.strip(), suffix.strip()
+
+
+def _category_for_ref(ref: str) -> str:
+    lowered = ref.lower()
+    for token, category in (
+        ("sqli", "sqli"),
+        ("xss", "xss"),
+        ("command", "command_injection"),
+        ("exec", "command_injection"),
+        ("upload", "upload"),
+        ("lfi", "lfi"),
+        ("file-inclusion", "lfi"),
+        ("fi", "lfi"),
+        ("csrf", "csrf"),
+        ("login", "auth"),
+        ("creds", "auth"),
+        ("auth", "auth"),
+    ):
+        if token in lowered:
+            return category
+    return "other"
+
+
+def build_initial_state(
+    engagement_id: str,
+    definitions: Mapping[str, Any],
+    *,
+    coverage_depth: str = "standard",
+    budget: Mapping[str, Any] | None = None,
+    candidate_refs: Sequence[str] = (),
+    seeded_module_ids: Sequence[str] = (),
+) -> WorkspaceState:
+    state = WorkspaceState(
+        engagement_id=engagement_id,
+        phase="recon",
+        coverage_depth=coverage_depth,
+        budget=dict(budget or {}),
+        seeded_module_ids=[str(item) for item in seeded_module_ids if str(item).strip()],
+    )
+    for ref in candidate_refs:
+        prefix, suffix = _prefix_and_suffix(ref)
+        if not suffix or suffix.lower() == "none":
+            continue
+        category = _category_for_ref(ref)
+        required = required_depth_for(definitions, coverage_depth, category)
+        state.channels[ref] = Channel(
+            channel_id=ref,
+            category=category,
+            target="",
+            status=CANDIDATE,
+            validation_depth=VALIDATION_NONE,
+            required_depth=required,
+            seed_source=prefix or "candidate",
+        )
+    return state
+
+
+class WorkspaceStateMachineRunner:
+    def __init__(self, definitions: Mapping[str, Any]) -> None:
+        self.definitions = definitions
+
+    def run(
+        self,
+        state: WorkspaceState,
+        *,
+        llm_callback: ModelTurnCallback,
+        tool_callback: ToolCallback | None = None,
+        max_turns: int = 48,
+    ) -> RunnerOutcome:
+        errors: list[str] = []
+        blockers: tuple[dict[str, Any], ...] = ()
+        tool_results = 0
+        turns = 0
+        for _ in range(max(1, max_turns)):
+            snapshot = evaluate_state(state, self.definitions)
+            if state.phase == "finalize":
+                break
+            turns += 1
+            try:
+                turn = dict(llm_callback(snapshot, state) or {})
+            except Exception as exc:  # noqa: BLE001 - skeleton must not crash on callback failure
+                errors.append(f"llm_callback failed: {type(exc).__name__}: {exc}")
+                break
+            state, turn_errors, _journal = apply_model_turn(state, turn, self.definitions)
+            errors.extend(turn_errors)
+            if str(turn.get("decision") or "").strip().lower() == "finalize":
+                state, blockers, allowed = apply_finalize_decision(state, turn, self.definitions)
+                if allowed:
+                    return RunnerOutcome(state=state, turns=turns, finalized=True, errors=tuple(errors), blockers=blockers, tool_results=tool_results)
+                continue
+            actions = tuple(turn.get("actions") or ())
+            if actions and tool_callback is not None:
+                try:
+                    tool_callback(actions, state)
+                    tool_results += len(actions)
+                except Exception as exc:  # noqa: BLE001 - dry-run scaffold
+                    errors.append(f"tool_callback failed: {type(exc).__name__}: {exc}")
+        return RunnerOutcome(state=state, turns=turns, finalized=state.phase == "finalize", errors=tuple(errors), blockers=blockers, tool_results=tool_results)
