@@ -1,0 +1,79 @@
+"""Adapters from legacy runtime callables to the new runner callbacks.
+
+C-2c step 3 (interface layer only).  These functions do not import the legacy
+worker runner; they only define the duck-typed contract so the new runner can
+later be wired to the existing provider and tool runtime without duplicating
+their internals.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Callable, Mapping, Sequence
+
+from .workspace_state import WorkspaceState
+from .workspace_state_engine import StateSnapshot
+
+ModelTurnCallback = Callable[[StateSnapshot, WorkspaceState], Mapping[str, Any]]
+ToolCallback = Callable[[Sequence[Any], WorkspaceState], Sequence[Mapping[str, Any]]]
+
+
+def _snapshot_prompt(snapshot: StateSnapshot, state: WorkspaceState) -> str:
+    unadjudicated = snapshot.unadjudicated_channels
+    lines = [
+        "You are the Host deep-test state machine operator.",
+        f"Current phase: {snapshot.phase}",
+        f"Legal next phases: {', '.join(snapshot.legal_next_phases)}",
+        f"Unadjudicated channels: {len(unadjudicated)}",
+        "Respond with one JSON object containing actions/channel_updates/finding_updates/decision.",
+    ]
+    for item in unadjudicated[:20]:
+        lines.append(
+            f"- {item.get('channel_id')} status={item.get('status')} depth={item.get('validation_depth')} required={item.get('required_depth')}"
+        )
+    return chr(10).join(lines)
+
+
+def build_llm_callback(
+    provider: Any,
+    *,
+    provider_meta: Mapping[str, Any] | None = None,
+) -> ModelTurnCallback:
+    """Build a callback that calls ``provider`` and parses a JSON turn."""
+    meta = dict(provider_meta or {})
+
+    def callback(snapshot: StateSnapshot, state: WorkspaceState) -> Mapping[str, Any]:
+        prompt = _snapshot_prompt(snapshot, state)
+        temperature = float(meta.get("temperature", 0.2))
+        response = provider.chat(
+            messages=[{"role": "user", "content": prompt}],
+            tools=None,
+            temperature=temperature,
+            tool_choice="auto",
+        )
+        content = getattr(response, "content", None)
+        if not content:
+            raise ValueError("model response did not contain content")
+        try:
+            parsed = json.loads(str(content))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"model response is not valid JSON: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise ValueError("model response JSON must be an object")
+        return parsed
+
+    return callback
+
+
+def build_tool_callback(tool_executor: Any) -> ToolCallback:
+    """Build a callback that delegates to a duck-typed tool executor.
+
+    ``tool_executor(actions, state)`` must return a sequence of envelope
+    mappings.
+    """
+
+    def callback(actions: Sequence[Any], state: WorkspaceState) -> Sequence[Mapping[str, Any]]:
+        result = tool_executor(actions, state)
+        return tuple(result or ())
+
+    return callback

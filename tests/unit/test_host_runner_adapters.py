@@ -1,0 +1,27 @@
+import json
+
+from netsec_control_plane.workspace_state import WorkspaceState
+from netsec_control_plane.workspace_state_engine import evaluate_state
+from netsec_control_plane.host_runner_adapters import build_llm_callback, build_tool_callback
+
+
+class _FakeProvider:
+    def __init__(self, content):
+        self.content = content
+    def chat(self, **kwargs):
+        return type("Resp", (), {"content": self.content})
+
+
+def test_build_llm_callback_parses_json():
+    state = WorkspaceState(engagement_id="eng_1", phase="recon")
+    snapshot = evaluate_state(state, {"legal_phase_transitions": {}})
+    callback = build_llm_callback(_FakeProvider(json.dumps({"decision": "continue"})))
+    turn = callback(snapshot, state)
+    assert turn == {"decision": "continue"}
+
+
+def test_build_tool_callback_delegates():
+    state = WorkspaceState(engagement_id="eng_1")
+    callback = build_tool_callback(lambda actions, state: [{"evidence_id": "ev_1", "tool_id": actions[0]}])
+    envelopes = callback(["curl"], state)
+    assert envelopes == ({"evidence_id": "ev_1", "tool_id": "curl"},)
