@@ -155,6 +155,8 @@ def apply_model_turn(
             evidence_refs=normalized["evidence_refs"],
             reason=normalized["reason"],
             validation_depth=normalized.get("validation_depth"),
+            category=normalized.get("category"),
+            target=normalized.get("target"),
         )
         if error:
             errors.append(f"channel {channel_id!r} transition rejected: {error}")
@@ -168,6 +170,10 @@ def apply_model_turn(
                 "validation_depth": updated.validation_depth,
                 "evidence_refs": normalized["evidence_refs"],
                 "reason": normalized["reason"],
+                "title": normalized.get("title") or "",
+                "category": updated.category,
+                "target": updated.target,
+                "level": normalized.get("level") or "",
             }
         )
 
@@ -188,6 +194,10 @@ def apply_model_turn(
             "status": status,
             "evidence_refs": normalized["evidence_refs"],
             "validation_depth": normalized.get("validation_depth") or VALIDATION_NONE,
+            "title": normalized.get("title") or "",
+            "category": normalized.get("category") or "",
+            "target": normalized.get("target") or "",
+            "level": normalized.get("level") or "",
         }
         journal.append(
             {
@@ -196,6 +206,10 @@ def apply_model_turn(
                 "status": status,
                 "validation_depth": normalized.get("validation_depth") or VALIDATION_NONE,
                 "evidence_refs": normalized["evidence_refs"],
+                "title": normalized.get("title") or "",
+                "category": normalized.get("category") or "",
+                "target": normalized.get("target") or "",
+                "level": normalized.get("level") or "",
             }
         )
 

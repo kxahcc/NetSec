@@ -63,15 +63,52 @@ function parseStructuredAgentSummary(value: string): string {
   if (!trimmed) return "";
   const fencedMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
   const candidate = fencedMatch?.[1]?.trim() || trimmed;
-  if (!candidate.startsWith("{") || !candidate.endsWith("}")) return "";
   try {
     const payload = JSON.parse(candidate) as Record<string, unknown>;
+    if (Array.isArray(payload)) {
+      const pieces: string[] = [];
+      for (const item of payload) {
+        const record = item && typeof item === "object" ? item as Record<string, unknown> : {};
+        for (const key of ["summary", "thought_summary", "chosen_action", "next_action", "content", "text"]) {
+          const field = record[key];
+          if (typeof field === "string" && field.trim()) {
+            pieces.push(field.trim());
+            break;
+          }
+        }
+      }
+      return pieces.join("\n").trim();
+    }
     for (const key of ["summary", "thought_summary", "chosen_action", "next_action"]) {
       const field = payload[key];
       if (typeof field === "string" && field.trim()) return field.trim();
     }
   } catch {
     return "";
+  }
+  return "";
+}
+
+function modelContentText(content: unknown): string {
+  if (typeof content === "string") return cleanText(content);
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === "string") return cleanText(part);
+        if (part && typeof part === "object") {
+          const record = part as Record<string, unknown>;
+          if (typeof record.text === "string" && record.text.trim()) return cleanText(record.text);
+          if (typeof record.content === "string" && record.content.trim()) return cleanText(record.content);
+        }
+        return "";
+      })
+      .filter(Boolean)
+      .join("\n");
+  }
+  if (content && typeof content === "object") {
+    const record = content as Record<string, unknown>;
+    if (typeof record.text === "string") return cleanText(record.text);
+    if (typeof record.content === "string") return cleanText(record.content);
   }
   return "";
 }
@@ -85,7 +122,6 @@ function parseAgentFinalPayload(value: string): Record<string, unknown> | null {
   const trimmed = String(value || "").trim();
   const fencedMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
   const candidate = fencedMatch?.[1]?.trim() || trimmed;
-  if (!candidate.startsWith("{") || !candidate.endsWith("}")) return null;
   try {
     const parsed = JSON.parse(candidate) as Record<string, unknown>;
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
@@ -915,7 +951,7 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
     ? L("generated.agentExecutionSummary")
     : agentSummaryLabel(structuredSummary || rawSummary || L("generated.toolObservationRecorded.5ac83d9f"), L);
   const llmMessage = turn.llm_message && typeof turn.llm_message === "object" ? turn.llm_message : {};
-  const rawModelText = cleanText(String(llmMessage.content || ""));
+  const rawModelText = modelContentText(llmMessage.content);
   const repairActions = turn.repair_actions ?? [];
   const evidenceJudgements = turn.evidence_judgements ?? [];
   const finalPayload = parseAgentFinalPayload(rawModelText);

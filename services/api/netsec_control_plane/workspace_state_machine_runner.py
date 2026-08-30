@@ -173,6 +173,10 @@ def _workspace_event(entry: Mapping[str, Any]) -> dict[str, Any]:
         "validation_depth": entry.get("validation_depth"),
         "evidence_refs": list(entry.get("evidence_refs") or ()),
         "reason": str(entry.get("reason") or ""),
+        "title": str(entry.get("title") or ""),
+        "category": str(entry.get("category") or ""),
+        "target": str(entry.get("target") or ""),
+        "level": str(entry.get("level") or ""),
     }
     if kind == "finding":
         payload["finding_id"] = entity_id

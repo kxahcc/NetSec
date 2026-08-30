@@ -194,12 +194,22 @@ def register_engagement_report_routes(
         active_store.get_engagement(engagement_id)
         assessment = active_store.get_web_assessment(engagement_id)
         host_events = active_store.list_events(engagement_id)
+        evidence_refs = collect_evidence_refs(
+            assessment_refs=assessment.evidence_refs if assessment else (),
+            host_events=host_events,
+        )
+        if getattr(active_store, "workspace_event_projector", None) is not None:
+            from .workspace_state_engine import build_workspace_state_from_events
+            from .workspace_reporting import workspace_evidence_refs
+
+            state = build_workspace_state_from_events(
+                engagement_id,
+                [event.model_dump(mode="json") for event in host_events],
+            )
+            evidence_refs = tuple((*evidence_refs, *workspace_evidence_refs(state)))
         return EvidenceListResponse(
             engagement_id=engagement_id,
-            evidence_refs=collect_evidence_refs(
-                assessment_refs=assessment.evidence_refs if assessment else (),
-                host_events=host_events,
-            ),
+            evidence_refs=evidence_refs,
         )
     @app.get("/engagements/{engagement_id}/evidence:material-index")
     def evidence_material_index(engagement_id: str) -> dict[str, Any]:

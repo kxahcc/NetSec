@@ -91,6 +91,31 @@ def _dedupe_strings(values: Any) -> list[str]:
     return dedupe_strings(values, none_as_string=True)
 
 
+def _merge_host_validation_findings(
+    legacy: tuple[dict[str, Any], ...],
+    workspace: tuple[dict[str, Any], ...],
+) -> tuple[dict[str, Any], ...]:
+    """Merge workspace validation rows behind legacy rows without changing shape.
+
+    ``_vulnerability_findings_section`` already dedupes at render time, so here
+    we only keep the count stable enough for metrics while preserving row order.
+    """
+    seen: set[tuple[str, str, str, str]] = set()
+    ordered: list[dict[str, Any]] = []
+    for row in (*legacy, *workspace):
+        key = (
+            str(row.get("finding_id") or row.get("title") or "").strip().lower(),
+            str(row.get("category") or "").strip().lower(),
+            str(row.get("target") or "").strip().lower(),
+            str((row.get("proof_refs") or [""])[0]).strip().lower(),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        ordered.append(row)
+    return tuple(ordered)
+
+
 def build_engagement_report(
     *,
     engagement: EngagementRecord,
@@ -109,6 +134,7 @@ def build_engagement_report(
     mission_id: str = "",
     conversation_id: str = "",
     mission_title: str = "",
+    workspace_validation_findings: tuple[dict[str, Any], ...] = (),
 ) -> EngagementReportResponse:
     flow = flow_state.model_dump(mode="json")
     generated_at = datetime.now(timezone.utc)
@@ -124,6 +150,11 @@ def build_engagement_report(
         _host_validation_findings(events),
         collect_signal_findings(events),
     )
+    if workspace_validation_findings:
+        host_validation_findings = _merge_host_validation_findings(
+            host_validation_findings,
+            workspace_validation_findings,
+        )
     # Backfill empty targets on confirmed host findings from their bound tool
     # evidence URLs, so candidate/confirmed dedupe by (category family, URL)
     # works even when the model ref id carries no target.

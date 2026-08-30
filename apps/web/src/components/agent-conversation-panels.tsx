@@ -638,7 +638,7 @@ export function ConversationBubble({ turn, L }: { turn: ConversationTurnView; L:
       {turn.details}
       {turn.rawBody ? (
         <AdvancedSection title={L("generated.technicalDetail")} className="conversation-raw-detail compact-advanced">
-          <MarkdownLite text={turn.rawBody} />
+          <pre className="command-card conversation-raw-payload">{turn.rawBody}</pre>
         </AdvancedSection>
       ) : null}
     </div>
@@ -677,4 +677,3 @@ export function MarkdownLite({ text }: { text: string }) {
     </div>
   );
 }
-

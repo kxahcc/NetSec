@@ -85,7 +85,7 @@ _STATUS_ALIASES: Mapping[str, str] = {
 # Known entity-update fields (for the strict-but-tolerant contract parser).
 _KNOWN_FIELDS: frozenset[str] = frozenset({
     "channel_id", "finding_id", "hypothesis_id", "status", "evidence_refs",
-    "reason", "level", "category", "target", "validation_depth",
+    "reason", "level", "category", "target", "validation_depth", "title",
 })
 
 
@@ -172,6 +172,8 @@ def apply_channel_transition(
     evidence_refs: Sequence[str] = (),
     reason: str = "",
     validation_depth: str | None = None,
+    category: str | None = None,
+    target: str | None = None,
 ) -> tuple[Channel | None, str | None]:
     """Return the channel after a validated transition, or an error."""
     canonical, error = validate_transition(
@@ -191,8 +193,8 @@ def apply_channel_transition(
         next_depth = canonical_depth
     updated = Channel(
         channel_id=channel.channel_id,
-        category=channel.category,
-        target=channel.target,
+        category=category if category is not None else channel.category,
+        target=target if target is not None else channel.target,
         status=canonical or channel.status,
         evidence_refs=list(evidence_refs) if evidence_refs else list(channel.evidence_refs),
         degraded_reason=reason if canonical == DEGRADED else channel.degraded_reason,
@@ -257,6 +259,8 @@ def apply_event(state: WorkspaceState, event: Mapping[str, Any]) -> WorkspaceSta
         if ch_id not in new_state.channels and norm["status"] == CANDIDATE:
             new_state.channels[ch_id] = Channel(
                 channel_id=ch_id,
+                category=norm.get("category") or "",
+                target=norm.get("target") or "",
                 status=CANDIDATE,
                 evidence_refs=norm["evidence_refs"],
                 validation_depth=norm.get("validation_depth") or VALIDATION_NONE,
@@ -269,6 +273,8 @@ def apply_event(state: WorkspaceState, event: Mapping[str, Any]) -> WorkspaceSta
                 evidence_refs=norm["evidence_refs"],
                 reason=norm["reason"],
                 validation_depth=norm.get("validation_depth"),
+                category=norm.get("category"),
+                target=norm.get("target"),
             )
             if err:
                 return new_state
@@ -283,6 +289,10 @@ def apply_event(state: WorkspaceState, event: Mapping[str, Any]) -> WorkspaceSta
                 "status": norm["status"],
                 "evidence_refs": norm["evidence_refs"],
                 "validation_depth": norm.get("validation_depth") or VALIDATION_NONE,
+                "title": norm.get("title") or "",
+                "category": norm.get("category") or "",
+                "target": norm.get("target") or "",
+                "level": norm.get("level") or "",
             }
     elif event_type == "workspace.finalized":
         new_state.phase = "finalize"
@@ -349,6 +359,14 @@ def normalize_channel_update(raw: Any) -> tuple[dict[str, Any] | None, str | Non
         return None, f"unknown status {item.get('status')!r}"
 
     normalized: dict[str, Any] = {"id": entity_id, "status": status}
+    if item.get("title") is not None:
+        normalized["title"] = str(item.get("title") or "").strip()
+    if item.get("category") is not None:
+        normalized["category"] = str(item.get("category") or "").strip()
+    if item.get("target") is not None:
+        normalized["target"] = str(item.get("target") or "").strip()
+    if item.get("level") is not None:
+        normalized["level"] = str(item.get("level") or "").strip()
     normalized["evidence_refs"] = [
         str(r) for r in (item.get("evidence_refs") or ()) if str(r).strip()
     ]

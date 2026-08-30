@@ -609,9 +609,17 @@ def _run_claimed_task_impl(
         )
         workspace_tools = tuple(native_tool_runtime_model_tools(include_knowledge=True))
         def _workspace_event_callback(events):
+            items = []
+            for event in events:
+                item = dict(event)
+                item["run_id"] = str(task.get("host_run_id") or task.get("run_id") or "")
+                item["mission_id"] = str(task.get("mission_id") or "")
+                item["conversation_id"] = str(task.get("conversation_id") or "")
+                item["graph_run_id"] = str(task.get("graph_run_id") or "")
+                items.append(item)
             client.post_json(
                 f"/engagements/{engagement}/workspace-events:append",
-                {"events": list(events)},
+                {"events": items},
             )
 
         outcome = run_host_state_machine(
