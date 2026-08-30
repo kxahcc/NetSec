@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Bubble } from "@ant-design/x";
 
 import { useI18n } from "../i18n";
-import { Button, Form, Select, Space } from "antd";
+import { Button, Form, Select, Space, Typography } from "antd";
 
 import { Badge, Empty } from "./ui";
 import { AdvancedSection } from "./product-workspace";
@@ -24,8 +24,12 @@ import {
   toneLabel,
   toolCommand,
   toolName,
+  toolInputSummary,
+  toolOutputSummary,
+  toolStatus,
   type ConversationTurnView,
 } from "./agent-conversation-utils";
+import type { AgentTurnPresentation } from "./agent-conversation-presentation";
 import { actionStatusTone, compact, runtimeTaskTone } from "../ui-format";
 import type {
   AgentActionCandidate,
@@ -605,6 +609,64 @@ export function OperatorDecisionPanel({
   );
 }
 
+function AgentTurnCard({ turn, presentation, L }: { turn: ConversationTurnView; presentation: AgentTurnPresentation; L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string }) {
+  return (
+    <div className="agent-turn-card">
+      {presentation.narrative ? <MarkdownLite text={presentation.narrative} /> : null}
+      {presentation.intent ? (
+        <div className="agent-intent-line">
+          <Typography.Text strong>{L("generated.agentIntent")}</Typography.Text>
+          <Typography.Text>{presentation.intent}</Typography.Text>
+        </div>
+      ) : null}
+      {presentation.thinking ? (
+        <AdvancedSection title={L("generated.modelThinking")} className="agent-thinking compact-advanced">
+          <Typography.Paragraph style={{ whiteSpace: "pre-wrap", marginBlock: 0 }}>{presentation.thinking}</Typography.Paragraph>
+        </AdvancedSection>
+      ) : null}
+      {presentation.toolCalls.length ? (
+        <AdvancedSection title={`${L("generated.tools")} ${presentation.toolCalls.length}`} className="agent-tools compact-advanced">
+          <div className="agent-tool-list">
+            {presentation.toolCalls.slice(0, 12).map((call, index) => (
+              <div className="agent-tool-row" key={`${turn.id}-tool-${index}`}>
+                <Badge tone={toolStatus(call) === "failed" ? "warn" : "neutral"}>{toolName(call) || L("generated.tool")}</Badge>
+                <span>{compact(toolInputSummary(call) || toolOutputSummary(call) || toolCommand(call) || "", 84)}</span>
+              </div>
+            ))}
+          </div>
+        </AdvancedSection>
+      ) : null}
+      {presentation.evidence.length ? (
+        <AdvancedSection title={`${L("generated.evidence")} ${presentation.evidence.length}`} className="agent-evidence compact-advanced">
+          <div className="agent-evidence-list">
+            {presentation.evidence.slice(0, 12).map((item, index) => {
+              const level = cleanText(String(item.level || item.evidence_level || ""));
+              const status = cleanText(String(item.status || ""));
+              return (
+                <Badge key={`${turn.id}-evidence-${index}`} tone={status.includes("accepted") || status.includes("confirmed") ? "ok" : status.includes("needs") ? "warn" : "neutral"}>
+                  {compact([level, status].filter(Boolean).join(" · "), 54)}
+                </Badge>
+              );
+            })}
+          </div>
+        </AdvancedSection>
+      ) : null}
+      {presentation.repairs.length ? (
+        <AdvancedSection title={L("generated.repairActions")} className="agent-repairs compact-advanced">
+          <ul className="agent-repair-list">
+            {presentation.repairs.slice(0, 8).map((action, index) => <li key={`${turn.id}-repair-${index}`}>{compact(action, 96)}</li>)}
+          </ul>
+        </AdvancedSection>
+      ) : null}
+      {presentation.rawPayload ? (
+        <AdvancedSection title={L("generated.technicalDetail")} className="agent-raw compact-advanced">
+          <pre className="command-card conversation-raw-payload">{presentation.rawPayload}</pre>
+        </AdvancedSection>
+      ) : null}
+    </div>
+  );
+}
+
 export function ConversationBubble({ turn, L }: { turn: ConversationTurnView; L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string }) {
   const header = (
     <div className="bubble-head">
@@ -624,22 +686,30 @@ export function ConversationBubble({ turn, L }: { turn: ConversationTurnView; L:
   );
   const content = (
     <div className="bubble-content">
-      <MarkdownLite text={turn.body} />
-      {turn.command ? <pre className="command-card">{turn.command}</pre> : null}
-      {turn.refs?.length ? (
-        <div className="reference-row">
-          {turn.refs.slice(0, 6).map((ref) => (
-            <Badge key={ref} tone="neutral">
-              {compact(ref, 28)}
-            </Badge>
-          ))}
-        </div>
-      ) : null}
-      {turn.details}
-      {turn.rawBody ? (
-        <AdvancedSection title={L("generated.technicalDetail")} className="conversation-raw-detail compact-advanced">
-          <pre className="command-card conversation-raw-payload">{turn.rawBody}</pre>
-        </AdvancedSection>
+      {turn.presentation ? (
+        <AgentTurnCard turn={turn} presentation={turn.presentation} L={L} />
+      ) : (
+        <MarkdownLite text={turn.body} />
+      )}
+      {!turn.presentation ? (
+        <>
+          {turn.command ? <pre className="command-card">{turn.command}</pre> : null}
+          {turn.refs?.length ? (
+            <div className="reference-row">
+              {turn.refs.slice(0, 6).map((ref) => (
+                <Badge key={ref} tone="neutral">
+                  {compact(ref, 28)}
+                </Badge>
+              ))}
+            </div>
+          ) : null}
+          {turn.details}
+          {turn.rawBody ? (
+            <AdvancedSection title={L("generated.technicalDetail")} className="conversation-raw-detail compact-advanced">
+              <pre className="command-card conversation-raw-payload">{turn.rawBody}</pre>
+            </AdvancedSection>
+          ) : null}
+        </>
       ) : null}
     </div>
   );

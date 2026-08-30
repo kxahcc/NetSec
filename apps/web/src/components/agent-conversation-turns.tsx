@@ -29,6 +29,7 @@ import {
   toolStatus,
 } from "./agent-conversation-labels";
 import { normalizeAgentTurnPresentation } from "./agent-conversation-presentation";
+import type { AgentTurnPresentation } from "./agent-conversation-presentation";
 import type {
   ActionRequest,
   AgentEvent,
@@ -57,6 +58,7 @@ export type ConversationTurnView = {
   refs?: string[];
   details?: ReactNode;
   rawBody?: string;
+  presentation?: AgentTurnPresentation;
 };
 
 function parseStructuredAgentSummary(value: string): string {
@@ -1086,6 +1088,7 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
     ].filter(Boolean),
     refs: turn.evidence_ref_ids.slice(0, 4),
     rawBody: presentation.rawPayload ? rawSummary : undefined,
+    presentation,
     details: isFinalContract && (findingTitles.length || discoveryValues.length || surfaceUrls.length) ? (
       <div className="tool-turn-details">
         {thoughtBlock}
