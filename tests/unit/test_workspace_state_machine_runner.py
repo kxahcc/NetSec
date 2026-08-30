@@ -28,6 +28,18 @@ def test_build_initial_state_seeds_candidate_channels():
     assert state.channels["candidate:sql-module-sqli"].required_depth == "l4_control"
 
 
+def test_build_initial_state_seeds_attack_channels_with_targets():
+    state = build_initial_state(
+        "eng_1",
+        DEFS,
+        coverage_depth="standard",
+        seeded_channels=[{"finding_id": "candidate:observed-setup", "category": "access_control", "url": "/setup.php", "source": "observed_surface"}],
+    )
+    channel = state.channels["candidate:observed-setup"]
+    assert channel.category == "access_control"
+    assert channel.target == "/setup.php"
+
+
 def test_runner_finalizes_after_model_confirms_channels():
     runner = WorkspaceStateMachineRunner(DEFS)
     state = build_initial_state("eng_1", DEFS, candidate_refs=["candidate:sqli"])

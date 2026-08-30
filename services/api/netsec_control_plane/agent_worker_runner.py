@@ -600,12 +600,25 @@ def _run_claimed_task_impl(
             for item in (claimed_metadata.get(key) or ())
             if str(item).strip()
         ))
+        context_refs = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
+        state_refs = context_refs.get("state_refs") if isinstance(context_refs.get("state_refs"), dict) else {}
+        candidate_refs = tuple(dict.fromkeys((
+            *candidate_refs,
+            *(str(item) for key in ("hypothesis_refs", "l3_candidate_refs", "work_order_refs") for item in (state_refs.get(key) or ()) if str(item).strip()),
+        )))
+        attack_channels = context_refs.get("attack_channels") if isinstance(context_refs.get("attack_channels"), list) else []
+        seeded_channels = tuple(
+            channel
+            for channel in attack_channels
+            if isinstance(channel, dict) and str(channel.get("finding_id") or channel.get("channel_id") or "").strip()
+        )
         initial_state = build_initial_state(
             config.engagement_id,
             definitions,
             coverage_depth="standard",
             budget={},
             candidate_refs=candidate_refs,
+            seeded_channels=seeded_channels,
         )
         workspace_tools = list(native_tool_runtime_model_tools(include_knowledge=True))
         workspace_tools.extend(_direct_model_tools(envelope=envelope, registry=runtime.registry, cap=64))

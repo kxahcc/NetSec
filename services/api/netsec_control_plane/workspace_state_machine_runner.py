@@ -77,6 +77,7 @@ def build_initial_state(
     budget: Mapping[str, Any] | None = None,
     candidate_refs: Sequence[str] = (),
     seeded_module_ids: Sequence[str] = (),
+    seeded_channels: Sequence[Mapping[str, Any]] = (),
 ) -> WorkspaceState:
     state = WorkspaceState(
         engagement_id=engagement_id,
@@ -99,6 +100,41 @@ def build_initial_state(
             validation_depth=VALIDATION_NONE,
             required_depth=required,
             seed_source=prefix or "candidate",
+        )
+    for spec in seeded_channels:
+        if not isinstance(spec, Mapping):
+            continue
+        channel_id = str(
+            spec.get("finding_id") or spec.get("channel_id") or spec.get("id") or ""
+        ).strip()
+        if not channel_id:
+            continue
+        category = str(spec.get("category") or _category_for_ref(channel_id)).strip()
+        target = str(spec.get("url") or spec.get("target") or "").strip()
+        required = required_depth_for(definitions, coverage_depth, category)
+        if channel_id in state.channels:
+            channel = state.channels[channel_id]
+            state.channels[channel_id] = Channel(
+                channel_id=channel.channel_id,
+                category=category or channel.category,
+                target=target or channel.target,
+                status=channel.status,
+                evidence_refs=channel.evidence_refs,
+                validation_depth=channel.validation_depth,
+                required_depth=required,
+                seed_source=str(spec.get("source") or channel.seed_source or "handoff"),
+                attempt_count=channel.attempt_count,
+                last_error=channel.last_error,
+            )
+            continue
+        state.channels[channel_id] = Channel(
+            channel_id=channel_id,
+            category=category,
+            target=target,
+            status=CANDIDATE,
+            validation_depth=VALIDATION_NONE,
+            required_depth=required,
+            seed_source=str(spec.get("source") or "handoff"),
         )
     return state
 
@@ -142,6 +178,9 @@ class WorkspaceStateMachineRunner:
                         "decision": str(turn.get("decision") or ""),
                         "phase": state.phase,
                         "errors": list(turn_errors),
+                        "action_count": len(turn.get("actions") or ()),
+                        "channel_update_count": len(turn.get("channel_updates") or ()),
+                        "finding_update_count": len(turn.get("finding_updates") or ()),
                     },
                 }]
                 events.extend(_workspace_event(item) for item in journal)
