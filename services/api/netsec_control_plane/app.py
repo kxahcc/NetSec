@@ -323,6 +323,7 @@ from .stage2_readiness import (
 from .sql_store import create_control_plane_store
 from .store import ControlPlaneStore
 from .workspace_live_projector import project_event as workspace_event_projector
+from .workspace_live_projector import project_signal_findings as workspace_signal_projector
 from .tool_capabilities import (
     build_agent_tool_catalog,
 )
@@ -990,6 +991,7 @@ def create_app(
     active_store = store or create_control_plane_store(active_settings.database_url)
     if active_settings.host_state_machine_enabled:
         setattr(active_store, "workspace_event_projector", workspace_event_projector)
+        setattr(active_store, "workspace_signal_projector", workspace_signal_projector)
     # Per-app-instance view caches: module-level caches leak responses between
     # independently constructed apps (unit tests, embedded daemons, workers).
     conversations_view_cache = _AppScopedViewCache(max_age_seconds=10.0)

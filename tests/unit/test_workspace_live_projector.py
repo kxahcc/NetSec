@@ -1,4 +1,4 @@
-from netsec_control_plane.workspace_live_projector import project_event
+from netsec_control_plane.workspace_live_projector import project_event, project_signal_findings
 
 
 def _event(payload):
@@ -42,3 +42,21 @@ def test_ignores_non_source_event():
 def test_skips_none_ref():
     events = project_event(_event({"metadata": {"l4_control_refs": ["none"]}, "evidence_ref_ids": []}))
     assert events == ()
+
+
+class _Event:
+    def __init__(self, payload):
+        self.payload = payload
+
+
+def test_project_signal_findings_uses_deterministic_signal_pipeline():
+    event = _Event({
+        "tool_result_envelopes": [{
+            "evidence_refs": [{"evidence_id": "ev_signal_1"}],
+            "summary": "phpinfo confirmed",
+            "request_arguments": {"url": "http://target/phpinfo.php"},
+            "command": ["capability-probe", "phpinfo", "http://target/phpinfo.php"],
+        }]
+    })
+    events = project_signal_findings([event])
+    assert any(item["payload"].get("finding_id") == "evidence_signal:phpinfo" for item in events)

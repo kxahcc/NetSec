@@ -1191,12 +1191,17 @@ class SqlControlPlaneStore:
         graph.
         """
         projector = getattr(self, "workspace_event_projector", None)
-        if projector is None:
+        signal_projector = getattr(self, "workspace_signal_projector", None)
+        if projector is None and signal_projector is None:
             return
-        if str(event.event_type or "") != "agent_runtime.tool_loop_turn_recorded":
-            return
+        event_type = str(event.event_type or "")
         try:
-            derived = projector(event.model_dump(mode="json"))
+            if event_type == "agent_runtime.tool_loop_turn_recorded" and projector is not None:
+                derived = projector(event.model_dump(mode="json"))
+            elif event_type == "agent_runtime.capability_probe_executed" and signal_projector is not None:
+                derived = signal_projector((event,))
+            else:
+                return
         except Exception:  # noqa: BLE001 - projection is best-effort, never fails the source event
             return
         for item in derived or ():

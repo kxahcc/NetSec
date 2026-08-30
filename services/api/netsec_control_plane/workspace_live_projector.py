@@ -14,7 +14,9 @@ the old graph.  It is feature-gated and produces only additive
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
+
+from .evidence_signals import collect_signal_findings
 
 # Prefix -> (entity status, validation depth)
 _CONFIRMED_PREFIXES: dict[str, tuple[str, str]] = {
@@ -134,4 +136,24 @@ def project_events(events: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any],
     out: list[dict[str, Any]] = []
     for event in events:
         out.extend(project_event(event))
+    return tuple(out)
+
+
+def project_signal_findings(events: Iterable[Any]) -> tuple[dict[str, Any], ...]:
+    """Project deterministic evidence-signal findings into workspace events."""
+    out: list[dict[str, Any]] = []
+    for finding in collect_signal_findings(events):
+        finding_id = str(finding.get("finding_id") or "")
+        if not finding_id:
+            continue
+        evidence_refs = [str(item) for item in (finding.get("evidence_ids") or ()) if str(item).strip() and str(item).strip().lower() != "none"]
+        payload = {
+            "finding_id": finding_id,
+            "status": "confirmed",
+            "validation_depth": "evidence_only",
+            "evidence_refs": evidence_refs,
+            "reason": "deterministic signal confirmed",
+        }
+        out.append({"event_type": "workspace.finding_promoted", "payload": dict(payload)})
+        out.append({"event_type": "workspace.channel_updated", "payload": {"channel_id": finding_id, **payload}})
     return tuple(out)
