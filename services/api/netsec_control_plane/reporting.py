@@ -1136,6 +1136,29 @@ def _report_command(value: Any) -> str:
     return " ".join(text.split())[:600]
 
 
+def _is_generic_observation(value: str) -> bool:
+    """Detect the minimal 'tool observation for target' fallback from workspace evidence."""
+    text = str(value or "").strip().lower()
+    return bool(text) and (" observation" in text)
+
+
+def _host_description(row: dict[str, Any], response_language: ResponseLanguage) -> str:
+    """Human-readable description when the evidence summary is only a tool observation."""
+    target = str(row.get("target") or "").strip() or "unknown"
+    method = str(row.get("method") or "").strip()
+    category = str(row.get("category") or "")
+    title = str(row.get("title") or "").strip()
+    if response_language == "zh-CN":
+        label = _zh_category_label(category)
+        if label == category or not label:
+            label = title or "安全发现"
+        suffix = f"（通过 {method} 验证）" if method else ""
+        return f"目标 {target} 存在{label}{suffix}。"
+    label = title or category or "Security finding"
+    suffix = f" via {method}" if method else ""
+    return f"{label} identified on target {target}{suffix}."
+
+
 def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) -> dict[str, Any]:
     category = str(row.get("category") or "")
     channel = str(row.get("channel") or "")
@@ -1147,6 +1170,9 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
     }
     cvss_score, cvss_vector = _cvss_reference_for_category(category, str(row.get("risk_level") or "info"))
     test_tool = tool_map.get(channel, "Host 验证")
+    description = _report_description(row.get("summary"))
+    if _is_generic_observation(description):
+        description = _host_description(row, response_language)
     return {
         "finding_id": str(row.get("finding_id") or ""),
         "title": str(row.get("title") or ""),
@@ -1160,7 +1186,7 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
         "target": str(row.get("target") or ""),
         "param": str(row.get("param") or ""),
         "method": str(row.get("method") or ""),
-        "description": _report_description(row.get("summary")) or _impact_for_category(category, response_language),
+        "description": description,
         "impact": _impact_for_category(category, response_language),
         "poc": _report_command(row.get("poc")),
         "repro": _report_command(row.get("repro")),
