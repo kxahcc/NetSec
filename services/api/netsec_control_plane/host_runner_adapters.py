@@ -64,7 +64,7 @@ def build_llm_callback(
         temperature = float(meta.get("temperature", 0.2))
         response = provider.chat(
             messages=[{"role": "user", "content": prompt}],
-            tools=list(tools) if tools else None,
+            tools=None,
             temperature=temperature,
             tool_choice="auto",
         )
