@@ -1052,7 +1052,7 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
         : L("generated.toolExecutionTurn", { value1: turn.turn_index }),
     tone: runtimeTaskTone(turn.status),
     body: [
-      conclusionText || visibleModelText,
+      presentation.narrative || presentation.thinking || conclusionText,
       resultCounts ? `${L("generated.agentResultSummary")}: ${resultCounts}` : "",
       chosenActionText ? `${L("generated.agentIntent")}: ${chosenActionText}` : "",
       finalNextAction || nextAction ? `${L("generated.next")}: ${finalNextAction || nextAction}` : "",
