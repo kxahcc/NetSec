@@ -3,6 +3,8 @@ import { Bubble } from "@ant-design/x";
 
 import { useI18n } from "../i18n";
 import { Button, Form, Select, Space, Typography } from "antd";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 import { Badge, Empty } from "./ui";
 import { AdvancedSection } from "./product-workspace";
@@ -612,7 +614,11 @@ export function OperatorDecisionPanel({
 function AgentTurnCard({ turn, presentation, L }: { turn: ConversationTurnView; presentation: AgentTurnPresentation; L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string }) {
   return (
     <div className="agent-turn-card">
-      {presentation.narrative ? <MarkdownLite text={presentation.narrative} /> : null}
+      {presentation.narrative ? (
+        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+          {presentation.narrative}
+        </ReactMarkdown>
+      ) : null}
       {presentation.intent ? (
         <div className="agent-intent-line">
           <Typography.Text strong>{L("generated.agentIntent")}</Typography.Text>

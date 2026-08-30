@@ -52,6 +52,10 @@ function parseCandidate(value: unknown): { narrative: string; payload: Record<st
     if (embedded) {
       return { narrative: clean(text.slice(0, start)), payload: embedded };
     }
+    // Even when the embedded object cannot be parsed, never leak the JSON tail
+    // into the user-facing narrative.
+    const narrative = clean(text.slice(0, start).replace(/\s*(?:```json|json|```)?\s*$/i, ""));
+    return { narrative, payload: null };
   }
   return { narrative: text, payload: null };
 }
