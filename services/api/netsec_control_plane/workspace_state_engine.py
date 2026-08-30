@@ -166,6 +166,7 @@ def apply_model_turn(
                 "entity_id": channel_id,
                 "status": updated.status,
                 "validation_depth": updated.validation_depth,
+                "evidence_refs": normalized["evidence_refs"],
                 "reason": normalized["reason"],
             }
         )
@@ -194,6 +195,7 @@ def apply_model_turn(
                 "entity_id": finding_id,
                 "status": status,
                 "validation_depth": normalized.get("validation_depth") or VALIDATION_NONE,
+                "evidence_refs": normalized["evidence_refs"],
             }
         )
 

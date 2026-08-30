@@ -608,6 +608,12 @@ def _run_claimed_task_impl(
             candidate_refs=candidate_refs,
         )
         workspace_tools = tuple(native_tool_runtime_model_tools(include_knowledge=True))
+        def _workspace_event_callback(events):
+            client.post_json(
+                f"/engagements/{engagement}/workspace-events:append",
+                {"events": list(events)},
+            )
+
         outcome = run_host_state_machine(
             provider,
             runtime,
@@ -618,6 +624,7 @@ def _run_claimed_task_impl(
                 str(envelope.get(key) or "") for key in ("objective", "task_prompt") if str(envelope.get(key) or "")
             ),
             tools=workspace_tools,
+            event_callback=_workspace_event_callback,
             max_turns=max(1, config.max_turns_per_task),
         )
         return AgentWorkerTaskSummary(

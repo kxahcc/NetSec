@@ -27,6 +27,7 @@ from .evidence_promotion import record_tool_envelopes
 
 ModelTurnCallback = Callable[[StateSnapshot, WorkspaceState], Mapping[str, Any]]
 ToolCallback = Callable[[Sequence[Any], WorkspaceState], Sequence[Mapping[str, Any]]]
+EventCallback = Callable[[Sequence[Mapping[str, Any]]], None]
 
 
 @dataclass
@@ -112,6 +113,7 @@ class WorkspaceStateMachineRunner:
         *,
         llm_callback: ModelTurnCallback,
         tool_callback: ToolCallback | None = None,
+        event_callback: EventCallback | None = None,
         max_turns: int = 48,
     ) -> RunnerOutcome:
         errors: list[str] = []
@@ -128,8 +130,10 @@ class WorkspaceStateMachineRunner:
             except Exception as exc:  # noqa: BLE001 - skeleton must not crash on callback failure
                 errors.append(f"llm_callback failed: {type(exc).__name__}: {exc}")
                 break
-            state, turn_errors, _journal = apply_model_turn(state, turn, self.definitions)
+            state, turn_errors, journal = apply_model_turn(state, turn, self.definitions)
             errors.extend(turn_errors)
+            if event_callback is not None and journal:
+                event_callback(tuple(_workspace_event(item) for item in journal))
             if str(turn.get("decision") or "").strip().lower() == "finalize":
                 state, blockers, allowed = apply_finalize_decision(state, turn, self.definitions)
                 if allowed:
@@ -144,3 +148,19 @@ class WorkspaceStateMachineRunner:
                 except Exception as exc:  # noqa: BLE001 - dry-run scaffold
                     errors.append(f"tool_callback failed: {type(exc).__name__}: {exc}")
         return RunnerOutcome(state=state, turns=turns, finalized=state.phase == "finalize", errors=tuple(errors), blockers=blockers, tool_results=tool_results)
+
+
+def _workspace_event(entry: Mapping[str, Any]) -> dict[str, Any]:
+    kind = str(entry.get("entity_kind") or "")
+    entity_id = str(entry.get("entity_id") or "")
+    payload = {
+        "status": entry.get("status"),
+        "validation_depth": entry.get("validation_depth"),
+        "evidence_refs": list(entry.get("evidence_refs") or ()),
+        "reason": str(entry.get("reason") or ""),
+    }
+    if kind == "finding":
+        payload["finding_id"] = entity_id
+        return {"event_type": "workspace.finding_promoted", "payload": payload}
+    payload["channel_id"] = entity_id
+    return {"event_type": "workspace.channel_updated", "payload": payload}

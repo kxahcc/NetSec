@@ -388,6 +388,31 @@ def register_engagement_misc_routes(
         result = EngagementListResponse(engagements=summaries)
         engagements_view_cache.set(cache_key, result)
         return result
+    @app.post("/engagements/{engagement_id}/workspace-events:append")
+    def append_workspace_events(engagement_id: str, request: Request, body: dict[str, Any]) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        items = body.get("events") if isinstance(body.get("events"), list) else []
+        appended = 0
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            event_type = str(item.get("event_type") or "")
+            payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
+            if not event_type:
+                continue
+            active_store.append_event(
+                engagement_id,
+                event_type=event_type,
+                actor="workspace_runner",
+                payload=payload,
+                run_id=str(item.get("run_id") or "") or None,
+                mission_id=str(item.get("mission_id") or "") or None,
+                conversation_id=str(item.get("conversation_id") or "") or None,
+                graph_run_id=str(item.get("graph_run_id") or "") or None,
+            )
+            appended += 1
+        return {"engagement_id": engagement_id, "appended": appended}
+
     @app.post("/engagements", response_model=EngagementResponse)
     def create_engagement(request: Request, body: EngagementCreateRequest) -> EngagementResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
