@@ -17,6 +17,11 @@ class _FakeRawProvider:
         return type("Resp", (), {"raw": {"choices": [{"message": {"content": '{"decision": "continue"}'}}]}})
 
 
+class _FakeToolCallProvider:
+    def chat(self, **kwargs):
+        return type("Resp", (), {"raw": {"choices": [{"message": {"content": "", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "curl_http_probe", "arguments": "{}"}}]}}]}})
+
+
 def test_build_llm_callback_parses_json():
     state = WorkspaceState(engagement_id="eng_1", phase="recon")
     snapshot = evaluate_state(state, {"legal_phase_transitions": {}})
@@ -31,6 +36,15 @@ def test_build_llm_callback_parses_langchain_llm_result_raw():
     callback = build_llm_callback(_FakeRawProvider())
     turn = callback(snapshot, state)
     assert turn == {"decision": "continue"}
+
+
+def test_build_llm_callback_uses_tool_calls_when_content_is_empty():
+    state = WorkspaceState(engagement_id="eng_1", phase="recon")
+    snapshot = evaluate_state(state, {"legal_phase_transitions": {}})
+    callback = build_llm_callback(_FakeToolCallProvider(), tools=[{"function": {"name": "curl_http_probe"}}])
+    turn = callback(snapshot, state)
+    assert turn["decision"] == "continue"
+    assert turn["actions"][0]["function"]["name"] == "curl_http_probe"
 
 
 def test_build_tool_callback_delegates():

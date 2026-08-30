@@ -124,6 +124,29 @@ def _extract_content(response: Any) -> str:
     return _normalize_content(getattr(response, "text", None))
 
 
+def _extract_tool_calls(response: Any) -> list[dict[str, Any]]:
+    tool_calls = getattr(response, "tool_calls", None)
+    if isinstance(tool_calls, (list, tuple)) and tool_calls:
+        return [dict(item) for item in tool_calls if isinstance(item, Mapping)]
+    message = getattr(response, "message", None)
+    if isinstance(message, Mapping):
+        nested = message.get("tool_calls")
+        if isinstance(nested, (list, tuple)) and nested:
+            return [dict(item) for item in nested if isinstance(item, Mapping)]
+    raw = getattr(response, "raw", None)
+    if isinstance(raw, Mapping):
+        choices = raw.get("choices")
+        if isinstance(choices, (list, tuple)) and choices:
+            first = choices[0]
+            if isinstance(first, Mapping):
+                message = first.get("message")
+                if isinstance(message, Mapping):
+                    nested = message.get("tool_calls")
+                    if isinstance(nested, (list, tuple)) and nested:
+                        return [dict(item) for item in nested if isinstance(item, Mapping)]
+    return []
+
+
 def build_llm_callback(
     provider: Any,
     *,
@@ -142,19 +165,27 @@ def build_llm_callback(
         temperature = float(meta.get("temperature", 0.2))
         response = provider.chat(
             messages=[{"role": "user", "content": prompt}],
-            tools=None,
+            tools=list(tools) if tools else None,
             temperature=temperature,
             tool_choice="auto",
         )
         content = _extract_content(response)
-        if not content:
+        tool_calls = _extract_tool_calls(response)
+        if not content and not tool_calls:
             raise ValueError(f"model response did not contain content: type={type(response).__name__}, repr={str(response)[:600]}")
-        try:
-            parsed = json.loads(str(content))
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"model response is not valid JSON: {exc}") from exc
+        parsed: dict[str, Any] = {}
+        if content:
+            try:
+                parsed_value = json.loads(str(content))
+                if isinstance(parsed_value, dict):
+                    parsed = parsed_value
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"model response is not valid JSON: {exc}") from exc
+        if tool_calls:
+            parsed.setdefault("actions", tool_calls)
         if not isinstance(parsed, dict):
             raise ValueError("model response JSON must be an object")
+        parsed.setdefault("decision", "continue")
         return parsed
 
     return callback
