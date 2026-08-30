@@ -247,9 +247,7 @@ export function useConsoleDataRefresh({
           engagementMissions.find((mission) => mission.mission_id === selectedConversationMissionId) ||
           engagementMissions.find((mission) => mission.primary_conversation_id === currentSelection.conversationId) ||
           engagementMissions.find((mission) => mission.mission_id === currentSelection.missionId) ||
-          engagementMissions.find((mission) => mission.primary_conversation_id === currentSelection.runtimeSessionId) ||
-          engagementMissions.find((mission) => mission.mission_type !== "host_pentest") ||
-          engagementMissions[0];
+          engagementMissions.find((mission) => mission.primary_conversation_id === currentSelection.runtimeSessionId);
         if (preferredMission) await refreshMission(preferredMission.mission_id, currentSelection.conversationId);
       }
     },
