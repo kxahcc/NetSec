@@ -46,29 +46,40 @@ def _snapshot_prompt(
     return chr(10).join(lines)
 
 
+def _normalize_content(value: Any) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, list):
+        return chr(10).join(
+            str(item.get("text") or item.get("content") or "")
+            for item in value
+            if isinstance(item, dict) and (item.get("text") or item.get("content"))
+        ).strip()
+    return str(value or "").strip()
+
+
 def _extract_content(response: Any) -> str:
-    content = getattr(response, "content", None)
+    content = _normalize_content(getattr(response, "content", None))
     if content:
-        return str(content)
+        return content
     message = getattr(response, "message", None)
     if message is not None:
-        content = getattr(message, "content", None)
+        content = _normalize_content(getattr(message, "content", None))
         if content:
-            return str(content)
+            return content
     choices = getattr(response, "choices", None)
     if choices:
         first = choices[0] if isinstance(choices, (list, tuple)) and choices else None
         if first is not None:
             message = getattr(first, "message", None)
             if message is not None:
-                content = getattr(message, "content", None)
+                content = _normalize_content(getattr(message, "content", None))
                 if content:
-                    return str(content)
-            text = getattr(first, "text", None)
-            if text:
-                return str(text)
-    text = getattr(response, "text", None)
-    return str(text or "")
+                    return content
+            content = _normalize_content(getattr(first, "text", None))
+            if content:
+                return content
+    return _normalize_content(getattr(response, "text", None))
 
 
 def build_llm_callback(
