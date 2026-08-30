@@ -177,6 +177,7 @@ class AgentWorkerRunnerConfig:
     interval_seconds: float = 0.0
     execute_tools: bool = False
     dry_run_llm: bool = True
+    host_state_machine_enabled: bool = False
     allow_model_dry_run_fallback: bool = True
     recorded_llm_path: str = ""
     recorded_llm_strict: bool = True
@@ -585,6 +586,50 @@ def _run_claimed_task_impl(
     trace.provider = str(provider_meta.get("provider") or "")
     trace.model = str(provider_meta.get("model") or "")
     trace.route = str(provider_meta.get("selected_route") or "")
+
+    if config.host_state_machine_enabled and bool(claimed_metadata.get("host_stage_run_agent")):
+        from .host_state_machine_service import run_host_state_machine
+        from .workspace_state_machine_runner import build_initial_state
+        from .workspace_state_engine import load_definitions
+
+        definitions = load_definitions()
+        initial_state = build_initial_state(
+            config.engagement_id,
+            definitions,
+            coverage_depth="standard",
+            budget={},
+            candidate_refs=(),
+        )
+        outcome = run_host_state_machine(
+            provider,
+            runtime,
+            initial_state,
+            definitions,
+            provider_meta=provider_meta,
+            max_turns=max(1, config.max_turns_per_task),
+        )
+        return AgentWorkerTaskSummary(
+            task_id=task_id,
+            agent_role=str(task.get("agent_role") or ""),
+            worker_kind=str(task.get("worker_kind") or ""),
+            host_run_id=str(task.get("host_run_id") or ""),
+            lease_id=lease_id,
+            status="completed" if outcome.finalized else "blocked",
+            turn_count=outcome.turns,
+            tool_call_count=outcome.tool_results,
+            envelope_count=0,
+            summary="Workspace state machine run completed." if outcome.finalized else "Workspace state machine run did not finalize.",
+            next_action="",
+            blocker="workspace_finalize_rejected" if not outcome.finalized else "",
+            execution_id=execution_id,
+            llm_provider=str(provider_meta.get("provider") or ""),
+            llm_model=str(provider_meta.get("model") or ""),
+            dry_run_llm=_effective_dry_run_llm(config),
+            execute_tools=config.execute_tools,
+            mission_id=str(task.get("mission_id") or ""),
+            conversation_id=str(task.get("conversation_id") or ""),
+            graph_run_id=str(task.get("graph_run_id") or ""),
+        )
     # 2.3 durable TTL: the first claim stamps an absolute deadline; a later
     # claim that starts after it fails the subagent with a structured report
     # to the parent instead of re-claiming forever.

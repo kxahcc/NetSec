@@ -1288,6 +1288,7 @@ def create_app(
                 tools_path=active_settings.tools_path,
                 model_secret_path=str(active_model_config_store.secret_path),
                 execute_tools=active_settings.agent_worker_execute_tools,
+                host_state_machine_enabled=active_settings.host_state_machine_enabled,
             )
         )
         if enable_background_services and active_settings.agent_worker_mode == "embedded"

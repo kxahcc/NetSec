@@ -247,6 +247,7 @@ class AgentWorkerDaemonConfig:
     tools_path: str = "configs/tool-registry.yaml"
     model_secret_path: str = "runtime/secrets/model-provider.env"
     execute_tools: bool = True
+    host_state_machine_enabled: bool = False
     http_timeout_seconds: float = 180.0
     max_task_wall_clock_seconds: float = 1500.0
     auth_bearer_token: str | None = None
@@ -1176,6 +1177,7 @@ class AgentWorkerDaemon:
                     interval_seconds=0.0,
                     execute_tools=False if demo_mode else self.config.execute_tools,
                     dry_run_llm=demo_mode,
+                    host_state_machine_enabled=self.config.host_state_machine_enabled,
                     allow_model_dry_run_fallback=demo_mode,
                     recorded_llm_path=self.config.recorded_llm_path if demo_mode else "",
                     recorded_llm_strict=False if demo_mode else True,
