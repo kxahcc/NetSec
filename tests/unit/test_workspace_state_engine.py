@@ -7,6 +7,7 @@ from netsec_control_plane.workspace_state import (
 )
 from netsec_control_plane.workspace_state_engine import (
     apply_model_turn,
+    build_workspace_state_from_events,
     check_completion,
     evaluate_state,
     legal_next_phases,
@@ -128,3 +129,11 @@ def test_apply_model_turn_does_not_mutate_input():
         DEFS,
     )
     assert state.channels["sqli"].status == original_status
+
+
+def test_build_workspace_state_from_events_folds_workspace_events():
+    state = build_workspace_state_from_events("eng_1", [
+        {"event_type": "workspace.channel_updated", "payload": {"channel_id": "candidate:sqli", "status": "candidate", "validation_depth": "evidence_only"}},
+        {"event_type": "workspace.channel_updated", "payload": {"channel_id": "candidate:sqli", "status": "confirmed", "validation_depth": "l4_control", "evidence_refs": ["ev_1"]}},
+    ])
+    assert state.channels["candidate:sqli"].status == CONFIRMED

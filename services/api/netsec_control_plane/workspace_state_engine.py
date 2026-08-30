@@ -13,7 +13,7 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from .workspace_state import (
     CANDIDATE,
@@ -24,6 +24,7 @@ from .workspace_state import (
     _VALIDATION_DEPTH_RANK,
     Channel,
     WorkspaceState,
+    apply_event,
     normalize_channel_update,
     apply_channel_transition,
 )
@@ -201,3 +202,14 @@ def apply_model_turn(
         new_state.phase = next_phase
 
     return new_state, tuple(errors), tuple(journal)
+
+
+def build_workspace_state_from_events(
+    engagement_id: str,
+    events: Sequence[Mapping[str, Any]],
+) -> WorkspaceState:
+    """Fold workspace events into a WorkspaceState snapshot (C-2/V2-C-4)."""
+    state = WorkspaceState(engagement_id=engagement_id)
+    for event in events:
+        state = apply_event(state, event)
+    return state
