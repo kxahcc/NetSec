@@ -240,3 +240,25 @@ def build_workspace_state_from_events(
         state = apply_legacy_event_refs(state, event)
         state = apply_event(state, event)
     return state
+
+
+def workspace_completion_advisory(
+    engagement_id: str,
+    events: Sequence[Mapping[str, Any]],
+    definitions: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Return a read-only completion/coverage view for the legacy graph.
+
+    This is the C-2c adapter entry point: legacy nodes can consult it before
+    entering ``host_report_recovery``/finalize, without a second runner and
+    without making ``WorkspaceState`` the recovery source.
+    """
+    state = build_workspace_state_from_events(engagement_id, events)
+    ready, blockers = check_completion(state, definitions)
+    snapshot = evaluate_state(state, definitions)
+    return {
+        "ready": ready,
+        "phase": snapshot.phase,
+        "legal_next_phases": list(snapshot.legal_next_phases),
+        "blockers": list(blockers),
+    }
