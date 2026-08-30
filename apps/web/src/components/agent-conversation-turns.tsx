@@ -991,13 +991,17 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
   const repairActions = turn.repair_actions?.length ? turn.repair_actions : parsedRepairs;
   const evidenceJudgements = turn.evidence_judgements?.length ? turn.evidence_judgements : parsedJudgements;
   const effectiveToolCalls = turn.tool_calls.length ? turn.tool_calls : parsedToolCalls;
-  const finalPayload = parseAgentFinalPayload(rawModelText);
+  const modelJsonStart = rawModelText.indexOf("{");
+  const modelNarrative = modelJsonStart >= 0
+    ? cleanText(rawModelText.slice(0, modelJsonStart).replace(/\s+$/, ""))
+    : cleanText(rawModelText);
+  const finalPayload = parseEmbeddedAgentPayload(rawModelText) || parseAgentFinalPayload(rawModelText);
   const isFinalContract = Boolean(
     finalPayload &&
       (finalPayload.status || finalPayload.summary || finalPayload.thought_summary ||
         finalPayload.next_action || finalPayload.chosen_action || Array.isArray(finalPayload.evidence_judgements)),
   );
-  const visibleModelText = rawModelText && !isFinalContract ? rawModelText : "";
+  const visibleModelText = isFinalContract ? modelNarrative : rawModelText;
   const conclusionText = cleanText(String(finalPayload?.thought_summary || finalPayload?.summary || ""));
   const discoveryCount = Array.isArray(finalPayload?.asset_discoveries) ? finalPayload.asset_discoveries.length : 0;
   const ownershipCount = Array.isArray(finalPayload?.ownership_conclusions) ? finalPayload.ownership_conclusions.length : 0;
