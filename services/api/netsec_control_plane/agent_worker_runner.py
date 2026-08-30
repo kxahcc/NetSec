@@ -177,7 +177,6 @@ class AgentWorkerRunnerConfig:
     interval_seconds: float = 0.0
     execute_tools: bool = False
     dry_run_llm: bool = True
-    host_state_machine_enabled: bool = False
     allow_model_dry_run_fallback: bool = True
     recorded_llm_path: str = ""
     recorded_llm_strict: bool = True
@@ -587,128 +586,6 @@ def _run_claimed_task_impl(
     trace.model = str(provider_meta.get("model") or "")
     trace.route = str(provider_meta.get("selected_route") or "")
 
-    if config.host_state_machine_enabled and bool(claimed_metadata.get("host_stage_run_agent")):
-        from .host_state_machine_service import run_host_state_machine
-        from .workspace_state_machine_runner import build_initial_state
-        from .workspace_state_engine import build_workspace_state_from_events, load_definitions
-
-        definitions = load_definitions()
-        candidate_keys = ("candidate_finding_refs", "work_order_refs", "poc_strategy_refs", "l3_candidate_refs")
-        candidate_refs = tuple(dict.fromkeys(
-            str(item)
-            for key in candidate_keys
-            for item in (claimed_metadata.get(key) or ())
-            if str(item).strip()
-        ))
-        context_refs = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
-        state_refs = context_refs.get("state_refs") if isinstance(context_refs.get("state_refs"), dict) else {}
-        candidate_refs = tuple(dict.fromkeys((
-            *candidate_refs,
-            *(str(item) for key in ("hypothesis_refs", "l3_candidate_refs", "work_order_refs") for item in (state_refs.get(key) or ()) if str(item).strip()),
-        )))
-        attack_channels = context_refs.get("attack_channels") if isinstance(context_refs.get("attack_channels"), list) else []
-        seeded_channels = tuple(
-            channel
-            for channel in attack_channels
-            if isinstance(channel, dict) and str(channel.get("finding_id") or channel.get("channel_id") or "").strip()
-        )
-        seeded_state = build_initial_state(
-            config.engagement_id,
-            definitions,
-            coverage_depth="standard",
-            budget={},
-            candidate_refs=candidate_refs,
-            seeded_channels=seeded_channels,
-        )
-        initial_state = seeded_state
-        try:
-            workspace_event_rows = client.get_json(
-                f"/engagements/{engagement}/events?limit=5000"
-            ).get("events") or []
-            persisted_state = build_workspace_state_from_events(
-                config.engagement_id,
-                [event for event in workspace_event_rows if isinstance(event, dict)],
-            )
-            if persisted_state.channels or persisted_state.findings or persisted_state.evidence:
-                initial_state = persisted_state
-                # Re-seed any handoff channel that was not already persisted.
-                for channel_id, channel in seeded_state.channels.items():
-                    initial_state.channels.setdefault(channel_id, channel)
-        except Exception as exc:  # noqa: BLE001 - best-effort state reload; fresh seed is safe fallback
-            print(f"[host-sm] workspace state reload failed for {engagement}: {type(exc).__name__}: {exc}", flush=True)
-        workspace_tools = list(native_tool_runtime_model_tools(include_knowledge=True))
-        workspace_tools.extend(_direct_model_tools(envelope=envelope, registry=runtime.registry, cap=64))
-        seen_workspace_tool_names: set[str] = set()
-        deduped_workspace_tools: list[dict[str, Any]] = []
-        for tool in workspace_tools:
-            tool_name = str((tool.get("function") or {}).get("name") or "").strip()
-            if not tool_name or tool_name in seen_workspace_tool_names:
-                continue
-            seen_workspace_tool_names.add(tool_name)
-            deduped_workspace_tools.append(tool)
-        workspace_tools = tuple(deduped_workspace_tools)
-        def _workspace_event_callback(events):
-            items = []
-            for event in events:
-                item = dict(event)
-                item["run_id"] = str(task.get("host_run_id") or task.get("run_id") or "")
-                item["mission_id"] = str(task.get("mission_id") or "")
-                item["conversation_id"] = str(task.get("conversation_id") or "")
-                item["graph_run_id"] = str(task.get("graph_run_id") or "")
-                items.append(item)
-            client.post_json(
-                f"/engagements/{engagement}/workspace-events:append",
-                {"events": items},
-            )
-
-        outcome = run_host_state_machine(
-            provider,
-            runtime,
-            initial_state,
-            definitions,
-            provider_meta=provider_meta,
-            base_context=chr(10).join(
-                str(envelope.get(key) or "") for key in ("objective", "task_prompt") if str(envelope.get(key) or "")
-            ),
-            tools=workspace_tools,
-            event_callback=_workspace_event_callback,
-            max_turns=max(1, config.max_turns_per_task),
-        )
-        host_run_id = str(task.get("host_run_id") or "")
-        if outcome.finalized and host_run_id:
-            try:
-                client.post_json(
-                    f"/engagements/{engagement}/workspace-host-runs/{quote(host_run_id, safe='')}:complete",
-                    {
-                        "actor_id": config.actor_id,
-                        "task_id": task_id,
-                        "message": "V2 workspace state-machine run finalized.",
-                    },
-                )
-            except Exception as exc:  # noqa: BLE001 - terminal completion is best-effort
-                print(f"[host-sm] complete host run {host_run_id} failed: {type(exc).__name__}: {exc}", flush=True)
-        return AgentWorkerTaskSummary(
-            task_id=task_id,
-            agent_role=str(task.get("agent_role") or ""),
-            worker_kind=str(task.get("worker_kind") or ""),
-            host_run_id=str(task.get("host_run_id") or ""),
-            lease_id=lease_id,
-            status="completed",
-            turn_count=outcome.turns,
-            tool_call_count=outcome.tool_results,
-            envelope_count=0,
-            summary="Workspace state machine run finished." if outcome.finalized else "Workspace state machine run did not finalize; see workspace report.",
-            next_action="",
-            blocker="workspace_finalize_rejected" if not outcome.finalized else "",
-            execution_id=execution_id,
-            llm_provider=str(provider_meta.get("provider") or ""),
-            llm_model=str(provider_meta.get("model") or ""),
-            dry_run_llm=_effective_dry_run_llm(config),
-            execute_tools=config.execute_tools,
-            mission_id=str(task.get("mission_id") or ""),
-            conversation_id=str(task.get("conversation_id") or ""),
-            graph_run_id=str(task.get("graph_run_id") or ""),
-        )
     # 2.3 durable TTL: the first claim stamps an absolute deadline; a later
     # claim that starts after it fails the subagent with a structured report
     # to the parent instead of re-claiming forever.

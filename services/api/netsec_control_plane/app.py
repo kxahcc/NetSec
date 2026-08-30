@@ -322,8 +322,6 @@ from .stage2_readiness import (
 )
 from .sql_store import create_control_plane_store
 from .store import ControlPlaneStore
-from .workspace_live_projector import project_event as workspace_event_projector
-from .workspace_live_projector import project_signal_findings as workspace_signal_projector
 from .tool_capabilities import (
     build_agent_tool_catalog,
 )
@@ -989,9 +987,6 @@ def create_app(
     active_settings = resolve_server_settings_paths(settings or ServerSettings())
     require_safe_bind(active_settings)
     active_store = store or create_control_plane_store(active_settings.database_url)
-    if active_settings.host_state_machine_enabled:
-        setattr(active_store, "workspace_event_projector", workspace_event_projector)
-        setattr(active_store, "workspace_signal_projector", workspace_signal_projector)
     # Per-app-instance view caches: module-level caches leak responses between
     # independently constructed apps (unit tests, embedded daemons, workers).
     conversations_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
@@ -1288,7 +1283,6 @@ def create_app(
                 tools_path=active_settings.tools_path,
                 model_secret_path=str(active_model_config_store.secret_path),
                 execute_tools=active_settings.agent_worker_execute_tools,
-                host_state_machine_enabled=active_settings.host_state_machine_enabled,
             )
         )
         if enable_background_services and active_settings.agent_worker_mode == "embedded"
@@ -4012,18 +4006,6 @@ def create_app(
                 _live_report_cache.pop(key, None)
         return report
 
-    def _workspace_validation_findings(engagement_id: str, events: tuple[Any, ...]) -> tuple[dict[str, Any], ...]:
-        if not active_settings.host_state_machine_enabled:
-            return ()
-        from .workspace_state_engine import build_workspace_state_from_events
-        from .workspace_reporting import workspace_validation_findings
-
-        state = build_workspace_state_from_events(
-            engagement_id,
-            [event.model_dump(mode="json") for event in events],
-        )
-        return tuple(workspace_validation_findings(state))
-
     def current_engagement_report(
         engagement_id: str,
         *,
@@ -4092,8 +4074,6 @@ def create_app(
                 report_kind=report_kind,
                 aggregates_from=aggregates_from,
                 child_mission_reports=tuple(child_mission_reports),
-                workspace_validation_findings=(workspace_validation_findings := _workspace_validation_findings(engagement_id, events)),
-                workspace_only=bool(workspace_validation_findings),
             )
 
         return _live_report_cached(cache_key, signature, _build)
@@ -4179,8 +4159,6 @@ def create_app(
                 mission_id=mission_id,
                 conversation_id=selected_conversation_id,
                 mission_title=str(getattr(mission, "title", "") or ""),
-                workspace_validation_findings=(workspace_validation_findings := _workspace_validation_findings(engagement_id, events)),
-                workspace_only=bool(workspace_validation_findings),
             )
 
         return _live_report_cached(cache_key, signature, _build)
@@ -6836,35 +6814,6 @@ def create_app(
                     eid = str(ref.get("evidence_id") or "").strip()
                     if eid and eid not in index:
                         index[eid] = material
-        if active_settings.host_state_machine_enabled:
-            from .workspace_state_engine import build_workspace_state_from_events
-
-            state = build_workspace_state_from_events(
-                engagement_id,
-                [event.model_dump(mode="json") for event in events],
-            )
-            for evidence_id, evidence in state.evidence.items():
-                if evidence_id in index:
-                    continue
-                if not isinstance(evidence, dict):
-                    continue
-                command = evidence.get("command")
-                if isinstance(command, (list, tuple)):
-                    command = " ".join(str(x) for x in command)
-                facts = evidence.get("key_facts") or ()
-                facts_text = "；".join(
-                    f"{str(x.get('type') or '')}={str(x.get('status') or '')}"
-                    for x in facts if isinstance(x, dict) and x.get("type")
-                )[:160]
-                index[str(evidence_id)] = {
-                    "tool_id": str(evidence.get("tool_id") or ""),
-                    "method": str(evidence.get("method") or ""),
-                    "url": str(evidence.get("url") or evidence.get("target") or ""),
-                    "param": "",
-                    "command": _report_bounded_sentences(str(command or ""), 420),
-                    "summary": _report_bounded_sentences(str(evidence.get("summary") or ""), 260),
-                    "facts": _report_bounded_sentences(facts_text, 160),
-                }
         return index
 
     def _report_writer_dossier(

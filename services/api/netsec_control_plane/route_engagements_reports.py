@@ -198,15 +198,6 @@ def register_engagement_report_routes(
             assessment_refs=assessment.evidence_refs if assessment else (),
             host_events=host_events,
         )
-        if getattr(active_store, "workspace_event_projector", None) is not None:
-            from .workspace_state_engine import build_workspace_state_from_events
-            from .workspace_reporting import workspace_evidence_refs
-
-            state = build_workspace_state_from_events(
-                engagement_id,
-                [event.model_dump(mode="json") for event in host_events],
-            )
-            evidence_refs = tuple((*evidence_refs, *workspace_evidence_refs(state)))
         return EvidenceListResponse(
             engagement_id=engagement_id,
             evidence_refs=evidence_refs,

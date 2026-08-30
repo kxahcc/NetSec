@@ -914,7 +914,6 @@ class SqlControlPlaneStore:
                 graph_run_id=graph_run_id,
                 evidence_refs=evidence_refs,
             )
-            self._append_projected_workspace_events(conn, event)
             return event
 
     def create_host_run(self, record: HostRunRecord, *, actor: str = "control_plane") -> HostRunRecord:
@@ -1182,41 +1181,6 @@ class SqlControlPlaneStore:
             )
         )
         return event
-
-    def _append_projected_workspace_events(self, conn: Connection, event: AgentEvent) -> None:
-        """Feature-gated bridge: project legacy Host proof refs into workspace events.
-
-        The callback is set by the app only when ``host_state_machine.enabled``
-        is true.  It is additive and does not replace the legacy fixed-node
-        graph.
-        """
-        projector = getattr(self, "workspace_event_projector", None)
-        signal_projector = getattr(self, "workspace_signal_projector", None)
-        if projector is None and signal_projector is None:
-            return
-        event_type = str(event.event_type or "")
-        try:
-            if event_type == "agent_runtime.tool_loop_turn_recorded" and projector is not None:
-                derived = projector(event.model_dump(mode="json"))
-            elif event_type == "agent_runtime.capability_probe_executed" and signal_projector is not None:
-                derived = signal_projector((event,))
-            else:
-                return
-        except Exception:  # noqa: BLE001 - projection is best-effort, never fails the source event
-            return
-        for item in derived or ():
-            self._append_event(
-                conn,
-                event.engagement_id,
-                event_type=str(item.get("event_type") or ""),
-                actor="workspace_projector",
-                payload=dict(item.get("payload") or {}),
-                run_id=event.run_id,
-                mission_id=event.mission_id,
-                conversation_id=event.conversation_id,
-                graph_run_id=event.graph_run_id,
-            )
-
 
 def _migrate_schema(conn: Connection, current_version: str) -> None:
     if current_version not in {

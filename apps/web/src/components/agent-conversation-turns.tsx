@@ -388,10 +388,6 @@ export function isOperationalConversationEvent(eventType: string | null | undefi
     "skill.draft.created",
     "skill.published",
     "report.generated",
-    "workspace.turn_recorded",
-    "workspace.evidence_recorded",
-    "workspace.channel_updated",
-    "workspace.finding_promoted",
   ]).has(eventType || "");
 }
 
@@ -447,24 +443,6 @@ function contextAssemblySummary(
   return L("cockpit.activity.contextFailedDetail");
 }
 
-function workspaceCommand(value: unknown): string | null {
-  if (Array.isArray(value)) {
-    const joined = value.map((part) => String(part ?? "").trim()).filter(Boolean).join(" ");
-    return joined.slice(0, 600) || null;
-  }
-  const text = String(value ?? "").trim();
-  if (!text) return null;
-  if (text.startsWith("[") && text.endsWith("]")) {
-    const parts = text
-      .slice(1, -1)
-      .split(/,\s*/)
-      .map((part) => part.trim().replace(/^['"]|['"]$/g, ""))
-      .filter(Boolean);
-    return parts.join(" ").slice(0, 600) || null;
-  }
-  return text.slice(0, 600);
-}
-
 export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): ConversationTurnView {
   const payload = event.payload || {};
   const eventType = event.event_type;
@@ -479,81 +457,6 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
       body: cleanText(String(payload.message || payload.operator_message || "")),
       time: event.created_at,
       tags: [L("generated.missionMessage")],
-    };
-  }
-
-  if (eventType === "workspace.turn_recorded") {
-    const errors = arrayField(payload.errors);
-    const actionCount = Number(payload.action_count || 0);
-    const channelCount = Number(payload.channel_update_count || 0);
-    const findingCount = Number(payload.finding_update_count || 0);
-    const decision = cleanText(String(payload.decision || payload.phase || "continue"));
-    return {
-      id: event.event_id,
-      role: "agent",
-      title: L("conversation.workspace.turn"),
-      tone: errors.length ? "warn" : "neutral",
-      body: [
-        decision,
-        actionCount ? `${actionCount} ${L("generated.tools.d0cfd990")}` : "",
-        channelCount ? L("conversation.workspace.channelsUpdated", { count: channelCount }) : "",
-        findingCount ? L("conversation.workspace.findingsUpdated", { count: findingCount }) : "",
-        errors.length ? `${L("conversation.workspace.errors")}: ${errors.slice(0, 2).map(cleanText).join(" / ")}` : "",
-      ].filter(Boolean).join(" · "),
-      time: event.created_at,
-      tags: baseTags,
-    };
-  }
-
-  if (eventType === "workspace.evidence_recorded") {
-    const toolId = cleanText(String(payload.tool_id || ""));
-    const method = cleanText(String(payload.method || "")).toUpperCase();
-    const target = cleanText(String(payload.url || payload.target || ""));
-    const rawSummary = cleanText(String(payload.summary || ""));
-    const looksRaw = /(?:HTTP\/1\.|<!DOCTYPE|<html|Content-Type:|Transfer-Encoding:)/i.test(rawSummary);
-    const summary = looksRaw ? "" : rawSummary.slice(0, 180);
-    const command = workspaceCommand(payload.command);
-    const contextLine = [method, target].filter(Boolean).join(" · ");
-    return {
-      id: event.event_id,
-      role: "tool",
-      title: toolId || L("conversation.workspace.evidence"),
-      tone: "neutral",
-      body: [contextLine, summary].filter(Boolean).join("\n") || L("generated.toolObservationRecorded.5ac83d9f"),
-      time: event.created_at,
-      tags: baseTags,
-      command,
-    };
-  }
-
-  if (eventType === "workspace.channel_updated") {
-    return {
-      id: event.event_id,
-      role: "system",
-      title: L("conversation.workspace.channel"),
-      tone: cleanText(String(payload.status || "")).includes("confirmed") ? "ok" : "neutral",
-      body: [
-        cleanText(String(payload.channel_id || "")),
-        cleanText(String(payload.status || "")),
-        cleanText(String(payload.validation_depth || "")),
-      ].filter(Boolean).join(" · "),
-      time: event.created_at,
-      tags: baseTags,
-    };
-  }
-
-  if (eventType === "workspace.finding_promoted") {
-    return {
-      id: event.event_id,
-      role: "system",
-      title: L("conversation.workspace.finding"),
-      tone: "ok",
-      body: [
-        cleanText(String(payload.finding_id || "")),
-        cleanText(String(payload.status || "confirmed")),
-      ].filter(Boolean).join(" · "),
-      time: event.created_at,
-      tags: baseTags,
     };
   }
 

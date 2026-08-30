@@ -461,12 +461,6 @@ def build_parser() -> argparse.ArgumentParser:
         default=float(os.getenv("NETSEC_V2_AGENT_WORKER_POLL_INTERVAL", "10")),
         help="Seconds between embedded Agent worker scheduling passes.",
     )
-    parser.add_argument(
-        "--host-state-machine",
-        action=argparse.BooleanOptionalAction,
-        default=os.getenv("NETSEC_V2_HOST_STATE_MACHINE", "0").strip().lower() in {"1", "true", "yes", "on"},
-        help="Enable the workspace state-machine Host runner instead of the legacy fixed-node graph.",
-    )
     return parser
 
 
@@ -524,7 +518,6 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         agent_worker_max_turns_per_task=args.agent_worker_max_turns,
         agent_worker_max_total_turns_per_task=args.agent_worker_max_total_turns,
         agent_worker_execute_tools=args.agent_worker_execute_tools,
-        host_state_machine_enabled=args.host_state_machine,
         interaction_callback_host=args.interaction_callback_host,
         interaction_callback_port=args.interaction_callback_port,
         interaction_callback_public_url=args.interaction_callback_public_url,
