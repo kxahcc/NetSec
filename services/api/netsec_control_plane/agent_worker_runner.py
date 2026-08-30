@@ -633,6 +633,7 @@ def _run_claimed_task_impl(
         workspace_bootstrap_tool_names = {
             "tool_search",
             "tool_detail",
+            "tool_call",
             "resource_read",
             "prompt_get",
             "online_search",
