@@ -135,6 +135,13 @@ def test_apply_event_replay_reconstructs_state():
     assert ready is True
 
 
+def test_apply_event_records_workspace_evidence():
+    from netsec_control_plane.workspace_state import apply_event
+    ws = WorkspaceState(engagement_id="eng_1")
+    ws = apply_event(ws, {"event_type": "workspace.evidence_recorded", "payload": {"evidence_id": "ev_1", "tool_id": "curl", "summary": "ok"}})
+    assert ws.evidence["ev_1"]["tool_id"] == "curl"
+
+
 def test_apply_event_illegal_transition_is_not_applied():
     from netsec_control_plane.workspace_state import apply_event
     ws = WorkspaceState(engagement_id="eng_1", channels={"c1": Channel(channel_id="c1", status=CONFIRMED, evidence_refs=["ev_1"])})

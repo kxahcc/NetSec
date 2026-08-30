@@ -194,7 +194,16 @@ class WorkspaceStateMachineRunner:
             if actions and tool_callback is not None:
                 try:
                     envelopes = tool_callback(actions, state) or ()
+                    previous_evidence_ids = set(state.evidence)
                     state = record_tool_envelopes(state, envelopes)
+                    if event_callback is not None:
+                        evidence_events = [
+                            {"event_type": "workspace.evidence_recorded", "payload": evidence}
+                            for evidence_id, evidence in state.evidence.items()
+                            if evidence_id not in previous_evidence_ids
+                        ]
+                        if evidence_events:
+                            event_callback(tuple(evidence_events))
                     tool_results += len(actions)
                 except Exception as exc:  # noqa: BLE001 - dry-run scaffold
                     message = f"tool_callback failed: {type(exc).__name__}: {exc}"

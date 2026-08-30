@@ -221,6 +221,11 @@ WORKSPACE_LIFECYCLE_EVENT_TYPES: frozenset[str] = frozenset({
     "workspace.finalized",
 })
 
+EVIDENCE_EVENT_TYPES: frozenset[str] = frozenset({
+    "workspace.evidence_recorded",
+    "evidence.recorded",
+})
+
 
 def apply_event(state: WorkspaceState, event: Mapping[str, Any]) -> WorkspaceState:
     """Apply one journal event to the workspace state (event-sourced write).
@@ -300,6 +305,10 @@ def apply_event(state: WorkspaceState, event: Mapping[str, Any]) -> WorkspaceSta
         phase = str(payload.get("next_phase_hint") or "").strip().lower()
         if phase:
             new_state.phase = phase
+    elif event_type in EVIDENCE_EVENT_TYPES:
+        evidence_id = str(payload.get("evidence_id") or payload.get("envelope_id") or "").strip()
+        if evidence_id:
+            new_state.evidence[evidence_id] = dict(payload)
     return new_state
 
 
