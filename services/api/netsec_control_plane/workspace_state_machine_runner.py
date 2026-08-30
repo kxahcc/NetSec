@@ -132,8 +132,17 @@ class WorkspaceStateMachineRunner:
                 break
             state, turn_errors, journal = apply_model_turn(state, turn, self.definitions)
             errors.extend(turn_errors)
-            if event_callback is not None and journal:
-                event_callback(tuple(_workspace_event(item) for item in journal))
+            if event_callback is not None:
+                events = [{
+                    "event_type": "workspace.turn_recorded",
+                    "payload": {
+                        "decision": str(turn.get("decision") or ""),
+                        "phase": state.phase,
+                        "errors": list(turn_errors),
+                    },
+                }]
+                events.extend(_workspace_event(item) for item in journal)
+                event_callback(tuple(events))
             if str(turn.get("decision") or "").strip().lower() == "finalize":
                 state, blockers, allowed = apply_finalize_decision(state, turn, self.definitions)
                 if allowed:
