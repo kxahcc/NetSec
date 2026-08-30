@@ -2874,6 +2874,7 @@ def _normalize_final_agent_response(
                 {
                     "evidence_id": ref,
                     "status": "needs_evidence",
+                    "verdict": "needs_evidence",
                     "information_source": "observation",
                     "level": "needs_evidence",
                     "reason": "auto: no explicit judgement provided; evidence stays un-promoted",
