@@ -46,6 +46,31 @@ def _snapshot_prompt(
     return chr(10).join(lines)
 
 
+def _extract_content(response: Any) -> str:
+    content = getattr(response, "content", None)
+    if content:
+        return str(content)
+    message = getattr(response, "message", None)
+    if message is not None:
+        content = getattr(message, "content", None)
+        if content:
+            return str(content)
+    choices = getattr(response, "choices", None)
+    if choices:
+        first = choices[0] if isinstance(choices, (list, tuple)) and choices else None
+        if first is not None:
+            message = getattr(first, "message", None)
+            if message is not None:
+                content = getattr(message, "content", None)
+                if content:
+                    return str(content)
+            text = getattr(first, "text", None)
+            if text:
+                return str(text)
+    text = getattr(response, "text", None)
+    return str(text or "")
+
+
 def build_llm_callback(
     provider: Any,
     *,
@@ -68,7 +93,7 @@ def build_llm_callback(
             temperature=temperature,
             tool_choice="auto",
         )
-        content = getattr(response, "content", None)
+        content = _extract_content(response)
         if not content:
             raise ValueError("model response did not contain content")
         try:
