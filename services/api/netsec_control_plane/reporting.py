@@ -257,7 +257,6 @@ def build_engagement_report(
             if entry.get("source") == "evidence_judgement_projection"
         ),
         "workspace_channel_count": len(workspace_state.channels),
-        "workspace_finding_count": len(workspace_state.findings),
         "host_evidence_sync_count": len(host_evidence_syncs),
         "host_evidence_ref_count": len(host_evidence_refs),
         "evidence_ref_count": len(all_evidence_refs),
