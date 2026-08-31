@@ -7,6 +7,8 @@ backend/route definitions drift apart.
 
 from __future__ import annotations
 
+from typing import Any
+
 from .models import AgentGraphSpec
 
 
@@ -16,6 +18,53 @@ def spec_node_ids(spec: AgentGraphSpec) -> frozenset[str]:
 
 def spec_edge_keys(spec: AgentGraphSpec) -> frozenset[tuple[str, str, str]]:
     return frozenset((edge.source, edge.target, edge.condition) for edge in spec.edges)
+
+
+def compiled_graph_outline(compiled: Any) -> tuple[frozenset[str], frozenset[tuple[str, str]], frozenset[tuple[str, str, str]]]:
+    """Extract a normalized LangGraph outline for comparison with a spec."""
+    graph = compiled.get_graph()
+    nodes = frozenset(node for node in graph.nodes if node not in {"__start__", "__end__"})
+    plain: set[tuple[str, str]] = set()
+    conditional: set[tuple[str, str, str]] = set()
+    for edge in graph.edges:
+        source = edge.source
+        target = edge.target
+        if source == "__start__":
+            continue
+        target = "__end__" if target == "END" else target
+        if edge.conditional:
+            conditional.add((source, target, str(edge.data or "")))
+        else:
+            plain.add((source, target))
+    return nodes, frozenset(plain), frozenset(conditional)
+
+
+def spec_graph_outline(spec: AgentGraphSpec) -> tuple[frozenset[str], frozenset[tuple[str, str]], frozenset[tuple[str, str, str]]]:
+    nodes = frozenset(node.node_id for node in spec.nodes)
+    plain = frozenset(
+        (edge.source, "__end__" if edge.target == "END" else edge.target)
+        for edge in spec.edges
+        if edge.framework_target == "langgraph_edge"
+    )
+    conditional = frozenset(
+        (edge.source, "__end__" if edge.target == "END" else edge.target, edge.condition)
+        for edge in spec.edges
+        if edge.framework_target == "langgraph_conditional_edge"
+    )
+    return nodes, plain, conditional
+
+
+def compare_spec_to_compiled(spec: AgentGraphSpec, compiled: Any) -> tuple[str, ...]:
+    spec_nodes, spec_plain, spec_conditional = spec_graph_outline(spec)
+    compiled_nodes, compiled_plain, compiled_conditional = compiled_graph_outline(compiled)
+    issues: list[str] = []
+    if spec_nodes != compiled_nodes:
+        issues.append(f"node set mismatch: spec-only={sorted(spec_nodes - compiled_nodes)} compiled-only={sorted(compiled_nodes - spec_nodes)}")
+    if spec_plain != compiled_plain:
+        issues.append(f"plain edge mismatch: spec-only={sorted(spec_plain - compiled_plain)} compiled-only={sorted(compiled_plain - spec_plain)}")
+    if spec_conditional != compiled_conditional:
+        issues.append(f"conditional edge mismatch: spec-only={sorted(spec_conditional - compiled_conditional)} compiled-only={sorted(compiled_conditional - spec_conditional)}")
+    return tuple(issues)
 
 
 def validate_graph_spec(spec: AgentGraphSpec) -> tuple[str, ...]:
