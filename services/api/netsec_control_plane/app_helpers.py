@@ -6170,7 +6170,6 @@ def spawn_subagent_fanout(
     from .agent_runtime import AgentRuntimeTaskCreateRequest, task_from_create_request
 
     events = store.list_events(engagement_id)
-    print(f"[fanout-spawn] store={type(store).__name__} before={len(events)} requests_candidates={len(stage_state.attack_channels)}", flush=True)
     event_dicts = [
         event.model_dump(mode="json") if hasattr(event, "model_dump") else dict(event)
         for event in events
@@ -6212,7 +6211,7 @@ def spawn_subagent_fanout(
             role = str(overrides.get("agent_role") or role)
             worker_kind = str(overrides.get("worker_kind") or worker_kind)
             skills = tuple(str(s) for s in (overrides.get("skills") or skills) if str(s))
-            spawn_metadata = dict(overrides.get("metadata") or spawn_metadata)
+            spawn_metadata = {**spawn_metadata, **dict(overrides.get("metadata") or {})}
         agent_id = new_agent_id("subagent")
         task = task_from_create_request(
             engagement_id=engagement_id,
@@ -6278,7 +6277,6 @@ def spawn_subagent_fanout(
             },
         )
         spawned += 1
-    print(f"[fanout-spawn] spawned={spawned} after={len(store.list_events(engagement_id))}", flush=True)
     return spawned
 
 

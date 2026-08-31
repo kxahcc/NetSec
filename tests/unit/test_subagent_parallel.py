@@ -158,6 +158,70 @@ def test_is_fanout_worthy_category():
     assert is_fanout_worthy_category("autoindex") is False
 
 
+def test_spawn_subagent_fanout_merges_profile_and_fanout_metadata(tmp_path):
+    import types
+
+    from netsec_control_plane.sql_store import SqlControlPlaneStore
+    from netsec_control_plane.app_helpers import spawn_subagent_fanout
+    from netsec_control_plane.engagements import EngagementCreateRequest
+
+    store = SqlControlPlaneStore(f"sqlite:///{tmp_path / 'fanout.db'}")
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng_fanout", root_urls=["http://x/"], risk_mode="open_mode")
+    )
+
+    class _HostRun:
+        pass
+
+    host_run = _HostRun()
+    host_run.handoff = types.SimpleNamespace(scope_snapshot=types.SimpleNamespace(snapshot_id="scope1"))
+    store.get_host_run = lambda engagement_id, run_id: host_run
+
+    stage_state = types.SimpleNamespace(
+        engagement_id="eng_fanout",
+        host_run_id="run1",
+        mission_id="m1",
+        conversation_id="c1",
+        graph_run_id="g1",
+        risk_mode="open_mode",
+        attack_channels=(
+            {"finding_id": "candidate:sqli", "category": "sqli"},
+            {"finding_id": "candidate:xss", "category": "xss"},
+        ),
+    )
+    def profile_resolver(category: str) -> str:
+        return "sql_injection_validator" if category == "sqli" else "xss_validator"
+
+    first = spawn_subagent_fanout(
+        engagement_id="eng_fanout",
+        run_id="run1",
+        actor_id="op",
+        stage_state=stage_state,
+        policy=SubagentFanoutPolicy(enabled=True),
+        store=store,
+        profile_resolver=profile_resolver,
+    )
+    second = spawn_subagent_fanout(
+        engagement_id="eng_fanout",
+        run_id="run1",
+        actor_id="op",
+        stage_state=stage_state,
+        policy=SubagentFanoutPolicy(enabled=True),
+        store=store,
+        profile_resolver=profile_resolver,
+    )
+    assert first == 2
+    assert second == 0
+
+    registered = [e for e in store.list_events("eng_fanout") if e.event_type == "agent_graph.registered"]
+    assert len(registered) == 2
+    for event in registered:
+        metadata = event.payload.get("metadata") or {}
+        assert metadata.get("spawn_reason") == "coverage_fanout"
+        assert metadata.get("subagent_parallel_group") in {"sqli", "xss"}
+        assert metadata.get("subagent_profile")
+
+
 def test_partition_channel_dicts_and_build_requests_from_channels():
     channels = [
         {"finding_id": "candidate:sqli", "category": "sqli"},
