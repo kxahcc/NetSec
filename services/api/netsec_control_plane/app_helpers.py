@@ -6191,6 +6191,7 @@ def spawn_subagent_fanout(
         risk_mode=str(stage_state.risk_mode or ""),
         actor_id=actor_id,
     )
+    print(f"[fanout-diag] dispatched={sorted(dispatched)} requests={len(requests)}", flush=True)
     spawned = 0
     for request in requests:
         profile_id = str(request.get("profile") or "")
