@@ -122,7 +122,9 @@ HostNodeHandler = Callable[[HostPentestLangGraphState], dict[str, Any]]
 
 
 def build_host_pentest_graph_spec() -> AgentGraphSpec:
-    return AgentGraphSpec(
+    from .graph_consistency import ensure_graph_spec_valid
+
+    return ensure_graph_spec_valid(AgentGraphSpec(
         graph_id="netsec-v2-host-pentest-stage-graph",
         title="NetSec V2 Host Pentest L1-L5 Agent Subgraph",
         entrypoint="host_context_bootstrap",
@@ -210,7 +212,7 @@ def build_host_pentest_graph_spec() -> AgentGraphSpec:
             "legacy_boundary": "none",
             "state_schema": "netsec.host_pentest_stage_state/1",
         },
-    )
+    ))
 
 
 def compile_host_pentest_langgraph(

@@ -13,7 +13,9 @@ def build_netsec_v2_graph_spec() -> AgentGraphSpec:
     explicit IP/service target can enter Stage 2 Host review after approval.
     """
 
-    return AgentGraphSpec(
+    from .graph_consistency import ensure_graph_spec_valid
+
+    return ensure_graph_spec_valid(AgentGraphSpec(
         graph_id="netsec-v2-two-stage-agent-graph",
         title="NetSec V2 ASM/Web to Host Pentest Agent Graph",
         entrypoint="operator_intake",
@@ -68,7 +70,7 @@ def build_netsec_v2_graph_spec() -> AgentGraphSpec:
             "stage_boundary": "unified_v2",
             "global_state_schema": "netsec.agent_global_state/1",
         },
-    )
+    ))
 
 
 def build_netsec_v2_migration_plan() -> AgentFrameworkMigrationPlan:

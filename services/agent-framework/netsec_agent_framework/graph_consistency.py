@@ -67,6 +67,13 @@ def compare_spec_to_compiled(spec: AgentGraphSpec, compiled: Any) -> tuple[str, 
     return tuple(issues)
 
 
+def ensure_graph_spec_valid(spec: AgentGraphSpec) -> AgentGraphSpec:
+    issues = validate_graph_spec(spec)
+    if issues:
+        raise ValueError("invalid AgentGraphSpec: " + " | ".join(issues))
+    return spec
+
+
 def validate_graph_spec(spec: AgentGraphSpec) -> tuple[str, ...]:
     """Return human-readable issues; an empty tuple means the spec is coherent."""
     issues: list[str] = []
