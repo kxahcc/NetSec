@@ -226,114 +226,39 @@ def compile_host_pentest_langgraph(
             "LangGraph is not installed. Install requirements.txt before enabling Host Pentest graph execution."
         ) from exc
 
+    spec = build_host_pentest_graph_spec()
     handlers = node_handlers or {}
     graph = StateGraph(HostPentestLangGraphState)
-    for node in _host_nodes():
+    for node in spec.nodes:
         graph.add_node(node.node_id, handlers.get(node.node_id, _default_host_handler(node.node_id)))
-    graph.set_entry_point(entrypoint or "host_context_bootstrap")
-    graph.add_conditional_edges(
-        "host_context_bootstrap",
-        _route_after_bootstrap,
-        {
-            "web_attack_channel_review": "web_attack_channel_review",
-            "l1_service_recheck": "l1_service_recheck",
-        },
-    )
-    graph.add_conditional_edges(
-        "web_attack_channel_review",
-        _route_after_web_channel_review,
-        {
-            "web_existence_validation": "web_existence_validation",
-            "l1_service_recheck": "l1_service_recheck",
-        },
-    )
-    graph.add_conditional_edges(
-        "web_existence_validation",
-        _route_after_web_existence,
-        {
-            "web_access_validation": "web_access_validation",
-            "host_evidence_judge": "host_evidence_judge",
-        },
-    )
-    graph.add_conditional_edges(
-        "web_access_validation",
-        _route_after_web_access,
-        {
-            "poc_strategy_selection": "poc_strategy_selection",
-            "host_evidence_judge": "host_evidence_judge",
-        },
-    )
-    graph.add_edge("l1_service_recheck", "l2_hypothesis_generation")
-    graph.add_conditional_edges(
-        "l2_hypothesis_generation",
-        _route_after_l2,
-        {"l3_safe_validation": "l3_safe_validation", "host_report_recovery": "host_report_recovery"},
-    )
-    graph.add_conditional_edges(
-        "l3_safe_validation",
-        _route_after_l3,
-        {"poc_strategy_selection": "poc_strategy_selection", "host_evidence_judge": "host_evidence_judge"},
-    )
-    graph.add_edge("poc_strategy_selection", "host_high_risk_gate")
-    graph.add_conditional_edges(
-        "host_high_risk_gate",
-        _route_after_high_risk_gate,
-        {"command_primitive_verification": "command_primitive_verification", "host_report_recovery": "host_report_recovery"},
-    )
-    graph.add_conditional_edges(
-        "command_primitive_verification",
-        _route_after_command_primitive,
-        {"l4_control_validation": "l4_control_validation", "host_evidence_judge": "host_evidence_judge"},
-    )
-    graph.add_conditional_edges(
-        "l4_control_validation",
-        _route_after_l4,
-        {"l5_impact_validation": "l5_impact_validation", "host_evidence_judge": "host_evidence_judge"},
-    )
-    graph.add_edge("l5_impact_validation", "host_evidence_judge")
-    graph.add_conditional_edges(
-        "host_evidence_judge",
-        _route_after_host_evidence,
-        {
-            "web_attack_channel_review": "web_attack_channel_review",
-            "web_existence_validation": "web_existence_validation",
-            "web_access_validation": "web_access_validation",
-            "l1_service_recheck": "l1_service_recheck",
-            "l2_hypothesis_generation": "l2_hypothesis_generation",
-            "l3_safe_validation": "l3_safe_validation",
-            "poc_strategy_selection": "poc_strategy_selection",
-            "command_primitive_verification": "command_primitive_verification",
-            "l4_control_validation": "l4_control_validation",
-            "l5_impact_validation": "l5_impact_validation",
-            "host_repair_reflection": "host_repair_reflection",
-            "host_checkpoint_resume": "host_checkpoint_resume",
-            "host_report_recovery": "host_report_recovery",
-        },
-    )
-    graph.add_conditional_edges(
-        "host_repair_reflection",
-        _route_after_repair_reflection,
-        {
-            "web_attack_channel_review": "web_attack_channel_review",
-            "web_existence_validation": "web_existence_validation",
-            "web_access_validation": "web_access_validation",
-            "l1_service_recheck": "l1_service_recheck",
-            "l2_hypothesis_generation": "l2_hypothesis_generation",
-            "l3_safe_validation": "l3_safe_validation",
-            "poc_strategy_selection": "poc_strategy_selection",
-            "command_primitive_verification": "command_primitive_verification",
-            "l4_control_validation": "l4_control_validation",
-            "l5_impact_validation": "l5_impact_validation",
-            "host_checkpoint_resume": "host_checkpoint_resume",
-            "host_report_recovery": "host_report_recovery",
-        },
-    )
-    graph.add_conditional_edges(
-        "host_checkpoint_resume",
-        _route_after_checkpoint_resume,
-        {"host_context_bootstrap": "host_context_bootstrap", "host_report_recovery": "host_report_recovery"},
-    )
-    graph.add_edge("host_report_recovery", END)
+    graph.set_entry_point(entrypoint or spec.entrypoint)
+
+    conditional_routes = {
+        "host_context_bootstrap": _route_after_bootstrap,
+        "web_attack_channel_review": _route_after_web_channel_review,
+        "web_existence_validation": _route_after_web_existence,
+        "web_access_validation": _route_after_web_access,
+        "l2_hypothesis_generation": _route_after_l2,
+        "l3_safe_validation": _route_after_l3,
+        "host_high_risk_gate": _route_after_high_risk_gate,
+        "command_primitive_verification": _route_after_command_primitive,
+        "l4_control_validation": _route_after_l4,
+        "host_evidence_judge": _route_after_host_evidence,
+        "host_repair_reflection": _route_after_repair_reflection,
+        "host_checkpoint_resume": _route_after_checkpoint_resume,
+    }
+
+    for edge in spec.edges:
+        if edge.framework_target == "langgraph_edge":
+            graph.add_edge(edge.source, END if edge.target == "END" else edge.target)
+
+    for source, route_fn in conditional_routes.items():
+        mapping = {
+            edge.condition: (END if edge.target == "END" else edge.target)
+            for edge in spec.edges
+            if edge.source == source and edge.framework_target == "langgraph_conditional_edge"
+        }
+        graph.add_conditional_edges(source, route_fn, mapping)
     if checkpointer is not None:
         return graph.compile(checkpointer=checkpointer)
     return graph.compile()
@@ -563,6 +488,7 @@ def _host_edges() -> tuple[AgentGraphEdge, ...]:
         AgentGraphEdge(source="web_access_validation", target="host_evidence_judge", condition="no_validated_candidate"),
         AgentGraphEdge(source="l1_service_recheck", target="l2_hypothesis_generation"),
         AgentGraphEdge(source="l2_hypothesis_generation", target="l3_safe_validation", condition="hypotheses_ready"),
+        AgentGraphEdge(source="l2_hypothesis_generation", target="host_report_recovery", condition="blocked_no_hypotheses"),
         AgentGraphEdge(source="l3_safe_validation", target="poc_strategy_selection", condition="l3_candidate_ready"),
         AgentGraphEdge(source="l3_safe_validation", target="host_evidence_judge", condition="no_l3_candidate_or_repair_needed"),
         AgentGraphEdge(source="poc_strategy_selection", target="host_high_risk_gate", gate="host_high_risk_action"),
@@ -600,6 +526,7 @@ def _host_edges() -> tuple[AgentGraphEdge, ...]:
         AgentGraphEdge(source="host_checkpoint_resume", target="host_context_bootstrap", condition="resume_prepared"),
         AgentGraphEdge(source="host_checkpoint_resume", target="host_report_recovery", condition="resume_waiting_or_unavailable"),
         AgentGraphEdge(source="host_evidence_judge", target="host_report_recovery", condition="evidence_accepted_or_blocked"),
+        AgentGraphEdge(source="host_report_recovery", target="END"),
     )
 
 
@@ -616,123 +543,101 @@ def _default_host_handler(node_id: str) -> HostNodeHandler:
 
 
 def _route_after_bootstrap(state: HostPentestLangGraphState) -> str:
-    if state.get("attack_channels"):
-        return "web_attack_channel_review"
-    return "l1_service_recheck"
+    return "web_attack_channels_present" if state.get("attack_channels") else "no_web_attack_channels"
 
 
 def _route_after_web_channel_review(state: HostPentestLangGraphState) -> str:
-    if state.get("work_order_refs") or state.get("attack_channels"):
-        return "web_existence_validation"
-    return "l1_service_recheck"
+    return "work_orders_ready" if (state.get("work_order_refs") or state.get("attack_channels")) else "no_work_orders"
 
 
 def _route_after_web_existence(state: HostPentestLangGraphState) -> str:
-    if state.get("web_existence_refs") or state.get("work_order_refs"):
-        return "web_access_validation"
-    return "host_evidence_judge"
+    return "existence_refs_ready" if (state.get("web_existence_refs") or state.get("work_order_refs")) else "no_existence_refs"
 
 
 def _route_after_web_access(state: HostPentestLangGraphState) -> str:
-    if state.get("l3_candidate_refs") or state.get("web_access_refs") or state.get("evidence_refs"):
-        return "poc_strategy_selection"
-    return "host_evidence_judge"
+    return "candidate_validated" if (state.get("l3_candidate_refs") or state.get("web_access_refs") or state.get("evidence_refs")) else "no_validated_candidate"
 
 
 def _route_after_l2(state: HostPentestLangGraphState) -> str:
-    if state.get("blockers") and not state.get("hypothesis_refs"):
-        return "host_report_recovery"
-    return "l3_safe_validation"
+    return "blocked_no_hypotheses" if (state.get("blockers") and not state.get("hypothesis_refs")) else "hypotheses_ready"
 
 
 def _route_after_l3(state: HostPentestLangGraphState) -> str:
-    if state.get("l3_candidate_refs") or state.get("poc_strategy_refs") or state.get("evidence_refs"):
-        return "poc_strategy_selection"
-    return "host_evidence_judge"
+    return "l3_candidate_ready" if (state.get("l3_candidate_refs") or state.get("poc_strategy_refs") or state.get("evidence_refs")) else "no_l3_candidate_or_repair_needed"
 
 
 def _route_after_high_risk_gate(state: HostPentestLangGraphState) -> str:
     gates = set(state.get("pending_gate_ids") or [])
     blockers = set(state.get("blockers") or [])
-    if "host_high_risk_action" in gates or "high_risk_action_rejected" in blockers:
-        return "host_report_recovery"
-    return "command_primitive_verification"
+    return "operator_rejected_or_paused" if ("host_high_risk_action" in gates or "high_risk_action_rejected" in blockers) else "operator_approved"
 
 
 def _route_after_command_primitive(state: HostPentestLangGraphState) -> str:
     risk_mode = str(state.get("risk_mode") or "")
-    if state.get("command_primitive_refs") and risk_mode in {"manual_review", "open_mode"}:
-        return "l4_control_validation"
-    return "host_evidence_judge"
+    return "command_primitive_verified_and_l4_enabled" if (state.get("command_primitive_refs") and risk_mode in {"manual_review", "open_mode"}) else "command_primitive_missing_or_l4_disabled"
 
 
 def _route_after_l4(state: HostPentestLangGraphState) -> str:
     risk_mode = str(state.get("risk_mode") or "")
-    if state.get("l4_control_refs") and risk_mode in {"manual_review", "open_mode"}:
-        return "l5_impact_validation"
-    return "host_evidence_judge"
+    return "l4_verified_and_l5_enabled" if (state.get("l4_control_refs") and risk_mode in {"manual_review", "open_mode"}) else "l4_missing_or_l5_disabled"
 
 
 def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
     blockers = tuple(str(item) for item in state.get("blockers") or [])
-    # Only unresolved blockers or judge-authored failure attribution should
-    # send the run back into repair. Historical repair notes accumulated from
-    # earlier nodes are advisory; treating them as pending repairs made the
-    # run loop judge -> repair reflection forever instead of reaching report.
     if not blockers:
-        return "host_report_recovery"
+        return "evidence_accepted_or_blocked"
     if any("checkpoint" in item or "resume" in item or "fork" in item for item in blockers):
-        return "host_checkpoint_resume"
+        return "checkpoint_resume_required"
     if any("repair_web_review" in item or "web_attack_channel" in item or "web_channel_review" in item for item in blockers):
-        return "web_attack_channel_review"
+        return "repair_web_review"
     if any("repair_web_existence" in item or "web_existence" in item for item in blockers):
-        return "web_existence_validation"
+        return "repair_web_existence"
     if any("repair_web_access" in item or "web_access" in item for item in blockers):
-        return "web_access_validation"
+        return "repair_web_access"
     if any("repair_l1" in item or "service_recheck" in item for item in blockers):
-        return "l1_service_recheck"
+        return "repair_discovery"
     if any("repair_l2" in item or "hypothesis" in item for item in blockers):
-        return "l2_hypothesis_generation"
+        return "repair_hypothesis"
     if any("repair_l3" in item or "safe_validation" in item for item in blockers):
-        return "l3_safe_validation"
+        return "repair_validation"
     if any("repair_poc" in item or "poc_strategy" in item for item in blockers):
-        return "poc_strategy_selection"
+        return "repair_poc"
     if any("repair_command" in item or "command_primitive" in item for item in blockers):
-        return "command_primitive_verification"
+        return "repair_command_primitive"
     if any("repair_l4" in item or "l4_control" in item or "feedback_control" in item for item in blockers):
-        return "l4_control_validation"
+        return "repair_l4_control"
     if any("repair_l5" in item or "l5_impact" in item or "impact_validation" in item for item in blockers):
-        return "l5_impact_validation"
+        return "repair_l5_impact"
     if state.get("failure_attribution_refs"):
-        return "host_repair_reflection"
-    return "host_report_recovery"
+        return "reflection_or_repair_plan_required"
+    return "evidence_accepted_or_blocked"
 
 
 def _route_after_repair_reflection(state: HostPentestLangGraphState) -> str:
     repair_actions = tuple(str(item) for item in state.get("repair_actions") or [])
     if any("checkpoint" in item or "resume" in item or "fork" in item for item in repair_actions):
-        return "host_checkpoint_resume"
+        return "resume_or_fork_from_checkpoint"
     if any("repair_web_review" in item or "web_attack_channel" in item or "web_channel_review" in item for item in repair_actions):
-        return "web_attack_channel_review"
+        return "repair_web_review"
     if any("repair_web_existence" in item or "web_existence" in item for item in repair_actions):
-        return "web_existence_validation"
+        return "repair_web_existence"
     if any("repair_web_access" in item or "web_access" in item for item in repair_actions):
-        return "web_access_validation"
+        return "repair_web_access"
     if any("repair_l1" in item or "service_recheck" in item for item in repair_actions):
-        return "l1_service_recheck"
+        return "repair_discovery"
     if any("repair_l2" in item or "hypothesis" in item for item in repair_actions):
-        return "l2_hypothesis_generation"
+        return "repair_hypothesis"
     if any("repair_l3" in item or "safe_validation" in item for item in repair_actions):
-        return "l3_safe_validation"
+        return "repair_validation"
     if any("repair_poc" in item or "poc_strategy" in item for item in repair_actions):
-        return "poc_strategy_selection"
+        return "repair_poc"
     if any("repair_command" in item or "command_primitive" in item for item in repair_actions):
-        return "command_primitive_verification"
+        return "repair_command_primitive"
     if any("repair_l4" in item or "l4_control" in item or "feedback_control" in item for item in repair_actions):
-        return "l4_control_validation"
+        return "repair_l4_control"
     if any("repair_l5" in item or "l5_impact" in item or "impact_validation" in item for item in repair_actions):
-        return "l5_impact_validation"
-    return "host_report_recovery"
+        return "repair_l5_impact"
+    return "repair_blocked_or_operator_review"
 
 
 def _route_after_checkpoint_resume(state: HostPentestLangGraphState) -> str:
@@ -741,5 +646,5 @@ def _route_after_checkpoint_resume(state: HostPentestLangGraphState) -> str:
     resume_prepared = bool(metadata.get("resume_prepared") or metadata.get("approved_gate_consumed"))
     resume_refs = tuple(str(item) for item in state.get("resume_plan_refs") or [])
     if resume_refs and not resume_prepared and not any("resume_unavailable" in item or "operator" in item for item in blockers):
-        return "host_context_bootstrap"
-    return "host_report_recovery"
+        return "resume_prepared"
+    return "resume_waiting_or_unavailable"
