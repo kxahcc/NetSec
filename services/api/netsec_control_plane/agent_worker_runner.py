@@ -564,10 +564,15 @@ def _dispatch_subagent_fanout(
     the existing agent-graph route. Any failure is ignored: fan-out is an
     accelerator, never a hard dependency of the single-state-machine loop.
     """
-    if not runtime.subagent_fanout_enabled:
-        return
     task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     node = str(task_metadata.get("host_stage_node") or "")
+    print(
+        f"[fanout-diag] enabled={runtime.subagent_fanout_enabled} node={node!r} "
+        f"in_set={node in _SUBAGENT_FANOUT_NODES}",
+        flush=True,
+    )
+    if not runtime.subagent_fanout_enabled:
+        return
     if node not in _SUBAGENT_FANOUT_NODES:
         return
     engagement = quote(config.engagement_id, safe="")
