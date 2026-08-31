@@ -335,7 +335,7 @@ from .tool_capabilities import (
 )
 from .app_models import *  # noqa: F403,F405
 from .app_helpers import *  # noqa: F403,F405
-from .app_helpers import spawn_subagent_fanout
+from .app_helpers import bootstrap_host_session, spawn_subagent_fanout
 from .gate_timeout import apply_gate_timeout_policy
 from .agent_actions import (
     append_runtime_worker_report_action_candidates,
@@ -16386,6 +16386,16 @@ def create_app(
         context_summary = _host_stage_context_summary(stage_state)
         node = _host_stage_graph_node(node_id)
         node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id)
+        if node_id == "l1_service_recheck":
+            try:
+                bootstrap_host_session(
+                    store=active_store,
+                    engagement_id=engagement_id,
+                    host_run=host_run,
+                    actor_id=actor_id,
+                )
+            except Exception:  # noqa: BLE001 - session bootstrap is best-effort
+                pass
         if node_id in FANOUT_VALIDATION_NODES:
             try:
                 spawn_subagent_fanout(
@@ -19235,8 +19245,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
-
 
 
 

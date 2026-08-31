@@ -5790,7 +5790,47 @@ def _host_run_capability_probe_pass(
             appended.append(event)
             probed.append(key)
     return probed, appended
-    return probed, appended
+
+
+def bootstrap_host_session(
+    *,
+    store: Any,
+    engagement_id: str,
+    host_run: Any,
+    actor_id: str,
+) -> str:
+    """Deterministically log in with the lab default credentials and persist a
+    cookie jar so validation nodes can reach authenticated module channels."""
+    import http.cookiejar
+    from .capability_probe_executor import _login, _write_netscape_jar
+
+    base_url = str(getattr(getattr(getattr(host_run, "handoff", None), "target", None), "url", "") or "")
+    if not base_url:
+        return ""
+    credentials = list(_lab_default_credentials(_host_lab_profile_ref(host_run)))
+    if not credentials:
+        return ""
+    jar = http.cookiejar.CookieJar()
+    try:
+        authed = _login(base_url, credentials[0][0], credentials[0][1], jar)
+    except Exception:  # noqa: BLE001 - best-effort session bootstrap
+        return ""
+    if not authed:
+        return ""
+    jar_path = "/tmp/dvwa_authed_session.txt"
+    _write_netscape_jar(jar, jar_path)
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.session_bootstrapped",
+        actor=actor_id,
+        run_id=str(getattr(host_run, "run_id", "") or ""),
+        payload={
+            "cookie_jar_path": jar_path,
+            "base_url": base_url,
+            "source": "lab_default_credentials",
+        },
+    )
+    return jar_path
 
 def _distill_evidence_learned_pass(
     *,
