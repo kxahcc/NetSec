@@ -14,6 +14,7 @@ from netsec_web_intel_agent import (  # noqa: E402
     merge_assets,
     normalize_asset_value,
 )
+from netsec_web_intel_agent.web_surface import _module_index_probe_urls  # noqa: E402
 
 
 def test_normalize_domain_url_cidr_and_asn() -> None:
@@ -22,6 +23,15 @@ def test_normalize_domain_url_cidr_and_asn() -> None:
     assert normalize_asset_value(AssetType.URL, "HTTPS://Example.COM:443/login#frag") == "https://example.com/login"
     assert normalize_asset_value(AssetType.CIDR, "192.0.2.9/24") == "192.0.2.0/24"
     assert normalize_asset_value(AssetType.ASN, "64512") == "AS64512"
+
+
+def test_module_index_probe_urls_are_bounded_and_generic() -> None:
+    assert _module_index_probe_urls("http://192.168.78.1:9100/login.php") == (
+        "http://192.168.78.1:9100/vulnerabilities/",
+        "http://192.168.78.1:9100/challenges/",
+        "http://192.168.78.1:9100/modules/",
+    )
+    assert _module_index_probe_urls("192.168.78.1") == ()
 
 
 def test_candidate_asset_from_discovery_is_stable_and_unapproved() -> None:

@@ -1624,6 +1624,28 @@ def _commands_for_asset(
                 ),
                 evidence_hint=f"web-surface://{asset.asset_id}/httpx/{url}",
             )
+    if profile.include_httpx and _tool_enabled("httpx", selected):
+        for url in _module_index_probe_urls(target):
+            yield WebSurfaceProbeCommand(
+                tool_name="httpx",
+                asset_id=asset.asset_id,
+                argv=(
+                    "pd-httpx",
+                    "-u",
+                    url,
+                    "-json",
+                    "-silent",
+                    "-title",
+                    "-td=false",
+                    "-status-code",
+                    "-location",
+                    "-timeout",
+                    str(profile.httpx_timeout_seconds),
+                    "-retries",
+                    "0",
+                ),
+                evidence_hint=f"web-surface://{asset.asset_id}/httpx/{url}",
+            )
     if profile.include_tlsx and host and _tool_enabled("tlsx", selected):
         yield WebSurfaceProbeCommand(
             tool_name="tlsx",
@@ -1712,6 +1734,26 @@ def _candidate_urls(target: str) -> tuple[str, ...]:
     if _looks_like_url(target):
         return (target,)
     return (f"https://{target}", f"http://{target}")
+
+
+_MODULE_INDEX_SUFFIXES = ("/vulnerabilities/", "/challenges/", "/modules/")
+
+
+def _module_index_probe_urls(target: str) -> tuple[str, ...]:
+    """Return bounded, generic module-index probe URLs for a target origin.
+
+    Lab frameworks commonly expose a module index under one of a few generic
+    suffixes.  Probing these (rather than relying on a crawler or an LLM to
+    stumble on them) makes module seeding deterministic across labs.
+    """
+    if not _looks_like_url(target):
+        return ()
+    try:
+        parsed = urlsplit(target)
+    except ValueError:
+        return ()
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    return tuple(f"{origin}{suffix}" for suffix in _MODULE_INDEX_SUFFIXES)
 
 
 def _host_for_tools(target: str) -> str | None:
