@@ -135,7 +135,7 @@ export function normalizeAgentTurnPresentation(turn: AgentToolLoopTurnRecord): A
   ];
 
   let narrative = "";
-  let thinking = clean(turn.thought_summary);
+  let thinking = "";
   let intent = clean(turn.chosen_action);
   let toolCalls = objectArray(turn.tool_calls);
   let evidence = objectArray(turn.evidence_judgements);
@@ -144,24 +144,34 @@ export function normalizeAgentTurnPresentation(turn: AgentToolLoopTurnRecord): A
   let failureAttribution = firstObject(turn.failure_attribution);
 
   const narrativeParts: string[] = [];
+  const thinkingParts: string[] = [];
   let parsedAny = false;
 
   for (const candidate of rawCandidates) {
     const { narrative: candidateNarrative, payload } = parseCandidate(candidate);
     if (candidateNarrative) narrativeParts.push(candidateNarrative);
-    if (!payload) continue;
-
-    parsedAny = true;
-    if (!thinking) thinking = firstString(payload, ["thought_summary", "summary"]);
-    if (!intent) intent = firstString(payload, ["chosen_action"]);
-    if (!toolCalls.length) toolCalls = objectArray(payload.tool_calls);
-    if (!evidence.length) evidence = objectArray(payload.evidence_judgements || payload.judgements);
-    if (!repairs.length) repairs = stringArray(payload.repair_actions);
-    if (!nextAction) nextAction = firstString(payload, ["next_action"]);
-    if (!Object.keys(failureAttribution).length) failureAttribution = firstObject(payload.failure_attribution);
+    if (payload) {
+      parsedAny = true;
+      if (!thinking) thinking = firstString(payload, ["thought_summary", "summary"]);
+      if (!intent) intent = firstString(payload, ["chosen_action"]);
+      if (!toolCalls.length) toolCalls = objectArray(payload.tool_calls);
+      if (!evidence.length) evidence = objectArray(payload.evidence_judgements || payload.judgements);
+      if (!repairs.length) repairs = stringArray(payload.repair_actions);
+      if (!nextAction) nextAction = firstString(payload, ["next_action"]);
+      if (!Object.keys(failureAttribution).length) failureAttribution = firstObject(payload.failure_attribution);
+      continue;
+    }
+    // A non-JSON plain text candidate is only treated as thinking when it
+    // carries reasoning prose, not as narrative (narrative is the cleaned
+    // pre-JSON prefix only). This prevents a JSON-looking thought_summary
+    // string from being shown verbatim in the thinking block.
+    if (!candidateNarrative && clean(candidate) && /thought|reason|assess|evidence|action|next|route|verdict|impact|channel/i.test(clean(candidate))) {
+      thinkingParts.push(clean(candidate));
+    }
   }
 
   narrative = dedupeStrings(narrativeParts).join("\n\n");
+  if (!thinking) thinking = dedupeStrings(thinkingParts).join("\n\n");
   if (!narrative && !thinking && !parsedAny) narrative = clean(rawCandidates[0]);
 
   const hasStructuredContent = Boolean(

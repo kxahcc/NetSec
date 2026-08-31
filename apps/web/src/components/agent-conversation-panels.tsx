@@ -8,6 +8,7 @@ import remarkGfm from "remark-gfm";
 
 import { Badge, Empty } from "./ui";
 import { AdvancedSection } from "./product-workspace";
+import { ToolTurnDetails } from "./agent-execution-details";
 import {
   actionRiskLabel,
   actorLabel,
@@ -40,6 +41,7 @@ import type {
   AgentRuntimeSessionCockpitResponse,
   AgentRuntimeSnapshot,
   AgentRuntimeTask,
+  AgentToolLoopTurnRecord,
   OperatorIntakePlan,
 } from "../types";
 
@@ -612,6 +614,7 @@ export function OperatorDecisionPanel({
 }
 
 function AgentTurnCard({ turn, presentation, L }: { turn: ConversationTurnView; presentation: AgentTurnPresentation; L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string }) {
+  const toolTurn = turn.toolTurn;
   return (
     <div className="agent-turn-card">
       {presentation.narrative ? (
@@ -627,10 +630,10 @@ function AgentTurnCard({ turn, presentation, L }: { turn: ConversationTurnView; 
       ) : null}
       {presentation.thinking ? (
         <AdvancedSection title={L("generated.modelThinking")} className="agent-thinking compact-advanced">
-          <Typography.Paragraph style={{ whiteSpace: "pre-wrap", marginBlock: 0 }}>{presentation.thinking}</Typography.Paragraph>
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{presentation.thinking}</ReactMarkdown>
         </AdvancedSection>
       ) : null}
-      {presentation.toolCalls.length ? (
+      {presentation.toolCalls.length || toolTurn?.tool_result_envelopes?.length ? (
         <AdvancedSection title={`${presentation.toolCalls.length} ${L("generated.tools.d0cfd990")}`} className="agent-tools compact-advanced">
           <div className="agent-tool-list">
             {presentation.toolCalls.slice(0, 12).map((call, index) => (
@@ -640,6 +643,7 @@ function AgentTurnCard({ turn, presentation, L }: { turn: ConversationTurnView; 
               </div>
             ))}
           </div>
+          {toolTurn ? <ToolTurnDetails turn={toolTurn} L={L} /> : null}
         </AdvancedSection>
       ) : null}
       {presentation.evidence.length ? (
@@ -648,13 +652,17 @@ function AgentTurnCard({ turn, presentation, L }: { turn: ConversationTurnView; 
             {presentation.evidence.slice(0, 12).map((item, index) => {
               const level = cleanText(String(item.level || item.evidence_level || ""));
               const status = cleanText(String(item.status || ""));
+              const evidenceId = cleanText(String(item.evidence_id || item.ref || item.id || ""));
+              const reason = cleanText(String(item.reason || item.summary || ""));
               return (
-                <span className="agent-evidence-chip" key={`${turn.id}-evidence-${index}`}>
+                <div className="agent-evidence-chip" key={`${turn.id}-evidence-${index}`}>
                   <Badge tone={status.includes("accepted") || status.includes("confirmed") ? "ok" : status.includes("needs") ? "warn" : "neutral"}>
                     {level || L("generated.evidence")}
                   </Badge>
-                  <span>{status}</span>
-                </span>
+                  <span className="agent-evidence-status">{status}</span>
+                  {evidenceId ? <code className="agent-evidence-id">{compact(evidenceId, 32)}</code> : null}
+                  {reason ? <span className="agent-evidence-reason">{compact(reason, 96)}</span> : null}
+                </div>
               );
             })}
           </div>

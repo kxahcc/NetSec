@@ -59,6 +59,7 @@ export type ConversationTurnView = {
   details?: ReactNode;
   rawBody?: string;
   presentation?: AgentTurnPresentation;
+  toolTurn?: AgentToolLoopTurnRecord;
 };
 
 function parseStructuredAgentSummary(value: string): string {
@@ -1089,6 +1090,7 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
     refs: turn.evidence_ref_ids.slice(0, 4),
     rawBody: presentation.rawPayload ? rawSummary : undefined,
     presentation,
+    toolTurn: turn,
     details: isFinalContract && (findingTitles.length || discoveryValues.length || surfaceUrls.length) ? (
       <div className="tool-turn-details">
         {thoughtBlock}
