@@ -16388,7 +16388,7 @@ def create_app(
         node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id)
         if node_id in FANOUT_VALIDATION_NODES:
             try:
-                spawn_subagent_fanout(
+                spawned = spawn_subagent_fanout(
                     engagement_id=engagement_id,
                     run_id=run_id,
                     actor_id=actor_id,
@@ -16397,8 +16397,13 @@ def create_app(
                     store=active_store,
                     profile_resolver=_category_fanout_profile,
                 )
-            except Exception:  # noqa: BLE001 - fan-out is best-effort
-                pass
+                print(
+                    f"[fanout-cp] node={node_id} attack_channels={len(stage_state.attack_channels)} "
+                    f"spawned={spawned}",
+                    flush=True,
+                )
+            except Exception as exc:  # noqa: BLE001 - fan-out is best-effort
+                print(f"[fanout-cp] node={node_id} error={type(exc).__name__}:{exc}", flush=True)
         if _host_stage_node_waits_for_agent_worker(
             node_id=node_id,
             task=node_task,
@@ -19235,7 +19240,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
 
 
 
