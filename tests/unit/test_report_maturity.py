@@ -291,3 +291,16 @@ def test_build_report_writer_workspace_context_projects_compact_facts() -> None:
     assert context["completion_blocker_count"] >= 1
     assert context["completion_advisory"]["phase"]
     assert context["completion_advisory"]["blockers"]
+
+
+def test_subagent_fanout_plan_endpoint_is_available_and_disabled_by_default() -> None:
+    from netsec_control_plane import create_app
+
+    client = TestClient(create_app())
+    eng_id = "eng-report-fanout-plan"
+    _seed_engagement(client, eng_id)
+    response = client.post(f"/engagements/{eng_id}/subagent-fanout:plan")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["policy"]["enabled"] is False
+    assert payload["request_count"] == 0

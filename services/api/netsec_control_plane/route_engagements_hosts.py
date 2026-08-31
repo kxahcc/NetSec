@@ -13,11 +13,24 @@ from .host_evidence import (
 )
 from .recovery import build_host_run_recovery_response
 from .capability_probe_executor import discover_cookie_jars, discover_credentials
+from .subagent_parallel import SubagentFanoutPolicy, build_subagent_fanout_requests
 
 from typing import Any
 
 from .app_helpers import *  # noqa: F403,F405
 from .app_models import *  # noqa: F403,F405
+
+
+def _category_fanout_profile(category: str) -> str:
+    """Map a workspace channel category to a registered subagent profile."""
+    value = str(category or "").strip().lower()
+    if "sqli" in value or "sql" in value:
+        return "sql_injection_validator"
+    if "xss" in value:
+        return "xss_validator"
+    if "idor" in value or "access" in value or "authz" in value or "authorization" in value:
+        return "web_access_control_validator"
+    return ""
 
 
 def register_engagement_host_routes(
@@ -37,8 +50,38 @@ def register_engagement_host_routes(
     active_settings: Any,
     active_skill_registry: Any,
     active_store: Any,
+    active_subagent_fanout_policy: Any,
     store: Any,
 ) -> None:
+    @app.post("/engagements/{engagement_id}/subagent-fanout:plan")
+    def plan_subagent_fanout(engagement_id: str) -> dict[str, Any]:
+        active_store.get_engagement(engagement_id)
+        policy = (
+            active_subagent_fanout_policy
+            if isinstance(active_subagent_fanout_policy, SubagentFanoutPolicy)
+            else SubagentFanoutPolicy()
+        )
+        event_dicts = [
+            event.model_dump(mode="json") if hasattr(event, "model_dump") else dict(event)
+            for event in active_store.list_events(engagement_id)
+        ]
+        requests = build_subagent_fanout_requests(
+            engagement_id,
+            event_dicts,
+            policy=policy,
+            profile_resolver=_category_fanout_profile,
+        )
+        return {
+            "engagement_id": engagement_id,
+            "policy": {
+                "enabled": policy.enabled,
+                "min_channels": policy.min_channels,
+                "max_groups": policy.max_groups,
+            },
+            "request_count": len(requests),
+            "requests": list(requests),
+        }
+
     @app.get("/engagements/{engagement_id}/host-runs/evidence-syncs", response_model=HostRunEvidenceSyncListResponse)
     def list_host_evidence_syncs(engagement_id: str, run_id: str | None = None) -> HostRunEvidenceSyncListResponse:
         active_store.get_engagement(engagement_id)

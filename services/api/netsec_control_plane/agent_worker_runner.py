@@ -541,6 +541,51 @@ def _fetch_channel_journal_summary(
     return summary if isinstance(summary, dict) else {}
 
 
+_SUBAGENT_FANOUT_NODES = frozenset({
+    "l3_safe_validation",
+    "command_primitive_verification",
+    "l4_control_validation",
+    "l5_impact_validation",
+})
+
+
+def _dispatch_subagent_fanout(
+    client: JsonHttpClient,
+    config: AgentWorkerRunnerConfig,
+    *,
+    runtime: _TaskToolRuntime,
+    task: dict[str, Any],
+) -> None:
+    """Best-effort deterministic coverage fan-out for a validation node.
+
+    When the policy flag is enabled and the current Host node is a validation
+    node, ask the control plane for a spawn plan and dispatch each spawn through
+    the existing agent-graph route. Any failure is ignored: fan-out is an
+    accelerator, never a hard dependency of the single-state-machine loop.
+    """
+    if not runtime.subagent_fanout_enabled:
+        return
+    task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    node = str(task_metadata.get("host_stage_node") or "")
+    if node not in _SUBAGENT_FANOUT_NODES:
+        return
+    engagement = quote(config.engagement_id, safe="")
+    try:
+        plan = client.post_json(f"/engagements/{engagement}/subagent-fanout:plan", {})
+    except Exception:  # noqa: BLE001 - best-effort fan-out.
+        return
+    requests = plan.get("requests") if isinstance(plan, dict) else None
+    if not isinstance(requests, list):
+        return
+    for request in requests:
+        if not isinstance(request, dict):
+            continue
+        try:
+            client.post_json(f"/engagements/{engagement}/agent-graph/agents", request)
+        except Exception:  # noqa: BLE001 - best-effort fan-out.
+            continue
+
+
 
 
 def _run_claimed_task_impl(
@@ -846,6 +891,8 @@ def _run_claimed_task_impl(
                     ),
                 }
             )
+
+    _dispatch_subagent_fanout(client, config, runtime=runtime, task=task)
 
     for turn_index in range(first_llm_turn, per_claim_turn_cap + 1):
         runtime.turn_index = turn_index
@@ -2699,6 +2746,7 @@ class _TaskToolRuntime(
         self.scope = _scope_from_envelope(envelope, fallback=app_config.scope)
         self.mode = str(envelope.get("risk_mode") or app_config.run.mode or "safe_mode")
         self.require_human_gate_for = app_config.run.require_human_gate_for
+        self.subagent_fanout_enabled = bool(getattr(app_config.run, "subagent_fanout_enabled", False))
         self.turn_index = 1
         self._consumed_tool_gate_fingerprints: set[str] = set()
         self._artifact_read_counts: dict[str, int] = {}

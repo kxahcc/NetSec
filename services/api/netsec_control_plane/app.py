@@ -294,6 +294,7 @@ from .gate_policy import (
     RiskPolicy,
     decide_host_high_risk_gate,
 )
+from .subagent_parallel import SubagentFanoutPolicy
 from .cve_intel import (
     CveIntelStore,
 )
@@ -1067,8 +1068,14 @@ def create_app(
             "open_mode_auto_approve": True,
             "default_timeout_seconds": 600,
         })
+        active_subagent_fanout_policy = SubagentFanoutPolicy.from_mapping({
+            "enabled": getattr(active_app_config.run, "subagent_fanout_enabled", False),
+            "min_channels": getattr(active_app_config.run, "subagent_fanout_min_channels", 2),
+            "max_groups": getattr(active_app_config.run, "subagent_fanout_max_groups", 4),
+        })
     except (FileNotFoundError, ValueError):
         active_gate_policy = GatePolicy()
+        active_subagent_fanout_policy = SubagentFanoutPolicy()
     active_mcp_connector_store = mcp_connector_store or LocalMCPConnectorConfigStore(
         defaults_path=Path(active_settings.runtime_config_path),
     )
@@ -18428,6 +18435,7 @@ def create_app(
         active_settings=active_settings,
         active_skill_registry=active_skill_registry,
         active_store=active_store,
+        active_subagent_fanout_policy=active_subagent_fanout_policy,
         store=store,
     )
 
@@ -19214,9 +19222,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
-
-
 
 
 
