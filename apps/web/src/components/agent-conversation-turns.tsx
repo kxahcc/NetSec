@@ -559,7 +559,27 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
     const status = cleanText(String(payload.status || eventType.replace("agent_runtime.model_call_", "")));
     const provider = cleanText(String(payload.provider || ""));
     const model = cleanText(String(payload.model || ""));
-    const summary = cleanStructuredAgentSummary(String(payload.summary || payload.error_message || ""));
+    const rawSummary = payload.summary ?? payload.error_message ?? "";
+    let summary = "";
+    if (typeof rawSummary === "string") {
+      summary = cleanStructuredAgentSummary(rawSummary);
+      if (!summary && rawSummary.trim().startsWith("{")) {
+        try {
+          const parsed = JSON.parse(rawSummary.replace(/\\"/g, '"')) as Record<string, unknown>;
+          summary = cleanText(String(parsed.stdout || parsed.result_preview || parsed.summary || parsed.stderr || parsed.message || ""));
+        } catch {
+          summary = "";
+        }
+      }
+    } else if (rawSummary && typeof rawSummary === "object") {
+      summary = cleanText(String(
+        (rawSummary as Record<string, unknown>).stdout ||
+        (rawSummary as Record<string, unknown>).result_preview ||
+        (rawSummary as Record<string, unknown>).summary ||
+        (rawSummary as Record<string, unknown>).message ||
+        ""
+      ));
+    }
     const duration = Number(payload.duration_ms || 0);
     const cacheStatus = cleanText(String(payload.cache_status || "unknown"));
     const errorType = cleanText(String(payload.error_type || ""));
@@ -607,7 +627,27 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
   if (eventType.startsWith("agent_runtime.tool_call_")) {
     const status = cleanText(String(payload.status || eventType.replace("agent_runtime.tool_call_", "")));
     const tool = cleanText(String(payload.tool_id || L("generated.tool")));
-    const summary = cleanStructuredAgentSummary(String(payload.summary || payload.error_message || ""));
+    const rawSummary = payload.summary ?? payload.error_message ?? "";
+    let summary = "";
+    if (typeof rawSummary === "string") {
+      summary = cleanStructuredAgentSummary(rawSummary);
+      if (!summary && rawSummary.trim().startsWith("{")) {
+        try {
+          const parsed = JSON.parse(rawSummary.replace(/\\"/g, '"')) as Record<string, unknown>;
+          summary = cleanText(String(parsed.stdout || parsed.result_preview || parsed.summary || parsed.stderr || parsed.message || ""));
+        } catch {
+          summary = "";
+        }
+      }
+    } else if (rawSummary && typeof rawSummary === "object") {
+      summary = cleanText(String(
+        (rawSummary as Record<string, unknown>).stdout ||
+        (rawSummary as Record<string, unknown>).result_preview ||
+        (rawSummary as Record<string, unknown>).summary ||
+        (rawSummary as Record<string, unknown>).message ||
+        ""
+      ));
+    }
     const duration = Number(payload.duration_ms || 0);
     const metadata = payload.metadata && typeof payload.metadata === "object"
       ? payload.metadata as Record<string, unknown>
