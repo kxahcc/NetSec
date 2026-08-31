@@ -252,6 +252,7 @@ from .reporting import (
     apply_report_narrative,
     build_deterministic_narrative,
     build_engagement_report,
+    build_report_writer_workspace_context,
     create_report_draft,
     report_lifecycle_revision,
     transition_report,
@@ -7019,6 +7020,10 @@ def create_app(
             "evidence_rows": _audit_items("host_evidence"),
             "agent_action_rows": _audit_items("agent_actions"),
             "audit_event_rows": _audit_items("audit"),
+            "workspace_state": build_report_writer_workspace_context(
+                engagement_id,
+                active_store.list_events(engagement_id),
+            ),
         }
 
     def _supersede_legacy_template_revisions(
@@ -7322,6 +7327,22 @@ def create_app(
             "mission_report_ids": mission_report_ids,
         }
 
+    def _workspace_state_readable(workspace: dict[str, Any], *, include_details: bool = False) -> dict[str, Any]:
+        readable: dict[str, Any] = {
+            "当前阶段": str(workspace.get("phase") or ""),
+            "覆盖深度": str(workspace.get("coverage_depth") or ""),
+            "渠道总数": int(workspace.get("channel_count") or 0),
+            "终态渠道数": int(workspace.get("terminal_channel_count") or 0),
+            "未裁定渠道数": int(workspace.get("candidate_channel_count") or 0),
+            "证据事实数": int(workspace.get("evidence_count") or 0),
+            "证据裁判投影数": int(workspace.get("evidence_judgement_count") or 0),
+        }
+        if include_details:
+            readable["未裁定渠道"] = workspace.get("unadjudicated_channels") or []
+            readable["证据事实摘要"] = workspace.get("evidence") or []
+            readable["证据裁判摘要"] = workspace.get("judgement_summary") or []
+        return readable
+
     def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
         def _material_readable(m: dict[str, Any]) -> str:
             parts = []
@@ -7508,6 +7529,7 @@ def create_app(
                 "候选": _risk_counts(candidates),
             },
             "判定反馈": judgements,
+            "工作台状态": _workspace_state_readable(dossier.get("workspace_state") or {}),
         }
 
     def _readable_audit_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
@@ -7592,6 +7614,10 @@ def create_app(
                 for item in agent_actions
             ],
             "审计事件数": int(metrics.get("event_count") or 0),
+            "工作台状态": _workspace_state_readable(
+                dossier.get("workspace_state") or {},
+                include_details=True,
+            ),
         }
 
     def _report_writer_full_markdown(

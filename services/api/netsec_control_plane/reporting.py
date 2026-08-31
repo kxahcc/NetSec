@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 from datetime import datetime, timezone
-from typing import Any, Iterable, Literal
+from typing import Any, Iterable, Literal, Mapping, Sequence
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -22,7 +22,12 @@ from .host_evidence import (
     collect_host_run_evidence_sync_records,
     merge_evidence_refs,
 )
-from .workspace_state import WorkspaceState
+from .workspace_state import (
+    CONFIRMED,
+    DEGRADED,
+    REFUTED,
+    WorkspaceState,
+)
 from .workspace_state_engine import build_workspace_state_from_events
 from .agent_actions import collect_agent_action_candidates
 from .readiness import ReadinessResponse
@@ -147,6 +152,88 @@ def _enrich_host_validation_with_workspace_state(
         row["artifact_uris"] = artifact_uris
         enriched.append(row)
     return tuple(enriched)
+
+
+def build_report_writer_workspace_context(
+    engagement_id: str,
+    events: Sequence[Any],
+    *,
+    max_channels: int = 80,
+    max_evidence: int = 120,
+    max_journal: int = 120,
+) -> dict[str, Any]:
+    """Fold ``WorkspaceState`` into a bounded Report Writer context.
+
+    This is the V2-C-4 adapter: it is a read-only fact projection for the old
+    Report Writer, not a second report generator. It intentionally keeps only
+    compact facts (phase/coverage/terminal counts, unadjudicated channels,
+    evidence summary, evidence-judgement projections) so the model can write
+    honest coverage statements without replacing the authoritative report
+    sections.
+    """
+    event_dicts: list[dict[str, Any]] = []
+    for event in events:
+        if hasattr(event, "model_dump"):
+            event_dicts.append(event.model_dump(mode="json"))
+        elif isinstance(event, Mapping):
+            event_dicts.append(dict(event))
+    state = build_workspace_state_from_events(engagement_id, event_dicts)
+
+    terminal_statuses = {CONFIRMED, REFUTED, DEGRADED}
+    channels: list[dict[str, Any]] = []
+    unadjudicated: list[dict[str, Any]] = []
+    terminal_count = 0
+    for channel in state.channels.values():
+        row = {
+            "channel_id": channel.channel_id,
+            "category": channel.category,
+            "target": channel.target,
+            "status": channel.status,
+            "validation_depth": channel.validation_depth,
+            "evidence_refs": list(channel.evidence_refs[:6]),
+        }
+        if channel.status in terminal_statuses:
+            terminal_count += 1
+        else:
+            unadjudicated.append(row)
+        channels.append(row)
+
+    evidence_rows: list[dict[str, Any]] = []
+    for fact in state.evidence.values():
+        judgement = fact.get("judgement") if isinstance(fact.get("judgement"), dict) else {}
+        evidence_rows.append({
+            "evidence_id": str(fact.get("evidence_id") or ""),
+            "tool_id": str(fact.get("tool_id") or ""),
+            "target": str(fact.get("target") or ""),
+            "summary": str(fact.get("summary") or "")[:260],
+            "judgement_status": str(judgement.get("status") or ""),
+            "validation_depth": str(judgement.get("validation_depth") or fact.get("validation_depth") or ""),
+        })
+
+    judgement_entries = [
+        entry for entry in state.journal
+        if entry.get("source") == "evidence_judgement_projection"
+    ]
+    return {
+        "phase": state.phase,
+        "coverage_depth": state.coverage_depth,
+        "channel_count": len(state.channels),
+        "terminal_channel_count": terminal_count,
+        "candidate_channel_count": len(unadjudicated),
+        "unadjudicated_channels": unadjudicated[:max_channels],
+        "evidence_count": len(state.evidence),
+        "evidence": evidence_rows[:max_evidence],
+        "evidence_judgement_count": len(judgement_entries),
+        "judgement_summary": [
+            {
+                "evidence_id": str(entry.get("evidence_id") or ""),
+                "status": str(entry.get("status") or ""),
+                "validation_depth": str(entry.get("validation_depth") or ""),
+                "reason": str(entry.get("reason") or "")[:220],
+            }
+            for entry in judgement_entries[:max_journal]
+        ],
+    }
 
 
 def build_engagement_report(

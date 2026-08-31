@@ -243,3 +243,47 @@ def test_host_mission_report_includes_web_assessment_context(monkeypatch) -> Non
     assert "vulnerability_findings" in sections, list(sections)
     assert any("www.example.test" in str(item) for item in sections["web_surface"]["items"])
     assert payload["metrics"].get("model_provider") or payload["metrics"].get("model")
+
+def test_build_report_writer_workspace_context_projects_compact_facts() -> None:
+    from netsec_control_plane.reporting import build_report_writer_workspace_context
+
+    context = build_report_writer_workspace_context(
+        "eng-report-maturity-ws",
+        [
+            {
+                "event_type": "workspace.channel_updated",
+                "payload": {
+                    "channel_id": "candidate:sqli",
+                    "status": "candidate",
+                    "category": "sqli",
+                    "validation_depth": "evidence_only",
+                },
+            },
+            {
+                "event_type": "agent_runtime.tool_loop_turn_recorded",
+                "payload": {
+                    "tool_result_envelopes": [
+                        {
+                            "envelope_id": "toolenv_1",
+                            "tool_id": "curl_http_probe",
+                            "summary": "HTTP/1.1 200 OK",
+                            "result_preview": "Login page returned 200",
+                            "command": ["curl", "-i", "http://t/login.php"],
+                            "request_arguments": {"url": "http://t/login.php", "method": "GET"},
+                        }
+                    ],
+                    "metadata": {
+                        "evidence_judgements": [
+                            {"evidence_id": "toolenv_1", "level": "l4_control", "status": "accepted"}
+                        ]
+                    },
+                },
+            },
+        ],
+    )
+    assert context["channel_count"] == 1
+    assert context["candidate_channel_count"] == 1
+    assert context["evidence_count"] == 1
+    assert context["evidence_judgement_count"] == 1
+    assert context["unadjudicated_channels"][0]["channel_id"] == "candidate:sqli"
+    assert context["evidence"][0]["judgement_status"] == "confirmed"
