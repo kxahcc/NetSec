@@ -290,6 +290,7 @@ from .action_governance import (
     ActionGovernanceStore,
 )
 from .gate_policy import (
+    GatePolicy,
     RiskPolicy,
     decide_host_high_risk_gate,
 )
@@ -1059,9 +1060,15 @@ def create_app(
         secret_store=active_secret_store,
     )
     try:
-        apply_network_context_environment(load_app_config(active_settings.runtime_config_path), overwrite=False)
+        active_app_config = load_app_config(active_settings.runtime_config_path)
+        apply_network_context_environment(active_app_config, overwrite=False)
+        active_gate_policy = GatePolicy.from_mapping({
+            "human_gate_actions": list(getattr(active_app_config.run, "require_human_gate_for", ()) or ()),
+            "open_mode_auto_approve": True,
+            "default_timeout_seconds": 600,
+        })
     except (FileNotFoundError, ValueError):
-        pass
+        active_gate_policy = GatePolicy()
     active_mcp_connector_store = mcp_connector_store or LocalMCPConnectorConfigStore(
         defaults_path=Path(active_settings.runtime_config_path),
     )
@@ -16981,6 +16988,7 @@ def create_app(
                 has_command_primitive_refs=bool(stage_state.command_primitive_refs),
                 gate_approved=high_risk_gate_approved,
                 risk_policy=risk_policy,
+                gate_policy=active_gate_policy,
             )
             status = decision.status
             summary = decision.summary
