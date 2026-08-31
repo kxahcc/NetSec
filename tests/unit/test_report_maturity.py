@@ -287,3 +287,7 @@ def test_build_report_writer_workspace_context_projects_compact_facts() -> None:
     assert context["evidence_judgement_count"] == 1
     assert context["unadjudicated_channels"][0]["channel_id"] == "candidate:sqli"
     assert context["evidence"][0]["judgement_status"] == "confirmed"
+    assert context["completion_ready"] is False
+    assert context["completion_blocker_count"] >= 1
+    assert context["completion_advisory"]["phase"]
+    assert context["completion_advisory"]["blockers"]

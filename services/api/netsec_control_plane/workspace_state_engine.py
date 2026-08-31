@@ -35,7 +35,8 @@ from .evidence_promotion import (
     tool_envelope_to_evidence_fact,
 )
 
-DEFAULT_DEFINITIONS_PATH = Path("configs/host-state-machine.yaml")
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_DEFINITIONS_PATH = _PROJECT_ROOT / "configs" / "host-state-machine.yaml"
 
 
 @dataclass
@@ -353,6 +354,19 @@ def workspace_completion_advisory(
     without making ``WorkspaceState`` the recovery source.
     """
     state = build_workspace_state_from_events(engagement_id, events)
+    return workspace_completion_advisory_from_state(state, definitions)
+
+
+def workspace_completion_advisory_from_state(
+    state: WorkspaceState,
+    definitions: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Compute the completion/coverage advisory from an existing projection.
+
+    ``workspace_completion_advisory`` builds the state first; callers that
+    already hold a ``WorkspaceState`` (for example the Report Writer context)
+    can use this form to avoid projecting the same event stream twice.
+    """
     ready, blockers = check_completion(state, definitions)
     snapshot = evaluate_state(state, definitions)
     return {

@@ -124,6 +124,9 @@ run:
     - rce
     - crash
     - high_risk_script
+  subagent_fanout_enabled: false
+  subagent_fanout_min_channels: 2
+  subagent_fanout_max_groups: 4
 
 scope:
   allowed_hosts: []

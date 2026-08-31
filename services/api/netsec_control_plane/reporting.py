@@ -28,7 +28,11 @@ from .workspace_state import (
     REFUTED,
     WorkspaceState,
 )
-from .workspace_state_engine import build_workspace_state_from_events
+from .workspace_state_engine import (
+    build_workspace_state_from_events,
+    load_definitions,
+    workspace_completion_advisory_from_state,
+)
 from .agent_actions import collect_agent_action_candidates
 from .readiness import ReadinessResponse
 from .localization import ResponseLanguage
@@ -178,6 +182,10 @@ def build_report_writer_workspace_context(
         elif isinstance(event, Mapping):
             event_dicts.append(dict(event))
     state = build_workspace_state_from_events(engagement_id, event_dicts)
+    completion_advisory = workspace_completion_advisory_from_state(
+        state,
+        load_definitions(),
+    )
 
     terminal_statuses = {CONFIRMED, REFUTED, DEGRADED}
     channels: list[dict[str, Any]] = []
@@ -221,6 +229,9 @@ def build_report_writer_workspace_context(
         "terminal_channel_count": terminal_count,
         "candidate_channel_count": len(unadjudicated),
         "unadjudicated_channels": unadjudicated[:max_channels],
+        "completion_advisory": completion_advisory,
+        "completion_ready": completion_advisory["ready"],
+        "completion_blocker_count": len(completion_advisory["blockers"]),
         "evidence_count": len(state.evidence),
         "evidence": evidence_rows[:max_evidence],
         "evidence_judgement_count": len(judgement_entries),
@@ -270,6 +281,10 @@ def build_engagement_report(
     workspace_state = build_workspace_state_from_events(
         engagement.engagement_id,
         tuple(event.model_dump(mode="json") for event in events),
+    )
+    workspace_completion = workspace_completion_advisory_from_state(
+        workspace_state,
+        load_definitions(),
     )
     if workspace_only:
         host_validation_findings = tuple(workspace_validation_findings)
@@ -344,6 +359,8 @@ def build_engagement_report(
             if entry.get("source") == "evidence_judgement_projection"
         ),
         "workspace_channel_count": len(workspace_state.channels),
+        "workspace_completion_ready": workspace_completion["ready"],
+        "workspace_completion_blocker_count": len(workspace_completion["blockers"]),
         "host_evidence_sync_count": len(host_evidence_syncs),
         "host_evidence_ref_count": len(host_evidence_refs),
         "evidence_ref_count": len(all_evidence_refs),

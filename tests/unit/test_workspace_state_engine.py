@@ -13,6 +13,7 @@ from netsec_control_plane.workspace_state_engine import (
     legal_next_phases,
     required_depth_for,
     workspace_completion_advisory,
+    workspace_completion_advisory_from_state,
 )
 
 
@@ -176,3 +177,16 @@ def test_workspace_completion_advisory_is_read_only_view():
     assert advisory["ready"] is False
     assert advisory["phase"] == "recon"
     assert advisory["blockers"]
+
+
+def test_workspace_completion_advisory_from_state_matches_event_form():
+    events = [
+        {"event_type": "workspace.channel_updated", "payload": {"channel_id": "candidate:sqli", "status": "candidate"}},
+    ]
+    from netsec_control_plane.workspace_state_engine import build_workspace_state_from_events
+
+    state = build_workspace_state_from_events("eng_1", events)
+    from_state = workspace_completion_advisory_from_state(state, DEFS)
+    from_events = workspace_completion_advisory("eng_1", events, DEFS)
+    assert from_state == from_events
+    assert from_state["ready"] is False

@@ -1,5 +1,12 @@
-from netsec_control_plane.workspace_state import CANDIDATE, Channel, WorkspaceState
-from netsec_control_plane.subagent_parallel import merge_subagent_results, partition_channels, run_subagent_batch
+from netsec_control_plane.workspace_state import CANDIDATE, CONFIRMED, Channel, WorkspaceState
+from netsec_control_plane.subagent_parallel import (
+    SubagentFanoutPolicy,
+    build_subagent_fanout_requests,
+    build_subagent_spawn_plan,
+    merge_subagent_results,
+    partition_channels,
+    should_fan_out,
+)
 
 
 def _state():
@@ -15,13 +22,99 @@ def test_partition_channels_excludes_terminal():
     assert dict(groups) == {"sqli": ("sqli",), "xss": ("xss",)}
 
 
-def test_run_subagent_batch_parallel():
+def test_build_subagent_spawn_plan_is_deterministic_and_execution_free():
     groups = (("sqli", ("sqli",)), ("xss", ("xss",)))
-    results = run_subagent_batch(groups, lambda category, ids: [{"event_type": "workspace.channel_updated", "payload": {"channel_id": ids[0]}}])
-    assert len(results) == 2
+    plan = build_subagent_spawn_plan(groups, profile_resolver=lambda category: f"{category}_validator")
+    assert [spec.category for spec in plan] == ["sqli", "xss"]
+    assert plan[0].profile == "sqli_validator"
+    assert plan[0].channel_ids == ("sqli",)
+    assert "sqli" in plan[0].task
 
 
-def test_merge_subagent_results_writes_journal():
+def test_merge_subagent_results_applies_channel_through_event_path():
     state = _state()
-    state = merge_subagent_results(state, [{"event_type": "workspace.channel_updated", "payload": {"channel_id": "sqli"}}])
-    assert state.journal[-1]["payload"]["channel_id"] == "sqli"
+    state = merge_subagent_results(state, [
+        {"event_type": "workspace.channel_updated", "payload": {"channel_id": "sqli", "status": "confirmed", "evidence_refs": ["ev_1"]}},
+    ])
+    assert state.channels["sqli"].status == CONFIRMED
+    assert state.journal[-1]["event_type"] == "workspace.channel_updated"
+
+
+def test_merge_subagent_results_rejects_illegal_transition():
+    state = _state()
+    state = merge_subagent_results(state, [
+        {"event_type": "workspace.channel_updated", "payload": {"channel_id": "sqli", "status": "bogus"}},
+    ])
+    assert state.channels["sqli"].status == CANDIDATE
+
+
+def test_should_fan_out_gates_on_policy_and_channel_count():
+    state = _state()
+    assert should_fan_out(state, policy=SubagentFanoutPolicy(enabled=False)) is False
+    assert should_fan_out(state, policy=SubagentFanoutPolicy(enabled=True, min_channels=3)) is False
+    assert should_fan_out(state, policy=SubagentFanoutPolicy(enabled=True, min_channels=2)) is True
+
+
+def test_subagent_fanout_policy_from_mapping_defaults_off():
+    policy = SubagentFanoutPolicy.from_mapping({})
+    assert policy.enabled is False
+    assert policy.min_channels == 2
+    assert policy.max_groups == 4
+
+    policy = SubagentFanoutPolicy.from_mapping({"enabled": True, "min_channels": 3, "max_groups": 5})
+    assert policy.enabled is True
+    assert policy.min_channels == 3
+    assert policy.max_groups == 5
+
+
+def test_spawn_spec_to_spawn_request_matches_agent_spawn_shape():
+    spec = build_subagent_spawn_plan(
+        (("sqli", ("candidate:sqli",)),),
+        profile_resolver=lambda _: "sql_injection_validator",
+    )[0]
+    request = spec.to_spawn_request(
+        parent_agent_id="parent-1",
+        scope_snapshot_id="scope-1",
+        risk_mode="manual_review",
+        actor_id="operator",
+        spawn_reason="coverage_fanout",
+    )
+    assert request["name"] == "sqli-validator"
+    assert request["profile"] == "sql_injection_validator"
+    assert request["worker_kind"] == "subagent"
+    assert request["scope_snapshot_id"] == "scope-1"
+    assert request["risk_mode"] == "manual_review"
+    assert request["metadata"]["spawned_by"] == "parent-1"
+    assert request["metadata"]["subagent_parallel_group"] == "sqli"
+
+
+def test_build_subagent_fanout_requests_from_events():
+    events = [
+        {"event_type": "workspace.channel_updated", "payload": {"channel_id": "candidate:sqli", "status": "candidate", "category": "sqli"}},
+        {"event_type": "workspace.channel_updated", "payload": {"channel_id": "candidate:xss", "status": "candidate", "category": "xss"}},
+    ]
+    requests = build_subagent_fanout_requests(
+        "eng_1",
+        events,
+        policy=SubagentFanoutPolicy(enabled=True, min_channels=2),
+        profile_resolver=lambda category: f"{category}_validator",
+        parent_agent_id="parent-1",
+        scope_snapshot_id="scope-1",
+        risk_mode="manual_review",
+        actor_id="operator",
+    )
+    assert len(requests) == 2
+    assert {request["metadata"]["subagent_parallel_group"] for request in requests} == {"sqli", "xss"}
+
+
+def test_build_subagent_fanout_requests_respects_disabled_policy():
+    events = [
+        {"event_type": "workspace.channel_updated", "payload": {"channel_id": "candidate:sqli", "status": "candidate", "category": "sqli"}},
+        {"event_type": "workspace.channel_updated", "payload": {"channel_id": "candidate:xss", "status": "candidate", "category": "xss"}},
+    ]
+    requests = build_subagent_fanout_requests(
+        "eng_1",
+        events,
+        policy=SubagentFanoutPolicy(enabled=False),
+    )
+    assert requests == ()
