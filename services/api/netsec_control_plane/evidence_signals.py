@@ -581,13 +581,13 @@ def collect_signal_findings(events: Iterable[Any]) -> tuple[dict[str, Any], ...]
             "test_tool": _ZH_TEST_TOOL,
             "test_command": _bounded(str(cmd or ""), 360),
             "remediation": spec["remediation"],
-            "evidence_ids": refs[:8],
+            "evidence_refs": refs[:8],
             "artifact_uris": [str(a) for a in (env.get("artifact_refs") or ())[:4]],
             "evidence_notes": [f"{_ZH_NOTE} {_signal_label(signal)} ({via})"],
             "evidence_targets": [target] if target else [],
             "evidence_methods": [spec["method"]],
             "verified": True,
-            "host_proof_refs": [f"evidence_signal:{signal}"],
+            "proof_refs": [f"evidence_signal:{signal}"],
             "signal": signal,
         }
 

@@ -75,6 +75,21 @@ def test_setup_unauth_confirmed_from_probe_output():
     assert "setup_unauth" in signals
 
 
+def test_signal_findings_expose_report_canonical_ref_keys():
+    env = _env(
+        "HTTP/1.1 200 OK\nSetup ... Create / Reset Database",
+        "curl -i -sS -L http://192.168.78.1:9100/setup.php",
+        "curl_http_probe",
+    )
+    found = collect_signal_findings(_envelope_event([env]))
+    assert found
+    finding = found[0]
+    assert "evidence_refs" in finding and finding["evidence_refs"]
+    assert "proof_refs" in finding and finding["proof_refs"]
+    assert "evidence_ids" not in finding
+    assert "host_proof_refs" not in finding
+
+
 def test_weak_session_confirmed_from_verdict_marker():
     env = _env(
         "session_ids=100,101,102,103,104 WEAK_SESSION_SEQUENTIAL=1",

@@ -1372,7 +1372,7 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
         "evidence_targets": list(dict.fromkeys(str(x) for x in (row.get("evidence_targets") or ()))),
         "evidence_methods": list(dict.fromkeys(str(x) for x in (row.get("evidence_methods") or ()))),
         "verified": True,
-        "host_proof_refs": list(dict.fromkeys(_strings_from_any(row.get("proof_refs")))),
+        "host_proof_refs": _clean_evidence_ids(row.get("proof_refs")),
     }
 
 
