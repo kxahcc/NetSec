@@ -335,6 +335,7 @@ from .tool_capabilities import (
 )
 from .app_models import *  # noqa: F403,F405
 from .app_helpers import *  # noqa: F403,F405
+from .app_helpers import spawn_subagent_fanout
 from .gate_timeout import apply_gate_timeout_policy
 from .agent_actions import (
     append_runtime_worker_report_action_candidates,
@@ -19240,7 +19241,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
 
 
 
