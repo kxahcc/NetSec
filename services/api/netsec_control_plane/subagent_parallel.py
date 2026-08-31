@@ -196,6 +196,45 @@ def build_subagent_fanout_requests(
     )
 
 
+def build_subagent_fanout_requests_from_channels(
+    channels: Sequence[Mapping[str, Any]],
+    *,
+    policy: SubagentFanoutPolicy,
+    profile_resolver: Callable[[str], str] | None = None,
+    dispatched_categories: frozenset[str] = frozenset(),
+    parent_agent_id: str = "",
+    scope_snapshot_id: str = "",
+    risk_mode: str = "",
+    actor_id: str = "",
+) -> tuple[dict[str, Any], ...]:
+    """Build fan-out requests from host-stage attack-channel dicts.
+
+    This is the control-plane entry point that uses the same channel source as
+    the validation nodes (``_host_stage_attack_channels``), so lab-module
+    channels seeded in state (not the event stream) are still fanned out.
+    """
+    if not policy.enabled:
+        return ()
+    groups = partition_channel_dicts(
+        channels,
+        max_groups=policy.max_groups,
+        dispatched_categories=dispatched_categories,
+    )
+    if sum(len(ids) for _, ids in groups) < policy.min_channels:
+        return ()
+    plan = build_subagent_spawn_plan(groups, profile_resolver=profile_resolver)
+    return tuple(
+        spec.to_spawn_request(
+            parent_agent_id=parent_agent_id,
+            scope_snapshot_id=scope_snapshot_id,
+            risk_mode=risk_mode,
+            actor_id=actor_id,
+            spawn_reason="coverage_fanout",
+        )
+        for spec in plan
+    )
+
+
 def partition_channels(
     state: WorkspaceState,
     *,
@@ -212,6 +251,39 @@ def partition_channels(
         if category in dispatched_categories:
             continue
         groups.setdefault(category, []).append(channel.channel_id)
+    ordered = sorted(groups.items(), key=lambda item: -len(item[1]))
+    if max_groups and len(ordered) > max_groups:
+        ordered = ordered[:max_groups]
+    return tuple((category, tuple(ids)) for category, ids in ordered)
+
+
+def partition_channel_dicts(
+    channels: Sequence[Mapping[str, Any]],
+    *,
+    max_groups: int = 4,
+    dispatched_categories: frozenset[str] = frozenset(),
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Partition attack-channel dicts from the host-stage channel source.
+
+    The host stage seeds lab module channels in its state (not necessarily in
+    the event stream), so fan-out must partition the same channel dicts the
+    validation nodes consume.
+    """
+    groups: dict[str, list[str]] = {}
+    for channel in channels:
+        if not isinstance(channel, Mapping):
+            continue
+        category = str(channel.get("category") or "").strip()
+        if not is_fanout_worthy_category(category):
+            continue
+        if category in dispatched_categories:
+            continue
+        channel_id = str(
+            channel.get("finding_id") or channel.get("channel_id") or channel.get("id") or ""
+        ).strip()
+        if not channel_id:
+            continue
+        groups.setdefault(category, []).append(channel_id)
     ordered = sorted(groups.items(), key=lambda item: -len(item[1]))
     if max_groups and len(ordered) > max_groups:
         ordered = ordered[:max_groups]

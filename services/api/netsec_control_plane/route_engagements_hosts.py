@@ -13,7 +13,11 @@ from .host_evidence import (
 )
 from .recovery import build_host_run_recovery_response
 from .capability_probe_executor import discover_cookie_jars, discover_credentials
-from .subagent_parallel import SubagentFanoutPolicy, build_subagent_fanout_requests
+from .subagent_parallel import (
+    SubagentFanoutPolicy,
+    build_subagent_fanout_requests_from_channels,
+    dispatched_fanout_categories,
+)
 
 from typing import Any
 
@@ -71,15 +75,22 @@ def register_engagement_host_routes(
             if isinstance(active_subagent_fanout_policy, SubagentFanoutPolicy)
             else SubagentFanoutPolicy()
         )
+        events = active_store.list_events(engagement_id)
         event_dicts = [
             event.model_dump(mode="json") if hasattr(event, "model_dump") else dict(event)
-            for event in active_store.list_events(engagement_id)
+            for event in events
         ]
-        requests = build_subagent_fanout_requests(
-            engagement_id,
-            event_dicts,
+        dispatched = dispatched_fanout_categories(event_dicts)
+        channels = [
+            channel
+            for host_run in active_store.list_host_runs(engagement_id)
+            for channel in _host_stage_attack_channels(host_run, events, store=active_store)
+        ]
+        requests = build_subagent_fanout_requests_from_channels(
+            channels,
             policy=policy,
             profile_resolver=_category_fanout_profile,
+            dispatched_categories=dispatched,
         )
         return {
             "engagement_id": engagement_id,

@@ -2,10 +2,12 @@ from netsec_control_plane.workspace_state import CANDIDATE, CONFIRMED, Channel, 
 from netsec_control_plane.subagent_parallel import (
     SubagentFanoutPolicy,
     build_subagent_fanout_requests,
+    build_subagent_fanout_requests_from_channels,
     build_subagent_spawn_plan,
     dispatched_fanout_categories,
     is_fanout_worthy_category,
     merge_subagent_results,
+    partition_channel_dicts,
     partition_channels,
     should_fan_out,
 )
@@ -154,3 +156,26 @@ def test_is_fanout_worthy_category():
     assert is_fanout_worthy_category("command_injection") is True
     assert is_fanout_worthy_category("info_disclosure") is False
     assert is_fanout_worthy_category("autoindex") is False
+
+
+def test_partition_channel_dicts_and_build_requests_from_channels():
+    channels = [
+        {"finding_id": "candidate:sqli", "category": "sqli"},
+        {"finding_id": "candidate:sqli_blind", "category": "sqli"},
+        {"finding_id": "candidate:xss_r", "category": "xss"},
+        {"finding_id": "candidate:info", "category": "info_disclosure"},
+    ]
+    groups = partition_channel_dicts(channels, max_groups=4)
+    assert dict(groups) == {"sqli": ("candidate:sqli", "candidate:sqli_blind"), "xss": ("candidate:xss_r",)}
+
+    requests = build_subagent_fanout_requests_from_channels(
+        channels,
+        policy=SubagentFanoutPolicy(enabled=True, min_channels=2),
+        profile_resolver=lambda c: f"{c}_profile",
+        parent_agent_id="p",
+        scope_snapshot_id="s",
+        risk_mode="open_mode",
+        actor_id="o",
+    )
+    assert len(requests) == 2
+    assert {r["name"] for r in requests} == {"sqli-validator", "xss-validator"}
