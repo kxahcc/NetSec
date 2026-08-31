@@ -7833,7 +7833,167 @@ def create_app(
             )
         raise ValueError(f"report generation failed after retries: {last_error}")
 
+    def _audit_markdown_fallback(report: EngagementReportResponse) -> str:
+        """Deterministic mature audit fallback using the durable audit sections.
+
+        The generic section dump is intentionally not used here because it
+        produces raw English/execution-timeline headings when the LLM audit
+        generation fails. This branch renders the same required headings as the
+        audit prompt: process overview, timeline, model/cost, tool statistics,
+        evidence/artifacts, Host run records, and agent/audit events.
+        """
+        zh = report.response_language == "zh-CN"
+        labels = {
+            "process_overview": "过程概述" if zh else "Process Overview",
+            "timeline": "执行时间线" if zh else "Execution Timeline",
+            "model_cost": "模型与成本" if zh else "Model & Cost",
+            "tool_stats": "工具调用统计" if zh else "Tool Usage Statistics",
+            "evidence_artifacts": "证据与产物" if zh else "Evidence & Artifacts",
+            "host_runs": "Host 运行记录" if zh else "Host Run Records",
+            "agent_actions": "Agent 动作与审计事件" if zh else "Agent Actions & Audit Events",
+        }
+        sections = {section.section_id: section for section in report.sections}
+        metrics = report.metrics
+
+        def _items(section_id: str) -> list[dict[str, Any]]:
+            section = sections.get(section_id)
+            return [dict(item) for item in (section.items if section else ())]
+
+        def _table(headers: tuple[str, ...], rows: list[tuple[str, ...]]) -> list[str]:
+            if not rows:
+                return ["-"]
+            out = ["| " + " | ".join(headers) + " |", "| " + " | ".join("---" for _ in headers) + " |"]
+            for row in rows:
+                out.append("| " + " | ".join(str(value or "-") for value in row) + " |")
+            return out
+
+        process_stats = _items("process_stats")
+        host_runs = _items("host_runs")
+        tool_runtime = _items("host_tool_runtime")
+        evidence_syncs = _items("host_evidence")
+        agent_actions = _items("agent_actions")
+        timeline = _items("process_timeline")
+
+        total_model_calls = sum(int(item.get("model_call_count") or 0) for item in process_stats)
+        total_tool_calls = sum(int(item.get("tool_call_count") or 0) for item in process_stats)
+        total_tokens = sum(int(item.get("total_tokens") or 0) for item in process_stats)
+        uncached_tokens = sum(int(item.get("uncached_prompt_tokens") or 0) for item in process_stats)
+
+        overview = (
+            f"本次任务共执行 {int(metrics.get('host_run_count') or 0)} 次 Host 运行，"
+            f"确认发现 {int(metrics.get('host_validation_finding_count') or 0)} 条；"
+            f"记录证据引用 {int(metrics.get('evidence_ref_count') or 0)} 条，"
+            f"过程事件 {int(metrics.get('event_count') or 0)} 条。\n\n"
+            f"模型调用约 {total_model_calls} 次，工具调用约 {total_tool_calls} 次；"
+            f"token 总量约 {total_tokens}，未命中 token 约 {uncached_tokens}。"
+            if zh else
+            f"This engagement executed {int(metrics.get('host_run_count') or 0)} Host run(s) "
+            f"with {int(metrics.get('host_validation_finding_count') or 0)} confirmed finding(s); "
+            f"{int(metrics.get('evidence_ref_count') or 0)} evidence reference(s) and "
+            f"{int(metrics.get('event_count') or 0)} process event(s).\n\n"
+            f"About {total_model_calls} model call(s), {total_tool_calls} tool call(s), "
+            f"{total_tokens} total token(s), {uncached_tokens} uncached token(s)."
+        )
+
+        timeline_rows = [
+            (
+                str(item.get("阶段") or ""),
+                str(item.get("推进次数") or ""),
+                str(item.get("状态分布") or ""),
+                str(item.get("起止") or ""),
+                str(item.get("耗时") or ""),
+            )
+            for item in timeline[:40]
+        ]
+        model_rows = [
+            (
+                str(item.get("stage") or ""),
+                str(item.get("model_call_count") or 0),
+                f"{int(item.get('completed_calls') or 0)}/{int(item.get('failed_calls') or 0)}",
+                str(item.get("total_tokens") or 0),
+                str(item.get("cached_prompt_tokens") or 0),
+                str(item.get("uncached_prompt_tokens") or 0),
+                str(item.get("tool_call_count") or 0),
+            )
+            for item in process_stats
+        ]
+        tool_rows: list[tuple[str, ...]] = []
+        for item in tool_runtime:
+            tool_rows.append((
+                str(item.get("run_id") or ""),
+                str(item.get("registered_native_tool_count") or 0),
+                str(item.get("missing_native_tool_count") or 0),
+                str(item.get("gated_native_tool_count") or 0),
+                str(item.get("external_mcp_tool_count") or 0),
+                "、".join(str(tool) for tool in (item.get("top_native_tools") or [])[:8]),
+            ))
+        evidence_rows = [
+            (
+                str(item.get("run_id") or ""),
+                str(item.get("artifact_count") or 0),
+                str(item.get("evidence_ref_count") or 0),
+                str(item.get("checkpoint_count") or 0),
+                "是" if item.get("snapshot_ok") else "否" if zh else "yes" if item.get("snapshot_ok") else "no",
+                str(item.get("latest_recap_at") or ""),
+            )
+            for item in evidence_syncs
+        ]
+        host_rows = [
+            (
+                str(item.get("run_id") or ""),
+                str(item.get("status") or ""),
+                str(item.get("target") or ""),
+                str(item.get("llm_total_tokens") or 0),
+                str(item.get("evidence_sync_count") or 0),
+            )
+            for item in host_runs
+        ]
+        action_rows = [
+            (
+                str(item.get("action_type") or ""),
+                str(item.get("status") or ""),
+                str(item.get("risk") or ""),
+                str(item.get("operator_action") or "")[:160],
+            )
+            for item in agent_actions[:40]
+        ]
+
+        lines = [
+            f"# {report.title}",
+            "",
+            f"## {labels['process_overview']}",
+            "",
+            overview,
+            "",
+            f"## {labels['timeline']}",
+            "",
+            *_table(("阶段" if zh else "Stage", "推进次数" if zh else "Count", "状态分布" if zh else "Statuses", "起止" if zh else "Start/End", "耗时" if zh else "Duration"), timeline_rows),
+            "",
+            f"## {labels['model_cost']}",
+            "",
+            *_table(("阶段" if zh else "Stage", "模型调用" if zh else "Model Calls", "完成/失败" if zh else "Done/Failed", "Token 总量" if zh else "Total Tokens", "缓存 Token" if zh else "Cached Tokens", "未命中 Token" if zh else "Uncached Tokens", "工具调用" if zh else "Tool Calls"), model_rows),
+            "",
+            f"## {labels['tool_stats']}",
+            "",
+            *_table(("run_id", "原生工具" if zh else "Native", "缺失" if zh else "Missing", "门控" if zh else "Gated", "外部 MCP" if zh else "External MCP", "高频工具" if zh else "Top Tools"), tool_rows),
+            "",
+            f"## {labels['evidence_artifacts']}",
+            "",
+            *_table(("run_id", "产物数" if zh else "Artifacts", "证据引用数" if zh else "Evidence Refs", "检查点数" if zh else "Checkpoints", "快照正常" if zh else "Snapshot OK", "最近同步" if zh else "Last Sync"), evidence_rows),
+            "",
+            f"## {labels['host_runs']}",
+            "",
+            *_table(("run_id", "状态" if zh else "Status", "目标" if zh else "Target", "Token 总量" if zh else "Tokens", "证据同步数" if zh else "Evidence Syncs"), host_rows),
+            "",
+            f"## {labels['agent_actions']}",
+            "",
+            *_table(("动作" if zh else "Action", "状态" if zh else "Status", "风险" if zh else "Risk", "操作建议" if zh else "Operator Action"), action_rows),
+        ]
+        return "\n".join(lines).strip()
+
     def _sections_markdown_fallback(report: EngagementReportResponse) -> str:
+        if report.report_kind == "audit":
+            return _audit_markdown_fallback(report)
         """Deterministic Chinese markdown from the structured live sections.
 
         Used when the Report Writer LLM generation fails (observed: large

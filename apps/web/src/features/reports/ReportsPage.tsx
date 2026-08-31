@@ -67,16 +67,6 @@ export function ReportsPage({
 }) {
   const [selectedLifecycleReport, setSelectedLifecycleReport] = useState<ReportResponse | null>(null);
   useEffect(() => setSelectedLifecycleReport(null), [reportScope, selectedMissionId, selectedConversationId]);
-  // The task switcher is the single scope control: a selected mission shows
-  // its mission report; a selected project (no mission) shows the project
-  // (engagement) report.
-  useEffect(() => {
-    if (selectedMissionId && reportScope !== "mission") {
-      onReportScopeChange("mission");
-    } else if (!selectedMissionId && currentEngagementId && reportScope !== "engagement") {
-      onReportScopeChange("engagement");
-    }
-  }, [selectedMissionId, currentEngagementId, reportScope, onReportScopeChange]);
   const selectLifecycleReport = useCallback((report: ReportResponse | null) => setSelectedLifecycleReport(report), []);
   const liveReport = reportProps.report;
   return (

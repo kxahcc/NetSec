@@ -53,8 +53,13 @@ function parseCandidate(value: unknown): { narrative: string; payload: Record<st
       return { narrative: clean(text.slice(0, start)), payload: embedded };
     }
     // Even when the embedded object cannot be parsed, never leak the JSON tail
-    // into the user-facing narrative.
-    const narrative = clean(text.slice(0, start).replace(/\s*(?:```json|json|```)?\s*$/i, ""));
+    // or fenced code markers into the user-facing narrative.
+    const narrative = clean(
+      text
+        .slice(0, start)
+        .replace(/```(?:json)?/gi, "")
+        .replace(/^\s*(?:json)\s*$/i, "")
+    );
     return { narrative, payload: null };
   }
   return { narrative: text, payload: null };
@@ -163,10 +168,17 @@ export function normalizeAgentTurnPresentation(turn: AgentToolLoopTurnRecord): A
     }
     // A non-JSON plain text candidate is only treated as thinking when it
     // carries reasoning prose, not as narrative (narrative is the cleaned
-    // pre-JSON prefix only). This prevents a JSON-looking thought_summary
-    // string from being shown verbatim in the thinking block.
-    if (!candidateNarrative && clean(candidate) && /thought|reason|assess|evidence|action|next|route|verdict|impact|channel/i.test(clean(candidate))) {
-      thinkingParts.push(clean(candidate));
+    // pre-JSON prefix only). JSON-looking/fenced candidates are never shown
+    // verbatim, so an unparseable thought_summary string cannot leak raw JSON.
+    const plainCandidate = clean(candidate);
+    if (
+      !candidateNarrative &&
+      plainCandidate &&
+      !plainCandidate.startsWith("{") &&
+      !plainCandidate.startsWith("```") &&
+      /thought|reason|assess|evidence|action|next|route|verdict|impact|channel/i.test(plainCandidate)
+    ) {
+      thinkingParts.push(plainCandidate);
     }
   }
 
