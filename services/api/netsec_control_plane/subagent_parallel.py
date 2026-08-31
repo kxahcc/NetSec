@@ -43,6 +43,14 @@ FANOUT_WORTHY_CATEGORIES = frozenset({
 })
 
 
+FANOUT_VALIDATION_NODES = frozenset({
+    "l3_safe_validation",
+    "command_primitive_verification",
+    "l4_control_validation",
+    "l5_impact_validation",
+})
+
+
 def is_fanout_worthy_category(category: str) -> bool:
     value = str(category or "").strip().lower().replace("-", "_").replace(" ", "_")
     return value in FANOUT_WORTHY_CATEGORIES

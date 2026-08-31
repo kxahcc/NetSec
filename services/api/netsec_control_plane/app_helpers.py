@@ -6147,6 +6147,139 @@ def _host_stage_attack_channels(
             )
     return tuple(channels)
 
+
+def spawn_subagent_fanout(
+    *,
+    engagement_id: str,
+    run_id: str,
+    actor_id: str,
+    stage_state: Any,
+    policy: Any,
+    store: Any,
+    profile_resolver: Any,
+) -> int:
+    """Spawn deterministic coverage-fanout subagents for a validation node.
+
+    This is the control-plane-side trigger: validation nodes are dispatched
+    here (``_evaluate_host_stage_node``), so fan-out uses the same attack-channel
+    source as the node and does not depend on the worker run-agent claim.
+    """
+    from .subagent_parallel import build_subagent_fanout_requests_from_channels, dispatched_fanout_categories
+    from .agent_graph import new_agent_id
+    from .subagent_profiles import apply_profile_to_spawn
+    from .agent_runtime import AgentRuntimeTaskCreateRequest, task_from_create_request
+
+    events = store.list_events(engagement_id)
+    event_dicts = [
+        event.model_dump(mode="json") if hasattr(event, "model_dump") else dict(event)
+        for event in events
+    ]
+    dispatched = dispatched_fanout_categories(event_dicts)
+    host_run = store.get_host_run(engagement_id, run_id)
+    scope_snapshot_id = ""
+    try:
+        scope_snapshot_id = str(getattr(host_run.handoff.scope_snapshot, "snapshot_id", "") or "")
+    except Exception:  # noqa: BLE001 - best-effort
+        pass
+    requests = build_subagent_fanout_requests_from_channels(
+        stage_state.attack_channels,
+        policy=policy,
+        profile_resolver=profile_resolver,
+        dispatched_categories=dispatched,
+        parent_agent_id=run_id,
+        scope_snapshot_id=scope_snapshot_id,
+        risk_mode=str(stage_state.risk_mode or ""),
+        actor_id=actor_id,
+    )
+    spawned = 0
+    for request in requests:
+        profile_id = str(request.get("profile") or "")
+        profile = _subagent_profile_registry().get(profile_id) if profile_id else None
+        role = str(request.get("agent_role") or "subagent")
+        worker_kind = str(request.get("worker_kind") or "subagent")
+        skills = tuple(str(s) for s in (request.get("skills") or ()) if str(s))
+        spawn_metadata = dict(request.get("metadata") or {})
+        if profile is not None:
+            overrides = apply_profile_to_spawn(
+                profile,
+                requested_name=str(request.get("name") or ""),
+                requested_task=str(request.get("task") or ""),
+                requested_skills=skills,
+                requested_agent_role=role,
+                requested_worker_kind=worker_kind,
+            )
+            role = str(overrides.get("agent_role") or role)
+            worker_kind = str(overrides.get("worker_kind") or worker_kind)
+            skills = tuple(str(s) for s in (overrides.get("skills") or skills) if str(s))
+            spawn_metadata = dict(overrides.get("metadata") or spawn_metadata)
+        agent_id = new_agent_id("subagent")
+        task = task_from_create_request(
+            engagement_id=engagement_id,
+            current_phase="subagent",
+            request=AgentRuntimeTaskCreateRequest(
+                agent_role=role,
+                status="ready",
+                mission_id="",
+                conversation_id=f"session.{engagement_id}.subagent.{agent_id}",
+                graph_run_id="",
+                parent_mission_id="",
+                title=str(request.get("name") or "Subagent"),
+                objective=str(request.get("task") or ""),
+                phase="subagent",
+                worker_kind=worker_kind,
+                parent_task_id=run_id or None,
+                target_asset_ids=(),
+                host_run_id=None,
+                context_fingerprint="",
+                priority=int(request.get("priority") or 55),
+                actor_id=actor_id,
+                metadata={
+                    "source": "coverage_fanout",
+                    "agent_graph_parent": run_id or "",
+                    "agent_graph_agent_id": agent_id,
+                    "skills": list(skills),
+                    **spawn_metadata,
+                    "scope_snapshot_id": scope_snapshot_id,
+                    "risk_mode": str(stage_state.risk_mode or ""),
+                    "evidence_namespace": f"subagent:{agent_id}",
+                },
+            ),
+        )
+        store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_created",
+            actor=actor_id,
+            run_id=run_id,
+            mission_id=stage_state.mission_id or None,
+            conversation_id=stage_state.conversation_id or None,
+            graph_run_id=stage_state.graph_run_id or None,
+            payload={"task": task.model_dump(mode="json"), "source": "coverage_fanout"},
+        )
+        store.append_event(
+            engagement_id,
+            event_type="agent_graph.registered",
+            actor=actor_id,
+            run_id=run_id,
+            mission_id=stage_state.mission_id or None,
+            conversation_id=stage_state.conversation_id or None,
+            graph_run_id=stage_state.graph_run_id or None,
+            payload={
+                "agent_id": agent_id,
+                "parent_id": run_id or "",
+                "name": str(request.get("name") or "Subagent"),
+                "role": role,
+                "worker_kind": worker_kind,
+                "task_id": task.task_id,
+                "skills": list(skills),
+                "objective": str(request.get("task") or ""),
+                "status": "ready",
+                "metadata": {"source": "coverage_fanout", **spawn_metadata},
+            },
+        )
+        spawned += 1
+    return spawned
+
+
 _DEFAULT_MODULE_INDEX_WORDLIST: dict[str, tuple[str, str]] = {
     "brute": ("brute_force", "brute"),
     "captcha": ("captcha", "captcha"),

@@ -294,7 +294,7 @@ from .gate_policy import (
     RiskPolicy,
     decide_host_high_risk_gate,
 )
-from .subagent_parallel import SubagentFanoutPolicy
+from .subagent_parallel import FANOUT_VALIDATION_NODES, SubagentFanoutPolicy
 from .cve_intel import (
     CveIntelStore,
 )
@@ -383,7 +383,7 @@ from .route_workers import register_workers_routes
 from .route_regression import register_regression_routes
 from .route_agent_conversations import register_agent_conversations_routes
 from .route_engagements_runtime import register_engagement_agent_runtime_routes
-from .route_engagements_hosts import register_engagement_host_routes
+from .route_engagements_hosts import _category_fanout_profile, register_engagement_host_routes
 from .route_engagements_agent_graph import register_engagement_agent_graph_routes
 from .route_engagements_agent_actions import register_engagement_agent_actions_routes
 from .route_engagements_attack_chains import register_engagement_attack_chain_routes
@@ -16386,6 +16386,19 @@ def create_app(
         context_summary = _host_stage_context_summary(stage_state)
         node = _host_stage_graph_node(node_id)
         node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id)
+        if node_id in FANOUT_VALIDATION_NODES:
+            try:
+                spawn_subagent_fanout(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    actor_id=actor_id,
+                    stage_state=stage_state,
+                    policy=active_subagent_fanout_policy,
+                    store=active_store,
+                    profile_resolver=_category_fanout_profile,
+                )
+            except Exception:  # noqa: BLE001 - fan-out is best-effort
+                pass
         if _host_stage_node_waits_for_agent_worker(
             node_id=node_id,
             task=node_task,
@@ -19222,9 +19235,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
-
-
 
 
 

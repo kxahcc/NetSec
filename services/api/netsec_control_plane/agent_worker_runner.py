@@ -566,11 +566,6 @@ def _dispatch_subagent_fanout(
     """
     task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     node = str(task_metadata.get("host_stage_node") or "")
-    print(
-        f"[fanout-diag] enabled={runtime.subagent_fanout_enabled} node={node!r} "
-        f"in_set={node in _SUBAGENT_FANOUT_NODES}",
-        flush=True,
-    )
     if not runtime.subagent_fanout_enabled:
         return
     if node not in _SUBAGENT_FANOUT_NODES:
