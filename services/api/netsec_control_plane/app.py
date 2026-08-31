@@ -289,6 +289,9 @@ from .browser_sessions import (
 from .action_governance import (
     ActionGovernanceStore,
 )
+from .gate_policy import (
+    decide_host_high_risk_gate,
+)
 from .cve_intel import (
     CveIntelStore,
 )
@@ -16964,31 +16967,15 @@ def create_app(
                     }
                 )
             )
-            if stage_state.command_primitive_refs:
-                status = "completed"
-                summary = "High-risk gate is already satisfied by existing Command Primitive evidence refs."
-                blockers: tuple[str, ...] = ()
-                next_action = "Continue to Command Primitive/L4/L5 evidence calibration."
-            elif stage_state.risk_mode == "open_mode":
-                status = "completed"
-                summary = "Open mode does not require an additional high-risk Host action gate inside the approved scope."
-                blockers = ()
-                next_action = "Continue to Command Primitive verification; success still requires callback/readback/session proof."
-            elif high_risk_gate_approved:
-                status = "completed"
-                summary = "High-risk Host action gate was approved for this coordinator run."
-                blockers = ()
-                next_action = "Continue to Command Primitive verification; the Host runtime must still produce proof evidence before success is claimed."
-            elif stage_state.risk_mode == "manual_review":
-                status = "waiting_user"
-                summary = "High-risk Host action proposal is waiting for operator decision."
-                blockers = ("host_high_risk_action_requires_operator_decision",)
-                next_action = "Approve, modify, reject or fork the proposed Host action before execution."
-            else:
-                status = "blocked"
-                summary = "High-risk Host action is outside safe_mode execution."
-                blockers = ("host_high_risk_action_blocked_by_safe_mode",)
-                next_action = "Switch the task to manual_review or open_mode only if this target and action are authorized."
+            decision = decide_host_high_risk_gate(
+                risk_mode=stage_state.risk_mode,
+                has_command_primitive_refs=bool(stage_state.command_primitive_refs),
+                gate_approved=high_risk_gate_approved,
+            )
+            status = decision.status
+            summary = decision.summary
+            blockers = decision.blockers
+            next_action = decision.next_action
             return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
@@ -17001,14 +16988,10 @@ def create_app(
                 evidence_refs=stage_state.evidence_refs,
                 metrics=context_summary,
                 metadata={
-                    "failure_category": (
-                        "operator_gate"
-                        if status == "waiting_user"
-                        else ("risk_mode_block" if status == "blocked" else "")
-                    ),
-                    "requires_user_confirmation": status == "waiting_user",
-                    "pending_gate_ids": ["host_high_risk_action"] if status == "waiting_user" else [],
-                    "resolved_gate_ids": ["host_high_risk_action"] if high_risk_gate_approved or stage_state.risk_mode == "open_mode" else [],
+                    "failure_category": decision.failure_category,
+                    "requires_user_confirmation": decision.requires_user_confirmation,
+                    "pending_gate_ids": list(decision.pending_gate_ids),
+                    "resolved_gate_ids": list(decision.resolved_gate_ids),
                     "approved_gate_ids": list(approved_gate_set),
                     "approved_gate_consumed": high_risk_gate_approved,
                     "poc_strategy_refs": list(stage_state.poc_strategy_refs),
