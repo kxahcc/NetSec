@@ -555,6 +555,7 @@ def _dispatch_subagent_fanout(
     *,
     runtime: _TaskToolRuntime,
     task: dict[str, Any],
+    envelope: dict[str, Any],
 ) -> None:
     """Best-effort deterministic coverage fan-out for a validation node.
 
@@ -577,9 +578,19 @@ def _dispatch_subagent_fanout(
     requests = plan.get("requests") if isinstance(plan, dict) else None
     if not isinstance(requests, list):
         return
+    parent_agent_id = str(task_metadata.get("agent_graph_agent_id") or task.get("task_id") or "")
+    scope_snapshot_id = str(envelope.get("scope_snapshot_id") or "")
+    risk_mode = str(runtime.mode or envelope.get("risk_mode") or "")
     for request in requests:
         if not isinstance(request, dict):
             continue
+        request = {
+            **request,
+            "parent_agent_id": request.get("parent_agent_id") or parent_agent_id,
+            "scope_snapshot_id": request.get("scope_snapshot_id") or scope_snapshot_id,
+            "risk_mode": request.get("risk_mode") or risk_mode,
+            "actor_id": request.get("actor_id") or config.actor_id,
+        }
         try:
             client.post_json(f"/engagements/{engagement}/agent-graph/agents", request)
         except Exception:  # noqa: BLE001 - best-effort fan-out.
@@ -892,7 +903,7 @@ def _run_claimed_task_impl(
                 }
             )
 
-    _dispatch_subagent_fanout(client, config, runtime=runtime, task=task)
+    _dispatch_subagent_fanout(client, config, runtime=runtime, task=task, envelope=envelope)
 
     for turn_index in range(first_llm_turn, per_claim_turn_cap + 1):
         runtime.turn_index = turn_index
