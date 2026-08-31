@@ -290,6 +290,7 @@ from .action_governance import (
     ActionGovernanceStore,
 )
 from .gate_policy import (
+    RiskPolicy,
     decide_host_high_risk_gate,
 )
 from .cve_intel import (
@@ -16967,10 +16968,19 @@ def create_app(
                     }
                 )
             )
+            active_roe = active_roe_store.get_active(engagement_id)
+            risk_policy = RiskPolicy(
+                risk_mode=str(stage_state.risk_mode or "manual_review"),
+                destructive_max_score=int(getattr(active_roe, "destructive_max_score", 4) or 4),
+                allow_authenticated=bool(getattr(active_roe, "allow_authenticated", True)),
+                allow_canary=bool(getattr(active_roe, "allow_canary", True)),
+                allow_oob=bool(getattr(active_roe, "allow_oob", True)),
+            )
             decision = decide_host_high_risk_gate(
                 risk_mode=stage_state.risk_mode,
                 has_command_primitive_refs=bool(stage_state.command_primitive_refs),
                 gate_approved=high_risk_gate_approved,
+                risk_policy=risk_policy,
             )
             status = decision.status
             summary = decision.summary
