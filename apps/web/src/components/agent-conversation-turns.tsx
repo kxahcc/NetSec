@@ -62,6 +62,32 @@ export type ConversationTurnView = {
   toolTurn?: AgentToolLoopTurnRecord;
 };
 
+function cleanStructuredAgentSummary(value: string): string {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(text);
+  const candidate = (fenced?.[1]?.trim() || text).replace(/\\_/g, "_").replace(/\\"/g, '"');
+  try {
+    const payload = JSON.parse(candidate) as Record<string, unknown>;
+    for (const key of ["summary", "thought_summary", "chosen_action", "next_action"]) {
+      const field = payload[key];
+      if (typeof field === "string" && field.trim()) return field.trim();
+    }
+    return "";
+  } catch {
+    // Not a complete JSON string; strip an embedded JSON tail and any fence
+    // markers so raw contract objects never surface in the user-facing body.
+  }
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    const prefix = text.slice(0, start);
+    const cleanedPrefix = cleanText(prefix.replace(/```(?:json)?/gi, ""));
+    return cleanedPrefix;
+  }
+  return cleanText(text.replace(/```(?:json)?/gi, ""));
+}
+
 function parseStructuredAgentSummary(value: string): string {
   const trimmed = String(value || "").trim();
   if (!trimmed) return "";
@@ -632,7 +658,7 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
       tone: status.toLowerCase().includes("fail") ? "warn" : "ok",
       body: payload.next_action
         ? nextActionLabel(String(payload.next_action), L)
-        : cleanText(String(payload.current_node || payload.summary || "")) || L("generated.eventRecordedFullFieldsAreAvailableInReportsAndAdvancedAuditDetails"),
+        : cleanStructuredAgentSummary(String(payload.current_node || payload.summary || "")) || L("generated.eventRecordedFullFieldsAreAvailableInReportsAndAdvancedAuditDetails"),
       time: event.created_at,
       tags: [...baseTags, status].filter(Boolean),
     };
@@ -843,7 +869,7 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
 
   if (["agent_runtime.evidence_judge.completed", "agent_runtime.reflection.completed"].includes(eventType)) {
     const isJudge = eventType.includes("evidence_judge");
-    const summary = cleanText(String(payload.summary || payload.verdict || payload.reason || payload.next_action || ""));
+    const summary = cleanStructuredAgentSummary(String(payload.summary || payload.verdict || payload.reason || payload.next_action || ""));
     return {
       id: event.event_id,
       role: "agent",
