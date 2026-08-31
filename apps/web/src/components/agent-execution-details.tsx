@@ -16,6 +16,22 @@ import {
 
 type Localizer = (key: string, params?: Record<string, string | number | boolean>) => string;
 
+function toolResultText(value: unknown): string {
+  const text = cleanText(String(value ?? ""));
+  if (!text) return "";
+  if (!text.startsWith("{")) return text;
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    for (const key of ["result_preview", "summary", "stdout", "stderr", "error", "message"]) {
+      const field = parsed[key];
+      if (typeof field === "string" && field.trim()) return cleanText(field);
+    }
+    return "";
+  } catch {
+    return text;
+  }
+}
+
 type Stage1ResultDetailsProps = {
   status?: string;
   coverage?: Record<string, unknown>;
@@ -38,8 +54,8 @@ export function ToolTurnDetails({ turn, L }: { turn: AgentToolLoopTurnRecord; L:
     const actualCommand = commandText(envelope.command) || toolCommand(call);
     const requestArguments = recordField(envelope.request_arguments) || recordField(call.arguments) || recordField(call.input);
     const modelIntent = cleanText(String((recordField(requestArguments) || {}).reason || ""));
-    const output = cleanText(String(envelope.summary || toolOutputSummary(call) || ""));
-    const resultPreview = cleanText(String(envelope.result_preview || ""));
+    const output = toolResultText(envelope.summary || toolOutputSummary(call) || "");
+    const resultPreview = toolResultText(envelope.result_preview || "");
     const findings = [...objectArray(envelope.parsed_findings_preview), ...objectArray(envelope.key_facts)].slice(0, 8);
     const artifactUris = artifactRefs(envelope.artifact_refs);
     const evidenceIds = evidenceRefs(envelope.evidence_refs);
