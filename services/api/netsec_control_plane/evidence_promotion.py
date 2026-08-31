@@ -256,6 +256,10 @@ def judgements_to_workspace_effects(judgements: Sequence[Mapping[str, Any]]) -> 
             "control": "l4_control",
             "command": "command_primitive",
             "command_primitive": "command_primitive",
+            "evidence": "evidence_only",
+            "evidence_only": "evidence_only",
+            "info": "evidence_only",
+            "information": "evidence_only",
         }.get(level)
 
         if status in {"accepted", "confirmed", "verified"} and depth:

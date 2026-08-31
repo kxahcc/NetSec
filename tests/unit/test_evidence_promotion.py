@@ -74,3 +74,11 @@ def test_judgements_to_workspace_effects():
     assert effects[0]["status"] == "confirmed"
     assert effects[0]["validation_depth"] == "l5_impact"
     assert effects[1]["status"] == "degraded"
+
+
+def test_judgements_to_workspace_effects_handles_evidence_only_acceptance():
+    effects = judgements_to_workspace_effects([
+        {"evidence_id": "ev_info", "level": "evidence_only", "status": "accepted"},
+    ])
+    assert effects[0]["status"] == "confirmed"
+    assert effects[0]["validation_depth"] == "evidence_only"

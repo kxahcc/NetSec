@@ -140,6 +140,35 @@ def test_build_workspace_state_from_events_folds_workspace_events():
     assert state.channels["candidate:sqli"].status == CONFIRMED
 
 
+def test_build_workspace_state_from_events_projects_tool_envelopes_and_judgements():
+    state = build_workspace_state_from_events("eng_1", [
+        {
+            "event_type": "agent_runtime.tool_loop_turn_recorded",
+            "payload": {
+                "tool_result_envelopes": [{
+                    "envelope_id": "toolenv_1",
+                    "tool_id": "curl_http_probe",
+                    "summary": "HTTP/1.1 200 OK\n<html>",
+                    "result_preview": "Login page returned 200",
+                    "command": ["curl", "-i", "http://t/login.php"],
+                    "request_arguments": {"url": "http://t/login.php", "method": "GET"},
+                }],
+                "metadata": {
+                    "evidence_judgements": [
+                        {"evidence_id": "toolenv_1", "level": "l4_control", "status": "accepted"},
+                    ]
+                },
+            },
+        },
+    ])
+    assert "toolenv_1" in state.evidence
+    assert state.evidence["toolenv_1"]["summary"] == "Login page returned 200"
+    assert state.evidence["toolenv_1"]["command"] == "curl -i http://t/login.php"
+    assert state.evidence["toolenv_1"]["judgement"]["status"] == "confirmed"
+    assert state.evidence["toolenv_1"]["judgement"]["validation_depth"] == "l4_control"
+    assert any(entry.get("source") == "evidence_judgement_projection" for entry in state.journal)
+
+
 def test_workspace_completion_advisory_is_read_only_view():
     advisory = workspace_completion_advisory("eng_1", [
         {"event_type": "workspace.channel_updated", "payload": {"channel_id": "candidate:sqli", "status": "candidate"}},

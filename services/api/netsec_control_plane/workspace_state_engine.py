@@ -30,6 +30,10 @@ from .workspace_state import (
     apply_channel_transition,
 )
 from .host_phase_policy import legal_phase_transitions_for
+from .evidence_promotion import (
+    judgements_to_workspace_effects,
+    tool_envelope_to_evidence_fact,
+)
 
 DEFAULT_DEFINITIONS_PATH = Path("configs/host-state-machine.yaml")
 
@@ -230,15 +234,110 @@ def apply_model_turn(
     return new_state, tuple(errors), tuple(journal)
 
 
+def _event_payload(event: Mapping[str, Any]) -> dict[str, Any]:
+    payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+    return payload
+
+
+def _event_metadata(event: Mapping[str, Any]) -> dict[str, Any]:
+    metadata = _event_payload(event).get("metadata")
+    return metadata if isinstance(metadata, dict) else {}
+
+
+def _iter_event_value_lists(
+    event: Mapping[str, Any],
+    keys: Sequence[str],
+) -> list[Any]:
+    """Yield list items found under ``payload`` and ``payload.metadata``."""
+    containers = (_event_payload(event), _event_metadata(event))
+    items: list[Any] = []
+    for container in containers:
+        for key in keys:
+            value = container.get(key)
+            if isinstance(value, list):
+                items.extend(value)
+    return items
+
+
+def _tool_envelope_mappings(event: Mapping[str, Any]) -> list[dict[str, Any]]:
+    seen: set[str] = set()
+    rows: list[dict[str, Any]] = []
+    for candidate in _iter_event_value_lists(event, ("tool_result_envelopes",)):
+        if not isinstance(candidate, Mapping):
+            continue
+        envelope_id = str(candidate.get("envelope_id") or candidate.get("evidence_id") or "").strip()
+        if not envelope_id or envelope_id in seen:
+            continue
+        seen.add(envelope_id)
+        rows.append(dict(candidate))
+    return rows
+
+
+def _evidence_judgement_mappings(event: Mapping[str, Any]) -> list[dict[str, Any]]:
+    keys = (
+        "evidence_judgements",
+        "evidence_judgments",
+        "model_evidence_judgements",
+        "model_evidence_judgments",
+        "judgements",
+    )
+    rows: list[dict[str, Any]] = []
+    for candidate in _iter_event_value_lists(event, keys):
+        if isinstance(candidate, Mapping):
+            rows.append(dict(candidate))
+    return rows
+
+
 def build_workspace_state_from_events(
     engagement_id: str,
     events: Sequence[Mapping[str, Any]],
 ) -> WorkspaceState:
-    """Fold workspace events into a WorkspaceState snapshot (C-2/V2-C-4)."""
+    """Fold legacy/workspace events into a shared WorkspaceState snapshot.
+
+    This is the V2-C-3 projection path: legacy graph refs seed channels and
+    validation depth, tool-result envelopes become compact evidence facts, and
+    legacy Evidence Judge verdicts become read-only judgement projections on
+    the same evidence facts. It does not create a second evidence store and it
+    does not replace the authoritative LangGraph checkpoint.
+    """
     state = WorkspaceState(engagement_id=engagement_id)
     for event in events:
         state = apply_legacy_event_refs(state, event)
         state = apply_event(state, event)
+
+        for envelope in _tool_envelope_mappings(event):
+            fact = tool_envelope_to_evidence_fact(envelope)
+            evidence_id = str(fact.get("evidence_id") or "").strip()
+            if not evidence_id:
+                continue
+            existing = state.evidence.get(evidence_id)
+            if isinstance(existing, dict):
+                state.evidence[evidence_id] = {**existing, **fact}
+            else:
+                state.evidence[evidence_id] = fact
+
+        for judgement in _evidence_judgement_mappings(event):
+            effects = judgements_to_workspace_effects([judgement])
+            for effect in effects:
+                evidence_id = str(effect.get("entity_id") or "").strip()
+                if not evidence_id:
+                    continue
+                fact = state.evidence.setdefault(evidence_id, {"evidence_id": evidence_id})
+                fact["judgement"] = {
+                    "status": effect.get("status") or "",
+                    "validation_depth": effect.get("validation_depth") or VALIDATION_NONE,
+                    "reason": effect.get("reason") or "",
+                    "source": "evidence_judge",
+                }
+                state.journal.append(
+                    {
+                        "source": "evidence_judgement_projection",
+                        "evidence_id": evidence_id,
+                        "status": effect.get("status") or "",
+                        "validation_depth": effect.get("validation_depth") or VALIDATION_NONE,
+                        "reason": effect.get("reason") or "",
+                    }
+                )
     return state
 
 

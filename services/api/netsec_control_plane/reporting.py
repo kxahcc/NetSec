@@ -22,6 +22,8 @@ from .host_evidence import (
     collect_host_run_evidence_sync_records,
     merge_evidence_refs,
 )
+from .workspace_state import WorkspaceState
+from .workspace_state_engine import build_workspace_state_from_events
 from .agent_actions import collect_agent_action_candidates
 from .readiness import ReadinessResponse
 from .localization import ResponseLanguage
@@ -117,6 +119,36 @@ def _merge_host_validation_findings(
     return tuple(ordered)
 
 
+def _enrich_host_validation_with_workspace_state(
+    rows: tuple[dict[str, Any], ...],
+    state: WorkspaceState,
+) -> tuple[dict[str, Any], ...]:
+    """Backfill host-validation evidence/artifact bindings from shared state.
+
+    The legacy evidence judge remains authoritative. This only reads the
+    projected WorkspaceState and removes the known report defects
+    (``None`` evidence ids and stringified dict artifact URIs) without writing
+    a second evidence store.
+    """
+    enriched: list[dict[str, Any]] = []
+    for raw in rows:
+        row = dict(raw)
+        evidence_refs = _clean_evidence_ids(row.get("evidence_refs"))
+        artifact_uris = _clean_artifact_uris(row.get("artifact_uris"))
+        candidate_refs = (*evidence_refs, *_strings_from_any(row.get("proof_refs")))
+        for ref in candidate_refs:
+            fact = state.evidence.get(str(ref))
+            if not isinstance(fact, dict):
+                continue
+            uri = str(fact.get("artifact_uri") or "").strip()
+            if uri and uri not in artifact_uris:
+                artifact_uris.append(uri)
+        row["evidence_refs"] = evidence_refs
+        row["artifact_uris"] = artifact_uris
+        enriched.append(row)
+    return tuple(enriched)
+
+
 def build_engagement_report(
     *,
     engagement: EngagementRecord,
@@ -148,6 +180,10 @@ def build_engagement_report(
     host_syncs_by_run = _syncs_by_run(host_evidence_syncs)
     agent_actions = collect_agent_action_candidates(events)
     dispatch_decisions = _runtime_dispatch_decisions(events)
+    workspace_state = build_workspace_state_from_events(
+        engagement.engagement_id,
+        tuple(event.model_dump(mode="json") for event in events),
+    )
     if workspace_only:
         host_validation_findings = tuple(workspace_validation_findings)
     else:
@@ -176,6 +212,10 @@ def build_engagement_report(
             }
             for row in host_validation_findings
         )
+    host_validation_findings = _enrich_host_validation_with_workspace_state(
+        host_validation_findings,
+        workspace_state,
+    )
     stage_reports_section = (
         _stage_reports_section(child_mission_reports, response_language=response_language)
         if report_level == "project" and child_mission_reports
@@ -211,6 +251,13 @@ def build_engagement_report(
     metrics = {
         **{key: value for key, value in flow.get("metrics", {}).items() if isinstance(value, (int, bool, str))},
         "event_count": len(events),
+        "workspace_evidence_fact_count": len(workspace_state.evidence),
+        "workspace_evidence_judgement_count": sum(
+            1 for entry in workspace_state.journal
+            if entry.get("source") == "evidence_judgement_projection"
+        ),
+        "workspace_channel_count": len(workspace_state.channels),
+        "workspace_finding_count": len(workspace_state.findings),
         "host_evidence_sync_count": len(host_evidence_syncs),
         "host_evidence_ref_count": len(host_evidence_refs),
         "evidence_ref_count": len(all_evidence_refs),
