@@ -93,3 +93,25 @@ profiles:
     max_tool_calls: 10
     objective_template: "Validate the assigned access-control channels (IDOR, missing authorization, sensitive data exposure) with low-impact authenticated/unauthenticated request pairs. Confirm or refute with exact URL/method/params, response deltas and evidence refs; never modify data or escalate privileges."
     phases: [subagent, validation]
+
+  - profile_id: command_injection_validator
+    name: Command Injection Validator
+    description: "Non-destructive validation of candidate command-injection/RCE channels on approved web targets."
+    skills: []
+    agent_role: web_asset_intelligence
+    worker_kind: safe_validation
+    required_tools: [curl_http_probe, httpx_probe, browser_verify]
+    max_tool_calls: 8
+    objective_template: "Validate the assigned command-injection channel with bounded, non-destructive probes only. Confirm or refute with exact URL/param/method and evidence refs; never execute destructive or persistent commands."
+    phases: [subagent, validation]
+
+  - profile_id: web_validation_generalist
+    name: Web Validation Generalist
+    description: "Generic non-destructive validation for web attack channels without a dedicated specialist profile."
+    skills: []
+    agent_role: web_asset_intelligence
+    worker_kind: safe_validation
+    required_tools: [curl_http_probe, httpx_probe, browser_verify]
+    max_tool_calls: 8
+    objective_template: "Validate the assigned candidate channel with low-impact, non-destructive requests. Confirm or refute with exact URL/param/method and evidence refs; never exceed approved scope or execute destructive payloads."
+    phases: [subagent, validation]

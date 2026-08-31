@@ -5,6 +5,7 @@ from netsec_control_plane.workspace_state import (
     REFUTED,
     Channel,
     WorkspaceState,
+    _category_for_ref,
     apply_channel_transition,
     apply_legacy_event_refs,
     check_completion,
@@ -12,6 +13,33 @@ from netsec_control_plane.workspace_state import (
     normalize_status,
     validate_transition,
 )
+
+
+def test_category_for_ref_classifies_legacy_refs():
+    cases = {
+        "candidate:sqli": "sqli",
+        "candidate:xss": "xss",
+        "work_order:exec": "command_injection",
+        "candidate:upload": "upload",
+        "candidate:lfi": "lfi",
+        "candidate:csrf": "csrf",
+        "candidate:captcha-insecure": "captcha",
+        "candidate:csp-bypass": "csp",
+        "work_order:observed-open_redirect": "open_redirect",
+        "candidate:weak-id-sequential": "weak_session",
+        "candidate:javascript-client-side": "javascript",
+        "candidate:observed-phpinfo": "info_disclosure",
+        "work_order:apache-cve-pending": "info_disclosure",
+        "candidate:observed-config": "info_disclosure",
+        "candidate:public-setup-page": "setup_unauth",
+        "candidate:directory-listing": "autoindex",
+        "candidate:missing-security-headers": "security_misconfiguration",
+        "work_order:content-discovery": "content_discovery",
+        "candidate:server-version-disclosure": "info_disclosure",
+        "work_order:observed-ssrf": "ssrf",
+    }
+    for ref, expected in cases.items():
+        assert _category_for_ref(ref) == expected, (ref, _category_for_ref(ref))
 
 
 def _ch(channel_id, status=CANDIDATE, evidence_refs=()):
