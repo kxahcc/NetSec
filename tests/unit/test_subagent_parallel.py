@@ -3,6 +3,8 @@ from netsec_control_plane.subagent_parallel import (
     SubagentFanoutPolicy,
     build_subagent_fanout_requests,
     build_subagent_spawn_plan,
+    dispatched_fanout_categories,
+    is_fanout_worthy_category,
     merge_subagent_results,
     partition_channels,
     should_fan_out,
@@ -118,3 +120,37 @@ def test_build_subagent_fanout_requests_respects_disabled_policy():
         policy=SubagentFanoutPolicy(enabled=False),
     )
     assert requests == ()
+
+
+def test_partition_channels_excludes_info_recon_categories():
+    state = WorkspaceState(engagement_id="eng_1", channels={
+        "sqli": Channel(channel_id="sqli", category="sqli", status=CANDIDATE),
+        "info": Channel(channel_id="info", category="info_disclosure", status=CANDIDATE),
+        "autoindex": Channel(channel_id="autoindex", category="autoindex", status=CANDIDATE),
+    })
+    groups = partition_channels(state, max_groups=4)
+    assert dict(groups) == {"sqli": ("sqli",)}
+
+
+def test_partition_channels_dedupes_dispatched_categories():
+    state = WorkspaceState(engagement_id="eng_1", channels={
+        "sqli": Channel(channel_id="sqli", category="sqli", status=CANDIDATE),
+        "xss": Channel(channel_id="xss", category="xss", status=CANDIDATE),
+    })
+    groups = partition_channels(state, max_groups=4, dispatched_categories=frozenset({"sqli"}))
+    assert dict(groups) == {"xss": ("xss",)}
+
+
+def test_dispatched_fanout_categories_from_events():
+    events = [
+        {"event_type": "agent_graph.registered", "payload": {"metadata": {"spawn_reason": "coverage_fanout", "subagent_parallel_group": "sqli"}}},
+        {"event_type": "agent_graph.registered", "payload": {"metadata": {"spawn_reason": "model_spawn"}}},
+    ]
+    assert dispatched_fanout_categories(events) == frozenset({"sqli"})
+
+
+def test_is_fanout_worthy_category():
+    assert is_fanout_worthy_category("sqli") is True
+    assert is_fanout_worthy_category("command_injection") is True
+    assert is_fanout_worthy_category("info_disclosure") is False
+    assert is_fanout_worthy_category("autoindex") is False

@@ -16,6 +16,53 @@ from typing import Any, Callable, Mapping, Sequence
 from .workspace_state import WorkspaceState, apply_event
 
 
+_TERMINAL_STATUSES = frozenset({"confirmed", "refuted", "degraded"})
+
+# Categories that benefit from a specialized parallel validator.  Info/recon
+# classes (info_disclosure, autoindex, security_misconfiguration, setup_unauth,
+# content_discovery) are usually confirmed by observation and do not need a
+# parallel fan-out, so they are intentionally excluded.
+FANOUT_WORTHY_CATEGORIES = frozenset({
+    "sqli",
+    "xss",
+    "command_injection",
+    "upload",
+    "file_upload",
+    "path_traversal",
+    "lfi",
+    "file_inclusion",
+    "csrf",
+    "brute_force",
+    "weak_session",
+    "captcha",
+    "ssrf",
+    "open_redirect",
+    "csp",
+    "javascript",
+    "access_control",
+})
+
+
+def is_fanout_worthy_category(category: str) -> bool:
+    value = str(category or "").strip().lower().replace("-", "_").replace(" ", "_")
+    return value in FANOUT_WORTHY_CATEGORIES
+
+
+def dispatched_fanout_categories(events: Sequence[Mapping[str, Any]]) -> frozenset[str]:
+    """Return categories already fanned-out in this run (dedupe guard)."""
+    dispatched: set[str] = set()
+    for event in events:
+        payload = event.get("payload") if isinstance(event, Mapping) else None
+        if not isinstance(payload, dict):
+            continue
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        if str(metadata.get("spawn_reason") or "") == "coverage_fanout":
+            group = str(metadata.get("subagent_parallel_group") or "").strip()
+            if group:
+                dispatched.add(group)
+    return frozenset(dispatched)
+
+
 @dataclass(frozen=True)
 class SubagentSpawnSpec:
     """Deterministic spawn-plan entry for one unresolved module group."""
@@ -89,6 +136,7 @@ def should_fan_out(
     state: WorkspaceState,
     *,
     policy: SubagentFanoutPolicy,
+    dispatched_categories: frozenset[str] = frozenset(),
 ) -> bool:
     """Return whether deterministic coverage fan-out should run.
 
@@ -103,7 +151,9 @@ def should_fan_out(
     unresolved = [
         channel
         for channel in state.channels.values()
-        if channel.status not in {"confirmed", "refuted", "degraded"}
+        if channel.status not in _TERMINAL_STATUSES
+        and is_fanout_worthy_category(channel.category or "")
+        and (channel.category or "") not in dispatched_categories
     ]
     return len(unresolved) >= policy.min_channels
 
@@ -129,9 +179,10 @@ def build_subagent_fanout_requests(
     from .workspace_state_engine import build_workspace_state_from_events  # noqa: PLC0415
 
     state = build_workspace_state_from_events(engagement_id, events)
-    if not should_fan_out(state, policy=policy):
+    dispatched_categories = dispatched_fanout_categories(events)
+    if not should_fan_out(state, policy=policy, dispatched_categories=dispatched_categories):
         return ()
-    groups = partition_channels(state, max_groups=policy.max_groups)
+    groups = partition_channels(state, max_groups=policy.max_groups, dispatched_categories=dispatched_categories)
     plan = build_subagent_spawn_plan(groups, profile_resolver=profile_resolver)
     return tuple(
         spec.to_spawn_request(
@@ -149,12 +200,17 @@ def partition_channels(
     state: WorkspaceState,
     *,
     max_groups: int = 4,
+    dispatched_categories: frozenset[str] = frozenset(),
 ) -> tuple[tuple[str, tuple[str, ...]], ...]:
     groups: dict[str, list[str]] = {}
     for channel in state.channels.values():
-        if channel.status in {"confirmed", "refuted", "degraded"}:
+        if channel.status in _TERMINAL_STATUSES:
             continue
         category = channel.category or "other"
+        if not is_fanout_worthy_category(category):
+            continue
+        if category in dispatched_categories:
+            continue
         groups.setdefault(category, []).append(channel.channel_id)
     ordered = sorted(groups.items(), key=lambda item: -len(item[1]))
     if max_groups and len(ordered) > max_groups:
