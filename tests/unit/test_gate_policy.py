@@ -1,4 +1,5 @@
 from netsec_control_plane.gate_policy import (
+    BudgetPolicy,
     GatePolicy,
     RiskPolicy,
     action_requires_human_gate,
@@ -56,6 +57,23 @@ def test_host_high_risk_gate_safe_mode_blocks():
     )
     assert decision.status == "blocked"
     assert decision.failure_category == "risk_mode_block"
+
+
+def test_budget_policy_from_mapping():
+    policy = BudgetPolicy.from_mapping({
+        "max_turns": 5,
+        "max_total_turns": 20,
+        "max_tokens": 100000,
+        "max_wall_clock_seconds": 600,
+        "max_tool_wall_clock_seconds": 300,
+        "ttl_seconds": 900,
+    })
+    assert policy.max_turns == 5
+    assert policy.max_total_turns == 20
+    assert policy.max_tokens == 100000
+    assert policy.max_wall_seconds == 600.0
+    assert policy.max_tool_wall_clock_seconds == 300.0
+    assert policy.ttl_seconds == 900
 
 
 def test_action_requires_human_gate():

@@ -16,6 +16,8 @@ from urllib.error import HTTPError
 from urllib.parse import quote
 
 from agent.core.common import safe_int
+
+from .gate_policy import BudgetPolicy
 from agent.core.config import apply_runtime_environment, load_app_config
 from agent.core.models import LLMConfig, ToolOutput
 from agent.core.prompt_guard import guard_tool_message
@@ -97,39 +99,36 @@ def _apply_subagent_budget_to_config(
     when the role profile is more generous.
     """
     budget = _subagent_budget(task)
-    if not budget:
-        return config
-    max_turns = safe_int(budget.get("max_turns"), default=0)
-    max_total_turns = safe_int(budget.get("max_total_turns"), default=0)
-    max_tokens = safe_int(budget.get("max_tokens"), default=0)
-    max_wall_clock = _safe_float(budget.get("max_wall_clock_seconds"), default=0.0)
-    max_tool_wall_clock = _safe_float(budget.get("max_tool_wall_clock_seconds"), default=0.0)
-    ttl_seconds = safe_int(budget.get("ttl_seconds"), default=0)
-    if not any((max_turns, max_total_turns, max_tokens, max_wall_clock, max_tool_wall_clock, ttl_seconds)):
+    policy = BudgetPolicy.from_mapping(budget)
+    if not any((policy.max_turns, policy.max_total_turns, policy.max_tokens, policy.max_wall_seconds, policy.max_tool_wall_clock_seconds, policy.ttl_seconds)):
         return config
     effective_wall_clock = config.max_task_wall_clock_seconds
-    if max_wall_clock > 0:
-        effective_wall_clock = min(effective_wall_clock, max_wall_clock)
-    if ttl_seconds > 0:
-        effective_wall_clock = min(effective_wall_clock, ttl_seconds)
+    if policy.max_wall_seconds and policy.max_wall_seconds > 0:
+        effective_wall_clock = min(effective_wall_clock, policy.max_wall_seconds)
+    if policy.ttl_seconds and policy.ttl_seconds > 0:
+        effective_wall_clock = min(effective_wall_clock, policy.ttl_seconds)
     return replace(
         config,
         max_turns_per_task=(
-            min(config.max_turns_per_task, max_turns) if max_turns > 0 else config.max_turns_per_task
+            min(config.max_turns_per_task, policy.max_turns)
+            if policy.max_turns and policy.max_turns > 0
+            else config.max_turns_per_task
         ),
         max_total_turns_per_task=(
-            min(config.max_total_turns_per_task, max_total_turns)
-            if max_total_turns > 0
+            min(config.max_total_turns_per_task, policy.max_total_turns)
+            if policy.max_total_turns and policy.max_total_turns > 0
             else config.max_total_turns_per_task
         ),
         max_task_wall_clock_seconds=effective_wall_clock,
         max_tool_wall_clock_seconds=(
-            min(config.max_tool_wall_clock_seconds, max_tool_wall_clock)
-            if max_tool_wall_clock > 0
+            min(config.max_tool_wall_clock_seconds, policy.max_tool_wall_clock_seconds)
+            if policy.max_tool_wall_clock_seconds and policy.max_tool_wall_clock_seconds > 0
             else config.max_tool_wall_clock_seconds
         ),
         ttl_seconds=(
-            min(config.ttl_seconds, ttl_seconds) if ttl_seconds > 0 else config.ttl_seconds
+            min(config.ttl_seconds, policy.ttl_seconds)
+            if policy.ttl_seconds and policy.ttl_seconds > 0
+            else config.ttl_seconds
         ),
     )
 
@@ -994,6 +993,13 @@ def _run_claimed_task_impl(
             )
             break
         token_budget = safe_int(provider_meta.get("per_run_token_budget"), default=0)
+        subagent_budget_policy = BudgetPolicy.from_mapping(_subagent_budget(task))
+        if subagent_budget_policy.max_tokens and subagent_budget_policy.max_tokens > 0:
+            token_budget = (
+                min(token_budget, subagent_budget_policy.max_tokens)
+                if token_budget > 0
+                else subagent_budget_policy.max_tokens
+            )
         max_output_tokens = safe_int(provider_meta.get("max_output_tokens"), default=0)
         context_compacted = False
         messages, estimated_request_tokens, context_compacted = _compact_message_history_for_budget(

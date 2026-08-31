@@ -46,16 +46,22 @@ class RiskPolicy:
 @dataclass(frozen=True)
 class BudgetPolicy:
     max_turns: int | None = None
+    max_total_turns: int | None = None
     max_tokens: int | None = None
-    max_wall_seconds: int | None = None
+    max_wall_seconds: float | None = None
+    max_tool_wall_clock_seconds: float | None = None
+    ttl_seconds: int | None = None
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any] | None) -> "BudgetPolicy":
         source = dict(value or {})
         return cls(
             max_turns=_optional_int(source.get("max_turns")),
+            max_total_turns=_optional_int(source.get("max_total_turns")),
             max_tokens=_optional_int(source.get("max_tokens")),
-            max_wall_seconds=_optional_int(source.get("max_wall_seconds")),
+            max_wall_seconds=_optional_float(source.get("max_wall_clock_seconds") or source.get("max_wall_seconds")),
+            max_tool_wall_clock_seconds=_optional_float(source.get("max_tool_wall_clock_seconds")),
+            ttl_seconds=_optional_int(source.get("ttl_seconds")),
         )
 
 
@@ -96,6 +102,15 @@ class GateDecision:
     pending_gate_ids: tuple[str, ...] = ()
     resolved_gate_ids: tuple[str, ...] = ()
     failure_category: str = ""
+
+
+def _optional_float(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _optional_int(value: Any) -> int | None:
