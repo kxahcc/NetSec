@@ -80,63 +80,27 @@ def compile_netsec_v2_langgraph(
     for node in spec.nodes:
         graph.add_node(node.node_id, handlers.get(node.node_id, _default_node_handler(node.node_id)))
     graph.set_entry_point(entrypoint or spec.entrypoint)
-    graph.add_edge("operator_intake", "scope_confirmation")
-    graph.add_conditional_edges(
-        "scope_confirmation",
-        _route_after_scope,
-        {
-            "web_asset_discovery": "web_asset_discovery",
-            "target_selection": "target_selection",
-            "report_recovery": "report_recovery",
-        },
-    )
-    graph.add_conditional_edges(
-        "web_asset_discovery",
-        _route_after_discovery,
-        {
-            "asset_review": "asset_review",
-            "target_selection": "target_selection",
-            "wait_for_workers": END,
-        },
-    )
-    graph.add_edge("asset_review", "web_surface_assessment")
-    graph.add_conditional_edges(
-        "web_surface_assessment",
-        _route_after_web_assessment,
-        {
-            "stage1_summary": "stage1_summary",
-            "wait_for_workers": END,
-        },
-    )
-    graph.add_conditional_edges(
-        "stage1_summary",
-        _route_after_stage1_summary,
-        {
-            "target_selection": "target_selection",
-            "report_recovery": "report_recovery",
-            "wait_for_workers": END,
-        },
-    )
-    graph.add_conditional_edges(
-        "target_selection",
-        _route_after_target_selection,
-        {
-            "host_pentest": "host_pentest",
-            "report_recovery": "report_recovery",
-        },
-    )
-    graph.add_edge("host_pentest", "evidence_judge")
-    graph.add_conditional_edges(
-        "evidence_judge",
-        _route_after_evidence_judge,
-        {
-            "host_pentest": "host_pentest",
-            "skill_distiller": "skill_distiller",
-            "report_recovery": "report_recovery",
-        },
-    )
-    graph.add_edge("skill_distiller", "report_recovery")
-    graph.add_edge("report_recovery", END)
+
+    conditional_routes = {
+        "scope_confirmation": _route_after_scope,
+        "web_asset_discovery": _route_after_discovery,
+        "web_surface_assessment": _route_after_web_assessment,
+        "stage1_summary": _route_after_stage1_summary,
+        "target_selection": _route_after_target_selection,
+        "evidence_judge": _route_after_evidence_judge,
+    }
+
+    for edge in spec.edges:
+        if edge.framework_target == "langgraph_edge":
+            graph.add_edge(edge.source, END if edge.target == "END" else edge.target)
+
+    for source, route_fn in conditional_routes.items():
+        mapping = {
+            edge.condition: (END if edge.target == "END" else edge.target)
+            for edge in spec.edges
+            if edge.source == source and edge.framework_target == "langgraph_conditional_edge"
+        }
+        graph.add_conditional_edges(source, route_fn, mapping)
     if checkpointer is not None:
         return graph.compile(checkpointer=checkpointer)
     return graph.compile()
@@ -287,50 +251,48 @@ def _graph_patch(patch: dict[str, Any]) -> dict[str, Any]:
 
 
 def _route_after_scope(state: NetSecV2GraphState) -> str:
-    if state.get("blockers"):
-        return "report_recovery"
-    if not state.get("scope_snapshot_id"):
-        return "report_recovery"
+    if state.get("blockers") or not state.get("scope_snapshot_id"):
+        return "blocked_or_no_scope"
     if _supervisor_prefers_direct_host(state) and _has_target_selection_basis(state):
-        return "target_selection"
-    return "web_asset_discovery"
+        return "supervisor_direct_host"
+    return "scope_confirmed"
 
 
 def _route_after_discovery(state: NetSecV2GraphState) -> str:
     if _supervisor_prefers_direct_host(state) and _has_target_selection_basis(state):
-        return "target_selection"
+        return "supervisor_direct_host"
     if _service_handler_pending(state, "web_asset_discovery"):
-        return "wait_for_workers"
-    return "asset_review"
+        return "service_handler_pending"
+    return "discovery_terminal"
 
 
 def _route_after_web_assessment(state: NetSecV2GraphState) -> str:
     if _service_handler_pending(state, "web_surface_assessment"):
-        return "wait_for_workers"
-    return "stage1_summary"
+        return "service_handler_pending"
+    return "assessment_terminal"
 
 
 def _route_after_stage1_summary(state: NetSecV2GraphState) -> str:
     if _service_handler_pending(state, "stage1_summary"):
-        return "wait_for_workers"
+        return "service_handler_pending"
     metrics = state.get("metrics") if isinstance(state.get("metrics"), dict) else {}
     completion = str(metrics.get("stage1_completion_status") or "").strip()
     if completion == "handoff_ready" or (not completion and _has_target_selection_basis(state)):
-        return "target_selection"
-    return "report_recovery"
+        return "stage1_handoff_ready"
+    return "stage1_completed_without_handoff_or_blocked"
 
 
 def _route_after_target_selection(state: NetSecV2GraphState) -> str:
-    return "host_pentest" if state.get("host_run_ids") else "report_recovery"
+    return "targets_selected_and_handoffs_prepared" if state.get("host_run_ids") else "targets_not_selected"
 
 
 def _route_after_evidence_judge(state: NetSecV2GraphState) -> str:
     blockers = state.get("blockers") or []
     if any("repair_host" in blocker for blocker in blockers):
-        return "host_pentest"
+        return "evidence_insufficient_and_repairable"
     if state.get("evidence_refs"):
-        return "skill_distiller"
-    return "report_recovery"
+        return "evidence_accepted"
+    return "evidence_terminal_no_skill"
 
 
 def _supervisor_prefers_direct_host(state: NetSecV2GraphState) -> bool:

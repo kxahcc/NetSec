@@ -227,7 +227,7 @@ def test_stage1_graph_does_not_advance_past_incomplete_worker_generation(status:
         },
     }
 
-    assert _route_after_discovery(state) == "wait_for_workers"
+    assert _route_after_discovery(state) == "service_handler_pending"
 
 
 def test_stage1_service_status_completes_with_deterministic_results_on_terminal_workers() -> None:
