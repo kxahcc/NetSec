@@ -52,21 +52,18 @@ def test_merge_subagent_results_rejects_illegal_transition():
     assert state.channels["sqli"].status == CANDIDATE
 
 
-def test_should_fan_out_gates_on_policy_and_channel_count():
+def test_should_fan_out_gates_on_channel_count():
     state = _state()
-    assert should_fan_out(state, policy=SubagentFanoutPolicy(enabled=False)) is False
-    assert should_fan_out(state, policy=SubagentFanoutPolicy(enabled=True, min_channels=3)) is False
-    assert should_fan_out(state, policy=SubagentFanoutPolicy(enabled=True, min_channels=2)) is True
+    assert should_fan_out(state, policy=SubagentFanoutPolicy(min_channels=3)) is False
+    assert should_fan_out(state, policy=SubagentFanoutPolicy(min_channels=2)) is True
 
 
-def test_subagent_fanout_policy_from_mapping_defaults_off():
+def test_subagent_fanout_policy_from_mapping():
     policy = SubagentFanoutPolicy.from_mapping({})
-    assert policy.enabled is False
     assert policy.min_channels == 2
     assert policy.max_groups == 4
 
-    policy = SubagentFanoutPolicy.from_mapping({"enabled": True, "min_channels": 3, "max_groups": 5})
-    assert policy.enabled is True
+    policy = SubagentFanoutPolicy.from_mapping({"min_channels": 3, "max_groups": 5})
     assert policy.min_channels == 3
     assert policy.max_groups == 5
 
@@ -100,7 +97,7 @@ def test_build_subagent_fanout_requests_from_events():
     requests = build_subagent_fanout_requests(
         "eng_1",
         events,
-        policy=SubagentFanoutPolicy(enabled=True, min_channels=2),
+        policy=SubagentFanoutPolicy(min_channels=2),
         profile_resolver=lambda category: f"{category}_validator",
         parent_agent_id="parent-1",
         scope_snapshot_id="scope-1",
@@ -111,7 +108,7 @@ def test_build_subagent_fanout_requests_from_events():
     assert {request["metadata"]["subagent_parallel_group"] for request in requests} == {"sqli", "xss"}
 
 
-def test_build_subagent_fanout_requests_respects_disabled_policy():
+def test_build_subagent_fanout_requests_respects_min_channels():
     events = [
         {"event_type": "workspace.channel_updated", "payload": {"channel_id": "candidate:sqli", "status": "candidate", "category": "sqli"}},
         {"event_type": "workspace.channel_updated", "payload": {"channel_id": "candidate:xss", "status": "candidate", "category": "xss"}},
@@ -119,7 +116,7 @@ def test_build_subagent_fanout_requests_respects_disabled_policy():
     requests = build_subagent_fanout_requests(
         "eng_1",
         events,
-        policy=SubagentFanoutPolicy(enabled=False),
+        policy=SubagentFanoutPolicy(min_channels=3),
     )
     assert requests == ()
 
@@ -197,7 +194,7 @@ def test_spawn_subagent_fanout_merges_profile_and_fanout_metadata(tmp_path):
         run_id="run1",
         actor_id="op",
         stage_state=stage_state,
-        policy=SubagentFanoutPolicy(enabled=True),
+        policy=SubagentFanoutPolicy(),
         store=store,
         profile_resolver=profile_resolver,
     )
@@ -206,7 +203,7 @@ def test_spawn_subagent_fanout_merges_profile_and_fanout_metadata(tmp_path):
         run_id="run1",
         actor_id="op",
         stage_state=stage_state,
-        policy=SubagentFanoutPolicy(enabled=True),
+        policy=SubagentFanoutPolicy(),
         store=store,
         profile_resolver=profile_resolver,
     )
@@ -234,7 +231,7 @@ def test_partition_channel_dicts_and_build_requests_from_channels():
 
     requests = build_subagent_fanout_requests_from_channels(
         channels,
-        policy=SubagentFanoutPolicy(enabled=True, min_channels=2),
+        policy=SubagentFanoutPolicy(min_channels=2),
         profile_resolver=lambda c: f"{c}_profile",
         parent_agent_id="p",
         scope_snapshot_id="s",

@@ -95,7 +95,6 @@ def register_engagement_host_routes(
         return {
             "engagement_id": engagement_id,
             "policy": {
-                "enabled": policy.enabled,
                 "min_channels": policy.min_channels,
                 "max_groups": policy.max_groups,
             },

@@ -1070,7 +1070,6 @@ def create_app(
             "default_timeout_seconds": 600,
         })
         active_subagent_fanout_policy = SubagentFanoutPolicy.from_mapping({
-            "enabled": getattr(active_app_config.run, "subagent_fanout_enabled", False),
             "min_channels": getattr(active_app_config.run, "subagent_fanout_min_channels", 2),
             "max_groups": getattr(active_app_config.run, "subagent_fanout_max_groups", 4),
         })
@@ -19236,7 +19235,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
 
 
 

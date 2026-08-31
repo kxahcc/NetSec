@@ -124,9 +124,8 @@ class SubagentSpawnSpec:
 
 @dataclass(frozen=True)
 class SubagentFanoutPolicy:
-    """Runtime policy controlling deterministic coverage fan-out."""
+    """Runtime tuning for the always-on deterministic coverage fan-out."""
 
-    enabled: bool = False
     min_channels: int = 2
     max_groups: int = 4
 
@@ -134,7 +133,6 @@ class SubagentFanoutPolicy:
     def from_mapping(cls, value: Mapping[str, Any] | None) -> "SubagentFanoutPolicy":
         source = dict(value or {})
         return cls(
-            enabled=bool(source.get("enabled", False)),
             min_channels=max(1, int(source.get("min_channels") or 2)),
             max_groups=max(1, int(source.get("max_groups") or 4)),
         )
@@ -148,12 +146,11 @@ def should_fan_out(
 ) -> bool:
     """Return whether deterministic coverage fan-out should run.
 
-    Fan-out is gated behind the policy flag and only triggers when enough
-    channels remain unadjudicated. It is a coverage accelerator, not a second
-    execution path; the caller still dispatches through the old spawn route.
+    Fan-out is a passive coverage accelerator: it only triggers when enough
+    attack channels remain unadjudicated and not already fanned-out. It is not
+    a second execution path; the caller still dispatches through the old spawn
+    route.
     """
-    if not policy.enabled:
-        return False
     if policy.min_channels < 1:
         return False
     unresolved = [
@@ -180,9 +177,9 @@ def build_subagent_fanout_requests(
     """Project workspace state and build ready-to-POST fan-out requests.
 
     This is the control-plane-side dispatch contract: it turns an event stream
-    into ``/agents`` spawn payloads when ``policy`` gates fan-out on. It performs
-    no HTTP and no thread creation; the runtime posts each payload through the
-    existing agent_spawn route.
+    into ``/agents`` spawn payloads when coverage invariants trigger. It
+    performs no HTTP and no thread creation; the runtime posts each payload
+    through the existing agent_spawn route.
     """
     from .workspace_state_engine import build_workspace_state_from_events  # noqa: PLC0415
 
@@ -221,8 +218,6 @@ def build_subagent_fanout_requests_from_channels(
     the validation nodes (``_host_stage_attack_channels``), so lab-module
     channels seeded in state (not the event stream) are still fanned out.
     """
-    if not policy.enabled:
-        return ()
     groups = partition_channel_dicts(
         channels,
         max_groups=policy.max_groups,

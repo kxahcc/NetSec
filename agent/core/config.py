@@ -76,7 +76,6 @@ def load_app_config(path: str | Path) -> AppConfig:
             mode=str(run_raw.get("mode", "safe_mode")),
             output_dir=Path(run_raw.get("output_dir", "artifacts/runs")),
             require_human_gate_for=tuple(str(v) for v in _tuple(run_raw.get("require_human_gate_for"))),
-            subagent_fanout_enabled=bool(run_raw.get("subagent_fanout_enabled", False)),
             subagent_fanout_min_channels=int(run_raw.get("subagent_fanout_min_channels", 2)),
             subagent_fanout_max_groups=int(run_raw.get("subagent_fanout_max_groups", 4)),
             max_llm_turns=int(run_raw.get("max_llm_turns", 16)),

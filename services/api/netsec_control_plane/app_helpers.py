@@ -6272,7 +6272,7 @@ def spawn_subagent_fanout(
                 "task_id": task.task_id,
                 "skills": list(skills),
                 "objective": str(request.get("task") or ""),
-                "status": "ready",
+                "status": "running",
                 "metadata": {"source": "coverage_fanout", **spawn_metadata},
             },
         )

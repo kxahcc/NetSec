@@ -302,5 +302,6 @@ def test_subagent_fanout_plan_endpoint_is_available_and_disabled_by_default() ->
     response = client.post(f"/engagements/{eng_id}/subagent-fanout:plan")
     assert response.status_code == 200, response.text
     payload = response.json()
-    assert payload["policy"]["enabled"] is False
+    assert payload["policy"]["min_channels"] >= 1
+    assert payload["policy"]["max_groups"] >= 1
     assert payload["request_count"] == 0
