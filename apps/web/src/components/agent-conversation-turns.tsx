@@ -559,7 +559,7 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
     const status = cleanText(String(payload.status || eventType.replace("agent_runtime.model_call_", "")));
     const provider = cleanText(String(payload.provider || ""));
     const model = cleanText(String(payload.model || ""));
-    const summary = cleanText(String(payload.summary || payload.error_message || ""));
+    const summary = cleanStructuredAgentSummary(String(payload.summary || payload.error_message || ""));
     const duration = Number(payload.duration_ms || 0);
     const cacheStatus = cleanText(String(payload.cache_status || "unknown"));
     const errorType = cleanText(String(payload.error_type || ""));
@@ -607,7 +607,7 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
   if (eventType.startsWith("agent_runtime.tool_call_")) {
     const status = cleanText(String(payload.status || eventType.replace("agent_runtime.tool_call_", "")));
     const tool = cleanText(String(payload.tool_id || L("generated.tool")));
-    const summary = cleanText(String(payload.summary || payload.error_message || ""));
+    const summary = cleanStructuredAgentSummary(String(payload.summary || payload.error_message || ""));
     const duration = Number(payload.duration_ms || 0);
     const metadata = payload.metadata && typeof payload.metadata === "object"
       ? payload.metadata as Record<string, unknown>

@@ -65,6 +65,29 @@ function parseCandidate(value: unknown): { narrative: string; payload: Record<st
   return { narrative: text, payload: null };
 }
 
+function unescapeJsonString(value: string): string {
+  return value
+    .replace(/\\n/g, "\n")
+    .replace(/\\t/g, "\t")
+    .replace(/\\r/g, "\r")
+    .replace(/\\"/g, '"')
+    .replace(/\\_/g, "_")
+    .replace(/\\\\/g, "\\");
+}
+
+function extractJsonField(value: unknown, keys: string[]): string {
+  const text = String(value ?? "");
+  for (const key of keys) {
+    const pattern = new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`, "i");
+    const match = pattern.exec(text);
+    if (match) {
+      const extracted = unescapeJsonString(match[1]);
+      if (extracted.trim()) return extracted.trim();
+    }
+  }
+  return "";
+}
+
 function firstString(payload: Record<string, unknown> | null, keys: string[]): string {
   if (!payload) return "";
   for (const key of keys) {
@@ -164,6 +187,16 @@ export function normalizeAgentTurnPresentation(turn: AgentToolLoopTurnRecord): A
       if (!repairs.length) repairs = stringArray(payload.repair_actions);
       if (!nextAction) nextAction = firstString(payload, ["next_action"]);
       if (!Object.keys(failureAttribution).length) failureAttribution = firstObject(payload.failure_attribution);
+      continue;
+    }
+    // JSON that could not be parsed as a whole object is still too valuable
+    // to suppress entirely: recover the human-readable thought/action fields
+    // without leaking the raw JSON string into the card.
+    const rawCandidate = clean(candidate);
+    if (rawCandidate.startsWith("{") || rawCandidate.startsWith("```json")) {
+      if (!thinking) thinking = extractJsonField(candidate, ["thought_summary", "summary"]);
+      if (!intent) intent = extractJsonField(candidate, ["chosen_action"]);
+      if (!nextAction) nextAction = extractJsonField(candidate, ["next_action"]);
       continue;
     }
     // A non-JSON plain text candidate is only treated as thinking when it
