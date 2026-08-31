@@ -209,3 +209,71 @@ def validate_evidence_refs(
         else:
             missing.append(text)
     return valid, missing
+
+
+def tool_envelope_to_evidence_fact(envelope: Mapping[str, Any]) -> dict[str, Any]:
+    """Project one legacy ToolResultEnvelope into a WorkspaceState fact.
+
+    This is the read-only adapter used by V2-C-3: it does not persist a second
+    evidence store, it only gives the old evidence pipeline a compact fact view.
+    """
+    evidence_id = _evidence_id(envelope) or _first_ref_id(envelope)
+    args = envelope.get("request_arguments") if isinstance(envelope.get("request_arguments"), Mapping) else {}
+    target_binding = envelope.get("target_binding") if isinstance(envelope.get("target_binding"), Mapping) else {}
+    return {
+        "evidence_id": evidence_id,
+        "tool_id": _as_str(envelope.get("tool_id")),
+        "information_source": _as_str(envelope.get("information_source")),
+        "summary": _tool_summary(envelope),
+        "target": _as_str(envelope.get("target") or args.get("url")),
+        "target_binding": target_binding,
+        "method": _as_str(args.get("method")),
+        "url": _as_str(args.get("url")),
+        "command": _command_to_text(envelope.get("command")),
+        "key_facts": list(envelope.get("key_facts") or ()),
+        "artifact_uri": _as_str(envelope.get("artifact_uri") or envelope.get("resource_uri"))
+        or _first_artifact_uri(envelope, evidence_id),
+    }
+
+
+def judgements_to_workspace_effects(judgements: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Map legacy Evidence Judge verdicts into workspace transition effects."""
+    effects: list[dict[str, Any]] = []
+    for judgement in judgements:
+        evidence_id = _as_str(judgement.get("evidence_id") or judgement.get("evidence_ref_id") or judgement.get("ref"))
+        if not evidence_id:
+            continue
+        level = _as_str(judgement.get("level") or judgement.get("evidence_level")).lower()
+        status = _as_str(judgement.get("status") or judgement.get("verdict")).lower()
+        reason = _as_str(judgement.get("reason") or "")
+
+        depth = {
+            "l5": "l5_impact",
+            "l5_impact": "l5_impact",
+            "impact": "l5_impact",
+            "l4": "l4_control",
+            "l4_control": "l4_control",
+            "control": "l4_control",
+            "command": "command_primitive",
+            "command_primitive": "command_primitive",
+        }.get(level)
+
+        if status in {"accepted", "confirmed", "verified"} and depth:
+            effects.append({
+                "entity_kind": "channel",
+                "entity_id": evidence_id,
+                "status": "confirmed",
+                "validation_depth": depth,
+                "evidence_refs": [evidence_id],
+                "reason": reason,
+            })
+        elif status in {"needs_evidence", "rejected", "refuted", "degraded"}:
+            effects.append({
+                "entity_kind": "channel",
+                "entity_id": evidence_id,
+                "status": "degraded",
+                "validation_depth": depth or "evidence_only",
+                "evidence_refs": [],
+                "reason": reason or f"evidence judge verdict: {status}",
+            })
+    return effects
