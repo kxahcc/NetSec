@@ -1532,14 +1532,7 @@ def _node_tool_discipline(task: dict[str, Any]) -> str:
         ),
     }
     return disciplines.get(node_id, "")
-def _initial_messages(
-    *,
-    envelope: dict[str, Any],
-    task: dict[str, Any],
-    direct_tool_names: tuple[str, ...] = (),
-    test_identities: tuple[dict[str, Any], ...] = (),
-    channel_journal_summary: dict[str, Any] | None = None,
-) -> list[dict[str, Any]]:
+def _initial_messages_system(envelope: dict[str, Any], task: dict[str, Any]) -> str:
     system = str(envelope.get("system_prompt") or "").strip()
     if not system:
         system = (
@@ -1585,6 +1578,10 @@ def _initial_messages(
                 "runs, but never duplicate nodes within this run."
             )
         )
+    return system
+
+
+def _initial_messages_required_keys(envelope: dict[str, Any], task: dict[str, Any]) -> tuple[tuple[str, ...], str, bool, bool]:
     response_contract = envelope.get("response_contract") if isinstance(envelope.get("response_contract"), dict) else {}
     contract_keys = response_contract.get("required_top_level_keys") or (
         "status",
@@ -1612,6 +1609,20 @@ def _initial_messages(
     contract_context_refresh = bool(
         (task.get("metadata") or {}).get("contract_context_refresh_requested")
     )
+    return required_keys, worker_kind_hint, tool_catalog_refreshed, contract_context_refresh
+
+
+def _initial_messages_user_payload(
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    direct_tool_names: tuple[str, ...],
+    test_identities: tuple[dict[str, Any], ...],
+    channel_journal_summary: dict[str, Any] | None,
+    required_keys: tuple[str, ...],
+    worker_kind_hint: str,
+    tool_catalog_refreshed: bool,
+    contract_context_refresh: bool,
+) -> dict[str, Any]:
     user = {
         "task_id": task.get("task_id"),
         "worker_kind": task.get("worker_kind"),
@@ -1869,6 +1880,35 @@ def _initial_messages(
             "the results into a single evidence-ranked conclusion instead of validating "
             "channels serially in this context."
         )
+    return user
+
+
+def _initial_messages(
+    *,
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    direct_tool_names: tuple[str, ...] = (),
+    test_identities: tuple[dict[str, Any], ...] = (),
+    channel_journal_summary: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    system = _initial_messages_system(envelope, task)
+    (
+        required_keys,
+        worker_kind_hint,
+        tool_catalog_refreshed,
+        contract_context_refresh,
+    ) = _initial_messages_required_keys(envelope, task)
+    user = _initial_messages_user_payload(
+        envelope,
+        task,
+        direct_tool_names,
+        test_identities,
+        channel_journal_summary,
+        required_keys,
+        worker_kind_hint,
+        tool_catalog_refreshed,
+        contract_context_refresh,
+    )
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": json.dumps(redact_secrets(user), ensure_ascii=False, default=str)},
