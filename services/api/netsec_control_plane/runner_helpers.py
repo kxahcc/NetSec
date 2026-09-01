@@ -631,10 +631,7 @@ def _node_output_contract_base() -> dict[str, Any]:
         },
     }
 
-def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
-    node_id = _agent_node_id(envelope, task)
-    worker_kind = str(task.get("worker_kind") or "")
-    base = _node_output_contract_base()
+def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str, task: dict[str, Any], envelope: dict[str, Any]) -> dict[str, Any] | None:
     if worker_kind == "skill_distiller":
         return {
             **base,
@@ -909,6 +906,10 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "Paths stay hypotheses; execution remains gated by Stage 2 policy and approved scope."
             ),
         }
+    return None
+
+
+def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envelope: dict[str, Any]) -> dict[str, Any] | None:
     if node_id == "l2_hypothesis_generation":
         channels = tuple(
             ((envelope.get("context_refs") or {}).get("attack_channels") or ())
@@ -1270,6 +1271,19 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "impact evidence for every claimed impact validation."
             ),
         }
+    return None
+
+
+def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
+    node_id = _agent_node_id(envelope, task)
+    worker_kind = str(task.get("worker_kind") or "")
+    base = _node_output_contract_base()
+    worker_contract = _node_output_contract_worker_variant(base, worker_kind, task, envelope)
+    if worker_contract is not None:
+        return worker_contract
+    node_contract = _node_output_contract_node_variant(base, node_id, envelope)
+    if node_contract is not None:
+        return node_contract
     return base
 _HOST_COMMON_TOOL_ORDER = tuple(_TOOL_POLICY["host_common_tool_order"])
 def _role_required_tool_ids(envelope: dict[str, Any]) -> frozenset[str]:
