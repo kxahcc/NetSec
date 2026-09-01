@@ -3146,26 +3146,23 @@ def _next_action(
             return "Probe approved Web/domain assets missing latest Web assessment coverage, or choose explicit IP/service targets for direct Host review."
         if "host_runs_not_prepared_for_selected_targets" in blockers:
             return "Prepare isolated Host Pentest runs from the selected targets."
-    if current_node == "operator_intake":
-        return "Plan or commit an operator intake request, then discover candidate assets."
-    if current_node == "scope_confirmation":
-        return "Confirm the immutable root scope, risk mode and quotas."
-    if current_node == "asset_review":
-        return "Review candidate ownership and approve or reject every discovered asset."
-    if current_node == "web_asset_discovery":
-        return "Run passive discovery and ownership analysis, then present discovered assets for review."
-    if current_node == "web_surface_assessment":
-        return "Assess approved Web/API targets and calibrate coverage, evidence, Knowledge and Skill use."
-    if current_node == "stage1_summary":
-        return "Review the Stage 1 coverage summary and decide whether a Host handoff is justified."
+    node_actions = {
+        "operator_intake": "Plan or commit an operator intake request, then discover candidate assets.",
+        "scope_confirmation": "Confirm the immutable root scope, risk mode and quotas.",
+        "asset_review": "Review candidate ownership and approve or reject every discovered asset.",
+        "web_asset_discovery": "Run passive discovery and ownership analysis, then present discovered assets for review.",
+        "web_surface_assessment": "Assess approved Web/API targets and calibrate coverage, evidence, Knowledge and Skill use.",
+        "stage1_summary": "Review the Stage 1 coverage summary and decide whether a Host handoff is justified.",
+        "evidence_judge": "Calibrate evidence levels, generate Skill drafts, and decide report/recovery next steps.",
+    }
+    if current_node in node_actions:
+        return node_actions[current_node]
     if current_node == "target_selection":
         finding_count = len(assessment.candidate_findings) if assessment else 0
         return f"Select Stage 2 targets after reviewing Web surface and {finding_count} candidate finding(s)."
     if current_node == "host_pentest":
         running = [run.run_id for run in host_runs if run.status.value == "running"]
         return "Monitor running Host run(s): " + ", ".join(running) if running else "Start or resume prepared Host Agent runs."
-    if current_node == "evidence_judge":
-        return "Calibrate evidence levels, generate Skill drafts, and decide report/recovery next steps."
     return "Review report, recovery state and remaining conformance gaps."
 
 

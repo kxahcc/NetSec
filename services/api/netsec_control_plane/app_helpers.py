@@ -3066,28 +3066,40 @@ def _context_invalidation_signals(
                 "No Operator Intake plan is attached; context cache is disabled and current flow state is authoritative.",
             )
         return ()
-    relevant_events = list(events)
+    relevant_events: list[AgentEvent] = []
     seen_latest = False
-    relevant_events = []
     for event in events:
         if seen_latest:
             relevant_events.append(event)
         elif event.event_id == latest_event.event_id:
             seen_latest = True
+    exact_rules = {
+        "quotas.adjusted": "Runtime quota decision changed after intake.",
+    }
+    exact_set_rules = (
+        ({"assets.ingested", "assets.approved", "assets.rejected", "targets.selected"}, "Asset/scope decision changed after intake"),
+        ({"passive_discovery.completed", "web_surface.assessed"}, "Discovery or Web surface changed after intake"),
+    )
+    prefix_rules = (
+        ("host_run.", "Stage 2 handoff/run state changed after intake"),
+        ("handoffs.previewed", "Stage 2 handoff/run state changed after intake"),
+        ("agent_action.", "Agent action queue changed after intake"),
+        ("skill.", "Skill lifecycle changed after intake"),
+    )
     signals: list[str] = []
     for event in relevant_events:
-        if event.event_type in {"assets.ingested", "assets.approved", "assets.rejected", "targets.selected"}:
-            signals.append(f"Asset/scope decision changed after intake: {event.event_type}.")
-        elif event.event_type == "quotas.adjusted":
-            signals.append("Runtime quota decision changed after intake.")
-        elif event.event_type in {"passive_discovery.completed", "web_surface.assessed"}:
-            signals.append(f"Discovery or Web surface changed after intake: {event.event_type}.")
-        elif event.event_type.startswith("host_run.") or event.event_type == "handoffs.previewed":
-            signals.append(f"Stage 2 handoff/run state changed after intake: {event.event_type}.")
-        elif event.event_type.startswith("agent_action."):
-            signals.append(f"Agent action queue changed after intake: {event.event_type}.")
-        elif event.event_type.startswith("skill."):
-            signals.append(f"Skill lifecycle changed after intake: {event.event_type}.")
+        if event.event_type in exact_rules:
+            signals.append(exact_rules[event.event_type])
+            continue
+        for event_types, message in exact_set_rules:
+            if event.event_type in event_types:
+                signals.append(f"{message}: {event.event_type}.")
+                break
+        else:
+            for prefix, message in prefix_rules:
+                if event.event_type.startswith(prefix):
+                    signals.append(f"{message}: {event.event_type}.")
+                    break
     if not signals:
         signals.append("No post-intake state changes detected; intake cache can be reused directly.")
     return tuple(_dedupe_preserve_order(signals))[:10]
