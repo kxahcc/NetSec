@@ -1234,24 +1234,20 @@ def _allowed_by_groups(
 
 def _tool_group_for_registry_tool(tool_id: str, category: str) -> str:
     normalized = f"{tool_id} {category}".lower()
-    if "searchsploit" in normalized or "knowledge" in normalized:
-        return "knowledge_lookup"
-    if "nuclei" in normalized or "check" in normalized or "validation" in normalized:
-        return "safe_validation"
-    if "metasploit_session" in normalized or "session" in normalized:
-        return "session_management"
-    if "metasploit" in normalized or "exploit" in normalized:
-        return "poc_validation"
-    if "impact" in normalized:
-        return "impact_proposal"
-    if "nmap" in normalized or "rustscan" in normalized or "masscan" in normalized or "fscan" in normalized:
-        return "service_recheck"
-    if any(item in normalized for item in ("http", "curl", "whatweb", "web", "nikto", "ffuf", "gobuster", "ferox")):
-        return "web_surface_safe_probe"
-    if "credential" in normalized or "hydra" in normalized:
-        return "credential_attack"
-    if "local_kali" in normalized or "bash" in normalized or "shell" in normalized or "custom_probe" in normalized:
-        return "custom_probe"
+    rules = (
+        (("searchsploit", "knowledge"), "knowledge_lookup"),
+        (("nuclei", "check", "validation"), "safe_validation"),
+        (("metasploit_session", "session"), "session_management"),
+        (("metasploit", "exploit"), "poc_validation"),
+        (("impact",), "impact_proposal"),
+        (("nmap", "rustscan", "masscan", "fscan"), "service_recheck"),
+        (("http", "curl", "whatweb", "web", "nikto", "ffuf", "gobuster", "ferox"), "web_surface_safe_probe"),
+        (("credential", "hydra"), "credential_attack"),
+        (("local_kali", "bash", "shell", "custom_probe"), "custom_probe"),
+    )
+    for tokens, group in rules:
+        if any(token in normalized for token in tokens):
+            return group
     return category or "general"
 
 

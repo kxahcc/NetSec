@@ -9005,22 +9005,19 @@ def _runtime_dispatch_status_category(status: str) -> str:
 
 def _runtime_dispatch_normalize_category(value: str) -> str:
     normalized = str(value or "").strip().lower().replace("-", "_")
-    if normalized in {"missing_tool", "tool_missing", "local", "local_env", "dependency", "tooling", "environment", "timeout", "rate_limited"}:
-        return "local_environment"
-    if normalized in {"knowledge", "rag", "skill", "playbook", "knowledge_skill"}:
-        return "knowledge_skill"
-    if normalized in {"evidence", "proof", "citation", "evidence_gap", "evidence_judge"}:
-        return "evidence_gap"
-    if normalized in {"scope", "policy", "ownership", "boundary", "scope_policy"}:
-        return "scope_policy"
-    if normalized in {"human_gate", "approval", "operator", "user", "operator_gate"}:
-        return "operator_gate"
-    if normalized in {"provider", "llm", "model", "credential", "api_key", "model_provider"}:
-        return "model_provider"
-    if normalized in {"quota", "budget", "capacity", "rate_limit", "quota_capacity"}:
-        return "quota_capacity"
-    if normalized in {"host", "host_runtime", "v1"}:
-        return "host_runtime"
+    categories = (
+        ({"missing_tool", "tool_missing", "local", "local_env", "dependency", "tooling", "environment", "timeout", "rate_limited"}, "local_environment"),
+        ({"knowledge", "rag", "skill", "playbook", "knowledge_skill"}, "knowledge_skill"),
+        ({"evidence", "proof", "citation", "evidence_gap", "evidence_judge"}, "evidence_gap"),
+        ({"scope", "policy", "ownership", "boundary", "scope_policy"}, "scope_policy"),
+        ({"human_gate", "approval", "operator", "user", "operator_gate"}, "operator_gate"),
+        ({"provider", "llm", "model", "credential", "api_key", "model_provider"}, "model_provider"),
+        ({"quota", "budget", "capacity", "rate_limit", "quota_capacity"}, "quota_capacity"),
+        ({"host", "host_runtime", "v1"}, "host_runtime"),
+    )
+    for values, category in categories:
+        if normalized in values:
+            return category
     return normalized or "runtime_retry"
 
 def _runtime_dispatch_dict(value: Any) -> dict[str, Any]:
