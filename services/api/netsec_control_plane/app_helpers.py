@@ -3249,6 +3249,95 @@ def _build_agent_context_response(
         reset_skill_user_overlay(overlay_token)
         _KNOWLEDGE_OWNER_CTX.reset(knowledge_token)
 
+def _agent_context_skills(
+    skill_registry: SkillRegistry,
+    events: tuple[AgentEvent, ...],
+    mission_id: str,
+    conversation_id: str,
+    target_assets: tuple[Asset, ...],
+    assessment: WebAssessmentResponse | None,
+) -> tuple[tuple[AgentSkillCatalogEntry, ...], int, tuple[AgentForcedSkillContent, ...], tuple[str, ...]]:
+    approved_skills = tuple(
+        skill
+        for skill in skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))
+        if skill.kind.value != "experience"
+    )
+    curated_skills = tuple(
+        skill
+        for skill in approved_skills
+        if skill.metadata.get("upstream") == "cyberstrike" or not _skill_path_under(skill, "cyberstrike")
+    )
+    available_skill_catalog_entries = [
+        AgentSkillCatalogEntry(
+            name=skill.name,
+            description=skill.summary,
+            kind=skill.kind.value,
+            version=skill.version,
+            allowed_tools=skill.allowed_tools,
+        )
+        for skill in curated_skills
+    ]
+    available_skill_keys = {(item.name, item.version) for item in available_skill_catalog_entries}
+    selected_skill_refs, _skill_selection_event = _engagement_skill_selection(
+        events,
+        mission_id=mission_id,
+        conversation_id=conversation_id,
+    )
+    stale_skill_warnings = _stale_skill_reference_warnings(selected_skill_refs, skill_registry)
+    auto_skill_refs = _auto_forced_skill_refs(
+        web_coverage_values=(asset.web_coverage for asset in target_assets),
+        waf=assessment.web_surface.waf if assessment is not None else None,
+        finding_categories=(
+            (finding.category for finding in assessment.candidate_findings)
+            if assessment is not None
+            else ()
+        ),
+        finding_titles=(
+            (finding.title for finding in assessment.candidate_findings)
+            if assessment is not None
+            else ()
+        ),
+    )
+    skill_refs = tuple(dict.fromkeys((*selected_skill_refs, *auto_skill_refs)))
+    forced_skill_contents: list[AgentForcedSkillContent] = []
+    for ref in skill_refs:
+        try:
+            selected_skill = skill_registry.get_skill(
+                _skill_name_from_ref(ref),
+                allow_full_library=False,
+            )
+        except FileNotFoundError:
+            continue
+        selected_skill_key = (selected_skill.name, selected_skill.version)
+        if selected_skill_key not in available_skill_keys:
+            available_skill_catalog_entries.append(
+                AgentSkillCatalogEntry(
+                    name=selected_skill.name,
+                    description=selected_skill.summary,
+                    kind=selected_skill.kind.value,
+                    version=selected_skill.version,
+                    allowed_tools=selected_skill.allowed_tools,
+                )
+            )
+            available_skill_keys.add(selected_skill_key)
+        forced_skill_contents.append(
+            AgentForcedSkillContent(
+                name=selected_skill.name,
+                description=selected_skill.summary,
+                kind=selected_skill.kind.value,
+                version=selected_skill.version,
+                allowed_tools=selected_skill.allowed_tools,
+                body=_skill_body_preview(selected_skill.body),
+                resource_uri=f"netsec://skills/{quote(selected_skill.name, safe='')}",
+                resources=_skill_resource_summaries(skill_registry, selected_skill.name),
+            )
+        )
+    available_skill_catalog = tuple(available_skill_catalog_entries)
+    skill_catalog_total = skill_registry.library_total()
+    forced_skills = tuple(forced_skill_contents)
+    return available_skill_catalog, skill_catalog_total, forced_skills, stale_skill_warnings
+
+
 def _build_agent_context_response_impl(
     engagement_id: str,
     request: AgentContextRequest,
@@ -3370,84 +3459,19 @@ def _build_agent_context_response_impl(
     # demand. The cyberstrike package keeps its upstream index.json as the
     # curated catalog; the remaining SKILL.md files stay searchable through
     # skill_search so a large library never inflates the context window.
-    approved_skills = tuple(
-        skill
-        for skill in skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))
-        if skill.kind.value != "experience"
-    )
-    curated_skills = tuple(
-        skill
-        for skill in approved_skills
-        if skill.metadata.get("upstream") == "cyberstrike" or not _skill_path_under(skill, "cyberstrike")
-    )
-    available_skill_catalog_entries = [
-        AgentSkillCatalogEntry(
-            name=skill.name,
-            description=skill.summary,
-            kind=skill.kind.value,
-            version=skill.version,
-            allowed_tools=skill.allowed_tools,
-        )
-        for skill in curated_skills
-    ]
-    available_skill_keys = {(item.name, item.version) for item in available_skill_catalog_entries}
-    selected_skill_refs, _skill_selection_event = _engagement_skill_selection(
+    (
+        available_skill_catalog,
+        skill_catalog_total,
+        forced_skills,
+        stale_skill_warnings,
+    ) = _agent_context_skills(
+        skill_registry,
         events,
-        mission_id=mission_id,
-        conversation_id=conversation_id,
+        mission_id,
+        conversation_id,
+        target_assets,
+        assessment,
     )
-    stale_skill_warnings = _stale_skill_reference_warnings(selected_skill_refs, skill_registry)
-    auto_skill_refs = _auto_forced_skill_refs(
-        web_coverage_values=(asset.web_coverage for asset in target_assets),
-        waf=assessment.web_surface.waf if assessment is not None else None,
-        finding_categories=(
-            (finding.category for finding in assessment.candidate_findings)
-            if assessment is not None
-            else ()
-        ),
-        finding_titles=(
-            (finding.title for finding in assessment.candidate_findings)
-            if assessment is not None
-            else ()
-        ),
-    )
-    skill_refs = tuple(dict.fromkeys((*selected_skill_refs, *auto_skill_refs)))
-    forced_skill_contents: list[AgentForcedSkillContent] = []
-    for ref in skill_refs:
-        try:
-            selected_skill = skill_registry.get_skill(
-                _skill_name_from_ref(ref),
-                allow_full_library=False,
-            )
-        except FileNotFoundError:
-            continue
-        selected_skill_key = (selected_skill.name, selected_skill.version)
-        if selected_skill_key not in available_skill_keys:
-            available_skill_catalog_entries.append(
-                AgentSkillCatalogEntry(
-                    name=selected_skill.name,
-                    description=selected_skill.summary,
-                    kind=selected_skill.kind.value,
-                    version=selected_skill.version,
-                    allowed_tools=selected_skill.allowed_tools,
-                )
-            )
-            available_skill_keys.add(selected_skill_key)
-        forced_skill_contents.append(
-            AgentForcedSkillContent(
-                name=selected_skill.name,
-                description=selected_skill.summary,
-                kind=selected_skill.kind.value,
-                version=selected_skill.version,
-                allowed_tools=selected_skill.allowed_tools,
-                body=_skill_body_preview(selected_skill.body),
-                resource_uri=f"netsec://skills/{quote(selected_skill.name, safe='')}",
-                resources=_skill_resource_summaries(skill_registry, selected_skill.name),
-            )
-        )
-    available_skill_catalog = tuple(available_skill_catalog_entries)
-    skill_catalog_total = skill_registry.library_total()
-    forced_skills = tuple(forced_skill_contents)
     knowledge_query = _build_agent_knowledge_query(
         effective_request,
         agent_role=agent_role,
