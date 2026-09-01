@@ -5781,6 +5781,887 @@ def _tenant_owner_from_request(request: Request, *, active_auth_backend, active_
     return str(getattr(current, "user_id", "") or ""), False
 
 
+
+def _load_mission_report_scopes() -> dict[str, dict[str, str]]:
+    try:
+        raw = _mission_report_scope_path().read_text(encoding="utf-8")
+        payload = json.loads(raw)
+        return {str(k): {str(kk): str(vv) for kk, vv in dict(v).items()} for k, v in dict(payload).items()}
+    except Exception:  # noqa: BLE001 - best-effort cache
+        return {}
+
+
+def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
+    def _material_readable(m: dict[str, Any]) -> str:
+        parts = []
+        for label, key in (
+            ("工具", "tool_id"),
+            ("方法", "method"),
+            ("URL", "url"),
+            ("命令", "command"),
+            ("摘要", "summary"),
+            ("关键事实", "facts"),
+        ):
+            val = str(m.get(key) or "").strip()
+            if val:
+                parts.append(f"{label}: {val}")
+        return _report_bounded_sentences(" | ".join(parts), 320)
+
+    def _finding_readable(item: dict[str, Any], index: int, *, candidate: bool = False) -> dict[str, Any]:
+        status = "已由 Host 验证" if item.get("verified") else "候选"
+        if candidate:
+            # Candidates are compressed so the full confirmed list always
+            # fits inside the bounded prompt context (truncation previously
+            # dropped verified findings, producing reports with only two
+            # confirmed entries).
+            return {
+                "序号": index,
+                "标题": str(item.get("title") or ""),
+                "类别": str(item.get("category_label") or item.get("category") or ""),
+                "风险等级": str(item.get("risk_level") or ""),
+                "目标": str(item.get("target") or ""),
+                "参数": str(item.get("param") or ""),
+                "状态": status,
+                "待验证项": _report_bounded_sentences(item.get("verification_summary") or item.get("description") or "", 240),
+            }
+        target = str(item.get("target") or "").strip()
+        method = str(item.get("method") or "").strip()
+        param = str(item.get("param") or "").strip()
+        notes = list(dict.fromkeys(str(x) for x in (item.get("evidence_notes") or ())))
+        targets = list(dict.fromkeys(str(x) for x in (item.get("evidence_targets") or ())))
+        methods = list(dict.fromkeys(str(x) for x in (item.get("evidence_methods") or ())))
+        if not target and targets:
+            target = targets[0]
+        if not method:
+            method = methods[0] if methods else ""
+            if not method:
+                for note in notes:
+                    upper = note.upper()
+                    for m in ("POST", "GET", "PUT", "DELETE", "PATCH"):
+                        if m in upper:
+                            method = m
+                            break
+                    if method:
+                        break
+        evidence_ids = list(item.get("evidence_ids") or ())[:12]
+        material_dicts = [
+            dict(m) for m in (item.get("evidence_material") or ())
+            if isinstance(m, dict) and any(m.get(k) for k in ("tool_id", "method", "url", "command", "summary", "facts"))
+        ]
+        material = list(dict.fromkeys(_material_readable(m) for m in material_dicts))
+
+        # Backfill target / method from the actual probe material so the
+        # report writer never has to fall back to "-".
+        if not target:
+            for m in material_dicts:
+                raw_url = str(m.get("url") or "").strip()
+                if raw_url:
+                    try:
+                        parsed = urlparse(raw_url if "://" in raw_url else f"//{raw_url}")
+                        target = f"{parsed.scheme or 'http'}://{parsed.netloc}" if parsed.netloc else raw_url
+                    except Exception:  # noqa: BLE001 - best-effort target backfill
+                        target = raw_url
+                    break
+        if not method:
+            for m in material_dicts:
+                mm = str(m.get("method") or "").strip()
+                if mm:
+                    method = mm
+                    break
+        if not param:
+            for m in material_dicts:
+                mp = str(m.get("param") or "").strip()
+                if mp:
+                    param = mp
+                    break
+        if not material:
+            for note in notes:
+                material.append(_report_bounded_sentences(note, 180))
+        if not material:
+            material.append(_report_bounded_sentences(item.get("verification_summary") or item.get("description") or "", 300))
+        material = material[:5]
+        poc = str(item.get("poc") or "").strip()
+        repro = str(item.get("repro") or "").strip()
+        if not poc or not repro:
+            action_tokens = ("POST", "GET", "http", "curl", "sqlmap", "payload", "canary", "=", "&", "?" )
+            candidate = None
+            for m in material_dicts:
+                for key in ("command", "summary", "url"):
+                    val = str(m.get(key) or "").strip()
+                    if val and any(t in val.upper() or t in val for t in action_tokens):
+                        candidate = val
+                        break
+                if candidate:
+                    break
+            if not candidate:
+                candidate = next((m for m in material if any(t in m.upper() or t in m for t in action_tokens)), None)
+            if not candidate:
+                candidate = material[0] if material else ""
+            if not poc:
+                poc = candidate
+            if not repro:
+                repro = candidate
+        number_map = dossier.get("evidence_number_map") or {}
+        numbered = [
+            f"证据 {number_map[eid]}"
+            for eid in evidence_ids
+            if number_map.get(eid)
+        ]
+        evidence_refs_readable = (
+            "、".join(numbered)
+            if numbered
+            else "、".join(f"证据 {i}" for i in range(1, len(evidence_ids) + 1))
+        )
+        if evidence_refs_readable:
+            evidence_refs_readable += "（详见证据浏览器）"
+        else:
+            evidence_refs_readable = "-"
+        return {
+            "序号": index,
+            "标题": str(item.get("title") or ""),
+            "类别": str(item.get("category_label") or item.get("category") or ""),
+            "CWE": str(item.get("cwe") or ""),
+            "原始风险等级": str(item.get("risk_level") or ""),
+            "目标": target or "-",
+            "参数": param or "-",
+            "方法": method or "-",
+            "状态": status,
+            "现有描述": _report_bounded_sentences(item.get("description") or "", 300),
+            "影响": _report_bounded_sentences(item.get("impact") or "", 260),
+            "现有 PoC": _report_bounded_sentences(poc, 260),
+            "现有复现": _report_bounded_sentences(repro, 260),
+            "测试方式": str(item.get("test_tool") or ""),
+            "验证摘要": _report_bounded_sentences(item.get("verification_summary") or "", 360),
+            "证据引用（可读）": evidence_refs_readable,
+            "证据素材": material,
+            "修复建议": _report_bounded_sentences(item.get("remediation") or "", 300),
+        }
+
+    # Pass each confirmed finding individually with its full fields
+    # (evidence ids, target, param, method). Class-level merging produced
+    # generic titles like "其他（目标）" and dropped evidence refs.
+    verified_findings = dossier.get("verified_findings") or []
+    confirmed = [
+        _finding_readable(item, index)
+        for index, item in enumerate(verified_findings, start=1)
+    ]
+    candidates = [
+        _finding_readable(item, index, candidate=True)
+        for index, item in enumerate(dossier.get("candidate_findings", []), start=1)
+    ]
+
+    def _risk_counts(items: list[dict[str, Any]]) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for item in items:
+            level = str(item.get("原始风险等级") or item.get("风险") or "info").lower()
+            counts[level] = counts.get(level, 0) + 1
+        return counts
+    judgements = []
+    for row in dossier.get("judgement_rows", []):
+        summary = str(row.get("summary") or "")
+        if any(token in summary for token in ("机器裁决", "Machine verdict", "Benchmark proof submission", "判定提交")):
+            judgements.append(summary[:400])
+    return {
+        "项目名": dossier.get("project_name", ""),
+        "确认发现数": dossier.get("confirmed_count", 0),
+        "候选发现数": len(candidates),
+        "最高风险": dossier.get("highest_risk", "none"),
+        "目标": dossier.get("targets", []),
+        "授权范围": dossier.get("scope", {}),
+        "证明通道": dossier.get("proof_channels", []),
+        "提交次数": len(dossier.get("submission_rows", [])),
+        "已确认漏洞": confirmed,
+        "候选发现与观察": candidates,
+        "风险统计": {
+            "已确认": _risk_counts(confirmed),
+            "候选": _risk_counts(candidates),
+        },
+        "判定反馈": judgements,
+        "工作台状态": _workspace_state_readable(dossier.get("workspace_state") or {}),
+    }
+
+
+def _readable_audit_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
+    metrics = dossier.get("audit_metrics", {})
+    stats = dossier.get("aggregated_stats", {})
+    stage_stats = dossier.get("stage_stats") or []
+    timeline = dossier.get("timeline_rows") or []
+    host_runs = dossier.get("host_run_rows") or []
+    evidence_rows = dossier.get("evidence_rows") or []
+    agent_actions = dossier.get("agent_action_rows") or []
+    return {
+        "项目名": dossier.get("project_name", ""),
+        "基础指标": {
+            "目标数": int(metrics.get("asset_count") or 0),
+            "确认发现数": int(dossier.get("confirmed_count") or 0),
+            "候选发现数": int(dossier.get("candidate_count") or 0),
+            "证据数": int(metrics.get("evidence_ref_count") or 0),
+            "Host 运行数": int(metrics.get("host_run_count") or 0),
+            "运行状态": str(metrics.get("completed_host_run_count") or 0) + " 完成",
+        },
+        "模型与成本": {
+            "模型调用数": int(stats.get("model_call_count") or 0),
+            "完成调用": int(stats.get("completed_calls") or 0),
+            "失败调用": int(stats.get("failed_calls") or 0),
+            "工具调用数": int(stats.get("tool_call_count") or 0),
+            "Token 总量": int(stats.get("total_tokens") or 0),
+            "缓存命中 Token": int(stats.get("cached_prompt_tokens") or 0),
+            "未命中 Token": int(stats.get("uncached_prompt_tokens") or 0),
+            "缓存命中率": f"{float(stats.get('cache_hit_rate') or 0) * 100:.1f}%",
+        },
+        "分阶段模型与工具统计": [
+            {
+                "阶段": str(item.get("stage") or item.get("stage_id") or ""),
+                "模型调用": int(item.get("model_call_count") or 0),
+                "完成": int(item.get("completed_calls") or 0),
+                "失败": int(item.get("failed_calls") or 0),
+                "Token": int(item.get("total_tokens") or 0),
+                "缓存命中": int(item.get("cached_prompt_tokens") or 0),
+                "工具调用": int(item.get("tool_call_count") or 0),
+            }
+            for item in stage_stats
+        ],
+        "执行时间线（按阶段汇总）": [
+            {
+                "阶段": str(item.get("阶段") or item.get("node") or ""),
+                "推进次数": int(item.get("推进次数") or item.get("count") or 0),
+                "状态分布": str(item.get("状态分布") or item.get("statuses") or ""),
+                "起止": str(item.get("起止") or ""),
+                "耗时": str(item.get("耗时") or item.get("duration") or ""),
+            }
+            for item in timeline
+        ],
+        "Host 运行记录": [
+            {
+                "run_id": str(item.get("run_id") or ""),
+                "状态": str(item.get("status") or ""),
+                "目标": str(item.get("target") or ""),
+                "Token 总量": int(item.get("llm_total_tokens") or 0),
+                "执行入口": str(item.get("graph_entrypoint") or ""),
+                "证据同步数": int(item.get("evidence_sync_count") or 0),
+            }
+            for item in host_runs
+        ],
+        "证据与产物": [
+            {
+                "run_id": str(item.get("run_id") or ""),
+                "证据引用数": int(item.get("evidence_ref_count") or 0),
+                "产物数": int(item.get("artifact_count") or 0),
+                "检查点数": int(item.get("checkpoint_count") or 0),
+                "快照正常": bool(item.get("snapshot_ok")),
+                "最新摘要": _report_bounded_sentences(item.get("latest_recap_headline") or "", 200),
+            }
+            for item in evidence_rows
+        ],
+        "Agent 动作": [
+            {
+                "类型": str(item.get("action_type") or ""),
+                "状态": str(item.get("status") or ""),
+                "风险": str(item.get("risk") or ""),
+                "建议操作": _report_bounded_sentences(item.get("operator_action") or "", 200),
+            }
+            for item in agent_actions
+        ],
+        "审计事件数": int(metrics.get("event_count") or 0),
+        "工作台状态": _workspace_state_readable(
+            dossier.get("workspace_state") or {},
+            include_details=True,
+        ),
+    }
+
+
+def _sections_markdown_fallback(report: EngagementReportResponse) -> str:
+    if report.report_kind == "audit":
+        return _audit_markdown_fallback(report)
+    """Deterministic Chinese markdown from the structured live sections.
+
+    Used when the Report Writer LLM generation fails (observed: large
+    dossiers make DeepSeek emit the audit layout for the results report or
+    hang).  The fallback is fact-only -- every confirmed/candidate finding,
+    PoC, repro, evidence and remediation comes from the durable sections --
+    so the report is complete even without LLM narrative."""
+    zh = report.response_language == "zh-CN"
+    lines: list[str] = []
+    title = report.title or ("安全评估报告" if zh else "Security assessment report")
+    lines.append(f"# {title}")
+    lines.append("")
+    for section in report.sections:
+        lines.append(f"## {section.title}")
+        if section.summary:
+            lines.append("")
+            lines.append(section.summary)
+        lines.append("")
+        for item in section.items:
+            if section.section_id in {"scope", "assets", "web_surface", "summary"}:
+                if isinstance(item, dict):
+                    for key, value in item.items():
+                        if value not in (None, "", (), []):
+                            lines.append(f"- **{key}**：{value}")
+            elif section.section_id == "vulnerability_findings":
+                title_value = str(item.get("title") or "")
+                lines.append(f"### {title_value}")
+                lines.append("")
+                for key, label in (
+                    ("risk_level", "风险等级"),
+                    ("category", "类别"),
+                    ("cwe", "CWE"),
+                    ("target", "目标"),
+                    ("param", "参数"),
+                    ("method", "方法"),
+                    ("description", "影响/描述"),
+                    ("poc", "PoC"),
+                    ("repro", "复现"),
+                    ("evidence_ids", "证据"),
+                    ("remediation", "修复建议"),
+                ):
+                    value = item.get(key)
+                    if value not in (None, "", (), []):
+                        lines.append(f"- **{label}**：{value}")
+                lines.append("")
+            elif isinstance(item, dict):
+                for key, value in item.items():
+                    if value not in (None, "", (), []):
+                        lines.append(f"- **{key}**：{value}")
+        if lines and lines[-1] != "":
+            lines.append("")
+    return "\n".join(lines).replace("\n{3,}", "\n\n").strip()
+
+
+def _runtime_session_fork_source_task(
+    snapshot: AgentRuntimeSnapshot,
+    session: AgentRuntimeSession,
+    *,
+    source_task_id: str = "",
+) -> AgentRuntimeTask:
+    tasks = _runtime_session_tasks(snapshot, session, include_child_tasks=True)
+    if source_task_id.strip():
+        source = next((task for task in tasks if task.task_id == source_task_id.strip()), None)
+        if source is None:
+            raise ContractViolation(
+                f"source task {source_task_id} is not part of runtime session {session.session_id}"
+            )
+        return source
+    source = next((task for task in tasks if task.task_id == session.root_task_id), None)
+    if source is None:
+        raise ContractViolation(f"runtime session {session.session_id} has no root task to fork")
+    return source
+
+
+def _runtime_session_latest_observation_feedback(
+    events: tuple[AgentEvent, ...],
+    *,
+    session: AgentRuntimeSession,
+    tasks: tuple[AgentRuntimeTask, ...],
+    focus_task: AgentRuntimeTask,
+) -> AgentRuntimeSessionCockpitObservationFeedback | None:
+    task_ids = {task.task_id for task in tasks}
+    preferred_task_ids = {focus_task.task_id}
+    if session.root_task_id:
+        preferred_task_ids.add(session.root_task_id)
+    candidates: list[AgentRuntimeSessionCockpitObservationFeedback] = []
+    for event in reversed(events):
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        feedback: dict[str, Any] = {}
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        task_id = str(payload.get("task_id") or "")
+        if event.event_type == "agent_runtime.observation_feedback_recorded":
+            raw_feedback = payload.get("feedback")
+            if isinstance(raw_feedback, dict):
+                feedback = raw_feedback
+        elif event.event_type == "agent_runtime.worker_reported":
+            raw_feedback = metadata.get("observation_feedback")
+            if isinstance(raw_feedback, dict):
+                feedback = raw_feedback
+        elif event.event_type == "agent_runtime.host_stage_observation_feedback":
+            feedback = payload
+            task_id = _runtime_session_host_stage_feedback_task_id(feedback, tasks)
+        if not feedback:
+            continue
+        if task_id and task_id not in task_ids:
+            continue
+        if not task_id and session.host_run_id and event.run_id and event.run_id != session.host_run_id:
+            continue
+        candidate = AgentRuntimeSessionCockpitObservationFeedback(
+            feedback_id=str(feedback.get("feedback_id") or ""),
+            execution_id=str(feedback.get("execution_id") or ""),
+            node_id=str(feedback.get("node_id") or payload.get("worker_kind") or ""),
+            task_id=task_id,
+            source_event_id=event.event_id,
+            status=str(feedback.get("status") or payload.get("status") or ""),
+            summary=_compact_event_text(str(feedback.get("summary") or payload.get("summary") or ""), 800),
+            next_action=_compact_event_text(str(feedback.get("next_action") or payload.get("next_action") or ""), 800),
+            reflection_required=bool(feedback.get("reflection_required")),
+            judge_required=bool(feedback.get("judge_required")),
+            failure_category=str(feedback.get("failure_category") or ""),
+            blockers=tuple(_strings_from_any(feedback.get("blockers"))[:12]),
+            evidence_refs=tuple(_strings_from_any(feedback.get("evidence_refs"))[:24]),
+            evidence_judgements=tuple(_dicts_from_any(feedback.get("evidence_judgements") or payload.get("evidence_judgements"))[:12]),
+            tool_result_envelope_refs=tuple(
+                _strings_from_any(
+                    feedback.get("tool_result_envelope_refs")
+                    or payload.get("tool_result_envelope_refs")
+                    or metadata.get("tool_result_envelope_refs")
+                )[:24]
+            ),
+            tool_result_resource_refs=tuple(
+                _strings_from_any(
+                    feedback.get("tool_result_resource_refs")
+                    or payload.get("tool_result_resource_refs")
+                    or metadata.get("tool_result_resource_refs")
+                    or payload.get("artifact_refs")
+                )[:24]
+            ),
+            stale_or_superseded_refs=tuple(
+                _strings_from_any(
+                    feedback.get("stale_or_superseded_refs")
+                    or payload.get("stale_or_superseded_refs")
+                    or metadata.get("stale_or_superseded_refs")
+                )[:12]
+            ),
+            repair_actions=tuple(
+                _strings_from_any(
+                    feedback.get("repair_actions")
+                    or payload.get("repair_actions")
+                    or metadata.get("repair_actions")
+                )[:16]
+            ),
+            created_at=str(feedback.get("created_at") or event.created_at.isoformat()),
+        )
+        if task_id in preferred_task_ids:
+            return candidate
+        candidates.append(candidate)
+    return candidates[0] if candidates else None
+
+
+def _host_stage_progress_from_tool_loop_turn(
+    *,
+    task: AgentRuntimeTask,
+    node_id: str,
+    request: AgentToolLoopTurnRequest,
+    turn_id: str,
+    source_event_id: str,
+) -> dict[str, Any]:
+    parsed_content = _parse_tool_loop_message_content(request.llm_message)
+    metadata = request.metadata if isinstance(request.metadata, dict) else {}
+    tool_result_refs = tuple(envelope.envelope_id for envelope in request.tool_result_envelopes if envelope.envelope_id)
+    tool_resource_refs = _host_stage_tool_result_resource_refs(request.tool_result_envelopes)
+    combined_evidence_refs = list(request.evidence_refs)
+    evidence_ref_ids = _dedupe_preserve_order(
+        (
+            *(ref.evidence_id for ref in combined_evidence_refs if ref.evidence_id),
+            *_strings_from_any(metadata.get("evidence_ref_ids")),
+            *_strings_from_any(metadata.get("evidence_refs")),
+            *_strings_from_any(parsed_content.get("evidence_ref_ids")),
+            *_strings_from_any(parsed_content.get("evidence_refs")),
+        )
+    )
+    observation_evidence_ref_ids = _dedupe_preserve_order(
+        _strings_from_any(metadata.get("observation_evidence_ref_ids"))
+    )
+    unresolved_evidence_ref_ids = _dedupe_preserve_order(
+        _strings_from_any(metadata.get("unresolved_evidence_ref_ids"))
+    )
+    evidence_judgements = _dedupe_host_stage_evidence_judgements(
+        (
+            *request.evidence_judgements,
+            *_dicts_from_any(parsed_content.get("evidence_judgements") or parsed_content.get("judgements")),
+        )
+    )
+    judge_feedback = (
+        _host_stage_evidence_judge_feedback(evidence_judgements)
+        if node_id == "host_evidence_judge"
+        else {}
+    )
+    service_refs = _service_refs_from_tool_result_envelopes(request.tool_result_envelopes)
+    hypothesis_refs = _derive_host_hypothesis_refs(
+        node_id=node_id,
+        task=task,
+        parsed_content=parsed_content,
+        metadata=metadata,
+        request=request,
+    )
+    work_order_refs = _derive_host_work_order_refs(
+        node_id=node_id,
+        task=task,
+        parsed_content=parsed_content,
+        metadata=metadata,
+        hypothesis_refs=hypothesis_refs,
+    )
+    poc_strategy_refs = _derive_host_poc_strategy_refs(
+        node_id=node_id,
+        task=task,
+        parsed_content=parsed_content,
+        metadata=metadata,
+        evidence_ref_ids=evidence_ref_ids,
+    )
+    l3_candidate_refs = _derive_l3_candidate_refs(
+        node_id=node_id,
+        task=task,
+        parsed_content=parsed_content,
+        metadata=metadata,
+        request=request,
+    )
+    repair_actions = _dedupe_preserve_order(
+        (
+            *request.repair_actions,
+            *_strings_from_any(parsed_content.get("repair_actions")),
+            *_strings_from_any(judge_feedback.get("repair_actions")),
+        )
+    )
+    blockers = _dedupe_preserve_order(
+        (
+            *_strings_from_any(request.failure_attribution.get("blockers")),
+            *_strings_from_any(parsed_content.get("blockers")),
+            *_strings_from_any(judge_feedback.get("blockers")),
+        )
+    )
+    failure_category = str(request.failure_attribution.get("category") or metadata.get("failure_category") or "")
+    if not failure_category and judge_feedback.get("blockers"):
+        failure_category = "evidence_gap"
+    checkpoint_refs = _derive_host_checkpoint_refs_from_progress(
+        task=task,
+        node_id=node_id,
+        parsed_content=parsed_content,
+        metadata=metadata,
+        request=request,
+    )
+    resume_plan_refs = _derive_host_resume_plan_refs_from_progress(
+        task=task,
+        node_id=node_id,
+        parsed_content=parsed_content,
+        metadata=metadata,
+        checkpoint_refs=checkpoint_refs,
+    )
+    failure_attribution_refs = _derive_host_failure_attribution_refs_from_progress(
+        task=task,
+        node_id=node_id,
+        parsed_content=parsed_content,
+        metadata=metadata,
+        request=request,
+        failure_category=failure_category,
+        blockers=blockers,
+    )
+    derived: dict[str, Any] = {
+        "schema_version": "netsec.host_stage_tool_loop_progress/1",
+        "task_id": task.task_id,
+        "host_run_id": task.host_run_id or "",
+        "host_stage_node": node_id,
+        "turn_id": turn_id,
+        "source_event_id": source_event_id,
+        "host_stage_projection": bool(metadata.get("host_stage_projection")),
+        "status": request.status,
+        "summary": request.summary or request.thought_summary or request.chosen_action,
+        "next_action": request.next_action,
+        "tool_result_envelope_refs": list(tool_result_refs),
+        "tool_result_resource_refs": list(tool_resource_refs),
+        "evidence_ref_ids": list(evidence_ref_ids),
+        "evidence_refs": [ref.model_dump(mode="json") for ref in combined_evidence_refs],
+        "observation_evidence_ref_ids": list(observation_evidence_ref_ids),
+        "unresolved_evidence_ref_ids": list(unresolved_evidence_ref_ids),
+        "evidence_judgements": list(evidence_judgements),
+        "evidence_judge_feedback": judge_feedback,
+        "blockers": list(blockers),
+        "repair_actions": list(repair_actions),
+        "failure_attribution": request.failure_attribution,
+        "failure_category": failure_category,
+        "checkpoint_refs": list(checkpoint_refs),
+        "resume_plan_refs": list(resume_plan_refs),
+        "failure_attribution_refs": list(failure_attribution_refs),
+        "derivation_source": "llm_tool_loop_structured_output",
+        "claim_boundary": (
+            "Derived Host stage refs are planning/progress refs only. ToolResultEnvelope remains observation; "
+            "EvidenceReference/evidence_judgement is required before promoting validation success."
+        ),
+        "metadata": {
+            "agent_role": task.agent_role,
+            "worker_kind": task.worker_kind,
+            "host_stage_node": node_id,
+            "turn_status": request.status,
+            "host_stage_projection": bool(metadata.get("host_stage_projection")),
+            "production_worker_turn": not bool(metadata.get("host_stage_projection")),
+            "reflection_required": request.status in {"blocked", "deferred", "failed"} or bool(blockers or repair_actions),
+            "judge_required": bool(
+                combined_evidence_refs
+                or observation_evidence_ref_ids
+                or unresolved_evidence_ref_ids
+                or evidence_judgements
+                or tool_result_refs
+            ),
+            "parsed_final_json": bool(parsed_content),
+        },
+    }
+    if service_refs:
+        derived["service_finding_refs"] = list(service_refs)
+        derived["l1_refs"] = list(service_refs)
+    if hypothesis_refs:
+        derived["hypothesis_refs"] = list(hypothesis_refs)
+        derived["l2_refs"] = list(hypothesis_refs)
+    if work_order_refs:
+        derived["work_order_refs"] = list(work_order_refs)
+        derived["attack_work_order_refs"] = list(work_order_refs)
+    if l3_candidate_refs:
+        derived["l3_candidate_refs"] = list(l3_candidate_refs)
+        derived["candidate_finding_refs"] = list(l3_candidate_refs)
+    if poc_strategy_refs:
+        derived["poc_strategy_refs"] = list(poc_strategy_refs)
+    command_primitive_refs = _derive_host_command_primitive_refs(
+        node_id=node_id,
+        task=task,
+        parsed_content=parsed_content,
+        metadata=metadata,
+        request=request,
+    )
+    l4_control_refs = _derive_host_l4_control_refs(
+        node_id=node_id,
+        task=task,
+        parsed_content=parsed_content,
+        metadata=metadata,
+        request=request,
+    )
+    l5_impact_refs = _derive_host_l5_impact_refs(
+        node_id=node_id,
+        task=task,
+        parsed_content=parsed_content,
+        metadata=metadata,
+        request=request,
+    )
+    if command_primitive_refs:
+        derived["command_primitive_refs"] = list(command_primitive_refs)
+    if l4_control_refs:
+        derived["l4_control_refs"] = list(l4_control_refs)
+    if l5_impact_refs:
+        derived["l5_impact_refs"] = list(l5_impact_refs)
+    if (
+        str(request.status or "").strip().lower() != "completed"
+        and not any(
+            derived.get(key)
+            for key in (
+                "service_finding_refs",
+                "hypothesis_refs",
+                "work_order_refs",
+                "l3_candidate_refs",
+                "poc_strategy_refs",
+                "command_primitive_refs",
+                "l4_control_refs",
+                "l5_impact_refs",
+                "evidence_ref_ids",
+                "tool_result_envelope_refs",
+                "evidence_judgements",
+                "evidence_judge_feedback",
+                "blockers",
+                "repair_actions",
+                "failure_category",
+                "checkpoint_refs",
+                "resume_plan_refs",
+                "failure_attribution_refs",
+            )
+        )
+    ):
+        # Non-completed turns with no structured facts carry no progress.
+        # A completed turn always carries progress (status/summary) so the
+        # graph can consume the node result and advance; context-only
+        # nodes like bootstrap have no refs but are still completed work.
+        return {}
+    return derived
+
+
+def _compact_tool_loop_call(value: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": _compact_event_text(value.get("id") or value.get("call_id") or "", 160),
+        "type": _compact_event_text(value.get("type") or "function", 80),
+        "function": _compact_mapping_for_event(value.get("function") if isinstance(value.get("function"), dict) else {}, limit=8, chars=500),
+        "name": _compact_event_text(value.get("name") or "", 160),
+        "arguments": _compact_event_text(value.get("arguments") or "", 1200),
+    }
+
+
+def _runtime_task_framework_assembly_summary(context: AgentContextResponse) -> dict[str, Any]:
+    assembly = context.framework_context_assembly
+    if assembly is None:
+        return {
+            "schema_version": "netsec.agent_context_assembly_summary/1",
+            "available": False,
+            "agent_context_fingerprint": context.context_fingerprint,
+            "warnings": ["LangChain/LCEL framework context assembly is not available for this runtime context."],
+        }
+    section_keys = list(assembly.context_sections.keys())
+    tool_contract = dict(assembly.tool_contract or {})
+    compression = dict(assembly.compression_policy or {})
+    citations = tuple(_runtime_assembly_citation_ref(item) for item in assembly.citations)
+    retrieval_documents = tuple(dict(item) for item in assembly.retrieval_documents[:8])
+    return {
+        "schema_version": "netsec.agent_context_assembly_summary/1",
+        "available": True,
+        "agent_context_fingerprint": context.context_fingerprint,
+        "assembly_fingerprint": assembly.context_fingerprint,
+        "agent_role": assembly.agent_role,
+        "current_phase": assembly.current_phase,
+        "objective": _compact_event_text(assembly.objective, 360),
+        "system_prompt_preview": _compact_event_text(assembly.system_prompt, 700),
+        "task_prompt_preview": _compact_event_text(assembly.task_prompt, 900),
+        "context_section_keys": section_keys[:12],
+        "tool_contract": {
+            "bootstrap_tool_ids": list(tool_contract.get("bootstrap_tool_ids") or ())[:12],
+            "native_callable_tool_ids": list(tool_contract.get("native_callable_tool_ids") or ())[:24],
+            "external_mcp_tool_ids": list(tool_contract.get("external_mcp_tool_ids") or ())[:12],
+            "missing_required_tool_ids": list(tool_contract.get("missing_required_tool_ids") or ())[:12],
+            "gated_tool_ids": list(tool_contract.get("gated_tool_ids") or ())[:12],
+            "tool_call_policy": _compact_event_text(tool_contract.get("tool_call_policy"), 500),
+        },
+        "retrieval": {
+            "document_count": len(assembly.retrieval_documents),
+            "citation_count": len(assembly.citations),
+            "citation_refs": [ref for ref in citations if ref][:12],
+            "source_ids": [
+                str(item.get("source_id") or item.get("metadata", {}).get("source_id") or "")
+                for item in retrieval_documents
+                if isinstance(item, dict)
+            ][:12],
+        },
+        "compression_policy": {
+            "strategy": compression.get("strategy") or "",
+            "pinned_budget_hint": compression.get("pinned_budget_hint"),
+            "hot_budget_hint": compression.get("hot_budget_hint"),
+            "retrieved_budget_hint": compression.get("retrieved_budget_hint"),
+            "deferred_policy": _compact_event_text(compression.get("deferred_policy"), 360),
+            "cache_keys": list(compression.get("cache_keys") or ())[:12],
+        },
+        "retrieval_guard": assembly.retrieval_guard.model_dump(mode="json"),
+        "warnings": list(assembly.warnings[:12]),
+    }
+
+
+def _host_stage_execution_patch(
+    state: HostPentestStageState,
+    *,
+    node_id: str,
+    execution: AgentRuntimeDispatchExecution,
+) -> dict[str, Any]:
+    metrics = dict(state.metrics)
+    metrics.update(execution.metrics)
+    metrics["host_stage_node_execution_count"] = int(metrics.get("host_stage_node_execution_count") or 0) + 1
+    metadata = dict(state.metadata)
+    metadata["last_host_stage_node"] = node_id
+    metadata["last_host_stage_node_status"] = execution.status
+    metadata["last_host_stage_node_summary"] = execution.summary
+    if execution.metadata.get("agent_execution_envelope_id"):
+        metadata["last_agent_execution_envelope_id"] = execution.metadata.get("agent_execution_envelope_id")
+    if execution.metadata.get("observation_feedback_id"):
+        metadata["last_observation_feedback_id"] = execution.metadata.get("observation_feedback_id")
+    if execution.metadata.get("agent_reasoning_patterns"):
+        metadata["last_agent_reasoning_patterns"] = list(
+            _strings_from_any(execution.metadata.get("agent_reasoning_patterns"))
+        )
+    metadata["last_reflection_required"] = bool(execution.metadata.get("reflection_required"))
+    metadata["last_judge_required"] = bool(execution.metadata.get("judge_required"))
+    resolved_gate_ids = set(_strings_from_any(execution.metadata.get("resolved_gate_ids")))
+    if resolved_gate_ids:
+        metadata["last_resolved_gate_ids"] = sorted(resolved_gate_ids)
+    if "pending_gate_ids" in execution.metadata or resolved_gate_ids:
+        pending_gate_ids = _dedupe_preserve_order(
+            (
+                *(gate for gate in state.pending_gate_ids if gate not in resolved_gate_ids),
+                *_strings_from_any(execution.metadata.get("pending_gate_ids")),
+            )
+        )
+    else:
+        pending_gate_ids = tuple(state.pending_gate_ids)
+    return {
+        "phase": node_id,
+        "status": (
+            "running"
+            if execution.metadata.get("awaiting_agent_worker")
+            else _host_stage_status_from_worker_status(execution.status)
+        ),
+        "service_finding_refs": list(
+            _dedupe_preserve_order(
+                (*state.service_finding_refs, *_strings_from_any(execution.metadata.get("service_finding_refs")))
+            )
+        ),
+        "hypothesis_refs": list(
+            _dedupe_preserve_order((*state.hypothesis_refs, *_strings_from_any(execution.metadata.get("hypothesis_refs"))))
+        ),
+        "work_order_refs": list(
+            _dedupe_preserve_order((*state.work_order_refs, *_strings_from_any(execution.metadata.get("work_order_refs"))))
+        ),
+        "web_existence_refs": list(
+            _dedupe_preserve_order(
+                (*state.web_existence_refs, *_strings_from_any(execution.metadata.get("web_existence_refs")))
+            )
+        ),
+        "web_access_refs": list(
+            _dedupe_preserve_order(
+                (*state.web_access_refs, *_strings_from_any(execution.metadata.get("web_access_refs")))
+            )
+        ),
+        "l3_candidate_refs": list(
+            _dedupe_preserve_order(
+                (*state.l3_candidate_refs, *_strings_from_any(execution.metadata.get("l3_candidate_refs")))
+            )
+        ),
+        "poc_strategy_refs": list(
+            _dedupe_preserve_order((*state.poc_strategy_refs, *_strings_from_any(execution.metadata.get("poc_strategy_refs"))))
+        ),
+        "command_primitive_refs": list(
+            _dedupe_preserve_order(
+                (*state.command_primitive_refs, *_strings_from_any(execution.metadata.get("command_primitive_refs")))
+            )
+        ),
+        "l4_control_refs": list(
+            _dedupe_preserve_order((*state.l4_control_refs, *_strings_from_any(execution.metadata.get("l4_control_refs"))))
+        ),
+        "l5_impact_refs": list(
+            _dedupe_preserve_order((*state.l5_impact_refs, *_strings_from_any(execution.metadata.get("l5_impact_refs"))))
+        ),
+        "evidence_refs": list(_dedupe_preserve_order((*state.evidence_refs, *execution.evidence_refs))),
+        "checkpoint_refs": list(
+            _dedupe_preserve_order((*state.checkpoint_refs, *_strings_from_any(execution.metadata.get("checkpoint_refs"))))
+        ),
+        "resume_plan_refs": list(
+            _dedupe_preserve_order((*state.resume_plan_refs, *_strings_from_any(execution.metadata.get("resume_plan_refs"))))
+        ),
+        "failure_attribution_refs": list(
+            _dedupe_preserve_order(
+                (*state.failure_attribution_refs, *_strings_from_any(execution.metadata.get("failure_attribution_refs")))
+            )
+        ),
+        "tool_result_envelope_refs": list(
+            _dedupe_preserve_order(
+                (
+                    *state.tool_result_envelope_refs,
+                    *_strings_from_any(execution.metadata.get("tool_result_envelope_refs")),
+                )
+            )
+        ),
+        "tool_result_resource_refs": list(
+            _dedupe_preserve_order(
+                (
+                    *state.tool_result_resource_refs,
+                    *_strings_from_any(execution.metadata.get("tool_result_resource_refs")),
+                )
+            )
+        ),
+        "knowledge_refs": list(
+            _dedupe_preserve_order((*state.knowledge_refs, *_strings_from_any(execution.metadata.get("knowledge_refs"))))
+        ),
+        "skill_refs": list(
+            _dedupe_preserve_order((*state.skill_refs, *_strings_from_any(execution.metadata.get("skill_refs"))))
+        ),
+        "loaded_skill_names": list(
+            _dedupe_preserve_order(
+                (*state.loaded_skill_names, *_strings_from_any(execution.metadata.get("loaded_skill_names")))
+            )
+        ),
+        "pending_gate_ids": list(pending_gate_ids),
+        "repair_actions": list(
+            _dedupe_preserve_order((*state.repair_actions, *_strings_from_any(execution.metadata.get("repair_actions"))))
+        ),
+        "blockers": list(_dedupe_preserve_order(execution.blockers)),
+        "next_action": execution.next_action,
+        "metrics": metrics,
+        "metadata": metadata,
+    }
+
 def create_app(
     *,
     store: ControlPlaneStore | None = None,
@@ -10029,13 +10910,6 @@ def create_app(
             print(f"[report-writer] enqueue failed {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
 
-    def _load_mission_report_scopes() -> dict[str, dict[str, str]]:
-        try:
-            raw = _mission_report_scope_path().read_text(encoding="utf-8")
-            payload = json.loads(raw)
-            return {str(k): {str(kk): str(vv) for kk, vv in dict(v).items()} for k, v in dict(payload).items()}
-        except Exception:  # noqa: BLE001 - best-effort cache
-            return {}
 
     def _remember_mission_report_scope(
         mission_id: str,
@@ -10507,282 +11381,7 @@ def create_app(
         }
 
 
-    def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
-        def _material_readable(m: dict[str, Any]) -> str:
-            parts = []
-            for label, key in (
-                ("工具", "tool_id"),
-                ("方法", "method"),
-                ("URL", "url"),
-                ("命令", "command"),
-                ("摘要", "summary"),
-                ("关键事实", "facts"),
-            ):
-                val = str(m.get(key) or "").strip()
-                if val:
-                    parts.append(f"{label}: {val}")
-            return _report_bounded_sentences(" | ".join(parts), 320)
 
-        def _finding_readable(item: dict[str, Any], index: int, *, candidate: bool = False) -> dict[str, Any]:
-            status = "已由 Host 验证" if item.get("verified") else "候选"
-            if candidate:
-                # Candidates are compressed so the full confirmed list always
-                # fits inside the bounded prompt context (truncation previously
-                # dropped verified findings, producing reports with only two
-                # confirmed entries).
-                return {
-                    "序号": index,
-                    "标题": str(item.get("title") or ""),
-                    "类别": str(item.get("category_label") or item.get("category") or ""),
-                    "风险等级": str(item.get("risk_level") or ""),
-                    "目标": str(item.get("target") or ""),
-                    "参数": str(item.get("param") or ""),
-                    "状态": status,
-                    "待验证项": _report_bounded_sentences(item.get("verification_summary") or item.get("description") or "", 240),
-                }
-            target = str(item.get("target") or "").strip()
-            method = str(item.get("method") or "").strip()
-            param = str(item.get("param") or "").strip()
-            notes = list(dict.fromkeys(str(x) for x in (item.get("evidence_notes") or ())))
-            targets = list(dict.fromkeys(str(x) for x in (item.get("evidence_targets") or ())))
-            methods = list(dict.fromkeys(str(x) for x in (item.get("evidence_methods") or ())))
-            if not target and targets:
-                target = targets[0]
-            if not method:
-                method = methods[0] if methods else ""
-                if not method:
-                    for note in notes:
-                        upper = note.upper()
-                        for m in ("POST", "GET", "PUT", "DELETE", "PATCH"):
-                            if m in upper:
-                                method = m
-                                break
-                        if method:
-                            break
-            evidence_ids = list(item.get("evidence_ids") or ())[:12]
-            material_dicts = [
-                dict(m) for m in (item.get("evidence_material") or ())
-                if isinstance(m, dict) and any(m.get(k) for k in ("tool_id", "method", "url", "command", "summary", "facts"))
-            ]
-            material = list(dict.fromkeys(_material_readable(m) for m in material_dicts))
-
-            # Backfill target / method from the actual probe material so the
-            # report writer never has to fall back to "-".
-            if not target:
-                for m in material_dicts:
-                    raw_url = str(m.get("url") or "").strip()
-                    if raw_url:
-                        try:
-                            parsed = urlparse(raw_url if "://" in raw_url else f"//{raw_url}")
-                            target = f"{parsed.scheme or 'http'}://{parsed.netloc}" if parsed.netloc else raw_url
-                        except Exception:  # noqa: BLE001 - best-effort target backfill
-                            target = raw_url
-                        break
-            if not method:
-                for m in material_dicts:
-                    mm = str(m.get("method") or "").strip()
-                    if mm:
-                        method = mm
-                        break
-            if not param:
-                for m in material_dicts:
-                    mp = str(m.get("param") or "").strip()
-                    if mp:
-                        param = mp
-                        break
-            if not material:
-                for note in notes:
-                    material.append(_report_bounded_sentences(note, 180))
-            if not material:
-                material.append(_report_bounded_sentences(item.get("verification_summary") or item.get("description") or "", 300))
-            material = material[:5]
-            poc = str(item.get("poc") or "").strip()
-            repro = str(item.get("repro") or "").strip()
-            if not poc or not repro:
-                action_tokens = ("POST", "GET", "http", "curl", "sqlmap", "payload", "canary", "=", "&", "?" )
-                candidate = None
-                for m in material_dicts:
-                    for key in ("command", "summary", "url"):
-                        val = str(m.get(key) or "").strip()
-                        if val and any(t in val.upper() or t in val for t in action_tokens):
-                            candidate = val
-                            break
-                    if candidate:
-                        break
-                if not candidate:
-                    candidate = next((m for m in material if any(t in m.upper() or t in m for t in action_tokens)), None)
-                if not candidate:
-                    candidate = material[0] if material else ""
-                if not poc:
-                    poc = candidate
-                if not repro:
-                    repro = candidate
-            number_map = dossier.get("evidence_number_map") or {}
-            numbered = [
-                f"证据 {number_map[eid]}"
-                for eid in evidence_ids
-                if number_map.get(eid)
-            ]
-            evidence_refs_readable = (
-                "、".join(numbered)
-                if numbered
-                else "、".join(f"证据 {i}" for i in range(1, len(evidence_ids) + 1))
-            )
-            if evidence_refs_readable:
-                evidence_refs_readable += "（详见证据浏览器）"
-            else:
-                evidence_refs_readable = "-"
-            return {
-                "序号": index,
-                "标题": str(item.get("title") or ""),
-                "类别": str(item.get("category_label") or item.get("category") or ""),
-                "CWE": str(item.get("cwe") or ""),
-                "原始风险等级": str(item.get("risk_level") or ""),
-                "目标": target or "-",
-                "参数": param or "-",
-                "方法": method or "-",
-                "状态": status,
-                "现有描述": _report_bounded_sentences(item.get("description") or "", 300),
-                "影响": _report_bounded_sentences(item.get("impact") or "", 260),
-                "现有 PoC": _report_bounded_sentences(poc, 260),
-                "现有复现": _report_bounded_sentences(repro, 260),
-                "测试方式": str(item.get("test_tool") or ""),
-                "验证摘要": _report_bounded_sentences(item.get("verification_summary") or "", 360),
-                "证据引用（可读）": evidence_refs_readable,
-                "证据素材": material,
-                "修复建议": _report_bounded_sentences(item.get("remediation") or "", 300),
-            }
-
-        # Pass each confirmed finding individually with its full fields
-        # (evidence ids, target, param, method). Class-level merging produced
-        # generic titles like "其他（目标）" and dropped evidence refs.
-        verified_findings = dossier.get("verified_findings") or []
-        confirmed = [
-            _finding_readable(item, index)
-            for index, item in enumerate(verified_findings, start=1)
-        ]
-        candidates = [
-            _finding_readable(item, index, candidate=True)
-            for index, item in enumerate(dossier.get("candidate_findings", []), start=1)
-        ]
-
-        def _risk_counts(items: list[dict[str, Any]]) -> dict[str, int]:
-            counts: dict[str, int] = {}
-            for item in items:
-                level = str(item.get("原始风险等级") or item.get("风险") or "info").lower()
-                counts[level] = counts.get(level, 0) + 1
-            return counts
-        judgements = []
-        for row in dossier.get("judgement_rows", []):
-            summary = str(row.get("summary") or "")
-            if any(token in summary for token in ("机器裁决", "Machine verdict", "Benchmark proof submission", "判定提交")):
-                judgements.append(summary[:400])
-        return {
-            "项目名": dossier.get("project_name", ""),
-            "确认发现数": dossier.get("confirmed_count", 0),
-            "候选发现数": len(candidates),
-            "最高风险": dossier.get("highest_risk", "none"),
-            "目标": dossier.get("targets", []),
-            "授权范围": dossier.get("scope", {}),
-            "证明通道": dossier.get("proof_channels", []),
-            "提交次数": len(dossier.get("submission_rows", [])),
-            "已确认漏洞": confirmed,
-            "候选发现与观察": candidates,
-            "风险统计": {
-                "已确认": _risk_counts(confirmed),
-                "候选": _risk_counts(candidates),
-            },
-            "判定反馈": judgements,
-            "工作台状态": _workspace_state_readable(dossier.get("workspace_state") or {}),
-        }
-
-    def _readable_audit_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
-        metrics = dossier.get("audit_metrics", {})
-        stats = dossier.get("aggregated_stats", {})
-        stage_stats = dossier.get("stage_stats") or []
-        timeline = dossier.get("timeline_rows") or []
-        host_runs = dossier.get("host_run_rows") or []
-        evidence_rows = dossier.get("evidence_rows") or []
-        agent_actions = dossier.get("agent_action_rows") or []
-        return {
-            "项目名": dossier.get("project_name", ""),
-            "基础指标": {
-                "目标数": int(metrics.get("asset_count") or 0),
-                "确认发现数": int(dossier.get("confirmed_count") or 0),
-                "候选发现数": int(dossier.get("candidate_count") or 0),
-                "证据数": int(metrics.get("evidence_ref_count") or 0),
-                "Host 运行数": int(metrics.get("host_run_count") or 0),
-                "运行状态": str(metrics.get("completed_host_run_count") or 0) + " 完成",
-            },
-            "模型与成本": {
-                "模型调用数": int(stats.get("model_call_count") or 0),
-                "完成调用": int(stats.get("completed_calls") or 0),
-                "失败调用": int(stats.get("failed_calls") or 0),
-                "工具调用数": int(stats.get("tool_call_count") or 0),
-                "Token 总量": int(stats.get("total_tokens") or 0),
-                "缓存命中 Token": int(stats.get("cached_prompt_tokens") or 0),
-                "未命中 Token": int(stats.get("uncached_prompt_tokens") or 0),
-                "缓存命中率": f"{float(stats.get('cache_hit_rate') or 0) * 100:.1f}%",
-            },
-            "分阶段模型与工具统计": [
-                {
-                    "阶段": str(item.get("stage") or item.get("stage_id") or ""),
-                    "模型调用": int(item.get("model_call_count") or 0),
-                    "完成": int(item.get("completed_calls") or 0),
-                    "失败": int(item.get("failed_calls") or 0),
-                    "Token": int(item.get("total_tokens") or 0),
-                    "缓存命中": int(item.get("cached_prompt_tokens") or 0),
-                    "工具调用": int(item.get("tool_call_count") or 0),
-                }
-                for item in stage_stats
-            ],
-            "执行时间线（按阶段汇总）": [
-                {
-                    "阶段": str(item.get("阶段") or item.get("node") or ""),
-                    "推进次数": int(item.get("推进次数") or item.get("count") or 0),
-                    "状态分布": str(item.get("状态分布") or item.get("statuses") or ""),
-                    "起止": str(item.get("起止") or ""),
-                    "耗时": str(item.get("耗时") or item.get("duration") or ""),
-                }
-                for item in timeline
-            ],
-            "Host 运行记录": [
-                {
-                    "run_id": str(item.get("run_id") or ""),
-                    "状态": str(item.get("status") or ""),
-                    "目标": str(item.get("target") or ""),
-                    "Token 总量": int(item.get("llm_total_tokens") or 0),
-                    "执行入口": str(item.get("graph_entrypoint") or ""),
-                    "证据同步数": int(item.get("evidence_sync_count") or 0),
-                }
-                for item in host_runs
-            ],
-            "证据与产物": [
-                {
-                    "run_id": str(item.get("run_id") or ""),
-                    "证据引用数": int(item.get("evidence_ref_count") or 0),
-                    "产物数": int(item.get("artifact_count") or 0),
-                    "检查点数": int(item.get("checkpoint_count") or 0),
-                    "快照正常": bool(item.get("snapshot_ok")),
-                    "最新摘要": _report_bounded_sentences(item.get("latest_recap_headline") or "", 200),
-                }
-                for item in evidence_rows
-            ],
-            "Agent 动作": [
-                {
-                    "类型": str(item.get("action_type") or ""),
-                    "状态": str(item.get("status") or ""),
-                    "风险": str(item.get("risk") or ""),
-                    "建议操作": _report_bounded_sentences(item.get("operator_action") or "", 200),
-                }
-                for item in agent_actions
-            ],
-            "审计事件数": int(metrics.get("event_count") or 0),
-            "工作台状态": _workspace_state_readable(
-                dossier.get("workspace_state") or {},
-                include_details=True,
-            ),
-        }
 
     def _report_writer_full_markdown(
         provider: Any,
@@ -10998,61 +11597,6 @@ def create_app(
         raise ValueError(f"report generation failed after retries: {last_error}")
 
 
-    def _sections_markdown_fallback(report: EngagementReportResponse) -> str:
-        if report.report_kind == "audit":
-            return _audit_markdown_fallback(report)
-        """Deterministic Chinese markdown from the structured live sections.
-
-        Used when the Report Writer LLM generation fails (observed: large
-        dossiers make DeepSeek emit the audit layout for the results report or
-        hang).  The fallback is fact-only -- every confirmed/candidate finding,
-        PoC, repro, evidence and remediation comes from the durable sections --
-        so the report is complete even without LLM narrative."""
-        zh = report.response_language == "zh-CN"
-        lines: list[str] = []
-        title = report.title or ("安全评估报告" if zh else "Security assessment report")
-        lines.append(f"# {title}")
-        lines.append("")
-        for section in report.sections:
-            lines.append(f"## {section.title}")
-            if section.summary:
-                lines.append("")
-                lines.append(section.summary)
-            lines.append("")
-            for item in section.items:
-                if section.section_id in {"scope", "assets", "web_surface", "summary"}:
-                    if isinstance(item, dict):
-                        for key, value in item.items():
-                            if value not in (None, "", (), []):
-                                lines.append(f"- **{key}**：{value}")
-                elif section.section_id == "vulnerability_findings":
-                    title_value = str(item.get("title") or "")
-                    lines.append(f"### {title_value}")
-                    lines.append("")
-                    for key, label in (
-                        ("risk_level", "风险等级"),
-                        ("category", "类别"),
-                        ("cwe", "CWE"),
-                        ("target", "目标"),
-                        ("param", "参数"),
-                        ("method", "方法"),
-                        ("description", "影响/描述"),
-                        ("poc", "PoC"),
-                        ("repro", "复现"),
-                        ("evidence_ids", "证据"),
-                        ("remediation", "修复建议"),
-                    ):
-                        value = item.get(key)
-                        if value not in (None, "", (), []):
-                            lines.append(f"- **{label}**：{value}")
-                    lines.append("")
-                elif isinstance(item, dict):
-                    for key, value in item.items():
-                        if value not in (None, "", (), []):
-                            lines.append(f"- **{key}**：{value}")
-            if lines and lines[-1] != "":
-                lines.append("")
-        return "\n".join(lines).replace("\n{3,}", "\n\n").strip()
 
 
 
@@ -12794,24 +13338,6 @@ def create_app(
 
 
 
-    def _runtime_session_fork_source_task(
-        snapshot: AgentRuntimeSnapshot,
-        session: AgentRuntimeSession,
-        *,
-        source_task_id: str = "",
-    ) -> AgentRuntimeTask:
-        tasks = _runtime_session_tasks(snapshot, session, include_child_tasks=True)
-        if source_task_id.strip():
-            source = next((task for task in tasks if task.task_id == source_task_id.strip()), None)
-            if source is None:
-                raise ContractViolation(
-                    f"source task {source_task_id} is not part of runtime session {session.session_id}"
-                )
-            return source
-        source = next((task for task in tasks if task.task_id == session.root_task_id), None)
-        if source is None:
-            raise ContractViolation(f"runtime session {session.session_id} has no root task to fork")
-        return source
 
     def _runtime_session_cockpit_response(
         engagement_id: str,
@@ -12969,90 +13495,6 @@ def create_app(
 
 
 
-    def _runtime_session_latest_observation_feedback(
-        events: tuple[AgentEvent, ...],
-        *,
-        session: AgentRuntimeSession,
-        tasks: tuple[AgentRuntimeTask, ...],
-        focus_task: AgentRuntimeTask,
-    ) -> AgentRuntimeSessionCockpitObservationFeedback | None:
-        task_ids = {task.task_id for task in tasks}
-        preferred_task_ids = {focus_task.task_id}
-        if session.root_task_id:
-            preferred_task_ids.add(session.root_task_id)
-        candidates: list[AgentRuntimeSessionCockpitObservationFeedback] = []
-        for event in reversed(events):
-            payload = event.payload if isinstance(event.payload, dict) else {}
-            feedback: dict[str, Any] = {}
-            metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-            task_id = str(payload.get("task_id") or "")
-            if event.event_type == "agent_runtime.observation_feedback_recorded":
-                raw_feedback = payload.get("feedback")
-                if isinstance(raw_feedback, dict):
-                    feedback = raw_feedback
-            elif event.event_type == "agent_runtime.worker_reported":
-                raw_feedback = metadata.get("observation_feedback")
-                if isinstance(raw_feedback, dict):
-                    feedback = raw_feedback
-            elif event.event_type == "agent_runtime.host_stage_observation_feedback":
-                feedback = payload
-                task_id = _runtime_session_host_stage_feedback_task_id(feedback, tasks)
-            if not feedback:
-                continue
-            if task_id and task_id not in task_ids:
-                continue
-            if not task_id and session.host_run_id and event.run_id and event.run_id != session.host_run_id:
-                continue
-            candidate = AgentRuntimeSessionCockpitObservationFeedback(
-                feedback_id=str(feedback.get("feedback_id") or ""),
-                execution_id=str(feedback.get("execution_id") or ""),
-                node_id=str(feedback.get("node_id") or payload.get("worker_kind") or ""),
-                task_id=task_id,
-                source_event_id=event.event_id,
-                status=str(feedback.get("status") or payload.get("status") or ""),
-                summary=_compact_event_text(str(feedback.get("summary") or payload.get("summary") or ""), 800),
-                next_action=_compact_event_text(str(feedback.get("next_action") or payload.get("next_action") or ""), 800),
-                reflection_required=bool(feedback.get("reflection_required")),
-                judge_required=bool(feedback.get("judge_required")),
-                failure_category=str(feedback.get("failure_category") or ""),
-                blockers=tuple(_strings_from_any(feedback.get("blockers"))[:12]),
-                evidence_refs=tuple(_strings_from_any(feedback.get("evidence_refs"))[:24]),
-                evidence_judgements=tuple(_dicts_from_any(feedback.get("evidence_judgements") or payload.get("evidence_judgements"))[:12]),
-                tool_result_envelope_refs=tuple(
-                    _strings_from_any(
-                        feedback.get("tool_result_envelope_refs")
-                        or payload.get("tool_result_envelope_refs")
-                        or metadata.get("tool_result_envelope_refs")
-                    )[:24]
-                ),
-                tool_result_resource_refs=tuple(
-                    _strings_from_any(
-                        feedback.get("tool_result_resource_refs")
-                        or payload.get("tool_result_resource_refs")
-                        or metadata.get("tool_result_resource_refs")
-                        or payload.get("artifact_refs")
-                    )[:24]
-                ),
-                stale_or_superseded_refs=tuple(
-                    _strings_from_any(
-                        feedback.get("stale_or_superseded_refs")
-                        or payload.get("stale_or_superseded_refs")
-                        or metadata.get("stale_or_superseded_refs")
-                    )[:12]
-                ),
-                repair_actions=tuple(
-                    _strings_from_any(
-                        feedback.get("repair_actions")
-                        or payload.get("repair_actions")
-                        or metadata.get("repair_actions")
-                    )[:16]
-                ),
-                created_at=str(feedback.get("created_at") or event.created_at.isoformat()),
-            )
-            if task_id in preferred_task_ids:
-                return candidate
-            candidates.append(candidate)
-        return candidates[0] if candidates else None
 
 
 
@@ -13738,236 +14180,6 @@ def create_app(
             payload=progress,
         )
 
-    def _host_stage_progress_from_tool_loop_turn(
-        *,
-        task: AgentRuntimeTask,
-        node_id: str,
-        request: AgentToolLoopTurnRequest,
-        turn_id: str,
-        source_event_id: str,
-    ) -> dict[str, Any]:
-        parsed_content = _parse_tool_loop_message_content(request.llm_message)
-        metadata = request.metadata if isinstance(request.metadata, dict) else {}
-        tool_result_refs = tuple(envelope.envelope_id for envelope in request.tool_result_envelopes if envelope.envelope_id)
-        tool_resource_refs = _host_stage_tool_result_resource_refs(request.tool_result_envelopes)
-        combined_evidence_refs = list(request.evidence_refs)
-        evidence_ref_ids = _dedupe_preserve_order(
-            (
-                *(ref.evidence_id for ref in combined_evidence_refs if ref.evidence_id),
-                *_strings_from_any(metadata.get("evidence_ref_ids")),
-                *_strings_from_any(metadata.get("evidence_refs")),
-                *_strings_from_any(parsed_content.get("evidence_ref_ids")),
-                *_strings_from_any(parsed_content.get("evidence_refs")),
-            )
-        )
-        observation_evidence_ref_ids = _dedupe_preserve_order(
-            _strings_from_any(metadata.get("observation_evidence_ref_ids"))
-        )
-        unresolved_evidence_ref_ids = _dedupe_preserve_order(
-            _strings_from_any(metadata.get("unresolved_evidence_ref_ids"))
-        )
-        evidence_judgements = _dedupe_host_stage_evidence_judgements(
-            (
-                *request.evidence_judgements,
-                *_dicts_from_any(parsed_content.get("evidence_judgements") or parsed_content.get("judgements")),
-            )
-        )
-        judge_feedback = (
-            _host_stage_evidence_judge_feedback(evidence_judgements)
-            if node_id == "host_evidence_judge"
-            else {}
-        )
-        service_refs = _service_refs_from_tool_result_envelopes(request.tool_result_envelopes)
-        hypothesis_refs = _derive_host_hypothesis_refs(
-            node_id=node_id,
-            task=task,
-            parsed_content=parsed_content,
-            metadata=metadata,
-            request=request,
-        )
-        work_order_refs = _derive_host_work_order_refs(
-            node_id=node_id,
-            task=task,
-            parsed_content=parsed_content,
-            metadata=metadata,
-            hypothesis_refs=hypothesis_refs,
-        )
-        poc_strategy_refs = _derive_host_poc_strategy_refs(
-            node_id=node_id,
-            task=task,
-            parsed_content=parsed_content,
-            metadata=metadata,
-            evidence_ref_ids=evidence_ref_ids,
-        )
-        l3_candidate_refs = _derive_l3_candidate_refs(
-            node_id=node_id,
-            task=task,
-            parsed_content=parsed_content,
-            metadata=metadata,
-            request=request,
-        )
-        repair_actions = _dedupe_preserve_order(
-            (
-                *request.repair_actions,
-                *_strings_from_any(parsed_content.get("repair_actions")),
-                *_strings_from_any(judge_feedback.get("repair_actions")),
-            )
-        )
-        blockers = _dedupe_preserve_order(
-            (
-                *_strings_from_any(request.failure_attribution.get("blockers")),
-                *_strings_from_any(parsed_content.get("blockers")),
-                *_strings_from_any(judge_feedback.get("blockers")),
-            )
-        )
-        failure_category = str(request.failure_attribution.get("category") or metadata.get("failure_category") or "")
-        if not failure_category and judge_feedback.get("blockers"):
-            failure_category = "evidence_gap"
-        checkpoint_refs = _derive_host_checkpoint_refs_from_progress(
-            task=task,
-            node_id=node_id,
-            parsed_content=parsed_content,
-            metadata=metadata,
-            request=request,
-        )
-        resume_plan_refs = _derive_host_resume_plan_refs_from_progress(
-            task=task,
-            node_id=node_id,
-            parsed_content=parsed_content,
-            metadata=metadata,
-            checkpoint_refs=checkpoint_refs,
-        )
-        failure_attribution_refs = _derive_host_failure_attribution_refs_from_progress(
-            task=task,
-            node_id=node_id,
-            parsed_content=parsed_content,
-            metadata=metadata,
-            request=request,
-            failure_category=failure_category,
-            blockers=blockers,
-        )
-        derived: dict[str, Any] = {
-            "schema_version": "netsec.host_stage_tool_loop_progress/1",
-            "task_id": task.task_id,
-            "host_run_id": task.host_run_id or "",
-            "host_stage_node": node_id,
-            "turn_id": turn_id,
-            "source_event_id": source_event_id,
-            "host_stage_projection": bool(metadata.get("host_stage_projection")),
-            "status": request.status,
-            "summary": request.summary or request.thought_summary or request.chosen_action,
-            "next_action": request.next_action,
-            "tool_result_envelope_refs": list(tool_result_refs),
-            "tool_result_resource_refs": list(tool_resource_refs),
-            "evidence_ref_ids": list(evidence_ref_ids),
-            "evidence_refs": [ref.model_dump(mode="json") for ref in combined_evidence_refs],
-            "observation_evidence_ref_ids": list(observation_evidence_ref_ids),
-            "unresolved_evidence_ref_ids": list(unresolved_evidence_ref_ids),
-            "evidence_judgements": list(evidence_judgements),
-            "evidence_judge_feedback": judge_feedback,
-            "blockers": list(blockers),
-            "repair_actions": list(repair_actions),
-            "failure_attribution": request.failure_attribution,
-            "failure_category": failure_category,
-            "checkpoint_refs": list(checkpoint_refs),
-            "resume_plan_refs": list(resume_plan_refs),
-            "failure_attribution_refs": list(failure_attribution_refs),
-            "derivation_source": "llm_tool_loop_structured_output",
-            "claim_boundary": (
-                "Derived Host stage refs are planning/progress refs only. ToolResultEnvelope remains observation; "
-                "EvidenceReference/evidence_judgement is required before promoting validation success."
-            ),
-            "metadata": {
-                "agent_role": task.agent_role,
-                "worker_kind": task.worker_kind,
-                "host_stage_node": node_id,
-                "turn_status": request.status,
-                "host_stage_projection": bool(metadata.get("host_stage_projection")),
-                "production_worker_turn": not bool(metadata.get("host_stage_projection")),
-                "reflection_required": request.status in {"blocked", "deferred", "failed"} or bool(blockers or repair_actions),
-                "judge_required": bool(
-                    combined_evidence_refs
-                    or observation_evidence_ref_ids
-                    or unresolved_evidence_ref_ids
-                    or evidence_judgements
-                    or tool_result_refs
-                ),
-                "parsed_final_json": bool(parsed_content),
-            },
-        }
-        if service_refs:
-            derived["service_finding_refs"] = list(service_refs)
-            derived["l1_refs"] = list(service_refs)
-        if hypothesis_refs:
-            derived["hypothesis_refs"] = list(hypothesis_refs)
-            derived["l2_refs"] = list(hypothesis_refs)
-        if work_order_refs:
-            derived["work_order_refs"] = list(work_order_refs)
-            derived["attack_work_order_refs"] = list(work_order_refs)
-        if l3_candidate_refs:
-            derived["l3_candidate_refs"] = list(l3_candidate_refs)
-            derived["candidate_finding_refs"] = list(l3_candidate_refs)
-        if poc_strategy_refs:
-            derived["poc_strategy_refs"] = list(poc_strategy_refs)
-        command_primitive_refs = _derive_host_command_primitive_refs(
-            node_id=node_id,
-            task=task,
-            parsed_content=parsed_content,
-            metadata=metadata,
-            request=request,
-        )
-        l4_control_refs = _derive_host_l4_control_refs(
-            node_id=node_id,
-            task=task,
-            parsed_content=parsed_content,
-            metadata=metadata,
-            request=request,
-        )
-        l5_impact_refs = _derive_host_l5_impact_refs(
-            node_id=node_id,
-            task=task,
-            parsed_content=parsed_content,
-            metadata=metadata,
-            request=request,
-        )
-        if command_primitive_refs:
-            derived["command_primitive_refs"] = list(command_primitive_refs)
-        if l4_control_refs:
-            derived["l4_control_refs"] = list(l4_control_refs)
-        if l5_impact_refs:
-            derived["l5_impact_refs"] = list(l5_impact_refs)
-        if (
-            str(request.status or "").strip().lower() != "completed"
-            and not any(
-                derived.get(key)
-                for key in (
-                    "service_finding_refs",
-                    "hypothesis_refs",
-                    "work_order_refs",
-                    "l3_candidate_refs",
-                    "poc_strategy_refs",
-                    "command_primitive_refs",
-                    "l4_control_refs",
-                    "l5_impact_refs",
-                    "evidence_ref_ids",
-                    "tool_result_envelope_refs",
-                    "evidence_judgements",
-                    "evidence_judge_feedback",
-                    "blockers",
-                    "repair_actions",
-                    "failure_category",
-                    "checkpoint_refs",
-                    "resume_plan_refs",
-                    "failure_attribution_refs",
-                )
-            )
-        ):
-            # Non-completed turns with no structured facts carry no progress.
-            # A completed turn always carries progress (status/summary) so the
-            # graph can consume the node result and advance; context-only
-            # nodes like bootstrap have no refs but are still completed work.
-            return {}
-        return derived
 
 
 
@@ -13993,14 +14205,6 @@ def create_app(
                 compacted[str(key)] = _compact_event_text(value, 500)
         return compacted
 
-    def _compact_tool_loop_call(value: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "id": _compact_event_text(value.get("id") or value.get("call_id") or "", 160),
-            "type": _compact_event_text(value.get("type") or "function", 80),
-            "function": _compact_mapping_for_event(value.get("function") if isinstance(value.get("function"), dict) else {}, limit=8, chars=500),
-            "name": _compact_event_text(value.get("name") or "", 160),
-            "arguments": _compact_event_text(value.get("arguments") or "", 1200),
-        }
 
 
     def _build_runtime_task_agent_context(engagement_id: str, task: AgentRuntimeTask) -> AgentContextResponse:
@@ -14065,60 +14269,6 @@ def create_app(
         return "auto"
 
 
-    def _runtime_task_framework_assembly_summary(context: AgentContextResponse) -> dict[str, Any]:
-        assembly = context.framework_context_assembly
-        if assembly is None:
-            return {
-                "schema_version": "netsec.agent_context_assembly_summary/1",
-                "available": False,
-                "agent_context_fingerprint": context.context_fingerprint,
-                "warnings": ["LangChain/LCEL framework context assembly is not available for this runtime context."],
-            }
-        section_keys = list(assembly.context_sections.keys())
-        tool_contract = dict(assembly.tool_contract or {})
-        compression = dict(assembly.compression_policy or {})
-        citations = tuple(_runtime_assembly_citation_ref(item) for item in assembly.citations)
-        retrieval_documents = tuple(dict(item) for item in assembly.retrieval_documents[:8])
-        return {
-            "schema_version": "netsec.agent_context_assembly_summary/1",
-            "available": True,
-            "agent_context_fingerprint": context.context_fingerprint,
-            "assembly_fingerprint": assembly.context_fingerprint,
-            "agent_role": assembly.agent_role,
-            "current_phase": assembly.current_phase,
-            "objective": _compact_event_text(assembly.objective, 360),
-            "system_prompt_preview": _compact_event_text(assembly.system_prompt, 700),
-            "task_prompt_preview": _compact_event_text(assembly.task_prompt, 900),
-            "context_section_keys": section_keys[:12],
-            "tool_contract": {
-                "bootstrap_tool_ids": list(tool_contract.get("bootstrap_tool_ids") or ())[:12],
-                "native_callable_tool_ids": list(tool_contract.get("native_callable_tool_ids") or ())[:24],
-                "external_mcp_tool_ids": list(tool_contract.get("external_mcp_tool_ids") or ())[:12],
-                "missing_required_tool_ids": list(tool_contract.get("missing_required_tool_ids") or ())[:12],
-                "gated_tool_ids": list(tool_contract.get("gated_tool_ids") or ())[:12],
-                "tool_call_policy": _compact_event_text(tool_contract.get("tool_call_policy"), 500),
-            },
-            "retrieval": {
-                "document_count": len(assembly.retrieval_documents),
-                "citation_count": len(assembly.citations),
-                "citation_refs": [ref for ref in citations if ref][:12],
-                "source_ids": [
-                    str(item.get("source_id") or item.get("metadata", {}).get("source_id") or "")
-                    for item in retrieval_documents
-                    if isinstance(item, dict)
-                ][:12],
-            },
-            "compression_policy": {
-                "strategy": compression.get("strategy") or "",
-                "pinned_budget_hint": compression.get("pinned_budget_hint"),
-                "hot_budget_hint": compression.get("hot_budget_hint"),
-                "retrieved_budget_hint": compression.get("retrieved_budget_hint"),
-                "deferred_policy": _compact_event_text(compression.get("deferred_policy"), 360),
-                "cache_keys": list(compression.get("cache_keys") or ())[:12],
-            },
-            "retrieval_guard": assembly.retrieval_guard.model_dump(mode="json"),
-            "warnings": list(assembly.warnings[:12]),
-        }
 
 
 
@@ -16391,136 +16541,6 @@ def create_app(
 
 
 
-    def _host_stage_execution_patch(
-        state: HostPentestStageState,
-        *,
-        node_id: str,
-        execution: AgentRuntimeDispatchExecution,
-    ) -> dict[str, Any]:
-        metrics = dict(state.metrics)
-        metrics.update(execution.metrics)
-        metrics["host_stage_node_execution_count"] = int(metrics.get("host_stage_node_execution_count") or 0) + 1
-        metadata = dict(state.metadata)
-        metadata["last_host_stage_node"] = node_id
-        metadata["last_host_stage_node_status"] = execution.status
-        metadata["last_host_stage_node_summary"] = execution.summary
-        if execution.metadata.get("agent_execution_envelope_id"):
-            metadata["last_agent_execution_envelope_id"] = execution.metadata.get("agent_execution_envelope_id")
-        if execution.metadata.get("observation_feedback_id"):
-            metadata["last_observation_feedback_id"] = execution.metadata.get("observation_feedback_id")
-        if execution.metadata.get("agent_reasoning_patterns"):
-            metadata["last_agent_reasoning_patterns"] = list(
-                _strings_from_any(execution.metadata.get("agent_reasoning_patterns"))
-            )
-        metadata["last_reflection_required"] = bool(execution.metadata.get("reflection_required"))
-        metadata["last_judge_required"] = bool(execution.metadata.get("judge_required"))
-        resolved_gate_ids = set(_strings_from_any(execution.metadata.get("resolved_gate_ids")))
-        if resolved_gate_ids:
-            metadata["last_resolved_gate_ids"] = sorted(resolved_gate_ids)
-        if "pending_gate_ids" in execution.metadata or resolved_gate_ids:
-            pending_gate_ids = _dedupe_preserve_order(
-                (
-                    *(gate for gate in state.pending_gate_ids if gate not in resolved_gate_ids),
-                    *_strings_from_any(execution.metadata.get("pending_gate_ids")),
-                )
-            )
-        else:
-            pending_gate_ids = tuple(state.pending_gate_ids)
-        return {
-            "phase": node_id,
-            "status": (
-                "running"
-                if execution.metadata.get("awaiting_agent_worker")
-                else _host_stage_status_from_worker_status(execution.status)
-            ),
-            "service_finding_refs": list(
-                _dedupe_preserve_order(
-                    (*state.service_finding_refs, *_strings_from_any(execution.metadata.get("service_finding_refs")))
-                )
-            ),
-            "hypothesis_refs": list(
-                _dedupe_preserve_order((*state.hypothesis_refs, *_strings_from_any(execution.metadata.get("hypothesis_refs"))))
-            ),
-            "work_order_refs": list(
-                _dedupe_preserve_order((*state.work_order_refs, *_strings_from_any(execution.metadata.get("work_order_refs"))))
-            ),
-            "web_existence_refs": list(
-                _dedupe_preserve_order(
-                    (*state.web_existence_refs, *_strings_from_any(execution.metadata.get("web_existence_refs")))
-                )
-            ),
-            "web_access_refs": list(
-                _dedupe_preserve_order(
-                    (*state.web_access_refs, *_strings_from_any(execution.metadata.get("web_access_refs")))
-                )
-            ),
-            "l3_candidate_refs": list(
-                _dedupe_preserve_order(
-                    (*state.l3_candidate_refs, *_strings_from_any(execution.metadata.get("l3_candidate_refs")))
-                )
-            ),
-            "poc_strategy_refs": list(
-                _dedupe_preserve_order((*state.poc_strategy_refs, *_strings_from_any(execution.metadata.get("poc_strategy_refs"))))
-            ),
-            "command_primitive_refs": list(
-                _dedupe_preserve_order(
-                    (*state.command_primitive_refs, *_strings_from_any(execution.metadata.get("command_primitive_refs")))
-                )
-            ),
-            "l4_control_refs": list(
-                _dedupe_preserve_order((*state.l4_control_refs, *_strings_from_any(execution.metadata.get("l4_control_refs"))))
-            ),
-            "l5_impact_refs": list(
-                _dedupe_preserve_order((*state.l5_impact_refs, *_strings_from_any(execution.metadata.get("l5_impact_refs"))))
-            ),
-            "evidence_refs": list(_dedupe_preserve_order((*state.evidence_refs, *execution.evidence_refs))),
-            "checkpoint_refs": list(
-                _dedupe_preserve_order((*state.checkpoint_refs, *_strings_from_any(execution.metadata.get("checkpoint_refs"))))
-            ),
-            "resume_plan_refs": list(
-                _dedupe_preserve_order((*state.resume_plan_refs, *_strings_from_any(execution.metadata.get("resume_plan_refs"))))
-            ),
-            "failure_attribution_refs": list(
-                _dedupe_preserve_order(
-                    (*state.failure_attribution_refs, *_strings_from_any(execution.metadata.get("failure_attribution_refs")))
-                )
-            ),
-            "tool_result_envelope_refs": list(
-                _dedupe_preserve_order(
-                    (
-                        *state.tool_result_envelope_refs,
-                        *_strings_from_any(execution.metadata.get("tool_result_envelope_refs")),
-                    )
-                )
-            ),
-            "tool_result_resource_refs": list(
-                _dedupe_preserve_order(
-                    (
-                        *state.tool_result_resource_refs,
-                        *_strings_from_any(execution.metadata.get("tool_result_resource_refs")),
-                    )
-                )
-            ),
-            "knowledge_refs": list(
-                _dedupe_preserve_order((*state.knowledge_refs, *_strings_from_any(execution.metadata.get("knowledge_refs"))))
-            ),
-            "skill_refs": list(
-                _dedupe_preserve_order((*state.skill_refs, *_strings_from_any(execution.metadata.get("skill_refs"))))
-            ),
-            "loaded_skill_names": list(
-                _dedupe_preserve_order(
-                    (*state.loaded_skill_names, *_strings_from_any(execution.metadata.get("loaded_skill_names")))
-                )
-            ),
-            "pending_gate_ids": list(pending_gate_ids),
-            "repair_actions": list(
-                _dedupe_preserve_order((*state.repair_actions, *_strings_from_any(execution.metadata.get("repair_actions"))))
-            ),
-            "blockers": list(_dedupe_preserve_order(execution.blockers)),
-            "next_action": execution.next_action,
-            "metrics": metrics,
-            "metadata": metadata,
-        }
 
 
 
