@@ -6341,44 +6341,30 @@ _DEFAULT_MODULE_INDEX_WORDLIST: dict[str, tuple[str, str]] = {
 
 def _observed_path_module(low_path: str) -> tuple[str, str] | None:
     """Map an observed module path to (category, module_hint)."""
-    if "sqli_blind" in low_path:
-        return ("sqli", "sqli_blind")
-    if "sqli" in low_path:
-        return ("sqli", "sqli")
-    if "xss_s" in low_path:
-        return ("xss", "xss_s")
-    if "xss_r" in low_path:
-        return ("xss", "xss_r")
-    if "xss_d" in low_path or "dom" in low_path:
-        return ("xss", "xss_dom")
-    if "commandi" in low_path or "/exec/" in low_path:
-        return ("command_injection", "exec")
-    if "/csrf" in low_path:
-        return ("csrf", "csrf")
-    if "/fi/" in low_path or "file-inclusion" in low_path:
-        return ("path_traversal", "fi")
-    if "/upload" in low_path:
-        return ("file_upload", "upload")
-    if "/captcha" in low_path:
-        return ("captcha", "captcha")
-    if "/brute" in low_path:
-        return ("brute_force", "brute")
-    if "weak_session" in low_path or "weak_id" in low_path:
-        return ("weak_session", "weak_session_ids")
-    if "open_redirect" in low_path:
-        return ("open_redirect", "open_redirect")
-    if "javascript" in low_path:
-        return ("xss", "javascript_src")
-    if "csp" in low_path:
-        return ("csp", "csp")
-    if "phpinfo" in low_path:
-        return ("info_disclosure", "phpinfo")
-    if "setup" in low_path:
-        return ("access_control", "setup")
-    if "config.inc.php" in low_path or "/config/" in low_path:
-        return ("info_disclosure", "config")
-    if "security.php" in low_path:
-        return ("access_control", "security")
+    rules = (
+        (("sqli_blind",), ("sqli", "sqli_blind")),
+        (("sqli",), ("sqli", "sqli")),
+        (("xss_s",), ("xss", "xss_s")),
+        (("xss_r",), ("xss", "xss_r")),
+        (("xss_d", "dom"), ("xss", "xss_dom")),
+        (("commandi", "/exec/"), ("command_injection", "exec")),
+        (("/csrf",), ("csrf", "csrf")),
+        (("/fi/", "file-inclusion"), ("path_traversal", "fi")),
+        (("/upload",), ("file_upload", "upload")),
+        (("/captcha",), ("captcha", "captcha")),
+        (("/brute",), ("brute_force", "brute")),
+        (("weak_session", "weak_id"), ("weak_session", "weak_session_ids")),
+        (("open_redirect",), ("open_redirect", "open_redirect")),
+        (("javascript",), ("xss", "javascript_src")),
+        (("csp",), ("csp", "csp")),
+        (("phpinfo",), ("info_disclosure", "phpinfo")),
+        (("setup",), ("access_control", "setup")),
+        (("config.inc.php", "/config/"), ("info_disclosure", "config")),
+        (("security.php",), ("access_control", "security")),
+    )
+    for tokens, output in rules:
+        if any(token in low_path for token in tokens):
+            return output
     if low_path.rstrip("/") == "/vulnerabilities" or low_path.startswith("/vulnerabilities/"):
         return ("security_misconfiguration", "autoindex")
     return None
