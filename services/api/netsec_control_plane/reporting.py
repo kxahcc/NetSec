@@ -2752,55 +2752,77 @@ def _finding_remediation(finding: Any) -> str:
     category = str(getattr(finding, "category", "") or "").strip().lower()
     title = str(getattr(finding, "title", "") or "").lower()
     haystack = f"{category} {title}".lower()
-    # Exact vulnerability-family remediation first: token matching on generic
-    # words (e.g. "sql" in a SQLi finding) previously produced wrong advice
-    # like "block database dump exposure" for SQL injection.
-    if category == "sqli" or "sql injection" in haystack:
-        return (
+    rules = (
+        (
+            lambda h, c: c == "sqli" or "sql injection" in h,
+            (
             "Use parameterized queries/prepared statements for all database access; validate and "
             "strictly encode user input; apply least-privilege database accounts; deploy WAF rules for "
             "SQLi payloads and re-test with a bounded sqlmap/request-pair probe after the fix."
-        )
-    if category == "command_injection" or "command injection" in haystack:
-        return (
+            ),
+        ),
+        (
+            lambda h, c: c == "command_injection" or "command injection" in h,
+            (
             "Never concatenate user input into shell commands; use allow-lists, argument-array APIs "
             "(no shell), sandboxed execution, and input validation; re-test the affected endpoint with "
             "a bounded command-injection request pair."
-        )
-    if category == "xss" or "cross-site scripting" in haystack:
-        return (
+            ),
+        ),
+        (
+            lambda h, c: c == "xss" or "cross-site scripting" in h,
+            (
             "Apply context-aware output encoding, a strict Content-Security-Policy, HttpOnly/Secure "
             "cookie flags, and input validation at every reflection point; re-test with a bounded XSS "
             "request pair."
-        )
-    if category in {"auth", "authentication"} and any(
-        token in haystack for token in ("default", "credential", "password", "login")
-    ):
-        return (
+            ),
+        ),
+        (
+            lambda h, c: c in {"auth", "authentication"} and any(token in h for token in ("default", "credential", "password", "login")),
+            (
             "Disable default accounts, force credential rotation and MFA, and enforce account lockout "
             "and rate limiting on the authentication flow; re-test the login chain after rotation."
-        )
-    if category == "security_misconfiguration" and any(
-        token in haystack for token in ("setup", "install", "debug", "phpinfo", "status")
-    ):
-        return (
+            ),
+        ),
+        (
+            lambda h, c: c == "security_misconfiguration" and any(token in h for token in ("setup", "install", "debug", "phpinfo", "status")),
+            (
             "Remove or gate setup/status/debug endpoints behind authentication and trusted networks; "
             "disable verbose errors and version banners in production."
-        )
-    if any(token in haystack for token in ("env", "secret", "credential", "token", "key")):
-        return "Remove public secret/config exposure, rotate potentially exposed credentials, and add automated checks for future deployments."
-    if any(token in haystack for token in ("git", "svn", "backup", "dump", "bak", "autoindex", "listing")):
-        return "Block source/archive/database dump and directory-listing exposure at the web tier; verify deployment packaging excludes sensitive files."
-    if any(token in haystack for token in ("debug", "actuator", "phpinfo", "server-status", "trace")):
-        return "Disable debug/status endpoints in production or restrict them to trusted administrative networks."
-    if any(token in haystack for token in ("admin", "panel", "console", "dashboard", "manager")):
-        return "Protect management interfaces with strong authentication, MFA and source restrictions; log owner approval before deeper tests."
-    if any(token in haystack for token in ("swagger", "openapi", "graphql", "api")):
-        return "Review API authentication and object-level authorization, then run safe schema-aware checks before exploit-level validation."
-    if any(token in haystack for token in ("cors", "header", "hsts", "tls", "ssl")):
-        return "Harden web/TLS security headers (HSTS, CSP, X-Frame-Options, X-Content-Type-Options) and cookie flags (Secure, HttpOnly); verify with a repeat safe-template assessment."
-    if category in {"info_disclosure", "information_disclosure"} or "version disclosure" in haystack:
-        return "Suppress version banners and directory listings; remove development artifacts from production; re-test with a fingerprint probe."
+            ),
+        ),
+        (
+            lambda h, c: any(token in h for token in ("env", "secret", "credential", "token", "key")),
+            "Remove public secret/config exposure, rotate potentially exposed credentials, and add automated checks for future deployments.",
+        ),
+        (
+            lambda h, c: any(token in h for token in ("git", "svn", "backup", "dump", "bak", "autoindex", "listing")),
+            "Block source/archive/database dump and directory-listing exposure at the web tier; verify deployment packaging excludes sensitive files.",
+        ),
+        (
+            lambda h, c: any(token in h for token in ("debug", "actuator", "phpinfo", "server-status", "trace")),
+            "Disable debug/status endpoints in production or restrict them to trusted administrative networks.",
+        ),
+        (
+            lambda h, c: any(token in h for token in ("admin", "panel", "console", "dashboard", "manager")),
+            "Protect management interfaces with strong authentication, MFA and source restrictions; log owner approval before deeper tests.",
+        ),
+        (
+            lambda h, c: any(token in h for token in ("swagger", "openapi", "graphql", "api")),
+            "Review API authentication and object-level authorization, then run safe schema-aware checks before exploit-level validation.",
+        ),
+        (
+            lambda h, c: any(token in h for token in ("cors", "header", "hsts", "tls", "ssl")),
+            "Harden web/TLS security headers (HSTS, CSP, X-Frame-Options, X-Content-Type-Options) and cookie flags (Secure, HttpOnly); verify with a repeat safe-template assessment.",
+        ),
+        (
+            lambda h, c: c in {"info_disclosure", "information_disclosure"} or "version disclosure" in h,
+            "Suppress version banners and directory listings; remove development artifacts from production; re-test with a fingerprint probe.",
+        ),
+    )
+    for condition, remediation in rules:
+        if condition(haystack, category):
+            return remediation
     return "Triage the candidate with its evidence refs, assign an owner, and require higher-grade proof before treating it as compromise."
 
 
