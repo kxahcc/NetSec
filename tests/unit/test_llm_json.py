@@ -10,7 +10,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
 
+from langchain_core.messages import AIMessage
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnableLambda
+
 from netsec_knowledge_service.llm_json import (
+    NetSecPydanticOutputParser,
     StructuredTextRunnable,
     invoke_structured_text,
     parse_json_model_content,
@@ -141,5 +146,16 @@ def test_invoke_structured_text_rejects_missing_fields() -> None:
 def test_structured_text_runnable_returns_schema_instance() -> None:
     runnable = StructuredTextRunnable(_FakeChain('{"label": "http", "score": 0.7}'), _SampleProposal)
     result = runnable.invoke({})
+    assert isinstance(result, _SampleProposal)
+    assert result.label == "http"
+
+
+def test_netsec_pydantic_output_parser_composes_with_langchain() -> None:
+    prompt = ChatPromptTemplate.from_messages([("human", "{query}")])
+    model = RunnableLambda(lambda _payload: AIMessage(content='{"label": "http", "score": 0.7}'))
+    chain = prompt | model | NetSecPydanticOutputParser(schema_model=_SampleProposal)
+
+    result = chain.invoke({"query": "ignored"})
+
     assert isinstance(result, _SampleProposal)
     assert result.label == "http"

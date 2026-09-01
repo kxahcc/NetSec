@@ -147,6 +147,7 @@ from .rag_pipeline import (
     build_knowledge_rag_retriever,
     knowledge_document_from_hit,
 )
+from .rag_graph import build_knowledge_rag_graph
 from .refresh import (
     KnowledgeConditionalFetchResult,
     KnowledgeConditionalHttpFetcher,
@@ -306,6 +307,7 @@ __all__ = [
     "KnowledgeRerankRetriever",
     "build_knowledge_rag_retriever",
     "knowledge_document_from_hit",
+    "build_knowledge_rag_graph",
     "build_langchain_query_rewriter",
     "build_langchain_graph_extractor",
     "graph_candidate_records_for_chunks",

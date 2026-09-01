@@ -12,6 +12,7 @@ from netsec_knowledge_service import (  # noqa: E402
     KnowledgeRerankCompressor,
     KnowledgeChunk,
     KnowledgeCitation,
+    KnowledgeCatalogStore,
     KnowledgeQuery,
     KnowledgeRetrievalTrace,
     KnowledgeSearchHit,
@@ -19,6 +20,7 @@ from netsec_knowledge_service import (  # noqa: E402
     KnowledgeSource,
     KnowledgeStatus,
     KnowledgeTrustLevel,
+    build_knowledge_rag_graph,
     build_knowledge_rag_retriever,
     knowledge_document_from_hit,
 )
@@ -135,3 +137,21 @@ def test_build_knowledge_rag_retriever_returns_base_when_no_reranker() -> None:
     retriever = build_knowledge_rag_retriever(search=search)
     assert isinstance(retriever, KnowledgeBaseRetriever)
     assert retriever.invoke("query")
+
+
+def test_knowledge_rag_graph_retrieves_documents() -> None:
+    def search(query: KnowledgeQuery) -> KnowledgeSearchResponse:
+        return _response(query, (_hit("web-intel", "chunk-1", "approved evidence"),))
+
+    graph = build_knowledge_rag_graph(retriever=KnowledgeBaseRetriever(search=search, k=4))
+    state = graph.invoke({"query": "approved evidence"})
+
+    assert state["documents"]
+    assert state["documents"][0].metadata["source_id"] == "web-intel"
+
+
+def test_golden_query_sql_injection_retrieves_cwe_top25() -> None:
+    catalog = KnowledgeCatalogStore()
+    response = catalog.search_with_rag(KnowledgeQuery(query="SQL Injection", max_results=5))
+
+    assert any(hit.source.source_id == "cwe.top25.2023" for hit in response.hits)

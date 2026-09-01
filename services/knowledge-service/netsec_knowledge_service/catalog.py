@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import difflib
 import json
+import logging
 import re
 import shutil
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
@@ -47,7 +48,8 @@ from .sql_store import KnowledgeSqlCatalogStore
 from .reranking import KnowledgeReranker
 from .retrieval import HybridKnowledgeRetrievalBackend
 from .query_rewrite import QueryRewriteRunnable, rewrite_knowledge_query
-from .rag_pipeline import build_knowledge_rag_retriever
+from .rag_graph import build_knowledge_rag_graph
+from .rag_pipeline import KnowledgeBaseRetriever, KnowledgeRerankCompressor, build_knowledge_rag_retriever
 
 
 class KnowledgeCatalogStore:
@@ -258,14 +260,23 @@ class KnowledgeCatalogStore:
                 bounded_candidates_only=bounded_candidates_only,
             )
 
-        retriever = build_knowledge_rag_retriever(
-            search=search_for_rag,
-            reranker=reranker if not skip_reranker else None,
-            top_n=resolved_top_n,
+        base_retriever = KnowledgeBaseRetriever(search=search_for_rag, k=max(16, resolved_top_n * 2))
+        compressor = (
+            KnowledgeRerankCompressor(reranker=reranker, top_n=resolved_top_n)
+            if reranker is not None
+            else None
+        )
+        rag_graph = build_knowledge_rag_graph(
+            retriever=base_retriever,
+            compressor=compressor,
         )
         try:
-            documents = list(retriever.invoke(query.query))
-        except Exception:  # noqa: BLE001 - RAG ordering is an enhancement, never a hard dependency.
+            documents = list((rag_graph.invoke({"query": query.query}) or {}).get("documents") or ())
+        except Exception as exc:  # noqa: BLE001 - RAG ordering is an enhancement, never a hard dependency.
+            logging.getLogger(__name__).warning(
+                "RAG final ranking failed and fell back to authoritative ordering: %s",
+                type(exc).__name__,
+            )
             return response
 
         hit_by_key = {
