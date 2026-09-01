@@ -12536,6 +12536,96 @@ def _host_stage_report_recovery(
     )
 
 
+def _host_stage_emit(
+    stage_state: Any,
+    agent_execution_summary: Any,
+    agent_execution_envelope: Any,
+    engagement_id: str,
+    actor_id: str,
+    run_id: str,
+    node_id: str,
+    plan_event: Any,
+    runtime: Any,
+    *,
+    project_tool_loop: bool = True,
+    **kwargs: Any,
+) -> AgentRuntimeDispatchExecution:
+    metadata = dict(kwargs.get("metadata") or {})
+    observed_envelope_refs = tuple(
+        _dedupe_preserve_order(
+            (
+                *stage_state.tool_result_envelope_refs,
+                *_strings_from_any(metadata.get("tool_result_envelope_refs")),
+            )
+        )
+    )
+    observed_resource_refs = tuple(
+        _dedupe_preserve_order(
+            (
+                *stage_state.tool_result_resource_refs,
+                *_strings_from_any(metadata.get("tool_result_resource_refs")),
+            )
+        )
+    )
+    metadata.setdefault("stale_or_superseded_refs", agent_execution_summary["context_refs"]["state_refs"].get("stale_or_superseded_tool_result_refs", []))
+    feedback = build_host_node_observation_feedback(
+        envelope=agent_execution_envelope,
+        status=str(kwargs.get("status") or ""),
+        summary=str(kwargs.get("summary") or ""),
+        blockers=tuple(_strings_from_any(kwargs.get("blockers"))),
+        evidence_refs=tuple(_strings_from_any(kwargs.get("evidence_refs"))),
+        tool_result_envelope_refs=observed_envelope_refs,
+        tool_result_resource_refs=observed_resource_refs,
+        metadata=metadata,
+        next_action=str(kwargs.get("next_action") or ""),
+    )
+    metadata.update(
+        {
+            "agent_execution_envelope": agent_execution_summary,
+            "agent_execution_envelope_id": agent_execution_envelope.execution_id,
+            "agent_reasoning_patterns": list(agent_execution_envelope.reasoning_patterns),
+            "agent_tool_intent_count": len(agent_execution_envelope.tool_intents),
+            "agent_resource_read_intent_count": len(agent_execution_envelope.resource_read_plan),
+            "observation_feedback": feedback.model_dump(mode="json"),
+            "observation_feedback_id": feedback.feedback_id,
+            "reflection_required": feedback.reflection_required,
+            "judge_required": feedback.judge_required,
+        }
+    )
+    kwargs["metadata"] = metadata
+    feedback_event = runtime.active_store.append_event(
+        engagement_id,
+        event_type="agent_runtime.host_stage_observation_feedback",
+        actor=actor_id,
+        run_id=run_id,
+        mission_id=stage_state.mission_id,
+        conversation_id=stage_state.conversation_id,
+        graph_run_id=stage_state.graph_run_id,
+        payload=feedback.model_dump(mode="json"),
+    )
+    projection_events = (
+        _append_projected_host_stage_tool_loop_turn(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            node_id=node_id,
+            actor_id=actor_id,
+            status=str(kwargs.get("status") or ""),
+            summary=str(kwargs.get("summary") or ""),
+            next_action=str(kwargs.get("next_action") or ""),
+            blockers=tuple(_strings_from_any(kwargs.get("blockers"))),
+            evidence_ref_ids=tuple(_strings_from_any(kwargs.get("evidence_refs"))),
+            metadata=metadata, runtime=runtime
+        )
+        if project_tool_loop and not _host_stage_run_agent_present(engagement_id, run_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
+        else ()
+    )
+    return _host_stage_node_execution(
+        **kwargs,
+        extra_events=(plan_event, feedback_event, *projection_events),
+        active_store=runtime.active_store,
+    )
+
+
 def _evaluate_host_stage_node(
     *,
     engagement_id: str,
@@ -12655,81 +12745,18 @@ def _evaluate_host_stage_node(
         },
     )
 
-    def emit(*, project_tool_loop: bool = True, **kwargs: Any) -> AgentRuntimeDispatchExecution:
-        metadata = dict(kwargs.get("metadata") or {})
-        observed_envelope_refs = tuple(
-            _dedupe_preserve_order(
-                (
-                    *stage_state.tool_result_envelope_refs,
-                    *_strings_from_any(metadata.get("tool_result_envelope_refs")),
-                )
-            )
-        )
-        observed_resource_refs = tuple(
-            _dedupe_preserve_order(
-                (
-                    *stage_state.tool_result_resource_refs,
-                    *_strings_from_any(metadata.get("tool_result_resource_refs")),
-                )
-            )
-        )
-        metadata.setdefault("stale_or_superseded_refs", agent_execution_summary["context_refs"]["state_refs"].get("stale_or_superseded_tool_result_refs", []))
-        feedback = build_host_node_observation_feedback(
-            envelope=agent_execution_envelope,
-            status=str(kwargs.get("status") or ""),
-            summary=str(kwargs.get("summary") or ""),
-            blockers=tuple(_strings_from_any(kwargs.get("blockers"))),
-            evidence_refs=tuple(_strings_from_any(kwargs.get("evidence_refs"))),
-            tool_result_envelope_refs=observed_envelope_refs,
-            tool_result_resource_refs=observed_resource_refs,
-            metadata=metadata,
-            next_action=str(kwargs.get("next_action") or ""),
-        )
-        metadata.update(
-            {
-                "agent_execution_envelope": agent_execution_summary,
-                "agent_execution_envelope_id": agent_execution_envelope.execution_id,
-                "agent_reasoning_patterns": list(agent_execution_envelope.reasoning_patterns),
-                "agent_tool_intent_count": len(agent_execution_envelope.tool_intents),
-                "agent_resource_read_intent_count": len(agent_execution_envelope.resource_read_plan),
-                "observation_feedback": feedback.model_dump(mode="json"),
-                "observation_feedback_id": feedback.feedback_id,
-                "reflection_required": feedback.reflection_required,
-                "judge_required": feedback.judge_required,
-            }
-        )
-        kwargs["metadata"] = metadata
-        feedback_event = runtime.active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.host_stage_observation_feedback",
-            actor=actor_id,
-            run_id=run_id,
-            mission_id=stage_state.mission_id,
-            conversation_id=stage_state.conversation_id,
-            graph_run_id=stage_state.graph_run_id,
-            payload=feedback.model_dump(mode="json"),
-        )
-        projection_events = (
-            _append_projected_host_stage_tool_loop_turn(
-                engagement_id=engagement_id,
-                run_id=run_id,
-                node_id=node_id,
-                actor_id=actor_id,
-                status=str(kwargs.get("status") or ""),
-                summary=str(kwargs.get("summary") or ""),
-                next_action=str(kwargs.get("next_action") or ""),
-                blockers=tuple(_strings_from_any(kwargs.get("blockers"))),
-                evidence_ref_ids=tuple(_strings_from_any(kwargs.get("evidence_refs"))),
-                metadata=metadata, runtime=runtime
-            )
-            if project_tool_loop and not _host_stage_run_agent_present(engagement_id, run_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
-            else ()
-        )
-        return _host_stage_node_execution(
-            **kwargs,
-            extra_events=(plan_event, feedback_event, *projection_events),
-            active_store=runtime.active_store,
-        )
+    emit = partial(
+        _host_stage_emit,
+        stage_state,
+        agent_execution_summary,
+        agent_execution_envelope,
+        engagement_id,
+        actor_id,
+        run_id,
+        node_id,
+        plan_event,
+        runtime,
+    )
 
     real_progress_node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
     real_progress_event = _latest_host_stage_tool_loop_progress_event(
