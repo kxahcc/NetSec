@@ -18469,6 +18469,37 @@ def create_app(
     ensure_default_notification_rules(active_notification_registry)
     _retention_state: dict[str, float] = {"last_run": 0.0}
 
+    # Single runtime dependency object shared by the route/worker closures.
+    # It collapses the ~20 active_* singletons plus the non-active create_app
+    # locals (locks, caches, daemons, app) into one explicit dependency, so
+    # migrated closures only need a single `runtime` parameter.
+    runtime = SimpleNamespace()
+    runtime.__dict__.update(_core.__dict__)
+    runtime.__dict__.update(_knowledge.__dict__)
+    runtime.active_host_executor = active_host_executor
+    runtime.active_host_scheduler = active_host_scheduler
+    runtime.active_auth_backend = active_auth_backend
+    runtime.active_hook_registry = active_hook_registry
+    runtime.active_notification_outbox = active_notification_outbox
+    runtime.active_notification_registry = active_notification_registry
+    runtime.agent_worker_daemon = agent_worker_daemon
+    runtime.interaction_server = interaction_server
+    runtime.ldap_interaction_server = ldap_interaction_server
+    runtime.dns_interaction_server = dns_interaction_server
+    runtime.app = app
+    runtime.model_stream_lock = model_stream_lock
+    runtime.model_stream_store = model_stream_store
+    runtime.knowledge_reindex_pending = knowledge_reindex_pending
+    runtime.knowledge_reindex_lock = knowledge_reindex_lock
+    runtime.task_execution_envelope_cache = task_execution_envelope_cache
+    runtime.task_execution_envelope_cache_lock = task_execution_envelope_cache_lock
+    runtime.task_execution_envelope_flights = task_execution_envelope_flights
+    runtime._asset_graph_sync_cooldown = _asset_graph_sync_cooldown
+    runtime._retention_state = _retention_state
+    runtime._MODEL_STREAM_ENTRY_LIMIT = _MODEL_STREAM_ENTRY_LIMIT
+    runtime._MODEL_STREAM_KEY_LIMIT = _MODEL_STREAM_KEY_LIMIT
+    runtime.tool_gate_consume_lock = tool_gate_consume_lock
+
 
 
 
