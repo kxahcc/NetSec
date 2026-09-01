@@ -15645,7 +15645,7 @@ def _apply_worker_report(
     )
 
 
-def _load_action_request_decision_context(action_request_id: str, *, runtime: Any) -> tuple[Any, str, Any, str, str, str, str]:
+def _load_action_request_decision_context(action_request_id: str, request: ActionRequestDecisionRequest, *, runtime: Any) -> tuple[Any, str, Any, str, str, str, str]:
     selected = None
     selected_engagement_id = ""
     selected_projection = None
@@ -15750,7 +15750,7 @@ def _decide_action_request(
         source_thread_id,
         source_checkpoint_namespace,
         graph_kind,
-    ) = _load_action_request_decision_context(action_request_id, runtime=runtime)
+    ) = _load_action_request_decision_context(action_request_id, request, runtime=runtime)
     decision_event, execution_started_event = _append_action_request_decision_events(selected, selected_engagement_id, request, runtime=runtime)
     resumed = False
     graph_response = None
