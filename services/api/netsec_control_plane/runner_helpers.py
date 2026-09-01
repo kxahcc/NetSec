@@ -2252,52 +2252,43 @@ def _proof_channel_module_key(value: str) -> str:
     declare findings). Distinguishes e.g. sqli from sqli_blind and
     xss_reflected from xss_stored so one confirmation cannot cover a sibling."""
     t = str(value or "").lower().replace("_", "-")
-    if "interface" in t:
-        return ""
-    if "sqli" in t and "blind" in t:
-        return "sqli_blind"
-    if "sqli" in t:
-        return "sqli"
-    if "xss-s" in t or ("xss" in t and "stored" in t):
-        return "xss_stored"
-    if "xss-r" in t or ("xss" in t and ("reflect" in t or "echo" in t)):
-        return "xss_reflected"
-    if "xss-d" in t or "dom" in t:
-        return "xss_dom"
-    if "xss" in t:
-        return "xss"
-    if "command" in t or "cmdi" in t or "rce" in t or "exec" in t:
-        return "command_injection"
-    if "csrf" in t:
-        return "csrf"
-    if "lfi" in t or "-fi" in t or "/fi" in t or "file-inclusion" in t or "path-traversal" in t:
-        return "lfi"
-    if "upload" in t:
-        return "file_upload"
-    if "brute" in t:
-        return "brute"
-    if "csp" in t:
-        return "csp"
-    if "phpinfo" in t:
-        return "phpinfo"
-    if "weak-session" in t or "weak-id" in t or "weak_id" in t:
-        return "weak_session"
-    if "captcha" in t:
-        return "captcha"
-    if "open-redirect" in t or "redirect" in t:
-        return "open_redirect"
-    if "config" in t or "backup" in t:
-        return "config_backup"
-    if "autoindex" in t or "directory" in t:
-        return "autoindex"
-    if "header" in t:
-        return "missing_headers"
-    if "security-level" in t:
-        return "security_level"
-    if "setup" in t:
-        return "setup_unauth"
-    if "credential" in t or "auth" in t or "login" in t:
-        return "default_credentials"
+    all_rules = (
+        (("sqli", "blind"), "sqli_blind"),
+        (("xss", "stored"), "xss_stored"),
+        (("xss", "reflect"), "xss_reflected"),
+        (("xss", "echo"), "xss_reflected"),
+    )
+    any_rules = (
+        (("interface",), ""),
+        (("sqli",), "sqli"),
+        (("xss-s",), "xss_stored"),
+        (("xss-r",), "xss_reflected"),
+        (("xss-d",), "xss_dom"),
+        (("dom",), "xss_dom"),
+        (("xss",), "xss"),
+        (("command", "cmdi", "rce", "exec"), "command_injection"),
+        (("csrf",), "csrf"),
+        (("lfi", "-fi", "/fi", "file-inclusion", "path-traversal"), "lfi"),
+        (("upload",), "file_upload"),
+        (("brute",), "brute"),
+        (("csp",), "csp"),
+        (("phpinfo",), "phpinfo"),
+        (("weak-session", "weak-id", "weak_id"), "weak_session"),
+        (("captcha",), "captcha"),
+        (("open-redirect", "redirect"), "open_redirect"),
+        (("config", "backup"), "config_backup"),
+        (("autoindex", "directory"), "autoindex"),
+        (("header",), "missing_headers"),
+        (("security-level",), "security_level"),
+        (("setup",), "setup_unauth"),
+        (("credential", "auth", "login"), "default_credentials"),
+    )
+    for tokens, key in all_rules:
+        if all(token in t for token in tokens):
+            return key
+    for tokens, key in any_rules:
+        if any(token in t for token in tokens):
+            return key
     return ""
 def _proof_channel_normalized_token(value: str) -> str:
     """Strip candidate:/finding: prefixes and hash suffixes so a channel id
