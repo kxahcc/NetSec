@@ -239,6 +239,7 @@ class KnowledgeQuery(BaseModel):
     rewrite_prompt_version: str = Field(default="", max_length=160)
     rewrite_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     rewrite_mode: Literal["auto", "always", "never"] = "auto"
+    from_agent: bool = False
     authorized_target_terms: tuple[str, ...] = Field(default_factory=tuple, max_length=50)
     technologies: tuple[str, ...] = Field(default_factory=tuple)
     services: tuple[str, ...] = Field(default_factory=tuple)

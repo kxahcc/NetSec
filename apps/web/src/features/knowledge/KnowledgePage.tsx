@@ -38,7 +38,14 @@ export function KnowledgePage({
   const queryClient = useQueryClient();
   const runtimeQuery = useQuery({
     queryKey: ["netsec", "agent-runtime-config"],
-    queryFn: () => api.agentRuntimeConfig() as Promise<{ config: { enable_knowledge_default: boolean } }>,
+    queryFn: () =>
+      api.agentRuntimeConfig() as Promise<{
+        config: {
+          enable_knowledge_default: boolean;
+          enable_agent_reranker_default: boolean;
+          enable_agent_query_rewrite_default: boolean;
+        };
+      }>,
   });
   const indexRunsQuery = useQuery({
     queryKey: ["netsec", "knowledge", "index-runs"],
@@ -46,9 +53,13 @@ export function KnowledgePage({
     refetchInterval: 10000,
   });
   const saveRuntime = useMutation({
-    mutationFn: (enabled: boolean) =>
+    mutationFn: (update: {
+      enable_knowledge_default?: boolean;
+      enable_agent_reranker_default?: boolean;
+      enable_agent_query_rewrite_default?: boolean;
+    }) =>
       api.updateAgentRuntimeConfig({
-        enable_knowledge_default: enabled,
+        ...update,
         actor_id: "operator",
       }),
     onSuccess: () => {
@@ -56,6 +67,8 @@ export function KnowledgePage({
     },
   });
   const knowledgeEnabled = runtimeQuery.data?.config.enable_knowledge_default ?? true;
+  const agentRerankerEnabled = runtimeQuery.data?.config.enable_agent_reranker_default ?? true;
+  const agentQueryRewriteEnabled = runtimeQuery.data?.config.enable_agent_query_rewrite_default ?? true;
 
   return (
     <>
@@ -75,9 +88,23 @@ export function KnowledgePage({
               size="small"
               checked={knowledgeEnabled}
               loading={saveRuntime.isPending}
-              onChange={(checked) => saveRuntime.mutate(checked)}
+              onChange={(checked) => saveRuntime.mutate({ enable_knowledge_default: checked })}
             />
             <span>{L("ui.knowledgeRetrievalEnabled")}</span>
+            <Switch
+              size="small"
+              checked={agentRerankerEnabled}
+              loading={saveRuntime.isPending}
+              onChange={(checked) => saveRuntime.mutate({ enable_agent_reranker_default: checked })}
+            />
+            <span>{L("ui.agentRerankerEnabled")}</span>
+            <Switch
+              size="small"
+              checked={agentQueryRewriteEnabled}
+              loading={saveRuntime.isPending}
+              onChange={(checked) => saveRuntime.mutate({ enable_agent_query_rewrite_default: checked })}
+            />
+            <span>{L("ui.agentQueryRewriteEnabled")}</span>
             <Button onClick={onRefresh}>{t("common.refresh")}</Button>
           </Space>
         }

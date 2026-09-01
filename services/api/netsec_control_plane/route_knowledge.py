@@ -87,6 +87,7 @@ def register_knowledge_routes(
     active_knowledge_registry: Any,
     active_knowledge_sql_store: Any,
     active_store: Any,
+    active_agent_runtime_config_store: Any,
     knowledge_maintenance_daemon: Any,
     knowledge_reindex_pending: Any,
 ) -> None:
@@ -619,7 +620,18 @@ def register_knowledge_routes(
     @app.post("/knowledge:search", response_model=KnowledgeSearchResponse)
     def search_knowledge(request: Request, query: KnowledgeQuery) -> KnowledgeSearchResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
-        return active_knowledge_catalog_store.search(query.model_copy(update={"owner": owner or "global"}))
+        query = query.model_copy(update={"owner": owner or "global"})
+        # Agent-originated searches honor the two agent-scoped retrieval
+        # switches; interactive search keeps its own per-request behavior and
+        # always allows rerank when the reranker backend is configured.
+        if query.from_agent:
+            runtime_config = active_agent_runtime_config_store.get_document()
+            if not runtime_config.enable_agent_query_rewrite_default:
+                query = query.model_copy(update={"rewrite_mode": "never"})
+            skip_reranker = not runtime_config.enable_agent_reranker_default
+        else:
+            skip_reranker = False
+        return active_knowledge_catalog_store.search(query, skip_reranker=skip_reranker)
     @app.post("/knowledge/evaluations:run", response_model=KnowledgeRetrievalEvaluationRecord)
     def run_knowledge_retrieval_evaluation(
         request: KnowledgeRetrievalEvaluationRequest,

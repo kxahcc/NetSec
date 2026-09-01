@@ -4472,6 +4472,7 @@ def _knowledge_gateway_request(
             ][:4],
             "rewrite_reason": str(arguments.get("rewrite_reason") or "")[:500],
             "rewrite_mode": str(arguments.get("rewrite_mode") or "auto"),
+            "from_agent": True,
             "authorized_target_terms": list(allowed_hosts)[:50],
             "max_results": max(1, min(25, int(arguments.get("max_results") or 5))),
             "include_untrusted": bool(arguments.get("include_untrusted", True)),

@@ -18777,6 +18777,7 @@ def create_app(
         active_knowledge_registry=active_knowledge_registry,
         active_knowledge_sql_store=active_knowledge_sql_store,
         active_store=active_store,
+        active_agent_runtime_config_store=active_agent_runtime_config_store,
         knowledge_maintenance_daemon=knowledge_maintenance_daemon,
         knowledge_reindex_pending=knowledge_reindex_pending,
     )

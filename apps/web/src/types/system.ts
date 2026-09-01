@@ -75,6 +75,8 @@ export interface AgentRuntimeConfigDocument {
   max_turns_per_task: number;
   max_total_turns_per_task: number;
   enable_knowledge_default: boolean;
+  enable_agent_reranker_default: boolean;
+  enable_agent_query_rewrite_default: boolean;
   updated_at: string;
   updated_by: string;
 }
