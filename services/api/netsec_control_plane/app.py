@@ -15580,6 +15580,588 @@ def _apply_worker_report(
     )
 
 
+def _decide_action_request(
+    action_request_id: str,
+    request: ActionRequestDecisionRequest,
+    *,
+    runtime: Any,
+) -> dict[str, object]:
+    selected = None
+    selected_engagement_id = ""
+    selected_projection = None
+    for engagement in runtime.active_store.list_engagements():
+        projection = current_mission_projection(engagement.engagement_id, runtime=runtime)
+        selected = next(
+            (item for item in projection.action_requests if item.action_request_id == action_request_id),
+            None,
+        )
+        if selected is not None:
+            selected_engagement_id = engagement.engagement_id
+            selected_projection = projection
+            break
+    if selected is None:
+        raise ValueError(f"unknown action request {action_request_id}")
+    if selected.status.value not in {"proposed", "waiting_user", "failed"}:
+        raise ValueError(f"action request {action_request_id} is already {selected.status.value}")
+    checkpoint_id = str(selected.resume_payload.get("checkpoint_id") or "")
+    source_thread_id = str(selected.resume_payload.get("source_thread_id") or "")
+    source_checkpoint_namespace = str(selected.resume_payload.get("source_checkpoint_namespace") or "")
+    graph_kind = str(selected.resume_payload.get("graph_kind") or "global")
+    if graph_kind not in {"agent_tool", "host_start", "control_plane_proposal", "skill_publication"} and (not checkpoint_id or not source_thread_id):
+        raise ContractViolation(
+            f"action request {action_request_id} is not backed by a durable LangGraph interrupt"
+        )
+    if graph_kind == "host_start" and request.decision.value == "approve":
+        _require_configured_model_role(
+            runtime.active_model_config_store,
+            "host_pentest",
+            operation="starting the Host Agent runtime",
+        )
+
+    existing_events = runtime.active_store.list_events(selected_engagement_id)
+    if not any(
+        event.event_type == "action_request.created"
+        and str(event.payload.get("action_request", {}).get("action_request_id") if isinstance(event.payload.get("action_request"), dict) else "")
+        == action_request_id
+        for event in existing_events
+    ):
+        runtime.active_store.append_event(
+            selected_engagement_id,
+            event_type="action_request.created",
+            actor="control_plane",
+            run_id=selected.host_run_id,
+            mission_id=selected.mission_id,
+            conversation_id=selected.conversation_id,
+            graph_run_id=selected.graph_run_id,
+            payload={"action_request": selected.model_dump(mode="json")},
+        )
+    decision_event = runtime.active_store.append_event(
+        selected_engagement_id,
+        event_type="action_request.decided",
+        actor=request.actor_id,
+        run_id=selected.host_run_id,
+        mission_id=selected.mission_id,
+        conversation_id=selected.conversation_id,
+        graph_run_id=selected.graph_run_id,
+        payload={
+            "action_request_id": selected.action_request_id,
+            "decision": request.decision.value,
+            "actor_id": request.actor_id,
+            "reason": request.reason,
+            # Do not overwrite ActionRequest.resume_payload: it is the
+            # immutable LangGraph interrupt/checkpoint snapshot. This is
+            # the operator's input for this audited execution attempt.
+            "requested_resume_payload": request.resume_payload,
+        },
+    )
+    execution_started_event = runtime.active_store.append_event(
+        selected_engagement_id,
+        event_type="action_request.execution_started",
+        actor=request.actor_id,
+        run_id=selected.host_run_id,
+        mission_id=selected.mission_id,
+        conversation_id=selected.conversation_id,
+        graph_run_id=selected.graph_run_id,
+        payload={
+            "action_request_id": selected.action_request_id,
+            "decision": request.decision.value,
+            "attempt": selected.execution_attempts + 1,
+        },
+    )
+
+    resumed = False
+    graph_response = None
+    host_graph_response = None
+    host_prepare_payload: dict[str, object] | None = None
+    execution_error = ""
+    try:
+        if graph_kind == "skill_publication":
+            skill_name = str(selected.resume_payload.get("skill_name") or "").strip()
+            if selected.gate_type != "skill_publication" or not skill_name:
+                raise ContractViolation("Skill publication gate is missing its immutable draft reference")
+            if request.decision.value == "approve":
+                skill, approved_path = runtime.active_skill_draft_store.approve_draft(
+                    skill_name,
+                    actor_id=request.actor_id,
+                    notes=request.reason or "Approved through the Skill publication Human Gate.",
+                )
+                runtime.active_skill_registry.set_enabled(skill.name, True)
+                runtime.active_store.append_event(
+                    selected_engagement_id,
+                    event_type="skill.approved",
+                    actor=request.actor_id,
+                    mission_id=selected.mission_id,
+                    conversation_id=selected.conversation_id,
+                    graph_run_id=selected.graph_run_id,
+                    payload={
+                        "skill_name": skill.name,
+                        "skill_version": skill.version,
+                        "approved_path": str(approved_path),
+                        "action_request_id": selected.action_request_id,
+                    },
+                )
+                completion_payload = {
+                    "action_request_id": selected.action_request_id,
+                    "graph_status": "skill_published",
+                    "skill_name": skill.name,
+                    "skill_version": skill.version,
+                    "approved_path": str(approved_path),
+                }
+                resumed = True
+            else:
+                skill, rejected_path = runtime.active_skill_draft_store.reject_draft(
+                    skill_name,
+                    actor_id=request.actor_id,
+                    notes=request.reason or "Rejected through the Skill publication Human Gate.",
+                )
+                runtime.active_store.append_event(
+                    selected_engagement_id,
+                    event_type="skill.rejected",
+                    actor=request.actor_id,
+                    mission_id=selected.mission_id,
+                    conversation_id=selected.conversation_id,
+                    graph_run_id=selected.graph_run_id,
+                    payload={
+                        "skill_name": skill.name,
+                        "skill_version": skill.version,
+                        "rejected_path": str(rejected_path),
+                        "action_request_id": selected.action_request_id,
+                    },
+                )
+                completion_payload = {
+                    "action_request_id": selected.action_request_id,
+                    "graph_status": "skill_rejected",
+                    "skill_name": skill.name,
+                    "skill_version": skill.version,
+                    "rejected_path": str(rejected_path),
+                }
+                resumed = False
+        elif graph_kind == "agent_tool":
+            runtime_task_id = str(selected.resume_payload.get("runtime_task_id") or "")
+            fingerprint = str(selected.resume_payload.get("tool_call_fingerprint") or "")
+            snapshot = current_engagement_agent_runtime(selected_engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
+            runtime_task = next((item for item in snapshot.tasks if item.task_id == runtime_task_id), None)
+            if runtime_task is None:
+                # The node task was superseded while the gate waited (the
+                # daemon advanced the run after the blocked tool call).
+                # Replaying the tool into a different node would be wrong;
+                # complete the gate as superseded so the operator decision
+                # is audited and the gate does not linger as failed.
+                completion_payload = {
+                    "action_request_id": selected.action_request_id,
+                    "runtime_task_id": runtime_task_id,
+                    "tool_call_fingerprint": fingerprint,
+                    "task_status": "superseded",
+                    "superseded": True,
+                    "note": "Originating runtime task was superseded while the tool gate waited; the tool action was not replayed.",
+                }
+                resumed = False
+                runtime.active_store.append_event(
+                    selected_engagement_id,
+                    event_type="action_request.superseded",
+                    actor=request.actor_id,
+                    run_id=selected.host_run_id,
+                    mission_id=selected.mission_id,
+                    conversation_id=selected.conversation_id,
+                    graph_run_id=selected.graph_run_id,
+                    payload={
+                        "action_request_id": selected.action_request_id,
+                        "runtime_task_id": runtime_task_id,
+                        "tool_call_fingerprint": fingerprint,
+                        "reason": request.reason or "Tool gate superseded because the originating task advanced.",
+                    },
+                )
+            else:
+                approved_tool_gates = [
+                    item
+                    for item in runtime_task.metadata.get("approved_tool_gates", [])
+                    if isinstance(item, dict)
+                    and not (
+                        str(item.get("action_request_id") or "") == selected.action_request_id
+                        or (
+                            str(item.get("tool_id") or "") == str(selected.resume_payload.get("tool_id") or "")
+                            and str(item.get("tool_call_fingerprint") or "") == fingerprint
+                        )
+                    )
+                ]
+                if request.decision.value == "approve":
+                    approved_arguments = (
+                        dict(selected.resume_payload.get("arguments_preview"))
+                        if isinstance(selected.resume_payload.get("arguments_preview"), dict)
+                        else {}
+                    )
+                    approved_tool_gates.append(
+                        {
+                            "action_request_id": selected.action_request_id,
+                            "tool_id": str(selected.resume_payload.get("tool_id") or ""),
+                            "tool_call_fingerprint": fingerprint,
+                            "arguments": approved_arguments,
+                            "reason": request.reason or "Operator approved the exact proposed tool action.",
+                            "source_execution_id": str(selected.resume_payload.get("execution_id") or ""),
+                            "source_turn_index": int(selected.resume_payload.get("turn_index") or 0),
+                            "approved_by": request.actor_id,
+                            "approved_at": datetime.now(timezone.utc).isoformat(),
+                            "single_use": True,
+                            "continuation_kind": "execute_approved_tool_then_resume_llm",
+                        }
+                    )
+                runtime.active_store.append_event(
+                    selected_engagement_id,
+                    event_type="agent_runtime.task_updated",
+                    actor=request.actor_id,
+                    run_id=runtime_task.host_run_id,
+                    mission_id=runtime_task.mission_id,
+                    conversation_id=runtime_task.conversation_id,
+                    graph_run_id=runtime_task.graph_run_id,
+                    payload={
+                        "task_id": runtime_task.task_id,
+                        "update": {
+                            "status": "ready" if request.decision.value == "approve" else "blocked",
+                            "next_action": (
+                                "Resume the Agent tool loop with the approved single-use tool gate."
+                                if request.decision.value == "approve"
+                                else "Replan without the rejected tool action or ask the operator for a different path."
+                            ),
+                            "blockers": [] if request.decision.value == "approve" else ["operator_rejected_tool_action"],
+                            "metadata": {
+                                "approved_tool_gates": approved_tool_gates,
+                                "pending_tool_gate_id": "",
+                                "pending_tool_call_fingerprint": "",
+                                "last_tool_gate_decision": request.decision.value,
+                                "last_tool_gate_action_request_id": selected.action_request_id,
+                            },
+                        },
+                    },
+                )
+                completion_payload = {
+                    "action_request_id": selected.action_request_id,
+                    "runtime_task_id": runtime_task.task_id,
+                    "tool_call_fingerprint": fingerprint,
+                    "task_status": "ready" if request.decision.value == "approve" else "blocked",
+                }
+                resumed = request.decision.value == "approve"
+        else:
+            control_effects = _apply_action_request_control_plane_effects(
+                store=runtime.active_store,
+                action_request=selected,
+                decision=request.decision.value,
+                actor_id=request.actor_id,
+                reason=request.reason,
+                requested_payload=request.resume_payload,
+            )
+            completion_payload = {
+                "action_request_id": selected.action_request_id,
+                "graph_status": "control_plane_completed" if graph_kind == "control_plane_proposal" else "control_plane_effect_applied",
+                "control_effects": control_effects,
+            }
+            # Target selection has one product meaning regardless of
+            # whether the Gate came from a Web/API proposal or a durable
+            # LangGraph interrupt: approve the exact target set and
+            # materialize isolated Host Missions.  Previously only the
+            # proposal path performed this effect, so the Cockpit button
+            # said "Create Host task" while the authoritative graph path
+            # merely stored selected_target_ids and stopped.
+            should_prepare_host_runs = (
+                request.decision.value == "approve"
+                and selected.gate_type == "target_selection"
+                and (
+                    bool(selected.resume_payload.get("prepare_host_runs"))
+                    or "prepare_host_runs" in selected.resume_payload.get("decision_options", ())
+                )
+            )
+            if should_prepare_host_runs:
+                selected_asset_ids = tuple(
+                    str(item) for item in control_effects.get("asset_ids", ()) if str(item)
+                )
+                if not selected_asset_ids:
+                    selected_asset_ids = _action_request_effective_asset_ids(
+                        selected,
+                        request.resume_payload,
+                        default_key="eligible_asset_ids",
+                        fallback_key="approved_asset_ids",
+                    )
+                selected_finding_ids = tuple(
+                    str(item)
+                    for item in (
+                        selected.resume_payload.get("finding_ids")
+                        or request.resume_payload.get("finding_ids")
+                        or ()
+                    )
+                    if str(item)
+                )
+                prepared = prepare_host_runs(
+                    selected_engagement_id,
+                    HandoffPreviewRequest(
+                        asset_ids=selected_asset_ids,
+                        finding_ids=selected_finding_ids,
+                        actor_id=request.actor_id,
+                        reason=request.reason
+                        or f"prepare Host Missions through ActionRequest {selected.action_request_id}",
+                        risk_mode=(
+                            normalize_risk_mode(str(selected.resume_payload.get("risk_mode") or ""))
+                            if selected.resume_payload.get("risk_mode")
+                            else None
+                        ),
+                        skill_refs=tuple(
+                            str(item) for item in selected.resume_payload.get("skill_refs", ()) if str(item)
+                        ),
+                        model_overrides=ModelProviderOverrides.model_validate(
+                            selected.resume_payload.get("model_overrides") or {}
+                        ),
+                        max_steps=(
+                            int(selected.resume_payload["max_steps"])
+                            if selected.resume_payload.get("max_steps") is not None
+                            else None
+                        ),
+                    ),
+                )
+                host_prepare_payload = {
+                    "host_run_ids": [record.run_id for record in prepared.host_runs],
+                    "handoff_ids": [handoff.handoff_id for handoff in prepared.handoffs],
+                    "host_mission_ids": [record.mission_id for record in prepared.host_runs],
+                    "host_conversation_ids": [record.conversation_id for record in prepared.host_runs],
+                }
+        if graph_kind == "host_start" and selected.host_run_id:
+            if request.decision.value == "approve":
+                current_host_record = runtime.active_store.get_host_run(
+                    selected_engagement_id,
+                    selected.host_run_id,
+                )
+                if current_host_record.status.value == "prepared" and not current_host_record.execution_requested:
+                    started_record = runtime.active_host_scheduler.start_host_run(
+                        selected_engagement_id,
+                        selected.host_run_id,
+                        actor=request.actor_id,
+                    )
+                elif current_host_record.status.value == "running" and current_host_record.execution_requested:
+                    # A direct :start request or another durable worker may
+                    # have activated the run after this Human Gate was
+                    # rendered.  Approval is idempotent: consume the Gate
+                    # and continue the authoritative graph instead of
+                    # turning an already-running Host Mission into a false
+                    # recovery failure.
+                    started_record = current_host_record
+                else:
+                    raise ContractViolation(
+                        f"host run {selected.host_run_id} cannot consume the start gate from status "
+                        f"{current_host_record.status.value}"
+                    )
+                host_graph_response = _run_host_stage_framework(
+                    engagement_id=selected_engagement_id,
+                    run_id=selected.host_run_id,
+                    request=HostStageRunRequest(
+                        actor_id=request.actor_id,
+                        # Bootstrap then release exactly one Worker-owned
+                        # node; the Worker never races an inferred future
+                        # Host phase.
+                        max_nodes=2,
+                        require_langgraph=True,
+                        start_node=started_record.graph_entrypoint,
+                        reason=request.reason or f"start Host runtime for action request {selected.action_request_id}",
+                    ), runtime=runtime
+                )
+                _complete_host_runtime_start_coordination_tasks(
+                    started_record,
+                    action_request=selected,
+                    actor_id=request.actor_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
+                )
+                completion_payload = {
+                    "action_request_id": selected.action_request_id,
+                    "host_run_id": selected.host_run_id,
+                    "host_run_status": started_record.status.value,
+                    "graph_status": host_graph_response.status,
+                    "checkpoint_id": host_graph_response.checkpoint_id,
+                }
+                resumed = True
+            else:
+                current_host_record = runtime.active_store.get_host_run(
+                    selected_engagement_id,
+                    selected.host_run_id,
+                )
+                if current_host_record.status.value not in {"succeeded", "failed", "cancelled"}:
+                    current_host_record = runtime.active_host_scheduler.cancel_host_run(
+                        selected_engagement_id,
+                        selected.host_run_id,
+                        actor=request.actor_id,
+                        reason=request.reason or "Operator rejected Host runtime start.",
+                        terminate_process=False,
+                    )
+                cancelled_task_ids = _cancel_host_runtime_tasks(
+                    current_host_record,
+                    actor_id=request.actor_id,
+                    reason=request.reason or "Operator rejected Host runtime start.",
+                    blocker="operator_rejected_host_runtime_start",
+                    action_request_id=selected.action_request_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
+                )
+                completion_payload = {
+                    "action_request_id": selected.action_request_id,
+                    "host_run_id": selected.host_run_id,
+                    "host_run_status": current_host_record.status.value,
+                    "graph_status": "rejected",
+                    "cancelled_task_ids": list(cancelled_task_ids),
+                }
+                resumed = False
+        elif graph_kind == "control_plane_proposal":
+            graph_record = next(
+                (
+                    item
+                    for item in (selected_projection.graph_runs if selected_projection is not None else ())
+                    if item.graph_run_id == selected.graph_run_id
+                ),
+                None,
+            )
+            graph_response = _execute_engagement_agent_graph(
+                selected_engagement_id,
+                EngagementAgentGraphRunRequest(
+                    actor_id=request.actor_id,
+                    max_nodes=24,
+                    mission_id=selected.mission_id,
+                    conversation_id=selected.conversation_id,
+                    graph_run_id=selected.graph_run_id,
+                    graph_thread_id=source_thread_id or graph_thread_id_for(selected.conversation_id),
+                    branch_id=(graph_record.branch_id if graph_record is not None else ""),
+                    reason=request.reason
+                    or f"continue authoritative graph after action request {selected.action_request_id}",
+                    handler_mode="production_plan",
+                ), runtime=runtime
+            )
+            completion_payload = {
+                "action_request_id": selected.action_request_id,
+                "graph_status": graph_response.graph_run.status,
+                "checkpoint_ids": [item.checkpoint_id for item in graph_response.graph_run.checkpoints],
+                "control_effects": control_effects,
+                "host_prepare": host_prepare_payload,
+            }
+            resumed = request.decision.value == "approve"
+        elif graph_kind == "host" and selected.host_run_id:
+            # The durable ActionRequest decision is the authority for a
+            # resumed Human Gate.  Feed its exact aliases back into the
+            # resumed Host graph so the interrupted node consumes the
+            # decision once instead of recreating the same gate.
+            #
+            # This is intentionally derived from ``selected`` and the
+            # validated decision request, not from arbitrary API input.
+            approved_gate_ids = _approved_host_gate_ids_from_action_request(
+                selected,
+                decision=request.decision.value,
+            )
+            host_graph_response = _run_host_stage_framework(
+                engagement_id=selected_engagement_id,
+                run_id=selected.host_run_id,
+                request=HostStageRunRequest(
+                    actor_id=request.actor_id,
+                    # Consume the resumed node and release at most one
+                    # successor, preserving the Graph/Worker handshake.
+                    max_nodes=2,
+                    require_langgraph=True,
+                    start_node=str(selected.resume_payload.get("node_id") or "auto"),
+                    # The node still resumes from its durable LangGraph
+                    # checkpoint. These aliases only let that resumed node
+                    # consume the already-audited ActionRequest decision.
+                    approved_gate_ids=approved_gate_ids,
+                    resume_from_checkpoint_id=checkpoint_id,
+                    resume_payload={
+                        **selected.resume_payload,
+                        **request.resume_payload,
+                        "action_request_id": selected.action_request_id,
+                        "decision": request.decision.value,
+                        "reason": request.reason,
+                        "actor_id": request.actor_id,
+                    },
+                    reason=request.reason or f"resume Host graph for action request {selected.action_request_id}",
+                ), runtime=runtime
+            )
+            completion_payload = {
+                "action_request_id": selected.action_request_id,
+                "graph_status": host_graph_response.status,
+                "checkpoint_id": host_graph_response.checkpoint_id,
+            }
+            resumed = True
+        elif graph_kind not in {"agent_tool", "skill_publication"}:
+            graph_record = next(
+                (
+                    item
+                    for item in (selected_projection.graph_runs if selected_projection is not None else ())
+                    if item.graph_run_id == selected.graph_run_id
+                ),
+                None,
+            )
+            graph_response = _execute_engagement_agent_graph(
+                selected_engagement_id,
+                EngagementAgentGraphRunRequest(
+                    actor_id=request.actor_id,
+                    max_nodes=24,
+                    mission_id=selected.mission_id,
+                    conversation_id=selected.conversation_id,
+                    graph_run_id=selected.graph_run_id,
+                    graph_thread_id=source_thread_id,
+                    resume_from_checkpoint_id=checkpoint_id,
+                    source_thread_id=source_thread_id,
+                    source_checkpoint_namespace=source_checkpoint_namespace,
+                    resume_payload={
+                        **selected.resume_payload,
+                        **request.resume_payload,
+                        "action_request_id": selected.action_request_id,
+                        "decision": request.decision.value,
+                        "reason": request.reason,
+                        "actor_id": request.actor_id,
+                    },
+                    approved_interrupt_ids=(),
+                    branch_id=(graph_record.branch_id if graph_record is not None else ""),
+                    reason=request.reason or f"resume graph for action request {selected.action_request_id}",
+                    handler_mode="production_plan",
+                ), runtime=runtime
+            )
+            completion_payload = {
+                "action_request_id": selected.action_request_id,
+                "graph_status": graph_response.graph_run.status,
+                "checkpoint_ids": [item.checkpoint_id for item in graph_response.graph_run.checkpoints],
+                "host_prepare": host_prepare_payload,
+            }
+            resumed = True
+        runtime.active_store.append_event(
+            selected_engagement_id,
+            event_type="action_request.completed",
+            actor="agent_runtime",
+            run_id=selected.host_run_id,
+            mission_id=selected.mission_id,
+            conversation_id=selected.conversation_id,
+            graph_run_id=selected.graph_run_id,
+            payload=completion_payload,
+        )
+    except Exception as exc:
+        execution_error = str(exc) or exc.__class__.__name__
+        runtime.active_store.append_event(
+            selected_engagement_id,
+            event_type="action_request.execution_failed",
+            actor="agent_runtime",
+            run_id=selected.host_run_id,
+            mission_id=selected.mission_id,
+            conversation_id=selected.conversation_id,
+            graph_run_id=selected.graph_run_id,
+            payload={
+                "action_request_id": selected.action_request_id,
+                "error": execution_error,
+                "error_type": exc.__class__.__name__,
+                "retryable": True,
+                "attempt": selected.execution_attempts + 1,
+            },
+        )
+    updated_projection = current_mission_projection(selected_engagement_id, runtime=runtime)
+    updated = next(
+        item for item in updated_projection.action_requests if item.action_request_id == action_request_id
+    )
+    return {
+        "action_request": updated.model_dump(mode="json"),
+        "decision_event": decision_event.model_dump(mode="json"),
+        "execution_started_event": execution_started_event.model_dump(mode="json"),
+        "graph_resumed": resumed,
+        "execution_error": execution_error,
+        "graph_run": graph_response.graph_run.model_dump(mode="json") if graph_response is not None else None,
+        "host_graph_run": host_graph_response.model_dump(mode="json") if host_graph_response is not None else None,
+    }
+
+
 def create_app(
     *,
     store: ControlPlaneStore | None = None,
@@ -15810,580 +16392,7 @@ def create_app(
         action_request_id: str,
         request: ActionRequestDecisionRequest = Body(...),
     ) -> dict[str, object]:
-        selected = None
-        selected_engagement_id = ""
-        selected_projection = None
-        for engagement in runtime.active_store.list_engagements():
-            projection = current_mission_projection(engagement.engagement_id, runtime=runtime)
-            selected = next(
-                (item for item in projection.action_requests if item.action_request_id == action_request_id),
-                None,
-            )
-            if selected is not None:
-                selected_engagement_id = engagement.engagement_id
-                selected_projection = projection
-                break
-        if selected is None:
-            raise ValueError(f"unknown action request {action_request_id}")
-        if selected.status.value not in {"proposed", "waiting_user", "failed"}:
-            raise ValueError(f"action request {action_request_id} is already {selected.status.value}")
-        checkpoint_id = str(selected.resume_payload.get("checkpoint_id") or "")
-        source_thread_id = str(selected.resume_payload.get("source_thread_id") or "")
-        source_checkpoint_namespace = str(selected.resume_payload.get("source_checkpoint_namespace") or "")
-        graph_kind = str(selected.resume_payload.get("graph_kind") or "global")
-        if graph_kind not in {"agent_tool", "host_start", "control_plane_proposal", "skill_publication"} and (not checkpoint_id or not source_thread_id):
-            raise ContractViolation(
-                f"action request {action_request_id} is not backed by a durable LangGraph interrupt"
-            )
-        if graph_kind == "host_start" and request.decision.value == "approve":
-            _require_configured_model_role(
-                runtime.active_model_config_store,
-                "host_pentest",
-                operation="starting the Host Agent runtime",
-            )
-
-        existing_events = runtime.active_store.list_events(selected_engagement_id)
-        if not any(
-            event.event_type == "action_request.created"
-            and str(event.payload.get("action_request", {}).get("action_request_id") if isinstance(event.payload.get("action_request"), dict) else "")
-            == action_request_id
-            for event in existing_events
-        ):
-            runtime.active_store.append_event(
-                selected_engagement_id,
-                event_type="action_request.created",
-                actor="control_plane",
-                run_id=selected.host_run_id,
-                mission_id=selected.mission_id,
-                conversation_id=selected.conversation_id,
-                graph_run_id=selected.graph_run_id,
-                payload={"action_request": selected.model_dump(mode="json")},
-            )
-        decision_event = runtime.active_store.append_event(
-            selected_engagement_id,
-            event_type="action_request.decided",
-            actor=request.actor_id,
-            run_id=selected.host_run_id,
-            mission_id=selected.mission_id,
-            conversation_id=selected.conversation_id,
-            graph_run_id=selected.graph_run_id,
-            payload={
-                "action_request_id": selected.action_request_id,
-                "decision": request.decision.value,
-                "actor_id": request.actor_id,
-                "reason": request.reason,
-                # Do not overwrite ActionRequest.resume_payload: it is the
-                # immutable LangGraph interrupt/checkpoint snapshot. This is
-                # the operator's input for this audited execution attempt.
-                "requested_resume_payload": request.resume_payload,
-            },
-        )
-        execution_started_event = runtime.active_store.append_event(
-            selected_engagement_id,
-            event_type="action_request.execution_started",
-            actor=request.actor_id,
-            run_id=selected.host_run_id,
-            mission_id=selected.mission_id,
-            conversation_id=selected.conversation_id,
-            graph_run_id=selected.graph_run_id,
-            payload={
-                "action_request_id": selected.action_request_id,
-                "decision": request.decision.value,
-                "attempt": selected.execution_attempts + 1,
-            },
-        )
-
-        resumed = False
-        graph_response = None
-        host_graph_response = None
-        host_prepare_payload: dict[str, object] | None = None
-        execution_error = ""
-        try:
-            if graph_kind == "skill_publication":
-                skill_name = str(selected.resume_payload.get("skill_name") or "").strip()
-                if selected.gate_type != "skill_publication" or not skill_name:
-                    raise ContractViolation("Skill publication gate is missing its immutable draft reference")
-                if request.decision.value == "approve":
-                    skill, approved_path = runtime.active_skill_draft_store.approve_draft(
-                        skill_name,
-                        actor_id=request.actor_id,
-                        notes=request.reason or "Approved through the Skill publication Human Gate.",
-                    )
-                    runtime.active_skill_registry.set_enabled(skill.name, True)
-                    runtime.active_store.append_event(
-                        selected_engagement_id,
-                        event_type="skill.approved",
-                        actor=request.actor_id,
-                        mission_id=selected.mission_id,
-                        conversation_id=selected.conversation_id,
-                        graph_run_id=selected.graph_run_id,
-                        payload={
-                            "skill_name": skill.name,
-                            "skill_version": skill.version,
-                            "approved_path": str(approved_path),
-                            "action_request_id": selected.action_request_id,
-                        },
-                    )
-                    completion_payload = {
-                        "action_request_id": selected.action_request_id,
-                        "graph_status": "skill_published",
-                        "skill_name": skill.name,
-                        "skill_version": skill.version,
-                        "approved_path": str(approved_path),
-                    }
-                    resumed = True
-                else:
-                    skill, rejected_path = runtime.active_skill_draft_store.reject_draft(
-                        skill_name,
-                        actor_id=request.actor_id,
-                        notes=request.reason or "Rejected through the Skill publication Human Gate.",
-                    )
-                    runtime.active_store.append_event(
-                        selected_engagement_id,
-                        event_type="skill.rejected",
-                        actor=request.actor_id,
-                        mission_id=selected.mission_id,
-                        conversation_id=selected.conversation_id,
-                        graph_run_id=selected.graph_run_id,
-                        payload={
-                            "skill_name": skill.name,
-                            "skill_version": skill.version,
-                            "rejected_path": str(rejected_path),
-                            "action_request_id": selected.action_request_id,
-                        },
-                    )
-                    completion_payload = {
-                        "action_request_id": selected.action_request_id,
-                        "graph_status": "skill_rejected",
-                        "skill_name": skill.name,
-                        "skill_version": skill.version,
-                        "rejected_path": str(rejected_path),
-                    }
-                    resumed = False
-            elif graph_kind == "agent_tool":
-                runtime_task_id = str(selected.resume_payload.get("runtime_task_id") or "")
-                fingerprint = str(selected.resume_payload.get("tool_call_fingerprint") or "")
-                snapshot = current_engagement_agent_runtime(selected_engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
-                runtime_task = next((item for item in snapshot.tasks if item.task_id == runtime_task_id), None)
-                if runtime_task is None:
-                    # The node task was superseded while the gate waited (the
-                    # daemon advanced the run after the blocked tool call).
-                    # Replaying the tool into a different node would be wrong;
-                    # complete the gate as superseded so the operator decision
-                    # is audited and the gate does not linger as failed.
-                    completion_payload = {
-                        "action_request_id": selected.action_request_id,
-                        "runtime_task_id": runtime_task_id,
-                        "tool_call_fingerprint": fingerprint,
-                        "task_status": "superseded",
-                        "superseded": True,
-                        "note": "Originating runtime task was superseded while the tool gate waited; the tool action was not replayed.",
-                    }
-                    resumed = False
-                    runtime.active_store.append_event(
-                        selected_engagement_id,
-                        event_type="action_request.superseded",
-                        actor=request.actor_id,
-                        run_id=selected.host_run_id,
-                        mission_id=selected.mission_id,
-                        conversation_id=selected.conversation_id,
-                        graph_run_id=selected.graph_run_id,
-                        payload={
-                            "action_request_id": selected.action_request_id,
-                            "runtime_task_id": runtime_task_id,
-                            "tool_call_fingerprint": fingerprint,
-                            "reason": request.reason or "Tool gate superseded because the originating task advanced.",
-                        },
-                    )
-                else:
-                    approved_tool_gates = [
-                        item
-                        for item in runtime_task.metadata.get("approved_tool_gates", [])
-                        if isinstance(item, dict)
-                        and not (
-                            str(item.get("action_request_id") or "") == selected.action_request_id
-                            or (
-                                str(item.get("tool_id") or "") == str(selected.resume_payload.get("tool_id") or "")
-                                and str(item.get("tool_call_fingerprint") or "") == fingerprint
-                            )
-                        )
-                    ]
-                    if request.decision.value == "approve":
-                        approved_arguments = (
-                            dict(selected.resume_payload.get("arguments_preview"))
-                            if isinstance(selected.resume_payload.get("arguments_preview"), dict)
-                            else {}
-                        )
-                        approved_tool_gates.append(
-                            {
-                                "action_request_id": selected.action_request_id,
-                                "tool_id": str(selected.resume_payload.get("tool_id") or ""),
-                                "tool_call_fingerprint": fingerprint,
-                                "arguments": approved_arguments,
-                                "reason": request.reason or "Operator approved the exact proposed tool action.",
-                                "source_execution_id": str(selected.resume_payload.get("execution_id") or ""),
-                                "source_turn_index": int(selected.resume_payload.get("turn_index") or 0),
-                                "approved_by": request.actor_id,
-                                "approved_at": datetime.now(timezone.utc).isoformat(),
-                                "single_use": True,
-                                "continuation_kind": "execute_approved_tool_then_resume_llm",
-                            }
-                        )
-                    runtime.active_store.append_event(
-                        selected_engagement_id,
-                        event_type="agent_runtime.task_updated",
-                        actor=request.actor_id,
-                        run_id=runtime_task.host_run_id,
-                        mission_id=runtime_task.mission_id,
-                        conversation_id=runtime_task.conversation_id,
-                        graph_run_id=runtime_task.graph_run_id,
-                        payload={
-                            "task_id": runtime_task.task_id,
-                            "update": {
-                                "status": "ready" if request.decision.value == "approve" else "blocked",
-                                "next_action": (
-                                    "Resume the Agent tool loop with the approved single-use tool gate."
-                                    if request.decision.value == "approve"
-                                    else "Replan without the rejected tool action or ask the operator for a different path."
-                                ),
-                                "blockers": [] if request.decision.value == "approve" else ["operator_rejected_tool_action"],
-                                "metadata": {
-                                    "approved_tool_gates": approved_tool_gates,
-                                    "pending_tool_gate_id": "",
-                                    "pending_tool_call_fingerprint": "",
-                                    "last_tool_gate_decision": request.decision.value,
-                                    "last_tool_gate_action_request_id": selected.action_request_id,
-                                },
-                            },
-                        },
-                    )
-                    completion_payload = {
-                        "action_request_id": selected.action_request_id,
-                        "runtime_task_id": runtime_task.task_id,
-                        "tool_call_fingerprint": fingerprint,
-                        "task_status": "ready" if request.decision.value == "approve" else "blocked",
-                    }
-                    resumed = request.decision.value == "approve"
-            else:
-                control_effects = _apply_action_request_control_plane_effects(
-                    store=runtime.active_store,
-                    action_request=selected,
-                    decision=request.decision.value,
-                    actor_id=request.actor_id,
-                    reason=request.reason,
-                    requested_payload=request.resume_payload,
-                )
-                completion_payload = {
-                    "action_request_id": selected.action_request_id,
-                    "graph_status": "control_plane_completed" if graph_kind == "control_plane_proposal" else "control_plane_effect_applied",
-                    "control_effects": control_effects,
-                }
-                # Target selection has one product meaning regardless of
-                # whether the Gate came from a Web/API proposal or a durable
-                # LangGraph interrupt: approve the exact target set and
-                # materialize isolated Host Missions.  Previously only the
-                # proposal path performed this effect, so the Cockpit button
-                # said "Create Host task" while the authoritative graph path
-                # merely stored selected_target_ids and stopped.
-                should_prepare_host_runs = (
-                    request.decision.value == "approve"
-                    and selected.gate_type == "target_selection"
-                    and (
-                        bool(selected.resume_payload.get("prepare_host_runs"))
-                        or "prepare_host_runs" in selected.resume_payload.get("decision_options", ())
-                    )
-                )
-                if should_prepare_host_runs:
-                    selected_asset_ids = tuple(
-                        str(item) for item in control_effects.get("asset_ids", ()) if str(item)
-                    )
-                    if not selected_asset_ids:
-                        selected_asset_ids = _action_request_effective_asset_ids(
-                            selected,
-                            request.resume_payload,
-                            default_key="eligible_asset_ids",
-                            fallback_key="approved_asset_ids",
-                        )
-                    selected_finding_ids = tuple(
-                        str(item)
-                        for item in (
-                            selected.resume_payload.get("finding_ids")
-                            or request.resume_payload.get("finding_ids")
-                            or ()
-                        )
-                        if str(item)
-                    )
-                    prepared = prepare_host_runs(
-                        selected_engagement_id,
-                        HandoffPreviewRequest(
-                            asset_ids=selected_asset_ids,
-                            finding_ids=selected_finding_ids,
-                            actor_id=request.actor_id,
-                            reason=request.reason
-                            or f"prepare Host Missions through ActionRequest {selected.action_request_id}",
-                            risk_mode=(
-                                normalize_risk_mode(str(selected.resume_payload.get("risk_mode") or ""))
-                                if selected.resume_payload.get("risk_mode")
-                                else None
-                            ),
-                            skill_refs=tuple(
-                                str(item) for item in selected.resume_payload.get("skill_refs", ()) if str(item)
-                            ),
-                            model_overrides=ModelProviderOverrides.model_validate(
-                                selected.resume_payload.get("model_overrides") or {}
-                            ),
-                            max_steps=(
-                                int(selected.resume_payload["max_steps"])
-                                if selected.resume_payload.get("max_steps") is not None
-                                else None
-                            ),
-                        ),
-                    )
-                    host_prepare_payload = {
-                        "host_run_ids": [record.run_id for record in prepared.host_runs],
-                        "handoff_ids": [handoff.handoff_id for handoff in prepared.handoffs],
-                        "host_mission_ids": [record.mission_id for record in prepared.host_runs],
-                        "host_conversation_ids": [record.conversation_id for record in prepared.host_runs],
-                    }
-            if graph_kind == "host_start" and selected.host_run_id:
-                if request.decision.value == "approve":
-                    current_host_record = runtime.active_store.get_host_run(
-                        selected_engagement_id,
-                        selected.host_run_id,
-                    )
-                    if current_host_record.status.value == "prepared" and not current_host_record.execution_requested:
-                        started_record = runtime.active_host_scheduler.start_host_run(
-                            selected_engagement_id,
-                            selected.host_run_id,
-                            actor=request.actor_id,
-                        )
-                    elif current_host_record.status.value == "running" and current_host_record.execution_requested:
-                        # A direct :start request or another durable worker may
-                        # have activated the run after this Human Gate was
-                        # rendered.  Approval is idempotent: consume the Gate
-                        # and continue the authoritative graph instead of
-                        # turning an already-running Host Mission into a false
-                        # recovery failure.
-                        started_record = current_host_record
-                    else:
-                        raise ContractViolation(
-                            f"host run {selected.host_run_id} cannot consume the start gate from status "
-                            f"{current_host_record.status.value}"
-                        )
-                    host_graph_response = _run_host_stage_framework(
-                        engagement_id=selected_engagement_id,
-                        run_id=selected.host_run_id,
-                        request=HostStageRunRequest(
-                            actor_id=request.actor_id,
-                            # Bootstrap then release exactly one Worker-owned
-                            # node; the Worker never races an inferred future
-                            # Host phase.
-                            max_nodes=2,
-                            require_langgraph=True,
-                            start_node=started_record.graph_entrypoint,
-                            reason=request.reason or f"start Host runtime for action request {selected.action_request_id}",
-                        ), runtime=runtime
-                    )
-                    _complete_host_runtime_start_coordination_tasks(
-                        started_record,
-                        action_request=selected,
-                        actor_id=request.actor_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
-                    )
-                    completion_payload = {
-                        "action_request_id": selected.action_request_id,
-                        "host_run_id": selected.host_run_id,
-                        "host_run_status": started_record.status.value,
-                        "graph_status": host_graph_response.status,
-                        "checkpoint_id": host_graph_response.checkpoint_id,
-                    }
-                    resumed = True
-                else:
-                    current_host_record = runtime.active_store.get_host_run(
-                        selected_engagement_id,
-                        selected.host_run_id,
-                    )
-                    if current_host_record.status.value not in {"succeeded", "failed", "cancelled"}:
-                        current_host_record = runtime.active_host_scheduler.cancel_host_run(
-                            selected_engagement_id,
-                            selected.host_run_id,
-                            actor=request.actor_id,
-                            reason=request.reason or "Operator rejected Host runtime start.",
-                            terminate_process=False,
-                        )
-                    cancelled_task_ids = _cancel_host_runtime_tasks(
-                        current_host_record,
-                        actor_id=request.actor_id,
-                        reason=request.reason or "Operator rejected Host runtime start.",
-                        blocker="operator_rejected_host_runtime_start",
-                        action_request_id=selected.action_request_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
-                    )
-                    completion_payload = {
-                        "action_request_id": selected.action_request_id,
-                        "host_run_id": selected.host_run_id,
-                        "host_run_status": current_host_record.status.value,
-                        "graph_status": "rejected",
-                        "cancelled_task_ids": list(cancelled_task_ids),
-                    }
-                    resumed = False
-            elif graph_kind == "control_plane_proposal":
-                graph_record = next(
-                    (
-                        item
-                        for item in (selected_projection.graph_runs if selected_projection is not None else ())
-                        if item.graph_run_id == selected.graph_run_id
-                    ),
-                    None,
-                )
-                graph_response = _execute_engagement_agent_graph(
-                    selected_engagement_id,
-                    EngagementAgentGraphRunRequest(
-                        actor_id=request.actor_id,
-                        max_nodes=24,
-                        mission_id=selected.mission_id,
-                        conversation_id=selected.conversation_id,
-                        graph_run_id=selected.graph_run_id,
-                        graph_thread_id=source_thread_id or graph_thread_id_for(selected.conversation_id),
-                        branch_id=(graph_record.branch_id if graph_record is not None else ""),
-                        reason=request.reason
-                        or f"continue authoritative graph after action request {selected.action_request_id}",
-                        handler_mode="production_plan",
-                    ), runtime=runtime
-                )
-                completion_payload = {
-                    "action_request_id": selected.action_request_id,
-                    "graph_status": graph_response.graph_run.status,
-                    "checkpoint_ids": [item.checkpoint_id for item in graph_response.graph_run.checkpoints],
-                    "control_effects": control_effects,
-                    "host_prepare": host_prepare_payload,
-                }
-                resumed = request.decision.value == "approve"
-            elif graph_kind == "host" and selected.host_run_id:
-                # The durable ActionRequest decision is the authority for a
-                # resumed Human Gate.  Feed its exact aliases back into the
-                # resumed Host graph so the interrupted node consumes the
-                # decision once instead of recreating the same gate.
-                #
-                # This is intentionally derived from ``selected`` and the
-                # validated decision request, not from arbitrary API input.
-                approved_gate_ids = _approved_host_gate_ids_from_action_request(
-                    selected,
-                    decision=request.decision.value,
-                )
-                host_graph_response = _run_host_stage_framework(
-                    engagement_id=selected_engagement_id,
-                    run_id=selected.host_run_id,
-                    request=HostStageRunRequest(
-                        actor_id=request.actor_id,
-                        # Consume the resumed node and release at most one
-                        # successor, preserving the Graph/Worker handshake.
-                        max_nodes=2,
-                        require_langgraph=True,
-                        start_node=str(selected.resume_payload.get("node_id") or "auto"),
-                        # The node still resumes from its durable LangGraph
-                        # checkpoint. These aliases only let that resumed node
-                        # consume the already-audited ActionRequest decision.
-                        approved_gate_ids=approved_gate_ids,
-                        resume_from_checkpoint_id=checkpoint_id,
-                        resume_payload={
-                            **selected.resume_payload,
-                            **request.resume_payload,
-                            "action_request_id": selected.action_request_id,
-                            "decision": request.decision.value,
-                            "reason": request.reason,
-                            "actor_id": request.actor_id,
-                        },
-                        reason=request.reason or f"resume Host graph for action request {selected.action_request_id}",
-                    ), runtime=runtime
-                )
-                completion_payload = {
-                    "action_request_id": selected.action_request_id,
-                    "graph_status": host_graph_response.status,
-                    "checkpoint_id": host_graph_response.checkpoint_id,
-                }
-                resumed = True
-            elif graph_kind not in {"agent_tool", "skill_publication"}:
-                graph_record = next(
-                    (
-                        item
-                        for item in (selected_projection.graph_runs if selected_projection is not None else ())
-                        if item.graph_run_id == selected.graph_run_id
-                    ),
-                    None,
-                )
-                graph_response = _execute_engagement_agent_graph(
-                    selected_engagement_id,
-                    EngagementAgentGraphRunRequest(
-                        actor_id=request.actor_id,
-                        max_nodes=24,
-                        mission_id=selected.mission_id,
-                        conversation_id=selected.conversation_id,
-                        graph_run_id=selected.graph_run_id,
-                        graph_thread_id=source_thread_id,
-                        resume_from_checkpoint_id=checkpoint_id,
-                        source_thread_id=source_thread_id,
-                        source_checkpoint_namespace=source_checkpoint_namespace,
-                        resume_payload={
-                            **selected.resume_payload,
-                            **request.resume_payload,
-                            "action_request_id": selected.action_request_id,
-                            "decision": request.decision.value,
-                            "reason": request.reason,
-                            "actor_id": request.actor_id,
-                        },
-                        approved_interrupt_ids=(),
-                        branch_id=(graph_record.branch_id if graph_record is not None else ""),
-                        reason=request.reason or f"resume graph for action request {selected.action_request_id}",
-                        handler_mode="production_plan",
-                    ), runtime=runtime
-                )
-                completion_payload = {
-                    "action_request_id": selected.action_request_id,
-                    "graph_status": graph_response.graph_run.status,
-                    "checkpoint_ids": [item.checkpoint_id for item in graph_response.graph_run.checkpoints],
-                    "host_prepare": host_prepare_payload,
-                }
-                resumed = True
-            runtime.active_store.append_event(
-                selected_engagement_id,
-                event_type="action_request.completed",
-                actor="agent_runtime",
-                run_id=selected.host_run_id,
-                mission_id=selected.mission_id,
-                conversation_id=selected.conversation_id,
-                graph_run_id=selected.graph_run_id,
-                payload=completion_payload,
-            )
-        except Exception as exc:
-            execution_error = str(exc) or exc.__class__.__name__
-            runtime.active_store.append_event(
-                selected_engagement_id,
-                event_type="action_request.execution_failed",
-                actor="agent_runtime",
-                run_id=selected.host_run_id,
-                mission_id=selected.mission_id,
-                conversation_id=selected.conversation_id,
-                graph_run_id=selected.graph_run_id,
-                payload={
-                    "action_request_id": selected.action_request_id,
-                    "error": execution_error,
-                    "error_type": exc.__class__.__name__,
-                    "retryable": True,
-                    "attempt": selected.execution_attempts + 1,
-                },
-            )
-        updated_projection = current_mission_projection(selected_engagement_id, runtime=runtime)
-        updated = next(
-            item for item in updated_projection.action_requests if item.action_request_id == action_request_id
-        )
-        return {
-            "action_request": updated.model_dump(mode="json"),
-            "decision_event": decision_event.model_dump(mode="json"),
-            "execution_started_event": execution_started_event.model_dump(mode="json"),
-            "graph_resumed": resumed,
-            "execution_error": execution_error,
-            "graph_run": graph_response.graph_run.model_dump(mode="json") if graph_response is not None else None,
-            "host_graph_run": host_graph_response.model_dump(mode="json") if host_graph_response is not None else None,
-        }
+        return _decide_action_request(action_request_id, request, runtime=runtime)
 
     @app.post("/engagements/{engagement_id}/host-runs:prepare", response_model=HostRunPrepareResponse)
     def prepare_host_runs(engagement_id: str, request: HandoffPreviewRequest) -> HostRunPrepareResponse:
