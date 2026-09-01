@@ -938,6 +938,7 @@ def _run_claimed_task_impl(
         trace.turn_index = turn_index
         trace.stage = "model_call_preflight"
         run_budget_blocker = _run_agent_budget_blocker(task, provider_meta)
+        # --- Phase 1/5: turn preflight (run/tool/token budget, steering, compaction, replan) ---
         if run_budget_blocker:
             final_status = "blocked"
             final_summary = _localized(
@@ -1173,6 +1174,7 @@ def _run_claimed_task_impl(
             )
             last_stall_nudge_turn = turn_index
         last_turn_index = turn_index
+        # --- Phase 2/5: model call (heartbeat + provider chat + tool-call parse) ---
         if _task_wall_clock_exceeded(config=config, claim_started_at=claim_started_at):
             raise _AgentWorkerStreamInterrupted(reason="task_wall_clock")
         _heartbeat_task(client, config, task_path, lease_id=lease_id, holder_id=holder_id, turn_index=turn_index)
@@ -1641,6 +1643,7 @@ def _run_claimed_task_impl(
         trace.stage = "model_response_processing"
         tool_calls = tuple(getattr(result, "tool_calls", ()) or ())
         message = dict(getattr(result, "message", {}) or {})
+        # --- Phase 3/5: reflection + usage accounting + post-call steering re-poll ---
         if _use_text_tool_protocol(provider_meta):
             tool_calls = _text_protocol_tool_calls(message, tool_calls)
         if _final_contract_present(_parse_final_model_content(message), str(task.get("worker_kind") or "")):
@@ -1790,6 +1793,7 @@ def _run_claimed_task_impl(
             )
             break
 
+        # --- Phase 4/5: finalize or dispatch tool batch ---
         if not tool_calls:
             parsed = _parse_final_model_content(message)
             normalized = _normalize_final_agent_response(
@@ -2065,6 +2069,7 @@ def _run_claimed_task_impl(
         failed_batch_calls: list[dict[str, Any]] = []
         trace.stage = "tool_execution"
         prepared_calls: list[dict[str, Any]] = []
+        # --- Phase 5/5: execute tool batch + summarize progress ---
         for raw_call in tool_calls:
             call_id = str(raw_call.get("id") or raw_call.get("call_id") or "")
             try:
