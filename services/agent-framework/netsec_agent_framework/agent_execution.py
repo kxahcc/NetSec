@@ -1026,35 +1026,27 @@ def _runtime_bootstrap_intent(tool_id: str, *, has_resource_refs: bool) -> str:
 
 
 def _runtime_native_intent(worker_kind: str, *, tool_id: str) -> str:
-    if worker_kind == "passive_recon":
-        return "Collect OSINT/passive discovery facts with source citations."
-    if worker_kind == "dns_ownership":
-        return "Resolve and correlate ownership, CNAME, CDN/WAF, cloud and third-party boundary signals."
-    if worker_kind == "web_surface":
-        return (
+    """Worker-kind intent used to steer a runtime task without hard-coded flow."""
+    intents = {
+        "passive_recon": "Collect OSINT/passive discovery facts with source citations.",
+        "dns_ownership": "Resolve and correlate ownership, CNAME, CDN/WAF, cloud and third-party boundary signals.",
+        "web_surface": (
             "Enumerate the Web surface before closing: root plus common paths (robots.txt, sitemap.xml, login, "
             "admin, api, upload, config backups, .env), and any links/forms/endpoints visible in returned pages. "
             "Record login/admin/upload/API endpoints as structured observations and produce candidate findings for "
             "every real exposure (default credentials, login wall, sensitive path, version disclosure, missing "
             "security headers)."
-        )
-    if worker_kind == "technology_waf":
-        return "Fingerprint technologies, WAF/CDN and framework signals for Knowledge/Skill selection."
-    if worker_kind == "safe_validation":
-        return "Run non-destructive checks and create candidate evidence only when target-bound."
-    if worker_kind == "host_handoff":
-        return "Inspect selected targets and create isolated Stage 2 handoff context."
-    if worker_kind == "knowledge_retriever":
-        return "Retrieve or update cited Knowledge through the Knowledge Gateway."
-    if worker_kind == "skill_loader":
-        return "Search, inspect or load approved Skills matching current observations."
-    if worker_kind == "skill_distiller":
-        return "Create a de-identified, evidence-backed Skill draft for review."
-    if worker_kind == "evidence_judge":
-        return "Inspect evidence refs and tool observations to accept, downgrade or route repair."
-    if worker_kind == "host_pentest":
-        return "Advance approved Host proof-loop, using gated actions only when the task context allows it."
-    return f"Use {tool_id} only if it materially advances this task."
+        ),
+        "technology_waf": "Fingerprint technologies, WAF/CDN and framework signals for Knowledge/Skill selection.",
+        "safe_validation": "Run non-destructive checks and create candidate evidence only when target-bound.",
+        "host_handoff": "Inspect selected targets and create isolated Stage 2 handoff context.",
+        "knowledge_retriever": "Retrieve or update cited Knowledge through the Knowledge Gateway.",
+        "skill_loader": "Search, inspect or load approved Skills matching current observations.",
+        "skill_distiller": "Create a de-identified, evidence-backed Skill draft for review.",
+        "evidence_judge": "Inspect evidence refs and tool observations to accept, downgrade or route repair.",
+        "host_pentest": "Advance approved Host proof-loop, using gated actions only when the task context allows it.",
+    }
+    return intents.get(worker_kind, f"Use {tool_id} only if it materially advances this task.")
 
 
 def _rank_native_tools_for_worker(tool_ids: list[str], *, worker_kind: str) -> list[str]:
@@ -1850,34 +1842,29 @@ def _bootstrap_intent(tool_id: str, *, has_resource_refs: bool) -> str:
 
 
 def _native_intent(node_id: str) -> str:
-    if node_id == "web_attack_channel_review":
-        return "Inspect registered adapters and schemas only; no target-facing execution until work orders are bound."
-    if node_id == "web_existence_validation":
-        return (
+    """Node-specific intent used to steer the model without hard-coding order."""
+    intents = {
+        "web_attack_channel_review": "Inspect registered adapters and schemas only; no target-facing execution until work orders are bound.",
+        "web_existence_validation": (
             "Run bounded existence probes (nuclei-safe, ffuf, curl request pairs) and record response-delta evidence per channel. "
             "A redirect to a login wall is not refutation; mark the channel unresolved for access-stage authentication handling."
-        )
-    if node_id == "web_access_validation":
-        return (
+        ),
+        "web_access_validation": (
             "Resolve authentication first (credential-leak-search, test_identity_read, bounded hydra, browser challenge), then run "
             "access/authorization/sensitive-data/injection request pairs with the channel-type tool mapping (sqlmap/ffuf/api-contract/"
             "browser/secret-scan); use browser-backed proof when response deltas are ambiguous."
-        )
-    if node_id == "l1_service_recheck":
-        return "Collect service/fingerprint observations inside the approved target boundary."
-    if node_id == "l2_hypothesis_generation":
-        return "Support hypothesis generation with targeted facts, not fixed exploit mappings."
-    if node_id == "l3_safe_validation":
-        return "Perform non-destructive validation and produce structured observation envelopes."
-    if node_id == "poc_strategy_selection":
-        return "Inspect available mature tools/modules/helpers before proposing a gated strategy."
-    if node_id in {"command_primitive_verification", "l4_control_validation", "l5_impact_validation"}:
-        return "Execute only after gate/risk conditions and capture target-origin proof as evidence."
-    if node_id == "host_repair_reflection":
-        return "Inspect failed observations, dependency state, prior attempts and checkpoint state before proposing repair."
-    if node_id == "host_checkpoint_resume":
-        return "Prepare or inspect local checkpoint resume/fork state without starting target-facing execution."
-    return "Use only when relevant to the node objective and current context."
+        ),
+        "l1_service_recheck": "Collect service/fingerprint observations inside the approved target boundary.",
+        "l2_hypothesis_generation": "Support hypothesis generation with targeted facts, not fixed exploit mappings.",
+        "l3_safe_validation": "Perform non-destructive validation and produce structured observation envelopes.",
+        "poc_strategy_selection": "Inspect available mature tools/modules/helpers before proposing a gated strategy.",
+        "command_primitive_verification": "Execute only after gate/risk conditions and capture target-origin proof as evidence.",
+        "l4_control_validation": "Execute only after gate/risk conditions and capture target-origin proof as evidence.",
+        "l5_impact_validation": "Execute only after gate/risk conditions and capture target-origin proof as evidence.",
+        "host_repair_reflection": "Inspect failed observations, dependency state, prior attempts and checkpoint state before proposing repair.",
+        "host_checkpoint_resume": "Prepare or inspect local checkpoint resume/fork state without starting target-facing execution.",
+    }
+    return intents.get(node_id, "Use only when relevant to the node objective and current context.")
 
 
 def _stale_or_superseded_tool_refs(metadata: dict[str, Any]) -> tuple[str, ...]:

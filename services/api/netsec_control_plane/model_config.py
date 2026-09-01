@@ -1167,52 +1167,18 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
 
 
 def _provider_family(normalized_provider: str) -> str:
-    if normalized_provider in {
-        "deepseek_official",
-        "deepseek",
-        "qwen",
-        "qwen_dashscope",
-        "dashscope",
-        "alibaba_dashscope",
-        "moonshot",
-        "kimi",
-        "zhipu",
-        "glm",
-        "doubao",
-        "doubao_ark",
-        "ark",
-        "volcengine",
-        "bytedance",
-    }:
-        return "domestic_cloud"
-    if normalized_provider in {
-        "openai",
-        "azure",
-        "azure_openai",
-        "anthropic",
-        "claude",
-        "google",
-        "google_gemini",
-        "gemini",
-        "groq",
-        "mistral",
-        "cohere",
-        "xai",
-        "grok",
-        "bedrock",
-        "aws_bedrock",
-        "replicate",
-        "perplexity",
-    }:
-        return "international_cloud"
-    if normalized_provider in {"openrouter", "siliconflow", "together", "together_ai", "fireworks", "fireworks_ai"}:
-        return "gateway"
-    if normalized_provider in {"ollama", "local", "local_ollama", "vllm", "lmstudio", "deephat"}:
-        return "local"
-    if normalized_provider in {"openai_compatible"} or normalized_provider.endswith("_compatible"):
+    families = (
+        ({"deepseek_official", "deepseek", "qwen", "qwen_dashscope", "dashscope", "alibaba_dashscope", "moonshot", "kimi", "zhipu", "glm", "doubao", "doubao_ark", "ark", "volcengine", "bytedance"}, "domestic_cloud"),
+        ({"openai", "azure", "azure_openai", "anthropic", "claude", "google", "google_gemini", "gemini", "groq", "mistral", "cohere", "xai", "grok", "bedrock", "aws_bedrock", "replicate", "perplexity"}, "international_cloud"),
+        ({"openrouter", "siliconflow", "together", "together_ai", "fireworks", "fireworks_ai"}, "gateway"),
+        ({"ollama", "local", "local_ollama", "vllm", "lmstudio", "deephat"}, "local"),
+        ({"recorded", "recorded_replay", "replay", "fixture"}, "offline_replay"),
+    )
+    for providers, family in families:
+        if normalized_provider in providers:
+            return family
+    if normalized_provider.endswith("_compatible"):
         return "custom_endpoint"
-    if normalized_provider in {"recorded", "recorded_replay", "replay", "fixture"}:
-        return "offline_replay"
     return "custom"
 
 

@@ -28,22 +28,19 @@ from .app_models import *  # noqa: F403,F405
 def _category_fanout_profile(category: str) -> str:
     """Map a workspace channel category to a registered subagent profile."""
     value = str(category or "").strip().lower()
-    if "sqli" in value or "sql" in value:
-        return "sql_injection_validator"
-    if "xss" in value or "javascript" in value:
-        return "xss_validator"
-    if "command" in value or "exec" in value:
-        return "command_injection_validator"
-    if "idor" in value or "access" in value or "authz" in value or "authorization" in value:
-        return "web_access_control_validator"
-    if "setup" in value:
-        return "web_surface_prober"
-    if "brute" in value or "credential" in value or "captcha" in value or "weak_session" in value:
-        return "access_strategy_researcher"
-    if "auth" in value:
-        return "access_strategy_researcher"
-    if "info_disclosure" in value or "autoindex" in value or "security_misconfiguration" in value or "content_discovery" in value or "phpinfo" in value or "config" in value or "directory" in value:
-        return "web_surface_prober"
+    rules = (
+        (("sqli", "sql"), "sql_injection_validator"),
+        (("xss", "javascript"), "xss_validator"),
+        (("command", "exec"), "command_injection_validator"),
+        (("idor", "access", "authz", "authorization"), "web_access_control_validator"),
+        (("setup",), "web_surface_prober"),
+        (("brute", "credential", "captcha", "weak_session"), "access_strategy_researcher"),
+        (("auth",), "access_strategy_researcher"),
+        (("info_disclosure", "autoindex", "security_misconfiguration", "content_discovery", "phpinfo", "config", "directory"), "web_surface_prober"),
+    )
+    for tokens, profile in rules:
+        if any(token in value for token in tokens):
+            return profile
     return "web_validation_generalist"
 
 

@@ -2877,23 +2877,19 @@ def _agent_role(value: str) -> AgentRuntimeRole:
 
 
 def _worker_kind_for_role(role: AgentRuntimeRole, *, current_phase: str) -> AgentRuntimeWorkerKind:
-    if role == "subagent":
-        return "subagent"
     if role == "web_asset_intelligence":
         if current_phase in {"asset_discovery", "scope_confirmation", "asset_review"}:
             return "passive_recon"
         return "web_surface"
-    if role == "host_pentest":
-        return "host_pentest"
-    if role == "knowledge":
-        return "knowledge_retriever"
-    if role == "skill_distiller":
-        return "skill_distiller"
-    if role == "skill_reviewer":
-        return "skill_reviewer"
-    if role == "evidence_judge":
-        return "evidence_judge"
-    return "supervisor"
+    role_kinds: dict[str, AgentRuntimeWorkerKind] = {
+        "subagent": "subagent",
+        "host_pentest": "host_pentest",
+        "knowledge": "knowledge_retriever",
+        "skill_distiller": "skill_distiller",
+        "skill_reviewer": "skill_reviewer",
+        "evidence_judge": "evidence_judge",
+    }
+    return role_kinds.get(role, "supervisor")
 
 
 def _worker_priority(worker_kind: AgentRuntimeWorkerKind, *, status: AgentRuntimeTaskStatus) -> int:

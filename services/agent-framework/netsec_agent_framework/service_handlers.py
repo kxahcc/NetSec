@@ -442,19 +442,20 @@ def _failure_category(
     if status in {"completed", "running"} and not blockers:
         return ""
     joined = " ".join(blockers).lower()
-    if "scope" in joined or "drift" in joined:
-        return "scope_policy"
-    if "quota" in joined or "budget" in joined:
-        return "quota_capacity"
-    if "tool" in joined or "dependency" in joined or "missing" in joined:
-        return "local_environment"
-    if "evidence" in joined:
-        return "evidence_insufficient"
-    if status == "waiting_user":
-        return "operator_gate"
-    if status == "deferred":
-        return "runtime_dependency"
-    return "runtime_failure"
+    blocker_rules = (
+        (("scope", "drift"), "scope_policy"),
+        (("quota", "budget"), "quota_capacity"),
+        (("tool", "dependency", "missing"), "local_environment"),
+        (("evidence",), "evidence_insufficient"),
+    )
+    for tokens, category in blocker_rules:
+        if any(token in joined for token in tokens):
+            return category
+    status_categories = {
+        "waiting_user": "operator_gate",
+        "deferred": "runtime_dependency",
+    }
+    return status_categories.get(status, "runtime_failure")
 
 
 def _requires_evidence_judge(call: AgentRuntimeServiceCall) -> bool:

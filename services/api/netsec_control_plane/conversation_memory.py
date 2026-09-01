@@ -932,26 +932,31 @@ def _retention_reason(priority: MemoryPriority, event_type: str) -> str:
 
 
 def _channel_for_event(event_type: str) -> str:
-    if event_type == "operator.message":
-        return "operator_steering"
-    if event_type in {"engagement.created", "assets.approved", "assets.rejected", "targets.selected", "quotas.adjusted"}:
-        return "scope_decision"
-    if event_type == "operator_intake.committed":
-        return "operator_intake"
-    if event_type.startswith("passive_discovery") or event_type == "assets.ingested":
-        return "asset_discovery"
-    if event_type.startswith("web_surface") or event_type == "handoffs.previewed":
-        return "web_surface"
-    if event_type.startswith("host_run."):
-        return "host_run"
-    if event_type.startswith("agent_runtime."):
-        return "runtime_task"
-    if event_type.startswith("agent_action."):
-        return "agent_action"
-    if event_type.startswith("skill."):
-        return "skill"
-    if event_type.startswith("knowledge."):
-        return "knowledge"
+    """Map an event type to the conversation channel that surfaces it.
+
+    Ordered rules preserve the original exact-match-before-prefix behaviour so
+    ``web_surface`` (prefix) cannot shadow ``handoffs.previewed`` (exact).
+    """
+    value = str(event_type or "")
+    rules: tuple[tuple[str, tuple[str, ...], str], ...] = (
+        ("exact", ("operator.message",), "operator_steering"),
+        ("exact", ("engagement.created", "assets.approved", "assets.rejected", "targets.selected", "quotas.adjusted"), "scope_decision"),
+        ("exact", ("operator_intake.committed",), "operator_intake"),
+        ("prefix", ("passive_discovery",), "asset_discovery"),
+        ("exact", ("assets.ingested",), "asset_discovery"),
+        ("prefix", ("web_surface",), "web_surface"),
+        ("exact", ("handoffs.previewed",), "web_surface"),
+        ("prefix", ("host_run.",), "host_run"),
+        ("prefix", ("agent_runtime.",), "runtime_task"),
+        ("prefix", ("agent_action.",), "agent_action"),
+        ("prefix", ("skill.",), "skill"),
+        ("prefix", ("knowledge.",), "knowledge"),
+    )
+    for kind, tokens, channel in rules:
+        if kind == "exact" and value in tokens:
+            return channel
+        if kind == "prefix" and value.startswith(tokens[0]):
+            return channel
     return "audit"
 
 

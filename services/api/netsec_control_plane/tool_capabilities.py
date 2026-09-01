@@ -1252,19 +1252,15 @@ def _tool_group_for_registry_tool(tool_id: str, category: str) -> str:
 
 
 def _registry_usage_hint(tool_id: str, tool_group: str) -> str:
-    if tool_group == "poc_validation":
-        return "Inspect module details/options before execution; success claims require callback/readback/session evidence."
-    if tool_group == "session_management":
-        return "Use for session proof/readback; preserve exact session ids and command transcripts as evidence."
-    if tool_group == "safe_validation":
-        return "Use as evidence-gathering validation; do not upgrade banner/tool-attempt output to success without target-side proof."
-    if tool_group == "service_recheck":
-        return "Use to refresh concrete service facts before choosing exploit or validation paths."
-    if tool_group == "web_surface_safe_probe":
-        return "Use for HTTP/Web surface facts and candidate evidence before Host handoff."
-    if tool_group == "custom_probe":
-        return "Use after tool_detail/policy preflight; generated helpers must stay under artifacts and cite evidence goal."
-    return "Use through the native Tool Runtime when it matches the current phase and safety policy."
+    hints = {
+        "poc_validation": "Inspect module details/options before execution; success claims require callback/readback/session evidence.",
+        "session_management": "Use for session proof/readback; preserve exact session ids and command transcripts as evidence.",
+        "safe_validation": "Use as evidence-gathering validation; do not upgrade banner/tool-attempt output to success without target-side proof.",
+        "service_recheck": "Use to refresh concrete service facts before choosing exploit or validation paths.",
+        "web_surface_safe_probe": "Use for HTTP/Web surface facts and candidate evidence before Host handoff.",
+        "custom_probe": "Use after tool_detail/policy preflight; generated helpers must stay under artifacts and cite evidence goal.",
+    }
+    return hints.get(tool_group, "Use through the native Tool Runtime when it matches the current phase and safety policy.")
 
 
 def _install_hint(binary: str) -> str | None:
