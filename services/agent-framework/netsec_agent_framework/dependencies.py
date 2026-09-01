@@ -7,22 +7,10 @@ from .models import AgentFrameworkComponent, AgentFrameworkStatus
 
 _COMPONENTS: tuple[tuple[str, str, bool, str], ...] = (
     (
-        "langchain",
-        "langchain",
-        True,
-        "Model/provider abstractions, agent integrations, Runnable/LCEL ecosystem and high-level glue.",
-    ),
-    (
         "langchain_core",
         "langchain_core",
         True,
-        "PromptTemplate, Runnable, Tool, Document and retriever primitives used by framework adapters.",
-    ),
-    (
-        "langchain_community",
-        "langchain_community",
-        False,
-        "Community connectors for optional search, loaders and third-party integrations.",
+        "PromptTemplate, Runnable, Document and retriever primitives used by low-level framework adapters.",
     ),
     (
         "langgraph",
@@ -55,7 +43,7 @@ def detect_agent_framework_stack() -> AgentFrameworkStatus:
     required_ready = all(item.installed for item in components if item.required)
     notes = []
     if required_ready:
-        notes.append("LangGraph/LangChain runtime dependencies are importable.")
+        notes.append("LangGraph runtime dependencies are importable.")
     else:
         notes.append("Install requirements.txt before enabling LangGraph-backed execution.")
     notes.append(

@@ -10432,7 +10432,13 @@ def _build_knowledge_langchain_chat_model(
     max_output_tokens: int | None = None,
     request_timeout: float | None = None,
 ) -> Any:
-    """Create the framework-managed LiteLLM chat model used by RAG planners."""
+    """Create the knowledge RAG-only LangChain/LiteLLM chat model.
+
+    This is the sole LangChain chat-model adapter in the control plane. It
+    serves query-rewrite and graph-extraction runnables in the knowledge
+    service only; the main agent loop keeps using the first-party
+    ``agent.llm.factory`` provider.
+    """
 
     from langchain_litellm import ChatLiteLLM
 

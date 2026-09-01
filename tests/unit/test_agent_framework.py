@@ -53,7 +53,6 @@ from netsec_agent_framework.langgraph_backend import (  # noqa: E402
 )
 from netsec_agent_framework.langchain_adapters import (  # noqa: E402
     AgentFrameworkDependencyError as LangChainAdapterDependencyError,
-    build_tool_runtime_langchain_tools,
 )
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
 from netsec_control_plane import agent_worker_runner as agent_worker_runner_module  # noqa: E402
@@ -1608,7 +1607,7 @@ def test_framework_stack_status_and_graph_spec_are_explicit() -> None:
     plan = build_netsec_v2_migration_plan()
 
     assert status.schema_version == "netsec.agent_framework_status/1"
-    assert {item.name for item in status.components} >= {"langchain", "langchain_core", "langgraph"}
+    assert {item.name for item in status.components} >= {"langchain_core", "langgraph"}
     assert graph.framework_target == "langgraph_state_graph"
     assert graph.entrypoint == "operator_intake"
     host_graph = build_host_pentest_graph_spec()
@@ -2419,36 +2418,6 @@ def test_runtime_service_result_marks_host_proof_nodes_for_evidence_judge() -> N
     assert result.observation_feedback.judge_required is True
     assert result.observation_feedback.reflection_required is False
     assert result.metrics["judge_required"] is True
-
-
-def test_langchain_tool_runtime_resource_read_accepts_focused_arguments() -> None:
-    calls: list[tuple[str, dict[str, object]]] = []
-
-    def caller(tool_id: str, arguments: dict[str, object]) -> dict[str, object]:
-        calls.append((tool_id, arguments))
-        return {"tool_id": tool_id, "arguments": arguments, "status": "ok"}
-
-    try:
-        tools = build_tool_runtime_langchain_tools(caller)
-    except LangChainAdapterDependencyError as exc:
-        assert "LangChain Core is not installed" in str(exc)
-        return
-
-    resource_tool = next(tool for tool in tools if tool.name == "resource_read")
-    result = resource_tool.invoke(
-        {
-            "uri": "artifacts/runs/host-1/evidence/poc.stdout.txt",
-            "mode": "grep",
-            "query": "session|callback",
-            "line_count": 40,
-            "max_chars": 5000,
-        }
-    )
-
-    assert '"status": "ok"' in result
-    assert calls[-1][0] == "resource_read"
-    assert calls[-1][1]["mode"] == "grep"
-    assert calls[-1][1]["query"] == "session|callback"
 
 
 def test_graph_runtime_interrupts_and_checkpoints_long_task_state() -> None:
