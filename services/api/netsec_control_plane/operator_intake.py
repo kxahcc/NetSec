@@ -842,25 +842,6 @@ def _risk_mode_for_request(request: OperatorIntakeRequest, targets: Sequence[Ope
     return RiskMode.MANUAL_REVIEW
 
 
-def _start_phase_for_request(request: OperatorIntakeRequest, targets: Sequence[OperatorIntakeTarget]) -> OperatorStartPhase:
-    if request.preferred_start_phase != "auto":
-        return request.preferred_start_phase
-    lowered = request.message.lower()
-    if any(word in lowered for word in ("子域", "资产", "asm", "发现", "收集", "枚举", "attack surface", "外部入口")):
-        return "asset_discovery"
-    if any(word in lowered for word in ("后台", "登录", "api", "路径", "web", "目录", "爬取", "nuclei")):
-        return "web_surface_assessment"
-    if any(word in lowered for word in ("metasploit", "poc", "rce", "shell", "主机", "端口", "服务", "利用", "渗透")):
-        if any(target.target_type in {"ip", "service"} for target in targets):
-            return "host_pentest_direct_review"
-        return "web_surface_assessment"
-    if any(target.target_type in {"cidr", "asn"} for target in targets):
-        return "asset_discovery"
-    if any(target.target_type == "url" for target in targets):
-        return "web_surface_assessment"
-    if any(target.target_type == "ip" for target in targets):
-        return "host_pentest_direct_review"
-    return "asset_discovery"
 
 
 def _intent_for_start_phase(start_phase: OperatorStartPhase) -> Literal[

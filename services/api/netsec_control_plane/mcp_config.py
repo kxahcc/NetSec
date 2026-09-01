@@ -697,16 +697,3 @@ def _require_connector(document: MCPConnectorConfigDocument, server_id: str) -> 
         raise ValueError(f"external MCP connector {server_id!r} does not exist")
     return connector
 
-
-def _find_tool_document(
-    document: MCPConnectorConfigDocument,
-    server_id: str,
-    tool_name: str,
-) -> MCPToolSchemaDocument:
-    tool_schema = next(
-        (item for item in document.tool_schemas if item.server_id == server_id and item.tool_name == tool_name),
-        None,
-    )
-    if tool_schema is None:
-        raise ValueError(f"external MCP tool schema {server_id}/{tool_name} does not exist")
-    return tool_schema

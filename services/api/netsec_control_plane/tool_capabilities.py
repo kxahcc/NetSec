@@ -1354,18 +1354,6 @@ def _string_tuple(value: Any) -> tuple[str, ...]:
     return (str(value).strip(),) if str(value).strip() else ()
 
 
-def _external_mcp_missing_reason(
-    server: AgentExternalMCPServerStatus,
-) -> str | None:
-    if not server.enabled:
-        return "external MCP server is configured but disabled"
-    if server.availability == "invalid":
-        if server.transport == "stdio" and not server.command:
-            return "stdio MCP connector requires a command"
-        if server.transport == "http" and not server.url:
-            return "http MCP connector requires a url"
-        return "external MCP connector configuration is invalid"
-    return None
 
 
 def _external_mcp_tool_missing_reason(

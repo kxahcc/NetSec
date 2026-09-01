@@ -416,29 +416,6 @@ class ModelProviderConfigDocument(BaseModel):
         )
 
 
-def _owner_model_paths(
-    repo_root: Path,
-    owner: str | None,
-) -> tuple[Path, Path]:
-    """Resolve per-tenant model config/secret paths.
-
-    owner=None is the global/admin scope (legacy single-tenant layout);
-    a non-empty owner uses runtime/config/model-provider/<owner>.json and
-    runtime/secrets/model-provider/<owner>.env so each tenant keeps its own
-    provider routing and API key without touching the global baseline.
-    """
-    if not owner:
-        return (
-            repo_root / "runtime" / "config" / "model-provider.json",
-            repo_root / "runtime" / "secrets" / "model-provider.env",
-        )
-    safe = "".join(ch for ch in str(owner).strip() if ch.isalnum() or ch in {"-", "_"})
-    if not safe:
-        safe = "user"
-    return (
-        repo_root / "runtime" / "config" / "model-provider" / f"{safe}.json",
-        repo_root / "runtime" / "secrets" / "model-provider" / f"{safe}.env",
-    )
 
 
 class LocalModelConfigStore:

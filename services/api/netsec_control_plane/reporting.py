@@ -2108,28 +2108,6 @@ def _enrich_host_validation_from_candidates(
         row["method"] = ""
 
 
-def _host_validation_section(
-    events: tuple[AgentEvent, ...],
-    candidate_findings: tuple[Any, ...] = (),
-) -> ReportSection:
-    findings = _host_validation_findings(events, candidate_findings=candidate_findings)
-    if not findings:
-        return ReportSection(
-            section_id="host_validation",
-            title="Host validation findings",
-            summary="No Stage 2 validated proof refs have been recorded yet.",
-        )
-    return ReportSection(
-        section_id="host_validation",
-        title="Host validation findings",
-        summary=(
-            "Stage 2 proof refs bound to the approved target: L3 candidates, command primitives, "
-            "feedback-control and impact validation evidence from the Host proof loop."
-        ),
-        items=findings,
-    )
-
-
 def _judgement_section(scope: Any, events: tuple[AgentEvent, ...]) -> ReportSection:
     """Operator-facing proof/judgement feedback for benchmark-style runs.
 
@@ -2700,34 +2678,6 @@ def _remediation_section(
     )
 
 
-def _flow_section(
-    flow: dict[str, Any],
-    *,
-    response_language: ResponseLanguage = "en-US",
-) -> ReportSection:
-    current_phase = str(flow.get("current_phase") or "")
-    recommended_actions = [
-        _localized_workflow_action(str(action), response_language)
-        for action in flow.get("recommended_actions", [])
-    ]
-    return ReportSection(
-        section_id="flow_state",
-        title="Flow state and gate guidance",
-        summary="Supervisor read-only summary of phase, gates, blockers and recommended next actions.",
-        items=(
-            {
-                "current_phase": _zh_flow_phase(current_phase) if response_language == "zh-CN" else current_phase,
-                "ready_for_handoff": flow.get("ready_for_handoff"),
-                "model_provider": flow.get("metrics", {}).get("model_provider"),
-                "model": flow.get("metrics", {}).get("model"),
-                "blockers": flow.get("blockers", []),
-                "recommended_actions": recommended_actions,
-                "metrics": flow.get("metrics", {}),
-            },
-        ),
-    )
-
-
 def _localized_workflow_action(value: str, response_language: ResponseLanguage) -> str:
     if response_language != "zh-CN":
         return value
@@ -2751,97 +2701,6 @@ def _localized_workflow_action(value: str, response_language: ResponseLanguage) 
     if "web security candidates" in normalized:
         return "复核 Web 安全候选，并选择与技术栈和漏洞族匹配的 Skills。"
     return value
-
-
-def _readiness_section(
-    readiness: ReadinessResponse | None,
-    *,
-    response_language: ResponseLanguage = "en-US",
-) -> ReportSection:
-    if readiness is None:
-        return ReportSection(
-            section_id="readiness",
-            title="Readiness and Kali validation",
-            summary="Readiness summary is not available for this report.",
-        )
-    overview: dict[str, Any] = {
-        "overall_status": readiness.overall_status,
-        "ready_for_kali_execution": readiness.ready_for_kali_execution,
-        "ready_for_stage2": readiness.ready_for_stage2,
-        "blockers": list(readiness.blockers[:5]),
-        "warnings": list(readiness.warnings[:5]),
-        "recommended_actions": [
-            _localized_workflow_action(str(action), response_language)
-            for action in readiness.recommended_actions[:5]
-        ],
-    }
-    category_items = [
-        {
-            "category": category.title,
-            "status": category.status,
-            "summary": category.summary,
-            "checks": ", ".join(f"{check.title}:{check.status}" for check in category.checks[:4]),
-        }
-        for category in readiness.categories
-    ]
-    install_items = [
-        {
-            "tool": hint.tool,
-            "stage": hint.stage,
-            "present": hint.present,
-            "install_hint": hint.install_hint,
-            "verify_command": hint.verify_command,
-        }
-        for hint in readiness.install_hints
-        if not hint.present
-    ][:12]
-    return ReportSection(
-        section_id="readiness",
-        title="Readiness and Kali validation",
-        summary=(
-            "Read-only deployment, toolchain, model, workflow, recovery, Knowledge and Skill checks. "
-            "This section does not imply extra authorization or execute tools."
-        ),
-        items=_bounded_items([overview, *category_items, *install_items]),
-    )
-
-
-def _conformance_section(conformance: ConformanceReportResponse | None) -> ReportSection:
-    if conformance is None:
-        return ReportSection(
-            section_id="conformance",
-            title="Conformance and implementation gaps",
-            summary="Conformance summary is not available for this report.",
-        )
-    overview: dict[str, Any] = {
-        "overall_status": conformance.overall_status,
-        "alignment_score": conformance.alignment_score,
-        "summary": conformance.summary,
-        "top_gaps": list(conformance.top_gaps[:5]),
-    }
-    capability_items = [
-        {
-            "capability_id": capability.capability_id,
-            "title": capability.title,
-            "status": capability.status,
-            "critical": capability.critical,
-            "evidence": list(capability.evidence[:3]),
-            "gaps": list(capability.gaps[:3]),
-            "next_actions": list(capability.next_actions[:3]),
-            "source_refs": list(capability.source_refs),
-        }
-        for capability in conformance.capabilities
-        if capability.status != "met" or capability.critical
-    ]
-    return ReportSection(
-        section_id="conformance",
-        title="Conformance and implementation gaps",
-        summary=(
-            "Expected-vs-implemented maintenance view. "
-            "This section helps distinguish implemented alpha capabilities from gaps that still need Kali or real LLM validation."
-        ),
-        items=_bounded_items([overview, *capability_items]),
-    )
 
 
 def _audit_section(events: tuple[AgentEvent, ...]) -> ReportSection:
