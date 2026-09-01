@@ -211,6 +211,25 @@ def test_knowledge_registry_accepts_hybrid_retrieval_backend(tmp_path: Path) -> 
     assert response.hits[0].score > 0
 
 
+def test_catalog_search_with_rag_keeps_hit_contract_and_adds_note(tmp_path: Path) -> None:
+    write_knowledge_file(
+        tmp_path / "web-intel.md",
+        source_id="web-intel-test",
+        source_type="builtin",
+        trust_level="builtin_reviewed",
+        title="Web Intel Test",
+        summary="Reviewed guidance for external asset ownership checks.",
+        body="# Web Intel Test\n\nPrioritize ownership confidence and non-destructive validation.\n",
+    )
+    catalog = KnowledgeCatalogStore(runtime_root=tmp_path, registry=KnowledgeRegistry(tmp_path))
+
+    response = catalog.search_with_rag(KnowledgeQuery(query="ownership confidence validation", max_results=3))
+
+    assert response.hits
+    assert response.hits[0].source.source_id == "web-intel-test"
+    assert "rag_pipeline_final_ranking" in response.retrieval.notes
+
+
 def test_hybrid_retrieval_recalls_chinese_knowledge_without_vector_backend(tmp_path: Path) -> None:
     write_knowledge_file(
         tmp_path / "chinese-playbook.md",

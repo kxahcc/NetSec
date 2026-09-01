@@ -10,7 +10,7 @@ from typing import Any, Iterable, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .llm_json import StructuredTextRunnable
+from .llm_json import NetSecPydanticOutputParser
 from .models import (
     KnowledgeChunk,
     KnowledgeGraphCandidateStatus,
@@ -365,9 +365,8 @@ def build_langchain_graph_extractor(chat_model: Any, *, batch_mode: bool = False
                 ),
             ]
         )
-        return StructuredTextRunnable(
-            prompt | chat_model,
-            KnowledgeGraphExtractionBatchProposal,
+        return prompt | chat_model | NetSecPydanticOutputParser(
+            schema_model=KnowledgeGraphExtractionBatchProposal,
             normalize=_normalize_graph_batch_proposal,
         )
 
@@ -399,9 +398,8 @@ def build_langchain_graph_extractor(chat_model: Any, *, batch_mode: bool = False
             ),
         ]
     )
-    return StructuredTextRunnable(
-        prompt | chat_model,
-        KnowledgeGraphExtractionProposal,
+    return prompt | chat_model | NetSecPydanticOutputParser(
+        schema_model=KnowledgeGraphExtractionProposal,
         normalize=_normalize_graph_proposal,
     )
 

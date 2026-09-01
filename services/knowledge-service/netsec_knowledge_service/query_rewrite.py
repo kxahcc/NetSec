@@ -5,7 +5,7 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .llm_json import StructuredTextRunnable
+from .llm_json import NetSecPydanticOutputParser
 from .models import KnowledgeQuery
 
 QUERY_REWRITE_PROMPT_VERSION = "netsec-knowledge-query-rewrite/1"
@@ -66,7 +66,7 @@ def build_langchain_query_rewriter(chat_model: Any) -> QueryRewriteRunnable:
             ),
         ]
     )
-    return StructuredTextRunnable(prompt | chat_model, KnowledgeQueryRewriteProposal)
+    return prompt | chat_model | NetSecPydanticOutputParser(schema_model=KnowledgeQueryRewriteProposal)
 
 
 def rewrite_knowledge_query(

@@ -4,6 +4,7 @@ import json
 import re
 from typing import Any, Callable, TypeVar
 
+from langchain_core.output_parsers import BaseOutputParser
 from pydantic import BaseModel
 
 T = TypeVar("T", bound=BaseModel)
@@ -50,6 +51,15 @@ def invoke_structured_text(
 
     raw = chain.invoke(input)
     content = _content_text(getattr(raw, "content", raw))
+    return _parse_structured_content(content, schema, normalize=normalize)
+
+
+def _parse_structured_content(
+    content: Any,
+    schema: type[T],
+    *,
+    normalize: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+) -> T:
     last_error: Exception | None = None
     valid_payloads: list[tuple[T, int]] = []
     for candidate in _json_candidates(content):
@@ -73,6 +83,40 @@ def invoke_structured_text(
     raise ValueError(
         f"model output did not contain a valid {schema.__name__} JSON payload: {preview!r}"
     ) from last_error
+
+
+class NetSecPydanticOutputParser(BaseOutputParser[Any]):
+    """Standard LangChain output parser for prompt-instructed JSON schemas.
+
+    Providers that reject ``response_format`` still return JSON as plain text;
+    this parser keeps the same progressive fallbacks (fenced block, raw object,
+    balanced ``{...}`` slices) while exposing a normal LangChain
+    ``BaseOutputParser`` interface for ``prompt | chat_model | parser`` chains.
+    """
+
+    schema_model: Any
+    normalize: Any = None
+
+    def parse(self, text: str) -> Any:
+        return _parse_structured_content(
+            _content_text(text),
+            self.schema_model,
+            normalize=self.normalize,
+        )
+
+    def parse_result(self, result: Any, *, partial: bool = False) -> Any:
+        del partial
+        texts: list[str] = []
+        for generation in result:
+            content = getattr(generation, "text", None)
+            if content is None:
+                content = getattr(generation, "message", None)
+            texts.append(_content_text(content))
+        return self.parse("\n".join(texts))
+
+    @property
+    def _type(self) -> str:
+        return "netsec_pydantic_json"
 
 
 class StructuredTextRunnable:

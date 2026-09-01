@@ -216,6 +216,86 @@ class KnowledgeCatalogStore:
             top_n=top_n,
         )
 
+    def search_with_rag(
+        self,
+        query: KnowledgeQuery,
+        *,
+        skip_query_rewrite: bool = True,
+        skip_reranker: bool = True,
+        query_embedding_timeout_seconds: float = 4.0,
+        bounded_candidates_only: bool = True,
+        reranker: KnowledgeReranker | None = None,
+        top_n: int | None = None,
+    ) -> KnowledgeSearchResponse:
+        """Search through the authoritative backend, then finalize ranking
+        through the LangChain RAG retriever.
+
+        This is the actual Agent-facing RAG entry point. It intentionally keeps
+        the existing ``KnowledgeSearchResponse`` contract so the Web knowledge
+        console, Agent context assembly and graph endpoints are unchanged.
+        The LangChain retriever is used for final ordering/filtering, not as a
+        second data source.
+        """
+
+        response = self.search(
+            query,
+            skip_query_rewrite=skip_query_rewrite,
+            skip_reranker=skip_reranker,
+            query_embedding_timeout_seconds=query_embedding_timeout_seconds,
+            bounded_candidates_only=bounded_candidates_only,
+        )
+        if not response.hits:
+            return response
+
+        resolved_top_n = max(1, int(top_n or query.max_results or len(response.hits)))
+
+        def search_for_rag(inner_query: KnowledgeQuery) -> KnowledgeSearchResponse:
+            return self.search(
+                inner_query,
+                skip_query_rewrite=skip_query_rewrite,
+                skip_reranker=skip_reranker,
+                query_embedding_timeout_seconds=query_embedding_timeout_seconds,
+                bounded_candidates_only=bounded_candidates_only,
+            )
+
+        retriever = build_knowledge_rag_retriever(
+            search=search_for_rag,
+            reranker=reranker if not skip_reranker else None,
+            top_n=resolved_top_n,
+        )
+        try:
+            documents = list(retriever.invoke(query.query))
+        except Exception:  # noqa: BLE001 - RAG ordering is an enhancement, never a hard dependency.
+            return response
+
+        hit_by_key = {
+            (hit.source.source_id, hit.source.version, hit.chunk.chunk_id): hit
+            for hit in response.hits
+        }
+        reordered: list[Any] = []
+        seen: set[tuple[str, str, str]] = set()
+        for document in documents:
+            metadata = document.metadata or {}
+            key = (
+                str(metadata.get("source_id") or ""),
+                str(metadata.get("version") or ""),
+                str(metadata.get("chunk_id") or ""),
+            )
+            hit = hit_by_key.get(key)
+            if hit is None or key in seen:
+                continue
+            seen.add(key)
+            reordered.append(hit)
+        if not reordered:
+            return response
+
+        trace = response.retrieval.model_copy(
+            update={
+                "notes": tuple(dict.fromkeys((*response.retrieval.notes, "rag_pipeline_final_ranking"))),
+            }
+        )
+        return KnowledgeSearchResponse(query=query, hits=tuple(reordered), retrieval=trace)
+
     def load_source(self, source_id: str) -> KnowledgeSourceDocumentResponse:
         source, chunks = self.registry.find_source(source_id, statuses=(KnowledgeStatus.ACTIVE,))
         if source.ttl_state() == "expired":

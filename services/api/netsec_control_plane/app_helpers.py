@@ -55,7 +55,6 @@ from agent.core.prompt_guard import detect_prompt_injection
 
 from agent.llm.factory import build_provider
 
-from agent.llm.litellm_provider import litellm_api_base, litellm_custom_provider, litellm_model_name
 
 from netsec_agent_framework import (
     AgentContextAssemblyOutput,
@@ -4514,7 +4513,7 @@ def _search_agent_knowledge(
         # and is already rich enough for hybrid retrieval.  Skipping the
         # synchronous LLM rewrite keeps context assembly fast and reliable;
         # interactive /knowledge/search still uses the rewrite pipeline.
-        catalog_hits = knowledge_catalog_store.search(
+        catalog_hits = knowledge_catalog_store.search_with_rag(
             query,
             skip_query_rewrite=True,
             # Bootstrap context should be available before the first model
@@ -10425,6 +10424,41 @@ def _runtime_secret_fingerprint(value: str | None) -> str:
         return ""
     return hashlib.sha256(secret.encode("utf-8", errors="replace")).hexdigest()
 
+class _AgentLlmLangChainChatModel:
+    """Adapter that exposes the first-party Agent LLM provider as a LangChain model.
+
+    Knowledge RAG chains use ``prompt | chat_model | output_parser``. This
+    class satisfies the small chat-model protocol while delegating to the same
+    ``agent.llm.factory`` provider used by the Agent loop, so there is only one
+    model-calling implementation in the system.
+    """
+
+    def __init__(self, provider: Any, *, temperature: float = 0.0) -> None:
+        self.provider = provider
+        self.temperature = temperature
+
+    def invoke(self, prompt_value: Any) -> Any:
+        messages = [self._message(item) for item in getattr(prompt_value, "messages", ())]
+        result = self.provider.chat(
+            messages=messages,
+            tools=None,
+            temperature=self.temperature,
+            tool_choice="auto",
+        )
+        from langchain_core.messages import AIMessage
+
+        return AIMessage(
+            content=str(result.message.get("content") or ""),
+            usage_metadata={str(key): int(value) for key, value in result.usage.items() if isinstance(value, int)},
+        )
+
+    @staticmethod
+    def _message(item: Any) -> dict[str, Any]:
+        role = str(getattr(item, "type", "human") or "human")
+        content = getattr(item, "content", "")
+        return {"role": role, "content": content}
+
+
 def _build_knowledge_langchain_chat_model(
     status: Any,
     *,
@@ -10432,26 +10466,22 @@ def _build_knowledge_langchain_chat_model(
     max_output_tokens: int | None = None,
     request_timeout: float | None = None,
 ) -> Any:
-    """Create the knowledge RAG-only LangChain/LiteLLM chat model.
+    """Create the knowledge RAG LangChain model backed by the Agent LLM provider."""
 
-    This is the sole LangChain chat-model adapter in the control plane. It
-    serves query-rewrite and graph-extraction runnables in the knowledge
-    service only; the main agent loop keeps using the first-party
-    ``agent.llm.factory`` provider.
-    """
-
-    from langchain_litellm import ChatLiteLLM
-
-    api_key = environ.get(str(status.auth_env or "")) if status.auth_env else None
-    return ChatLiteLLM(
-        model=litellm_model_name(status.provider, status.model),
-        api_key=api_key,
-        api_base=litellm_api_base(status.base_url, status.api_path),
-        custom_llm_provider=litellm_custom_provider(status.provider),
+    config = LLMConfig(
+        provider=str(status.provider or ""),
+        base_url=str(status.base_url or ""),
+        api_path=str(status.api_path or ""),
+        model=str(status.model or ""),
+        auth_env=str(status.auth_env or ""),
+        backend=str(status.resolved_backend or status.backend or "auto"),
+        max_output_tokens=int(max_output_tokens or status.max_output_tokens or 2048),
+        timeout_seconds=float(request_timeout or 45.0),
+    )
+    provider = build_provider(config)
+    return _AgentLlmLangChainChatModel(
+        provider,
         temperature=float(status.temperature if status.temperature is not None else 0.0),
-        max_tokens=int(max_output_tokens or status.max_output_tokens or 2048),
-        request_timeout=float(request_timeout or 45.0),
-        max_retries=2,
     )
 
 def _require_knowledge_document_service(

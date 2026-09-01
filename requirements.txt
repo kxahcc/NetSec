@@ -28,7 +28,6 @@ langchain-experimental>=0.4.0
 tree-sitter-language-pack>=0.10.0
 boto3>=1.37.0
 langchain-core>=1.2.0
-langchain-litellm>=0.7.0
 langgraph>=1.1.0
 langgraph-checkpoint-sqlite>=3.0.0
 langgraph-checkpoint-postgres>=3.0.0
