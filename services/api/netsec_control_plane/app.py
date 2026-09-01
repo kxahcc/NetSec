@@ -11101,7 +11101,7 @@ def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> 
                                 "assessed_asset_count": len(assessed_asset_ids),
                                 "failed_command_count": len(probe_run.command_failures),
                                 "assessed_total": len(assessment.asset_ids),
-                                "remaining_unmeasured_count": _unmeasured_web_asset_count(),
+                                "remaining_unmeasured_count": _unmeasured_web_asset_count(engagement_id, runtime),
                             },
                         )
                     except Exception:  # noqa: BLE001 - progress events are best-effort.
@@ -11148,7 +11148,7 @@ def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> 
                     "chunk_error_count": len(chunk_errors),
                     "chunk_errors": chunk_errors[:8],
                     "assessment_event_id": last_event_id,
-                    "remaining_unmeasured_count": _unmeasured_web_asset_count(),
+                    "remaining_unmeasured_count": _unmeasured_web_asset_count(engagement_id, runtime),
                 },
             )
         finally:
@@ -11159,10 +11159,13 @@ def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> 
         # least converged the state); ask the authoritative graph to
         # re-evaluate the node so Stage 1 can continue to summary/handoff.
         _schedule_graph_continuation(
+            engagement_id,
+            actor,
+            runtime,
             "continue authoritative graph after deterministic Web surface coverage"
         )
-        if _has_unmeasured_web_assets():
-            _schedule_web_surface_retry()
+        if _has_unmeasured_web_assets(engagement_id, runtime):
+            _schedule_web_surface_retry(engagement_id, actor, runtime)
     except Exception as exc:  # noqa: BLE001 - best-effort safety net.
         # Roll back any in-flight marks so the next pass retries instead
         # of skipping the whole batch in-process forever.
@@ -11192,10 +11195,13 @@ def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> 
         except Exception:  # noqa: BLE001 - never raise from a bootstrap.
             return
         _schedule_graph_continuation(
+            engagement_id,
+            actor,
+            runtime,
             "retry authoritative graph after deterministic Web surface bootstrap failure"
         )
-        if _has_unmeasured_web_assets():
-            _schedule_web_surface_retry()
+        if _has_unmeasured_web_assets(engagement_id, runtime):
+            _schedule_web_surface_retry(engagement_id, actor, runtime)
 
 
 def _bootstrap_web_surface_probe(engagement_id: str, actor: str, *, runtime) -> None:
