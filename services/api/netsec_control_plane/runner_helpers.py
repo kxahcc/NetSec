@@ -3962,36 +3962,33 @@ def _key_facts_for_output(output: ToolOutput, *, tool_id: str) -> list[dict[str,
     return facts
 def _failure_category_for_output(output: ToolOutput) -> str | None:
     status = str(output.status or "").lower()
-    if status in {"success", "ok", "dry_run"}:
-        return None
-    if status == "waiting_agent":
-        return "agent_wait"
-    if status == "repeated_failure_suppressed":
-        return "repeated_failure_suppressed"
-    if status == "repeated_read_suppressed":
-        return "repeated_read_suppressed"
-    if status == "read_budget_suppressed":
-        return "read_budget_suppressed"
-    if status == "not_implemented":
-        return "capability_not_implemented"
+    status_categories = {
+        "success": None,
+        "ok": None,
+        "dry_run": None,
+        "waiting_agent": "agent_wait",
+        "repeated_failure_suppressed": "repeated_failure_suppressed",
+        "repeated_read_suppressed": "repeated_read_suppressed",
+        "read_budget_suppressed": "read_budget_suppressed",
+        "not_implemented": "capability_not_implemented",
+    }
+    if status in status_categories:
+        return status_categories[status]
     text = f"{output.stderr}\n{output.stdout}\n{output.summary}".lower()
-    if "external_mcp_server_offline" in text:
-        return "external_mcp_server_offline"
-    if status == "invalid_arguments" or "missing required argument" in text or "invalid tool arguments" in text:
-        # Argument/schema rejections are model-side misuse, not a missing local
-        # dependency.  They must be checked before the generic "missing" rule,
-        # which would otherwise classify them as dependency_missing.
+    rules = (
+        (("external_mcp_server_offline",), "external_mcp_server_offline"),
+        (("missing required argument", "invalid tool arguments"), "tool_misuse"),
+        (("missing", "not found"), "dependency_missing"),
+        (("scope", "policy", "blocked"), "policy_blocked"),
+        (("sudo: a terminal is required", "a password is required", "sudo: a password is required"), "sudo_password_required"),
+        (("timeout",), "timeout"),
+        (("argument", "schema"), "tool_misuse"),
+    )
+    if status == "invalid_arguments":
         return "tool_misuse"
-    if "missing" in text or "not found" in text:
-        return "dependency_missing"
-    if "scope" in text or "policy" in text or "blocked" in text:
-        return "policy_blocked"
-    if "sudo: a terminal is required" in text or "a password is required" in text or "sudo: a password is required" in text:
-        return "sudo_password_required"
-    if "timeout" in text:
-        return "timeout"
-    if "argument" in text or "schema" in text:
-        return "tool_misuse"
+    for tokens, category in rules:
+        if any(token in text for token in tokens):
+            return category
     return "execution_error"
 def _tool_result_is_error(result: Any) -> bool:
     raw = getattr(result, "raw", None)

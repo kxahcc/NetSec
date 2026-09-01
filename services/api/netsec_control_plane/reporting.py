@@ -2682,24 +2682,19 @@ def _localized_workflow_action(value: str, response_language: ResponseLanguage) 
     if response_language != "zh-CN":
         return value
     normalized = value.strip().lower()
-    if "start prepared host runs" in normalized:
-        return "Host Mission 已进入调度队列，Agent Runtime 将自动激活并推进。"
-    if "keep prepared host missions scheduled" in normalized:
-        return "Host Mission 已进入调度队列，Agent Runtime 将自动激活并推进。"
-    if "monitor host runs" in normalized:
-        return "监控 Host run、审计事件和目标绑定证据。"
-    if "configure the model provider" in normalized:
-        return "配置模型供应商和 API Key 后再开始真实 Host Agent 执行。"
-    if "ownership/risk" in normalized or "approve in-scope assets" in normalized:
-        return "复核资产归属与风险标记，并批准范围内资产或拒绝范围外资产。"
-    if "web surface probe" in normalized:
-        return "对尚未覆盖的已批准 Web/域名资产执行 Web 攻击面探测。"
-    if "preview handoff" in normalized:
-        return "预览交接包并核对 Scope、模型与命令，再准备隔离的 Host Agent run。"
-    if "passive discovery" in normalized or "ingest candidate assets" in normalized:
-        return "在授权根范围内执行被动发现或导入候选资产。"
-    if "web security candidates" in normalized:
-        return "复核 Web 安全候选，并选择与技术栈和漏洞族匹配的 Skills。"
+    translations = (
+        (("start prepared host runs", "keep prepared host missions scheduled"), "Host Mission 已进入调度队列，Agent Runtime 将自动激活并推进。"),
+        (("monitor host runs",), "监控 Host run、审计事件和目标绑定证据。"),
+        (("configure the model provider",), "配置模型供应商和 API Key 后再开始真实 Host Agent 执行。"),
+        (("ownership/risk", "approve in-scope assets"), "复核资产归属与风险标记，并批准范围内资产或拒绝范围外资产。"),
+        (("web surface probe",), "对尚未覆盖的已批准 Web/域名资产执行 Web 攻击面探测。"),
+        (("preview handoff",), "预览交接包并核对 Scope、模型与命令，再准备隔离的 Host Agent run。"),
+        (("passive discovery", "ingest candidate assets"), "在授权根范围内执行被动发现或导入候选资产。"),
+        (("web security candidates",), "复核 Web 安全候选，并选择与技术栈和漏洞族匹配的 Skills。"),
+    )
+    for tokens, translated in translations:
+        if any(token in normalized for token in tokens):
+            return translated
     return value
 
 
