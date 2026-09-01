@@ -14493,98 +14493,6 @@ def _dispatch_single_runtime_task(
     )
 
 
-def _run_host_stage_framework_handler(
-    engagement_id: str,
-    run_id: str,
-    request: Any,
-    runtime: Any,
-    current_state: Any,
-    node_id: str,
-):
-    def handler(state: dict[str, Any]) -> dict[str, Any]:
-        projected = _host_stage_state_from_langgraph_state(state, base=current_state)
-        effective_gate_ids = set(request.approved_gate_ids)
-        interrupt_spec = _host_stage_interrupt_spec(
-            node_id=node_id,
-            state=projected,
-            approved_gate_ids=effective_gate_ids,
-        )
-        if interrupt_spec is not None and projected.risk_mode == "open_mode":
-            # Fully-open mode: Host Human Gates are auto-approved with an
-            # audited decision, matching the global graph semantics.
-            runtime.active_store.append_event(
-                engagement_id,
-                event_type="agent_framework.gate_auto_approved",
-                actor=request.actor_id,
-                run_id=run_id,
-                mission_id=projected.mission_id,
-                conversation_id=projected.conversation_id,
-                graph_run_id=projected.graph_run_id,
-                payload={
-                    "schema_version": "netsec.agent_framework_gate_approval/1",
-                    "decision": "approve",
-                    "reason": "open_mode autonomous Host gate approval",
-                    "interrupt_ids": [str(interrupt_spec.get("interrupt_id") or "")],
-                    "node_id": node_id,
-                    "checkpoint_id": "",
-                    "actor_id": request.actor_id,
-                },
-            )
-            effective_gate_ids.update(
-                {
-                    str(interrupt_spec.get("gate_type") or ""),
-                    str(interrupt_spec.get("interrupt_id") or ""),
-                    node_id,
-                }
-            )
-            interrupt_spec = None
-        if interrupt_spec is not None:
-            from langgraph.types import interrupt
-
-            decision = interrupt(interrupt_spec)
-            if isinstance(decision, dict):
-                decision_value = str(decision.get("decision") or "approve")
-                if decision_value in {"reject", "cancel"}:
-                    return {
-                        "phase": node_id,
-                        "status": "blocked",
-                        "pending_gate_ids": [],
-                        "blockers": [*projected.blockers, f"operator_{decision_value}:{node_id}"],
-                        "next_action": str(
-                            decision.get("reason") or "Operator rejected the proposed Host graph action."
-                        ),
-                    }
-                effective_gate_ids.update(
-                    {
-                        str(interrupt_spec.get("gate_type") or ""),
-                        str(interrupt_spec.get("interrupt_id") or ""),
-                        node_id,
-                    }
-                )
-        node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
-        node_context = _build_runtime_task_agent_context(engagement_id, node_task, runtime=runtime) if node_task else None
-        execution = _evaluate_host_stage_node(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            node_id=node_id,
-            actor_id=request.actor_id,
-            reason=request.reason,
-            stage_state=projected,
-            context_fingerprint=(
-                node_context.context_fingerprint
-                if node_context is not None
-                else projected.metadata.get("context_fingerprint", "")
-            ),
-            approved_gate_ids=tuple(item for item in effective_gate_ids if item),
-            agent_context=node_context, runtime=runtime
-        )
-        handler_results.append((node_id, execution))
-        patch = _host_stage_execution_patch(projected, node_id=node_id, execution=execution)
-        return patch
-
-    return handler
-
-
 def _run_host_stage_framework(
     *,
     engagement_id: str,
@@ -14760,14 +14668,89 @@ def _run_host_stage_framework(
     execution_events: list[AgentEvent] = []
     handler_results: list[tuple[str, AgentRuntimeDispatchExecution]] = []
 
-    _handler = partial(
-        _run_host_stage_framework_handler,
-        engagement_id,
-        run_id,
-        request,
-        runtime,
-        current_state,
-    )
+    def _handler(node_id: str):
+        def handler(state: dict[str, Any]) -> dict[str, Any]:
+            projected = _host_stage_state_from_langgraph_state(state, base=current_state)
+            effective_gate_ids = set(request.approved_gate_ids)
+            interrupt_spec = _host_stage_interrupt_spec(
+                node_id=node_id,
+                state=projected,
+                approved_gate_ids=effective_gate_ids,
+            )
+            if interrupt_spec is not None and projected.risk_mode == "open_mode":
+                # Fully-open mode: Host Human Gates are auto-approved with an
+                # audited decision, matching the global graph semantics.
+                runtime.active_store.append_event(
+                    engagement_id,
+                    event_type="agent_framework.gate_auto_approved",
+                    actor=request.actor_id,
+                    run_id=run_id,
+                    mission_id=projected.mission_id,
+                    conversation_id=projected.conversation_id,
+                    graph_run_id=projected.graph_run_id,
+                    payload={
+                        "schema_version": "netsec.agent_framework_gate_approval/1",
+                        "decision": "approve",
+                        "reason": "open_mode autonomous Host gate approval",
+                        "interrupt_ids": [str(interrupt_spec.get("interrupt_id") or "")],
+                        "node_id": node_id,
+                        "checkpoint_id": "",
+                        "actor_id": request.actor_id,
+                    },
+                )
+                effective_gate_ids.update(
+                    {
+                        str(interrupt_spec.get("gate_type") or ""),
+                        str(interrupt_spec.get("interrupt_id") or ""),
+                        node_id,
+                    }
+                )
+                interrupt_spec = None
+            if interrupt_spec is not None:
+                from langgraph.types import interrupt
+
+                decision = interrupt(interrupt_spec)
+                if isinstance(decision, dict):
+                    decision_value = str(decision.get("decision") or "approve")
+                    if decision_value in {"reject", "cancel"}:
+                        return {
+                            "phase": node_id,
+                            "status": "blocked",
+                            "pending_gate_ids": [],
+                            "blockers": [*projected.blockers, f"operator_{decision_value}:{node_id}"],
+                            "next_action": str(
+                                decision.get("reason") or "Operator rejected the proposed Host graph action."
+                            ),
+                        }
+                    effective_gate_ids.update(
+                        {
+                            str(interrupt_spec.get("gate_type") or ""),
+                            str(interrupt_spec.get("interrupt_id") or ""),
+                            node_id,
+                        }
+                    )
+            node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
+            node_context = _build_runtime_task_agent_context(engagement_id, node_task, runtime=runtime) if node_task else None
+            execution = _evaluate_host_stage_node(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=request.actor_id,
+                reason=request.reason,
+                stage_state=projected,
+                context_fingerprint=(
+                    node_context.context_fingerprint
+                    if node_context is not None
+                    else projected.metadata.get("context_fingerprint", "")
+                ),
+                approved_gate_ids=tuple(item for item in effective_gate_ids if item),
+                agent_context=node_context, runtime=runtime
+            )
+            handler_results.append((node_id, execution))
+            patch = _host_stage_execution_patch(projected, node_id=node_id, execution=execution)
+            return patch
+
+        return handler
 
     try:
         compiled_graph = compile_host_pentest_langgraph(
