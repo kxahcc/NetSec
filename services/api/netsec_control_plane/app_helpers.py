@@ -10833,13 +10833,7 @@ def _agent_is_descendant(graph: AgentGraphSnapshot, ancestor_id: str, agent_id: 
         current = next((item for item in graph.agents if item.agent_id == current.parent_id), None)
     return False
 
-def _engagement_run_analytics_payload(
-    events: tuple[AgentEvent, ...],
-    *,
-    stage: str = "all",
-) -> dict[str, Any]:
-    """Aggregate per-worker-kind runtime cost/progress from durable events."""
-
+def _analytics_task_rows(events: tuple[AgentEvent, ...]) -> dict[str, dict[str, Any]]:
     tasks: dict[str, dict[str, Any]] = {}
     for event in events:
         payload = event.payload if isinstance(event.payload, dict) else {}
@@ -10888,6 +10882,10 @@ def _engagement_run_analytics_payload(
                 tuple(payload.get("blockers") or ())
             )
 
+    return tasks
+
+
+def _analytics_by_worker_kind(events: tuple[AgentEvent, ...], tasks: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     by_kind: dict[str, dict[str, Any]] = {}
     for row in tasks.values():
         kind = str(row.get("worker_kind") or "unknown")
@@ -10990,6 +10988,10 @@ def _engagement_run_analytics_payload(
         if cached_total + uncached_total > 0:
             bucket["cache_hit_rate"] = round(cached_total / (cached_total + uncached_total), 4)
 
+    return by_kind
+
+
+def _analytics_by_stage(by_kind: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     stage_groups = {
         "stage1_asm": {
             "passive_recon",
@@ -11032,6 +11034,10 @@ def _engagement_run_analytics_payload(
         if bucket["task_count"]:
             by_stage.append(bucket)
 
+    return by_stage
+
+
+def _analytics_totals(tasks: dict[str, dict[str, Any]], by_kind: dict[str, dict[str, Any]]) -> dict[str, Any]:
     totals: dict[str, Any] = {
         "task_count": len(tasks),
         "completed": 0,
@@ -11047,6 +11053,10 @@ def _engagement_run_analytics_payload(
         for key in ("completed", "failed", "blocked", "tool_call_count", "total_tokens", "latency_ms", "envelope_count", "blocker_count"):
             totals[key] += int(bucket.get(key) or 0)
 
+    return totals
+
+
+def _analytics_llm_usage(events: tuple[AgentEvent, ...], stage: str) -> dict[str, Any]:
     model_totals: dict[str, Any] = {
         "model_call_count": 0,
         "completed_calls": 0,
@@ -11222,6 +11232,17 @@ def _engagement_run_analytics_payload(
         uncached_total = int(bucket.get("uncached_prompt_tokens") or 0)
         if cached_total + uncached_total > 0:
             bucket["cache_hit_rate"] = round(cached_total / (cached_total + uncached_total), 4)
+    return {
+        **model_totals,
+        "by_provider": sorted(by_provider.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
+        "by_worker_kind": sorted(by_llm_worker_kind.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
+        "by_model": sorted(by_model.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
+        "by_day": sorted(by_day.values(), key=lambda row: str(row.get("period") or "")),
+        "by_hour": sorted(by_hour.values(), key=lambda row: str(row.get("period") or "")),
+    }
+
+
+def _analytics_tool_costs(events: tuple[AgentEvent, ...], tasks: dict[str, dict[str, Any]], stage: str) -> list[dict[str, Any]]:
     tool_costs: dict[str, dict[str, Any]] = {}
     for event in events:
         if not str(event.event_type or "").startswith(
@@ -11267,21 +11288,25 @@ def _engagement_run_analytics_payload(
     for row in tool_costs.values():
         row["avg_duration_ms"] = round(row["total_duration_ms"] / max(1, row["call_count"]), 1)
         row["success_rate"] = round(row["completed"] / max(1, row["call_count"]), 3)
+    return sorted(tool_costs.values(), key=lambda row: -int(row.get("total_duration_ms") or 0))
+
+
+def _engagement_run_analytics_payload(
+    events: tuple[AgentEvent, ...],
+    *,
+    stage: str = "all",
+) -> dict[str, Any]:
+    """Aggregate per-worker-kind runtime cost/progress from durable events."""
+    tasks = _analytics_task_rows(events)
+    by_kind = _analytics_by_worker_kind(events, tasks)
     return {
         "schema_version": "netsec.run_analytics/1",
         "task_count": len(tasks),
         "by_worker_kind": sorted(by_kind.values(), key=lambda row: -int(row.get("task_count") or 0)),
-        "by_stage": by_stage,
-        "totals": totals,
-        "llm_usage": {
-            **model_totals,
-            "by_provider": sorted(by_provider.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
-            "by_worker_kind": sorted(by_llm_worker_kind.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
-            "by_model": sorted(by_model.values(), key=lambda row: -int(row.get("total_tokens") or 0)),
-            "by_day": sorted(by_day.values(), key=lambda row: str(row.get("period") or "")),
-            "by_hour": sorted(by_hour.values(), key=lambda row: str(row.get("period") or "")),
-        },
-        "tool_costs": sorted(tool_costs.values(), key=lambda row: -int(row.get("total_duration_ms") or 0)),
+        "by_stage": _analytics_by_stage(by_kind),
+        "totals": _analytics_totals(tasks, by_kind),
+        "llm_usage": _analytics_llm_usage(events, stage),
+        "tool_costs": _analytics_tool_costs(events, tasks, stage),
     }
 
 _passive_discovery_bootstrap_lock = threading.Lock()
