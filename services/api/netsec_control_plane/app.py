@@ -23,7 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from agent.core.config import apply_network_context_environment, apply_runtime_environment, load_app_config
+from agent.core.config import apply_network_context_environment, load_app_config
 from agent.core.models import LLMConfig
 from agent.llm.factory import build_provider
 
@@ -865,28 +865,6 @@ AgentRuntimeSessionCockpitResponse.model_rebuild()
 
 
 
-
-def _env_true(value: str | None) -> bool:
-    return str(value or "").strip().lower() in {"1", "true", "yes", "on", "enabled"}
-
-
-def _env_false(value: str | None) -> bool:
-    return str(value or "").strip().lower() in {"0", "false", "no", "off", "disabled"}
-
-
-def _host_agent_environment(model_config_store: LocalModelConfigStore, *, runtime_config_path: str) -> dict[str, str]:
-    env: dict[str, str] = {}
-    try:
-        config = load_app_config(runtime_config_path)
-        apply_runtime_environment(config)
-    except (FileNotFoundError, ValueError):
-        pass
-    for key in HOST_AGENT_INTEGRATION_ENV_KEYS:
-        value = os.environ.get(key)
-        if value not in (None, ""):
-            env[key] = value
-    env.update(model_config_store.secret_environment())
-    return env
 
 
 
@@ -8091,83 +8069,6 @@ def create_app(
     def _json_dumps_readable(payload: dict[str, Any]) -> str:
         return json.dumps(payload, ensure_ascii=False, indent=1, default=str)
 
-    def _report_writer_llm_json(provider: Any, prompt: dict[str, Any]) -> dict[str, Any]:
-        import json as _json
-        messages = [
-            {
-                "role": "system",
-                "content": (
-                    "You are the report-writing Agent of a security assessment platform. "
-                    "Return ONLY a compact JSON object matching the requested schema. "
-                    "Use only the supplied facts and evidence ids. Never invent findings, "
-                    "severities, PoCs, evidence or metrics."
-                ),
-            },
-            {"role": "user", "content": _json.dumps(prompt, ensure_ascii=False)[:14000]},
-        ]
-        result = provider.chat(messages, temperature=0.2)
-        text = str((result.message or {}).get("content") or "").strip()
-        start = text.find("{")
-        end = text.rfind("}")
-        if start < 0 or end <= start:
-            raise ValueError("report writer returned no JSON object")
-        parsed = _json.loads(text[start : end + 1])
-        if not isinstance(parsed, dict):
-            raise ValueError("report writer JSON is not an object")
-        return parsed
-
-    def _apply_report_writer_results(
-        report: EngagementReportResponse,
-        generated: dict[str, Any],
-        dossier: dict[str, Any],
-    ) -> EngagementReportResponse:
-        from netsec_control_plane.reporting import apply_report_narrative
-        narrative = str(generated.get("vulnerability_overview") or generated.get("executive_summary") or "").strip()
-        updated = apply_report_narrative(report, narrative) if narrative else report
-        by_id = {str(item.get("finding_id") or ""): item for item in dossier["findings"]}
-        sections = list(updated.sections)
-        for index, section in enumerate(sections):
-            if section.section_id != "vulnerability_findings":
-                continue
-            items = list(section.items)
-            enriched = []
-            for item in items:
-                finding_id = str(item.get("finding_id") or "")
-                source = by_id.get(finding_id, {})
-                llm_row = next(
-                    (row for row in generated.get("findings", []) if str(row.get("finding_id") or "") == finding_id),
-                    {},
-                )
-                enriched.append(
-                    {
-                        **item,
-                        "description": str(
-                            llm_row.get("description")
-                            or source.get("description")
-                            or item.get("description")
-                            or ""
-                        ),
-                        "impact": str(llm_row.get("impact") or item.get("impact") or ""),
-                        "poc": str(llm_row.get("poc") or source.get("poc") or item.get("poc") or ""),
-                        "repro": str(llm_row.get("repro") or source.get("repro") or item.get("repro") or ""),
-                        "remediation": str(
-                            llm_row.get("remediation")
-                            or item.get("remediation")
-                            or ""
-                        ),
-                    }
-                )
-            sections[index] = section.model_copy(update={"items": tuple(enriched)})
-        return updated.model_copy(update={"sections": tuple(sections)})
-
-    def _apply_report_writer_audit(
-        report: EngagementReportResponse,
-        generated: dict[str, Any],
-    ) -> EngagementReportResponse:
-        from netsec_control_plane.reporting import apply_report_narrative
-        narrative = str(generated.get("process_overview") or generated.get("overview") or "").strip()
-        return apply_report_narrative(report, narrative) if narrative else report
-
     def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system") -> None:
         """Auto-maintain report drafts when a stage completes.
 
@@ -13662,11 +13563,6 @@ def create_app(
     def _asset_if_approved(engagement_id: str, asset_id: str) -> Asset | None:
         asset = active_store.get_asset(engagement_id, asset_id)
         return asset if asset.status is AssetStatus.APPROVED else None
-
-    def _assets_for_task(engagement_id: str, task: AgentRuntimeTask) -> tuple[Asset, ...]:
-        if task.target_asset_ids:
-            return tuple(active_store.get_asset(engagement_id, asset_id) for asset_id in task.target_asset_ids)
-        return active_store.list_assets(engagement_id)
 
     def _ensure_host_mission_control_records(record: HostRunRecord, *, actor_id: str) -> tuple[AgentEvent, ...]:
         engagement_id = record.engagement_id
@@ -19245,8 +19141,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
-
 
 
 
