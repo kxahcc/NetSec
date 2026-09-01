@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -26,8 +25,6 @@ from .retrieval import (
     KnowledgeSearchDocument,
     retrieve_with_diagnostics,
 )
-
-TOKEN_PATTERN = re.compile(r"[a-z0-9][a-z0-9_.:/-]{1,80}", re.IGNORECASE)
 
 # Parsing and structure-aware chunking of the full corpus (CyberStrike
 # bundles are ~2500 entries) takes seconds per file set.  Sources are
@@ -139,10 +136,6 @@ class KnowledgeRegistry:
                 seen_source_ids.add(source.source_id)
         return tuple(loaded)
 
-    def _load_all(self) -> tuple[tuple[KnowledgeSource, tuple[KnowledgeChunk, ...]], ...]:
-        return self.iter_documents()
-
-
 def default_knowledge_root() -> Path:
     return Path(__file__).resolve().parents[3] / "knowledge"
 
@@ -229,73 +222,6 @@ def _parse_datetime(value: str) -> datetime:
 
 def _chunks_for_source(source: KnowledgeSource, body: str) -> tuple[KnowledgeChunk, ...]:
     return chunk_knowledge_markdown(source, body)
-
-
-def _score_source(source: KnowledgeSource, query: KnowledgeQuery) -> tuple[int, list[str]]:
-    score = 0
-    reasons: list[str] = []
-    score += _score_overlap("technology", source.applies_to.technologies, query.technologies, reasons, weight=5)
-    score += _score_overlap("service", source.applies_to.services, query.services, reasons, weight=5)
-    score += _score_overlap(
-        "vulnerability_family",
-        source.applies_to.vulnerability_families,
-        query.vulnerability_families,
-        reasons,
-        weight=6,
-    )
-    score += _score_overlap("asset_type", source.applies_to.asset_types, query.asset_types, reasons, weight=3)
-    score += _score_overlap("stage", source.applies_to.stages, query.stages, reasons, weight=4)
-    score += _score_overlap("tag", source.tags, query.tags, reasons, weight=2)
-    return score, reasons
-
-
-def _score_chunk(source: KnowledgeSource, chunk: KnowledgeChunk, query: KnowledgeQuery) -> tuple[int, list[str]]:
-    tokens = _query_tokens(query.query)
-    if not tokens:
-        return (1, ["active_source"]) if not _query_has_filters(query) else (0, [])
-    haystack = _query_tokens(f"{source.title} {source.summary} {' '.join(source.tags)} {chunk.title} {chunk.text}")
-    overlap = sorted(tokens & haystack)
-    if not overlap:
-        return 0, []
-    title_haystack = _query_tokens(f"{source.title} {chunk.title}")
-    title_overlap = tokens & title_haystack
-    score = len(overlap) * 2 + len(title_overlap) * 3
-    return score, [f"query:{token}" for token in overlap[:8]]
-
-
-def _score_overlap(
-    label: str,
-    source_values: tuple[str, ...],
-    query_values: tuple[str, ...],
-    reasons: list[str],
-    *,
-    weight: int,
-) -> int:
-    overlap = sorted(set(source_values) & set(query_values))
-    reasons.extend(f"{label}:{value}" for value in overlap)
-    return len(overlap) * weight
-
-
-def _query_tokens(value: str) -> set[str]:
-    return {
-        match.group(0).lower().strip(".,;:!?()[]{}\"'`")
-        for match in TOKEN_PATTERN.finditer(value)
-        if match.group(0).strip(".,;:!?()[]{}\"'`")
-    }
-
-
-def _query_has_filters(query: KnowledgeQuery) -> bool:
-    return any(
-        (
-            query.technologies,
-            query.services,
-            query.vulnerability_families,
-            query.asset_types,
-            query.stages,
-            query.tags,
-            query.source_types,
-        )
-    )
 
 
 def _citation(source: KnowledgeSource, chunk: KnowledgeChunk, *, ttl_state: str) -> KnowledgeCitation:
