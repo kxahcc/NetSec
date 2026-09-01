@@ -3338,6 +3338,112 @@ def _agent_context_skills(
     return available_skill_catalog, skill_catalog_total, forced_skills, stale_skill_warnings
 
 
+def _agent_context_knowledge(
+    effective_request: AgentContextRequest,
+    agent_role: str,
+    target_assets: tuple[Asset, ...],
+    assessment: WebAssessmentResponse | None,
+    host_run: HostRunRecord | None,
+    flow_state: Any,
+    engagement_id: str,
+    enable_knowledge: bool,
+    events: tuple[AgentEvent, ...],
+    knowledge_registry: KnowledgeRegistry,
+    knowledge_sql_store: KnowledgeSqlCatalogStore | None,
+    knowledge_embedding_provider: Any | None,
+    knowledge_catalog_store: KnowledgeCatalogStore | None,
+    mission_id: str,
+    conversation_id: str,
+) -> tuple[str, tuple[Any, ...], str]:
+    knowledge_query = _build_agent_knowledge_query(
+        effective_request,
+        agent_role=agent_role,
+        target_assets=target_assets,
+        assessment=assessment,
+        host_run=host_run,
+        flow_state=flow_state,
+    )
+    knowledge_bootstrap_warning = ""
+    knowledge_hits: tuple[Any, ...] = ()
+    knowledge_cache_key = hashlib.sha256(
+        json.dumps(
+            {
+                "engagement_id": engagement_id,
+                "agent_role": agent_role,
+                "current_phase": flow_state.current_phase,
+                "request": effective_request.model_dump(mode="json"),
+                "enable_knowledge": enable_knowledge,
+                "event_count": len(events),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            default=str,
+        ).encode("utf-8")
+    ).hexdigest()
+    with _knowledge_bootstrap_cache_lock:
+        cached_knowledge = _knowledge_bootstrap_cache.get(knowledge_cache_key)
+        if (
+            cached_knowledge is not None
+            and time.monotonic() - cached_knowledge[0] <= _KNOWLEDGE_BOOTSTRAP_CACHE_MAX_AGE_SECONDS
+        ):
+            knowledge_hits = cached_knowledge[1]
+    if enable_knowledge and not knowledge_hits and cached_knowledge is None:
+        knowledge_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-context-knowledge")
+        knowledge_future = knowledge_executor.submit(
+            _search_agent_knowledge,
+            knowledge_query,
+            knowledge_registry=knowledge_registry,
+            knowledge_sql_store=knowledge_sql_store,
+            knowledge_embedding_provider=knowledge_embedding_provider,
+            knowledge_catalog_store=knowledge_catalog_store,
+        )
+        try:
+            knowledge_hits = knowledge_future.result(timeout=8.0)
+        except FutureTimeoutError:
+            knowledge_future.cancel()
+            knowledge_hits = ()
+            knowledge_bootstrap_warning = (
+                "Knowledge bootstrap exceeded 8 seconds and was skipped; "
+                "the Agent may use knowledge_search after the first model turn."
+            )
+        except Exception as exc:
+            knowledge_hits = ()
+            knowledge_bootstrap_warning = (
+                f"Knowledge bootstrap degraded after {type(exc).__name__}; "
+                "the Agent may retry with knowledge_search after startup."
+            )
+        finally:
+            knowledge_executor.shutdown(wait=False, cancel_futures=True)
+        with _knowledge_bootstrap_cache_lock:
+            _knowledge_bootstrap_cache[knowledge_cache_key] = (time.monotonic(), knowledge_hits)
+    elif not enable_knowledge:
+        knowledge_bootstrap_warning = (
+            "Knowledge retrieval disabled for this task; Skills, MCP and native tools remain available."
+        )
+    selected_knowledge_refs, _selection_event = _mission_knowledge_selection(
+        events,
+        mission_id=mission_id,
+        conversation_id=conversation_id,
+    )
+    selected_knowledge_hits = _selected_knowledge_hits(
+        selected_knowledge_refs,
+        knowledge_registry=knowledge_registry,
+    )
+    if not enable_knowledge:
+        # The operator-level knowledge switch must be authoritative: when it
+        # is off, neither bootstrap retrieval nor mission-selected knowledge
+        # may enter the context. Skills/MCP/native tools remain available.
+        selected_knowledge_hits = ()
+        knowledge_hits = ()
+    knowledge_hits = tuple(
+        {
+            (hit.source.source_id, hit.chunk.chunk_id): hit
+            for hit in (*selected_knowledge_hits, *knowledge_hits)
+        }.values()
+    )[: effective_request.max_knowledge_hits]
+    return knowledge_query, knowledge_hits, knowledge_bootstrap_warning
+
+
 def _build_agent_context_response_impl(
     engagement_id: str,
     request: AgentContextRequest,
@@ -3472,92 +3578,23 @@ def _build_agent_context_response_impl(
         target_assets,
         assessment,
     )
-    knowledge_query = _build_agent_knowledge_query(
+    knowledge_query, knowledge_hits, knowledge_bootstrap_warning = _agent_context_knowledge(
         effective_request,
-        agent_role=agent_role,
-        target_assets=target_assets,
-        assessment=assessment,
-        host_run=host_run,
-        flow_state=flow_state,
-    )
-    knowledge_bootstrap_warning = ""
-    knowledge_hits: tuple[Any, ...] = ()
-    knowledge_cache_key = hashlib.sha256(
-        json.dumps(
-            {
-                "engagement_id": engagement_id,
-                "agent_role": agent_role,
-                "current_phase": flow_state.current_phase,
-                "request": effective_request.model_dump(mode="json"),
-                "enable_knowledge": enable_knowledge,
-                "event_count": len(events),
-            },
-            ensure_ascii=False,
-            sort_keys=True,
-            default=str,
-        ).encode("utf-8")
-    ).hexdigest()
-    with _knowledge_bootstrap_cache_lock:
-        cached_knowledge = _knowledge_bootstrap_cache.get(knowledge_cache_key)
-        if (
-            cached_knowledge is not None
-            and time.monotonic() - cached_knowledge[0] <= _KNOWLEDGE_BOOTSTRAP_CACHE_MAX_AGE_SECONDS
-        ):
-            knowledge_hits = cached_knowledge[1]
-    if enable_knowledge and not knowledge_hits and cached_knowledge is None:
-        knowledge_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-context-knowledge")
-        knowledge_future = knowledge_executor.submit(
-            _search_agent_knowledge,
-            knowledge_query,
-            knowledge_registry=knowledge_registry,
-            knowledge_sql_store=knowledge_sql_store,
-            knowledge_embedding_provider=knowledge_embedding_provider,
-            knowledge_catalog_store=knowledge_catalog_store,
-        )
-        try:
-            knowledge_hits = knowledge_future.result(timeout=8.0)
-        except FutureTimeoutError:
-            knowledge_future.cancel()
-            knowledge_hits = ()
-            knowledge_bootstrap_warning = (
-                "Knowledge bootstrap exceeded 8 seconds and was skipped; "
-                "the Agent may use knowledge_search after the first model turn."
-            )
-        except Exception as exc:
-            knowledge_hits = ()
-            knowledge_bootstrap_warning = (
-                f"Knowledge bootstrap degraded after {type(exc).__name__}; "
-                "the Agent may retry with knowledge_search after startup."
-            )
-        finally:
-            knowledge_executor.shutdown(wait=False, cancel_futures=True)
-        with _knowledge_bootstrap_cache_lock:
-            _knowledge_bootstrap_cache[knowledge_cache_key] = (time.monotonic(), knowledge_hits)
-    elif not enable_knowledge:
-        knowledge_bootstrap_warning = (
-            "Knowledge retrieval disabled for this task; Skills, MCP and native tools remain available."
-        )
-    selected_knowledge_refs, _selection_event = _mission_knowledge_selection(
+        agent_role,
+        target_assets,
+        assessment,
+        host_run,
+        flow_state,
+        engagement_id,
+        enable_knowledge,
         events,
-        mission_id=mission_id,
-        conversation_id=conversation_id,
+        knowledge_registry,
+        knowledge_sql_store,
+        knowledge_embedding_provider,
+        knowledge_catalog_store,
+        mission_id,
+        conversation_id,
     )
-    selected_knowledge_hits = _selected_knowledge_hits(
-        selected_knowledge_refs,
-        knowledge_registry=knowledge_registry,
-    )
-    if not enable_knowledge:
-        # The operator-level knowledge switch must be authoritative: when it
-        # is off, neither bootstrap retrieval nor mission-selected knowledge
-        # may enter the context. Skills/MCP/native tools remain available.
-        selected_knowledge_hits = ()
-        knowledge_hits = ()
-    knowledge_hits = tuple(
-        {
-            (hit.source.source_id, hit.chunk.chunk_id): hit
-            for hit in (*selected_knowledge_hits, *knowledge_hits)
-        }.values()
-    )[: effective_request.max_knowledge_hits]
     safety_policy = _build_agent_safety_policy(
         agent_role=agent_role,
         flow_state=flow_state,
