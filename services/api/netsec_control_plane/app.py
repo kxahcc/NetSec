@@ -15633,21 +15633,7 @@ def _load_action_request_decision_context(action_request_id: str, *, runtime: An
     return selected, selected_engagement_id, selected_projection, checkpoint_id, source_thread_id, source_checkpoint_namespace, graph_kind
 
 
-def _decide_action_request(
-    action_request_id: str,
-    request: ActionRequestDecisionRequest,
-    *,
-    runtime: Any,
-) -> dict[str, object]:
-    (
-        selected,
-        selected_engagement_id,
-        selected_projection,
-        checkpoint_id,
-        source_thread_id,
-        source_checkpoint_namespace,
-        graph_kind,
-    ) = _load_action_request_decision_context(action_request_id, runtime=runtime)
+def _append_action_request_decision_events(selected: Any, selected_engagement_id: str, request: ActionRequestDecisionRequest, *, runtime: Any) -> tuple[Any, Any]:
     decision_event = runtime.active_store.append_event(
         selected_engagement_id,
         event_type="action_request.decided",
@@ -15682,6 +15668,25 @@ def _decide_action_request(
         },
     )
 
+    return decision_event, execution_started_event
+
+
+def _decide_action_request(
+    action_request_id: str,
+    request: ActionRequestDecisionRequest,
+    *,
+    runtime: Any,
+) -> dict[str, object]:
+    (
+        selected,
+        selected_engagement_id,
+        selected_projection,
+        checkpoint_id,
+        source_thread_id,
+        source_checkpoint_namespace,
+        graph_kind,
+    ) = _load_action_request_decision_context(action_request_id, runtime=runtime)
+    decision_event, execution_started_event = _append_action_request_decision_events(selected, selected_engagement_id, request, runtime=runtime)
     resumed = False
     graph_response = None
     host_graph_response = None
