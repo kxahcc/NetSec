@@ -15147,58 +15147,15 @@ def _initialize_prepared_host_graph(
     _complete_host_runtime_start_gate_after_direct_start(record, actor_id=actor_id, reason=reason, runtime=runtime)
     return runtime.active_store.get_host_run(record.engagement_id, record.run_id)
 
-def _apply_worker_report(
-    engagement_id: str,
-    task_id: str,
+def _worker_report_effective_state(
     request: AgentRuntimeWorkerReportRequest,
+    task: Any,
+    web_events: tuple[AgentEvent, ...],
     *,
-    runtime: Any,
-) -> AgentRuntimeWorkerReportResponse:
-    snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
-    task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
-    if task is None:
-        raise ContractViolation(f"unknown agent runtime task {task_id}")
-    _validate_worker_report_lease(task, request, active_store=runtime.active_store)
-    report_id = f"worker_report_{uuid4().hex}"
-    reported_at = datetime.now(timezone.utc)
-    report_payload = {
-        "report_id": report_id,
-        "task_id": task_id,
-        "lease_id": request.lease_id or (task.lease.lease_id if task.lease else ""),
-        "worker_id": request.worker_id or (task.lease.worker_id if task.lease else task.worker_kind),
-        "holder_id": request.holder_id or (task.lease.holder_id if task.lease else request.actor_id),
-        "status": request.status,
-        "summary": request.summary,
-        "next_action": request.next_action,
-        "blockers": list(request.blockers),
-        "evidence_refs": list(request.evidence_refs),
-        "artifact_refs": list(request.artifact_refs),
-        "metrics": request.metrics,
-        "metadata": request.metadata,
-        "release_lease": request.release_lease,
-        "reported_at": reported_at.isoformat(),
-    }
-    report_event = runtime.active_store.append_event(
-        engagement_id,
-        event_type="agent_runtime.worker_reported",
-        actor=request.actor_id,
-        run_id=task.host_run_id,
-        payload=report_payload,
-    )
-    _dispatch_governance(report_event, active_hook_registry=runtime.active_hook_registry, active_notification_outbox=runtime.active_notification_outbox, active_notification_registry=runtime.active_notification_registry, active_store=runtime.active_store)
-    web_events = _process_web_agent_report(
-        engagement_id=engagement_id,
-        task=task,
-        request=request,
-        report_id=report_id, active_knowledge_graph_replica=runtime.active_knowledge_graph_replica, active_store=runtime.active_store, _asset_graph_sync_cooldown=runtime._asset_graph_sync_cooldown
-    )
-    committed_web_evidence_refs = _dedupe_preserve_order(
-        ref.evidence_id
-        for event in web_events
-        for ref in event.evidence_refs
-        if event.event_type == "agent_runtime.web_assessment_committed"
-    )
-    web_contract_rejected = any(event.event_type == "agent_runtime.web_output_rejected" for event in web_events)
+    web_contract_rejected: bool,
+    report_id: str,
+    reported_at: Any,
+) -> tuple[str, tuple[str, ...], str, dict[str, Any]]:
     task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
     contract_failure_count = int(task_metadata.get("contract_failure_count") or 0)
     rejection_reason = next(
@@ -15254,6 +15211,69 @@ def _apply_worker_report(
                 "auto_continue_reason": "web_output_contract_retry",
             }
         )
+    return effective_status, effective_blockers, effective_next_action, effective_metadata
+
+
+def _apply_worker_report(
+    engagement_id: str,
+    task_id: str,
+    request: AgentRuntimeWorkerReportRequest,
+    *,
+    runtime: Any,
+) -> AgentRuntimeWorkerReportResponse:
+    snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
+    task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
+    if task is None:
+        raise ContractViolation(f"unknown agent runtime task {task_id}")
+    _validate_worker_report_lease(task, request, active_store=runtime.active_store)
+    report_id = f"worker_report_{uuid4().hex}"
+    reported_at = datetime.now(timezone.utc)
+    report_payload = {
+        "report_id": report_id,
+        "task_id": task_id,
+        "lease_id": request.lease_id or (task.lease.lease_id if task.lease else ""),
+        "worker_id": request.worker_id or (task.lease.worker_id if task.lease else task.worker_kind),
+        "holder_id": request.holder_id or (task.lease.holder_id if task.lease else request.actor_id),
+        "status": request.status,
+        "summary": request.summary,
+        "next_action": request.next_action,
+        "blockers": list(request.blockers),
+        "evidence_refs": list(request.evidence_refs),
+        "artifact_refs": list(request.artifact_refs),
+        "metrics": request.metrics,
+        "metadata": request.metadata,
+        "release_lease": request.release_lease,
+        "reported_at": reported_at.isoformat(),
+    }
+    report_event = runtime.active_store.append_event(
+        engagement_id,
+        event_type="agent_runtime.worker_reported",
+        actor=request.actor_id,
+        run_id=task.host_run_id,
+        payload=report_payload,
+    )
+    _dispatch_governance(report_event, active_hook_registry=runtime.active_hook_registry, active_notification_outbox=runtime.active_notification_outbox, active_notification_registry=runtime.active_notification_registry, active_store=runtime.active_store)
+    web_events = _process_web_agent_report(
+        engagement_id=engagement_id,
+        task=task,
+        request=request,
+        report_id=report_id, active_knowledge_graph_replica=runtime.active_knowledge_graph_replica, active_store=runtime.active_store, _asset_graph_sync_cooldown=runtime._asset_graph_sync_cooldown
+    )
+    committed_web_evidence_refs = _dedupe_preserve_order(
+        ref.evidence_id
+        for event in web_events
+        for ref in event.evidence_refs
+        if event.event_type == "agent_runtime.web_assessment_committed"
+    )
+    web_contract_rejected = any(event.event_type == "agent_runtime.web_output_rejected" for event in web_events)
+    effective_status, effective_blockers, effective_next_action, effective_metadata = _worker_report_effective_state(
+        request,
+        task,
+        web_events,
+        web_contract_rejected=web_contract_rejected,
+        report_id=report_id,
+        reported_at=reported_at,
+    )
     updated_task = task.model_copy(
         update={
             "status": effective_status,
