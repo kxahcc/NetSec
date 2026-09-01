@@ -139,6 +139,14 @@ from .reranking import (
     TeiReranker,
     reranker_from_config,
 )
+from .rag_pipeline import (
+    EnsembleKnowledgeRetriever,
+    KnowledgeBaseRetriever,
+    KnowledgeRerankCompressor,
+    KnowledgeRerankRetriever,
+    build_knowledge_rag_retriever,
+    knowledge_document_from_hit,
+)
 from .refresh import (
     KnowledgeConditionalFetchResult,
     KnowledgeConditionalHttpFetcher,
@@ -292,6 +300,12 @@ __all__ = [
     "embedding_provider_from_config",
     "evaluate_knowledge_retrieval",
     "reranker_from_config",
+    "EnsembleKnowledgeRetriever",
+    "KnowledgeBaseRetriever",
+    "KnowledgeRerankCompressor",
+    "KnowledgeRerankRetriever",
+    "build_knowledge_rag_retriever",
+    "knowledge_document_from_hit",
     "build_langchain_query_rewriter",
     "build_langchain_graph_extractor",
     "graph_candidate_records_for_chunks",

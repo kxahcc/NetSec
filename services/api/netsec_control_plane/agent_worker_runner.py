@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import socket
@@ -688,12 +689,21 @@ def _run_claimed_task_impl(
     # must appear exactly once in the payload sent to the model.
     seen_tool_names: set[str] = set()
     deduped_tools: list[dict[str, Any]] = []
+    duplicate_tool_names: list[str] = []
     for tool in tools:
         tool_name = str((tool.get("function") or {}).get("name") or "").strip()
-        if not tool_name or tool_name in seen_tool_names:
+        if not tool_name:
+            continue
+        if tool_name in seen_tool_names:
+            duplicate_tool_names.append(tool_name)
             continue
         seen_tool_names.add(tool_name)
         deduped_tools.append(tool)
+    if duplicate_tool_names:
+        logging.getLogger(__name__).warning(
+            "Duplicate tool schema names were dropped before the model call: %s",
+            sorted(set(duplicate_tool_names)),
+        )
     tools = deduped_tools
     blocked_prefixes = _node_blocked_tool_prefixes(task)
     if blocked_prefixes:

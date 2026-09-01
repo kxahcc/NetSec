@@ -47,6 +47,7 @@ from .sql_store import KnowledgeSqlCatalogStore
 from .reranking import KnowledgeReranker
 from .retrieval import HybridKnowledgeRetrievalBackend
 from .query_rewrite import QueryRewriteRunnable, rewrite_knowledge_query
+from .rag_pipeline import build_knowledge_rag_retriever
 
 
 class KnowledgeCatalogStore:
@@ -193,6 +194,26 @@ class KnowledgeCatalogStore:
             retrieval_notes=tuple(notes),
             reranker=reranker,
             query_embedding_timeout_seconds=query_embedding_timeout_seconds,
+        )
+
+    def build_rag_retriever(
+        self,
+        *,
+        reranker: KnowledgeReranker | None = None,
+        top_n: int = 8,
+    ):
+        """Return a mature LangChain retriever over this authoritative catalog.
+
+        The retriever reuses ``KnowledgeCatalogStore.search`` and therefore
+        keeps SQL/pgvector/OpenSearch/Neo4j fallbacks, citation metadata and
+        trust/TTL semantics. It is intentionally a composition boundary, not a
+        second search engine.
+        """
+
+        return build_knowledge_rag_retriever(
+            search=self.search,
+            reranker=reranker,
+            top_n=top_n,
         )
 
     def load_source(self, source_id: str) -> KnowledgeSourceDocumentResponse:
