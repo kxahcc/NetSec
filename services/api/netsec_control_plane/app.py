@@ -15214,20 +15214,13 @@ def _worker_report_effective_state(
     return effective_status, effective_blockers, effective_next_action, effective_metadata
 
 
-def _apply_worker_report(
-    engagement_id: str,
+def _worker_report_payload(
+    report_id: str,
     task_id: str,
     request: AgentRuntimeWorkerReportRequest,
-    *,
-    runtime: Any,
-) -> AgentRuntimeWorkerReportResponse:
-    snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
-    task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
-    if task is None:
-        raise ContractViolation(f"unknown agent runtime task {task_id}")
-    _validate_worker_report_lease(task, request, active_store=runtime.active_store)
-    report_id = f"worker_report_{uuid4().hex}"
-    reported_at = datetime.now(timezone.utc)
+    task: Any,
+    reported_at: Any,
+) -> dict[str, Any]:
     report_payload = {
         "report_id": report_id,
         "task_id": task_id,
@@ -15245,6 +15238,24 @@ def _apply_worker_report(
         "release_lease": request.release_lease,
         "reported_at": reported_at.isoformat(),
     }
+    return report_payload
+
+
+def _apply_worker_report(
+    engagement_id: str,
+    task_id: str,
+    request: AgentRuntimeWorkerReportRequest,
+    *,
+    runtime: Any,
+) -> AgentRuntimeWorkerReportResponse:
+    snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
+    task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
+    if task is None:
+        raise ContractViolation(f"unknown agent runtime task {task_id}")
+    _validate_worker_report_lease(task, request, active_store=runtime.active_store)
+    report_id = f"worker_report_{uuid4().hex}"
+    reported_at = datetime.now(timezone.utc)
+    report_payload = _worker_report_payload(report_id, task_id, request, task, reported_at)
     report_event = runtime.active_store.append_event(
         engagement_id,
         event_type="agent_runtime.worker_reported",
