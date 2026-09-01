@@ -7945,11 +7945,17 @@ def _host_stage_run_agent_task_status(
         return "waiting_user"
     phase = state.phase or "host_context_bootstrap"
     if phase in {"host_high_risk_gate", "host_checkpoint_resume"}:
-        phase_gate_approved = (
-            "host_high_risk_action" in resolved
-            if phase == "host_high_risk_gate"
-            else ("resume_or_fork" in resolved or "host_checkpoint_resume" in resolved)
-        )
+        if phase == "host_high_risk_gate" and state.risk_mode == "open_mode":
+            # open_mode auto-approves the high-risk Host action gate inside
+            # the node, so the run agent must remain claimable to execute it
+            # (otherwise a turn-cap release at the gate parks it forever).
+            phase_gate_approved = True
+        else:
+            phase_gate_approved = (
+                "host_high_risk_action" in resolved
+                if phase == "host_high_risk_gate"
+                else ("resume_or_fork" in resolved or "host_checkpoint_resume" in resolved)
+            )
         if not phase_gate_approved:
             return "waiting_user"
     elif any(marker in pending for marker in ("host_high_risk_action", "resume_or_fork")):
