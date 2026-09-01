@@ -845,25 +845,18 @@ def _asset_attention_score(asset: Asset) -> int:
     """Backend twin of the frontend attention heuristic (low 0-1 / mid 2-3 / high >=4)."""
 
     flags = set(asset.risk_flags)
-    score = 0
-    if "waf" in flags:
-        score += 2
-    if "shared_ip" in flags:
-        score += 2
-    if "third_party_saas" in flags:
-        score += 2
-    if "cdn" in flags:
-        score += 1
-    if "cloud_shared_infra" in flags:
-        score += 1
-    if "wildcard_dns" in flags:
-        score += 1
-    if "direct_ip_scope" in flags:
-        score += 1
-    if "email_delegation_netease" in flags:
-        score += 1
-    if "probe_inconclusive" in flags:
-        score += 1
+    weights = {
+        "waf": 2,
+        "shared_ip": 2,
+        "third_party_saas": 2,
+        "cdn": 1,
+        "cloud_shared_infra": 1,
+        "wildcard_dns": 1,
+        "direct_ip_scope": 1,
+        "email_delegation_netease": 1,
+        "probe_inconclusive": 1,
+    }
+    score = sum(weight for flag, weight in weights.items() if flag in flags)
     if asset.ownership_confidence.value in {"low", "unknown"}:
         score += 1
     return score
@@ -6473,53 +6466,37 @@ def _l3_ref_to_attack_channel(ref_id: str, observed_paths: list[str]) -> dict[st
 
 def _observed_url_for_module(module_hint: str, observed_paths: list[str]) -> str:
     """Map a module hint to the first observed path that plausibly hosts it."""
-    candidates: list[str] = []
-    for path in observed_paths:
-        low = path.lower()
-        if module_hint == "sqli_blind" and "sqli_blind" in low:
-            candidates.append(path)
-        elif module_hint == "sqli" and ("sqli" in low) and "blind" not in low:
-            candidates.append(path)
-        elif module_hint == "xss_s" and "xss_s" in low:
-            candidates.append(path)
-        elif module_hint == "xss_r" and "xss_r" in low:
-            candidates.append(path)
-        elif module_hint == "xss_dom" and ("xss_d" in low or "dom" in low):
-            candidates.append(path)
-        elif module_hint == "exec" and ("/exec/" in low or "commandi" in low):
-            candidates.append(path)
-        elif module_hint == "csrf" and "/csrf" in low:
-            candidates.append(path)
-        elif module_hint == "fi" and ("/fi/" in low or "file" in low):
-            candidates.append(path)
-        elif module_hint == "upload" and "/upload" in low:
-            candidates.append(path)
-        elif module_hint == "brute" and "/brute" in low:
-            candidates.append(path)
-        elif module_hint == "csp" and "csp" in low:
-            candidates.append(path)
-        elif module_hint == "phpinfo" and "phpinfo" in low:
-            candidates.append(path)
-        elif module_hint == "weak_session_ids" and ("weak_session" in low or "weak_id" in low):
-            candidates.append(path)
-        elif module_hint == "captcha" and "captcha" in low:
-            candidates.append(path)
-        elif module_hint == "open_redirect" and "open_redirect" in low:
-            candidates.append(path)
-        elif module_hint == "config" and ("config.inc.php.bak" in low or "/config/" in low):
-            candidates.append(path)
-        elif module_hint == "autoindex" and "/vulnerabilities/" in low:
-            candidates.append(path)
-        elif module_hint == "headers" and "login" in low:
-            candidates.append(path)
-        elif module_hint == "security_level" and "login" in low:
-            candidates.append(path)
-        elif module_hint == "login" and "login" in low:
-            candidates.append(path)
-        elif module_hint == "setup" and "setup" in low:
-            candidates.append(path)
-    if candidates:
-        return candidates[0]
+    rules = (
+        ("sqli_blind", ("sqli_blind",), ()),
+        ("sqli", ("sqli",), ("blind",)),
+        ("xss_s", ("xss_s",), ()),
+        ("xss_r", ("xss_r",), ()),
+        ("xss_dom", ("xss_d", "dom"), ()),
+        ("exec", ("/exec/", "commandi"), ()),
+        ("csrf", ("/csrf",), ()),
+        ("fi", ("/fi/", "file"), ()),
+        ("upload", ("/upload",), ()),
+        ("brute", ("/brute",), ()),
+        ("csp", ("csp",), ()),
+        ("phpinfo", ("phpinfo",), ()),
+        ("weak_session_ids", ("weak_session", "weak_id"), ()),
+        ("captcha", ("captcha",), ()),
+        ("open_redirect", ("open_redirect",), ()),
+        ("config", ("config.inc.php.bak", "/config/"), ()),
+        ("autoindex", ("/vulnerabilities/",), ()),
+        ("headers", ("login",), ()),
+        ("security_level", ("login",), ()),
+        ("login", ("login",), ()),
+        ("setup", ("setup",), ()),
+    )
+    for hint, include_tokens, exclude_tokens in rules:
+        if hint != module_hint:
+            continue
+        for path in observed_paths:
+            low = path.lower()
+            if any(token in low for token in include_tokens) and not any(token in low for token in exclude_tokens):
+                return path
+        return ""
     return ""
 
 def _evidence_refs_from_payload(payload: dict[str, Any]) -> tuple[EvidenceReference, ...]:

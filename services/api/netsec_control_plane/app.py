@@ -23,7 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from agent.core.config import apply_network_context_environment, load_app_config
+from agent.core.config import apply_network_context_environment, apply_runtime_environment, load_app_config
 from agent.core.models import LLMConfig
 from agent.llm.factory import build_provider
 
@@ -413,6 +413,21 @@ from .agent_runtime import AgentRuntimePlanResponse
 
 logger = logging.getLogger("netsec.control_plane")
 
+
+
+def _host_agent_environment(model_config_store: LocalModelConfigStore, *, runtime_config_path: str) -> dict[str, str]:
+    env: dict[str, str] = {}
+    try:
+        config = load_app_config(runtime_config_path)
+        apply_runtime_environment(config)
+    except (FileNotFoundError, ValueError):
+        pass
+    for key in HOST_AGENT_INTEGRATION_ENV_KEYS:
+        value = os.environ.get(key)
+        if value not in (None, ""):
+            env[key] = value
+    env.update(model_config_store.secret_environment())
+    return env
 
 
 def _coerce_web_surface_service_observations(
@@ -19141,7 +19156,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
 
 
 
