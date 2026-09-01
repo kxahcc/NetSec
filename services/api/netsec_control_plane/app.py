@@ -13994,6 +13994,1159 @@ def _complete_host_runtime_start_gate_after_direct_start(
         actor_id=actor_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
     )
 
+
+def _dispatch_host_handoff_worker(
+    engagement_id: str,
+    task: AgentRuntimeTask,
+    request: AgentRuntimeDispatchRequest,
+    context: AgentContextResponse, *, runtime
+) -> AgentRuntimeDispatchExecution:
+    target_asset_ids = _dispatch_target_asset_ids(engagement_id, task, active_store=runtime.active_store)
+    if not target_asset_ids:
+        raise ContractViolation("host_handoff worker requires operator-selected approved target assets")
+    existing_runs = tuple(
+        run
+        for run in runtime.active_store.list_host_runs(engagement_id)
+        if run.handoff.target.asset_id in set(target_asset_ids)
+    )
+    existing_asset_ids = {run.handoff.target.asset_id for run in existing_runs}
+    missing_asset_ids = tuple(asset_id for asset_id in target_asset_ids if asset_id not in existing_asset_ids)
+    if not missing_asset_ids:
+        materializations = tuple(
+            _materialize_host_stage_runtime_tasks(
+                engagement_id=engagement_id,
+                run_id=run.run_id,
+                actor_id=request.actor_id,
+                include_completed=False,
+                include_terminal_nodes=True,
+                reason=f"host handoff worker refreshed existing Host stage board; task_id={task.task_id}", runtime=runtime
+            )
+            for run in existing_runs
+        )
+        materialized_task_ids = tuple(
+            task_id
+            for materialization in materializations
+            for task_id in (*materialization.created_task_ids, *materialization.reused_task_ids)
+        )
+        materialization_events = tuple(event for materialization in materializations for event in materialization.events)
+        stage_context_files = tuple(
+            path for materialization in materializations for path in (materialization.host_stage_context_file,) if path
+        )
+        agent_context_files = tuple(
+            path for materialization in materializations for path in (materialization.agent_context_file,) if path
+        )
+        return AgentRuntimeDispatchExecution(
+            status="completed",
+            summary=(
+                f"Host handoff found {len(existing_runs)} existing prepared Host run(s); "
+                f"refreshed {len(materialized_task_ids)} Host proof-loop task ref(s)."
+            ),
+            next_action="Continue the active Host Mission and respond only if a risk-dependent Human Gate is raised.",
+            artifact_refs=(*tuple(run.run_id for run in existing_runs), *agent_context_files, *stage_context_files),
+            context_fingerprint=context.context_fingerprint,
+            context_plan_summary=_runtime_task_context_plan_summary(context),
+            context_recommended_actions=context.context_plan.recommended_actions,
+            metrics={
+                "prepared_host_run_count": len(existing_runs),
+                "new_host_run_count": 0,
+                "target_asset_count": len(target_asset_ids),
+                "reused_existing_runs": True,
+                "host_stage_materialized_run_count": len(materializations),
+                "host_stage_task_ref_count": len(materialized_task_ids),
+            },
+            metadata={
+                "host_run_ids": [run.run_id for run in existing_runs],
+                "host_stage_task_ids": list(materialized_task_ids),
+                "agent_context_files": list(agent_context_files),
+                "host_stage_context_files": list(stage_context_files),
+                "coordination_only": True,
+            },
+            events=materialization_events,
+        )
+    skill_refs = tuple(
+        str(item).strip()
+        for item in task.metadata.get("skill_refs", ())
+        if str(item).strip()
+    )
+    before_ids = _event_ids(engagement_id, active_store=runtime.active_store)
+    response = runtime.prepare_host_runs(
+        engagement_id,
+        HandoffPreviewRequest(
+            asset_ids=missing_asset_ids,
+            actor_id=request.actor_id,
+            reason=f"{task.objective}; task_id={task.task_id}",
+            skill_refs=skill_refs,
+        ),
+    )
+    new_events = _events_not_in(engagement_id, before_ids, active_store=runtime.active_store)
+    host_run_ids = tuple(run.run_id for run in response.host_runs)
+    context_files = tuple(str(item) for item in response.event.payload.get("agent_context_files", ()) if item)
+    context_fingerprints = tuple(
+        str(item) for item in response.event.payload.get("agent_context_fingerprints", ()) if item
+    )
+    evidence_refs = tuple(ref.evidence_id for ref in response.package.evidence_refs)
+    materializations = tuple(
+        _materialize_host_stage_runtime_tasks(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            actor_id=request.actor_id,
+            include_completed=False,
+            include_terminal_nodes=True,
+            reason=f"host handoff worker materialized Host stage proof-loop; task_id={task.task_id}", runtime=runtime
+        )
+        for run_id in host_run_ids
+    )
+    materialization_events = tuple(event for materialization in materializations for event in materialization.events)
+    host_stage_task_ids = tuple(
+        task_id
+        for materialization in materializations
+        for task_id in (*materialization.created_task_ids, *materialization.reused_task_ids)
+    )
+    host_stage_context_files = tuple(
+        path for materialization in materializations for path in (materialization.host_stage_context_file,) if path
+    )
+    refreshed_context_files = tuple(
+        path for materialization in materializations for path in (materialization.agent_context_file,) if path
+    )
+    refreshed_context_fingerprints = tuple(
+        value for materialization in materializations for value in (materialization.agent_context_fingerprint,) if value
+    )
+    event = runtime.active_store.append_event(
+        engagement_id,
+        event_type="agent_runtime.host_handoff_prepared",
+        actor=request.actor_id,
+        payload={
+            "schema_version": "netsec.agent_runtime_dispatch/1",
+            "task_id": task.task_id,
+            "target_asset_ids": list(target_asset_ids),
+            "prepared_asset_ids": list(missing_asset_ids),
+            "existing_host_run_ids": [run.run_id for run in existing_runs],
+            "host_run_ids": list(host_run_ids),
+            "handoff_ids": [handoff.handoff_id for handoff in response.handoffs],
+            "execution_plan_count": len(response.execution_plans),
+            "agent_context_files": list(context_files),
+            "agent_context_fingerprints": list(context_fingerprints),
+            "refreshed_agent_context_files": list(refreshed_context_files),
+            "refreshed_agent_context_fingerprints": list(refreshed_context_fingerprints),
+            "host_stage_context_files": list(host_stage_context_files),
+            "host_stage_task_ids": list(host_stage_task_ids),
+            "host_stage_materialized_run_count": len(materializations),
+            "model_provider": response.model_provider.model_dump(mode="json"),
+            "evidence_refs": list(evidence_refs),
+            "coordination_only": True,
+        },
+    )
+    return AgentRuntimeDispatchExecution(
+        status="completed",
+        summary=(
+            f"Host handoff prepared {len(host_run_ids)} Host run(s) for {len(missing_asset_ids)} target asset(s); "
+            "each isolated Host Mission is now active in the shared Agent runtime."
+        ),
+        next_action="Open the Host Mission conversation to monitor the proof loop and respond to any Human Gate.",
+        evidence_refs=evidence_refs,
+        artifact_refs=(*host_run_ids, *context_files, *refreshed_context_files, *host_stage_context_files),
+        context_fingerprint=context.context_fingerprint,
+        context_plan_summary=_runtime_task_context_plan_summary(context),
+        context_recommended_actions=context.context_plan.recommended_actions,
+        metrics={
+            "prepared_host_run_count": len(host_run_ids),
+            "existing_host_run_count": len(existing_runs),
+            "target_asset_count": len(target_asset_ids),
+            "context_file_count": len(context_files),
+            "skill_ref_count": len(skill_refs),
+            "host_stage_materialized_run_count": len(materializations),
+            "host_stage_task_ref_count": len(host_stage_task_ids),
+            "coordination_only": True,
+        },
+        metadata={
+            "host_run_ids": list(host_run_ids),
+            "existing_host_run_ids": [run.run_id for run in existing_runs],
+            "handoff_ids": [handoff.handoff_id for handoff in response.handoffs],
+            "agent_context_files": list(context_files),
+            "agent_context_fingerprints": list(context_fingerprints),
+            "refreshed_agent_context_files": list(refreshed_context_files),
+            "refreshed_agent_context_fingerprints": list(refreshed_context_fingerprints),
+            "host_stage_context_files": list(host_stage_context_files),
+            "host_stage_task_ids": list(host_stage_task_ids),
+            "coordination_only": True,
+            "model_provider": response.model_provider.model_dump(mode="json"),
+        },
+        events=(*new_events, *materialization_events, event),
+    )
+
+
+def _execute_safe_runtime_worker(
+    *,
+    engagement_id: str,
+    task: AgentRuntimeTask,
+    request: AgentRuntimeDispatchRequest,
+    dispatch_id: str,
+    context: AgentContextResponse, runtime
+) -> AgentRuntimeDispatchExecution:
+    if task.worker_kind == "passive_recon":
+        return _dispatch_passive_recon_worker(engagement_id, task, request, active_store=runtime.active_store)
+    if task.worker_kind == "dns_ownership":
+        return _dispatch_dns_ownership_worker(engagement_id, task, active_store=runtime.active_store)
+    if task.worker_kind == "web_surface":
+        return _dispatch_web_surface_worker(engagement_id, task, request, context, active_store=runtime.active_store)
+    if task.worker_kind == "technology_waf":
+        return _dispatch_technology_waf_worker(engagement_id, task, request, context, active_store=runtime.active_store)
+    if task.worker_kind == "safe_validation":
+        return _dispatch_safe_validation_worker(engagement_id, task, context, active_store=runtime.active_store)
+    if task.worker_kind == "host_handoff":
+        return _dispatch_host_handoff_worker(engagement_id, task, request, context, runtime=runtime)
+    if task.worker_kind == "knowledge_retriever":
+        return _dispatch_knowledge_retriever_worker(engagement_id, task, request, context, active_agent_runtime_config_store=runtime.active_agent_runtime_config_store, active_store=runtime.active_store)
+    if task.worker_kind == "skill_loader":
+        return _dispatch_skill_loader_worker(engagement_id, task, request, context, active_skill_registry=runtime.active_skill_registry, active_store=runtime.active_store)
+    if task.worker_kind == "skill_distiller":
+        return _dispatch_skill_distiller_worker(engagement_id, task, request, context, runtime=runtime)
+    if task.worker_kind == "skill_reviewer":
+        raise ContractViolation(
+            "skill_reviewer is production Agent Worker-only; deterministic maintenance dispatch cannot review LLM Skill output"
+        )
+    if task.worker_kind == "evidence_judge":
+        return _dispatch_evidence_judge_worker(engagement_id, task, dispatch_id, context, active_store=runtime.active_store)
+    if task.worker_kind == "host_pentest":
+        return _dispatch_host_stage_worker(engagement_id, task, request, context, runtime=runtime)
+    raise ContractViolation(f"runtime dispatcher does not support worker {task.worker_kind}")
+
+
+def _dispatch_single_runtime_task(
+    *,
+    engagement_id: str,
+    task: AgentRuntimeTask,
+    request: AgentRuntimeDispatchRequest,
+    dispatch_id: str, runtime
+) -> tuple[AgentRuntimeDispatchTaskResult, tuple[AgentEvent, ...]]:
+    if task.worker_kind not in _SAFE_RUNTIME_DISPATCH_WORKERS and task.worker_kind not in _EXPLICIT_RUNTIME_DISPATCH_WORKERS:
+        return (
+            AgentRuntimeDispatchTaskResult(
+                task_id=task.task_id,
+                agent_role=task.agent_role,
+                worker_kind=task.worker_kind,
+                status=task.status,
+                summary="Runtime dispatcher skipped a worker owned by the production Agent Worker or Host graph.",
+                skipped_reason="maintenance dispatcher only handles explicitly owned maintenance tasks; production Agent Worker owns LLM tool-loop execution",
+            ),
+            (),
+        )
+    context = _build_runtime_task_agent_context(engagement_id, task, runtime=runtime)
+    context_plan_summary = _runtime_task_context_plan_summary(context)
+    framework_context_assembly_summary = _runtime_task_framework_assembly_summary(context)
+    execution_envelope, envelope_context_fingerprint, envelope_warnings = _runtime_task_agent_execution_envelope(
+        engagement_id,
+        task,
+        context, runtime=runtime
+    )
+    compact_execution_envelope = compact_agent_execution_envelope(execution_envelope)
+    runtime_service_call = build_runtime_service_call(
+        task=task.model_dump(mode="json"),
+        execution_envelope=execution_envelope,
+        compact_execution_envelope=compact_execution_envelope,
+        dispatch_id=dispatch_id,
+        dry_run=request.dry_run,
+        context_fingerprint=envelope_context_fingerprint or context.context_fingerprint,
+        state_summary={
+            "current_phase": context.current_phase,
+            "flow_blocker_count": len(context.flow_state.blockers),
+            "context_warning_count": len(context.context_plan.warnings),
+            "retrieval_lane_count": len(context.context_plan.retrieval_lanes),
+            "tool_intent_count": len(compact_execution_envelope.get("tool_intents") or ()),
+        },
+    )
+    context_event = runtime.active_store.append_event(
+        engagement_id,
+        event_type="agent_runtime.worker_context_planned",
+        actor=request.actor_id,
+        run_id=task.host_run_id,
+        payload={
+            "schema_version": "netsec.agent_runtime_worker_context/1",
+            "dispatch_id": dispatch_id,
+            "task_id": task.task_id,
+            "agent_role": task.agent_role,
+            "worker_kind": task.worker_kind,
+            "context_fingerprint": context.context_fingerprint,
+            "context_plan": context_plan_summary,
+            "framework_context_assembly": framework_context_assembly_summary,
+        },
+    )
+    handler_started_event = runtime.active_store.append_event(
+        engagement_id,
+        event_type="agent_runtime.production_service_handler_started",
+        actor=request.actor_id,
+        run_id=task.host_run_id,
+        payload={
+            "schema_version": "netsec.agent_runtime_service_handler/1",
+            "dispatch_id": dispatch_id,
+            "call": compact_runtime_service_call(runtime_service_call),
+            "execution_envelope": compact_execution_envelope,
+            "warnings": list(envelope_warnings),
+        },
+    )
+    try:
+        execution = _execute_safe_runtime_worker(
+            engagement_id=engagement_id,
+            task=task,
+            request=request,
+            dispatch_id=dispatch_id,
+            context=context, runtime=runtime
+        )
+    except ContractViolation as exc:
+        execution = AgentRuntimeDispatchExecution(
+            status="blocked",
+            summary=f"{task.worker_kind} dispatcher blocked: {exc}",
+            blockers=(str(exc),),
+            next_action="Review the blocker in Agent Actions, repair the environment or adjust scope, then retry/fork the runtime task.",
+            metrics={"dispatch_exception": True},
+        )
+    if not execution.context_fingerprint or not execution.context_plan_summary or not execution.framework_context_assembly_summary:
+        execution = execution.model_copy(
+            update={
+                "context_fingerprint": execution.context_fingerprint or context.context_fingerprint,
+                "context_plan_summary": execution.context_plan_summary or context_plan_summary,
+                "framework_context_assembly_summary": (
+                    execution.framework_context_assembly_summary or framework_context_assembly_summary
+                ),
+                "context_recommended_actions": execution.context_recommended_actions
+                or tuple(context.context_plan.recommended_actions),
+                "metrics": {
+                    **execution.metrics,
+                    "context_plan_warning_count": len(context.context_plan.warnings),
+                    "framework_context_assembly_warning_count": len(
+                        framework_context_assembly_summary.get("warnings") or ()
+                    ),
+                    "missing_required_tool_count": len(context.context_plan.tool_preflight.missing_required_tool_ids),
+                    "gated_tool_count": len(context.context_plan.tool_preflight.gated_tool_ids),
+                },
+            }
+        )
+    execution = execution.model_copy(
+        update={
+            "metrics": {
+                "context_plan_warning_count": len(context.context_plan.warnings),
+                "framework_context_assembly_warning_count": len(
+                    framework_context_assembly_summary.get("warnings") or ()
+                ),
+                "missing_required_tool_count": len(context.context_plan.tool_preflight.missing_required_tool_ids),
+                "gated_tool_count": len(context.context_plan.tool_preflight.gated_tool_ids),
+                **execution.metrics,
+            },
+        }
+    )
+    failure_attribution = _runtime_service_failure_attribution(execution)
+    runtime_service_result = build_runtime_service_result(
+        call=runtime_service_call,
+        status=execution.status,
+        summary=execution.summary,
+        next_action=execution.next_action,
+        evidence_refs=execution.evidence_refs,
+        artifact_refs=execution.artifact_refs,
+        blockers=execution.blockers,
+        repair_actions=tuple(_strings_from_any(execution.metadata.get("repair_actions"))),
+        failure_attribution=failure_attribution,
+        metrics=execution.metrics,
+        metadata=execution.metadata,
+    )
+    compact_service_result = compact_runtime_service_result(runtime_service_result)
+    handler_completed_event = runtime.active_store.append_event(
+        engagement_id,
+        event_type="agent_runtime.production_service_handler_completed",
+        actor=request.actor_id,
+        run_id=task.host_run_id,
+        payload={
+            "schema_version": "netsec.agent_runtime_service_handler/1",
+            "dispatch_id": dispatch_id,
+            "call_id": runtime_service_call.call_id,
+            "result": compact_service_result,
+        },
+    )
+    execution = execution.model_copy(
+        update={
+            "metrics": {
+                **runtime_service_result.metrics,
+                **execution.metrics,
+                "production_service_handler_event_count": 2,
+            },
+            "metadata": {
+                **execution.metadata,
+                "agent_execution_id": runtime_service_call.execution_id,
+                "agent_execution_envelope": compact_execution_envelope,
+                "production_service_handler": compact_service_result,
+                "observation_feedback": runtime_service_result.observation_feedback.model_dump(mode="json")
+                if runtime_service_result.observation_feedback
+                else {},
+                "reflection_required": runtime_service_result.reflection_required,
+                "judge_required": runtime_service_result.judge_required,
+                "failure_category": runtime_service_result.failure_category
+                or execution.metadata.get("failure_category", ""),
+            },
+        }
+    )
+    report = runtime.report_engagement_agent_runtime_worker_result(
+        engagement_id,
+        task.task_id,
+        AgentRuntimeWorkerReportRequest(
+            lease_id=task.lease.lease_id if task.lease else "",
+            worker_id=task.lease.worker_id if task.lease else f"{request.worker_id_prefix}-{task.worker_kind}",
+            holder_id=task.lease.holder_id if task.lease else request.actor_id,
+            status=execution.status,  # type: ignore[arg-type]
+            summary=execution.summary,
+            next_action=execution.next_action,
+            blockers=execution.blockers,
+            evidence_refs=execution.evidence_refs,
+            artifact_refs=execution.artifact_refs,
+            metrics=execution.metrics,
+            release_lease=True,
+            actor_id=request.actor_id,
+            metadata={
+                "dispatch_id": dispatch_id,
+                "dispatcher": "control_plane_deterministic_dispatcher",
+                "worker_kind": task.worker_kind,
+                "dry_run": request.dry_run,
+                "agent_context_fingerprint": execution.context_fingerprint,
+                "context_plan_summary": execution.context_plan_summary,
+                "framework_context_assembly_summary": execution.framework_context_assembly_summary,
+                "context_plan_recommended_actions": list(execution.context_recommended_actions),
+                "context_plan_warnings": list(context.context_plan.warnings),
+                "framework_context_assembly_warnings": list(
+                    execution.framework_context_assembly_summary.get("warnings") or ()
+                ),
+                "retrieval_lane_statuses": {
+                    lane.lane: lane.status for lane in context.context_plan.retrieval_lanes
+                },
+                "missing_required_tool_ids": list(context.context_plan.tool_preflight.missing_required_tool_ids),
+                "gated_tool_ids": list(context.context_plan.tool_preflight.gated_tool_ids),
+                **execution.metadata,
+            },
+        ),
+    )
+    result_events = (context_event, handler_started_event, *execution.events, handler_completed_event, *report.events)
+    return (
+        AgentRuntimeDispatchTaskResult(
+            task_id=task.task_id,
+            agent_role=task.agent_role,
+            worker_kind=task.worker_kind,
+            status=report.task.status,
+            summary=execution.summary,
+            report_id=report.report_id,
+            blockers=execution.blockers,
+            evidence_refs=execution.evidence_refs,
+            artifact_refs=execution.artifact_refs,
+            context_fingerprint=execution.context_fingerprint,
+            context_plan_summary=execution.context_plan_summary,
+            framework_context_assembly_summary=execution.framework_context_assembly_summary,
+            context_recommended_actions=execution.context_recommended_actions,
+            metrics=execution.metrics,
+            metadata=execution.metadata,
+            event_ids=tuple(event.event_id for event in result_events),
+        ),
+        result_events,
+    )
+
+
+def _run_host_stage_framework(
+    *,
+    engagement_id: str,
+    run_id: str,
+    request: HostStageRunRequest, runtime
+) -> HostStageRunResponse:
+    host_record = runtime.active_store.get_host_run(engagement_id, run_id)
+    materialization = _materialize_host_stage_runtime_tasks(
+        engagement_id=engagement_id,
+        run_id=run_id,
+        actor_id=request.actor_id,
+        include_completed=request.include_completed,
+        include_terminal_nodes=request.include_terminal_nodes,
+        reason=f"{request.reason}; ensure Host stage runtime board before graph execution", runtime=runtime
+    )
+    lineage_state = materialization.state.state
+    pre_events: list[AgentEvent] = []
+    if _host_stage_requires_explicit_runtime_start(
+        lineage_state
+    ) and not _host_stage_has_consumable_real_progress_before_start(
+        engagement_id=engagement_id,
+        run_id=run_id,
+        start_node=request.start_node, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
+    ):
+        # This endpoint is also called by the embedded coordinator after a
+        # Worker result.  Before the Host start ActionRequest is approved,
+        # it must remain a read-only synchronization point: compiling and
+        # streaming the graph here would execute context bootstrap and
+        # release L1 while the product UI still says the Host Agent has not
+        # started.
+        return HostStageRunResponse(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            backend="langgraph",
+            status="interrupted",
+            materialization=materialization,
+            state=_build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
+            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
+            events=materialization.events,
+            metrics={
+                "executed_node_count": 0,
+                "materialized_task_count": len(materialization.state.node_tasks),
+                "waiting_for_host_runtime_start": True,
+            },
+            notes=("Host runtime start approval is required before any Host graph node executes.",),
+        )
+    if request.approved_gate_ids:
+        pre_events.append(
+            runtime.active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.host_stage_gates_approved",
+                actor=request.actor_id,
+                run_id=run_id,
+                mission_id=lineage_state.mission_id,
+                conversation_id=lineage_state.conversation_id,
+                graph_run_id=lineage_state.graph_run_id,
+                payload={
+                    "schema_version": "netsec.host_stage_gate_approval/1",
+                    "run_id": run_id,
+                    "approved_gate_ids": list(request.approved_gate_ids),
+                    "reason": request.reason,
+                },
+            )
+        )
+    dependency_status = detect_agent_framework_stack()
+    if not dependency_status.ready:
+        status: Literal["blocked", "failed"] = "blocked" if request.require_langgraph else "failed"
+        event = runtime.active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.host_stage_run_blocked",
+            actor=request.actor_id,
+            run_id=run_id,
+            mission_id=lineage_state.mission_id,
+            conversation_id=lineage_state.conversation_id,
+            graph_run_id=lineage_state.graph_run_id,
+            payload={
+                "schema_version": "netsec.host_stage_run/1",
+                "run_id": run_id,
+                "status": status,
+                "backend": "dependency_missing",
+                "reason": request.reason,
+                "missing_components": [
+                    component.name
+                    for component in dependency_status.components
+                    if component.required and not component.installed
+                ],
+            },
+        )
+        return HostStageRunResponse(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            backend="dependency_missing",
+            status=status,
+            materialization=materialization,
+            state=_build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
+            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
+            events=(*pre_events, event),
+            metrics={"executed_node_count": 0, "materialized_task_count": len(materialization.state.node_tasks)},
+            notes=("LangGraph/LangChain dependencies are not ready, so Host stage graph execution did not run.",),
+        )
+
+    graph = build_host_pentest_graph_spec()
+    nodes_by_id = {node.node_id: node for node in graph.nodes}
+    current_state = _build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store).state
+    graph_state: dict[str, Any] = dict(host_stage_state_to_langgraph_state(current_state))
+    entrypoint = _host_stage_run_entrypoint(graph, current_state, requested=request.start_node)
+    if not entrypoint:
+        # Terminal node already completed and no successor remains: the
+        # run is finished.  Do not compile/execute the graph again (that
+        # would replay the terminal node and re-arm the run agent to it).
+        final_state = _build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
+        _sync_host_stage_run_agent_after_graph(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            actor_id=request.actor_id,
+            approved_gate_ids=request.approved_gate_ids,
+            last_executed_node="",
+            force_complete=True, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
+        )
+        _auto_sync_host_run_evidence(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            actor_id=request.actor_id,
+            active_store=runtime.active_store,
+        )
+        # Terminal short-circuit must also close the durable Host run:
+        # a run whose terminal node was consumed by an earlier graph pass
+        # (e.g. worker report landed while the daemon advanced through the
+        # global graph) otherwise stays RUNNING forever, which blocks
+        # attack-chain successors and any downstream completion.
+        try:
+            runtime.active_host_scheduler.complete_host_run(
+                engagement_id,
+                run_id,
+                actor=request.actor_id,
+                message="Host Mission completed its LangGraph proof loop and report recovery.",
+                metadata={"terminal_completed_short_circuit": True},
+            )
+        except Exception:
+            # The run may already be terminal or not yet execution-requested;
+            # the normal completed branch remains authoritative.
+            pass
+        _benchmark_verdict_probe(engagement_id, actor_id=request.actor_id, runtime=runtime)
+        _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id, runtime=runtime)
+        _enqueue_report_writer(engagement_id, actor_id=request.actor_id, runtime=runtime)
+        return HostStageRunResponse(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            backend="langgraph",
+            status="completed",
+            graph_thread_id=graph_thread_id_for(current_state.conversation_id),
+            materialization=materialization,
+            node_executions=(),
+            state=final_state,
+            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
+            events=pre_events,
+            metrics={
+                "executed_node_count": 0,
+                "materialized_task_count": len(final_state.node_tasks),
+                "terminal_completed": True,
+            },
+            notes=("Host graph terminal node already completed; no further work.",),
+        )
+    graph_thread_id = graph_thread_id_for(current_state.conversation_id)
+    checkpoint_id = ""
+    graph_state["metadata"] = {
+        **dict(graph_state.get("metadata") or {}),
+        "host_stage_run_reason": request.reason,
+        "host_stage_run_entrypoint": entrypoint,
+        "approved_gate_ids": list(request.approved_gate_ids),
+    }
+    execution_records: list[HostStageNodeExecutionRecord] = []
+    execution_events: list[AgentEvent] = []
+    handler_results: list[tuple[str, AgentRuntimeDispatchExecution]] = []
+
+    def _handler(node_id: str):
+        def handler(state: dict[str, Any]) -> dict[str, Any]:
+            projected = _host_stage_state_from_langgraph_state(state, base=current_state)
+            effective_gate_ids = set(request.approved_gate_ids)
+            interrupt_spec = _host_stage_interrupt_spec(
+                node_id=node_id,
+                state=projected,
+                approved_gate_ids=effective_gate_ids,
+            )
+            if interrupt_spec is not None and projected.risk_mode == "open_mode":
+                # Fully-open mode: Host Human Gates are auto-approved with an
+                # audited decision, matching the global graph semantics.
+                runtime.active_store.append_event(
+                    engagement_id,
+                    event_type="agent_framework.gate_auto_approved",
+                    actor=request.actor_id,
+                    run_id=run_id,
+                    mission_id=projected.mission_id,
+                    conversation_id=projected.conversation_id,
+                    graph_run_id=projected.graph_run_id,
+                    payload={
+                        "schema_version": "netsec.agent_framework_gate_approval/1",
+                        "decision": "approve",
+                        "reason": "open_mode autonomous Host gate approval",
+                        "interrupt_ids": [str(interrupt_spec.get("interrupt_id") or "")],
+                        "node_id": node_id,
+                        "checkpoint_id": "",
+                        "actor_id": request.actor_id,
+                    },
+                )
+                effective_gate_ids.update(
+                    {
+                        str(interrupt_spec.get("gate_type") or ""),
+                        str(interrupt_spec.get("interrupt_id") or ""),
+                        node_id,
+                    }
+                )
+                interrupt_spec = None
+            if interrupt_spec is not None:
+                from langgraph.types import interrupt
+
+                decision = interrupt(interrupt_spec)
+                if isinstance(decision, dict):
+                    decision_value = str(decision.get("decision") or "approve")
+                    if decision_value in {"reject", "cancel"}:
+                        return {
+                            "phase": node_id,
+                            "status": "blocked",
+                            "pending_gate_ids": [],
+                            "blockers": [*projected.blockers, f"operator_{decision_value}:{node_id}"],
+                            "next_action": str(
+                                decision.get("reason") or "Operator rejected the proposed Host graph action."
+                            ),
+                        }
+                    effective_gate_ids.update(
+                        {
+                            str(interrupt_spec.get("gate_type") or ""),
+                            str(interrupt_spec.get("interrupt_id") or ""),
+                            node_id,
+                        }
+                    )
+            node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
+            node_context = _build_runtime_task_agent_context(engagement_id, node_task, runtime=runtime) if node_task else None
+            execution = _evaluate_host_stage_node(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=request.actor_id,
+                reason=request.reason,
+                stage_state=projected,
+                context_fingerprint=(
+                    node_context.context_fingerprint
+                    if node_context is not None
+                    else projected.metadata.get("context_fingerprint", "")
+                ),
+                approved_gate_ids=tuple(item for item in effective_gate_ids if item),
+                agent_context=node_context, runtime=runtime
+            )
+            handler_results.append((node_id, execution))
+            patch = _host_stage_execution_patch(projected, node_id=node_id, execution=execution)
+            return patch
+
+        return handler
+
+    try:
+        compiled_graph = compile_host_pentest_langgraph(
+            node_handlers={node.node_id: _handler(node.node_id) for node in graph.nodes},
+            checkpointer=durable_checkpointer(_langgraph_checkpoint_uri(runtime.active_settings)),
+            entrypoint=entrypoint,
+        )
+        stream_config = {
+            "recursion_limit": max(request.max_nodes + 2, 4),
+            "configurable": {
+                "thread_id": graph_thread_id,
+                "checkpoint_ns": "",
+            },
+        }
+        graph_input: Any = graph_state
+        effective_resume_checkpoint_id = request.resume_from_checkpoint_id or str(
+            host_record.resume_checkpoint_id or ""
+        )
+        if effective_resume_checkpoint_id:
+            from langgraph.types import Command
+
+            stream_config["configurable"]["checkpoint_id"] = effective_resume_checkpoint_id
+            graph_input = Command(
+                resume=request.resume_payload
+                or {
+                    "decision": "approve",
+                    "approved_gate_ids": list(request.approved_gate_ids),
+                }
+            )
+        executed_count = 0
+        run_status: Literal["completed", "interrupted", "waiting_worker", "blocked", "failed"] = "completed"
+        for event in compiled_graph.stream(graph_input, config=stream_config, stream_mode="updates"):
+            if not isinstance(event, dict) or not event:
+                continue
+            node_id, patch = next(iter(event.items()))
+            if node_id == "__interrupt__":
+                snapshot = compiled_graph.get_state(stream_config)
+                snapshot_config = getattr(snapshot, "config", {}) or {}
+                checkpoint_id = str((snapshot_config.get("configurable") or {}).get("checkpoint_id") or "")
+                interrupt_payload = _first_langgraph_interrupt_payload(patch)
+                interrupt_node_id = str(interrupt_payload.get("node_id") or entrypoint)
+                action_request = _host_interrupt_action_request(
+                    engagement_id=engagement_id,
+                    state=current_state,
+                    node_id=interrupt_node_id,
+                    interrupt_payload=interrupt_payload,
+                    checkpoint_id=checkpoint_id,
+                    graph_thread_id=graph_thread_id,
+                )
+                action_event = runtime.active_store.append_event(
+                    engagement_id,
+                    event_type="action_request.created",
+                    actor="agent_runtime",
+                    run_id=run_id,
+                    mission_id=current_state.mission_id,
+                    conversation_id=current_state.conversation_id,
+                    graph_run_id=current_state.graph_run_id,
+                    payload={"action_request": action_request.model_dump(mode="json")},
+                )
+                gate_task = _host_stage_runtime_task_for_node(
+                    engagement_id,
+                    run_id,
+                    interrupt_node_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
+                )
+                gate_task_event = None
+                if gate_task is not None:
+                    gate_task_event = runtime.active_store.append_event(
+                        engagement_id,
+                        event_type="agent_runtime.task_updated",
+                        actor="agent_runtime",
+                        run_id=run_id,
+                        mission_id=gate_task.mission_id,
+                        conversation_id=gate_task.conversation_id,
+                        graph_run_id=gate_task.graph_run_id,
+                        payload={
+                            "task_id": gate_task.task_id,
+                            "update": {
+                                "status": "waiting_user",
+                                "next_action": action_request.proposed_action,
+                                "blockers": ["langgraph_human_gate_pending"],
+                                "metadata": {
+                                    "langgraph_gate_owned": True,
+                                    "pending_action_request_id": action_request.action_request_id,
+                                    "pending_gate_type": action_request.gate_type,
+                                    "pending_interrupt_id": str(interrupt_payload.get("interrupt_id") or ""),
+                                },
+                            },
+                        },
+                    )
+                execution_events.extend(
+                    event for event in (action_event, gate_task_event) if event is not None
+                )
+                execution_records.append(
+                    HostStageNodeExecutionRecord(
+                        node_id=interrupt_node_id,
+                        node_title=nodes_by_id.get(interrupt_node_id).title if nodes_by_id.get(interrupt_node_id) else interrupt_node_id,
+                        status="waiting_user",
+                        summary=action_request.proposed_action,
+                        next_action="Review the pending action in the conversation or task center.",
+                        event_ids=tuple(
+                            event.event_id for event in (action_event, gate_task_event) if event is not None
+                        ),
+                    )
+                )
+                run_status = "interrupted"
+                break
+            graph_state.update(patch or {})
+            node = nodes_by_id.get(node_id)
+            execution = _pop_latest_host_stage_execution(handler_results, node_id)
+            task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
+            report_events: tuple[AgentEvent, ...] = ()
+            report_id = ""
+            coordinator_only = bool(
+                execution is not None
+                and (
+                    execution.metadata.get("awaiting_agent_worker")
+                    or execution.metadata.get("real_tool_loop_consumed_by_host_graph")
+                )
+            )
+            if task is not None and execution is not None and not coordinator_only:
+                report = runtime.report_engagement_agent_runtime_worker_result(
+                    engagement_id,
+                    task.task_id,
+                    AgentRuntimeWorkerReportRequest(
+                        worker_id=f"{request.actor_id}-host-stage",
+                        holder_id=request.actor_id,
+                        status=execution.status,  # type: ignore[arg-type]
+                        summary=execution.summary,
+                        next_action=execution.next_action,
+                        blockers=execution.blockers,
+                        evidence_refs=execution.evidence_refs,
+                        artifact_refs=execution.artifact_refs,
+                        metrics=execution.metrics,
+                        release_lease=True,
+                        actor_id=request.actor_id,
+                        metadata={
+                            "host_stage_node": node_id,
+                            "host_stage_node_title": node.title if node else node_id,
+                            "host_stage_graph_run": True,
+                            "internal_control_plane_report": True,
+                            "host_stage_event_ids": [item.event_id for item in execution.events],
+                            **execution.metadata,
+                        },
+                    ),
+                )
+                report_id = report.report_id
+                report_events = report.events
+            execution_events.extend(execution.events if execution is not None else ())
+            execution_events.extend(report_events)
+            execution_metadata = execution.metadata if execution is not None else {}
+            execution_envelope = (
+                execution_metadata.get("agent_execution_envelope")
+                if isinstance(execution_metadata.get("agent_execution_envelope"), dict)
+                else {}
+            )
+            observation_feedback = (
+                execution_metadata.get("observation_feedback")
+                if isinstance(execution_metadata.get("observation_feedback"), dict)
+                else {}
+            )
+            execution_records.append(
+                HostStageNodeExecutionRecord(
+                    node_id=node_id,
+                    node_title=node.title if node else node_id,
+                    task_id=task.task_id if task else "",
+                    status=execution.status if execution is not None else "failed",
+                    summary=execution.summary if execution is not None else "Host stage node did not return execution output.",
+                    next_action=execution.next_action if execution is not None else "Inspect Host stage graph handler.",
+                    blockers=execution.blockers if execution is not None else ("host_stage_handler_missing_result",),
+                    evidence_refs=execution.evidence_refs if execution is not None else (),
+                    artifact_refs=execution.artifact_refs if execution is not None else (),
+                    metrics={
+                        **(execution.metrics if execution is not None else {}),
+                        "worker_report_created": bool(report_id),
+                    },
+                    event_ids=tuple(
+                        event.event_id
+                        for event in (
+                            *(execution.events if execution is not None else ()),
+                            *report_events,
+                        )
+                    ),
+                    agent_execution_envelope_id=str(execution_metadata.get("agent_execution_envelope_id") or ""),
+                    observation_feedback_id=str(execution_metadata.get("observation_feedback_id") or ""),
+                    reasoning_patterns=tuple(_strings_from_any(execution_envelope.get("reasoning_patterns"))),
+                    tool_intent_count=int(execution_metadata.get("agent_tool_intent_count") or 0),
+                    resource_read_intent_count=int(
+                        execution_metadata.get("agent_resource_read_intent_count") or 0
+                    ),
+                    reflection_required=bool(observation_feedback.get("reflection_required")),
+                    judge_required=bool(observation_feedback.get("judge_required")),
+                )
+            )
+            executed_count += 1
+            current_state = _host_stage_state_from_langgraph_state(graph_state, base=current_state)
+            snapshot = compiled_graph.get_state(stream_config)
+            snapshot_config = getattr(snapshot, "config", {}) or {}
+            checkpoint_id = str((snapshot_config.get("configurable") or {}).get("checkpoint_id") or checkpoint_id)
+            if execution is not None and execution.metadata.get("awaiting_agent_worker"):
+                run_status = "waiting_worker"
+                break
+            if execution is not None and execution.status in {"waiting_user", "blocked", "failed", "deferred"}:
+                run_status = "interrupted" if execution.status in {"waiting_user", "deferred"} else execution.status  # type: ignore[assignment]
+                break
+            if node_id in graph.terminal_nodes:
+                run_status = "completed"
+                break
+            if executed_count >= request.max_nodes:
+                # A bounded coordinator turn is normal in the durable
+                # Worker/Graph handshake.  It is not a Host failure: the
+                # next graph-released runtime node will be claimed by the
+                # Agent Worker on the following tick.
+                run_status = "waiting_worker"
+                break
+    except AgentFrameworkDependencyError as exc:
+        event = runtime.active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.host_stage_run_blocked",
+            actor=request.actor_id,
+            run_id=run_id,
+            mission_id=current_state.mission_id,
+            conversation_id=current_state.conversation_id,
+            graph_run_id=current_state.graph_run_id,
+            payload={
+                "schema_version": "netsec.host_stage_run/1",
+                "run_id": run_id,
+                "status": "blocked",
+                "backend": "dependency_missing",
+                "reason": request.reason,
+                "message": str(exc),
+            },
+        )
+        return HostStageRunResponse(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            backend="dependency_missing",
+            status="blocked",
+            materialization=materialization,
+            state=_build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
+            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
+            events=(*pre_events, event),
+            metrics={"executed_node_count": len(execution_records)},
+            notes=(str(exc),),
+        )
+    except Exception as exc:  # pragma: no cover - defensive FastAPI boundary
+        event = runtime.active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.host_stage_run_failed",
+            actor=request.actor_id,
+            run_id=run_id,
+            mission_id=current_state.mission_id,
+            conversation_id=current_state.conversation_id,
+            graph_run_id=current_state.graph_run_id,
+            payload={
+                "schema_version": "netsec.host_stage_run/1",
+                "run_id": run_id,
+                "status": "failed",
+                "backend": "langgraph",
+                "reason": request.reason,
+                "message": f"{type(exc).__name__}: {exc}",
+            },
+        )
+        return HostStageRunResponse(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            backend="failed",
+            status="failed",
+            materialization=materialization,
+            node_executions=tuple(execution_records),
+            state=_build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
+            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
+            events=(*pre_events, *execution_events, event),
+            metrics={"executed_node_count": len(execution_records)},
+            notes=(f"{type(exc).__name__}: {exc}",),
+        )
+
+    context_file, stage_context_file, context_fingerprint = _refresh_host_stage_context_files(
+        engagement_id=engagement_id,
+        run_id=run_id,
+        state=_build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
+        task_ids=tuple(record.task_id for record in execution_records if record.task_id),
+        reason=f"{request.reason}; refresh Host stage context after graph execution",
+        active_host_scheduler=runtime.active_host_scheduler,
+        active_knowledge_catalog_store=runtime.active_knowledge_catalog_store,
+        active_knowledge_embedding_provider=runtime.active_knowledge_embedding_provider,
+        active_knowledge_registry=runtime.active_knowledge_registry,
+        active_knowledge_sql_store=runtime.active_knowledge_sql_store,
+        active_mcp_connector_store=runtime.active_mcp_connector_store,
+        active_model_config_store=runtime.active_model_config_store,
+        active_settings=runtime.active_settings,
+        active_skill_registry=runtime.active_skill_registry,
+        active_store=runtime.active_store,
+    )
+    summary_event = runtime.active_store.append_event(
+        engagement_id,
+        event_type="agent_runtime.host_stage_run_completed",
+        actor=request.actor_id,
+        run_id=run_id,
+        mission_id=current_state.mission_id,
+        conversation_id=current_state.conversation_id,
+        graph_run_id=current_state.graph_run_id,
+        payload={
+            "schema_version": "netsec.host_stage_run/1",
+            "run_id": run_id,
+            "status": run_status,
+            "backend": "langgraph",
+            "reason": request.reason,
+            "entrypoint": entrypoint,
+            "approved_gate_ids": list(request.approved_gate_ids),
+            "executed_node_ids": [record.node_id for record in execution_records],
+            "node_statuses": {record.node_id: record.status for record in execution_records},
+            "agent_execution_envelope_ids": [
+                record.agent_execution_envelope_id for record in execution_records if record.agent_execution_envelope_id
+            ],
+            "observation_feedback_ids": [
+                record.observation_feedback_id for record in execution_records if record.observation_feedback_id
+            ],
+            "agent_context_file": context_file,
+            "host_stage_context_file": stage_context_file,
+            "agent_context_fingerprint": context_fingerprint,
+            "graph_thread_id": graph_thread_id,
+            "checkpoint_id": checkpoint_id,
+        },
+    )
+    if run_status == "completed":
+        runtime.active_host_scheduler.complete_host_run(
+            engagement_id,
+            run_id,
+            actor=request.actor_id,
+            message="Host Mission completed its LangGraph proof loop and report recovery.",
+            metadata={
+                "checkpoint_id": checkpoint_id,
+                "terminal_node": execution_records[-1].node_id if execution_records else entrypoint,
+                "executed_node_ids": [record.node_id for record in execution_records],
+            },
+        )
+    final_state = _build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
+    # 1.3A: graph execution changes LangGraph state (gates consumed, next
+    # node released); re-materialize once so the persistent run agent's
+    # status/current node reflects the post-execution state, not the
+    # pre-execution snapshot used at the top of this handler.
+    final_materialization = _materialize_host_stage_runtime_tasks(
+        engagement_id=engagement_id,
+        run_id=run_id,
+        actor_id=request.actor_id,
+        include_completed=True,
+        include_terminal_nodes=True,
+        reason="sync run agent after Host graph execution", runtime=runtime
+    )
+    materialization = final_materialization
+    _sync_host_stage_run_agent_after_graph(
+        engagement_id=engagement_id,
+        run_id=run_id,
+        actor_id=request.actor_id,
+        approved_gate_ids=request.approved_gate_ids,
+        last_executed_node=(
+            execution_records[-1].node_id if execution_records else ""
+        ), active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
+    )
+    if run_status == "completed":
+        _auto_sync_host_run_evidence(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            actor_id=request.actor_id,
+            active_store=runtime.active_store,
+        )
+        _benchmark_verdict_probe(engagement_id, actor_id=request.actor_id, runtime=runtime)
+        _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id, runtime=runtime)
+        _enqueue_report_writer(engagement_id, actor_id=request.actor_id, runtime=runtime)
+    return HostStageRunResponse(
+        engagement_id=engagement_id,
+        run_id=run_id,
+        backend="langgraph",
+        status=run_status,
+        graph_thread_id=graph_thread_id,
+        checkpoint_id=checkpoint_id,
+        materialization=materialization,
+        node_executions=tuple(execution_records),
+        state=final_state,
+        snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
+        events=(*pre_events, *execution_events, summary_event),
+        metrics={
+            "executed_node_count": len(execution_records),
+            "materialized_task_count": len(final_state.node_tasks),
+            "waiting_user_node_count": sum(1 for record in execution_records if record.status == "waiting_user"),
+            "blocked_node_count": sum(1 for record in execution_records if record.status == "blocked"),
+            "deferred_node_count": sum(1 for record in execution_records if record.status == "deferred"),
+            "entrypoint": entrypoint,
+        },
+        notes=("Host stage graph ran with production service handlers; target-facing Host runtime start remains explicit.",),
+    )
+
+
+def _initialize_prepared_host_graph(
+    record: HostRunRecord,
+    *,
+    actor_id: str,
+    reason: str,
+    start_runtime: bool = False, runtime
+) -> HostRunRecord:
+    """Materialize a Host Mission and optionally start its runtime.
+
+    Preparing a Host Mission creates the user-visible conversation, graph
+    run, context files and stage task board.  It must not silently run the
+    proof-loop.  ``:start`` or the production Agent Worker is the explicit
+    transition that activates runtime execution.
+    """
+
+    if record.status.value == "prepared" and not record.execution_requested:
+        if not start_runtime:
+            _materialize_host_stage_runtime_tasks(
+                engagement_id=record.engagement_id,
+                run_id=record.run_id,
+                actor_id=actor_id,
+                include_completed=False,
+                include_terminal_nodes=True,
+                reason=reason, runtime=runtime
+            )
+            return runtime.active_store.get_host_run(record.engagement_id, record.run_id)
+        record = runtime.active_host_scheduler.start_host_run(record.engagement_id, record.run_id, actor=actor_id)
+    if record.status.value != "running":
+        return record
+    resume_checkpoint_id = str(record.resume_checkpoint_id or "")
+    _run_host_stage_framework(
+        engagement_id=record.engagement_id,
+        run_id=record.run_id,
+        request=HostStageRunRequest(
+            actor_id=actor_id,
+            # Run bootstrap plus the first graph-released worker node.
+            # The second handler only marks that node ready and returns
+            # `waiting_worker`; it never runs target-facing work itself.
+            max_nodes=2,
+            require_langgraph=True,
+            start_node="auto" if resume_checkpoint_id else record.graph_entrypoint,
+            resume_from_checkpoint_id=resume_checkpoint_id,
+            resume_payload={"decision": "continue", "source": "host_mission_resume"}
+            if resume_checkpoint_id
+            else {},
+            reason=reason,
+        ), runtime=runtime
+    )
+    _complete_host_runtime_start_gate_after_direct_start(record, actor_id=actor_id, reason=reason, runtime=runtime)
+    return runtime.active_store.get_host_run(record.engagement_id, record.run_id)
+
 def create_app(
     *,
     store: ControlPlaneStore | None = None,
@@ -14596,7 +15749,7 @@ def create_app(
                             require_langgraph=True,
                             start_node=started_record.graph_entrypoint,
                             reason=request.reason or f"start Host runtime for action request {selected.action_request_id}",
-                        ),
+                        ), runtime=runtime
                     )
                     _complete_host_runtime_start_coordination_tasks(
                         started_record,
@@ -14707,7 +15860,7 @@ def create_app(
                             "actor_id": request.actor_id,
                         },
                         reason=request.reason or f"resume Host graph for action request {selected.action_request_id}",
-                    ),
+                    ), runtime=runtime
                 )
                 completion_payload = {
                     "action_request_id": selected.action_request_id,
@@ -14837,7 +15990,7 @@ def create_app(
                     existing,
                     actor_id=request.actor_id,
                     reason=f"initialize prepared Host Mission graph for {existing.run_id}",
-                    start_runtime=start_runtime,
+                    start_runtime=start_runtime, runtime=runtime
                 )
                 context_file = active_host_scheduler.context_envelope_path(existing.run_id)
                 host_runs.append(existing)
@@ -14909,7 +16062,7 @@ def create_app(
                 record,
                 actor_id=request.actor_id,
                 reason=f"initialize Host Mission graph for {record.run_id}",
-                start_runtime=start_runtime,
+                start_runtime=start_runtime, runtime=runtime
             )
             host_runs[-1] = record
             final_context_fingerprint = _host_agent_context_file_fingerprint(context_file)
@@ -16156,7 +17309,7 @@ def create_app(
                 engagement_id=engagement_id,
                 task=task,
                 request=request,
-                dispatch_id=dispatch_id,
+                dispatch_id=dispatch_id, runtime=runtime
             )
             results.append(result)
             events.extend(result_events)
@@ -17284,458 +18437,6 @@ def create_app(
 
 
 
-    def _dispatch_single_runtime_task(
-        *,
-        engagement_id: str,
-        task: AgentRuntimeTask,
-        request: AgentRuntimeDispatchRequest,
-        dispatch_id: str,
-    ) -> tuple[AgentRuntimeDispatchTaskResult, tuple[AgentEvent, ...]]:
-        if task.worker_kind not in _SAFE_RUNTIME_DISPATCH_WORKERS and task.worker_kind not in _EXPLICIT_RUNTIME_DISPATCH_WORKERS:
-            return (
-                AgentRuntimeDispatchTaskResult(
-                    task_id=task.task_id,
-                    agent_role=task.agent_role,
-                    worker_kind=task.worker_kind,
-                    status=task.status,
-                    summary="Runtime dispatcher skipped a worker owned by the production Agent Worker or Host graph.",
-                    skipped_reason="maintenance dispatcher only handles explicitly owned maintenance tasks; production Agent Worker owns LLM tool-loop execution",
-                ),
-                (),
-            )
-        context = _build_runtime_task_agent_context(engagement_id, task, runtime=runtime)
-        context_plan_summary = _runtime_task_context_plan_summary(context)
-        framework_context_assembly_summary = _runtime_task_framework_assembly_summary(context)
-        execution_envelope, envelope_context_fingerprint, envelope_warnings = _runtime_task_agent_execution_envelope(
-            engagement_id,
-            task,
-            context, runtime=runtime
-        )
-        compact_execution_envelope = compact_agent_execution_envelope(execution_envelope)
-        runtime_service_call = build_runtime_service_call(
-            task=task.model_dump(mode="json"),
-            execution_envelope=execution_envelope,
-            compact_execution_envelope=compact_execution_envelope,
-            dispatch_id=dispatch_id,
-            dry_run=request.dry_run,
-            context_fingerprint=envelope_context_fingerprint or context.context_fingerprint,
-            state_summary={
-                "current_phase": context.current_phase,
-                "flow_blocker_count": len(context.flow_state.blockers),
-                "context_warning_count": len(context.context_plan.warnings),
-                "retrieval_lane_count": len(context.context_plan.retrieval_lanes),
-                "tool_intent_count": len(compact_execution_envelope.get("tool_intents") or ()),
-            },
-        )
-        context_event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.worker_context_planned",
-            actor=request.actor_id,
-            run_id=task.host_run_id,
-            payload={
-                "schema_version": "netsec.agent_runtime_worker_context/1",
-                "dispatch_id": dispatch_id,
-                "task_id": task.task_id,
-                "agent_role": task.agent_role,
-                "worker_kind": task.worker_kind,
-                "context_fingerprint": context.context_fingerprint,
-                "context_plan": context_plan_summary,
-                "framework_context_assembly": framework_context_assembly_summary,
-            },
-        )
-        handler_started_event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.production_service_handler_started",
-            actor=request.actor_id,
-            run_id=task.host_run_id,
-            payload={
-                "schema_version": "netsec.agent_runtime_service_handler/1",
-                "dispatch_id": dispatch_id,
-                "call": compact_runtime_service_call(runtime_service_call),
-                "execution_envelope": compact_execution_envelope,
-                "warnings": list(envelope_warnings),
-            },
-        )
-        try:
-            execution = _execute_safe_runtime_worker(
-                engagement_id=engagement_id,
-                task=task,
-                request=request,
-                dispatch_id=dispatch_id,
-                context=context,
-            )
-        except ContractViolation as exc:
-            execution = AgentRuntimeDispatchExecution(
-                status="blocked",
-                summary=f"{task.worker_kind} dispatcher blocked: {exc}",
-                blockers=(str(exc),),
-                next_action="Review the blocker in Agent Actions, repair the environment or adjust scope, then retry/fork the runtime task.",
-                metrics={"dispatch_exception": True},
-            )
-        if not execution.context_fingerprint or not execution.context_plan_summary or not execution.framework_context_assembly_summary:
-            execution = execution.model_copy(
-                update={
-                    "context_fingerprint": execution.context_fingerprint or context.context_fingerprint,
-                    "context_plan_summary": execution.context_plan_summary or context_plan_summary,
-                    "framework_context_assembly_summary": (
-                        execution.framework_context_assembly_summary or framework_context_assembly_summary
-                    ),
-                    "context_recommended_actions": execution.context_recommended_actions
-                    or tuple(context.context_plan.recommended_actions),
-                    "metrics": {
-                        **execution.metrics,
-                        "context_plan_warning_count": len(context.context_plan.warnings),
-                        "framework_context_assembly_warning_count": len(
-                            framework_context_assembly_summary.get("warnings") or ()
-                        ),
-                        "missing_required_tool_count": len(context.context_plan.tool_preflight.missing_required_tool_ids),
-                        "gated_tool_count": len(context.context_plan.tool_preflight.gated_tool_ids),
-                    },
-                }
-            )
-        execution = execution.model_copy(
-            update={
-                "metrics": {
-                    "context_plan_warning_count": len(context.context_plan.warnings),
-                    "framework_context_assembly_warning_count": len(
-                        framework_context_assembly_summary.get("warnings") or ()
-                    ),
-                    "missing_required_tool_count": len(context.context_plan.tool_preflight.missing_required_tool_ids),
-                    "gated_tool_count": len(context.context_plan.tool_preflight.gated_tool_ids),
-                    **execution.metrics,
-                },
-            }
-        )
-        failure_attribution = _runtime_service_failure_attribution(execution)
-        runtime_service_result = build_runtime_service_result(
-            call=runtime_service_call,
-            status=execution.status,
-            summary=execution.summary,
-            next_action=execution.next_action,
-            evidence_refs=execution.evidence_refs,
-            artifact_refs=execution.artifact_refs,
-            blockers=execution.blockers,
-            repair_actions=tuple(_strings_from_any(execution.metadata.get("repair_actions"))),
-            failure_attribution=failure_attribution,
-            metrics=execution.metrics,
-            metadata=execution.metadata,
-        )
-        compact_service_result = compact_runtime_service_result(runtime_service_result)
-        handler_completed_event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.production_service_handler_completed",
-            actor=request.actor_id,
-            run_id=task.host_run_id,
-            payload={
-                "schema_version": "netsec.agent_runtime_service_handler/1",
-                "dispatch_id": dispatch_id,
-                "call_id": runtime_service_call.call_id,
-                "result": compact_service_result,
-            },
-        )
-        execution = execution.model_copy(
-            update={
-                "metrics": {
-                    **runtime_service_result.metrics,
-                    **execution.metrics,
-                    "production_service_handler_event_count": 2,
-                },
-                "metadata": {
-                    **execution.metadata,
-                    "agent_execution_id": runtime_service_call.execution_id,
-                    "agent_execution_envelope": compact_execution_envelope,
-                    "production_service_handler": compact_service_result,
-                    "observation_feedback": runtime_service_result.observation_feedback.model_dump(mode="json")
-                    if runtime_service_result.observation_feedback
-                    else {},
-                    "reflection_required": runtime_service_result.reflection_required,
-                    "judge_required": runtime_service_result.judge_required,
-                    "failure_category": runtime_service_result.failure_category
-                    or execution.metadata.get("failure_category", ""),
-                },
-            }
-        )
-        report = report_engagement_agent_runtime_worker_result(
-            engagement_id,
-            task.task_id,
-            AgentRuntimeWorkerReportRequest(
-                lease_id=task.lease.lease_id if task.lease else "",
-                worker_id=task.lease.worker_id if task.lease else f"{request.worker_id_prefix}-{task.worker_kind}",
-                holder_id=task.lease.holder_id if task.lease else request.actor_id,
-                status=execution.status,  # type: ignore[arg-type]
-                summary=execution.summary,
-                next_action=execution.next_action,
-                blockers=execution.blockers,
-                evidence_refs=execution.evidence_refs,
-                artifact_refs=execution.artifact_refs,
-                metrics=execution.metrics,
-                release_lease=True,
-                actor_id=request.actor_id,
-                metadata={
-                    "dispatch_id": dispatch_id,
-                    "dispatcher": "control_plane_deterministic_dispatcher",
-                    "worker_kind": task.worker_kind,
-                    "dry_run": request.dry_run,
-                    "agent_context_fingerprint": execution.context_fingerprint,
-                    "context_plan_summary": execution.context_plan_summary,
-                    "framework_context_assembly_summary": execution.framework_context_assembly_summary,
-                    "context_plan_recommended_actions": list(execution.context_recommended_actions),
-                    "context_plan_warnings": list(context.context_plan.warnings),
-                    "framework_context_assembly_warnings": list(
-                        execution.framework_context_assembly_summary.get("warnings") or ()
-                    ),
-                    "retrieval_lane_statuses": {
-                        lane.lane: lane.status for lane in context.context_plan.retrieval_lanes
-                    },
-                    "missing_required_tool_ids": list(context.context_plan.tool_preflight.missing_required_tool_ids),
-                    "gated_tool_ids": list(context.context_plan.tool_preflight.gated_tool_ids),
-                    **execution.metadata,
-                },
-            ),
-        )
-        result_events = (context_event, handler_started_event, *execution.events, handler_completed_event, *report.events)
-        return (
-            AgentRuntimeDispatchTaskResult(
-                task_id=task.task_id,
-                agent_role=task.agent_role,
-                worker_kind=task.worker_kind,
-                status=report.task.status,
-                summary=execution.summary,
-                report_id=report.report_id,
-                blockers=execution.blockers,
-                evidence_refs=execution.evidence_refs,
-                artifact_refs=execution.artifact_refs,
-                context_fingerprint=execution.context_fingerprint,
-                context_plan_summary=execution.context_plan_summary,
-                framework_context_assembly_summary=execution.framework_context_assembly_summary,
-                context_recommended_actions=execution.context_recommended_actions,
-                metrics=execution.metrics,
-                metadata=execution.metadata,
-                event_ids=tuple(event.event_id for event in result_events),
-            ),
-            result_events,
-        )
-
-
-    def _execute_safe_runtime_worker(
-        *,
-        engagement_id: str,
-        task: AgentRuntimeTask,
-        request: AgentRuntimeDispatchRequest,
-        dispatch_id: str,
-        context: AgentContextResponse,
-    ) -> AgentRuntimeDispatchExecution:
-        if task.worker_kind == "passive_recon":
-            return _dispatch_passive_recon_worker(engagement_id, task, request, active_store=active_store)
-        if task.worker_kind == "dns_ownership":
-            return _dispatch_dns_ownership_worker(engagement_id, task, active_store=active_store)
-        if task.worker_kind == "web_surface":
-            return _dispatch_web_surface_worker(engagement_id, task, request, context, active_store=active_store)
-        if task.worker_kind == "technology_waf":
-            return _dispatch_technology_waf_worker(engagement_id, task, request, context, active_store=active_store)
-        if task.worker_kind == "safe_validation":
-            return _dispatch_safe_validation_worker(engagement_id, task, context, active_store=active_store)
-        if task.worker_kind == "host_handoff":
-            return _dispatch_host_handoff_worker(engagement_id, task, request, context)
-        if task.worker_kind == "knowledge_retriever":
-            return _dispatch_knowledge_retriever_worker(engagement_id, task, request, context, active_agent_runtime_config_store=active_agent_runtime_config_store, active_store=active_store)
-        if task.worker_kind == "skill_loader":
-            return _dispatch_skill_loader_worker(engagement_id, task, request, context, active_skill_registry=active_skill_registry, active_store=active_store)
-        if task.worker_kind == "skill_distiller":
-            return _dispatch_skill_distiller_worker(engagement_id, task, request, context, runtime=runtime)
-        if task.worker_kind == "skill_reviewer":
-            raise ContractViolation(
-                "skill_reviewer is production Agent Worker-only; deterministic maintenance dispatch cannot review LLM Skill output"
-            )
-        if task.worker_kind == "evidence_judge":
-            return _dispatch_evidence_judge_worker(engagement_id, task, dispatch_id, context, active_store=active_store)
-        if task.worker_kind == "host_pentest":
-            return _dispatch_host_stage_worker(engagement_id, task, request, context, runtime=runtime)
-        raise ContractViolation(f"runtime dispatcher does not support worker {task.worker_kind}")
-
-
-
-
-
-
-    def _dispatch_host_handoff_worker(
-        engagement_id: str,
-        task: AgentRuntimeTask,
-        request: AgentRuntimeDispatchRequest,
-        context: AgentContextResponse,
-    ) -> AgentRuntimeDispatchExecution:
-        target_asset_ids = _dispatch_target_asset_ids(engagement_id, task, active_store=active_store)
-        if not target_asset_ids:
-            raise ContractViolation("host_handoff worker requires operator-selected approved target assets")
-        existing_runs = tuple(
-            run
-            for run in active_store.list_host_runs(engagement_id)
-            if run.handoff.target.asset_id in set(target_asset_ids)
-        )
-        existing_asset_ids = {run.handoff.target.asset_id for run in existing_runs}
-        missing_asset_ids = tuple(asset_id for asset_id in target_asset_ids if asset_id not in existing_asset_ids)
-        if not missing_asset_ids:
-            materializations = tuple(
-                _materialize_host_stage_runtime_tasks(
-                    engagement_id=engagement_id,
-                    run_id=run.run_id,
-                    actor_id=request.actor_id,
-                    include_completed=False,
-                    include_terminal_nodes=True,
-                    reason=f"host handoff worker refreshed existing Host stage board; task_id={task.task_id}", runtime=runtime
-                )
-                for run in existing_runs
-            )
-            materialized_task_ids = tuple(
-                task_id
-                for materialization in materializations
-                for task_id in (*materialization.created_task_ids, *materialization.reused_task_ids)
-            )
-            materialization_events = tuple(event for materialization in materializations for event in materialization.events)
-            stage_context_files = tuple(
-                path for materialization in materializations for path in (materialization.host_stage_context_file,) if path
-            )
-            agent_context_files = tuple(
-                path for materialization in materializations for path in (materialization.agent_context_file,) if path
-            )
-            return AgentRuntimeDispatchExecution(
-                status="completed",
-                summary=(
-                    f"Host handoff found {len(existing_runs)} existing prepared Host run(s); "
-                    f"refreshed {len(materialized_task_ids)} Host proof-loop task ref(s)."
-                ),
-                next_action="Continue the active Host Mission and respond only if a risk-dependent Human Gate is raised.",
-                artifact_refs=(*tuple(run.run_id for run in existing_runs), *agent_context_files, *stage_context_files),
-                context_fingerprint=context.context_fingerprint,
-                context_plan_summary=_runtime_task_context_plan_summary(context),
-                context_recommended_actions=context.context_plan.recommended_actions,
-                metrics={
-                    "prepared_host_run_count": len(existing_runs),
-                    "new_host_run_count": 0,
-                    "target_asset_count": len(target_asset_ids),
-                    "reused_existing_runs": True,
-                    "host_stage_materialized_run_count": len(materializations),
-                    "host_stage_task_ref_count": len(materialized_task_ids),
-                },
-                metadata={
-                    "host_run_ids": [run.run_id for run in existing_runs],
-                    "host_stage_task_ids": list(materialized_task_ids),
-                    "agent_context_files": list(agent_context_files),
-                    "host_stage_context_files": list(stage_context_files),
-                    "coordination_only": True,
-                },
-                events=materialization_events,
-            )
-        skill_refs = tuple(
-            str(item).strip()
-            for item in task.metadata.get("skill_refs", ())
-            if str(item).strip()
-        )
-        before_ids = _event_ids(engagement_id, active_store=active_store)
-        response = prepare_host_runs(
-            engagement_id,
-            HandoffPreviewRequest(
-                asset_ids=missing_asset_ids,
-                actor_id=request.actor_id,
-                reason=f"{task.objective}; task_id={task.task_id}",
-                skill_refs=skill_refs,
-            ),
-        )
-        new_events = _events_not_in(engagement_id, before_ids, active_store=active_store)
-        host_run_ids = tuple(run.run_id for run in response.host_runs)
-        context_files = tuple(str(item) for item in response.event.payload.get("agent_context_files", ()) if item)
-        context_fingerprints = tuple(
-            str(item) for item in response.event.payload.get("agent_context_fingerprints", ()) if item
-        )
-        evidence_refs = tuple(ref.evidence_id for ref in response.package.evidence_refs)
-        materializations = tuple(
-            _materialize_host_stage_runtime_tasks(
-                engagement_id=engagement_id,
-                run_id=run_id,
-                actor_id=request.actor_id,
-                include_completed=False,
-                include_terminal_nodes=True,
-                reason=f"host handoff worker materialized Host stage proof-loop; task_id={task.task_id}", runtime=runtime
-            )
-            for run_id in host_run_ids
-        )
-        materialization_events = tuple(event for materialization in materializations for event in materialization.events)
-        host_stage_task_ids = tuple(
-            task_id
-            for materialization in materializations
-            for task_id in (*materialization.created_task_ids, *materialization.reused_task_ids)
-        )
-        host_stage_context_files = tuple(
-            path for materialization in materializations for path in (materialization.host_stage_context_file,) if path
-        )
-        refreshed_context_files = tuple(
-            path for materialization in materializations for path in (materialization.agent_context_file,) if path
-        )
-        refreshed_context_fingerprints = tuple(
-            value for materialization in materializations for value in (materialization.agent_context_fingerprint,) if value
-        )
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.host_handoff_prepared",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.agent_runtime_dispatch/1",
-                "task_id": task.task_id,
-                "target_asset_ids": list(target_asset_ids),
-                "prepared_asset_ids": list(missing_asset_ids),
-                "existing_host_run_ids": [run.run_id for run in existing_runs],
-                "host_run_ids": list(host_run_ids),
-                "handoff_ids": [handoff.handoff_id for handoff in response.handoffs],
-                "execution_plan_count": len(response.execution_plans),
-                "agent_context_files": list(context_files),
-                "agent_context_fingerprints": list(context_fingerprints),
-                "refreshed_agent_context_files": list(refreshed_context_files),
-                "refreshed_agent_context_fingerprints": list(refreshed_context_fingerprints),
-                "host_stage_context_files": list(host_stage_context_files),
-                "host_stage_task_ids": list(host_stage_task_ids),
-                "host_stage_materialized_run_count": len(materializations),
-                "model_provider": response.model_provider.model_dump(mode="json"),
-                "evidence_refs": list(evidence_refs),
-                "coordination_only": True,
-            },
-        )
-        return AgentRuntimeDispatchExecution(
-            status="completed",
-            summary=(
-                f"Host handoff prepared {len(host_run_ids)} Host run(s) for {len(missing_asset_ids)} target asset(s); "
-                "each isolated Host Mission is now active in the shared Agent runtime."
-            ),
-            next_action="Open the Host Mission conversation to monitor the proof loop and respond to any Human Gate.",
-            evidence_refs=evidence_refs,
-            artifact_refs=(*host_run_ids, *context_files, *refreshed_context_files, *host_stage_context_files),
-            context_fingerprint=context.context_fingerprint,
-            context_plan_summary=_runtime_task_context_plan_summary(context),
-            context_recommended_actions=context.context_plan.recommended_actions,
-            metrics={
-                "prepared_host_run_count": len(host_run_ids),
-                "existing_host_run_count": len(existing_runs),
-                "target_asset_count": len(target_asset_ids),
-                "context_file_count": len(context_files),
-                "skill_ref_count": len(skill_refs),
-                "host_stage_materialized_run_count": len(materializations),
-                "host_stage_task_ref_count": len(host_stage_task_ids),
-                "coordination_only": True,
-            },
-            metadata={
-                "host_run_ids": list(host_run_ids),
-                "existing_host_run_ids": [run.run_id for run in existing_runs],
-                "handoff_ids": [handoff.handoff_id for handoff in response.handoffs],
-                "agent_context_files": list(context_files),
-                "agent_context_fingerprints": list(context_fingerprints),
-                "refreshed_agent_context_files": list(refreshed_context_files),
-                "refreshed_agent_context_fingerprints": list(refreshed_context_fingerprints),
-                "host_stage_context_files": list(host_stage_context_files),
-                "host_stage_task_ids": list(host_stage_task_ids),
-                "coordination_only": True,
-                "model_provider": response.model_provider.model_dump(mode="json"),
-            },
-            events=(*new_events, *materialization_events, event),
-        )
 
 
 
@@ -17751,56 +18452,6 @@ def create_app(
 
 
 
-    def _initialize_prepared_host_graph(
-        record: HostRunRecord,
-        *,
-        actor_id: str,
-        reason: str,
-        start_runtime: bool = False,
-    ) -> HostRunRecord:
-        """Materialize a Host Mission and optionally start its runtime.
-
-        Preparing a Host Mission creates the user-visible conversation, graph
-        run, context files and stage task board.  It must not silently run the
-        proof-loop.  ``:start`` or the production Agent Worker is the explicit
-        transition that activates runtime execution.
-        """
-
-        if record.status.value == "prepared" and not record.execution_requested:
-            if not start_runtime:
-                _materialize_host_stage_runtime_tasks(
-                    engagement_id=record.engagement_id,
-                    run_id=record.run_id,
-                    actor_id=actor_id,
-                    include_completed=False,
-                    include_terminal_nodes=True,
-                    reason=reason, runtime=runtime
-                )
-                return active_store.get_host_run(record.engagement_id, record.run_id)
-            record = active_host_scheduler.start_host_run(record.engagement_id, record.run_id, actor=actor_id)
-        if record.status.value != "running":
-            return record
-        resume_checkpoint_id = str(record.resume_checkpoint_id or "")
-        _run_host_stage_framework(
-            engagement_id=record.engagement_id,
-            run_id=record.run_id,
-            request=HostStageRunRequest(
-                actor_id=actor_id,
-                # Run bootstrap plus the first graph-released worker node.
-                # The second handler only marks that node ready and returns
-                # `waiting_worker`; it never runs target-facing work itself.
-                max_nodes=2,
-                require_langgraph=True,
-                start_node="auto" if resume_checkpoint_id else record.graph_entrypoint,
-                resume_from_checkpoint_id=resume_checkpoint_id,
-                resume_payload={"decision": "continue", "source": "host_mission_resume"}
-                if resume_checkpoint_id
-                else {},
-                reason=reason,
-            ),
-        )
-        _complete_host_runtime_start_gate_after_direct_start(record, actor_id=actor_id, reason=reason, runtime=runtime)
-        return active_store.get_host_run(record.engagement_id, record.run_id)
 
 
 
@@ -17811,655 +18462,14 @@ def create_app(
 
 
 
-    def _run_host_stage_framework(
-        *,
-        engagement_id: str,
-        run_id: str,
-        request: HostStageRunRequest,
-    ) -> HostStageRunResponse:
-        host_record = active_store.get_host_run(engagement_id, run_id)
-        materialization = _materialize_host_stage_runtime_tasks(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            actor_id=request.actor_id,
-            include_completed=request.include_completed,
-            include_terminal_nodes=request.include_terminal_nodes,
-            reason=f"{request.reason}; ensure Host stage runtime board before graph execution", runtime=runtime
-        )
-        lineage_state = materialization.state.state
-        pre_events: list[AgentEvent] = []
-        if _host_stage_requires_explicit_runtime_start(
-            lineage_state
-        ) and not _host_stage_has_consumable_real_progress_before_start(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            start_node=request.start_node, active_model_config_store=active_model_config_store, active_store=active_store
-        ):
-            # This endpoint is also called by the embedded coordinator after a
-            # Worker result.  Before the Host start ActionRequest is approved,
-            # it must remain a read-only synchronization point: compiling and
-            # streaming the graph here would execute context bootstrap and
-            # release L1 while the product UI still says the Host Agent has not
-            # started.
-            return HostStageRunResponse(
-                engagement_id=engagement_id,
-                run_id=run_id,
-                backend="langgraph",
-                status="interrupted",
-                materialization=materialization,
-                state=_build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=active_model_config_store, active_store=active_store),
-                snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store),
-                events=materialization.events,
-                metrics={
-                    "executed_node_count": 0,
-                    "materialized_task_count": len(materialization.state.node_tasks),
-                    "waiting_for_host_runtime_start": True,
-                },
-                notes=("Host runtime start approval is required before any Host graph node executes.",),
-            )
-        if request.approved_gate_ids:
-            pre_events.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.host_stage_gates_approved",
-                    actor=request.actor_id,
-                    run_id=run_id,
-                    mission_id=lineage_state.mission_id,
-                    conversation_id=lineage_state.conversation_id,
-                    graph_run_id=lineage_state.graph_run_id,
-                    payload={
-                        "schema_version": "netsec.host_stage_gate_approval/1",
-                        "run_id": run_id,
-                        "approved_gate_ids": list(request.approved_gate_ids),
-                        "reason": request.reason,
-                    },
-                )
-            )
-        dependency_status = detect_agent_framework_stack()
-        if not dependency_status.ready:
-            status: Literal["blocked", "failed"] = "blocked" if request.require_langgraph else "failed"
-            event = active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.host_stage_run_blocked",
-                actor=request.actor_id,
-                run_id=run_id,
-                mission_id=lineage_state.mission_id,
-                conversation_id=lineage_state.conversation_id,
-                graph_run_id=lineage_state.graph_run_id,
-                payload={
-                    "schema_version": "netsec.host_stage_run/1",
-                    "run_id": run_id,
-                    "status": status,
-                    "backend": "dependency_missing",
-                    "reason": request.reason,
-                    "missing_components": [
-                        component.name
-                        for component in dependency_status.components
-                        if component.required and not component.installed
-                    ],
-                },
-            )
-            return HostStageRunResponse(
-                engagement_id=engagement_id,
-                run_id=run_id,
-                backend="dependency_missing",
-                status=status,
-                materialization=materialization,
-                state=_build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=active_model_config_store, active_store=active_store),
-                snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store),
-                events=(*pre_events, event),
-                metrics={"executed_node_count": 0, "materialized_task_count": len(materialization.state.node_tasks)},
-                notes=("LangGraph/LangChain dependencies are not ready, so Host stage graph execution did not run.",),
-            )
 
-        graph = build_host_pentest_graph_spec()
-        nodes_by_id = {node.node_id: node for node in graph.nodes}
-        current_state = _build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=active_model_config_store, active_store=active_store).state
-        graph_state: dict[str, Any] = dict(host_stage_state_to_langgraph_state(current_state))
-        entrypoint = _host_stage_run_entrypoint(graph, current_state, requested=request.start_node)
-        if not entrypoint:
-            # Terminal node already completed and no successor remains: the
-            # run is finished.  Do not compile/execute the graph again (that
-            # would replay the terminal node and re-arm the run agent to it).
-            final_state = _build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=active_model_config_store, active_store=active_store)
-            _sync_host_stage_run_agent_after_graph(
-                engagement_id=engagement_id,
-                run_id=run_id,
-                actor_id=request.actor_id,
-                approved_gate_ids=request.approved_gate_ids,
-                last_executed_node="",
-                force_complete=True, active_model_config_store=active_model_config_store, active_store=active_store
-            )
-            _auto_sync_host_run_evidence(
-                engagement_id=engagement_id,
-                run_id=run_id,
-                actor_id=request.actor_id,
-                active_store=active_store,
-            )
-            # Terminal short-circuit must also close the durable Host run:
-            # a run whose terminal node was consumed by an earlier graph pass
-            # (e.g. worker report landed while the daemon advanced through the
-            # global graph) otherwise stays RUNNING forever, which blocks
-            # attack-chain successors and any downstream completion.
-            try:
-                active_host_scheduler.complete_host_run(
-                    engagement_id,
-                    run_id,
-                    actor=request.actor_id,
-                    message="Host Mission completed its LangGraph proof loop and report recovery.",
-                    metadata={"terminal_completed_short_circuit": True},
-                )
-            except Exception:
-                # The run may already be terminal or not yet execution-requested;
-                # the normal completed branch remains authoritative.
-                pass
-            _benchmark_verdict_probe(engagement_id, actor_id=request.actor_id, runtime=runtime)
-            _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id, runtime=runtime)
-            _enqueue_report_writer(engagement_id, actor_id=request.actor_id, runtime=runtime)
-            return HostStageRunResponse(
-                engagement_id=engagement_id,
-                run_id=run_id,
-                backend="langgraph",
-                status="completed",
-                graph_thread_id=graph_thread_id_for(current_state.conversation_id),
-                materialization=materialization,
-                node_executions=(),
-                state=final_state,
-                snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store),
-                events=pre_events,
-                metrics={
-                    "executed_node_count": 0,
-                    "materialized_task_count": len(final_state.node_tasks),
-                    "terminal_completed": True,
-                },
-                notes=("Host graph terminal node already completed; no further work.",),
-            )
-        graph_thread_id = graph_thread_id_for(current_state.conversation_id)
-        checkpoint_id = ""
-        graph_state["metadata"] = {
-            **dict(graph_state.get("metadata") or {}),
-            "host_stage_run_reason": request.reason,
-            "host_stage_run_entrypoint": entrypoint,
-            "approved_gate_ids": list(request.approved_gate_ids),
-        }
-        execution_records: list[HostStageNodeExecutionRecord] = []
-        execution_events: list[AgentEvent] = []
-        handler_results: list[tuple[str, AgentRuntimeDispatchExecution]] = []
 
-        def _handler(node_id: str):
-            def handler(state: dict[str, Any]) -> dict[str, Any]:
-                projected = _host_stage_state_from_langgraph_state(state, base=current_state)
-                effective_gate_ids = set(request.approved_gate_ids)
-                interrupt_spec = _host_stage_interrupt_spec(
-                    node_id=node_id,
-                    state=projected,
-                    approved_gate_ids=effective_gate_ids,
-                )
-                if interrupt_spec is not None and projected.risk_mode == "open_mode":
-                    # Fully-open mode: Host Human Gates are auto-approved with an
-                    # audited decision, matching the global graph semantics.
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="agent_framework.gate_auto_approved",
-                        actor=request.actor_id,
-                        run_id=run_id,
-                        mission_id=projected.mission_id,
-                        conversation_id=projected.conversation_id,
-                        graph_run_id=projected.graph_run_id,
-                        payload={
-                            "schema_version": "netsec.agent_framework_gate_approval/1",
-                            "decision": "approve",
-                            "reason": "open_mode autonomous Host gate approval",
-                            "interrupt_ids": [str(interrupt_spec.get("interrupt_id") or "")],
-                            "node_id": node_id,
-                            "checkpoint_id": "",
-                            "actor_id": request.actor_id,
-                        },
-                    )
-                    effective_gate_ids.update(
-                        {
-                            str(interrupt_spec.get("gate_type") or ""),
-                            str(interrupt_spec.get("interrupt_id") or ""),
-                            node_id,
-                        }
-                    )
-                    interrupt_spec = None
-                if interrupt_spec is not None:
-                    from langgraph.types import interrupt
 
-                    decision = interrupt(interrupt_spec)
-                    if isinstance(decision, dict):
-                        decision_value = str(decision.get("decision") or "approve")
-                        if decision_value in {"reject", "cancel"}:
-                            return {
-                                "phase": node_id,
-                                "status": "blocked",
-                                "pending_gate_ids": [],
-                                "blockers": [*projected.blockers, f"operator_{decision_value}:{node_id}"],
-                                "next_action": str(
-                                    decision.get("reason") or "Operator rejected the proposed Host graph action."
-                                ),
-                            }
-                        effective_gate_ids.update(
-                            {
-                                str(interrupt_spec.get("gate_type") or ""),
-                                str(interrupt_spec.get("interrupt_id") or ""),
-                                node_id,
-                            }
-                        )
-                node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id, active_model_config_store=active_model_config_store, active_store=active_store)
-                node_context = _build_runtime_task_agent_context(engagement_id, node_task, runtime=runtime) if node_task else None
-                execution = _evaluate_host_stage_node(
-                    engagement_id=engagement_id,
-                    run_id=run_id,
-                    node_id=node_id,
-                    actor_id=request.actor_id,
-                    reason=request.reason,
-                    stage_state=projected,
-                    context_fingerprint=(
-                        node_context.context_fingerprint
-                        if node_context is not None
-                        else projected.metadata.get("context_fingerprint", "")
-                    ),
-                    approved_gate_ids=tuple(item for item in effective_gate_ids if item),
-                    agent_context=node_context, runtime=runtime
-                )
-                handler_results.append((node_id, execution))
-                patch = _host_stage_execution_patch(projected, node_id=node_id, execution=execution)
-                return patch
 
-            return handler
 
-        try:
-            compiled_graph = compile_host_pentest_langgraph(
-                node_handlers={node.node_id: _handler(node.node_id) for node in graph.nodes},
-                checkpointer=durable_checkpointer(_langgraph_checkpoint_uri(active_settings)),
-                entrypoint=entrypoint,
-            )
-            stream_config = {
-                "recursion_limit": max(request.max_nodes + 2, 4),
-                "configurable": {
-                    "thread_id": graph_thread_id,
-                    "checkpoint_ns": "",
-                },
-            }
-            graph_input: Any = graph_state
-            effective_resume_checkpoint_id = request.resume_from_checkpoint_id or str(
-                host_record.resume_checkpoint_id or ""
-            )
-            if effective_resume_checkpoint_id:
-                from langgraph.types import Command
 
-                stream_config["configurable"]["checkpoint_id"] = effective_resume_checkpoint_id
-                graph_input = Command(
-                    resume=request.resume_payload
-                    or {
-                        "decision": "approve",
-                        "approved_gate_ids": list(request.approved_gate_ids),
-                    }
-                )
-            executed_count = 0
-            run_status: Literal["completed", "interrupted", "waiting_worker", "blocked", "failed"] = "completed"
-            for event in compiled_graph.stream(graph_input, config=stream_config, stream_mode="updates"):
-                if not isinstance(event, dict) or not event:
-                    continue
-                node_id, patch = next(iter(event.items()))
-                if node_id == "__interrupt__":
-                    snapshot = compiled_graph.get_state(stream_config)
-                    snapshot_config = getattr(snapshot, "config", {}) or {}
-                    checkpoint_id = str((snapshot_config.get("configurable") or {}).get("checkpoint_id") or "")
-                    interrupt_payload = _first_langgraph_interrupt_payload(patch)
-                    interrupt_node_id = str(interrupt_payload.get("node_id") or entrypoint)
-                    action_request = _host_interrupt_action_request(
-                        engagement_id=engagement_id,
-                        state=current_state,
-                        node_id=interrupt_node_id,
-                        interrupt_payload=interrupt_payload,
-                        checkpoint_id=checkpoint_id,
-                        graph_thread_id=graph_thread_id,
-                    )
-                    action_event = active_store.append_event(
-                        engagement_id,
-                        event_type="action_request.created",
-                        actor="agent_runtime",
-                        run_id=run_id,
-                        mission_id=current_state.mission_id,
-                        conversation_id=current_state.conversation_id,
-                        graph_run_id=current_state.graph_run_id,
-                        payload={"action_request": action_request.model_dump(mode="json")},
-                    )
-                    gate_task = _host_stage_runtime_task_for_node(
-                        engagement_id,
-                        run_id,
-                        interrupt_node_id, active_model_config_store=active_model_config_store, active_store=active_store
-                    )
-                    gate_task_event = None
-                    if gate_task is not None:
-                        gate_task_event = active_store.append_event(
-                            engagement_id,
-                            event_type="agent_runtime.task_updated",
-                            actor="agent_runtime",
-                            run_id=run_id,
-                            mission_id=gate_task.mission_id,
-                            conversation_id=gate_task.conversation_id,
-                            graph_run_id=gate_task.graph_run_id,
-                            payload={
-                                "task_id": gate_task.task_id,
-                                "update": {
-                                    "status": "waiting_user",
-                                    "next_action": action_request.proposed_action,
-                                    "blockers": ["langgraph_human_gate_pending"],
-                                    "metadata": {
-                                        "langgraph_gate_owned": True,
-                                        "pending_action_request_id": action_request.action_request_id,
-                                        "pending_gate_type": action_request.gate_type,
-                                        "pending_interrupt_id": str(interrupt_payload.get("interrupt_id") or ""),
-                                    },
-                                },
-                            },
-                        )
-                    execution_events.extend(
-                        event for event in (action_event, gate_task_event) if event is not None
-                    )
-                    execution_records.append(
-                        HostStageNodeExecutionRecord(
-                            node_id=interrupt_node_id,
-                            node_title=nodes_by_id.get(interrupt_node_id).title if nodes_by_id.get(interrupt_node_id) else interrupt_node_id,
-                            status="waiting_user",
-                            summary=action_request.proposed_action,
-                            next_action="Review the pending action in the conversation or task center.",
-                            event_ids=tuple(
-                                event.event_id for event in (action_event, gate_task_event) if event is not None
-                            ),
-                        )
-                    )
-                    run_status = "interrupted"
-                    break
-                graph_state.update(patch or {})
-                node = nodes_by_id.get(node_id)
-                execution = _pop_latest_host_stage_execution(handler_results, node_id)
-                task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id, active_model_config_store=active_model_config_store, active_store=active_store)
-                report_events: tuple[AgentEvent, ...] = ()
-                report_id = ""
-                coordinator_only = bool(
-                    execution is not None
-                    and (
-                        execution.metadata.get("awaiting_agent_worker")
-                        or execution.metadata.get("real_tool_loop_consumed_by_host_graph")
-                    )
-                )
-                if task is not None and execution is not None and not coordinator_only:
-                    report = report_engagement_agent_runtime_worker_result(
-                        engagement_id,
-                        task.task_id,
-                        AgentRuntimeWorkerReportRequest(
-                            worker_id=f"{request.actor_id}-host-stage",
-                            holder_id=request.actor_id,
-                            status=execution.status,  # type: ignore[arg-type]
-                            summary=execution.summary,
-                            next_action=execution.next_action,
-                            blockers=execution.blockers,
-                            evidence_refs=execution.evidence_refs,
-                            artifact_refs=execution.artifact_refs,
-                            metrics=execution.metrics,
-                            release_lease=True,
-                            actor_id=request.actor_id,
-                            metadata={
-                                "host_stage_node": node_id,
-                                "host_stage_node_title": node.title if node else node_id,
-                                "host_stage_graph_run": True,
-                                "internal_control_plane_report": True,
-                                "host_stage_event_ids": [item.event_id for item in execution.events],
-                                **execution.metadata,
-                            },
-                        ),
-                    )
-                    report_id = report.report_id
-                    report_events = report.events
-                execution_events.extend(execution.events if execution is not None else ())
-                execution_events.extend(report_events)
-                execution_metadata = execution.metadata if execution is not None else {}
-                execution_envelope = (
-                    execution_metadata.get("agent_execution_envelope")
-                    if isinstance(execution_metadata.get("agent_execution_envelope"), dict)
-                    else {}
-                )
-                observation_feedback = (
-                    execution_metadata.get("observation_feedback")
-                    if isinstance(execution_metadata.get("observation_feedback"), dict)
-                    else {}
-                )
-                execution_records.append(
-                    HostStageNodeExecutionRecord(
-                        node_id=node_id,
-                        node_title=node.title if node else node_id,
-                        task_id=task.task_id if task else "",
-                        status=execution.status if execution is not None else "failed",
-                        summary=execution.summary if execution is not None else "Host stage node did not return execution output.",
-                        next_action=execution.next_action if execution is not None else "Inspect Host stage graph handler.",
-                        blockers=execution.blockers if execution is not None else ("host_stage_handler_missing_result",),
-                        evidence_refs=execution.evidence_refs if execution is not None else (),
-                        artifact_refs=execution.artifact_refs if execution is not None else (),
-                        metrics={
-                            **(execution.metrics if execution is not None else {}),
-                            "worker_report_created": bool(report_id),
-                        },
-                        event_ids=tuple(
-                            event.event_id
-                            for event in (
-                                *(execution.events if execution is not None else ()),
-                                *report_events,
-                            )
-                        ),
-                        agent_execution_envelope_id=str(execution_metadata.get("agent_execution_envelope_id") or ""),
-                        observation_feedback_id=str(execution_metadata.get("observation_feedback_id") or ""),
-                        reasoning_patterns=tuple(_strings_from_any(execution_envelope.get("reasoning_patterns"))),
-                        tool_intent_count=int(execution_metadata.get("agent_tool_intent_count") or 0),
-                        resource_read_intent_count=int(
-                            execution_metadata.get("agent_resource_read_intent_count") or 0
-                        ),
-                        reflection_required=bool(observation_feedback.get("reflection_required")),
-                        judge_required=bool(observation_feedback.get("judge_required")),
-                    )
-                )
-                executed_count += 1
-                current_state = _host_stage_state_from_langgraph_state(graph_state, base=current_state)
-                snapshot = compiled_graph.get_state(stream_config)
-                snapshot_config = getattr(snapshot, "config", {}) or {}
-                checkpoint_id = str((snapshot_config.get("configurable") or {}).get("checkpoint_id") or checkpoint_id)
-                if execution is not None and execution.metadata.get("awaiting_agent_worker"):
-                    run_status = "waiting_worker"
-                    break
-                if execution is not None and execution.status in {"waiting_user", "blocked", "failed", "deferred"}:
-                    run_status = "interrupted" if execution.status in {"waiting_user", "deferred"} else execution.status  # type: ignore[assignment]
-                    break
-                if node_id in graph.terminal_nodes:
-                    run_status = "completed"
-                    break
-                if executed_count >= request.max_nodes:
-                    # A bounded coordinator turn is normal in the durable
-                    # Worker/Graph handshake.  It is not a Host failure: the
-                    # next graph-released runtime node will be claimed by the
-                    # Agent Worker on the following tick.
-                    run_status = "waiting_worker"
-                    break
-        except AgentFrameworkDependencyError as exc:
-            event = active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.host_stage_run_blocked",
-                actor=request.actor_id,
-                run_id=run_id,
-                mission_id=current_state.mission_id,
-                conversation_id=current_state.conversation_id,
-                graph_run_id=current_state.graph_run_id,
-                payload={
-                    "schema_version": "netsec.host_stage_run/1",
-                    "run_id": run_id,
-                    "status": "blocked",
-                    "backend": "dependency_missing",
-                    "reason": request.reason,
-                    "message": str(exc),
-                },
-            )
-            return HostStageRunResponse(
-                engagement_id=engagement_id,
-                run_id=run_id,
-                backend="dependency_missing",
-                status="blocked",
-                materialization=materialization,
-                state=_build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=active_model_config_store, active_store=active_store),
-                snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store),
-                events=(*pre_events, event),
-                metrics={"executed_node_count": len(execution_records)},
-                notes=(str(exc),),
-            )
-        except Exception as exc:  # pragma: no cover - defensive FastAPI boundary
-            event = active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.host_stage_run_failed",
-                actor=request.actor_id,
-                run_id=run_id,
-                mission_id=current_state.mission_id,
-                conversation_id=current_state.conversation_id,
-                graph_run_id=current_state.graph_run_id,
-                payload={
-                    "schema_version": "netsec.host_stage_run/1",
-                    "run_id": run_id,
-                    "status": "failed",
-                    "backend": "langgraph",
-                    "reason": request.reason,
-                    "message": f"{type(exc).__name__}: {exc}",
-                },
-            )
-            return HostStageRunResponse(
-                engagement_id=engagement_id,
-                run_id=run_id,
-                backend="failed",
-                status="failed",
-                materialization=materialization,
-                node_executions=tuple(execution_records),
-                state=_build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=active_model_config_store, active_store=active_store),
-                snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store),
-                events=(*pre_events, *execution_events, event),
-                metrics={"executed_node_count": len(execution_records)},
-                notes=(f"{type(exc).__name__}: {exc}",),
-            )
 
-        context_file, stage_context_file, context_fingerprint = _refresh_host_stage_context_files(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            state=_build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=active_model_config_store, active_store=active_store),
-            task_ids=tuple(record.task_id for record in execution_records if record.task_id),
-            reason=f"{request.reason}; refresh Host stage context after graph execution",
-            active_host_scheduler=active_host_scheduler,
-            active_knowledge_catalog_store=active_knowledge_catalog_store,
-            active_knowledge_embedding_provider=active_knowledge_embedding_provider,
-            active_knowledge_registry=active_knowledge_registry,
-            active_knowledge_sql_store=active_knowledge_sql_store,
-            active_mcp_connector_store=active_mcp_connector_store,
-            active_model_config_store=active_model_config_store,
-            active_settings=active_settings,
-            active_skill_registry=active_skill_registry,
-            active_store=active_store,
-        )
-        summary_event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.host_stage_run_completed",
-            actor=request.actor_id,
-            run_id=run_id,
-            mission_id=current_state.mission_id,
-            conversation_id=current_state.conversation_id,
-            graph_run_id=current_state.graph_run_id,
-            payload={
-                "schema_version": "netsec.host_stage_run/1",
-                "run_id": run_id,
-                "status": run_status,
-                "backend": "langgraph",
-                "reason": request.reason,
-                "entrypoint": entrypoint,
-                "approved_gate_ids": list(request.approved_gate_ids),
-                "executed_node_ids": [record.node_id for record in execution_records],
-                "node_statuses": {record.node_id: record.status for record in execution_records},
-                "agent_execution_envelope_ids": [
-                    record.agent_execution_envelope_id for record in execution_records if record.agent_execution_envelope_id
-                ],
-                "observation_feedback_ids": [
-                    record.observation_feedback_id for record in execution_records if record.observation_feedback_id
-                ],
-                "agent_context_file": context_file,
-                "host_stage_context_file": stage_context_file,
-                "agent_context_fingerprint": context_fingerprint,
-                "graph_thread_id": graph_thread_id,
-                "checkpoint_id": checkpoint_id,
-            },
-        )
-        if run_status == "completed":
-            active_host_scheduler.complete_host_run(
-                engagement_id,
-                run_id,
-                actor=request.actor_id,
-                message="Host Mission completed its LangGraph proof loop and report recovery.",
-                metadata={
-                    "checkpoint_id": checkpoint_id,
-                    "terminal_node": execution_records[-1].node_id if execution_records else entrypoint,
-                    "executed_node_ids": [record.node_id for record in execution_records],
-                },
-            )
-        final_state = _build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=active_model_config_store, active_store=active_store)
-        # 1.3A: graph execution changes LangGraph state (gates consumed, next
-        # node released); re-materialize once so the persistent run agent's
-        # status/current node reflects the post-execution state, not the
-        # pre-execution snapshot used at the top of this handler.
-        final_materialization = _materialize_host_stage_runtime_tasks(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            actor_id=request.actor_id,
-            include_completed=True,
-            include_terminal_nodes=True,
-            reason="sync run agent after Host graph execution", runtime=runtime
-        )
-        materialization = final_materialization
-        _sync_host_stage_run_agent_after_graph(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            actor_id=request.actor_id,
-            approved_gate_ids=request.approved_gate_ids,
-            last_executed_node=(
-                execution_records[-1].node_id if execution_records else ""
-            ), active_model_config_store=active_model_config_store, active_store=active_store
-        )
-        if run_status == "completed":
-            _auto_sync_host_run_evidence(
-                engagement_id=engagement_id,
-                run_id=run_id,
-                actor_id=request.actor_id,
-                active_store=active_store,
-            )
-            _benchmark_verdict_probe(engagement_id, actor_id=request.actor_id, runtime=runtime)
-            _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id, runtime=runtime)
-            _enqueue_report_writer(engagement_id, actor_id=request.actor_id, runtime=runtime)
-        return HostStageRunResponse(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            backend="langgraph",
-            status=run_status,
-            graph_thread_id=graph_thread_id,
-            checkpoint_id=checkpoint_id,
-            materialization=materialization,
-            node_executions=tuple(execution_records),
-            state=final_state,
-            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store),
-            events=(*pre_events, *execution_events, summary_event),
-            metrics={
-                "executed_node_count": len(execution_records),
-                "materialized_task_count": len(final_state.node_tasks),
-                "waiting_user_node_count": sum(1 for record in execution_records if record.status == "waiting_user"),
-                "blocked_node_count": sum(1 for record in execution_records if record.status == "blocked"),
-                "deferred_node_count": sum(1 for record in execution_records if record.status == "deferred"),
-                "entrypoint": entrypoint,
-            },
-            notes=("Host stage graph ran with production service handlers; target-facing Host runtime start remains explicit.",),
-        )
+
 
 
 
@@ -18564,6 +18574,8 @@ def create_app(
     runtime._MODEL_STREAM_ENTRY_LIMIT = _MODEL_STREAM_ENTRY_LIMIT
     runtime._MODEL_STREAM_KEY_LIMIT = _MODEL_STREAM_KEY_LIMIT
     runtime.tool_gate_consume_lock = tool_gate_consume_lock
+    runtime.report_engagement_agent_runtime_worker_result = report_engagement_agent_runtime_worker_result
+    runtime.prepare_host_runs = prepare_host_runs
 
 
 
@@ -18832,7 +18844,7 @@ def create_app(
         _build_host_stage_framework_state=partial(_build_host_stage_framework_state, active_model_config_store=active_model_config_store, active_store=active_store),
         _execute_engagement_agent_graph=partial(_execute_engagement_agent_graph, runtime=runtime),
         _materialize_host_stage_runtime_tasks=partial(_materialize_host_stage_runtime_tasks, runtime=runtime),
-        _run_host_stage_framework=_run_host_stage_framework,
+        _run_host_stage_framework=partial(_run_host_stage_framework, runtime=runtime),
         active_knowledge_embedding_provider=active_knowledge_embedding_provider,
         active_settings=active_settings,
         active_store=active_store,
@@ -18914,8 +18926,8 @@ def create_app(
         _compact_mapping_for_event=_compact_mapping_for_event,
         _compact_tool_loop_message=_compact_tool_loop_message,
         _dispatch_governance=partial(_dispatch_governance, active_hook_registry=active_hook_registry, active_notification_outbox=active_notification_outbox, active_notification_registry=active_notification_registry, active_store=active_store),
-        _dispatch_host_handoff_worker=_dispatch_host_handoff_worker,
-        _dispatch_single_runtime_task=_dispatch_single_runtime_task,
+        _dispatch_host_handoff_worker=partial(_dispatch_host_handoff_worker, runtime=runtime),
+        _dispatch_single_runtime_task=partial(_dispatch_single_runtime_task, runtime=runtime),
         _host_stage_tool_loop_worker_report_projection=_host_stage_tool_loop_worker_report_projection,
         _maybe_run_auto_retention=partial(_maybe_run_auto_retention, active_store=active_store, _retention_state=_retention_state),
         _model_stream_tail=partial(_model_stream_tail, model_stream_lock=model_stream_lock, model_stream_store=model_stream_store),
@@ -18958,7 +18970,7 @@ def create_app(
         _cancel_host_runtime_tasks=partial(_cancel_host_runtime_tasks, active_model_config_store=active_model_config_store, active_store=active_store),
         _ensure_host_mission_control_records=partial(_ensure_host_mission_control_records, active_store=active_store),
         _inherit_host_mission_context=_inherit_host_mission_context,
-        _initialize_prepared_host_graph=_initialize_prepared_host_graph,
+        _initialize_prepared_host_graph=partial(_initialize_prepared_host_graph, runtime=runtime),
         active_host_scheduler=active_host_scheduler,
         active_knowledge_catalog_store=active_knowledge_catalog_store,
         active_knowledge_embedding_provider=active_knowledge_embedding_provider,
@@ -19181,7 +19193,7 @@ def create_app(
         _complete_host_runtime_start_coordination_tasks=partial(_complete_host_runtime_start_coordination_tasks, active_model_config_store=active_model_config_store, active_store=active_store),
         _execute_engagement_agent_graph=partial(_execute_engagement_agent_graph, runtime=runtime),
         _require_admin=_require_admin,
-        _run_host_stage_framework=_run_host_stage_framework,
+        _run_host_stage_framework=partial(_run_host_stage_framework, runtime=runtime),
         _tenant_owner_from_request=partial(_tenant_owner_from_request, active_auth_backend=active_auth_backend, active_settings=active_settings),
         active_config_snapshot_store=active_config_snapshot_store,
         active_host_scheduler=active_host_scheduler,
