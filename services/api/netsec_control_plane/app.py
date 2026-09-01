@@ -7712,6 +7712,1099 @@ def _release_gate_blocked_tasks(engagement_id: str, request_id: str, *, active_m
             },
         )
 
+
+def _agent_tool_loop_turn_records(
+    events: tuple[AgentEvent, ...],
+    *,
+    task_id: str,
+    limit: int,
+) -> tuple[AgentToolLoopTurnRecord, ...]:
+    records: list[AgentToolLoopTurnRecord] = []
+    # Build the platform-owned observation set before projecting
+    # historical turns. Older replay records may contain accepted
+    # judgements for fictional/stale ids; the read model must not
+    # resurrect those claims after the write-side normalizer was added.
+    observation_ids: set[str] = set()
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if str(payload.get("task_id") or "") != task_id:
+            continue
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        observation_ids.update(_strings_from_any(payload.get("observation_evidence_ref_ids")))
+        observation_ids.update(_strings_from_any(metadata.get("observation_evidence_ref_ids")))
+    valid_observation_ids = frozenset(item for item in observation_ids if item.strip())
+    progress_by_source: dict[str, dict[str, Any]] = {}
+    for event in events:
+        if event.event_type != "agent_runtime.host_stage_tool_loop_progress":
+            continue
+        progress_payload = event.payload if isinstance(event.payload, dict) else {}
+        source_id = str(progress_payload.get("source_event_id") or "")
+        if source_id:
+            progress_by_source[source_id] = progress_payload
+    for event in events:
+        if event.event_type != "agent_runtime.tool_loop_turn_recorded":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if str(payload.get("task_id") or "") != task_id:
+            continue
+        raw_metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        compact_metadata = _compact_mapping_for_event(raw_metadata, limit=12, chars=500)
+        for key in (
+            "host_stage_projection",
+            "handler_mode",
+            "projection_boundary",
+            "host_stage_node",
+            "failure_category",
+            "reflection_required",
+            "judge_required",
+            "tool_result_envelope_refs",
+            "tool_result_resource_refs",
+            "stale_or_superseded_refs",
+            "repair_actions",
+            "evidence_judgements",
+            "observation_evidence_ref_ids",
+            "service_finding_refs",
+            "hypothesis_refs",
+            "work_order_refs",
+            "web_existence_refs",
+            "web_access_refs",
+            "l3_candidate_refs",
+            "poc_strategy_refs",
+            "command_primitive_refs",
+            "l4_control_refs",
+            "l5_impact_refs",
+            "checkpoint_refs",
+            "resume_plan_refs",
+            "failure_attribution_refs",
+            "evidence_ref_ids",
+            "unresolved_evidence_ref_ids",
+            "token_budget",
+            "used_tokens",
+            "estimated_request_tokens",
+            "request_skipped",
+            "actual_usage_over_budget",
+            "max_tool_calls",
+            "used_tool_calls",
+            "requested_tool_calls",
+            "remaining_tool_calls",
+            "tool_batch_executed",
+            "worker_lease_id",
+            "execute_tools",
+            "dry_run_llm",
+            "provider",
+            "route",
+            "usage",
+            "auto_continue_reason",
+            "contract_repair_only",
+            "tool_budget_exhausted_force_final",
+            "contract_failure_count",
+            "contract_retry_summary",
+            "contract_context_refresh_requested",
+        ):
+            if key in raw_metadata:
+                compact_metadata[key] = raw_metadata[key]
+        progress_payload = progress_by_source.get(event.event_id)
+        if progress_payload is not None:
+            # Real run-agent turns carry their derived structured refs in
+            # the host-stage progress event (written by the control plane);
+            # surface them on the turn itself so tool-loop history is
+            # inspectable without a second query.
+            for ref_key in (
+                "service_finding_refs",
+                "hypothesis_refs",
+                "work_order_refs",
+                "web_existence_refs",
+                "web_access_refs",
+                "l3_candidate_refs",
+                "poc_strategy_refs",
+                "command_primitive_refs",
+                "l4_control_refs",
+                "l5_impact_refs",
+                "checkpoint_refs",
+                "resume_plan_refs",
+                "failure_attribution_refs",
+                "evidence_ref_ids",
+                "evidence_judgements",
+                "repair_actions",
+            ):
+                value = progress_payload.get(ref_key)
+                if value not in (None, "", [], {}):
+                    compact_metadata.setdefault(ref_key, value)
+        tool_result_envelope_refs = _dedupe_preserve_order(
+            (
+                *_strings_from_any(payload.get("tool_result_envelope_refs")),
+                *_strings_from_any(raw_metadata.get("tool_result_envelope_refs")),
+            )
+        )
+        evidence_judgements = _dedupe_host_stage_evidence_judgements(
+            _normalize_evidence_judgements(
+                tuple(
+                    (
+                        *_dicts_from_any(payload.get("evidence_judgements")),
+                        *_dicts_from_any(raw_metadata.get("evidence_judgements")),
+                    )
+                ),
+                candidate_ids=valid_observation_ids,
+            )
+        )
+        repair_actions = _dedupe_preserve_order(
+            (
+                *_strings_from_any(payload.get("repair_actions")),
+                *_strings_from_any(raw_metadata.get("repair_actions")),
+            )
+        )
+        records.append(
+            AgentToolLoopTurnRecord(
+                turn_id=str(payload.get("turn_id") or event.event_id),
+                task_id=task_id,
+                event_id=event.event_id,
+                host_run_id=str(payload.get("host_run_id") or event.run_id or ""),
+                execution_id=str(payload.get("execution_id") or ""),
+                turn_index=int(payload.get("turn_index") or 0),
+                status=str(payload.get("status") or ""),
+                summary=_compact_event_text(payload.get("summary") or "", 2000),
+                thought_summary=_compact_event_text(payload.get("thought_summary") or "", 2000),
+                chosen_action=_compact_event_text(payload.get("chosen_action") or "", 1200),
+                llm_message=_compact_tool_loop_message(
+                    payload.get("llm_message") if isinstance(payload.get("llm_message"), dict) else {}
+                ),
+                tool_calls=tuple(
+                    _compact_mapping_for_event(item, limit=10, chars=600)
+                    for item in (payload.get("tool_calls") if isinstance(payload.get("tool_calls"), list) else [])
+                    if isinstance(item, dict)
+                ),
+                tool_result_envelopes=tuple(
+                    {
+                        key: item.get(key)
+                        for key in (
+                            "envelope_id",
+                            "tool_id",
+                            "command",
+                            "request_arguments",
+                            "status",
+                            "returncode",
+                            "summary",
+                            "result_preview",
+                            "key_facts",
+                            "parsed_findings_preview",
+                            "failure_category",
+                            "failure_class",
+                            "artifact_refs",
+                            "evidence_refs",
+                        )
+                        if item.get(key) not in (None, "", [], {})
+                    }
+                    for item in (payload.get("tool_result_envelopes") if isinstance(payload.get("tool_result_envelopes"), list) else [])
+                    if isinstance(item, dict)
+                ),
+                tool_result_envelope_refs=tuple(tool_result_envelope_refs),
+                evidence_ref_ids=tuple(_strings_from_any(payload.get("evidence_ref_ids"))),
+                observation_evidence_ref_ids=tuple(
+                    _dedupe_preserve_order(
+                        (
+                            *_strings_from_any(payload.get("observation_evidence_ref_ids")),
+                            *_strings_from_any(raw_metadata.get("observation_evidence_ref_ids")),
+                        )
+                    )
+                ),
+                unresolved_evidence_ref_ids=tuple(
+                    _dedupe_preserve_order(
+                        (
+                            *_strings_from_any(payload.get("unresolved_evidence_ref_ids")),
+                            *_strings_from_any(raw_metadata.get("unresolved_evidence_ref_ids")),
+                        )
+                    )
+                ),
+                evidence_judgements=tuple(evidence_judgements),
+                failure_attribution=_compact_mapping_for_event(
+                    payload.get("failure_attribution") if isinstance(payload.get("failure_attribution"), dict) else {},
+                    limit=12,
+                    chars=800,
+                ),
+                repair_actions=tuple(repair_actions),
+                reflection_required=bool(payload.get("reflection_required") or raw_metadata.get("reflection_required")),
+                judge_required=bool(payload.get("judge_required") or raw_metadata.get("judge_required") or evidence_judgements or tool_result_envelope_refs),
+                next_action=_compact_event_text(payload.get("next_action") or "", 1200),
+                actor=event.actor,
+                created_at=event.created_at,
+                metadata=compact_metadata,
+            )
+        )
+    return tuple(sorted(records, key=lambda item: (item.turn_index, item.created_at, item.turn_id))[-limit:])
+
+
+def _host_stage_runtime_task_specs(
+    *,
+    engagement_id: str,
+    run_id: str,
+    state: HostPentestStageState,
+    root_task: AgentRuntimeTask | None,
+    include_completed: bool,
+    include_terminal_nodes: bool,
+    reason: str,
+) -> tuple[AgentRuntimeTask, ...]:
+    graph = build_host_pentest_graph_spec()
+    root_task_id = root_task.task_id if root_task else None
+    context_fingerprint = str(state.metadata.get("context_fingerprint") or state.host_run_id)
+    session_id = root_task.session_id if root_task else state.conversation_id
+    mission_id = root_task.mission_id if root_task and root_task.mission_id else host_mission_id(engagement_id, run_id)
+    graph_run_id = root_task.graph_run_id if root_task and root_task.graph_run_id else state.graph_run_id
+    parent_mission_id = root_task.parent_mission_id if root_task else state.parent_mission_id
+    specs: list[AgentRuntimeTask] = []
+    for node in graph.nodes:
+        if node.node_id == "host_report_recovery" and not include_terminal_nodes:
+            continue
+        status = _host_stage_node_task_status(state, node.node_id)
+        # V2 Host proof-loop nodes must remain visible to the Web UI,
+        # Worker Pool and recorded replay even when a prior projection
+        # already has enough facts to mark the node completed.  Skipping a
+        # completed node made the runtime board look simpler, but it broke
+        # the mature Agent semantics: users could not inspect/replay/fork a
+        # concrete L1/L3/PoC/L4/L5 node because no task existed for it.
+        #
+        # ``include_completed`` is therefore treated as a presentation/read
+        # hint by callers, not as permission to omit the graph node from the
+        # production task graph.  Terminal report recovery is still gated by
+        # ``include_terminal_nodes`` above.
+        dedupe_key = f"host_stage:{engagement_id}:{run_id}:{graph.graph_id}:{node.node_id}"
+        requires_explicit_host_runtime_start = _host_stage_node_waits_for_runtime_start(state, node.node_id)
+        task_blockers = tuple(state.blockers) if status in {"blocked", "waiting_user"} else ()
+        if requires_explicit_host_runtime_start:
+            task_blockers = _dedupe_preserve_order((*task_blockers, "host_runtime_start_required"))
+        execution_envelope = _host_stage_agent_execution_envelope(
+            node=node,
+            state=state,
+            objective=_host_stage_node_objective(node.node_id, state),
+            task_metadata={
+                "context_fingerprint": context_fingerprint,
+                "source": "host_stage_langgraph_materializer",
+                "reason": reason,
+            },
+        )
+        execution_envelope_summary = compact_agent_execution_envelope(execution_envelope)
+        specs.append(
+            AgentRuntimeTask(
+                task_id=_stable_task_id("host_stage", engagement_id, run_id, node.node_id),
+                engagement_id=engagement_id,
+                mission_id=mission_id,
+                conversation_id=session_id,
+                graph_run_id=graph_run_id,
+                parent_mission_id=parent_mission_id,
+                agent_role=node.agent_role if node.agent_role in {"host_pentest", "evidence_judge"} else "host_pentest",
+                title=f"Host Stage: {node.title}",
+                objective=_host_stage_node_objective(node.node_id, state),
+                status=status,
+                phase=node.node_id,
+                worker_kind="host_pentest",
+                parent_task_id=root_task_id,
+                depends_on_task_ids=tuple(
+                    _stable_task_id("host_stage", engagement_id, run_id, dep)
+                    for dep in _host_stage_node_dependencies(node.node_id)
+                ),
+                target_asset_ids=(state.target_asset_id,) if state.target_asset_id else (),
+                host_run_id=run_id,
+                context_fingerprint=context_fingerprint,
+                session_id=session_id,
+                priority=_host_stage_node_priority(node.node_id, status),
+                next_action=_host_stage_node_next_action(node.node_id, state, status),
+                blockers=task_blockers,
+                evidence_refs=state.evidence_refs,
+                metadata={
+                    "source": "host_stage_langgraph_materializer",
+                    # Stage 1.3A: host-stage node tasks are durable UI
+                    # projections only.  Execution is owned by the single
+                    # persistent run-agent task (host_stage_run_agent) so
+                    # context and checkpoints survive across nodes.
+                    "execution_owner": "projection_only",
+                    # Pure Human Gate nodes are owned entirely by
+                    # LangGraph. L4/L5 are different: LangGraph owns the
+                    # approval, then the Agent Worker owns the actual tool
+                    # loop after the gate is resolved.
+                    "langgraph_gate_owned": node.kind == "human_gate",
+                    "langgraph_gate_required": node.node_id
+                    in {"l4_control_validation", "l5_impact_validation"},
+                    "host_stage_node": node.node_id,
+                    "host_stage_node_title": node.title,
+                    "host_graph_id": graph.graph_id,
+                    "host_stage_dedupe_key": dedupe_key,
+                    "handoff_id": state.handoff_id,
+                    "risk_mode": state.risk_mode,
+                    "autonomy_mode": state.autonomy_mode,
+                    "owns_attack_tools": node.owns_attack_tools,
+                    "requires_explicit_host_runtime_start": requires_explicit_host_runtime_start,
+                    "requires_human_gate": node.node_id
+                    in {
+                        "host_high_risk_gate",
+                        "command_primitive_verification",
+                        "l4_control_validation",
+                        "l5_impact_validation",
+                        "host_checkpoint_resume",
+                    },
+                    "knowledge_refs": list(state.knowledge_refs),
+                    "skill_refs": list(state.skill_refs),
+                    "tool_result_envelope_refs": list(state.tool_result_envelope_refs[:24]),
+                    "tool_result_resource_refs": list(state.tool_result_resource_refs[:24]),
+                    "checkpoint_refs": list(state.checkpoint_refs[:12]),
+                    "resume_plan_refs": list(state.resume_plan_refs[:12]),
+                    "failure_attribution_refs": list(state.failure_attribution_refs[:12]),
+                    "tool_result_envelope_summaries": [
+                        item
+                        for item in (
+                            state.metadata.get("tool_result_envelope_summaries")
+                            if isinstance(state.metadata.get("tool_result_envelope_summaries"), list)
+                            else []
+                        )[:8]
+                        if isinstance(item, dict)
+                    ],
+                    "tool_manifest_hashes": list(state.tool_manifest_hashes),
+                    "agent_execution_envelope": execution_envelope_summary,
+                    "agent_execution_envelope_id": execution_envelope.execution_id,
+                    "agent_reasoning_patterns": list(execution_envelope.reasoning_patterns),
+                    "agent_tool_intent_count": len(execution_envelope.tool_intents),
+                    "agent_resource_read_intent_count": len(execution_envelope.resource_read_plan),
+                    "reason": reason,
+                },
+            )
+        )
+    return tuple(specs)
+
+
+def _dispatch_web_surface_worker(
+    engagement_id: str,
+    task: AgentRuntimeTask,
+    request: AgentRuntimeDispatchRequest,
+    context: AgentContextResponse, *, active_store
+) -> AgentRuntimeDispatchExecution:
+    asset_ids = _dispatch_target_asset_ids(engagement_id, task, active_store=active_store)
+    if not asset_ids:
+        raise ContractViolation("web_surface worker requires approved target assets")
+    profile = request.web_surface_profile or WebSurfaceProbeProfile(dry_run=request.dry_run)
+    if request.dry_run and not profile.dry_run:
+        profile = profile.model_copy(update={"dry_run": True})
+    before_ids = _event_ids(engagement_id, active_store=active_store)
+    response = run_web_surface_probe(
+        engagement_id,
+        WebSurfaceProbeRequest(asset_ids=asset_ids, profile=profile, actor_id=request.actor_id),
+    )
+    new_events = _events_not_in(engagement_id, before_ids, active_store=active_store)
+    failures = response.run.command_failures
+    evidence_refs = tuple(ref.evidence_id for ref in response.run.evidence_refs)
+    artifact_refs = tuple(ref.artifact_uri for ref in response.run.evidence_refs if ref.artifact_uri)
+    tool_result_envelope_refs = tuple(envelope.envelope_id for envelope in response.run.tool_result_envelopes)
+    tool_result_envelope_summaries = tuple(
+        {
+            "envelope_id": envelope.envelope_id,
+            "tool_id": envelope.tool_id,
+            "tool_family": envelope.tool_family,
+            "status": envelope.status,
+            "freshness": envelope.freshness.value,
+            "failure_class": envelope.failure_class,
+            "artifact_refs": [artifact.artifact_uri for artifact in envelope.artifact_refs[:4]],
+            "resource_hints": [hint.uri for hint in envelope.resource_hints[:4]],
+            "summary": _compact_event_text(envelope.summary, 360),
+        }
+        for envelope in response.run.tool_result_envelopes[:16]
+    )
+    failure_categories = tuple(_dedupe_preserve_order(failure.failure_category for failure in failures))
+    failed_tool_names = tuple(_dedupe_preserve_order(failure.tool_name for failure in failures))
+    framework_context_assembly_summary = _runtime_task_framework_assembly_summary(context)
+    return AgentRuntimeDispatchExecution(
+        status="failed" if failures else "completed",
+        summary=(
+            f"Web surface worker {'planned' if profile.dry_run else 'executed'} "
+            f"{len(response.run.planned_commands)} command(s) for {len(asset_ids)} approved asset(s); "
+            f"{len(response.run.candidate_findings)} candidate finding(s)."
+        ),
+        next_action=(
+            "Repair Web tool failures from Agent Actions, then retry this runtime task."
+            if failures
+            else "Review Web security candidates and select assessed targets for Stage 2 handoff."
+        ),
+        blockers=tuple(f"{failure.tool_name}: {failure.failure_reason}" for failure in failures),
+        evidence_refs=evidence_refs,
+        artifact_refs=artifact_refs,
+        context_fingerprint=context.context_fingerprint,
+        context_plan_summary=_runtime_task_context_plan_summary(context),
+        framework_context_assembly_summary=framework_context_assembly_summary,
+        context_recommended_actions=context.context_plan.recommended_actions,
+        metrics={
+            "dry_run": profile.dry_run,
+            "asset_count": len(asset_ids),
+            "planned_command_count": len(response.run.planned_commands),
+            "executed_command_count": len(response.run.command_results),
+            "failure_count": len(failures),
+            "candidate_finding_count": len(response.run.candidate_findings),
+            "evidence_ref_count": len(response.run.evidence_refs),
+            "tool_result_envelope_count": len(response.run.tool_result_envelopes),
+            "framework_context_assembly_warning_count": len(framework_context_assembly_summary.get("warnings") or ()),
+        },
+        metadata=(
+            {
+                "framework_context_assembly_summary": framework_context_assembly_summary,
+                "tool_result_envelope_refs": list(tool_result_envelope_refs[:24]),
+                "tool_result_envelope_summaries": list(tool_result_envelope_summaries),
+                "failure_category": failure_categories[0],
+                "failure_categories": list(failure_categories),
+                "tool_names": list(failed_tool_names),
+                "dedupe_key": f"{task.task_id}:web_surface_failures:{','.join(failure_categories)}:{','.join(failed_tool_names)}",
+                "suggested_profile_updates": {
+                    "runtime.failed_tool_count": len(failed_tool_names),
+                    "runtime.failure_categories": list(failure_categories),
+                },
+            }
+            if failures
+            else {
+                "framework_context_assembly_summary": framework_context_assembly_summary,
+                "tool_result_envelope_refs": list(tool_result_envelope_refs[:24]),
+                "tool_result_envelope_summaries": list(tool_result_envelope_summaries),
+            }
+        ),
+        events=new_events,
+    )
+
+
+def _apply_session_worker_pool_control(
+    engagement_id: str,
+    *,
+    control: Literal["unchanged", "pause", "resume"],
+    actor_id: str,
+    reason: str,
+    events: list[AgentEvent], active_model_config_store, active_store
+) -> AgentRuntimeWorkerPoolStatusResponse | None:
+    if control == "unchanged":
+        return None
+    current = _runtime_worker_pool_status(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store).policy
+    policy = current.model_copy(
+        update={
+            "enabled": True if control == "resume" else current.enabled,
+            "paused": control == "pause",
+            "notes": current.notes,
+        }
+    )
+    events.append(
+        active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.worker_pool_configured",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_worker_pool/1",
+                "policy": policy.model_dump(mode="json"),
+                "reason": reason,
+                "session_control_action": control,
+            },
+        )
+    )
+    return _runtime_worker_pool_status(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store)
+
+
+def _host_stage_has_consumable_real_progress_before_start(
+    *,
+    engagement_id: str,
+    run_id: str,
+    start_node: str, active_model_config_store, active_store
+) -> bool:
+    node_id = (start_node or "").strip()
+    if not node_id or node_id in {"auto", "current"}:
+        return False
+    node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id, active_model_config_store=active_model_config_store, active_store=active_store)
+    return (
+        _latest_host_stage_tool_loop_progress_event(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            node_id=node_id,
+            task_id=node_task.task_id if node_task is not None else "",
+            final_only=True,
+            production_only=True,
+            active_store=active_store,
+        )
+        is not None
+    )
+
+
+def _host_stage_node_waits_for_agent_worker(
+    *,
+    node_id: str,
+    task: AgentRuntimeTask | None,
+    stage_state: HostPentestStageState,
+    approved_gate_ids: tuple[str, ...], active_model_config_store, active_store
+) -> bool:
+    # 1.3A: with a persistent run agent, worker ownership lives on the run
+    # agent task.  Node projections are UI-only and must not decide
+    # whether the graph waits for the worker.
+    run_agent = _host_stage_run_agent_task(stage_state.engagement_id, stage_state.host_run_id, active_model_config_store=active_model_config_store, active_store=active_store)
+    if run_agent is not None:
+        # Human-gate nodes are owned by LangGraph interrupts, never by the
+        # run agent's worker loop (even when the run agent is ready for the
+        # next worker-owned node).
+        if node_id in {"host_high_risk_gate", "host_checkpoint_resume"}:
+            return False
+        if run_agent.status in {"completed", "failed", "cancelled"}:
+            return False
+        approved_now = set(_strings_from_any(approved_gate_ids))
+        gate_aliases = {node_id, f"{stage_state.host_run_id}:{node_id}"}
+        gate_approved_now = bool(approved_now.intersection(gate_aliases))
+        if run_agent.status in {"waiting_user", "blocked"} and not gate_approved_now:
+            # A gate approved by the current decision is consumed
+            # immediately: the run agent may still be parked from the
+            # interrupt, but the resumed node must release to the worker
+            # instead of re-deferring inline.
+            return False
+        # Conditional worker gates (L4/L5) stay owned by LangGraph in
+        # manual-review mode until the current decision approves them,
+        # even when the run agent is otherwise ready.
+        node_task = _host_stage_runtime_task_for_node(
+            engagement_id=stage_state.engagement_id,
+            run_id=stage_state.host_run_id,
+            node_id=node_id, active_model_config_store=active_model_config_store, active_store=active_store
+        )
+        node_metadata = node_task.metadata if node_task is not None and isinstance(node_task.metadata, dict) else {}
+        if (
+            bool(node_metadata.get("langgraph_gate_required"))
+            and stage_state.risk_mode == "manual_review"
+            and not gate_approved_now
+        ):
+            return False
+        # If this node already has a real worker report, the graph must
+        # consume it and advance instead of waiting for a second execution
+        # (which would loop the run agent on the same node forever).
+        if (
+            _latest_host_stage_tool_loop_progress_event(
+                engagement_id=stage_state.engagement_id,
+                run_id=stage_state.host_run_id,
+                node_id=node_id,
+                task_id=run_agent.task_id,
+                final_only=True,
+                production_only=True,
+                active_store=active_store,
+            )
+            is not None
+        ):
+            return False
+        return True
+    if task is None:
+        return False
+    if node_id in {"host_high_risk_gate", "host_checkpoint_resume"}:
+        # Human gates are owned by LangGraph interrupts in every mode.
+        return False
+    metadata = task.metadata if isinstance(task.metadata, dict) else {}
+    if str(metadata.get("execution_owner") or "agent_worker") != "agent_worker":
+        # Projection-only nodes have no executor of their own; they wait
+        # for the run agent (or a legacy worker) to execute this node.
+        return task.status in {"planned", "ready", "running", "waiting_user"}
+    approved = set(_strings_from_any(approved_gate_ids))
+    aliases = {node_id, f"{stage_state.host_run_id}:{node_id}"}
+    gate_approved = bool(aliases.intersection(approved))
+    conditional_worker_gate_approved = bool(metadata.get("langgraph_gate_required")) and gate_approved
+    if bool(metadata.get("langgraph_gate_owned")) and not conditional_worker_gate_approved:
+        return False
+    if bool(metadata.get("langgraph_gate_required")):
+        if stage_state.risk_mode == "manual_review" and not gate_approved:
+            return False
+    return task.status in {"planned", "ready", "running", "waiting_user"}
+
+
+def _maybe_run_auto_retention(*, active_store, _retention_state) -> None:
+    if time.monotonic() - _retention_state["last_run"] < 21600:
+        return
+    _retention_state["last_run"] = time.monotonic()
+    auto_enabled = os.environ.get("NETSEC_AUTO_RETENTION", "").strip().lower() in {"1", "true", "yes"}
+    run_retention(
+        Path.cwd(),
+        active_store,
+        "system",
+        policy=RetentionPolicy(dry_run=not auto_enabled),
+        audit=lambda event_type, payload: _audit_governance(event_type, payload),
+        skip_store_event=True,
+    )
+
+
+def _model_stream_tail(key: str, after: int, *, model_stream_lock, model_stream_store) -> dict[str, Any]:
+    with model_stream_lock:
+        entries = list(model_stream_store.get(key, ()))
+    tail_entries = [entry for entry in entries if entry["seq"] > after]
+    seq = entries[-1]["seq"] if entries else 0
+    turn_index = entries[-1]["turn_index"] if entries else 0
+    return {
+        "seq": seq,
+        "turn_index": turn_index,
+        "text": "".join(str(entry.get("text") or "") for entry in tail_entries),
+        "done": bool(entries and entries[-1].get("done")),
+    }
+
+
+def _release_host_stage_node_to_agent_worker(
+    *,
+    engagement_id: str,
+    run_id: str,
+    node_id: str,
+    task: AgentRuntimeTask | None,
+    actor_id: str,
+    stage_state: HostPentestStageState,
+    approved_gate_ids: tuple[str, ...], active_model_config_store, active_store
+) -> AgentEvent | None:
+    """Make the one node reached by LangGraph eligible for the Worker.
+
+    Materialized Host nodes are an inspectable durable board, not a queue
+    of independently runnable work.  Releasing them from their inferred
+    evidence state let the embedded Worker race ahead to later nodes.
+    Only the graph handler for the current node may change `planned` to
+    `ready`.
+    """
+
+    if task is None:
+        return None
+    # 1.3A: with a persistent run agent the materializer sync owns the
+    # run agent's ready state; releasing a node projection is a no-op.
+    if _host_stage_run_agent_task(stage_state.engagement_id, stage_state.host_run_id, active_model_config_store=active_model_config_store, active_store=active_store) is not None:
+        return None
+    task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
+    approved = set(_strings_from_any(approved_gate_ids))
+    aliases = {node_id, f"{stage_state.host_run_id}:{node_id}"}
+    gate_approved = bool(aliases.intersection(approved))
+    releasable_statuses = {"planned"}
+    if (
+        gate_approved
+        and bool(task_metadata.get("langgraph_gate_owned"))
+        and bool(task_metadata.get("langgraph_gate_required"))
+    ):
+        releasable_statuses.add("waiting_user")
+    if task.status not in releasable_statuses or task.lease is not None:
+        return None
+    conditional_gate_resolved = bool(task_metadata.get("langgraph_gate_required")) and (
+        stage_state.risk_mode != "manual_review"
+        or gate_approved
+    )
+    return active_store.append_event(
+        engagement_id,
+        event_type="agent_runtime.task_updated",
+        actor=actor_id,
+        run_id=run_id,
+        mission_id=task.mission_id,
+        conversation_id=task.conversation_id,
+        graph_run_id=task.graph_run_id,
+        payload={
+            "task_id": task.task_id,
+            "update": {
+                "status": "ready",
+                "next_action": (
+                    "Run this graph-released Host node through the production Agent Worker "
+                    "and retain its structured tool-loop observation."
+                ),
+                "blockers": [],
+                "metadata": {
+                    "graph_released": True,
+                    "graph_released_node": node_id,
+                    "langgraph_gate_resolved": conditional_gate_resolved,
+                    "approved_gate_consumed": conditional_gate_resolved,
+                    "langgraph_gate_owned": False if gate_approved else bool(task_metadata.get("langgraph_gate_owned")),
+                    "pending_action_request_id": "" if gate_approved else str(task_metadata.get("pending_action_request_id") or ""),
+                    "pending_gate_type": "" if gate_approved else str(task_metadata.get("pending_gate_type") or ""),
+                    "pending_interrupt_id": "" if gate_approved else str(task_metadata.get("pending_interrupt_id") or ""),
+                },
+            },
+        },
+    )
+
+
+def _sync_host_stage_run_agent_after_graph(
+    *,
+    engagement_id: str,
+    run_id: str,
+    actor_id: str,
+    approved_gate_ids: tuple[str, ...] = (),
+    last_executed_node: str = "",
+    force_complete: bool = False, active_model_config_store, active_store
+) -> AgentEvent | None:
+    # Direct, cache-independent run-agent sync after a graph execution:
+    # computes status/current node from the freshly built framework state
+    # and writes the task update itself.  The materializer path is
+    # idempotent too, but can read a snapshot whose cache signature does
+    # not yet include this request's own graph events.
+    state = _build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=active_model_config_store, active_store=active_store).state
+    run_agent = _host_stage_run_agent_task(engagement_id, run_id, active_model_config_store=active_model_config_store, active_store=active_store)
+    if run_agent is None or (
+        run_agent.lease is not None and run_agent.lease.status == "active"
+    ):
+        # An active lease means a worker currently owns the run agent;
+        # a released lease (report done) must not block re-arming it.
+        return None
+    target_status = (
+        "completed"
+        if force_complete
+        else _host_stage_run_agent_task_status(
+            state,
+            approved_gate_ids=approved_gate_ids,
+        )
+    )
+    # Use the node the graph actually executed last (a consumed gate's
+    # successor), not the in-request framework phase, which can lag while
+    # the ActionRequest completion event is appended after the resume.
+    current_node = last_executed_node or state.phase or "host_context_bootstrap"
+    target_blockers: list[str] = []
+    if target_status == "waiting_user" and (
+        _host_stage_node_waits_for_runtime_start(state, current_node)
+        or "host_runtime_start_required" in {str(item) for item in state.blockers}
+    ):
+        target_blockers = ["host_runtime_start_required"]
+    target_metadata = {
+        "host_stage_run_agent": True,
+        "execution_owner": "agent_worker",
+        "host_stage_node": current_node,
+        "requires_explicit_host_runtime_start": _host_stage_requires_explicit_runtime_start(state),
+        "graph_run_id": run_agent.graph_run_id or state.graph_run_id,
+        "checkpoint_id": str(state.metadata.get("latest_checkpoint") or ""),
+    }
+    if (
+        run_agent.status == target_status
+        and run_agent.phase == current_node
+        and all(run_agent.metadata.get(key) == value for key, value in target_metadata.items())
+    ):
+        return None
+    return active_store.append_event(
+        engagement_id,
+        event_type="agent_runtime.task_updated",
+        actor=actor_id,
+        run_id=run_id,
+        mission_id=run_agent.mission_id,
+        conversation_id=run_agent.conversation_id,
+        graph_run_id=run_agent.graph_run_id,
+        payload={
+            "task_id": run_agent.task_id,
+            "update": {
+                "status": target_status,
+                "phase": current_node,
+                "next_action": state.next_action or run_agent.next_action,
+                "blockers": target_blockers,
+                "metadata": target_metadata,
+            },
+        },
+    )
+
+
+def _sync_subagent_graph_status_from_task(
+    *,
+    engagement_id: str,
+    task: AgentRuntimeTask,
+    actor_id: str, active_model_config_store, active_store
+) -> tuple[AgentEvent, ...]:
+    """Keep the agent-graph node consistent with the runtime task terminal state.
+
+    2.3: when a subagent ends in failed/cancelled without having called
+    agent_finish (budget exhaustion, watchdog reclaim, operator stop), the
+    control plane synthesizes a structured failure completion report to
+    the parent exactly like a normal agent_finish(success=False), so the
+    parent never silently loses a child.
+    """
+
+    metadata = task.metadata if isinstance(task.metadata, dict) else {}
+    agent_id = str(metadata.get("agent_graph_agent_id") or "")
+    if not agent_id:
+        return ()
+    status = {
+        "completed": "completed",
+        "failed": "failed",
+        "cancelled": "stopped",
+    }.get(str(task.status or ""))
+    if status is None:
+        return ()
+    events: list[AgentEvent] = []
+    parent_id = str(metadata.get("agent_graph_parent") or "")
+    if task.status in {"failed", "cancelled"} and parent_id:
+        already_reported = any(
+            str(event.event_type or "") == "agent_graph.completed"
+            and isinstance(event.payload, dict)
+            and str(event.payload.get("agent_id") or "") == agent_id
+            for event in active_store.list_events(engagement_id)
+        )
+        if not already_reported:
+            blockers = ", ".join(str(item) for item in task.blockers[:5])
+            failure_attribution = (
+                metadata.get("failure_attribution")
+                if isinstance(metadata.get("failure_attribution"), dict)
+                else {}
+            )
+            failure_category = str(
+                metadata.get("failure_category") or failure_attribution.get("category") or ""
+            ).strip()
+            budget_exceeded = bool(metadata.get("subagent_budget_exceeded"))
+            summary_text = str(metadata.get("summary") or task.title or "")
+            reason = (
+                "subagent budget exhausted"
+                if budget_exceeded
+                else f"runtime task ended with status {task.status}"
+            )
+            result_summary = (
+                f"子 Agent 未完成即终止：{reason}；blockers={blockers or '-'}；"
+                f"failure_category={failure_category or '-'}；summary={summary_text}"
+            ) + (
+                f" | Subagent terminated without completing: {reason}; blockers={blockers or '-'}; "
+                f"failure_category={failure_category or '-'}; summary={summary_text}"
+            )
+            completion_message_id = new_message_id()
+            events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_graph.completed",
+                    actor=actor_id,
+                    run_id=task.host_run_id,
+                    mission_id=task.mission_id or None,
+                    conversation_id=task.conversation_id or None,
+                    graph_run_id=task.graph_run_id or None,
+                    payload={
+                        "agent_id": agent_id,
+                        "task_id": task.task_id,
+                        "message_id": completion_message_id,
+                        "success": False,
+                        "result_summary": result_summary[:6000],
+                        "findings": [],
+                        "final_recommendations": [],
+                        "report_to_parent": True,
+                        "failure_meta": {
+                            "status": task.status,
+                            "blockers": list(task.blockers[:10]),
+                            "failure_category": failure_category,
+                            "subagent_budget_exceeded": budget_exceeded,
+                            "runtime_summary": summary_text[:2000],
+                        },
+                    },
+                )
+            )
+            # Deliver the failure report into the parent's runtime inbox
+            # exactly like a normal agent_finish(success=False), so the
+            # parent model receives it on the next claim/wake.
+            graph = build_agent_graph_snapshot(
+                engagement_id=engagement_id,
+                events=active_store.list_events(engagement_id),
+            )
+            parent = next((item for item in graph.agents if item.agent_id == parent_id), None)
+            if parent is not None:
+                report_lines = [
+                    f"== Failure report from {task.title or agent_id} ({agent_id}) ==",
+                    "Status: FAILED",
+                    "",
+                    "Summary:",
+                    result_summary,
+                ]
+                events.extend(
+                    _deliver_agent_inbox(
+                        engagement_id=engagement_id,
+                        agent_id=parent.agent_id,
+                        task_id=parent.task_id or parent.agent_id,
+                        pending_messages=parent.pending_message_count + 1,
+                        inbox_text=_agent_inbox_text(
+                            graph,
+                            parent.agent_id,
+                            completion_message_id,
+                            agent_id,
+                            "completion",
+                            "\n".join(report_lines),
+                        ),
+                        message_ids=(completion_message_id,),
+                        actor_id=actor_id, active_model_config_store=active_model_config_store, active_store=active_store
+                    )
+                )
+    events.append(
+        active_store.append_event(
+            engagement_id,
+            event_type="agent_graph.status_changed",
+            actor=actor_id,
+            run_id=task.host_run_id,
+            mission_id=task.mission_id or None,
+            conversation_id=task.conversation_id or None,
+            graph_run_id=task.graph_run_id or None,
+            payload={
+                "agent_id": agent_id,
+                "status": status,
+                "reason": f"runtime task terminal state {task.status}",
+            },
+        )
+    )
+    return tuple(events)
+
+
+def cache_operator_intake_plan(request: OperatorIntakeRequest, plan: OperatorIntakePlan, *, operator_intake_plan_cache, operator_intake_plan_cache_lock) -> None:
+    now = time.monotonic()
+    with operator_intake_plan_cache_lock:
+        operator_intake_plan_cache[plan.plan_id] = (
+            now,
+            plan,
+            operator_intake_cache_input(request, plan=plan),
+        )
+        expired = [
+            key
+            for key, (created, _plan, _cache_input) in operator_intake_plan_cache.items()
+            if now - created > 900
+        ]
+        for key in expired:
+            operator_intake_plan_cache.pop(key, None)
+        while len(operator_intake_plan_cache) > 128:
+            oldest = min(operator_intake_plan_cache, key=lambda key: operator_intake_plan_cache[key][0])
+            operator_intake_plan_cache.pop(oldest, None)
+
+
+def cached_operator_intake_plan(
+    plan_id: str | None,
+    request: OperatorIntakeRequest, *, operator_intake_plan_cache, operator_intake_plan_cache_lock
+) -> OperatorIntakePlan | None:
+    if not plan_id:
+        return None
+    with operator_intake_plan_cache_lock:
+        cached = operator_intake_plan_cache.get(plan_id)
+        if cached is None:
+            return None
+        created, plan, planned_input = cached
+        if time.monotonic() - created > 900:
+            operator_intake_plan_cache.pop(plan_id, None)
+            return None
+        submitted_input = operator_intake_cache_input(request, plan=plan, confirmation=True)
+        if submitted_input != planned_input:
+            operator_intake_plan_cache.pop(plan_id, None)
+            return None
+        return plan
+
+
+def _agent_worker_status_snapshot(*, active_model_config_store, active_settings, agent_worker_daemon) -> dict[str, Any]:
+    status = (
+        agent_worker_daemon.snapshot()
+        if agent_worker_daemon is not None
+        else {
+            "mode": active_settings.agent_worker_mode,
+            "status": (
+                "externally_managed"
+                if active_settings.agent_worker_mode == "external"
+                else ("not_started" if active_settings.agent_worker_mode == "embedded" else "disabled")
+            ),
+            "online": active_settings.agent_worker_mode == "external",
+            # Stable observability contract even when the embedded daemon
+            # is not running: consumers can rely on these keys existing.
+            "poll_count": 0,
+            "active_run_count": 0,
+            "active_lane_count": 0,
+            "free_slots": 0,
+            "has_ready": False,
+            "claimed_task_ids": (),
+            "overdue_worker_ids": (),
+            "last_error": "",
+            "last_poll_at": "",
+        }
+    )
+    parsed_model_secrets = active_model_config_store.secret_environment()
+    model_provider_status = active_model_config_store.get_status()
+    status.update(
+        {
+            "model_secret_path": str(active_model_config_store.secret_path),
+            "model_secret_source": (
+                "runtime_secret_file"
+                if parsed_model_secrets
+                else (
+                    "process_environment"
+                    if model_provider_status.secret_configured_by == "process_environment"
+                    else "not_configured"
+                )
+            ),
+            "model_secret_configured": bool(parsed_model_secrets)
+            or model_provider_status.secret_configured_by == "process_environment",
+            "model_secret_configured_by": model_provider_status.secret_configured_by,
+        }
+    )
+    return status
+
+
+def _deferred_knowledge_reindex_loop(*, active_knowledge_catalog_store, knowledge_reindex_lock, knowledge_reindex_pending) -> None:
+    while True:
+        knowledge_reindex_pending.wait()
+        knowledge_reindex_pending.clear()
+        try:
+            with knowledge_reindex_lock:
+                active_knowledge_catalog_store.reindex()
+        except Exception:  # noqa: BLE001 - replica rebuild must never kill the loop.
+            pass
+        time.sleep(2)
+
+
+def _runtime_task_light_by_id(engagement_id: str, task_id: str, *, active_model_config_store, active_store, _runtime_task_light_cache) -> AgentRuntimeTask:
+    """Resolve a runtime task from recent events without rebuilding the
+    whole engagement snapshot.
+
+    Model-stream/model-call/tool-loop writes happen multiple times per LLM
+    turn; rebuilding the full runtime projection for each POST serialized
+    the agent loop.  The task's durable identity fields live in its
+    ``task_created`` event, which is enough for these write endpoints.
+    """
+
+    cache_key = f"{engagement_id}:{task_id}"
+    cached = _runtime_task_light_cache.get(cache_key)
+    if cached is not None and time.monotonic() - cached[0] <= 30.0:
+        return cached[1]
+    try:
+        events = active_store.list_recent_events(
+            engagement_id,
+            limit=1500,
+            event_type_prefix="agent_runtime.task_",
+        )
+    except Exception:  # noqa: BLE001 - fall back to the full projection.
+        resolved = _runtime_task_by_id(engagement_id, task_id, active_model_config_store=active_model_config_store, active_store=active_store)
+        _runtime_task_light_cache[cache_key] = (time.monotonic(), resolved)
+        return resolved
+    for event in reversed(events):
+        if event.event_type != "agent_runtime.task_created":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        task_payload = payload.get("task")
+        if not isinstance(task_payload, dict):
+            continue
+        if str(task_payload.get("task_id") or "") != task_id:
+            continue
+        try:
+            resolved = AgentRuntimeTask.model_validate(task_payload)
+            _runtime_task_light_cache[cache_key] = (time.monotonic(), resolved)
+            return resolved
+        except ValueError:
+            continue
+    resolved = _runtime_task_by_id(engagement_id, task_id, active_model_config_store=active_model_config_store, active_store=active_store)
+    _runtime_task_light_cache[cache_key] = (time.monotonic(), resolved)
+    return resolved
+
+
+def _try_sync_asset_graph_neo4j(engagement_id: str, *, active_knowledge_graph_replica, active_store, _asset_graph_sync_cooldown) -> None:
+    """Best-effort background sync of the asset/attack-surface graph to Neo4j."""
+
+    if active_knowledge_graph_replica is None:
+        return
+    now = time.monotonic()
+    with _web_surface_bootstrap_lock:
+        if now - _asset_graph_sync_cooldown.get(engagement_id, 0.0) < 15.0:
+            return
+        _asset_graph_sync_cooldown[engagement_id] = now
+
+    def _run() -> None:
+        try:
+            counts = active_knowledge_graph_replica.replace_asset_graph(
+                _asset_graph_sync_payload(active_store, engagement_id)
+            )
+            active_store.append_event(
+                engagement_id,
+                event_type="asset_graph.neo4j_synced",
+                actor="asset_graph_syncer",
+                payload={"counts": counts},
+            )
+        except Exception as exc:  # noqa: BLE001 - best-effort sync.
+            try:
+                active_store.append_event(
+                    engagement_id,
+                    event_type="asset_graph.neo4j_sync_failed",
+                    actor="asset_graph_syncer",
+                    payload={"error": f"{type(exc).__name__}: {exc}"[:1200]},
+                )
+            except Exception:  # noqa: BLE001 - never raise from a sync.
+                return
+
+    threading.Thread(
+        target=_run,
+        name=f"asset-graph-neo4j-{str(engagement_id)[-8:]}",
+        daemon=True,
+    ).start()
+
 def create_app(
     *,
     store: ControlPlaneStore | None = None,
@@ -7849,30 +8942,8 @@ def create_app(
     knowledge_reindex_pending = threading.Event()
     knowledge_reindex_lock = threading.Lock()
 
-    def _deferred_knowledge_reindex_loop() -> None:
-        while True:
-            knowledge_reindex_pending.wait()
-            knowledge_reindex_pending.clear()
-            try:
-                with knowledge_reindex_lock:
-                    active_knowledge_catalog_store.reindex()
-            except Exception:  # noqa: BLE001 - replica rebuild must never kill the loop.
-                pass
-            time.sleep(2)
     _MODEL_STREAM_KEY_LIMIT = 200
 
-    def _model_stream_tail(key: str, after: int) -> dict[str, Any]:
-        with model_stream_lock:
-            entries = list(model_stream_store.get(key, ()))
-        tail_entries = [entry for entry in entries if entry["seq"] > after]
-        seq = entries[-1]["seq"] if entries else 0
-        turn_index = entries[-1]["turn_index"] if entries else 0
-        return {
-            "seq": seq,
-            "turn_index": turn_index,
-            "text": "".join(str(entry.get("text") or "") for entry in tail_entries),
-            "done": bool(entries and entries[-1].get("done")),
-        }
 
     daemon_host = active_settings.host if active_settings.host in {"127.0.0.1", "localhost"} else "127.0.0.1"
     agent_worker_daemon = (
@@ -7925,51 +8996,6 @@ def create_app(
         else None
     )
 
-    def _agent_worker_status_snapshot() -> dict[str, Any]:
-        status = (
-            agent_worker_daemon.snapshot()
-            if agent_worker_daemon is not None
-            else {
-                "mode": active_settings.agent_worker_mode,
-                "status": (
-                    "externally_managed"
-                    if active_settings.agent_worker_mode == "external"
-                    else ("not_started" if active_settings.agent_worker_mode == "embedded" else "disabled")
-                ),
-                "online": active_settings.agent_worker_mode == "external",
-                # Stable observability contract even when the embedded daemon
-                # is not running: consumers can rely on these keys existing.
-                "poll_count": 0,
-                "active_run_count": 0,
-                "active_lane_count": 0,
-                "free_slots": 0,
-                "has_ready": False,
-                "claimed_task_ids": (),
-                "overdue_worker_ids": (),
-                "last_error": "",
-                "last_poll_at": "",
-            }
-        )
-        parsed_model_secrets = active_model_config_store.secret_environment()
-        model_provider_status = active_model_config_store.get_status()
-        status.update(
-            {
-                "model_secret_path": str(active_model_config_store.secret_path),
-                "model_secret_source": (
-                    "runtime_secret_file"
-                    if parsed_model_secrets
-                    else (
-                        "process_environment"
-                        if model_provider_status.secret_configured_by == "process_environment"
-                        else "not_configured"
-                    )
-                ),
-                "model_secret_configured": bool(parsed_model_secrets)
-                or model_provider_status.secret_configured_by == "process_environment",
-                "model_secret_configured_by": model_provider_status.secret_configured_by,
-            }
-        )
-        return status
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -7984,7 +9010,7 @@ def create_app(
         if knowledge_maintenance_daemon is not None:
             knowledge_maintenance_daemon.start()
         knowledge_reindex_thread = threading.Thread(
-            target=_deferred_knowledge_reindex_loop,
+            target=partial(_deferred_knowledge_reindex_loop, active_knowledge_catalog_store=active_knowledge_catalog_store, knowledge_reindex_lock=knowledge_reindex_lock, knowledge_reindex_pending=knowledge_reindex_pending),
             name="knowledge-deferred-reindex",
             daemon=True,
         )
@@ -9159,7 +10185,7 @@ def create_app(
             control=request.worker_pool_control,
             actor_id=request.actor_id,
             reason=request.reason or f"operator forked session {session.session_id}",
-            events=events,
+            events=events, active_model_config_store=active_model_config_store, active_store=active_store
         )
         updated_snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store)
         return AgentRuntimeSessionMutationResponse(
@@ -9352,7 +10378,7 @@ def create_app(
             pass
         for event in events:
             _dispatch_governance(event, active_hook_registry=active_hook_registry, active_notification_outbox=active_notification_outbox, active_notification_registry=active_notification_registry, active_store=active_store)
-        _maybe_run_auto_retention()
+        _maybe_run_auto_retention(active_store=active_store, _retention_state=_retention_state)
         return AgentRuntimeSchedulerTickResponse(
             engagement_id=engagement_id,
             tick_id=tick_id,
@@ -9732,7 +10758,7 @@ def create_app(
             _sync_subagent_graph_status_from_task(
                 engagement_id=engagement_id,
                 task=final_task,
-                actor_id=request.actor_id,
+                actor_id=request.actor_id, active_model_config_store=active_model_config_store, active_store=active_store
             )
         )
         step_metadata = request.metadata if isinstance(request.metadata, dict) else {}
@@ -10343,44 +11369,7 @@ def create_app(
     task_execution_envelope_cache_lock = threading.RLock()
 
 
-    def cache_operator_intake_plan(request: OperatorIntakeRequest, plan: OperatorIntakePlan) -> None:
-        now = time.monotonic()
-        with operator_intake_plan_cache_lock:
-            operator_intake_plan_cache[plan.plan_id] = (
-                now,
-                plan,
-                operator_intake_cache_input(request, plan=plan),
-            )
-            expired = [
-                key
-                for key, (created, _plan, _cache_input) in operator_intake_plan_cache.items()
-                if now - created > 900
-            ]
-            for key in expired:
-                operator_intake_plan_cache.pop(key, None)
-            while len(operator_intake_plan_cache) > 128:
-                oldest = min(operator_intake_plan_cache, key=lambda key: operator_intake_plan_cache[key][0])
-                operator_intake_plan_cache.pop(oldest, None)
 
-    def cached_operator_intake_plan(
-        plan_id: str | None,
-        request: OperatorIntakeRequest,
-    ) -> OperatorIntakePlan | None:
-        if not plan_id:
-            return None
-        with operator_intake_plan_cache_lock:
-            cached = operator_intake_plan_cache.get(plan_id)
-            if cached is None:
-                return None
-            created, plan, planned_input = cached
-            if time.monotonic() - created > 900:
-                operator_intake_plan_cache.pop(plan_id, None)
-                return None
-            submitted_input = operator_intake_cache_input(request, plan=plan, confirmation=True)
-            if submitted_input != planned_input:
-                operator_intake_plan_cache.pop(plan_id, None)
-                return None
-            return plan
 
     app.add_middleware(
         CORSMiddleware,
@@ -10782,145 +11771,6 @@ def create_app(
 
 
 
-    def _sync_subagent_graph_status_from_task(
-        *,
-        engagement_id: str,
-        task: AgentRuntimeTask,
-        actor_id: str,
-    ) -> tuple[AgentEvent, ...]:
-        """Keep the agent-graph node consistent with the runtime task terminal state.
-
-        2.3: when a subagent ends in failed/cancelled without having called
-        agent_finish (budget exhaustion, watchdog reclaim, operator stop), the
-        control plane synthesizes a structured failure completion report to
-        the parent exactly like a normal agent_finish(success=False), so the
-        parent never silently loses a child.
-        """
-
-        metadata = task.metadata if isinstance(task.metadata, dict) else {}
-        agent_id = str(metadata.get("agent_graph_agent_id") or "")
-        if not agent_id:
-            return ()
-        status = {
-            "completed": "completed",
-            "failed": "failed",
-            "cancelled": "stopped",
-        }.get(str(task.status or ""))
-        if status is None:
-            return ()
-        events: list[AgentEvent] = []
-        parent_id = str(metadata.get("agent_graph_parent") or "")
-        if task.status in {"failed", "cancelled"} and parent_id:
-            already_reported = any(
-                str(event.event_type or "") == "agent_graph.completed"
-                and isinstance(event.payload, dict)
-                and str(event.payload.get("agent_id") or "") == agent_id
-                for event in active_store.list_events(engagement_id)
-            )
-            if not already_reported:
-                blockers = ", ".join(str(item) for item in task.blockers[:5])
-                failure_attribution = (
-                    metadata.get("failure_attribution")
-                    if isinstance(metadata.get("failure_attribution"), dict)
-                    else {}
-                )
-                failure_category = str(
-                    metadata.get("failure_category") or failure_attribution.get("category") or ""
-                ).strip()
-                budget_exceeded = bool(metadata.get("subagent_budget_exceeded"))
-                summary_text = str(metadata.get("summary") or task.title or "")
-                reason = (
-                    "subagent budget exhausted"
-                    if budget_exceeded
-                    else f"runtime task ended with status {task.status}"
-                )
-                result_summary = (
-                    f"子 Agent 未完成即终止：{reason}；blockers={blockers or '-'}；"
-                    f"failure_category={failure_category or '-'}；summary={summary_text}"
-                ) + (
-                    f" | Subagent terminated without completing: {reason}; blockers={blockers or '-'}; "
-                    f"failure_category={failure_category or '-'}; summary={summary_text}"
-                )
-                completion_message_id = new_message_id()
-                events.append(
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="agent_graph.completed",
-                        actor=actor_id,
-                        run_id=task.host_run_id,
-                        mission_id=task.mission_id or None,
-                        conversation_id=task.conversation_id or None,
-                        graph_run_id=task.graph_run_id or None,
-                        payload={
-                            "agent_id": agent_id,
-                            "task_id": task.task_id,
-                            "message_id": completion_message_id,
-                            "success": False,
-                            "result_summary": result_summary[:6000],
-                            "findings": [],
-                            "final_recommendations": [],
-                            "report_to_parent": True,
-                            "failure_meta": {
-                                "status": task.status,
-                                "blockers": list(task.blockers[:10]),
-                                "failure_category": failure_category,
-                                "subagent_budget_exceeded": budget_exceeded,
-                                "runtime_summary": summary_text[:2000],
-                            },
-                        },
-                    )
-                )
-                # Deliver the failure report into the parent's runtime inbox
-                # exactly like a normal agent_finish(success=False), so the
-                # parent model receives it on the next claim/wake.
-                graph = build_agent_graph_snapshot(
-                    engagement_id=engagement_id,
-                    events=active_store.list_events(engagement_id),
-                )
-                parent = next((item for item in graph.agents if item.agent_id == parent_id), None)
-                if parent is not None:
-                    report_lines = [
-                        f"== Failure report from {task.title or agent_id} ({agent_id}) ==",
-                        "Status: FAILED",
-                        "",
-                        "Summary:",
-                        result_summary,
-                    ]
-                    events.extend(
-                        _deliver_agent_inbox(
-                            engagement_id=engagement_id,
-                            agent_id=parent.agent_id,
-                            task_id=parent.task_id or parent.agent_id,
-                            pending_messages=parent.pending_message_count + 1,
-                            inbox_text=_agent_inbox_text(
-                                graph,
-                                parent.agent_id,
-                                completion_message_id,
-                                agent_id,
-                                "completion",
-                                "\n".join(report_lines),
-                            ),
-                            message_ids=(completion_message_id,),
-                            actor_id=actor_id, active_model_config_store=active_model_config_store, active_store=active_store
-                        )
-                    )
-        events.append(
-            active_store.append_event(
-                engagement_id,
-                event_type="agent_graph.status_changed",
-                actor=actor_id,
-                run_id=task.host_run_id,
-                mission_id=task.mission_id or None,
-                conversation_id=task.conversation_id or None,
-                graph_run_id=task.graph_run_id or None,
-                payload={
-                    "agent_id": agent_id,
-                    "status": status,
-                    "reason": f"runtime task terminal state {task.status}",
-                },
-            )
-        )
-        return tuple(events)
 
 
 
@@ -11077,7 +11927,7 @@ def create_app(
                         "path_ids": [path.path_id for path in assessment.attack_paths],
                     },
                 )
-                _try_sync_asset_graph_neo4j(engagement_id)
+                _try_sync_asset_graph_neo4j(engagement_id, active_knowledge_graph_replica=active_knowledge_graph_replica, active_store=active_store, _asset_graph_sync_cooldown=_asset_graph_sync_cooldown)
                 chain_events = materialize_attack_chains(
                     active_store,
                     engagement_id,
@@ -11315,7 +12165,7 @@ def create_app(
             )
         except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
             pass
-        _try_sync_asset_graph_neo4j(engagement_id)
+        _try_sync_asset_graph_neo4j(engagement_id, active_knowledge_graph_replica=active_knowledge_graph_replica, active_store=active_store, _asset_graph_sync_cooldown=_asset_graph_sync_cooldown)
         return tuple([*web_events, assessed_event, committed])
 
     def _process_skill_intelligence_report(
@@ -13184,44 +14034,6 @@ def create_app(
 
     _asset_graph_sync_cooldown: dict[str, float] = {}
 
-    def _try_sync_asset_graph_neo4j(engagement_id: str) -> None:
-        """Best-effort background sync of the asset/attack-surface graph to Neo4j."""
-
-        if active_knowledge_graph_replica is None:
-            return
-        now = time.monotonic()
-        with _web_surface_bootstrap_lock:
-            if now - _asset_graph_sync_cooldown.get(engagement_id, 0.0) < 15.0:
-                return
-            _asset_graph_sync_cooldown[engagement_id] = now
-
-        def _run() -> None:
-            try:
-                counts = active_knowledge_graph_replica.replace_asset_graph(
-                    _asset_graph_sync_payload(active_store, engagement_id)
-                )
-                active_store.append_event(
-                    engagement_id,
-                    event_type="asset_graph.neo4j_synced",
-                    actor="asset_graph_syncer",
-                    payload={"counts": counts},
-                )
-            except Exception as exc:  # noqa: BLE001 - best-effort sync.
-                try:
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="asset_graph.neo4j_sync_failed",
-                        actor="asset_graph_syncer",
-                        payload={"error": f"{type(exc).__name__}: {exc}"[:1200]},
-                    )
-                except Exception:  # noqa: BLE001 - never raise from a sync.
-                    return
-
-        threading.Thread(
-            target=_run,
-            name=f"asset-graph-neo4j-{str(engagement_id)[-8:]}",
-            daemon=True,
-        ).start()
 
     def _bootstrap_passive_discovery(engagement_id: str, actor: str) -> None:
         """Run one deterministic passive-discovery pass in the background.
@@ -13661,7 +14473,7 @@ def create_app(
                 finally:
                     with _web_surface_bootstrap_lock:
                         in_flight.difference_update(selected_asset_ids)
-                _try_sync_asset_graph_neo4j(engagement_id)
+                _try_sync_asset_graph_neo4j(engagement_id, active_knowledge_graph_replica=active_knowledge_graph_replica, active_store=active_store, _asset_graph_sync_cooldown=_asset_graph_sync_cooldown)
                 # The deterministic pass just produced real coverage (or at
                 # least converged the state); ask the authoritative graph to
                 # re-evaluate the node so Stage 1 can continue to summary/handoff.
@@ -14073,84 +14885,10 @@ def create_app(
 
 
 
-    def _apply_session_worker_pool_control(
-        engagement_id: str,
-        *,
-        control: Literal["unchanged", "pause", "resume"],
-        actor_id: str,
-        reason: str,
-        events: list[AgentEvent],
-    ) -> AgentRuntimeWorkerPoolStatusResponse | None:
-        if control == "unchanged":
-            return None
-        current = _runtime_worker_pool_status(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store).policy
-        policy = current.model_copy(
-            update={
-                "enabled": True if control == "resume" else current.enabled,
-                "paused": control == "pause",
-                "notes": current.notes,
-            }
-        )
-        events.append(
-            active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.worker_pool_configured",
-                actor=actor_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_worker_pool/1",
-                    "policy": policy.model_dump(mode="json"),
-                    "reason": reason,
-                    "session_control_action": control,
-                },
-            )
-        )
-        return _runtime_worker_pool_status(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store)
 
     _runtime_task_light_cache: dict[str, tuple[float, AgentRuntimeTask]] = {}
 
 
-    def _runtime_task_light_by_id(engagement_id: str, task_id: str) -> AgentRuntimeTask:
-        """Resolve a runtime task from recent events without rebuilding the
-        whole engagement snapshot.
-
-        Model-stream/model-call/tool-loop writes happen multiple times per LLM
-        turn; rebuilding the full runtime projection for each POST serialized
-        the agent loop.  The task's durable identity fields live in its
-        ``task_created`` event, which is enough for these write endpoints.
-        """
-
-        cache_key = f"{engagement_id}:{task_id}"
-        cached = _runtime_task_light_cache.get(cache_key)
-        if cached is not None and time.monotonic() - cached[0] <= 30.0:
-            return cached[1]
-        try:
-            events = active_store.list_recent_events(
-                engagement_id,
-                limit=1500,
-                event_type_prefix="agent_runtime.task_",
-            )
-        except Exception:  # noqa: BLE001 - fall back to the full projection.
-            resolved = _runtime_task_by_id(engagement_id, task_id, active_model_config_store=active_model_config_store, active_store=active_store)
-            _runtime_task_light_cache[cache_key] = (time.monotonic(), resolved)
-            return resolved
-        for event in reversed(events):
-            if event.event_type != "agent_runtime.task_created":
-                continue
-            payload = event.payload if isinstance(event.payload, dict) else {}
-            task_payload = payload.get("task")
-            if not isinstance(task_payload, dict):
-                continue
-            if str(task_payload.get("task_id") or "") != task_id:
-                continue
-            try:
-                resolved = AgentRuntimeTask.model_validate(task_payload)
-                _runtime_task_light_cache[cache_key] = (time.monotonic(), resolved)
-                return resolved
-            except ValueError:
-                continue
-        resolved = _runtime_task_by_id(engagement_id, task_id, active_model_config_store=active_model_config_store, active_store=active_store)
-        _runtime_task_light_cache[cache_key] = (time.monotonic(), resolved)
-        return resolved
 
 
 
@@ -14322,224 +15060,6 @@ def create_app(
 
 
 
-    def _agent_tool_loop_turn_records(
-        events: tuple[AgentEvent, ...],
-        *,
-        task_id: str,
-        limit: int,
-    ) -> tuple[AgentToolLoopTurnRecord, ...]:
-        records: list[AgentToolLoopTurnRecord] = []
-        # Build the platform-owned observation set before projecting
-        # historical turns. Older replay records may contain accepted
-        # judgements for fictional/stale ids; the read model must not
-        # resurrect those claims after the write-side normalizer was added.
-        observation_ids: set[str] = set()
-        for event in events:
-            payload = event.payload if isinstance(event.payload, dict) else {}
-            if str(payload.get("task_id") or "") != task_id:
-                continue
-            metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-            observation_ids.update(_strings_from_any(payload.get("observation_evidence_ref_ids")))
-            observation_ids.update(_strings_from_any(metadata.get("observation_evidence_ref_ids")))
-        valid_observation_ids = frozenset(item for item in observation_ids if item.strip())
-        progress_by_source: dict[str, dict[str, Any]] = {}
-        for event in events:
-            if event.event_type != "agent_runtime.host_stage_tool_loop_progress":
-                continue
-            progress_payload = event.payload if isinstance(event.payload, dict) else {}
-            source_id = str(progress_payload.get("source_event_id") or "")
-            if source_id:
-                progress_by_source[source_id] = progress_payload
-        for event in events:
-            if event.event_type != "agent_runtime.tool_loop_turn_recorded":
-                continue
-            payload = event.payload if isinstance(event.payload, dict) else {}
-            if str(payload.get("task_id") or "") != task_id:
-                continue
-            raw_metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-            compact_metadata = _compact_mapping_for_event(raw_metadata, limit=12, chars=500)
-            for key in (
-                "host_stage_projection",
-                "handler_mode",
-                "projection_boundary",
-                "host_stage_node",
-                "failure_category",
-                "reflection_required",
-                "judge_required",
-                "tool_result_envelope_refs",
-                "tool_result_resource_refs",
-                "stale_or_superseded_refs",
-                "repair_actions",
-                "evidence_judgements",
-                "observation_evidence_ref_ids",
-                "service_finding_refs",
-                "hypothesis_refs",
-                "work_order_refs",
-                "web_existence_refs",
-                "web_access_refs",
-                "l3_candidate_refs",
-                "poc_strategy_refs",
-                "command_primitive_refs",
-                "l4_control_refs",
-                "l5_impact_refs",
-                "checkpoint_refs",
-                "resume_plan_refs",
-                "failure_attribution_refs",
-                "evidence_ref_ids",
-                "unresolved_evidence_ref_ids",
-                "token_budget",
-                "used_tokens",
-                "estimated_request_tokens",
-                "request_skipped",
-                "actual_usage_over_budget",
-                "max_tool_calls",
-                "used_tool_calls",
-                "requested_tool_calls",
-                "remaining_tool_calls",
-                "tool_batch_executed",
-                "worker_lease_id",
-                "execute_tools",
-                "dry_run_llm",
-                "provider",
-                "route",
-                "usage",
-                "auto_continue_reason",
-                "contract_repair_only",
-                "tool_budget_exhausted_force_final",
-                "contract_failure_count",
-                "contract_retry_summary",
-                "contract_context_refresh_requested",
-            ):
-                if key in raw_metadata:
-                    compact_metadata[key] = raw_metadata[key]
-            progress_payload = progress_by_source.get(event.event_id)
-            if progress_payload is not None:
-                # Real run-agent turns carry their derived structured refs in
-                # the host-stage progress event (written by the control plane);
-                # surface them on the turn itself so tool-loop history is
-                # inspectable without a second query.
-                for ref_key in (
-                    "service_finding_refs",
-                    "hypothesis_refs",
-                    "work_order_refs",
-                    "web_existence_refs",
-                    "web_access_refs",
-                    "l3_candidate_refs",
-                    "poc_strategy_refs",
-                    "command_primitive_refs",
-                    "l4_control_refs",
-                    "l5_impact_refs",
-                    "checkpoint_refs",
-                    "resume_plan_refs",
-                    "failure_attribution_refs",
-                    "evidence_ref_ids",
-                    "evidence_judgements",
-                    "repair_actions",
-                ):
-                    value = progress_payload.get(ref_key)
-                    if value not in (None, "", [], {}):
-                        compact_metadata.setdefault(ref_key, value)
-            tool_result_envelope_refs = _dedupe_preserve_order(
-                (
-                    *_strings_from_any(payload.get("tool_result_envelope_refs")),
-                    *_strings_from_any(raw_metadata.get("tool_result_envelope_refs")),
-                )
-            )
-            evidence_judgements = _dedupe_host_stage_evidence_judgements(
-                _normalize_evidence_judgements(
-                    tuple(
-                        (
-                            *_dicts_from_any(payload.get("evidence_judgements")),
-                            *_dicts_from_any(raw_metadata.get("evidence_judgements")),
-                        )
-                    ),
-                    candidate_ids=valid_observation_ids,
-                )
-            )
-            repair_actions = _dedupe_preserve_order(
-                (
-                    *_strings_from_any(payload.get("repair_actions")),
-                    *_strings_from_any(raw_metadata.get("repair_actions")),
-                )
-            )
-            records.append(
-                AgentToolLoopTurnRecord(
-                    turn_id=str(payload.get("turn_id") or event.event_id),
-                    task_id=task_id,
-                    event_id=event.event_id,
-                    host_run_id=str(payload.get("host_run_id") or event.run_id or ""),
-                    execution_id=str(payload.get("execution_id") or ""),
-                    turn_index=int(payload.get("turn_index") or 0),
-                    status=str(payload.get("status") or ""),
-                    summary=_compact_event_text(payload.get("summary") or "", 2000),
-                    thought_summary=_compact_event_text(payload.get("thought_summary") or "", 2000),
-                    chosen_action=_compact_event_text(payload.get("chosen_action") or "", 1200),
-                    llm_message=_compact_tool_loop_message(
-                        payload.get("llm_message") if isinstance(payload.get("llm_message"), dict) else {}
-                    ),
-                    tool_calls=tuple(
-                        _compact_mapping_for_event(item, limit=10, chars=600)
-                        for item in (payload.get("tool_calls") if isinstance(payload.get("tool_calls"), list) else [])
-                        if isinstance(item, dict)
-                    ),
-                    tool_result_envelopes=tuple(
-                        {
-                            key: item.get(key)
-                            for key in (
-                                "envelope_id",
-                                "tool_id",
-                                "command",
-                                "request_arguments",
-                                "status",
-                                "returncode",
-                                "summary",
-                                "result_preview",
-                                "key_facts",
-                                "parsed_findings_preview",
-                                "failure_category",
-                                "failure_class",
-                                "artifact_refs",
-                                "evidence_refs",
-                            )
-                            if item.get(key) not in (None, "", [], {})
-                        }
-                        for item in (payload.get("tool_result_envelopes") if isinstance(payload.get("tool_result_envelopes"), list) else [])
-                        if isinstance(item, dict)
-                    ),
-                    tool_result_envelope_refs=tuple(tool_result_envelope_refs),
-                    evidence_ref_ids=tuple(_strings_from_any(payload.get("evidence_ref_ids"))),
-                    observation_evidence_ref_ids=tuple(
-                        _dedupe_preserve_order(
-                            (
-                                *_strings_from_any(payload.get("observation_evidence_ref_ids")),
-                                *_strings_from_any(raw_metadata.get("observation_evidence_ref_ids")),
-                            )
-                        )
-                    ),
-                    unresolved_evidence_ref_ids=tuple(
-                        _dedupe_preserve_order(
-                            (
-                                *_strings_from_any(payload.get("unresolved_evidence_ref_ids")),
-                                *_strings_from_any(raw_metadata.get("unresolved_evidence_ref_ids")),
-                            )
-                        )
-                    ),
-                    evidence_judgements=tuple(evidence_judgements),
-                    failure_attribution=_compact_mapping_for_event(
-                        payload.get("failure_attribution") if isinstance(payload.get("failure_attribution"), dict) else {},
-                        limit=12,
-                        chars=800,
-                    ),
-                    repair_actions=tuple(repair_actions),
-                    reflection_required=bool(payload.get("reflection_required") or raw_metadata.get("reflection_required")),
-                    judge_required=bool(payload.get("judge_required") or raw_metadata.get("judge_required") or evidence_judgements or tool_result_envelope_refs),
-                    next_action=_compact_event_text(payload.get("next_action") or "", 1200),
-                    actor=event.actor,
-                    created_at=event.created_at,
-                    metadata=compact_metadata,
-                )
-            )
-        return tuple(sorted(records, key=lambda item: (item.turn_index, item.created_at, item.turn_id))[-limit:])
 
     def _next_agent_tool_loop_turn_index(engagement_id: str, task_id: str) -> int:
         turns = _agent_tool_loop_turn_records(
@@ -15011,7 +15531,7 @@ def create_app(
         if task.worker_kind == "dns_ownership":
             return _dispatch_dns_ownership_worker(engagement_id, task, active_store=active_store)
         if task.worker_kind == "web_surface":
-            return _dispatch_web_surface_worker(engagement_id, task, request, context)
+            return _dispatch_web_surface_worker(engagement_id, task, request, context, active_store=active_store)
         if task.worker_kind == "technology_waf":
             return _dispatch_technology_waf_worker(engagement_id, task, request, context, active_store=active_store)
         if task.worker_kind == "safe_validation":
@@ -15036,98 +15556,6 @@ def create_app(
 
 
 
-    def _dispatch_web_surface_worker(
-        engagement_id: str,
-        task: AgentRuntimeTask,
-        request: AgentRuntimeDispatchRequest,
-        context: AgentContextResponse,
-    ) -> AgentRuntimeDispatchExecution:
-        asset_ids = _dispatch_target_asset_ids(engagement_id, task, active_store=active_store)
-        if not asset_ids:
-            raise ContractViolation("web_surface worker requires approved target assets")
-        profile = request.web_surface_profile or WebSurfaceProbeProfile(dry_run=request.dry_run)
-        if request.dry_run and not profile.dry_run:
-            profile = profile.model_copy(update={"dry_run": True})
-        before_ids = _event_ids(engagement_id, active_store=active_store)
-        response = run_web_surface_probe(
-            engagement_id,
-            WebSurfaceProbeRequest(asset_ids=asset_ids, profile=profile, actor_id=request.actor_id),
-        )
-        new_events = _events_not_in(engagement_id, before_ids, active_store=active_store)
-        failures = response.run.command_failures
-        evidence_refs = tuple(ref.evidence_id for ref in response.run.evidence_refs)
-        artifact_refs = tuple(ref.artifact_uri for ref in response.run.evidence_refs if ref.artifact_uri)
-        tool_result_envelope_refs = tuple(envelope.envelope_id for envelope in response.run.tool_result_envelopes)
-        tool_result_envelope_summaries = tuple(
-            {
-                "envelope_id": envelope.envelope_id,
-                "tool_id": envelope.tool_id,
-                "tool_family": envelope.tool_family,
-                "status": envelope.status,
-                "freshness": envelope.freshness.value,
-                "failure_class": envelope.failure_class,
-                "artifact_refs": [artifact.artifact_uri for artifact in envelope.artifact_refs[:4]],
-                "resource_hints": [hint.uri for hint in envelope.resource_hints[:4]],
-                "summary": _compact_event_text(envelope.summary, 360),
-            }
-            for envelope in response.run.tool_result_envelopes[:16]
-        )
-        failure_categories = tuple(_dedupe_preserve_order(failure.failure_category for failure in failures))
-        failed_tool_names = tuple(_dedupe_preserve_order(failure.tool_name for failure in failures))
-        framework_context_assembly_summary = _runtime_task_framework_assembly_summary(context)
-        return AgentRuntimeDispatchExecution(
-            status="failed" if failures else "completed",
-            summary=(
-                f"Web surface worker {'planned' if profile.dry_run else 'executed'} "
-                f"{len(response.run.planned_commands)} command(s) for {len(asset_ids)} approved asset(s); "
-                f"{len(response.run.candidate_findings)} candidate finding(s)."
-            ),
-            next_action=(
-                "Repair Web tool failures from Agent Actions, then retry this runtime task."
-                if failures
-                else "Review Web security candidates and select assessed targets for Stage 2 handoff."
-            ),
-            blockers=tuple(f"{failure.tool_name}: {failure.failure_reason}" for failure in failures),
-            evidence_refs=evidence_refs,
-            artifact_refs=artifact_refs,
-            context_fingerprint=context.context_fingerprint,
-            context_plan_summary=_runtime_task_context_plan_summary(context),
-            framework_context_assembly_summary=framework_context_assembly_summary,
-            context_recommended_actions=context.context_plan.recommended_actions,
-            metrics={
-                "dry_run": profile.dry_run,
-                "asset_count": len(asset_ids),
-                "planned_command_count": len(response.run.planned_commands),
-                "executed_command_count": len(response.run.command_results),
-                "failure_count": len(failures),
-                "candidate_finding_count": len(response.run.candidate_findings),
-                "evidence_ref_count": len(response.run.evidence_refs),
-                "tool_result_envelope_count": len(response.run.tool_result_envelopes),
-                "framework_context_assembly_warning_count": len(framework_context_assembly_summary.get("warnings") or ()),
-            },
-            metadata=(
-                {
-                    "framework_context_assembly_summary": framework_context_assembly_summary,
-                    "tool_result_envelope_refs": list(tool_result_envelope_refs[:24]),
-                    "tool_result_envelope_summaries": list(tool_result_envelope_summaries),
-                    "failure_category": failure_categories[0],
-                    "failure_categories": list(failure_categories),
-                    "tool_names": list(failed_tool_names),
-                    "dedupe_key": f"{task.task_id}:web_surface_failures:{','.join(failure_categories)}:{','.join(failed_tool_names)}",
-                    "suggested_profile_updates": {
-                        "runtime.failed_tool_count": len(failed_tool_names),
-                        "runtime.failure_categories": list(failure_categories),
-                    },
-                }
-                if failures
-                else {
-                    "framework_context_assembly_summary": framework_context_assembly_summary,
-                    "tool_result_envelope_refs": list(tool_result_envelope_refs[:24]),
-                    "tool_result_envelope_summaries": list(tool_result_envelope_summaries),
-                }
-            ),
-            events=new_events,
-        )
 
 
 
@@ -15619,7 +16047,7 @@ def create_app(
         ) and not _host_stage_has_consumable_real_progress_before_start(
             engagement_id=engagement_id,
             run_id=run_id,
-            start_node=request.start_node,
+            start_node=request.start_node, active_model_config_store=active_model_config_store, active_store=active_store
         ):
             # This endpoint is also called by the embedded coordinator after a
             # Worker result.  Before the Host start ActionRequest is approved,
@@ -15714,7 +16142,7 @@ def create_app(
                 actor_id=request.actor_id,
                 approved_gate_ids=request.approved_gate_ids,
                 last_executed_node="",
-                force_complete=True,
+                force_complete=True, active_model_config_store=active_model_config_store, active_store=active_store
             )
             _auto_sync_host_run_evidence(
                 engagement_id=engagement_id,
@@ -16212,7 +16640,7 @@ def create_app(
             approved_gate_ids=request.approved_gate_ids,
             last_executed_node=(
                 execution_records[-1].node_id if execution_records else ""
-            ),
+            ), active_model_config_store=active_model_config_store, active_store=active_store
         )
         if run_status == "completed":
             _auto_sync_host_run_evidence(
@@ -16551,140 +16979,6 @@ def create_app(
 
 
 
-    def _host_stage_runtime_task_specs(
-        *,
-        engagement_id: str,
-        run_id: str,
-        state: HostPentestStageState,
-        root_task: AgentRuntimeTask | None,
-        include_completed: bool,
-        include_terminal_nodes: bool,
-        reason: str,
-    ) -> tuple[AgentRuntimeTask, ...]:
-        graph = build_host_pentest_graph_spec()
-        root_task_id = root_task.task_id if root_task else None
-        context_fingerprint = str(state.metadata.get("context_fingerprint") or state.host_run_id)
-        session_id = root_task.session_id if root_task else state.conversation_id
-        mission_id = root_task.mission_id if root_task and root_task.mission_id else host_mission_id(engagement_id, run_id)
-        graph_run_id = root_task.graph_run_id if root_task and root_task.graph_run_id else state.graph_run_id
-        parent_mission_id = root_task.parent_mission_id if root_task else state.parent_mission_id
-        specs: list[AgentRuntimeTask] = []
-        for node in graph.nodes:
-            if node.node_id == "host_report_recovery" and not include_terminal_nodes:
-                continue
-            status = _host_stage_node_task_status(state, node.node_id)
-            # V2 Host proof-loop nodes must remain visible to the Web UI,
-            # Worker Pool and recorded replay even when a prior projection
-            # already has enough facts to mark the node completed.  Skipping a
-            # completed node made the runtime board look simpler, but it broke
-            # the mature Agent semantics: users could not inspect/replay/fork a
-            # concrete L1/L3/PoC/L4/L5 node because no task existed for it.
-            #
-            # ``include_completed`` is therefore treated as a presentation/read
-            # hint by callers, not as permission to omit the graph node from the
-            # production task graph.  Terminal report recovery is still gated by
-            # ``include_terminal_nodes`` above.
-            dedupe_key = f"host_stage:{engagement_id}:{run_id}:{graph.graph_id}:{node.node_id}"
-            requires_explicit_host_runtime_start = _host_stage_node_waits_for_runtime_start(state, node.node_id)
-            task_blockers = tuple(state.blockers) if status in {"blocked", "waiting_user"} else ()
-            if requires_explicit_host_runtime_start:
-                task_blockers = _dedupe_preserve_order((*task_blockers, "host_runtime_start_required"))
-            execution_envelope = _host_stage_agent_execution_envelope(
-                node=node,
-                state=state,
-                objective=_host_stage_node_objective(node.node_id, state),
-                task_metadata={
-                    "context_fingerprint": context_fingerprint,
-                    "source": "host_stage_langgraph_materializer",
-                    "reason": reason,
-                },
-            )
-            execution_envelope_summary = compact_agent_execution_envelope(execution_envelope)
-            specs.append(
-                AgentRuntimeTask(
-                    task_id=_stable_task_id("host_stage", engagement_id, run_id, node.node_id),
-                    engagement_id=engagement_id,
-                    mission_id=mission_id,
-                    conversation_id=session_id,
-                    graph_run_id=graph_run_id,
-                    parent_mission_id=parent_mission_id,
-                    agent_role=node.agent_role if node.agent_role in {"host_pentest", "evidence_judge"} else "host_pentest",
-                    title=f"Host Stage: {node.title}",
-                    objective=_host_stage_node_objective(node.node_id, state),
-                    status=status,
-                    phase=node.node_id,
-                    worker_kind="host_pentest",
-                    parent_task_id=root_task_id,
-                    depends_on_task_ids=tuple(
-                        _stable_task_id("host_stage", engagement_id, run_id, dep)
-                        for dep in _host_stage_node_dependencies(node.node_id)
-                    ),
-                    target_asset_ids=(state.target_asset_id,) if state.target_asset_id else (),
-                    host_run_id=run_id,
-                    context_fingerprint=context_fingerprint,
-                    session_id=session_id,
-                    priority=_host_stage_node_priority(node.node_id, status),
-                    next_action=_host_stage_node_next_action(node.node_id, state, status),
-                    blockers=task_blockers,
-                    evidence_refs=state.evidence_refs,
-                    metadata={
-                        "source": "host_stage_langgraph_materializer",
-                        # Stage 1.3A: host-stage node tasks are durable UI
-                        # projections only.  Execution is owned by the single
-                        # persistent run-agent task (host_stage_run_agent) so
-                        # context and checkpoints survive across nodes.
-                        "execution_owner": "projection_only",
-                        # Pure Human Gate nodes are owned entirely by
-                        # LangGraph. L4/L5 are different: LangGraph owns the
-                        # approval, then the Agent Worker owns the actual tool
-                        # loop after the gate is resolved.
-                        "langgraph_gate_owned": node.kind == "human_gate",
-                        "langgraph_gate_required": node.node_id
-                        in {"l4_control_validation", "l5_impact_validation"},
-                        "host_stage_node": node.node_id,
-                        "host_stage_node_title": node.title,
-                        "host_graph_id": graph.graph_id,
-                        "host_stage_dedupe_key": dedupe_key,
-                        "handoff_id": state.handoff_id,
-                        "risk_mode": state.risk_mode,
-                        "autonomy_mode": state.autonomy_mode,
-                        "owns_attack_tools": node.owns_attack_tools,
-                        "requires_explicit_host_runtime_start": requires_explicit_host_runtime_start,
-                        "requires_human_gate": node.node_id
-                        in {
-                            "host_high_risk_gate",
-                            "command_primitive_verification",
-                            "l4_control_validation",
-                            "l5_impact_validation",
-                            "host_checkpoint_resume",
-                        },
-                        "knowledge_refs": list(state.knowledge_refs),
-                        "skill_refs": list(state.skill_refs),
-                        "tool_result_envelope_refs": list(state.tool_result_envelope_refs[:24]),
-                        "tool_result_resource_refs": list(state.tool_result_resource_refs[:24]),
-                        "checkpoint_refs": list(state.checkpoint_refs[:12]),
-                        "resume_plan_refs": list(state.resume_plan_refs[:12]),
-                        "failure_attribution_refs": list(state.failure_attribution_refs[:12]),
-                        "tool_result_envelope_summaries": [
-                            item
-                            for item in (
-                                state.metadata.get("tool_result_envelope_summaries")
-                                if isinstance(state.metadata.get("tool_result_envelope_summaries"), list)
-                                else []
-                            )[:8]
-                            if isinstance(item, dict)
-                        ],
-                        "tool_manifest_hashes": list(state.tool_manifest_hashes),
-                        "agent_execution_envelope": execution_envelope_summary,
-                        "agent_execution_envelope_id": execution_envelope.execution_id,
-                        "agent_reasoning_patterns": list(execution_envelope.reasoning_patterns),
-                        "agent_tool_intent_count": len(execution_envelope.tool_intents),
-                        "agent_resource_read_intent_count": len(execution_envelope.resource_read_plan),
-                        "reason": reason,
-                    },
-                )
-            )
-        return tuple(specs)
 
 
 
@@ -16695,183 +16989,6 @@ def create_app(
 
 
 
-    def _host_stage_node_waits_for_agent_worker(
-        *,
-        node_id: str,
-        task: AgentRuntimeTask | None,
-        stage_state: HostPentestStageState,
-        approved_gate_ids: tuple[str, ...],
-    ) -> bool:
-        # 1.3A: with a persistent run agent, worker ownership lives on the run
-        # agent task.  Node projections are UI-only and must not decide
-        # whether the graph waits for the worker.
-        run_agent = _host_stage_run_agent_task(stage_state.engagement_id, stage_state.host_run_id, active_model_config_store=active_model_config_store, active_store=active_store)
-        if run_agent is not None:
-            # Human-gate nodes are owned by LangGraph interrupts, never by the
-            # run agent's worker loop (even when the run agent is ready for the
-            # next worker-owned node).
-            if node_id in {"host_high_risk_gate", "host_checkpoint_resume"}:
-                return False
-            if run_agent.status in {"completed", "failed", "cancelled"}:
-                return False
-            approved_now = set(_strings_from_any(approved_gate_ids))
-            gate_aliases = {node_id, f"{stage_state.host_run_id}:{node_id}"}
-            gate_approved_now = bool(approved_now.intersection(gate_aliases))
-            if run_agent.status in {"waiting_user", "blocked"} and not gate_approved_now:
-                # A gate approved by the current decision is consumed
-                # immediately: the run agent may still be parked from the
-                # interrupt, but the resumed node must release to the worker
-                # instead of re-deferring inline.
-                return False
-            # Conditional worker gates (L4/L5) stay owned by LangGraph in
-            # manual-review mode until the current decision approves them,
-            # even when the run agent is otherwise ready.
-            node_task = _host_stage_runtime_task_for_node(
-                engagement_id=stage_state.engagement_id,
-                run_id=stage_state.host_run_id,
-                node_id=node_id, active_model_config_store=active_model_config_store, active_store=active_store
-            )
-            node_metadata = node_task.metadata if node_task is not None and isinstance(node_task.metadata, dict) else {}
-            if (
-                bool(node_metadata.get("langgraph_gate_required"))
-                and stage_state.risk_mode == "manual_review"
-                and not gate_approved_now
-            ):
-                return False
-            # If this node already has a real worker report, the graph must
-            # consume it and advance instead of waiting for a second execution
-            # (which would loop the run agent on the same node forever).
-            if (
-                _latest_host_stage_tool_loop_progress_event(
-                    engagement_id=stage_state.engagement_id,
-                    run_id=stage_state.host_run_id,
-                    node_id=node_id,
-                    task_id=run_agent.task_id,
-                    final_only=True,
-                    production_only=True,
-                    active_store=active_store,
-                )
-                is not None
-            ):
-                return False
-            return True
-        if task is None:
-            return False
-        if node_id in {"host_high_risk_gate", "host_checkpoint_resume"}:
-            # Human gates are owned by LangGraph interrupts in every mode.
-            return False
-        metadata = task.metadata if isinstance(task.metadata, dict) else {}
-        if str(metadata.get("execution_owner") or "agent_worker") != "agent_worker":
-            # Projection-only nodes have no executor of their own; they wait
-            # for the run agent (or a legacy worker) to execute this node.
-            return task.status in {"planned", "ready", "running", "waiting_user"}
-        approved = set(_strings_from_any(approved_gate_ids))
-        aliases = {node_id, f"{stage_state.host_run_id}:{node_id}"}
-        gate_approved = bool(aliases.intersection(approved))
-        conditional_worker_gate_approved = bool(metadata.get("langgraph_gate_required")) and gate_approved
-        if bool(metadata.get("langgraph_gate_owned")) and not conditional_worker_gate_approved:
-            return False
-        if bool(metadata.get("langgraph_gate_required")):
-            if stage_state.risk_mode == "manual_review" and not gate_approved:
-                return False
-        return task.status in {"planned", "ready", "running", "waiting_user"}
-
-    def _release_host_stage_node_to_agent_worker(
-        *,
-        engagement_id: str,
-        run_id: str,
-        node_id: str,
-        task: AgentRuntimeTask | None,
-        actor_id: str,
-        stage_state: HostPentestStageState,
-        approved_gate_ids: tuple[str, ...],
-    ) -> AgentEvent | None:
-        """Make the one node reached by LangGraph eligible for the Worker.
-
-        Materialized Host nodes are an inspectable durable board, not a queue
-        of independently runnable work.  Releasing them from their inferred
-        evidence state let the embedded Worker race ahead to later nodes.
-        Only the graph handler for the current node may change `planned` to
-        `ready`.
-        """
-
-        if task is None:
-            return None
-        # 1.3A: with a persistent run agent the materializer sync owns the
-        # run agent's ready state; releasing a node projection is a no-op.
-        if _host_stage_run_agent_task(stage_state.engagement_id, stage_state.host_run_id, active_model_config_store=active_model_config_store, active_store=active_store) is not None:
-            return None
-        task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
-        approved = set(_strings_from_any(approved_gate_ids))
-        aliases = {node_id, f"{stage_state.host_run_id}:{node_id}"}
-        gate_approved = bool(aliases.intersection(approved))
-        releasable_statuses = {"planned"}
-        if (
-            gate_approved
-            and bool(task_metadata.get("langgraph_gate_owned"))
-            and bool(task_metadata.get("langgraph_gate_required"))
-        ):
-            releasable_statuses.add("waiting_user")
-        if task.status not in releasable_statuses or task.lease is not None:
-            return None
-        conditional_gate_resolved = bool(task_metadata.get("langgraph_gate_required")) and (
-            stage_state.risk_mode != "manual_review"
-            or gate_approved
-        )
-        return active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.task_updated",
-            actor=actor_id,
-            run_id=run_id,
-            mission_id=task.mission_id,
-            conversation_id=task.conversation_id,
-            graph_run_id=task.graph_run_id,
-            payload={
-                "task_id": task.task_id,
-                "update": {
-                    "status": "ready",
-                    "next_action": (
-                        "Run this graph-released Host node through the production Agent Worker "
-                        "and retain its structured tool-loop observation."
-                    ),
-                    "blockers": [],
-                    "metadata": {
-                        "graph_released": True,
-                        "graph_released_node": node_id,
-                        "langgraph_gate_resolved": conditional_gate_resolved,
-                        "approved_gate_consumed": conditional_gate_resolved,
-                        "langgraph_gate_owned": False if gate_approved else bool(task_metadata.get("langgraph_gate_owned")),
-                        "pending_action_request_id": "" if gate_approved else str(task_metadata.get("pending_action_request_id") or ""),
-                        "pending_gate_type": "" if gate_approved else str(task_metadata.get("pending_gate_type") or ""),
-                        "pending_interrupt_id": "" if gate_approved else str(task_metadata.get("pending_interrupt_id") or ""),
-                    },
-                },
-            },
-        )
-
-
-    def _host_stage_has_consumable_real_progress_before_start(
-        *,
-        engagement_id: str,
-        run_id: str,
-        start_node: str,
-    ) -> bool:
-        node_id = (start_node or "").strip()
-        if not node_id or node_id in {"auto", "current"}:
-            return False
-        node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id, active_model_config_store=active_model_config_store, active_store=active_store)
-        return (
-            _latest_host_stage_tool_loop_progress_event(
-                engagement_id=engagement_id,
-                run_id=run_id,
-                node_id=node_id,
-                task_id=node_task.task_id if node_task is not None else "",
-                final_only=True,
-                production_only=True,
-                active_store=active_store,
-            )
-            is not None
-        )
 
 
 
@@ -16880,79 +16997,9 @@ def create_app(
 
 
 
-    def _sync_host_stage_run_agent_after_graph(
-        *,
-        engagement_id: str,
-        run_id: str,
-        actor_id: str,
-        approved_gate_ids: tuple[str, ...] = (),
-        last_executed_node: str = "",
-        force_complete: bool = False,
-    ) -> AgentEvent | None:
-        # Direct, cache-independent run-agent sync after a graph execution:
-        # computes status/current node from the freshly built framework state
-        # and writes the task update itself.  The materializer path is
-        # idempotent too, but can read a snapshot whose cache signature does
-        # not yet include this request's own graph events.
-        state = _build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=active_model_config_store, active_store=active_store).state
-        run_agent = _host_stage_run_agent_task(engagement_id, run_id, active_model_config_store=active_model_config_store, active_store=active_store)
-        if run_agent is None or (
-            run_agent.lease is not None and run_agent.lease.status == "active"
-        ):
-            # An active lease means a worker currently owns the run agent;
-            # a released lease (report done) must not block re-arming it.
-            return None
-        target_status = (
-            "completed"
-            if force_complete
-            else _host_stage_run_agent_task_status(
-                state,
-                approved_gate_ids=approved_gate_ids,
-            )
-        )
-        # Use the node the graph actually executed last (a consumed gate's
-        # successor), not the in-request framework phase, which can lag while
-        # the ActionRequest completion event is appended after the resume.
-        current_node = last_executed_node or state.phase or "host_context_bootstrap"
-        target_blockers: list[str] = []
-        if target_status == "waiting_user" and (
-            _host_stage_node_waits_for_runtime_start(state, current_node)
-            or "host_runtime_start_required" in {str(item) for item in state.blockers}
-        ):
-            target_blockers = ["host_runtime_start_required"]
-        target_metadata = {
-            "host_stage_run_agent": True,
-            "execution_owner": "agent_worker",
-            "host_stage_node": current_node,
-            "requires_explicit_host_runtime_start": _host_stage_requires_explicit_runtime_start(state),
-            "graph_run_id": run_agent.graph_run_id or state.graph_run_id,
-            "checkpoint_id": str(state.metadata.get("latest_checkpoint") or ""),
-        }
-        if (
-            run_agent.status == target_status
-            and run_agent.phase == current_node
-            and all(run_agent.metadata.get(key) == value for key, value in target_metadata.items())
-        ):
-            return None
-        return active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.task_updated",
-            actor=actor_id,
-            run_id=run_id,
-            mission_id=run_agent.mission_id,
-            conversation_id=run_agent.conversation_id,
-            graph_run_id=run_agent.graph_run_id,
-            payload={
-                "task_id": run_agent.task_id,
-                "update": {
-                    "status": target_status,
-                    "phase": current_node,
-                    "next_action": state.next_action or run_agent.next_action,
-                    "blockers": target_blockers,
-                    "metadata": target_metadata,
-                },
-            },
-        )
+
+
+
 
 
     def _evaluate_host_stage_node(
@@ -16998,7 +17045,7 @@ def create_app(
             node_id=node_id,
             task=node_task,
             stage_state=stage_state,
-            approved_gate_ids=approved_gate_ids,
+            approved_gate_ids=approved_gate_ids, active_model_config_store=active_model_config_store, active_store=active_store
         ):
             release_event = _release_host_stage_node_to_agent_worker(
                 engagement_id=engagement_id,
@@ -17007,7 +17054,7 @@ def create_app(
                 task=node_task,
                 actor_id=actor_id,
                 stage_state=stage_state,
-                approved_gate_ids=approved_gate_ids,
+                approved_gate_ids=approved_gate_ids, active_model_config_store=active_model_config_store, active_store=active_store
             )
             worker_status = node_task.status if node_task is not None else "planned"
             worker_active = bool(node_task is not None and node_task.lease is not None)
@@ -18417,19 +18464,6 @@ def create_app(
 
 
 
-    def _maybe_run_auto_retention() -> None:
-        if time.monotonic() - _retention_state["last_run"] < 21600:
-            return
-        _retention_state["last_run"] = time.monotonic()
-        auto_enabled = os.environ.get("NETSEC_AUTO_RETENTION", "").strip().lower() in {"1", "true", "yes"}
-        run_retention(
-            Path.cwd(),
-            active_store,
-            "system",
-            policy=RetentionPolicy(dry_run=not auto_enabled),
-            audit=lambda event_type, payload: _audit_governance(event_type, payload),
-            skip_store_event=True,
-        )
 
 
 
@@ -18604,7 +18638,7 @@ def create_app(
     )
     register_system_routes(
         app,
-        _agent_worker_status_snapshot=_agent_worker_status_snapshot,
+        _agent_worker_status_snapshot=partial(_agent_worker_status_snapshot, active_model_config_store=active_model_config_store, active_settings=active_settings, agent_worker_daemon=agent_worker_daemon),
         active_knowledge_catalog_store=active_knowledge_catalog_store,
         active_knowledge_embedding_provider=active_knowledge_embedding_provider,
         active_knowledge_registry=active_knowledge_registry,
@@ -18726,11 +18760,11 @@ def create_app(
 
     register_operator_intake_routes(
         app,
-        _model_stream_tail=_model_stream_tail,
+        _model_stream_tail=partial(_model_stream_tail, model_stream_lock=model_stream_lock, model_stream_store=model_stream_store),
         active_knowledge_catalog_store=active_knowledge_catalog_store,
         active_model_config_store=active_model_config_store,
         active_skill_registry=active_skill_registry,
-        cache_operator_intake_plan=cache_operator_intake_plan,
+        cache_operator_intake_plan=partial(cache_operator_intake_plan, operator_intake_plan_cache=operator_intake_plan_cache, operator_intake_plan_cache_lock=operator_intake_plan_cache_lock),
         model_stream_lock=model_stream_lock,
         model_stream_store=model_stream_store,
     )
@@ -18764,10 +18798,10 @@ def create_app(
         _MODEL_STREAM_KEY_LIMIT=_MODEL_STREAM_KEY_LIMIT,
         _WorkerPoolPreflightInProcessClient=_WorkerPoolPreflightInProcessClient,
         _agent_tool_loop_turn_records=_agent_tool_loop_turn_records,
-        _agent_worker_status_snapshot=_agent_worker_status_snapshot,
+        _agent_worker_status_snapshot=partial(_agent_worker_status_snapshot, active_model_config_store=active_model_config_store, active_settings=active_settings, agent_worker_daemon=agent_worker_daemon),
         _append_host_stage_tool_loop_progress_event=partial(_append_host_stage_tool_loop_progress_event, active_store=active_store),
         _apply_operator_intake_amendment=_apply_operator_intake_amendment,
-        _apply_session_worker_pool_control=_apply_session_worker_pool_control,
+        _apply_session_worker_pool_control=partial(_apply_session_worker_pool_control, active_model_config_store=active_model_config_store, active_store=active_store),
         _bootstrap_passive_discovery=_bootstrap_passive_discovery,
         _bootstrap_web_surface_probe=_bootstrap_web_surface_probe,
         _build_runtime_task_agent_context=_build_runtime_task_agent_context,
@@ -18779,8 +18813,8 @@ def create_app(
         _dispatch_host_handoff_worker=_dispatch_host_handoff_worker,
         _dispatch_single_runtime_task=_dispatch_single_runtime_task,
         _host_stage_tool_loop_worker_report_projection=_host_stage_tool_loop_worker_report_projection,
-        _maybe_run_auto_retention=_maybe_run_auto_retention,
-        _model_stream_tail=_model_stream_tail,
+        _maybe_run_auto_retention=partial(_maybe_run_auto_retention, active_store=active_store, _retention_state=_retention_state),
+        _model_stream_tail=partial(_model_stream_tail, model_stream_lock=model_stream_lock, model_stream_store=model_stream_store),
         _process_skill_intelligence_report=_process_skill_intelligence_report,
         _process_web_agent_report=_process_web_agent_report,
         _push_runtime_entity_graph_candidates=partial(_push_runtime_entity_graph_candidates, active_knowledge_sql_store=active_knowledge_sql_store),
@@ -18793,9 +18827,9 @@ def create_app(
         _runtime_session_tasks=_runtime_session_tasks,
         _runtime_task_agent_execution_envelope=_runtime_task_agent_execution_envelope,
         _runtime_task_by_id=partial(_runtime_task_by_id, active_model_config_store=active_model_config_store, active_store=active_store),
-        _runtime_task_light_by_id=_runtime_task_light_by_id,
+        _runtime_task_light_by_id=partial(_runtime_task_light_by_id, active_model_config_store=active_model_config_store, active_store=active_store, _runtime_task_light_cache=_runtime_task_light_cache),
         _runtime_worker_pool_status=partial(_runtime_worker_pool_status, active_model_config_store=active_model_config_store, active_store=active_store),
-        _sync_subagent_graph_status_from_task=_sync_subagent_graph_status_from_task,
+        _sync_subagent_graph_status_from_task=partial(_sync_subagent_graph_status_from_task, active_model_config_store=active_model_config_store, active_store=active_store),
         _validate_worker_lease=_validate_worker_lease,
         _validate_worker_report_lease=_validate_worker_report_lease,
         active_canary_store=active_canary_store,
@@ -19007,7 +19041,7 @@ def create_app(
         _run_report_writer=_run_report_writer,
         _seed_one_click_root_urls=_seed_one_click_root_urls,
         _tenant_owner_from_request=partial(_tenant_owner_from_request, active_auth_backend=active_auth_backend, active_settings=active_settings),
-        _try_sync_asset_graph_neo4j=_try_sync_asset_graph_neo4j,
+        _try_sync_asset_graph_neo4j=partial(_try_sync_asset_graph_neo4j, active_knowledge_graph_replica=active_knowledge_graph_replica, active_store=active_store, _asset_graph_sync_cooldown=_asset_graph_sync_cooldown),
         active_capability_telemetry_store=active_capability_telemetry_store,
         active_channel_journal_store=active_channel_journal_store,
         active_knowledge_catalog_store=active_knowledge_catalog_store,
@@ -19036,7 +19070,7 @@ def create_app(
     )
     register_platform_routes(
         app,
-        _agent_worker_status_snapshot=_agent_worker_status_snapshot,
+        _agent_worker_status_snapshot=partial(_agent_worker_status_snapshot, active_model_config_store=active_model_config_store, active_settings=active_settings, agent_worker_daemon=agent_worker_daemon),
         _apply_operator_intake_amendment=_apply_operator_intake_amendment,
         _audit_governance=_audit_governance,
         _cancel_host_runtime_tasks=partial(_cancel_host_runtime_tasks, active_model_config_store=active_model_config_store, active_store=active_store),
@@ -19054,7 +19088,7 @@ def create_app(
         active_skill_draft_store=active_skill_draft_store,
         active_skill_registry=active_skill_registry,
         active_store=active_store,
-        cached_operator_intake_plan=cached_operator_intake_plan,
+        cached_operator_intake_plan=partial(cached_operator_intake_plan, operator_intake_plan_cache=operator_intake_plan_cache, operator_intake_plan_cache_lock=operator_intake_plan_cache_lock),
         current_engagement_agent_runtime=partial(current_engagement_agent_runtime, active_model_config_store=active_model_config_store, active_store=active_store),
         current_mission_projection=current_mission_projection,
         dns_interaction_server=dns_interaction_server,
