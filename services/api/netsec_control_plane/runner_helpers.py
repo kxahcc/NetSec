@@ -495,10 +495,8 @@ def _provider_from_status(status: dict[str, Any]) -> LLMProvider:
         timeout_seconds=float(status.get("timeout_seconds") or 600.0),
     )
     return build_provider(config)
-def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
-    node_id = _agent_node_id(envelope, task)
-    worker_kind = str(task.get("worker_kind") or "")
-    base = {
+def _node_output_contract_base() -> dict[str, Any]:
+    return {
         "principle": (
             "Return one compact JSON object only, without Markdown fences, narrative before/after the object, "
             "or copies of prior tool calls. Observations, hypotheses, candidates, verified evidence and repair actions "
@@ -632,6 +630,11 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             ),
         },
     }
+
+def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
+    node_id = _agent_node_id(envelope, task)
+    worker_kind = str(task.get("worker_kind") or "")
+    base = _node_output_contract_base()
     if worker_kind == "skill_distiller":
         return {
             **base,
