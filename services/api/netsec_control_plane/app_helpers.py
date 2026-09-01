@@ -9047,24 +9047,50 @@ def _runtime_dispatch_next_action(
     gated_tool_ids: tuple[str, ...],
     deferred_lanes: tuple[str, ...],
 ) -> str:
-    if severity == "idle":
-        return "No safe worker is ready; materialize the worker plan or resolve scope/asset prerequisites."
-    if "local_environment" in blocker_categories or missing_required_tool_ids:
-        missing = ", ".join(missing_required_tool_ids[:5]) or "worker tool dependencies"
-        return f"Repair the native Tool Runtime/Kali environment for {missing}, then retry or fork the affected runtime task."
-    if "knowledge_skill" in blocker_categories or any(lane.startswith(("knowledge:", "skill:")) for lane in deferred_lanes):
-        return "Import/reindex Knowledge, publish matching Skills, or enable reviewed Knowledge Gateway search before retrying retrieval."
-    if "evidence_gap" in blocker_categories:
-        return "Open Evidence Explorer, collect target-bound proof, or downgrade the candidate before retrying the worker."
-    if "scope_policy" in blocker_categories:
-        return "Review asset ownership, CDN/WAF/shared-IP state, scope snapshot, and quota before continuing."
-    if "operator_gate" in blocker_categories or gated_tool_ids:
-        gated = ", ".join(gated_tool_ids[:5]) or "the pending gate"
-        return f"Resolve the operator gate for {gated}; keep high-risk Host actions on the explicit Start/Human Gate path."
-    if severity == "review":
-        return "Review deferred context lanes and worker cues, then retry the same task or fork a better-scoped task."
-    if severity == "blocked":
-        return "Open Agent Actions, repair the highest-confidence blocker, then retry or fork the runtime task."
+    rules = (
+        (
+            lambda: severity == "idle",
+            lambda: "No safe worker is ready; materialize the worker plan or resolve scope/asset prerequisites.",
+        ),
+        (
+            lambda: "local_environment" in blocker_categories or bool(missing_required_tool_ids),
+            lambda: (
+                "Repair the native Tool Runtime/Kali environment for "
+                f"{', '.join(missing_required_tool_ids[:5]) or 'worker tool dependencies'}, "
+                "then retry or fork the affected runtime task."
+            ),
+        ),
+        (
+            lambda: "knowledge_skill" in blocker_categories or any(lane.startswith(("knowledge:", "skill:")) for lane in deferred_lanes),
+            lambda: "Import/reindex Knowledge, publish matching Skills, or enable reviewed Knowledge Gateway search before retrying retrieval.",
+        ),
+        (
+            lambda: "evidence_gap" in blocker_categories,
+            lambda: "Open Evidence Explorer, collect target-bound proof, or downgrade the candidate before retrying the worker.",
+        ),
+        (
+            lambda: "scope_policy" in blocker_categories,
+            lambda: "Review asset ownership, CDN/WAF/shared-IP state, scope snapshot, and quota before continuing.",
+        ),
+        (
+            lambda: "operator_gate" in blocker_categories or bool(gated_tool_ids),
+            lambda: (
+                f"Resolve the operator gate for {', '.join(gated_tool_ids[:5]) or 'the pending gate'}; "
+                "keep high-risk Host actions on the explicit Start/Human Gate path."
+            ),
+        ),
+        (
+            lambda: severity == "review",
+            lambda: "Review deferred context lanes and worker cues, then retry the same task or fork a better-scoped task.",
+        ),
+        (
+            lambda: severity == "blocked",
+            lambda: "Open Agent Actions, repair the highest-confidence blocker, then retry or fork the runtime task.",
+        ),
+    )
+    for condition, message in rules:
+        if condition():
+            return message()
     return "Continue with the next safe worker-pool tick, or move to target selection/Host handoff when Stage 1 evidence is sufficient."
 
 def _runtime_dispatch_decision_summary(
