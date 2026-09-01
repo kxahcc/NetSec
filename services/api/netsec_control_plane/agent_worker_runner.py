@@ -565,6 +565,87 @@ def _fetch_channel_journal_summary(
     return summary if isinstance(summary, dict) else {}
 
 
+def _assemble_claimed_task_messages_and_tools(
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    config: AgentWorkerRunnerConfig,
+    runtime: Any,
+    client: Any,
+    task_path: str,
+    lease_id: str,
+    worker_id: str,
+    holder_id: str,
+    execution_id: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, str, dict[str, Any]]:
+    direct_tool_names = _direct_tool_names(envelope=envelope, registry=runtime.registry, cap=64)
+    test_identity_summaries = runtime.fetch_test_identity_summaries()
+    channel_journal_summary = _fetch_channel_journal_summary(client, config.engagement_id)
+    messages = _initial_messages(
+        envelope=envelope,
+        task=task,
+        direct_tool_names=direct_tool_names,
+        test_identities=test_identity_summaries,
+        channel_journal_summary=channel_journal_summary,
+    )
+    if _agent_inbox_messages_from_task(task):
+        _clear_agent_inbox(client, config, task_path=task_path, task=task)
+    tools = native_tool_runtime_model_tools(include_knowledge=True)
+    if config.dynamic_bootstrap_tools:
+        tools.extend(_direct_model_tools(envelope=envelope, registry=runtime.registry, cap=64))
+    # Strict providers reject duplicate function names. Built-in harness tools
+    # must win over any catalog/registry row that shadows them, and every name
+    # must appear exactly once in the payload sent to the model.
+    deduped_tools, duplicate_tool_names = _dedupe_model_tools(tools)
+    if duplicate_tool_names:
+        logging.getLogger(__name__).warning(
+            "Duplicate tool schema names were dropped before the model call: %s",
+            duplicate_tool_names,
+        )
+    tools = deduped_tools
+    blocked_prefixes = _node_blocked_tool_prefixes(task)
+    if blocked_prefixes:
+        tools = [
+            tool
+            for tool in tools
+            if not any(
+                str((tool.get("function") or {}).get("name") or "").startswith(prefix)
+                for prefix in blocked_prefixes
+            )
+        ]
+    first_llm_turn = 1
+    tool_schema_hash = _tool_schema_fingerprint(tools)
+    recorded_schema_hash = str((task.get("metadata") or {}).get("tool_schema_hash") or "")
+    if recorded_schema_hash and recorded_schema_hash != tool_schema_hash:
+        task_metadata = dict(task.get("metadata") or {})
+        task_metadata["tool_schema_hash"] = tool_schema_hash
+        task_metadata["tool_catalog_refreshed"] = True
+        task = {**task, "metadata": task_metadata}
+        _post_tool_loop_turn(
+            client,
+            config,
+            task_path=task_path,
+            task=task,
+            lease_id=lease_id,
+            worker_id=worker_id,
+            holder_id=holder_id,
+            execution_id=execution_id,
+            turn_index=first_llm_turn,
+            llm_message={"role": "assistant", "content": "Tool catalog refreshed."},
+            status="running",
+            summary="Tool catalog manifest changed; direct schemas were rebuilt.",
+            next_action="Continue with the refreshed tool schemas; re-check tool_detail for changed tools.",
+            update_task=True,
+            release_lease=False,
+            metadata={
+                "tool_schema_hash": tool_schema_hash,
+                "tool_catalog_refreshed": True,
+                "recorded_tool_schema_hash": recorded_schema_hash,
+            },
+        )
+        first_llm_turn += 1
+    return messages, tools, first_llm_turn, tool_schema_hash, task
+
+
 def _run_claimed_task_impl(
     client: JsonHttpClient,
     config: AgentWorkerRunnerConfig,
@@ -692,72 +773,18 @@ def _run_claimed_task_impl(
                 graph_run_id=str(task.get("graph_run_id") or ""),
             )
     trace.stage = "prompt_assembly"
-    direct_tool_names = _direct_tool_names(envelope=envelope, registry=runtime.registry, cap=64)
-    test_identity_summaries = runtime.fetch_test_identity_summaries()
-    channel_journal_summary = _fetch_channel_journal_summary(client, config.engagement_id)
-    messages = _initial_messages(
-        envelope=envelope,
-        task=task,
-        direct_tool_names=direct_tool_names,
-        test_identities=test_identity_summaries,
-        channel_journal_summary=channel_journal_summary,
+    messages, tools, first_llm_turn, tool_schema_hash, task = _assemble_claimed_task_messages_and_tools(
+        envelope,
+        task,
+        config,
+        runtime,
+        client,
+        task_path,
+        lease_id,
+        worker_id,
+        holder_id,
+        execution_id,
     )
-    if _agent_inbox_messages_from_task(task):
-        _clear_agent_inbox(client, config, task_path=task_path, task=task)
-    tools = native_tool_runtime_model_tools(include_knowledge=True)
-    if config.dynamic_bootstrap_tools:
-        tools.extend(_direct_model_tools(envelope=envelope, registry=runtime.registry, cap=64))
-    # Strict providers reject duplicate function names. Built-in harness tools
-    # must win over any catalog/registry row that shadows them, and every name
-    # must appear exactly once in the payload sent to the model.
-    deduped_tools, duplicate_tool_names = _dedupe_model_tools(tools)
-    if duplicate_tool_names:
-        logging.getLogger(__name__).warning(
-            "Duplicate tool schema names were dropped before the model call: %s",
-            duplicate_tool_names,
-        )
-    tools = deduped_tools
-    blocked_prefixes = _node_blocked_tool_prefixes(task)
-    if blocked_prefixes:
-        tools = [
-            tool
-            for tool in tools
-            if not any(
-                str((tool.get("function") or {}).get("name") or "").startswith(prefix)
-                for prefix in blocked_prefixes
-            )
-        ]
-    first_llm_turn = 1
-    tool_schema_hash = _tool_schema_fingerprint(tools)
-    recorded_schema_hash = str((task.get("metadata") or {}).get("tool_schema_hash") or "")
-    if recorded_schema_hash and recorded_schema_hash != tool_schema_hash:
-        task_metadata = dict(task.get("metadata") or {})
-        task_metadata["tool_schema_hash"] = tool_schema_hash
-        task_metadata["tool_catalog_refreshed"] = True
-        task = {**task, "metadata": task_metadata}
-        _post_tool_loop_turn(
-            client,
-            config,
-            task_path=task_path,
-            task=task,
-            lease_id=lease_id,
-            worker_id=worker_id,
-            holder_id=holder_id,
-            execution_id=execution_id,
-            turn_index=first_llm_turn,
-            llm_message={"role": "assistant", "content": "Tool catalog refreshed."},
-            status="running",
-            summary="Tool catalog manifest changed; direct schemas were rebuilt.",
-            next_action="Continue with the refreshed tool schemas; re-check tool_detail for changed tools.",
-            update_task=True,
-            release_lease=False,
-            metadata={
-                "tool_schema_hash": tool_schema_hash,
-                "tool_catalog_refreshed": True,
-                "recorded_tool_schema_hash": recorded_schema_hash,
-            },
-        )
-        first_llm_turn += 1
     total_tool_calls = 0
     total_tool_seconds = 0.0
     total_envelopes = 0
