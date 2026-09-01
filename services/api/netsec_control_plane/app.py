@@ -15580,12 +15580,7 @@ def _apply_worker_report(
     )
 
 
-def _decide_action_request(
-    action_request_id: str,
-    request: ActionRequestDecisionRequest,
-    *,
-    runtime: Any,
-) -> dict[str, object]:
+def _load_action_request_decision_context(action_request_id: str, *, runtime: Any) -> tuple[Any, str, Any, str, str, str, str]:
     selected = None
     selected_engagement_id = ""
     selected_projection = None
@@ -15635,6 +15630,24 @@ def _decide_action_request(
             graph_run_id=selected.graph_run_id,
             payload={"action_request": selected.model_dump(mode="json")},
         )
+    return selected, selected_engagement_id, selected_projection, checkpoint_id, source_thread_id, source_checkpoint_namespace, graph_kind
+
+
+def _decide_action_request(
+    action_request_id: str,
+    request: ActionRequestDecisionRequest,
+    *,
+    runtime: Any,
+) -> dict[str, object]:
+    (
+        selected,
+        selected_engagement_id,
+        selected_projection,
+        checkpoint_id,
+        source_thread_id,
+        source_checkpoint_namespace,
+        graph_kind,
+    ) = _load_action_request_decision_context(action_request_id, runtime=runtime)
     decision_event = runtime.active_store.append_event(
         selected_engagement_id,
         event_type="action_request.decided",
