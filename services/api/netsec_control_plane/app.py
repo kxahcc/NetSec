@@ -4053,6 +4053,265 @@ def _append_report_lifecycle_event(
     )
 
 
+def _host_stage_node_execution(
+    *,
+    engagement_id: str,
+    run_id: str,
+    node_id: str,
+    actor_id: str,
+    status: str,
+    summary: str,
+    next_action: str,
+    blockers: tuple[str, ...] = (),
+    evidence_refs: tuple[str, ...] = (),
+    artifact_refs: tuple[str, ...] = (),
+    metrics: dict[str, int | float | str | bool] | None = None,
+    metadata: dict[str, Any] | None = None,
+    extra_events: tuple[AgentEvent, ...], active_store = (),
+) -> AgentRuntimeDispatchExecution:
+    host_run = active_store.get_host_run(engagement_id, run_id)
+    event = active_store.append_event(
+        engagement_id,
+        event_type="agent_runtime.host_stage_node_executed",
+        actor=actor_id,
+        run_id=run_id,
+        mission_id=host_run.mission_id,
+        conversation_id=host_run.conversation_id,
+        graph_run_id=host_run.graph_run_id,
+        payload={
+            "schema_version": "netsec.host_stage_node_execution/1",
+            "run_id": run_id,
+            "node_id": node_id,
+            "status": status,
+            "summary": summary,
+            "next_action": next_action,
+            "blockers": list(blockers),
+            "evidence_refs": list(evidence_refs),
+            "artifact_refs": list(artifact_refs),
+            "metrics": metrics or {},
+            "metadata": metadata or {},
+        },
+    )
+    return AgentRuntimeDispatchExecution(
+        status=status,
+        summary=summary,
+        next_action=next_action,
+        blockers=blockers,
+        evidence_refs=evidence_refs,
+        artifact_refs=artifact_refs,
+        metrics=metrics or {},
+        metadata=metadata or {},
+        events=(*extra_events, event),
+    )
+
+def _auto_sync_host_run_evidence(*, engagement_id: str, run_id: str, actor_id: str, active_store) -> None:
+    """Best-effort automatic Host evidence sync after graph execution.
+
+    Mature agents persist tool-derived evidence continuously; the Host
+    proof package must not wait for an explicit operator click on
+    :sync-evidence.  sync_host_run_evidence is idempotent (sync_id is a
+    content hash), so calling it after every graph:run is cheap and safe.
+    """
+    try:
+        host_run_record = active_store.get_host_run(engagement_id, run_id)
+        recovery = build_host_run_recovery_response(
+            engagement_id,
+            host_run_record,
+            events=active_store.list_events(engagement_id),
+        )
+        sync_host_run_evidence(
+            active_store,
+            engagement_id,
+            host_run_record,
+            actor=actor_id,
+            recovery=recovery,
+        )
+        # Deterministic class probes for spec-driven capabilities whose
+        # confirmation must not depend on the host model's probe quality.
+        status = str(getattr(host_run_record, "status", "") or "").lower()
+        if status in {"succeeded", "completed", "failed", "interrupted"}:
+            try:
+                _host_run_capability_probe_pass(
+                    store=active_store,
+                    engagement_id=engagement_id,
+                    host_run=host_run_record,
+                    events=tuple(active_store.list_events(engagement_id)),
+                    actor_id=actor_id,
+                )
+            except Exception:  # noqa: BLE001 - system probes are best-effort
+                logger.exception("host capability probe pass failed; graph:run continues")
+            try:
+                _distill_evidence_learned_pass(
+                    store=active_store,
+                    engagement_id=engagement_id,
+                    host_run=host_run_record,
+                    events=tuple(active_store.list_events(engagement_id)),
+                    actor_id=actor_id,
+                )
+            except Exception:  # noqa: BLE001 - learning is best-effort
+                logger.exception("evidence learning distill failed; graph:run continues")
+            try:
+                _process_proposed_probe_spec_pass(
+                    store=active_store,
+                    engagement_id=engagement_id,
+                    host_run=host_run_record,
+                    events=tuple(active_store.list_events(engagement_id)),
+                    actor_id=actor_id,
+                )
+            except Exception:  # noqa: BLE001 - proposals are best-effort
+                logger.exception("probe spec proposal pass failed; graph:run continues")
+    except Exception:
+        logger.exception("auto host evidence sync failed; graph:run continues")
+
+def _latest_host_stage_tool_loop_progress_event(
+    *,
+    engagement_id: str,
+    run_id: str,
+    node_id: str,
+    task_id: str = "",
+    final_only: bool,
+    production_only: bool, active_store,
+) -> AgentEvent | None:
+    events = active_store.list_events(engagement_id)
+    for event in reversed(events):
+        if event.event_type != "agent_runtime.host_stage_tool_loop_progress":
+            continue
+        if event.run_id != run_id:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if str(payload.get("host_stage_node") or "") != node_id:
+            continue
+        if task_id and str(payload.get("task_id") or "") != task_id:
+            continue
+        if final_only and str(payload.get("status") or "") == "running":
+            continue
+        if production_only and _host_stage_progress_is_projection(payload, events=events):
+            continue
+        return event
+    return None
+
+def _ensure_host_runtime_start_action_request(
+    record: HostRunRecord,
+    *,
+    actor_id: str,
+    target: TargetBinding,
+    thread_id: str, active_store,
+) -> tuple[AgentEvent, ...]:
+    if record.status.value != "prepared" or record.execution_requested:
+        return ()
+    if not record.mission_id or not record.conversation_id or not record.graph_run_id:
+        return ()
+    action_request_id = stable_product_id(
+        "action_request",
+        record.graph_run_id,
+        record.run_id,
+        "host_runtime_start",
+    )
+    for event in active_store.list_events(record.engagement_id):
+        if event.event_type != "action_request.created":
+            continue
+        raw = event.payload.get("action_request") if isinstance(event.payload.get("action_request"), dict) else {}
+        if str(raw.get("action_request_id") or "") == action_request_id:
+            return ()
+    action_request = ActionRequest(
+        action_request_id=action_request_id,
+        engagement_id=record.engagement_id,
+        mission_id=record.mission_id,
+        conversation_id=record.conversation_id,
+        graph_run_id=record.graph_run_id,
+        host_run_id=record.run_id,
+        gate_type="host_runtime_start",
+        risk="operator_gate",
+        title="Start Host Agent runtime",
+        proposed_action=(
+            "Start the isolated Host Pentest Agent runtime for "
+            f"{_host_stage_target_label(record)}."
+        ),
+        target=target,
+        status=ActionRequestStatus.WAITING_USER,
+        resume_payload={
+            "graph_kind": "host_start",
+            "node_id": record.graph_entrypoint,
+            "decision_options": ["approve", "reject"],
+            "source_thread_id": thread_id,
+            "host_run_id": record.run_id,
+            "risk_mode": record.handoff.risk_mode.value,
+            "attack_channel_count": sum(
+                1 for finding in record.handoff.hypotheses if finding.channel_type or finding.url
+            ),
+            **_host_start_mode_warning(record),
+        },
+    )
+    return (
+        active_store.append_event(
+            record.engagement_id,
+            event_type="action_request.created",
+            actor=actor_id,
+            run_id=record.run_id,
+            mission_id=record.mission_id,
+            conversation_id=record.conversation_id,
+            graph_run_id=record.graph_run_id,
+            payload={"action_request": action_request.model_dump(mode="json")},
+        ),
+    )
+
+def _publish_host_stage_guidance(
+    engagement_id: str,
+    run_id: str,
+    node_id: str,
+    stage_state: Any,
+    events: list[Any],
+    *,
+    actor_id: str, active_store,
+) -> None:
+    guidance = _host_stage_guidance(engagement_id, run_id, node_id, stage_state, events, active_store=active_store)
+    if not guidance["feedback"]:
+        return
+    run_agent_task_id = ""
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if str(event.event_type or "") != "agent_runtime.task_created":
+            continue
+        task_id = str(payload.get("task_id") or "")
+        if task_id.startswith(f"host_stage.{run_id}.") and task_id.endswith(".run_agent"):
+            run_agent_task_id = task_id
+            break
+    if not run_agent_task_id:
+        return
+    try:
+        active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor=actor_id,
+            run_id=run_id,
+            payload={
+                "task_id": run_agent_task_id,
+                "update": {
+                    "status": "ready",
+                    "next_action": guidance["feedback"][:900],
+                    "metadata": {"host_stage_guidance": guidance},
+                },
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 - guidance is best-effort
+        print(f"[host-guidance] {run_id}: {type(exc).__name__}: {exc}", flush=True)
+
+def _report_lifecycle_projection(
+    *,
+    engagement_id: str,
+    mission_id: str = "",
+    conversation_id: str = "",
+    document_id: str, active_store = "",
+) -> ReportLifecycleListResponse:
+    return project_report_lifecycle(
+        active_store.list_events(engagement_id),
+        engagement_id=engagement_id,
+        mission_id=mission_id,
+        conversation_id=conversation_id,
+        document_id=document_id,
+    )
+
+
 def create_app(
     *,
     store: ControlPlaneStore | None = None,
@@ -7063,20 +7322,6 @@ def create_app(
 
         return _live_report_cached(cache_key, signature, _build)
 
-    def _report_lifecycle_projection(
-        *,
-        engagement_id: str,
-        mission_id: str = "",
-        conversation_id: str = "",
-        document_id: str = "",
-    ) -> ReportLifecycleListResponse:
-        return project_report_lifecycle(
-            active_store.list_events(engagement_id),
-            engagement_id=engagement_id,
-            mission_id=mission_id,
-            conversation_id=conversation_id,
-            document_id=document_id,
-        )
 
 
 
@@ -7189,6 +7434,7 @@ def create_app(
             mission_id=live_report.mission_id,
             conversation_id=live_report.conversation_id,
             document_id=live_report.document_id,
+            active_store=active_store,
         )
         revision = max((item.revision for item in projection.revisions), default=0) + 1
         next_report_id = report_revision_id(live_report.document_id, revision)
@@ -7244,6 +7490,7 @@ def create_app(
                 mission_id=current.mission_id,
                 conversation_id=current.conversation_id,
                 document_id=current.document_id,
+                active_store=active_store,
             )
             for previous_final in (item for item in projection.revisions if item.status == "final" and item.report_id != report_id):
                 previous = _report_snapshot_by_id(previous_final.report_id, active_store=active_store)
@@ -7272,6 +7519,7 @@ def create_app(
             mission_id=live_report.mission_id,
             conversation_id=live_report.conversation_id,
             document_id=live_report.document_id,
+            active_store=active_store,
         )
         selected = projection.latest_final if view == "final" else projection.latest
         if selected is None:
@@ -9118,46 +9366,6 @@ def create_app(
             print(f"[report-scope-cache] {mission_id}: {type(exc).__name__}: {exc}", flush=True)
 
 
-    def _publish_host_stage_guidance(
-        engagement_id: str,
-        run_id: str,
-        node_id: str,
-        stage_state: Any,
-        events: list[Any],
-        *,
-        actor_id: str,
-    ) -> None:
-        guidance = _host_stage_guidance(engagement_id, run_id, node_id, stage_state, events, active_store=active_store)
-        if not guidance["feedback"]:
-            return
-        run_agent_task_id = ""
-        for event in events:
-            payload = event.payload if isinstance(event.payload, dict) else {}
-            if str(event.event_type or "") != "agent_runtime.task_created":
-                continue
-            task_id = str(payload.get("task_id") or "")
-            if task_id.startswith(f"host_stage.{run_id}.") and task_id.endswith(".run_agent"):
-                run_agent_task_id = task_id
-                break
-        if not run_agent_task_id:
-            return
-        try:
-            active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.task_updated",
-                actor=actor_id,
-                run_id=run_id,
-                payload={
-                    "task_id": run_agent_task_id,
-                    "update": {
-                        "status": "ready",
-                        "next_action": guidance["feedback"][:900],
-                        "metadata": {"host_stage_guidance": guidance},
-                    },
-                },
-            )
-        except Exception as exc:  # noqa: BLE001 - guidance is best-effort
-            print(f"[host-guidance] {run_id}: {type(exc).__name__}: {exc}", flush=True)
 
 
 
@@ -9407,6 +9615,7 @@ def create_app(
                         mission_id=mission_id,
                         conversation_id=conversation_id,
                         document_id=document_id,
+                        active_store=active_store,
                     )
                 except Exception:  # noqa: BLE001 - best-effort archive
                     continue
@@ -10237,6 +10446,7 @@ def create_app(
                     mission_id=mission.mission_id,
                     conversation_id=conversation_id,
                     document_id=report_document_id(engagement_id, mission.mission_id, conversation_id, _load_report_language()),
+                    active_store=active_store,
                 )
                 open_revisions = tuple(item for item in lifecycle.revisions if item.status in {"draft", "in_review"})
                 if open_revisions:
@@ -10292,6 +10502,7 @@ def create_app(
                 mission_id="",
                 conversation_id="",
                 document_id=report_document_id(engagement_id, "", "", _load_report_language()),
+                active_store=active_store,
             )
             open_project_revisions = tuple(item for item in project_lifecycle.revisions if item.status in {"draft", "in_review"})
             if open_project_revisions:
@@ -14451,74 +14662,11 @@ def create_app(
                 actor_id=actor_id,
                 target=target_binding,
                 thread_id=thread_id,
+                active_store=active_store,
             )
         )
         return tuple(created)
 
-    def _ensure_host_runtime_start_action_request(
-        record: HostRunRecord,
-        *,
-        actor_id: str,
-        target: TargetBinding,
-        thread_id: str,
-    ) -> tuple[AgentEvent, ...]:
-        if record.status.value != "prepared" or record.execution_requested:
-            return ()
-        if not record.mission_id or not record.conversation_id or not record.graph_run_id:
-            return ()
-        action_request_id = stable_product_id(
-            "action_request",
-            record.graph_run_id,
-            record.run_id,
-            "host_runtime_start",
-        )
-        for event in active_store.list_events(record.engagement_id):
-            if event.event_type != "action_request.created":
-                continue
-            raw = event.payload.get("action_request") if isinstance(event.payload.get("action_request"), dict) else {}
-            if str(raw.get("action_request_id") or "") == action_request_id:
-                return ()
-        action_request = ActionRequest(
-            action_request_id=action_request_id,
-            engagement_id=record.engagement_id,
-            mission_id=record.mission_id,
-            conversation_id=record.conversation_id,
-            graph_run_id=record.graph_run_id,
-            host_run_id=record.run_id,
-            gate_type="host_runtime_start",
-            risk="operator_gate",
-            title="Start Host Agent runtime",
-            proposed_action=(
-                "Start the isolated Host Pentest Agent runtime for "
-                f"{_host_stage_target_label(record)}."
-            ),
-            target=target,
-            status=ActionRequestStatus.WAITING_USER,
-            resume_payload={
-                "graph_kind": "host_start",
-                "node_id": record.graph_entrypoint,
-                "decision_options": ["approve", "reject"],
-                "source_thread_id": thread_id,
-                "host_run_id": record.run_id,
-                "risk_mode": record.handoff.risk_mode.value,
-                "attack_channel_count": sum(
-                    1 for finding in record.handoff.hypotheses if finding.channel_type or finding.url
-                ),
-                **_host_start_mode_warning(record),
-            },
-        )
-        return (
-            active_store.append_event(
-                record.engagement_id,
-                event_type="action_request.created",
-                actor=actor_id,
-                run_id=record.run_id,
-                mission_id=record.mission_id,
-                conversation_id=record.conversation_id,
-                graph_run_id=record.graph_run_id,
-                payload={"action_request": action_request.model_dump(mode="json")},
-            ),
-        )
 
 
 
@@ -14871,6 +15019,7 @@ def create_app(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 actor_id=request.actor_id,
+                active_store=active_store,
             )
             # Terminal short-circuit must also close the durable Host run:
             # a run whose terminal node was consumed by an earlier graph pass
@@ -15359,6 +15508,7 @@ def create_app(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 actor_id=request.actor_id,
+                active_store=active_store,
             )
             _benchmark_verdict_probe(engagement_id, actor_id=request.actor_id)
             _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id)
@@ -16326,6 +16476,7 @@ def create_app(
                     task_id=run_agent.task_id,
                     final_only=True,
                     production_only=True,
+                    active_store=active_store,
                 )
                 is not None
             ):
@@ -16425,32 +16576,6 @@ def create_app(
             },
         )
 
-    def _latest_host_stage_tool_loop_progress_event(
-        *,
-        engagement_id: str,
-        run_id: str,
-        node_id: str,
-        task_id: str = "",
-        final_only: bool,
-        production_only: bool,
-    ) -> AgentEvent | None:
-        events = active_store.list_events(engagement_id)
-        for event in reversed(events):
-            if event.event_type != "agent_runtime.host_stage_tool_loop_progress":
-                continue
-            if event.run_id != run_id:
-                continue
-            payload = event.payload if isinstance(event.payload, dict) else {}
-            if str(payload.get("host_stage_node") or "") != node_id:
-                continue
-            if task_id and str(payload.get("task_id") or "") != task_id:
-                continue
-            if final_only and str(payload.get("status") or "") == "running":
-                continue
-            if production_only and _host_stage_progress_is_projection(payload, events=events):
-                continue
-            return event
-        return None
 
     def _host_stage_has_consumable_real_progress_before_start(
         *,
@@ -16470,6 +16595,7 @@ def create_app(
                 task_id=node_task.task_id if node_task is not None else "",
                 final_only=True,
                 production_only=True,
+                active_store=active_store,
             )
             is not None
         )
@@ -16480,64 +16606,6 @@ def create_app(
 
 
 
-    def _auto_sync_host_run_evidence(*, engagement_id: str, run_id: str, actor_id: str) -> None:
-        """Best-effort automatic Host evidence sync after graph execution.
-
-        Mature agents persist tool-derived evidence continuously; the Host
-        proof package must not wait for an explicit operator click on
-        :sync-evidence.  sync_host_run_evidence is idempotent (sync_id is a
-        content hash), so calling it after every graph:run is cheap and safe.
-        """
-        try:
-            host_run_record = active_store.get_host_run(engagement_id, run_id)
-            recovery = build_host_run_recovery_response(
-                engagement_id,
-                host_run_record,
-                events=active_store.list_events(engagement_id),
-            )
-            sync_host_run_evidence(
-                active_store,
-                engagement_id,
-                host_run_record,
-                actor=actor_id,
-                recovery=recovery,
-            )
-            # Deterministic class probes for spec-driven capabilities whose
-            # confirmation must not depend on the host model's probe quality.
-            status = str(getattr(host_run_record, "status", "") or "").lower()
-            if status in {"succeeded", "completed", "failed", "interrupted"}:
-                try:
-                    _host_run_capability_probe_pass(
-                        store=active_store,
-                        engagement_id=engagement_id,
-                        host_run=host_run_record,
-                        events=tuple(active_store.list_events(engagement_id)),
-                        actor_id=actor_id,
-                    )
-                except Exception:  # noqa: BLE001 - system probes are best-effort
-                    logger.exception("host capability probe pass failed; graph:run continues")
-                try:
-                    _distill_evidence_learned_pass(
-                        store=active_store,
-                        engagement_id=engagement_id,
-                        host_run=host_run_record,
-                        events=tuple(active_store.list_events(engagement_id)),
-                        actor_id=actor_id,
-                    )
-                except Exception:  # noqa: BLE001 - learning is best-effort
-                    logger.exception("evidence learning distill failed; graph:run continues")
-                try:
-                    _process_proposed_probe_spec_pass(
-                        store=active_store,
-                        engagement_id=engagement_id,
-                        host_run=host_run_record,
-                        events=tuple(active_store.list_events(engagement_id)),
-                        actor_id=actor_id,
-                    )
-                except Exception:  # noqa: BLE001 - proposals are best-effort
-                    logger.exception("probe spec proposal pass failed; graph:run continues")
-        except Exception:
-            logger.exception("auto host evidence sync failed; graph:run continues")
 
     def _sync_host_stage_run_agent_after_graph(
         *,
@@ -16710,6 +16778,7 @@ def create_app(
                     "skip_agent_action_candidate": True,
                 },
                 extra_events=(release_event,) if release_event is not None else (),
+                active_store=active_store,
             )
         agent_execution_envelope = _host_stage_agent_execution_envelope(
             node=node,
@@ -16814,6 +16883,7 @@ def create_app(
             return _host_stage_node_execution(
                 **kwargs,
                 extra_events=(plan_event, feedback_event, *projection_events),
+                active_store=active_store,
             )
 
         real_progress_node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id)
@@ -16824,6 +16894,7 @@ def create_app(
             task_id=real_progress_node_task.task_id if real_progress_node_task is not None else "",
             final_only=True,
             production_only=True,
+            active_store=active_store,
         )
         if real_progress_event is not None:
             progress_payload = real_progress_event.payload if isinstance(real_progress_event.payload, dict) else {}
@@ -17392,6 +17463,7 @@ def create_app(
                         stage_state,
                         active_store.list_events(engagement_id),
                         actor_id=actor_id,
+                        active_store=active_store,
                     )
                     return emit(
                         engagement_id=engagement_id,
@@ -17433,6 +17505,7 @@ def create_app(
                         stage_state,
                         active_store.list_events(engagement_id),
                         actor_id=actor_id,
+                        active_store=active_store,
                     )
                     return emit(
                         engagement_id=engagement_id,
@@ -17509,6 +17582,7 @@ def create_app(
                 stage_state,
                 active_store.list_events(engagement_id),
                 actor_id=actor_id,
+                active_store=active_store,
             )
             return emit(
                 engagement_id=engagement_id,
@@ -17579,6 +17653,7 @@ def create_app(
                         stage_state,
                         active_store.list_events(engagement_id),
                         actor_id=actor_id,
+                        active_store=active_store,
                     )
                     return emit(
                         engagement_id=engagement_id,
@@ -17616,6 +17691,7 @@ def create_app(
                         stage_state,
                         active_store.list_events(engagement_id),
                         actor_id=actor_id,
+                        active_store=active_store,
                     )
                     return emit(
                         engagement_id=engagement_id,
@@ -17692,6 +17768,7 @@ def create_app(
                 stage_state,
                 active_store.list_events(engagement_id),
                 actor_id=actor_id,
+                active_store=active_store,
             )
             return emit(
                 engagement_id=engagement_id,
@@ -18015,56 +18092,6 @@ def create_app(
             metadata={"report_id": report_id, "report_sha256": report_sha256},
         )
 
-    def _host_stage_node_execution(
-        *,
-        engagement_id: str,
-        run_id: str,
-        node_id: str,
-        actor_id: str,
-        status: str,
-        summary: str,
-        next_action: str,
-        blockers: tuple[str, ...] = (),
-        evidence_refs: tuple[str, ...] = (),
-        artifact_refs: tuple[str, ...] = (),
-        metrics: dict[str, int | float | str | bool] | None = None,
-        metadata: dict[str, Any] | None = None,
-        extra_events: tuple[AgentEvent, ...] = (),
-    ) -> AgentRuntimeDispatchExecution:
-        host_run = active_store.get_host_run(engagement_id, run_id)
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.host_stage_node_executed",
-            actor=actor_id,
-            run_id=run_id,
-            mission_id=host_run.mission_id,
-            conversation_id=host_run.conversation_id,
-            graph_run_id=host_run.graph_run_id,
-            payload={
-                "schema_version": "netsec.host_stage_node_execution/1",
-                "run_id": run_id,
-                "node_id": node_id,
-                "status": status,
-                "summary": summary,
-                "next_action": next_action,
-                "blockers": list(blockers),
-                "evidence_refs": list(evidence_refs),
-                "artifact_refs": list(artifact_refs),
-                "metrics": metrics or {},
-                "metadata": metadata or {},
-            },
-        )
-        return AgentRuntimeDispatchExecution(
-            status=status,
-            summary=summary,
-            next_action=next_action,
-            blockers=blockers,
-            evidence_refs=evidence_refs,
-            artifact_refs=artifact_refs,
-            metrics=metrics or {},
-            metadata=metadata or {},
-            events=(*extra_events, event),
-        )
 
 
 
