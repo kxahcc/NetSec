@@ -10805,6 +10805,399 @@ def _bootstrap_passive_discovery(engagement_id: str, actor: str, *, runtime) -> 
     ).start()
 
 
+def _schedule_graph_continuation(engagement_id: str, actor: str, runtime: Any, reason: str) -> None:
+    """Best-effort graph re-evaluation after coverage progress or failure.
+
+    A failed bootstrap must still ask the authoritative graph to revisit
+    ``web_surface_assessment``; the 120 s probe cooldown prevents hot
+    loops while giving the next pass a chance to retry cleanly.
+    """
+
+    _continue_engagement_graph(engagement_id, actor, reason, runtime=runtime)
+
+
+def _has_unmeasured_web_assets(engagement_id: str, runtime: Any) -> bool:
+    latest_assessment = runtime.active_store.get_web_assessment(engagement_id)
+    assessed_ids = set(latest_assessment.asset_ids) if latest_assessment is not None else set()
+    attempted_ids = (
+        set(latest_assessment.attempted_asset_ids)
+        if latest_assessment is not None
+        else set()
+    )
+    return any(
+        asset.asset_id not in assessed_ids and asset.asset_id not in attempted_ids
+        for asset in runtime.active_store.list_assets(engagement_id)
+        if asset.status is AssetStatus.APPROVED
+        and asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+    )
+
+
+def _unmeasured_web_asset_count(engagement_id: str, runtime: Any) -> int:
+    latest_assessment = runtime.active_store.get_web_assessment(engagement_id)
+    assessed_ids = set(latest_assessment.asset_ids) if latest_assessment is not None else set()
+    attempted_ids = (
+        set(latest_assessment.attempted_asset_ids)
+        if latest_assessment is not None
+        else set()
+    )
+    return sum(
+        1
+        for asset in runtime.active_store.list_assets(engagement_id)
+        if asset.status is AssetStatus.APPROVED
+        and asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+        and asset.asset_id not in assessed_ids
+        and asset.asset_id not in attempted_ids
+    )
+
+
+def _schedule_web_surface_retry(engagement_id: str, actor: str, runtime: Any) -> None:
+    """Schedule one delayed bootstrap retry while coverage is unfinished.
+
+    A single immediate graph continuation would hit the probe cooldown
+    and then stall, because no further event would re-run the graph.
+    A daemon retry thread calls the bootstrap again after the cooldown,
+    keeping the coverage loop self-driving until every asset is
+    measured (or the next pass schedules the following retry).
+    """
+
+    now = time.monotonic()
+    with _web_surface_bootstrap_lock:
+        if now < _web_surface_retry_until.get(engagement_id, 0.0):
+            return
+        _web_surface_retry_until[engagement_id] = now + _WEB_SURFACE_PROBE_COOLDOWN_SECONDS + 5
+
+    def _retry_later() -> None:
+        time.sleep(_WEB_SURFACE_PROBE_COOLDOWN_SECONDS + 5)
+        try:
+            _bootstrap_web_surface_probe(engagement_id, actor, runtime=runtime)
+        except Exception:  # noqa: BLE001 - never raise from a retry thread.
+            pass
+
+    threading.Thread(
+        target=_retry_later,
+        name=f"web-surface-bootstrap-retry-{str(engagement_id)[-10:]}",
+        daemon=True,
+    ).start()
+
+
+def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> None:
+    selected_asset_ids: tuple[str, ...] = ()
+    try:
+        runtime.active_store.get_engagement(engagement_id)
+        approved_web_assets = tuple(
+            asset
+            for asset in runtime.active_store.list_assets(engagement_id)
+            if asset.status is AssetStatus.APPROVED
+            and asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+        )
+        if not approved_web_assets:
+            return
+        existing_assessment = runtime.active_store.get_web_assessment(engagement_id)
+        # Refresh coverage from the latest assessment first so a
+        # previously interrupted "probing" pass converges instead of
+        # leaving assets stuck in a transient state.
+        try:
+            runtime.active_store.update_asset_web_coverage(
+                engagement_id,
+                _derive_asset_web_coverage(approved_web_assets, existing_assessment),
+                actor_id=actor,
+            )
+        except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
+            pass
+        approved_web_assets = tuple(
+            asset
+            for asset in runtime.active_store.list_assets(engagement_id)
+            if asset.status is AssetStatus.APPROVED
+            and asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+        )
+        covered_asset_ids = (
+            set(existing_assessment.asset_ids) if existing_assessment is not None else set()
+        )
+        # Attempted ids are persisted with the assessment, so a process
+        # restart does not re-probe dead targets forever.  The in-memory
+        # set below only guards chunks that are currently in flight.
+        attempted_asset_ids = (
+            set(existing_assessment.attempted_asset_ids)
+            if existing_assessment is not None
+            else set()
+        )
+        with _web_surface_bootstrap_lock:
+            in_flight = _web_surface_probe_attempted.setdefault(engagement_id, set())
+        assets = tuple(
+            asset
+            for asset in approved_web_assets
+            if asset.asset_id not in covered_asset_ids
+            and asset.asset_id not in attempted_asset_ids
+            and asset.asset_id not in in_flight
+        )
+        if not assets:
+            return
+        # Efficiency: subdomains that the DNS/ownership pass never
+        # resolved (no A/AAAA/CNAME relation) cannot be reached by an
+        # HTTP probe; record them as no_response immediately instead of
+        # burning a per-host timeout.  The skip only applies when the
+        # DNS pass demonstrably ran (at least one resolution exists),
+        # so a missing DNS pass never silently drops live hosts.
+        dns_relations = _passive_discovery_relations_from_events(
+            runtime.active_store.list_events(engagement_id)
+        )
+        dns_pass_ran = any(
+            relation.relation_type in {RelationType.RESOLVES_TO, RelationType.CNAME_TO}
+            for relation in dns_relations
+        )
+        resolved_asset_ids = {
+            relation.from_asset_id
+            for relation in dns_relations
+            if relation.relation_type in {RelationType.RESOLVES_TO, RelationType.CNAME_TO}
+        }
+        skipped_unresolved = tuple(
+            asset
+            for asset in assets
+            if dns_pass_ran
+            and asset.asset_type is AssetType.SUBDOMAIN
+            and asset.asset_id not in resolved_asset_ids
+        )
+        skipped_unresolved_ids = {asset.asset_id for asset in skipped_unresolved}
+        probe_assets = tuple(
+            asset for asset in assets if asset.asset_id not in skipped_unresolved_ids
+        )
+        if skipped_unresolved:
+            existing = runtime.active_store.get_web_assessment(engagement_id)
+            merged_attempted = _dedupe_preserve_order(
+                (
+                    *((existing.attempted_asset_ids) if existing is not None else ()),
+                    *(asset.asset_id for asset in skipped_unresolved),
+                )
+            )
+            runtime.active_store.record_web_assessment(
+                engagement_id,
+                web_surface=existing.web_surface if existing is not None else WebSurface(),
+                asset_ids=existing.asset_ids if existing is not None else (),
+                attempted_asset_ids=merged_attempted,
+                relations=existing.relations if existing is not None else (),
+                candidate_findings=existing.candidate_findings if existing is not None else (),
+                evidence_refs=existing.evidence_refs if existing is not None else (),
+                actor=actor,
+                payload={
+                    "source": "web_surface_bootstrap_unresolved_skip",
+                    "skipped_unresolved_count": len(skipped_unresolved),
+                    "note": (
+                        "Subdomains without A/AAAA/CNAME resolution evidence were "
+                        "recorded as no_response without HTTP probing."
+                    ),
+                },
+            )
+            try:
+                runtime.active_store.update_asset_web_coverage(
+                    engagement_id,
+                    {asset.asset_id: "no_response" for asset in skipped_unresolved},
+                    actor_id=actor,
+                )
+            except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
+                pass
+        if not probe_assets:
+            return
+        # Priority: risk-flagged assets first, then deterministic
+        # ordering; large scopes are processed in chunks so each chunk
+        # records its assessment before the next one starts.
+        priority_assets = tuple(
+            sorted(probe_assets, key=lambda item: (-len(item.risk_flags), item.value))
+        )
+        chunks = tuple(
+            priority_assets[index : index + _WEB_SURFACE_PROBE_CHUNK_SIZE]
+            for index in range(0, len(priority_assets), _WEB_SURFACE_PROBE_CHUNK_SIZE)
+        )
+        # Build the Agent context before marking any asset in flight:
+        # a context-assembly failure must not poison the probe state.
+        agent_context = _build_agent_context_response(
+            engagement_id,
+            AgentContextRequest(
+                agent_role="web_asset_intelligence",
+                asset_ids=tuple(asset.asset_id for asset in probe_assets),
+                explicit_goal="Run non-destructive Web surface assessment for approved assets",
+                include_untrusted_knowledge=True,
+                include_expired_knowledge=False,
+            ),
+            store=runtime.active_store,
+            model_config_store=runtime.active_model_config_store,
+            skill_registry=runtime.active_skill_registry,
+            knowledge_registry=runtime.active_knowledge_registry,
+            knowledge_sql_store=runtime.active_knowledge_sql_store,
+            knowledge_embedding_provider=runtime.active_knowledge_embedding_provider,
+            knowledge_catalog_store=runtime.active_knowledge_catalog_store,
+            tools_path=runtime.active_settings.tools_path,
+            mcp_servers_path=runtime.active_mcp_connector_store.catalog_path(),
+        )
+        runner = LocalWebSurfaceCommandRunner()
+        artifact_store = WebSurfaceArtifactStore()
+        selected_asset_ids = tuple(asset.asset_id for asset in probe_assets)
+        with _web_surface_bootstrap_lock:
+            in_flight.update(selected_asset_ids)
+        try:
+            try:
+                runtime.active_store.update_asset_web_coverage(
+                    engagement_id,
+                    {asset_id: "probing" for asset_id in selected_asset_ids},
+                    actor_id=actor,
+                )
+            except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
+                pass
+            total_requested = 0
+            total_assessed = 0
+            total_failures = 0
+            last_event_id = ""
+            chunk_errors: list[str] = []
+            for chunk_index, chunk in enumerate(chunks, start=1):
+                try:
+                    probe_run = WebSurfaceProbeWorker(
+                        runner=runner, artifact_store=artifact_store
+                    ).run(
+                        chunk,
+                        # First pass is liveness/status/title only so large
+                        # scopes finish in bounded time; TLS/WAF/CDN depth
+                        # stays available through per-asset or selected
+                        # probes.
+                        profile=WebSurfaceProbeProfile(
+                            dry_run=False,
+                            max_parallel_assets=16,
+                            httpx_timeout_seconds=10,
+                            include_tlsx=False,
+                            include_wafw00f=False,
+                            include_cdncheck=False,
+                            include_httpx=True,
+                        ),
+                        agent_context=agent_context.model_dump(mode="json"),
+                    )
+                    assessed_asset_ids = _successful_web_surface_asset_ids(probe_run)
+                    assessment, event = _record_web_surface_probe_assessment(
+                        store=runtime.active_store,
+                        engagement_id=engagement_id,
+                        requested_asset_ids=tuple(asset.asset_id for asset in chunk),
+                        assessed_asset_ids=assessed_asset_ids,
+                        probe_run=probe_run,
+                        agent_context=agent_context,
+                        actor=actor,
+                    )
+                    _append_web_repair_action_candidates(
+                        store=runtime.active_store,
+                        engagement_id=engagement_id,
+                        actor="agent_action_planner",
+                        probe_run=probe_run,
+                    )
+                    total_requested += len(chunk)
+                    total_assessed += len(assessed_asset_ids)
+                    total_failures += len(probe_run.command_failures)
+                    last_event_id = event.event_id
+                    try:
+                        runtime.active_store.append_event(
+                            engagement_id,
+                            event_type="web_surface.bootstrap_chunk_completed",
+                            actor=actor,
+                            run_id=probe_run.run_id,
+                            payload={
+                                "chunk_index": chunk_index,
+                                "chunk_count": len(chunks),
+                                "requested_asset_count": len(chunk),
+                                "assessed_asset_count": len(assessed_asset_ids),
+                                "failed_command_count": len(probe_run.command_failures),
+                                "assessed_total": len(assessment.asset_ids),
+                                "remaining_unmeasured_count": _unmeasured_web_asset_count(),
+                            },
+                        )
+                    except Exception:  # noqa: BLE001 - progress events are best-effort.
+                        pass
+                except Exception as exc:  # noqa: BLE001 - one bad chunk must not stop the rest.
+                    first_id = chunk[0].asset_id if chunk else ""
+                    chunk_errors.append(f"{first_id}: {type(exc).__name__}: {exc}"[:400])
+                    try:
+                        runtime.active_store.append_event(
+                            engagement_id,
+                            event_type="web_surface.bootstrap_chunk_failed",
+                            actor=actor,
+                            payload={
+                                "chunk_start_asset_id": first_id,
+                                "chunk_size": len(chunk),
+                                "error": f"{type(exc).__name__}: {exc}"[:1600],
+                            },
+                        )
+                    except Exception:  # noqa: BLE001 - never raise from a bootstrap.
+                        pass
+            # Always converge coverage after the pass so assets are not
+            # left stuck at "probing" when a chunk failed before recording.
+            try:
+                latest_assessment = runtime.active_store.get_web_assessment(engagement_id)
+                runtime.active_store.update_asset_web_coverage(
+                    engagement_id,
+                    _derive_asset_web_coverage(
+                        runtime.active_store.list_assets(engagement_id),
+                        latest_assessment or existing_assessment,
+                    ),
+                    actor_id=actor,
+                )
+            except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
+                pass
+            runtime.active_store.append_event(
+                engagement_id,
+                event_type="web_surface.bootstrap_completed",
+                actor=actor,
+                payload={
+                    "chunk_count": len(chunks),
+                    "requested_asset_count": total_requested,
+                    "assessed_asset_count": total_assessed,
+                    "failed_command_count": total_failures,
+                    "chunk_error_count": len(chunk_errors),
+                    "chunk_errors": chunk_errors[:8],
+                    "assessment_event_id": last_event_id,
+                    "remaining_unmeasured_count": _unmeasured_web_asset_count(),
+                },
+            )
+        finally:
+            with _web_surface_bootstrap_lock:
+                in_flight.difference_update(selected_asset_ids)
+        _try_sync_asset_graph_neo4j(engagement_id, active_knowledge_graph_replica=runtime.active_knowledge_graph_replica, active_store=runtime.active_store, _asset_graph_sync_cooldown=runtime._asset_graph_sync_cooldown)
+        # The deterministic pass just produced real coverage (or at
+        # least converged the state); ask the authoritative graph to
+        # re-evaluate the node so Stage 1 can continue to summary/handoff.
+        _schedule_graph_continuation(
+            "continue authoritative graph after deterministic Web surface coverage"
+        )
+        if _has_unmeasured_web_assets():
+            _schedule_web_surface_retry()
+    except Exception as exc:  # noqa: BLE001 - best-effort safety net.
+        # Roll back any in-flight marks so the next pass retries instead
+        # of skipping the whole batch in-process forever.
+        if selected_asset_ids:
+            with _web_surface_bootstrap_lock:
+                _web_surface_probe_attempted.setdefault(engagement_id, set()).difference_update(
+                    selected_asset_ids
+                )
+            try:
+                runtime.active_store.update_asset_web_coverage(
+                    engagement_id,
+                    _derive_asset_web_coverage(
+                        runtime.active_store.list_assets(engagement_id),
+                        runtime.active_store.get_web_assessment(engagement_id),
+                    ),
+                    actor_id=actor,
+                )
+            except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
+                pass
+        try:
+            runtime.active_store.append_event(
+                engagement_id,
+                event_type="web_surface.bootstrap_failed",
+                actor=actor,
+                payload={"error": str(exc)[:1600]},
+            )
+        except Exception:  # noqa: BLE001 - never raise from a bootstrap.
+            return
+        _schedule_graph_continuation(
+            "retry authoritative graph after deterministic Web surface bootstrap failure"
+        )
+        if _has_unmeasured_web_assets():
+            _schedule_web_surface_retry()
+
+
 def _bootstrap_web_surface_probe(engagement_id: str, actor: str, *, runtime) -> None:
     """Run a coverage-driven deterministic Web/API surface probe in background.
 
@@ -10826,396 +11219,9 @@ def _bootstrap_web_surface_probe(engagement_id: str, actor: str, *, runtime) -> 
             return
         _web_surface_probe_last_attempt[engagement_id] = now
 
-    def _schedule_graph_continuation(reason: str) -> None:
-        """Best-effort graph re-evaluation after coverage progress or failure.
-
-        A failed bootstrap must still ask the authoritative graph to revisit
-        ``web_surface_assessment``; the 120 s probe cooldown prevents hot
-        loops while giving the next pass a chance to retry cleanly.
-        """
-
-        _continue_engagement_graph(engagement_id, actor, reason, runtime=runtime)
-
-    def _has_unmeasured_web_assets() -> bool:
-        latest_assessment = runtime.active_store.get_web_assessment(engagement_id)
-        assessed_ids = set(latest_assessment.asset_ids) if latest_assessment is not None else set()
-        attempted_ids = (
-            set(latest_assessment.attempted_asset_ids)
-            if latest_assessment is not None
-            else set()
-        )
-        return any(
-            asset.asset_id not in assessed_ids and asset.asset_id not in attempted_ids
-            for asset in runtime.active_store.list_assets(engagement_id)
-            if asset.status is AssetStatus.APPROVED
-            and asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
-        )
-
-    def _unmeasured_web_asset_count() -> int:
-        latest_assessment = runtime.active_store.get_web_assessment(engagement_id)
-        assessed_ids = set(latest_assessment.asset_ids) if latest_assessment is not None else set()
-        attempted_ids = (
-            set(latest_assessment.attempted_asset_ids)
-            if latest_assessment is not None
-            else set()
-        )
-        return sum(
-            1
-            for asset in runtime.active_store.list_assets(engagement_id)
-            if asset.status is AssetStatus.APPROVED
-            and asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
-            and asset.asset_id not in assessed_ids
-            and asset.asset_id not in attempted_ids
-        )
-
-    def _schedule_web_surface_retry() -> None:
-        """Schedule one delayed bootstrap retry while coverage is unfinished.
-
-        A single immediate graph continuation would hit the probe cooldown
-        and then stall, because no further event would re-run the graph.
-        A daemon retry thread calls the bootstrap again after the cooldown,
-        keeping the coverage loop self-driving until every asset is
-        measured (or the next pass schedules the following retry).
-        """
-
-        now = time.monotonic()
-        with _web_surface_bootstrap_lock:
-            if now < _web_surface_retry_until.get(engagement_id, 0.0):
-                return
-            _web_surface_retry_until[engagement_id] = now + _WEB_SURFACE_PROBE_COOLDOWN_SECONDS + 5
-
-        def _retry_later() -> None:
-            time.sleep(_WEB_SURFACE_PROBE_COOLDOWN_SECONDS + 5)
-            try:
-                _bootstrap_web_surface_probe(engagement_id, actor, runtime=runtime)
-            except Exception:  # noqa: BLE001 - never raise from a retry thread.
-                pass
-
-        threading.Thread(
-            target=_retry_later,
-            name=f"web-surface-bootstrap-retry-{str(engagement_id)[-10:]}",
-            daemon=True,
-        ).start()
-
-    def _run() -> None:
-        selected_asset_ids: tuple[str, ...] = ()
-        try:
-            runtime.active_store.get_engagement(engagement_id)
-            approved_web_assets = tuple(
-                asset
-                for asset in runtime.active_store.list_assets(engagement_id)
-                if asset.status is AssetStatus.APPROVED
-                and asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
-            )
-            if not approved_web_assets:
-                return
-            existing_assessment = runtime.active_store.get_web_assessment(engagement_id)
-            # Refresh coverage from the latest assessment first so a
-            # previously interrupted "probing" pass converges instead of
-            # leaving assets stuck in a transient state.
-            try:
-                runtime.active_store.update_asset_web_coverage(
-                    engagement_id,
-                    _derive_asset_web_coverage(approved_web_assets, existing_assessment),
-                    actor_id=actor,
-                )
-            except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
-                pass
-            approved_web_assets = tuple(
-                asset
-                for asset in runtime.active_store.list_assets(engagement_id)
-                if asset.status is AssetStatus.APPROVED
-                and asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
-            )
-            covered_asset_ids = (
-                set(existing_assessment.asset_ids) if existing_assessment is not None else set()
-            )
-            # Attempted ids are persisted with the assessment, so a process
-            # restart does not re-probe dead targets forever.  The in-memory
-            # set below only guards chunks that are currently in flight.
-            attempted_asset_ids = (
-                set(existing_assessment.attempted_asset_ids)
-                if existing_assessment is not None
-                else set()
-            )
-            with _web_surface_bootstrap_lock:
-                in_flight = _web_surface_probe_attempted.setdefault(engagement_id, set())
-            assets = tuple(
-                asset
-                for asset in approved_web_assets
-                if asset.asset_id not in covered_asset_ids
-                and asset.asset_id not in attempted_asset_ids
-                and asset.asset_id not in in_flight
-            )
-            if not assets:
-                return
-            # Efficiency: subdomains that the DNS/ownership pass never
-            # resolved (no A/AAAA/CNAME relation) cannot be reached by an
-            # HTTP probe; record them as no_response immediately instead of
-            # burning a per-host timeout.  The skip only applies when the
-            # DNS pass demonstrably ran (at least one resolution exists),
-            # so a missing DNS pass never silently drops live hosts.
-            dns_relations = _passive_discovery_relations_from_events(
-                runtime.active_store.list_events(engagement_id)
-            )
-            dns_pass_ran = any(
-                relation.relation_type in {RelationType.RESOLVES_TO, RelationType.CNAME_TO}
-                for relation in dns_relations
-            )
-            resolved_asset_ids = {
-                relation.from_asset_id
-                for relation in dns_relations
-                if relation.relation_type in {RelationType.RESOLVES_TO, RelationType.CNAME_TO}
-            }
-            skipped_unresolved = tuple(
-                asset
-                for asset in assets
-                if dns_pass_ran
-                and asset.asset_type is AssetType.SUBDOMAIN
-                and asset.asset_id not in resolved_asset_ids
-            )
-            skipped_unresolved_ids = {asset.asset_id for asset in skipped_unresolved}
-            probe_assets = tuple(
-                asset for asset in assets if asset.asset_id not in skipped_unresolved_ids
-            )
-            if skipped_unresolved:
-                existing = runtime.active_store.get_web_assessment(engagement_id)
-                merged_attempted = _dedupe_preserve_order(
-                    (
-                        *((existing.attempted_asset_ids) if existing is not None else ()),
-                        *(asset.asset_id for asset in skipped_unresolved),
-                    )
-                )
-                runtime.active_store.record_web_assessment(
-                    engagement_id,
-                    web_surface=existing.web_surface if existing is not None else WebSurface(),
-                    asset_ids=existing.asset_ids if existing is not None else (),
-                    attempted_asset_ids=merged_attempted,
-                    relations=existing.relations if existing is not None else (),
-                    candidate_findings=existing.candidate_findings if existing is not None else (),
-                    evidence_refs=existing.evidence_refs if existing is not None else (),
-                    actor=actor,
-                    payload={
-                        "source": "web_surface_bootstrap_unresolved_skip",
-                        "skipped_unresolved_count": len(skipped_unresolved),
-                        "note": (
-                            "Subdomains without A/AAAA/CNAME resolution evidence were "
-                            "recorded as no_response without HTTP probing."
-                        ),
-                    },
-                )
-                try:
-                    runtime.active_store.update_asset_web_coverage(
-                        engagement_id,
-                        {asset.asset_id: "no_response" for asset in skipped_unresolved},
-                        actor_id=actor,
-                    )
-                except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
-                    pass
-            if not probe_assets:
-                return
-            # Priority: risk-flagged assets first, then deterministic
-            # ordering; large scopes are processed in chunks so each chunk
-            # records its assessment before the next one starts.
-            priority_assets = tuple(
-                sorted(probe_assets, key=lambda item: (-len(item.risk_flags), item.value))
-            )
-            chunks = tuple(
-                priority_assets[index : index + _WEB_SURFACE_PROBE_CHUNK_SIZE]
-                for index in range(0, len(priority_assets), _WEB_SURFACE_PROBE_CHUNK_SIZE)
-            )
-            # Build the Agent context before marking any asset in flight:
-            # a context-assembly failure must not poison the probe state.
-            agent_context = _build_agent_context_response(
-                engagement_id,
-                AgentContextRequest(
-                    agent_role="web_asset_intelligence",
-                    asset_ids=tuple(asset.asset_id for asset in probe_assets),
-                    explicit_goal="Run non-destructive Web surface assessment for approved assets",
-                    include_untrusted_knowledge=True,
-                    include_expired_knowledge=False,
-                ),
-                store=runtime.active_store,
-                model_config_store=runtime.active_model_config_store,
-                skill_registry=runtime.active_skill_registry,
-                knowledge_registry=runtime.active_knowledge_registry,
-                knowledge_sql_store=runtime.active_knowledge_sql_store,
-                knowledge_embedding_provider=runtime.active_knowledge_embedding_provider,
-                knowledge_catalog_store=runtime.active_knowledge_catalog_store,
-                tools_path=runtime.active_settings.tools_path,
-                mcp_servers_path=runtime.active_mcp_connector_store.catalog_path(),
-            )
-            runner = LocalWebSurfaceCommandRunner()
-            artifact_store = WebSurfaceArtifactStore()
-            selected_asset_ids = tuple(asset.asset_id for asset in probe_assets)
-            with _web_surface_bootstrap_lock:
-                in_flight.update(selected_asset_ids)
-            try:
-                try:
-                    runtime.active_store.update_asset_web_coverage(
-                        engagement_id,
-                        {asset_id: "probing" for asset_id in selected_asset_ids},
-                        actor_id=actor,
-                    )
-                except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
-                    pass
-                total_requested = 0
-                total_assessed = 0
-                total_failures = 0
-                last_event_id = ""
-                chunk_errors: list[str] = []
-                for chunk_index, chunk in enumerate(chunks, start=1):
-                    try:
-                        probe_run = WebSurfaceProbeWorker(
-                            runner=runner, artifact_store=artifact_store
-                        ).run(
-                            chunk,
-                            # First pass is liveness/status/title only so large
-                            # scopes finish in bounded time; TLS/WAF/CDN depth
-                            # stays available through per-asset or selected
-                            # probes.
-                            profile=WebSurfaceProbeProfile(
-                                dry_run=False,
-                                max_parallel_assets=16,
-                                httpx_timeout_seconds=10,
-                                include_tlsx=False,
-                                include_wafw00f=False,
-                                include_cdncheck=False,
-                                include_httpx=True,
-                            ),
-                            agent_context=agent_context.model_dump(mode="json"),
-                        )
-                        assessed_asset_ids = _successful_web_surface_asset_ids(probe_run)
-                        assessment, event = _record_web_surface_probe_assessment(
-                            store=runtime.active_store,
-                            engagement_id=engagement_id,
-                            requested_asset_ids=tuple(asset.asset_id for asset in chunk),
-                            assessed_asset_ids=assessed_asset_ids,
-                            probe_run=probe_run,
-                            agent_context=agent_context,
-                            actor=actor,
-                        )
-                        _append_web_repair_action_candidates(
-                            store=runtime.active_store,
-                            engagement_id=engagement_id,
-                            actor="agent_action_planner",
-                            probe_run=probe_run,
-                        )
-                        total_requested += len(chunk)
-                        total_assessed += len(assessed_asset_ids)
-                        total_failures += len(probe_run.command_failures)
-                        last_event_id = event.event_id
-                        try:
-                            runtime.active_store.append_event(
-                                engagement_id,
-                                event_type="web_surface.bootstrap_chunk_completed",
-                                actor=actor,
-                                run_id=probe_run.run_id,
-                                payload={
-                                    "chunk_index": chunk_index,
-                                    "chunk_count": len(chunks),
-                                    "requested_asset_count": len(chunk),
-                                    "assessed_asset_count": len(assessed_asset_ids),
-                                    "failed_command_count": len(probe_run.command_failures),
-                                    "assessed_total": len(assessment.asset_ids),
-                                    "remaining_unmeasured_count": _unmeasured_web_asset_count(),
-                                },
-                            )
-                        except Exception:  # noqa: BLE001 - progress events are best-effort.
-                            pass
-                    except Exception as exc:  # noqa: BLE001 - one bad chunk must not stop the rest.
-                        first_id = chunk[0].asset_id if chunk else ""
-                        chunk_errors.append(f"{first_id}: {type(exc).__name__}: {exc}"[:400])
-                        try:
-                            runtime.active_store.append_event(
-                                engagement_id,
-                                event_type="web_surface.bootstrap_chunk_failed",
-                                actor=actor,
-                                payload={
-                                    "chunk_start_asset_id": first_id,
-                                    "chunk_size": len(chunk),
-                                    "error": f"{type(exc).__name__}: {exc}"[:1600],
-                                },
-                            )
-                        except Exception:  # noqa: BLE001 - never raise from a bootstrap.
-                            pass
-                # Always converge coverage after the pass so assets are not
-                # left stuck at "probing" when a chunk failed before recording.
-                try:
-                    latest_assessment = runtime.active_store.get_web_assessment(engagement_id)
-                    runtime.active_store.update_asset_web_coverage(
-                        engagement_id,
-                        _derive_asset_web_coverage(
-                            runtime.active_store.list_assets(engagement_id),
-                            latest_assessment or existing_assessment,
-                        ),
-                        actor_id=actor,
-                    )
-                except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
-                    pass
-                runtime.active_store.append_event(
-                    engagement_id,
-                    event_type="web_surface.bootstrap_completed",
-                    actor=actor,
-                    payload={
-                        "chunk_count": len(chunks),
-                        "requested_asset_count": total_requested,
-                        "assessed_asset_count": total_assessed,
-                        "failed_command_count": total_failures,
-                        "chunk_error_count": len(chunk_errors),
-                        "chunk_errors": chunk_errors[:8],
-                        "assessment_event_id": last_event_id,
-                        "remaining_unmeasured_count": _unmeasured_web_asset_count(),
-                    },
-                )
-            finally:
-                with _web_surface_bootstrap_lock:
-                    in_flight.difference_update(selected_asset_ids)
-            _try_sync_asset_graph_neo4j(engagement_id, active_knowledge_graph_replica=runtime.active_knowledge_graph_replica, active_store=runtime.active_store, _asset_graph_sync_cooldown=runtime._asset_graph_sync_cooldown)
-            # The deterministic pass just produced real coverage (or at
-            # least converged the state); ask the authoritative graph to
-            # re-evaluate the node so Stage 1 can continue to summary/handoff.
-            _schedule_graph_continuation(
-                "continue authoritative graph after deterministic Web surface coverage"
-            )
-            if _has_unmeasured_web_assets():
-                _schedule_web_surface_retry()
-        except Exception as exc:  # noqa: BLE001 - best-effort safety net.
-            # Roll back any in-flight marks so the next pass retries instead
-            # of skipping the whole batch in-process forever.
-            if selected_asset_ids:
-                with _web_surface_bootstrap_lock:
-                    _web_surface_probe_attempted.setdefault(engagement_id, set()).difference_update(
-                        selected_asset_ids
-                    )
-                try:
-                    runtime.active_store.update_asset_web_coverage(
-                        engagement_id,
-                        _derive_asset_web_coverage(
-                            runtime.active_store.list_assets(engagement_id),
-                            runtime.active_store.get_web_assessment(engagement_id),
-                        ),
-                        actor_id=actor,
-                    )
-                except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
-                    pass
-            try:
-                runtime.active_store.append_event(
-                    engagement_id,
-                    event_type="web_surface.bootstrap_failed",
-                    actor=actor,
-                    payload={"error": str(exc)[:1600]},
-                )
-            except Exception:  # noqa: BLE001 - never raise from a bootstrap.
-                return
-            _schedule_graph_continuation(
-                "retry authoritative graph after deterministic Web surface bootstrap failure"
-            )
-            if _has_unmeasured_web_assets():
-                _schedule_web_surface_retry()
-
     threading.Thread(
-        target=_run,
+        target=_run_web_surface_bootstrap,
+        args=(engagement_id, actor, runtime),
         name=f"web-surface-bootstrap-{str(engagement_id)[-10:]}",
         daemon=True,
     ).start()
