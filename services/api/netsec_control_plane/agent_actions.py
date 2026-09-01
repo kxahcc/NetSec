@@ -407,35 +407,19 @@ def _runtime_blocker_category(
             " ".join(blockers),
         )
     ).lower()
-    # Classify concrete runtime failures before looking at task objectives. A
-    # Web task normally mentions scope/WAF/CDN even when the actual blocker is
-    # a missing config file, dependency or executable.
-    if any(term in text for term in ("not found", "missing", "no such file", "exit 127", "dependency", "install", "binary", "path", "metasploit", "msfrpc", "kali", "docker")):
-        return "local_environment"
-    if any(term in text for term in ("approval", "human", "operator", "user confirmation", "gate", "waiting user")):
-        return "operator_gate"
-    if any(
-        term in text
-        for term in (
-            "contract rejected",
-            "output contract",
-            "structured output",
-            "web_output_contract_rejected",
-            "required_top_level_keys",
-            "response contract",
-        )
-    ):
-        return "output_contract"
-    if any(term in text for term in ("api key", "apikey", "credential", "provider", "deepseek", "openai", "ollama", "model", "token budget", "rate limit", "llm")):
-        return "model_provider"
-    if any(term in text for term in ("quota", "capacity", "budget", "limit exceeded", "rate cap", "too many")):
-        return "quota_capacity"
-    if any(term in text for term in ("knowledge", "rag", "embedding", "pgvector", "skill", "playbook", "retrieval")):
-        return "knowledge_skill"
-    if any(term in text for term in ("evidence", "citation", "proof", "callback", "readback", "session", "command primitive", "attempted", "candidate", "success level")):
-        return "evidence_gap"
-    if any(term in text for term in ("out of scope", "scope drift", "scope policy", "denylist", "ownership", "shared ip", "third-party", "third party", "saas boundary")):
-        return "scope_policy"
+    rules = (
+        (("not found", "missing", "no such file", "exit 127", "dependency", "install", "binary", "path", "metasploit", "msfrpc", "kali", "docker"), "local_environment"),
+        (("approval", "human", "operator", "user confirmation", "gate", "waiting user"), "operator_gate"),
+        (("contract rejected", "output contract", "structured output", "web_output_contract_rejected", "required_top_level_keys", "response contract"), "output_contract"),
+        (("api key", "apikey", "credential", "provider", "deepseek", "openai", "ollama", "model", "token budget", "rate limit", "llm"), "model_provider"),
+        (("quota", "capacity", "budget", "limit exceeded", "rate cap", "too many"), "quota_capacity"),
+        (("knowledge", "rag", "embedding", "pgvector", "skill", "playbook", "retrieval"), "knowledge_skill"),
+        (("evidence", "citation", "proof", "callback", "readback", "session", "command primitive", "attempted", "candidate", "success level"), "evidence_gap"),
+        (("out of scope", "scope drift", "scope policy", "denylist", "ownership", "shared ip", "third-party", "third party", "saas boundary"), "scope_policy"),
+    )
+    for tokens, category in rules:
+        if any(term in text for term in tokens):
+            return category
     return "runtime_retry"
 
 

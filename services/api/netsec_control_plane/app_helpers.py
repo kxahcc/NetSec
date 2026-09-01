@@ -2320,16 +2320,13 @@ def _cve_candidates_from_mcp_payload(payload: dict[str, Any]) -> list[dict[str, 
                     numeric = float(score)
                 except (TypeError, ValueError):
                     numeric = 0.0
-                if numeric >= 9.0:
-                    severity = "CRITICAL"
-                elif numeric >= 7.0:
-                    severity = "HIGH"
-                elif numeric >= 4.0:
-                    severity = "MEDIUM"
-                elif numeric > 0.0:
-                    severity = "LOW"
-                else:
+                if numeric <= 0.0:
                     severity = "UNKNOWN"
+                else:
+                    severity = next(
+                        (label for threshold, label in ((9.0, "CRITICAL"), (7.0, "HIGH"), (4.0, "MEDIUM")) if numeric >= threshold),
+                        "LOW",
+                    )
             candidates.append(
                 {
                     "cve_id": cve_id.upper(),
@@ -6395,71 +6392,43 @@ def _l3_ref_to_attack_channel(ref_id: str, observed_paths: list[str]) -> dict[st
     token = re.sub(r"-[0-9a-f]{6,}$", "", token)
     if not token or token in {"candidate", "finding", "work-order"}:
         return None
+    all_rules = (
+        (("sqli", "blind"), ("sqli", "sqli_blind")),
+        (("xss", "stored"), ("xss", "xss_s")),
+        (("xss", "reflect"), ("xss", "xss_r")),
+        (("xss", "echo"), ("xss", "xss_r")),
+    )
+    any_rules = (
+        (("sqli",), ("sqli", "sqli")),
+        (("xss", "dom"), ("xss", "xss_dom")),
+        (("command", "cmdi", "rce", "exec"), ("command_injection", "exec")),
+        (("csrf",), ("csrf", "csrf")),
+        (("lfi", "file-inclusion", "path-traversal"), ("path_traversal", "fi")),
+        (("upload",), ("file_upload", "upload")),
+        (("brute",), ("brute_force", "brute")),
+        (("csp",), ("csp", "csp")),
+        (("phpinfo", "php-info"), ("info_disclosure", "phpinfo")),
+        (("weak-session", "weak-id", "weak_id"), ("weak_session", "weak_session_ids")),
+        (("captcha",), ("captcha", "captcha")),
+        (("open-redirect", "redirect"), ("open_redirect", "open_redirect")),
+        (("config", "backup"), ("info_disclosure", "config")),
+        (("autoindex", "directory"), ("security_misconfiguration", "autoindex")),
+        (("header",), ("security_misconfiguration", "headers")),
+        (("security-level",), ("security_misconfiguration", "security_level")),
+        (("credential", "auth", "login"), ("auth", "login")),
+        (("setup",), ("access_control", "setup")),
+    )
     category = "other"
     module_hint = ""
-    if "sqli" in token and "blind" in token:
-        category = "sqli"
-        module_hint = "sqli_blind"
-    elif "sqli" in token:
-        category = "sqli"
-        module_hint = "sqli"
-    elif "xss" in token and "stored" in token:
-        category = "xss"
-        module_hint = "xss_s"
-    elif "xss" in token and ("reflect" in token or "echo" in token):
-        category = "xss"
-        module_hint = "xss_r"
-    elif "xss" in token or "dom" in token:
-        category = "xss"
-        module_hint = "xss_dom"
-    elif "command" in token or "cmdi" in token or "rce" in token or "exec" in token:
-        category = "command_injection"
-        module_hint = "exec"
-    elif "csrf" in token:
-        category = "csrf"
-        module_hint = "csrf"
-    elif "lfi" in token or "file-inclusion" in token or "path-traversal" in token:
-        category = "path_traversal"
-        module_hint = "fi"
-    elif "upload" in token:
-        category = "file_upload"
-        module_hint = "upload"
-    elif "brute" in token:
-        category = "brute_force"
-        module_hint = "brute"
-    elif "csp" in token:
-        category = "csp"
-        module_hint = "csp"
-    elif "phpinfo" in token or "php-info" in token:
-        category = "info_disclosure"
-        module_hint = "phpinfo"
-    elif "weak-session" in token or "weak-id" in token or "weak_id" in token:
-        category = "weak_session"
-        module_hint = "weak_session_ids"
-    elif "captcha" in token:
-        category = "captcha"
-        module_hint = "captcha"
-    elif "open-redirect" in token or "redirect" in token:
-        category = "open_redirect"
-        module_hint = "open_redirect"
-    elif "config" in token or "backup" in token:
-        category = "info_disclosure"
-        module_hint = "config"
-    elif "autoindex" in token or "directory" in token:
-        category = "security_misconfiguration"
-        module_hint = "autoindex"
-    elif "header" in token:
-        category = "security_misconfiguration"
-        module_hint = "headers"
-    elif "security-level" in token or "security-level" in token:
-        category = "security_misconfiguration"
-        module_hint = "security_level"
-    elif "credential" in token or "auth" in token or "login" in token:
-        category = "auth"
-        module_hint = "login"
-    elif "setup" in token:
-        category = "access_control"
-        module_hint = "setup"
+    for tokens, output in all_rules:
+        if all(term in token for term in tokens):
+            category, module_hint = output
+            break
+    else:
+        for tokens, output in any_rules:
+            if any(term in token for term in tokens):
+                category, module_hint = output
+                break
     url = ""
     if module_hint:
         url = _observed_url_for_module(module_hint, observed_paths)
