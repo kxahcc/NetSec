@@ -7,6 +7,7 @@ import socket
 import hashlib
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import datetime, timezone
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -2575,6 +2576,572 @@ def _normalize_evidence_judgement_schema(judgements: tuple[dict[str, Any], ...])
     return tuple(normalized)
 
 
+@dataclass
+class _FinalResponseState:
+    """Mutable normalization state shared across worker-kind and node contracts."""
+
+    status: str
+    summary: str
+    next_action: str
+    blocker: str
+    failure_attribution: dict[str, Any]
+    repair_actions: list[str]
+    metadata: dict[str, Any]
+    evidence_judgements: tuple[dict[str, Any], ...]
+
+
+def _normalize_worker_kind_contract(
+    state: _FinalResponseState,
+    *,
+    worker_kind: str,
+    parsed: dict[str, Any],
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+) -> None:
+    """Apply worker-kind-specific contract checks to the shared state."""
+    if worker_kind == "skill_distiller":
+        skill_draft = parsed.get("skill_draft") if isinstance(parsed.get("skill_draft"), dict) else None
+        distillation_basis = parsed.get("distillation_basis") if isinstance(parsed.get("distillation_basis"), dict) else {}
+        invalid_name = False
+        if skill_draft:
+            draft_name = str(skill_draft.get("name") or "").strip()
+            # G32: distilled skills must carry a stable lowercase
+            # ``distilled-`` prefixed name so source/kind is self-describing.
+            valid_name = draft_name.startswith("distilled-") and bool(
+                re.fullmatch(r"[a-z0-9][a-z0-9._-]*", draft_name)
+            )
+            if not valid_name:
+                invalid_name = True
+                skill_draft = None
+        if skill_draft:
+            state.metadata["skill_draft_candidate"] = redact_secrets(skill_draft)
+            state.metadata["skill_distillation_basis"] = redact_secrets(distillation_basis)
+        elif state.status == "completed":
+            state.status = "deferred"
+            state.summary = _localized(
+                envelope,
+                "Skill Distiller 未返回必需的结构化 skill_draft 提案。",
+                "Skill Distiller did not return the required structured skill_draft proposal.",
+            )
+            state.next_action = _localized(
+                envelope,
+                "请携带 evidence/tool/checkpoint 引用重试 Distiller，并输出 Skill 契约。",
+                "Retry the Distiller with evidence/tool/checkpoint refs and emit the Skill output contract.",
+            )
+            state.blocker = state.blocker or "skill_draft_contract_missing"
+            if invalid_name:
+                state.blocker = "skill_name_invalid"
+                state.summary = _localized(
+                    envelope,
+                    "Skill Distiller 名称不符合规范：必须为 distilled- 前缀的小写点线连字符命名。",
+                    "Skill Distiller name is invalid: use a lowercase distilled- prefixed dotted/dashed name.",
+                )
+                state.next_action = _localized(
+                    envelope,
+                    "将 skill_draft.name 改为 distilled- 前缀的小写命名后重试。",
+                    "Rename skill_draft.name with the distilled- prefix and retry.",
+                )
+            state.failure_attribution = {
+                **state.failure_attribution,
+                # A verdict contract violation is always a structured-output
+                # failure: _contract_retry_plan must own the bounded re-claim
+                # with corrective instructions. Preserving a pre-existing
+                # category here previously let the deferral mapper close the
+                # node as unresolved-with-repair and skip web_access deep tests.
+                "category": "structured_output_invalid",
+                "blockers": _dedupe_strings((*_strings(state.failure_attribution.get("blockers")), state.blocker)),
+            }
+            state.repair_actions = list(
+                _dedupe_strings(
+                    (
+                        *state.repair_actions,
+                        "emit_structured_skill_draft",
+                        *(["rename_skill_draft_to_distilled_naming"] if invalid_name else []),
+                    )
+                )
+            )
+    elif worker_kind == "skill_reviewer":
+        verdict = parsed.get("review_verdict") if isinstance(parsed.get("review_verdict"), dict) else None
+        if verdict:
+            state.metadata["skill_review_verdict"] = redact_secrets(verdict)
+            state.metadata["skill_name"] = str(parsed.get("skill_name") or task.get("metadata", {}).get("skill_name") or "")
+        elif state.status == "completed":
+            state.status = "deferred"
+            state.summary = _localized(
+                envelope,
+                "Skill Reviewer 未返回必需的结构化 review_verdict。",
+                "Skill Reviewer did not return the required structured review_verdict.",
+            )
+            state.next_action = _localized(
+                envelope,
+                "请使用明确的证据链、脱敏和泛化检查重试独立审核。",
+                "Retry the independent review with explicit evidence trace, redaction and generalization checks.",
+            )
+            state.blocker = state.blocker or "skill_review_contract_missing"
+            state.failure_attribution = {
+                **state.failure_attribution,
+                "category": state.failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings((*_strings(state.failure_attribution.get("blockers")), state.blocker)),
+            }
+            state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_skill_review_verdict")))
+    elif worker_kind == "passive_recon":
+        discoveries = parsed.get("asset_discoveries") or parsed.get("discoveries")
+        if isinstance(discoveries, list):
+            state.metadata["asset_discoveries_candidate"] = redact_secrets(discoveries)
+        elif state.status == "completed":
+            # Discovery is an enrichment lane: the deterministic bootstrap
+            # already ingests candidates before this LLM worker runs.  A
+            # missing discoveries contract is closed with a warning instead of
+            # deferring (an empty discovery result is also a valid outcome).
+            state.status = "completed"
+            state.summary = _localized(
+                envelope,
+                "Passive Recon 未输出 asset_discoveries；已按确定性引导的候选收口，不阻塞流程。",
+                "Passive Recon did not emit asset_discoveries; closed from the deterministic bootstrap candidates without blocking.",
+            )
+            state.next_action = _localized(
+                envelope,
+                "后续节点继续使用已引导的候选资产。",
+                "Later nodes continue from the bootstrapped candidate assets.",
+            )
+            state.metadata["asset_discoveries_degraded"] = True
+            state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_asset_discoveries_if_more_evidence")))
+    elif worker_kind == "dns_ownership":
+        discoveries = parsed.get("asset_discoveries") or parsed.get("discoveries")
+        ownership_conclusions = parsed.get("ownership_conclusions")
+        if isinstance(discoveries, list):
+            state.metadata["asset_discoveries_candidate"] = redact_secrets(discoveries)
+        if isinstance(ownership_conclusions, list):
+            state.metadata["ownership_conclusions_candidate"] = redact_secrets(ownership_conclusions)
+        if state.status == "completed" and not isinstance(discoveries, list):
+            state.status = "completed"
+            state.summary = _localized(
+                envelope,
+                "Dns Ownership 未输出 asset_discoveries；已按确定性引导的候选收口，不阻塞流程。",
+                "Dns Ownership did not emit asset_discoveries; closed from the deterministic bootstrap candidates without blocking.",
+            )
+            state.next_action = _localized(
+                envelope,
+                "后续节点继续使用已引导的候选资产。",
+                "Later nodes continue from the bootstrapped candidate assets.",
+            )
+            state.metadata["asset_discoveries_degraded"] = True
+            state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_asset_discoveries_if_more_evidence")))
+        elif state.status == "completed" and not isinstance(ownership_conclusions, list):
+            state.status = "completed"
+            state.summary = _localized(
+                envelope,
+                "Dns Ownership 未输出 ownership_conclusions；已降级为未完成归属标注，不阻塞流程。",
+                "Dns Ownership did not emit ownership_conclusions; degraded to unassigned ownership without blocking.",
+            )
+            state.next_action = _localized(
+                envelope,
+                "后续节点可在证据充足时补充归属结论。",
+                "Later nodes may supplement ownership conclusions when evidence is sufficient.",
+            )
+            state.metadata["ownership_conclusions_degraded"] = True
+            state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_ownership_conclusions_if_more_evidence")))
+    elif worker_kind in {"web_surface", "technology_waf", "safe_validation"}:
+        assessment = parsed.get("web_assessment") if isinstance(parsed.get("web_assessment"), dict) else None
+        if assessment:
+            state.metadata["web_assessment_candidate"] = redact_secrets(assessment)
+        elif state.status == "completed":
+            # The web_assessment object is an OPTIONAL enrichment: the
+            # deterministic bootstrap already records surface facts, and the
+            # control plane assembles the durable assessment from those
+            # records plus the model's candidate_findings.  Missing it must
+            # not defer the worker or burn contract retries.
+            state.status = "completed"
+            state.summary = _localized(
+                envelope,
+                f"{worker_kind} 未输出 web_assessment 对象；已按已记录的观测与候选发现收口，不阻塞交接。",
+                f"{worker_kind} did not emit a web_assessment object; the assessment was closed from recorded observations and candidate findings without blocking handoff.",
+            )
+            state.next_action = _localized(
+                envelope,
+                "后续节点可使用已记录的 surface 事实与候选发现继续验证。",
+                "Later nodes may continue validation from the recorded surface facts and candidate findings.",
+            )
+            state.metadata["web_assessment_degraded"] = True
+            state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_web_assessment_if_more_evidence")))
+    elif worker_kind == "attack_correlator":
+        paths = parsed.get("attack_paths") if isinstance(parsed.get("attack_paths"), list) else None
+        if isinstance(paths, list):
+            state.metadata["attack_paths_candidate"] = redact_secrets(paths)
+        elif state.status == "completed":
+            # Attack correlation is an enrichment lane, not a Stage 1 gate.
+            # A missing attack_paths contract must degrade to an empty
+            # hypothesis set with a warning instead of deferring and burning
+            # contract retries that replay the whole probe loop.
+            state.status = "completed"
+            state.summary = _localized(
+                envelope,
+                "Attack Correlator 未返回 attack_paths；已降级为空攻击链假设，不阻塞 Stage 1 交接。",
+                "Attack Correlator returned no attack_paths; degraded to an empty hypothesis set without blocking Stage 1 handoff.",
+            )
+            state.next_action = _localized(
+                envelope,
+                "后续节点可在新增证据后重新生成攻击链假设。",
+                "Later nodes may regenerate attack-chain hypotheses after new evidence arrives.",
+            )
+            state.metadata["attack_paths_degraded"] = True
+            state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_attack_paths")))
+    elif worker_kind == "evidence_judge":
+        task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+        expected_refs = _dedupe_strings(
+            task_metadata.get("input_evidence_refs") or task.get("evidence_refs") or ()
+        )[:12]
+        returned_refs = _dedupe_strings(
+            tuple(
+                judgement.get("evidence_id")
+                for judgement in state.evidence_judgements
+                if isinstance(judgement, dict)
+            )
+        )
+        missing_refs = tuple(ref for ref in expected_refs if ref not in returned_refs)
+        if state.status == "completed" and missing_refs:
+            # Evidence Judge must never block the flow over missing per-ref
+            # judgements: the safe default is "not promoted".  Auto-fill
+            # un-judged refs with needs_evidence and continue; explicit
+            # judgements for the rest are still honored.
+            auto_judgements = tuple(
+                {
+                    "evidence_id": ref,
+                    "status": "needs_evidence",
+                    "verdict": "needs_evidence",
+                    "information_source": "observation",
+                    "level": "needs_evidence",
+                    "reason": "auto: no explicit judgement provided; evidence stays un-promoted",
+                    "confidence": 0.0,
+                }
+                for ref in missing_refs
+            )
+            state.evidence_judgements = (*state.evidence_judgements, *auto_judgements)
+            state.metadata["judge_auto_filled_refs"] = list(missing_refs)
+            state.summary = _localized(
+                envelope,
+                f"Evidence Judge 对 {len(expected_refs)} 条输入证据中的 {len(missing_refs)} 条未显式判定，已按 needs_evidence 安全默认补齐（不升级任何证据）。",
+                f"Evidence Judge left {len(missing_refs)} of {len(expected_refs)} input evidence refs un-judged; auto-filled as needs_evidence (no promotion).",
+            )
+            state.next_action = _localized(
+                envelope,
+                "后续在证据更充分时可重新提交显式判定。",
+                "Explicit judgements can be re-submitted later when evidence is stronger.",
+            )
+            state.repair_actions = list(
+                _dedupe_strings((*state.repair_actions, "judge_remaining_refs_explicitly_if_more_evidence"))
+            )
+
+
+def _normalize_node_contract(
+    state: _FinalResponseState,
+    *,
+    node_id: str,
+    parsed: dict[str, Any],
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    structured_refs: dict[str, Any],
+    evidence_ref_ids: tuple[str, ...],
+) -> None:
+    """Apply node-id-specific contract checks to the shared state."""
+    if node_id == "l2_hypothesis_generation" and state.status == "completed" and not (
+        structured_refs.get("hypothesis_refs") or structured_refs.get("work_order_refs")
+    ):
+        state.status = "deferred"
+        state.summary = _localized(
+            envelope,
+            "Host L2 最终响应未包含 hypothesis_refs 或 work_order_refs。",
+            "Host L2 final response did not include hypothesis_refs or work_order_refs.",
+        )
+        state.next_action = _localized(
+            envelope,
+            "请结合 Knowledge/Skill 上下文进行反思，并输出边界明确的 Host 假设与工作单。",
+            "Reflect with Knowledge/Skill context and emit bounded Host hypotheses/work orders.",
+        )
+        state.failure_attribution = {
+            **state.failure_attribution,
+            "category": (
+                "structured_output_invalid"
+                if not str(state.failure_attribution.get("category") or "").strip()
+                else str(state.failure_attribution.get("category") or "")
+            ),
+            "blockers": _dedupe_strings((*_strings(state.failure_attribution.get("blockers")), "host_l2_hypothesis_refs_missing")),
+        }
+        state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_hypothesis_refs", "emit_attack_work_order_refs")))
+        state.blocker = state.blocker or "host_l2_hypothesis_refs_missing"
+
+    if node_id == "l2_hypothesis_generation" and state.status == "completed":
+        channels = _envelope_attack_channels(envelope)
+        if channels:
+            work_orders = list(parsed.get("work_orders")) if isinstance(parsed.get("work_orders"), list) else []
+            missing_channels = _uncovered_attack_channels(channels, work_orders)
+            if missing_channels:
+                state.status = "deferred"
+                missing_labels = ", ".join(
+                    f"{ch.get('finding_id') or ch.get('category') or ch.get('url') or '?'}"
+                    for ch in missing_channels[:6]
+                )
+                state.summary = _localized(
+                    envelope,
+                    f"Host L2 未为交接的攻击通道生成验证工作单（缺少：{missing_labels}）。",
+                    f"Host L2 did not emit validation work orders for handed-off attack channels (missing: {missing_labels}).",
+                )
+                state.next_action = _localized(
+                    envelope,
+                    "请为每个交接通道输出 work_order，并明确验证工具与所需模式（sqlmap/nuclei/burp/curl/ffuf）。",
+                    "Emit one work_order per handed-off channel naming the validation tool and required mode.",
+                )
+                state.failure_attribution = {
+                    **state.failure_attribution,
+                    "category": "structured_output_invalid",
+                    "blockers": _dedupe_strings((*_strings(state.failure_attribution.get("blockers")), "host_l2_channels_uncovered")),
+                    "missing_channels": [
+                        {
+                            key: ch.get(key)
+                            for key in ("finding_id", "category", "channel_type", "url", "param", "method")
+                            if ch.get(key)
+                        }
+                        for ch in missing_channels[:10]
+                    ],
+                }
+                state.repair_actions = list(
+                    _dedupe_strings((*state.repair_actions, "emit_one_work_order_per_handed_off_channel"))
+                )
+                state.blocker = state.blocker or "host_l2_channels_uncovered"
+
+    if node_id == "l3_safe_validation" and state.status == "completed" and structured_refs.get("l3_candidate_refs") and not evidence_ref_ids:
+        state.status = "deferred"
+        state.summary = _localized(
+            envelope,
+            "Host L3 最终响应包含候选验证引用，但缺少绑定目标的 EvidenceReference ID。",
+            "Host L3 final response included candidate validation refs without target-bound EvidenceReference ids.",
+        )
+        state.next_action = _localized(
+            envelope,
+            "请绑定准确的输出、callback、readback 或模板证据，然后由 Evidence Judge 重新评估。",
+            "Bind exact output/callback/readback/template evidence, then ask Evidence Judge to re-evaluate.",
+        )
+        state.failure_attribution = {
+            **state.failure_attribution,
+            "category": (
+                "structured_output_invalid"
+                if not str(state.failure_attribution.get("category") or "").strip()
+                else str(state.failure_attribution.get("category") or "")
+            ),
+            "blockers": _dedupe_strings((*_strings(state.failure_attribution.get("blockers")), "host_l3_candidate_without_evidence_ref")),
+        }
+        state.repair_actions = list(_dedupe_strings((*state.repair_actions, "bind_l3_candidate_to_evidence_ref")))
+        state.blocker = state.blocker or "host_l3_candidate_without_evidence_ref"
+
+    if node_id in {"web_existence_validation", "web_access_validation"} and state.status == "completed":
+        verdicts = parsed.get("channel_verdicts")
+        if not isinstance(verdicts, list):
+            problems = (("channel_verdicts_missing", "channel_verdicts must be a list for every handed-off channel"),)
+        else:
+            problems = _channel_verdict_minimum_effort_problems(verdicts)
+        if problems:
+            state.status = "deferred"
+            state.summary = _localized(
+                envelope,
+                "Web 通道判定缺少最低努力证据：refuted 需要工具证据与替代尝试，unresolved 必须携带修复动作。",
+                "Web channel verdicts lack minimum-effort evidence: refuted needs tool evidence + attempted alternatives, unresolved must carry repair_actions.",
+            )
+            state.next_action = _localized(
+                envelope,
+                "对每个通道补上有界探测工具证据与替代尝试，或为 unresolved 通道明确下一步工具/参数/会话/方法变化后再重试。",
+                "Attach bounded probe tool evidence and attempted alternatives per refuted channel, or state the next tool/params/session/method change for unresolved channels, then retry.",
+            )
+            state.blocker = state.blocker or "channel_verdict_minimum_effort_not_met"
+            state.failure_attribution = {
+                **state.failure_attribution,
+                "category": state.failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings(
+                    (*_strings(state.failure_attribution.get("blockers")), "channel_verdict_minimum_effort_not_met")
+                ),
+                "channel_verdict_problems": [f"{code}: {detail}" for code, detail in problems[:6]],
+            }
+            state.repair_actions = list(
+                _dedupe_strings(
+                    (
+                        *state.repair_actions,
+                        "attach_bounded_probe_evidence_and_alternatives_before_refuting",
+                        "attach_repair_actions_to_unresolved_verdicts",
+                    )
+                )
+            )
+
+    if node_id == "poc_strategy_selection" and state.status == "completed" and not structured_refs.get("poc_strategy_refs"):
+        state.status = "deferred"
+        state.summary = _localized(
+            envelope,
+            "Host PoC strategy 最终响应未包含 poc_strategy_refs。",
+            "Host PoC strategy final response did not include poc_strategy_refs.",
+        )
+        state.next_action = _localized(
+            envelope,
+            "请结合 L3 证据与 Knowledge/Skill 上下文反思，并输出明确的 PoC/tool/helper 策略引用。",
+            "Reflect with L3 evidence, Knowledge/Skill context and emit explicit PoC/tool/helper strategy refs.",
+        )
+        state.failure_attribution = {
+            **state.failure_attribution,
+            "category": state.failure_attribution.get("category") or "strategy_selection",
+            "blockers": _dedupe_strings((*_strings(state.failure_attribution.get("blockers")), "host_poc_strategy_refs_missing")),
+        }
+        state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_poc_strategy_refs", "bind_strategy_to_evidence_standard")))
+        state.blocker = state.blocker or "host_poc_strategy_refs_missing"
+
+    strict_proof_nodes = {
+        "command_primitive_verification": (
+            "command_primitive_refs",
+            ("command", "command_primitive"),
+            "command_primitive_without_evidence_ref",
+            "bind_command_primitive_to_callback_readback_or_session_evidence",
+        ),
+        "l4_control_validation": (
+            "l4_control_refs",
+            ("l4", "l4_control", "feedback_control", "control"),
+            "l4_control_without_evidence_ref",
+            "bind_l4_control_to_feedback_or_before_after_evidence",
+        ),
+        "l5_impact_validation": (
+            "l5_impact_refs",
+            ("l5", "l5_impact", "impact"),
+            "l5_impact_without_evidence_ref",
+            "bind_l5_impact_to_before_after_evidence",
+        ),
+    }
+    if node_id in strict_proof_nodes and state.status == "completed":
+        ref_key, accepted_levels, missing_blocker, repair_action = strict_proof_nodes[node_id]
+        proof_refs = structured_refs.get(ref_key) or ()
+        evidence_bound = bool(evidence_ref_ids or _accepted_evidence_judgement_refs(state.evidence_judgements, accepted_levels))
+        if not proof_refs:
+            state.status = "deferred"
+            state.summary = _localized(
+                envelope,
+                f"Host {node_id} 最终响应未包含 {ref_key}。",
+                f"Host {node_id} final response did not include {ref_key}.",
+            )
+            state.next_action = _localized(
+                envelope,
+                "请继续 Host proof-loop，只有在获得绑定目标的证据后才输出结构化 proof refs。",
+                "Continue the Host proof-loop and emit structured proof refs only after target-bound evidence is available.",
+            )
+            state.failure_attribution = {
+                **state.failure_attribution,
+                "category": (
+                    "structured_output_invalid"
+                    if not str(state.failure_attribution.get("category") or "").strip()
+                    else str(state.failure_attribution.get("category") or "")
+                ),
+                "blockers": _dedupe_strings((*_strings(state.failure_attribution.get("blockers")), f"{ref_key}_missing")),
+            }
+            state.repair_actions = list(_dedupe_strings((*state.repair_actions, repair_action)))
+            state.blocker = state.blocker or f"{ref_key}_missing"
+        elif not evidence_bound:
+            state.status = "deferred"
+            state.summary = _localized(
+                envelope,
+                f"Host {node_id} 最终响应包含 {ref_key}，但缺少绑定目标的证据引用。",
+                f"Host {node_id} final response included {ref_key} without target-bound evidence refs.",
+            )
+            state.next_action = _localized(
+                envelope,
+                "请绑定准确的 callback/readback/session/before-after 证据，然后由 Evidence Judge 重新评估。",
+                "Bind exact callback/readback/session/before-after evidence, then ask Evidence Judge to re-evaluate.",
+            )
+            state.failure_attribution = {
+                **state.failure_attribution,
+                "category": (
+                    "structured_output_invalid"
+                    if not str(state.failure_attribution.get("category") or "").strip()
+                    else str(state.failure_attribution.get("category") or "")
+                ),
+                "blockers": _dedupe_strings((*_strings(state.failure_attribution.get("blockers")), missing_blocker)),
+            }
+            state.repair_actions = list(_dedupe_strings((*state.repair_actions, repair_action)))
+            state.blocker = state.blocker or missing_blocker
+        if state.status == "completed":
+            coverage_problems = _proof_node_coverage_problems(envelope, parsed, structured_refs, state.repair_actions)
+            if coverage_problems:
+                state.status = "deferred"
+                state.summary = _localized(
+                    envelope,
+                    f"Host {node_id} 仍有渠道缺少裁决：" + "、".join(coverage_problems[:6]) + "。",
+                    f"Host {node_id} left channels without verdicts: " + "; ".join(coverage_problems[:6]) + ".",
+                )
+                state.next_action = _localized(
+                    envelope,
+                    "对每个未裁决渠道输出 confirmed（proof ref + 绑定证据）、refuted（refuted_refs + 负向证据）"
+                    "或 downgrade_to_evidence_only:<channel-id>:reason=<理由>；不要跳过任何渠道。",
+                    "Emit a verdict for every channel: confirmed (proof ref + bound evidence), refuted "
+                    "(refuted_refs + negative evidence), or downgrade_to_evidence_only:<channel-id>:reason=<why>; "
+                    "do not skip any channel.",
+                )
+                state.failure_attribution = {
+                    **state.failure_attribution,
+                    "category": state.failure_attribution.get("category") or "coverage_incomplete",
+                    "blockers": _dedupe_strings(
+                        (*_strings(state.failure_attribution.get("blockers")), "proof_channel_coverage_incomplete")
+                    ),
+                    "unverdict_channels": list(coverage_problems[:10]),
+                }
+                state.repair_actions = list(
+                    _dedupe_strings((*state.repair_actions, "emit_channel_verdict_for_every_attack_channel"))
+                )
+                state.blocker = state.blocker or "proof_channel_coverage_incomplete"
+    if node_id in {"web_access_validation", "l3_safe_validation"} and state.status == "completed":
+        l3_problems = _l3_coverage_problems(envelope, parsed, structured_refs, state.repair_actions)
+        if l3_problems:
+            state.status = "deferred"
+            state.summary = _localized(
+                envelope,
+                f"Host {node_id} 有渠道未给出 L3 裁决：" + "、".join(l3_problems[:6]) + "。",
+                f"Host {node_id} left channels without L3 verdicts: " + "; ".join(l3_problems[:6]) + ".",
+            )
+            state.next_action = _localized(
+                envelope,
+                "请为每个已登记渠道输出 l3_candidate_refs（带绑定证据）、refuted_refs（负向证据），或 channel_verdicts "
+                "（accepted/refuted/unresolved + 修复计划）；不要跳过任何渠道。",
+                "Emit l3_candidate_refs (with bound evidence), refuted_refs (negative evidence), or channel_verdicts "
+                "(accepted/refuted/unresolved + repair plan) for every registered channel; do not skip any.",
+            )
+            state.failure_attribution = {
+                **state.failure_attribution,
+                "category": state.failure_attribution.get("category") or "coverage_incomplete",
+                "blockers": _dedupe_strings(
+                    (*_strings(state.failure_attribution.get("blockers")), "l3_channel_coverage_incomplete")
+                ),
+                "unverdict_channels": list(l3_problems[:10]),
+            }
+            state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_l3_verdict_for_every_channel")))
+            state.blocker = state.blocker or "l3_channel_coverage_incomplete"
+
+    if node_id == "host_evidence_judge":
+        judge_feedback = _evidence_judge_feedback(state.evidence_judgements)
+        if judge_feedback:
+            state.metadata["evidence_judge_feedback"] = judge_feedback
+            state.repair_actions = list(_dedupe_strings((*state.repair_actions, *judge_feedback["repair_actions"])))
+            if judge_feedback["blockers"] and state.status == "completed":
+                state.status = "deferred"
+                state.summary = _localized(
+                    envelope,
+                    "Host Evidence Judge 发现证据缺口或下调了证明等级；proof-loop 必须先修复证据，或保留下调后的等级再继续。",
+                    "Host Evidence Judge found evidence gaps or downgraded proof claims; the proof-loop must repair "
+                    "or preserve the downgraded evidence level before continuing.",
+                )
+                state.next_action = _localized(
+                    envelope,
+                    "请携带 Evidence Judge 的降级或需补证反馈进入 Host repair reflection，并在再次提升等级前绑定准确的目标侧证据。",
+                    "Route to Host repair reflection with the Evidence Judge downgrade/needs-evidence feedback and "
+                    "bind exact target-side evidence before retrying promotion.",
+                )
+                state.failure_attribution = {
+                    **state.failure_attribution,
+                    "category": state.failure_attribution.get("category") or "evidence_gap",
+                    "blockers": _dedupe_strings((*_strings(state.failure_attribution.get("blockers")), *judge_feedback["blockers"])),
+                }
+                state.blocker = state.blocker or judge_feedback["blockers"][0]
+
 def _normalize_final_agent_response(
     parsed: dict[str, Any],
     *,
@@ -2656,258 +3223,45 @@ def _normalize_final_agent_response(
     )
     if skill_refs:
         metadata["applied_skill_refs"] = list(skill_refs)
-    if worker_kind == "skill_distiller":
-        skill_draft = parsed.get("skill_draft") if isinstance(parsed.get("skill_draft"), dict) else None
-        distillation_basis = parsed.get("distillation_basis") if isinstance(parsed.get("distillation_basis"), dict) else {}
-        invalid_name = False
-        if skill_draft:
-            draft_name = str(skill_draft.get("name") or "").strip()
-            # G32: distilled skills must carry a stable lowercase
-            # ``distilled-`` prefixed name so source/kind is self-describing.
-            valid_name = draft_name.startswith("distilled-") and bool(
-                re.fullmatch(r"[a-z0-9][a-z0-9._-]*", draft_name)
-            )
-            if not valid_name:
-                invalid_name = True
-                skill_draft = None
-        if skill_draft:
-            metadata["skill_draft_candidate"] = redact_secrets(skill_draft)
-            metadata["skill_distillation_basis"] = redact_secrets(distillation_basis)
-        elif status == "completed":
-            status = "deferred"
-            summary = _localized(
-                envelope,
-                "Skill Distiller 未返回必需的结构化 skill_draft 提案。",
-                "Skill Distiller did not return the required structured skill_draft proposal.",
-            )
-            next_action = _localized(
-                envelope,
-                "请携带 evidence/tool/checkpoint 引用重试 Distiller，并输出 Skill 契约。",
-                "Retry the Distiller with evidence/tool/checkpoint refs and emit the Skill output contract.",
-            )
-            blocker = blocker or "skill_draft_contract_missing"
-            if invalid_name:
-                blocker = "skill_name_invalid"
-                summary = _localized(
-                    envelope,
-                    "Skill Distiller 名称不符合规范：必须为 distilled- 前缀的小写点线连字符命名。",
-                    "Skill Distiller name is invalid: use a lowercase distilled- prefixed dotted/dashed name.",
-                )
-                next_action = _localized(
-                    envelope,
-                    "将 skill_draft.name 改为 distilled- 前缀的小写命名后重试。",
-                    "Rename skill_draft.name with the distilled- prefix and retry.",
-                )
-            failure_attribution = {
-                **failure_attribution,
-                # A verdict contract violation is always a structured-output
-                # failure: _contract_retry_plan must own the bounded re-claim
-                # with corrective instructions. Preserving a pre-existing
-                # category here previously let the deferral mapper close the
-                # node as unresolved-with-repair and skip web_access deep tests.
-                "category": "structured_output_invalid",
-                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
-            }
-            repair_actions = list(
-                _dedupe_strings(
-                    (
-                        *repair_actions,
-                        "emit_structured_skill_draft",
-                        *(["rename_skill_draft_to_distilled_naming"] if invalid_name else []),
-                    )
-                )
-            )
-    elif worker_kind == "skill_reviewer":
-        verdict = parsed.get("review_verdict") if isinstance(parsed.get("review_verdict"), dict) else None
-        if verdict:
-            metadata["skill_review_verdict"] = redact_secrets(verdict)
-            metadata["skill_name"] = str(parsed.get("skill_name") or task.get("metadata", {}).get("skill_name") or "")
-        elif status == "completed":
-            status = "deferred"
-            summary = _localized(
-                envelope,
-                "Skill Reviewer 未返回必需的结构化 review_verdict。",
-                "Skill Reviewer did not return the required structured review_verdict.",
-            )
-            next_action = _localized(
-                envelope,
-                "请使用明确的证据链、脱敏和泛化检查重试独立审核。",
-                "Retry the independent review with explicit evidence trace, redaction and generalization checks.",
-            )
-            blocker = blocker or "skill_review_contract_missing"
-            failure_attribution = {
-                **failure_attribution,
-                "category": failure_attribution.get("category") or "structured_output_invalid",
-                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
-            }
-            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_skill_review_verdict")))
-    elif worker_kind == "passive_recon":
-        discoveries = parsed.get("asset_discoveries") or parsed.get("discoveries")
-        if isinstance(discoveries, list):
-            metadata["asset_discoveries_candidate"] = redact_secrets(discoveries)
-        elif status == "completed":
-            # Discovery is an enrichment lane: the deterministic bootstrap
-            # already ingests candidates before this LLM worker runs.  A
-            # missing discoveries contract is closed with a warning instead of
-            # deferring (an empty discovery result is also a valid outcome).
-            status = "completed"
-            summary = _localized(
-                envelope,
-                "Passive Recon 未输出 asset_discoveries；已按确定性引导的候选收口，不阻塞流程。",
-                "Passive Recon did not emit asset_discoveries; closed from the deterministic bootstrap candidates without blocking.",
-            )
-            next_action = _localized(
-                envelope,
-                "后续节点继续使用已引导的候选资产。",
-                "Later nodes continue from the bootstrapped candidate assets.",
-            )
-            metadata["asset_discoveries_degraded"] = True
-            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_asset_discoveries_if_more_evidence")))
-    elif worker_kind == "dns_ownership":
-        discoveries = parsed.get("asset_discoveries") or parsed.get("discoveries")
-        ownership_conclusions = parsed.get("ownership_conclusions")
-        if isinstance(discoveries, list):
-            metadata["asset_discoveries_candidate"] = redact_secrets(discoveries)
-        if isinstance(ownership_conclusions, list):
-            metadata["ownership_conclusions_candidate"] = redact_secrets(ownership_conclusions)
-        if status == "completed" and not isinstance(discoveries, list):
-            status = "completed"
-            summary = _localized(
-                envelope,
-                "Dns Ownership 未输出 asset_discoveries；已按确定性引导的候选收口，不阻塞流程。",
-                "Dns Ownership did not emit asset_discoveries; closed from the deterministic bootstrap candidates without blocking.",
-            )
-            next_action = _localized(
-                envelope,
-                "后续节点继续使用已引导的候选资产。",
-                "Later nodes continue from the bootstrapped candidate assets.",
-            )
-            metadata["asset_discoveries_degraded"] = True
-            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_asset_discoveries_if_more_evidence")))
-        elif status == "completed" and not isinstance(ownership_conclusions, list):
-            status = "completed"
-            summary = _localized(
-                envelope,
-                "Dns Ownership 未输出 ownership_conclusions；已降级为未完成归属标注，不阻塞流程。",
-                "Dns Ownership did not emit ownership_conclusions; degraded to unassigned ownership without blocking.",
-            )
-            next_action = _localized(
-                envelope,
-                "后续节点可在证据充足时补充归属结论。",
-                "Later nodes may supplement ownership conclusions when evidence is sufficient.",
-            )
-            metadata["ownership_conclusions_degraded"] = True
-            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_ownership_conclusions_if_more_evidence")))
-    elif worker_kind in {"web_surface", "technology_waf", "safe_validation"}:
-        assessment = parsed.get("web_assessment") if isinstance(parsed.get("web_assessment"), dict) else None
-        if assessment:
-            metadata["web_assessment_candidate"] = redact_secrets(assessment)
-        elif status == "completed":
-            # The web_assessment object is an OPTIONAL enrichment: the
-            # deterministic bootstrap already records surface facts, and the
-            # control plane assembles the durable assessment from those
-            # records plus the model's candidate_findings.  Missing it must
-            # not defer the worker or burn contract retries.
-            status = "completed"
-            summary = _localized(
-                envelope,
-                f"{worker_kind} 未输出 web_assessment 对象；已按已记录的观测与候选发现收口，不阻塞交接。",
-                f"{worker_kind} did not emit a web_assessment object; the assessment was closed from recorded observations and candidate findings without blocking handoff.",
-            )
-            next_action = _localized(
-                envelope,
-                "后续节点可使用已记录的 surface 事实与候选发现继续验证。",
-                "Later nodes may continue validation from the recorded surface facts and candidate findings.",
-            )
-            metadata["web_assessment_degraded"] = True
-            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_web_assessment_if_more_evidence")))
-    elif worker_kind == "attack_correlator":
-        paths = parsed.get("attack_paths") if isinstance(parsed.get("attack_paths"), list) else None
-        if isinstance(paths, list):
-            metadata["attack_paths_candidate"] = redact_secrets(paths)
-        elif status == "completed":
-            # Attack correlation is an enrichment lane, not a Stage 1 gate.
-            # A missing attack_paths contract must degrade to an empty
-            # hypothesis set with a warning instead of deferring and burning
-            # contract retries that replay the whole probe loop.
-            status = "completed"
-            summary = _localized(
-                envelope,
-                "Attack Correlator 未返回 attack_paths；已降级为空攻击链假设，不阻塞 Stage 1 交接。",
-                "Attack Correlator returned no attack_paths; degraded to an empty hypothesis set without blocking Stage 1 handoff.",
-            )
-            next_action = _localized(
-                envelope,
-                "后续节点可在新增证据后重新生成攻击链假设。",
-                "Later nodes may regenerate attack-chain hypotheses after new evidence arrives.",
-            )
-            metadata["attack_paths_degraded"] = True
-            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_attack_paths")))
-    elif worker_kind == "evidence_judge":
-        task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-        expected_refs = _dedupe_strings(
-            task_metadata.get("input_evidence_refs") or task.get("evidence_refs") or ()
-        )[:12]
-        returned_refs = _dedupe_strings(
-            tuple(
-                judgement.get("evidence_id")
-                for judgement in evidence_judgements
-                if isinstance(judgement, dict)
-            )
-        )
-        missing_refs = tuple(ref for ref in expected_refs if ref not in returned_refs)
-        if status == "completed" and missing_refs:
-            # Evidence Judge must never block the flow over missing per-ref
-            # judgements: the safe default is "not promoted".  Auto-fill
-            # un-judged refs with needs_evidence and continue; explicit
-            # judgements for the rest are still honored.
-            auto_judgements = tuple(
-                {
-                    "evidence_id": ref,
-                    "status": "needs_evidence",
-                    "verdict": "needs_evidence",
-                    "information_source": "observation",
-                    "level": "needs_evidence",
-                    "reason": "auto: no explicit judgement provided; evidence stays un-promoted",
-                    "confidence": 0.0,
-                }
-                for ref in missing_refs
-            )
-            evidence_judgements = (*evidence_judgements, *auto_judgements)
-            metadata["judge_auto_filled_refs"] = list(missing_refs)
-            summary = _localized(
-                envelope,
-                f"Evidence Judge 对 {len(expected_refs)} 条输入证据中的 {len(missing_refs)} 条未显式判定，已按 needs_evidence 安全默认补齐（不升级任何证据）。",
-                f"Evidence Judge left {len(missing_refs)} of {len(expected_refs)} input evidence refs un-judged; auto-filled as needs_evidence (no promotion).",
-            )
-            next_action = _localized(
-                envelope,
-                "后续在证据更充分时可重新提交显式判定。",
-                "Explicit judgements can be re-submitted later when evidence is stronger.",
-            )
-            repair_actions = list(
-                _dedupe_strings((*repair_actions, "judge_remaining_refs_explicitly_if_more_evidence"))
-            )
+    state = _FinalResponseState(
+        status=status,
+        summary=summary,
+        next_action=next_action,
+        blocker=blocker,
+        failure_attribution=failure_attribution,
+        repair_actions=repair_actions,
+        metadata=metadata,
+        evidence_judgements=evidence_judgements,
+    )
+
+    _normalize_worker_kind_contract(
+        state,
+        worker_kind=worker_kind,
+        parsed=parsed,
+        envelope=envelope,
+        task=task,
+    )
+
     mode_change_request = parsed.get("mode_change_request")
-    if mode_change_request and status == "completed":
-        metadata["mode_change_request"] = redact_secrets(mode_change_request)
-        status = "waiting_user"
-        summary = _localized(
+    if mode_change_request and state.status == "completed":
+        state.metadata["mode_change_request"] = redact_secrets(mode_change_request)
+        state.status = "waiting_user"
+        state.summary = _localized(
             envelope,
             "Agent 请求切换风险模式以继续目标侧执行，已暂停等待操作员审批。",
             "The Agent requested a risk-mode change to continue target-side execution; the task paused for operator approval.",
         )
-        next_action = _localized(
+        state.next_action = _localized(
             envelope,
             "请审核 mode_change_request 的理由与范围；批准后切换 manual_review/open_mode 并继续，或拒绝后让 Agent 换用低风险替代方案。",
             "Review the mode_change_request rationale and scope; approve to switch manual_review/open_mode and continue, or reject so the Agent uses a lower-risk alternative.",
         )
-        blocker = blocker or "mode_change_request_pending"
-        failure_attribution = {
-            **failure_attribution,
-            "category": failure_attribution.get("category") or "risk_mode_escalation",
+        state.blocker = state.blocker or "mode_change_request_pending"
+        state.failure_attribution = {
+            **state.failure_attribution,
+            "category": state.failure_attribution.get("category") or "risk_mode_escalation",
             "blockers": _dedupe_strings(
-                (*_strings(failure_attribution.get("blockers")), "mode_change_request_pending")
+                (*_strings(state.failure_attribution.get("blockers")), "mode_change_request_pending")
             ),
             "mode_change_request": redact_secrets(mode_change_request),
         }
@@ -2931,310 +3285,22 @@ def _normalize_final_agent_response(
                 }
             )
         if cleaned:
-            metadata["proposed_probe_specs"] = cleaned
+            state.metadata["proposed_probe_specs"] = cleaned
     for key, values in structured_refs.items():
         if values:
-            metadata[key] = list(values)
+            state.metadata[key] = list(values)
     if evidence_ref_ids:
-        metadata["evidence_ref_ids"] = list(evidence_ref_ids)
+        state.metadata["evidence_ref_ids"] = list(evidence_ref_ids)
+    _normalize_node_contract(
+        state,
+        node_id=node_id,
+        parsed=parsed,
+        envelope=envelope,
+        task=task,
+        structured_refs=structured_refs,
+        evidence_ref_ids=evidence_ref_ids,
+    )
 
-    if node_id == "l2_hypothesis_generation" and status == "completed" and not (
-        structured_refs.get("hypothesis_refs") or structured_refs.get("work_order_refs")
-    ):
-        status = "deferred"
-        summary = _localized(
-            envelope,
-            "Host L2 最终响应未包含 hypothesis_refs 或 work_order_refs。",
-            "Host L2 final response did not include hypothesis_refs or work_order_refs.",
-        )
-        next_action = _localized(
-            envelope,
-            "请结合 Knowledge/Skill 上下文进行反思，并输出边界明确的 Host 假设与工作单。",
-            "Reflect with Knowledge/Skill context and emit bounded Host hypotheses/work orders.",
-        )
-        failure_attribution = {
-            **failure_attribution,
-            "category": (
-                "structured_output_invalid"
-                if not str(failure_attribution.get("category") or "").strip()
-                else str(failure_attribution.get("category") or "")
-            ),
-            "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), "host_l2_hypothesis_refs_missing")),
-        }
-        repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_hypothesis_refs", "emit_attack_work_order_refs")))
-        blocker = blocker or "host_l2_hypothesis_refs_missing"
-
-    if node_id == "l2_hypothesis_generation" and status == "completed":
-        channels = _envelope_attack_channels(envelope)
-        if channels:
-            work_orders = list(parsed.get("work_orders")) if isinstance(parsed.get("work_orders"), list) else []
-            missing_channels = _uncovered_attack_channels(channels, work_orders)
-            if missing_channels:
-                status = "deferred"
-                missing_labels = ", ".join(
-                    f"{ch.get('finding_id') or ch.get('category') or ch.get('url') or '?'}"
-                    for ch in missing_channels[:6]
-                )
-                summary = _localized(
-                    envelope,
-                    f"Host L2 未为交接的攻击通道生成验证工作单（缺少：{missing_labels}）。",
-                    f"Host L2 did not emit validation work orders for handed-off attack channels (missing: {missing_labels}).",
-                )
-                next_action = _localized(
-                    envelope,
-                    "请为每个交接通道输出 work_order，并明确验证工具与所需模式（sqlmap/nuclei/burp/curl/ffuf）。",
-                    "Emit one work_order per handed-off channel naming the validation tool and required mode.",
-                )
-                failure_attribution = {
-                    **failure_attribution,
-                    "category": "structured_output_invalid",
-                    "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), "host_l2_channels_uncovered")),
-                    "missing_channels": [
-                        {
-                            key: ch.get(key)
-                            for key in ("finding_id", "category", "channel_type", "url", "param", "method")
-                            if ch.get(key)
-                        }
-                        for ch in missing_channels[:10]
-                    ],
-                }
-                repair_actions = list(
-                    _dedupe_strings((*repair_actions, "emit_one_work_order_per_handed_off_channel"))
-                )
-                blocker = blocker or "host_l2_channels_uncovered"
-
-    if node_id == "l3_safe_validation" and status == "completed" and structured_refs.get("l3_candidate_refs") and not evidence_ref_ids:
-        status = "deferred"
-        summary = _localized(
-            envelope,
-            "Host L3 最终响应包含候选验证引用，但缺少绑定目标的 EvidenceReference ID。",
-            "Host L3 final response included candidate validation refs without target-bound EvidenceReference ids.",
-        )
-        next_action = _localized(
-            envelope,
-            "请绑定准确的输出、callback、readback 或模板证据，然后由 Evidence Judge 重新评估。",
-            "Bind exact output/callback/readback/template evidence, then ask Evidence Judge to re-evaluate.",
-        )
-        failure_attribution = {
-            **failure_attribution,
-            "category": (
-                "structured_output_invalid"
-                if not str(failure_attribution.get("category") or "").strip()
-                else str(failure_attribution.get("category") or "")
-            ),
-            "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), "host_l3_candidate_without_evidence_ref")),
-        }
-        repair_actions = list(_dedupe_strings((*repair_actions, "bind_l3_candidate_to_evidence_ref")))
-        blocker = blocker or "host_l3_candidate_without_evidence_ref"
-
-    if node_id in {"web_existence_validation", "web_access_validation"} and status == "completed":
-        verdicts = parsed.get("channel_verdicts")
-        if not isinstance(verdicts, list):
-            problems = (("channel_verdicts_missing", "channel_verdicts must be a list for every handed-off channel"),)
-        else:
-            problems = _channel_verdict_minimum_effort_problems(verdicts)
-        if problems:
-            status = "deferred"
-            summary = _localized(
-                envelope,
-                "Web 通道判定缺少最低努力证据：refuted 需要工具证据与替代尝试，unresolved 必须携带修复动作。",
-                "Web channel verdicts lack minimum-effort evidence: refuted needs tool evidence + attempted alternatives, unresolved must carry repair_actions.",
-            )
-            next_action = _localized(
-                envelope,
-                "对每个通道补上有界探测工具证据与替代尝试，或为 unresolved 通道明确下一步工具/参数/会话/方法变化后再重试。",
-                "Attach bounded probe tool evidence and attempted alternatives per refuted channel, or state the next tool/params/session/method change for unresolved channels, then retry.",
-            )
-            blocker = blocker or "channel_verdict_minimum_effort_not_met"
-            failure_attribution = {
-                **failure_attribution,
-                "category": failure_attribution.get("category") or "structured_output_invalid",
-                "blockers": _dedupe_strings(
-                    (*_strings(failure_attribution.get("blockers")), "channel_verdict_minimum_effort_not_met")
-                ),
-                "channel_verdict_problems": [f"{code}: {detail}" for code, detail in problems[:6]],
-            }
-            repair_actions = list(
-                _dedupe_strings(
-                    (
-                        *repair_actions,
-                        "attach_bounded_probe_evidence_and_alternatives_before_refuting",
-                        "attach_repair_actions_to_unresolved_verdicts",
-                    )
-                )
-            )
-
-    if node_id == "poc_strategy_selection" and status == "completed" and not structured_refs.get("poc_strategy_refs"):
-        status = "deferred"
-        summary = _localized(
-            envelope,
-            "Host PoC strategy 最终响应未包含 poc_strategy_refs。",
-            "Host PoC strategy final response did not include poc_strategy_refs.",
-        )
-        next_action = _localized(
-            envelope,
-            "请结合 L3 证据与 Knowledge/Skill 上下文反思，并输出明确的 PoC/tool/helper 策略引用。",
-            "Reflect with L3 evidence, Knowledge/Skill context and emit explicit PoC/tool/helper strategy refs.",
-        )
-        failure_attribution = {
-            **failure_attribution,
-            "category": failure_attribution.get("category") or "strategy_selection",
-            "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), "host_poc_strategy_refs_missing")),
-        }
-        repair_actions = list(_dedupe_strings((*repair_actions, "emit_poc_strategy_refs", "bind_strategy_to_evidence_standard")))
-        blocker = blocker or "host_poc_strategy_refs_missing"
-
-    strict_proof_nodes = {
-        "command_primitive_verification": (
-            "command_primitive_refs",
-            ("command", "command_primitive"),
-            "command_primitive_without_evidence_ref",
-            "bind_command_primitive_to_callback_readback_or_session_evidence",
-        ),
-        "l4_control_validation": (
-            "l4_control_refs",
-            ("l4", "l4_control", "feedback_control", "control"),
-            "l4_control_without_evidence_ref",
-            "bind_l4_control_to_feedback_or_before_after_evidence",
-        ),
-        "l5_impact_validation": (
-            "l5_impact_refs",
-            ("l5", "l5_impact", "impact"),
-            "l5_impact_without_evidence_ref",
-            "bind_l5_impact_to_before_after_evidence",
-        ),
-    }
-    if node_id in strict_proof_nodes and status == "completed":
-        ref_key, accepted_levels, missing_blocker, repair_action = strict_proof_nodes[node_id]
-        proof_refs = structured_refs.get(ref_key) or ()
-        evidence_bound = bool(evidence_ref_ids or _accepted_evidence_judgement_refs(evidence_judgements, accepted_levels))
-        if not proof_refs:
-            status = "deferred"
-            summary = _localized(
-                envelope,
-                f"Host {node_id} 最终响应未包含 {ref_key}。",
-                f"Host {node_id} final response did not include {ref_key}.",
-            )
-            next_action = _localized(
-                envelope,
-                "请继续 Host proof-loop，只有在获得绑定目标的证据后才输出结构化 proof refs。",
-                "Continue the Host proof-loop and emit structured proof refs only after target-bound evidence is available.",
-            )
-            failure_attribution = {
-                **failure_attribution,
-                "category": (
-                    "structured_output_invalid"
-                    if not str(failure_attribution.get("category") or "").strip()
-                    else str(failure_attribution.get("category") or "")
-                ),
-                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), f"{ref_key}_missing")),
-            }
-            repair_actions = list(_dedupe_strings((*repair_actions, repair_action)))
-            blocker = blocker or f"{ref_key}_missing"
-        elif not evidence_bound:
-            status = "deferred"
-            summary = _localized(
-                envelope,
-                f"Host {node_id} 最终响应包含 {ref_key}，但缺少绑定目标的证据引用。",
-                f"Host {node_id} final response included {ref_key} without target-bound evidence refs.",
-            )
-            next_action = _localized(
-                envelope,
-                "请绑定准确的 callback/readback/session/before-after 证据，然后由 Evidence Judge 重新评估。",
-                "Bind exact callback/readback/session/before-after evidence, then ask Evidence Judge to re-evaluate.",
-            )
-            failure_attribution = {
-                **failure_attribution,
-                "category": (
-                    "structured_output_invalid"
-                    if not str(failure_attribution.get("category") or "").strip()
-                    else str(failure_attribution.get("category") or "")
-                ),
-                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), missing_blocker)),
-            }
-            repair_actions = list(_dedupe_strings((*repair_actions, repair_action)))
-            blocker = blocker or missing_blocker
-        if status == "completed":
-            coverage_problems = _proof_node_coverage_problems(envelope, parsed, structured_refs, repair_actions)
-            if coverage_problems:
-                status = "deferred"
-                summary = _localized(
-                    envelope,
-                    f"Host {node_id} 仍有渠道缺少裁决：" + "、".join(coverage_problems[:6]) + "。",
-                    f"Host {node_id} left channels without verdicts: " + "; ".join(coverage_problems[:6]) + ".",
-                )
-                next_action = _localized(
-                    envelope,
-                    "对每个未裁决渠道输出 confirmed（proof ref + 绑定证据）、refuted（refuted_refs + 负向证据）"
-                    "或 downgrade_to_evidence_only:<channel-id>:reason=<理由>；不要跳过任何渠道。",
-                    "Emit a verdict for every channel: confirmed (proof ref + bound evidence), refuted "
-                    "(refuted_refs + negative evidence), or downgrade_to_evidence_only:<channel-id>:reason=<why>; "
-                    "do not skip any channel.",
-                )
-                failure_attribution = {
-                    **failure_attribution,
-                    "category": failure_attribution.get("category") or "coverage_incomplete",
-                    "blockers": _dedupe_strings(
-                        (*_strings(failure_attribution.get("blockers")), "proof_channel_coverage_incomplete")
-                    ),
-                    "unverdict_channels": list(coverage_problems[:10]),
-                }
-                repair_actions = list(
-                    _dedupe_strings((*repair_actions, "emit_channel_verdict_for_every_attack_channel"))
-                )
-                blocker = blocker or "proof_channel_coverage_incomplete"
-    if node_id in {"web_access_validation", "l3_safe_validation"} and status == "completed":
-        l3_problems = _l3_coverage_problems(envelope, parsed, structured_refs, repair_actions)
-        if l3_problems:
-            status = "deferred"
-            summary = _localized(
-                envelope,
-                f"Host {node_id} 有渠道未给出 L3 裁决：" + "、".join(l3_problems[:6]) + "。",
-                f"Host {node_id} left channels without L3 verdicts: " + "; ".join(l3_problems[:6]) + ".",
-            )
-            next_action = _localized(
-                envelope,
-                "请为每个已登记渠道输出 l3_candidate_refs（带绑定证据）、refuted_refs（负向证据），或 channel_verdicts "
-                "（accepted/refuted/unresolved + 修复计划）；不要跳过任何渠道。",
-                "Emit l3_candidate_refs (with bound evidence), refuted_refs (negative evidence), or channel_verdicts "
-                "(accepted/refuted/unresolved + repair plan) for every registered channel; do not skip any.",
-            )
-            failure_attribution = {
-                **failure_attribution,
-                "category": failure_attribution.get("category") or "coverage_incomplete",
-                "blockers": _dedupe_strings(
-                    (*_strings(failure_attribution.get("blockers")), "l3_channel_coverage_incomplete")
-                ),
-                "unverdict_channels": list(l3_problems[:10]),
-            }
-            repair_actions = list(_dedupe_strings((*repair_actions, "emit_l3_verdict_for_every_channel")))
-            blocker = blocker or "l3_channel_coverage_incomplete"
-
-    if node_id == "host_evidence_judge":
-        judge_feedback = _evidence_judge_feedback(evidence_judgements)
-        if judge_feedback:
-            metadata["evidence_judge_feedback"] = judge_feedback
-            repair_actions = list(_dedupe_strings((*repair_actions, *judge_feedback["repair_actions"])))
-            if judge_feedback["blockers"] and status == "completed":
-                status = "deferred"
-                summary = _localized(
-                    envelope,
-                    "Host Evidence Judge 发现证据缺口或下调了证明等级；proof-loop 必须先修复证据，或保留下调后的等级再继续。",
-                    "Host Evidence Judge found evidence gaps or downgraded proof claims; the proof-loop must repair "
-                    "or preserve the downgraded evidence level before continuing.",
-                )
-                next_action = _localized(
-                    envelope,
-                    "请携带 Evidence Judge 的降级或需补证反馈进入 Host repair reflection，并在再次提升等级前绑定准确的目标侧证据。",
-                    "Route to Host repair reflection with the Evidence Judge downgrade/needs-evidence feedback and "
-                    "bind exact target-side evidence before retrying promotion.",
-                )
-                failure_attribution = {
-                    **failure_attribution,
-                    "category": failure_attribution.get("category") or "evidence_gap",
-                    "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), *judge_feedback["blockers"])),
-                }
-                blocker = blocker or judge_feedback["blockers"][0]
 
     # Preserve any valid eval_report a worker returns (the control plane
     # records it as agent_runtime.eval_report_recorded), but only force it on
@@ -3250,45 +3316,45 @@ def _normalize_final_agent_response(
         ):
             eval_report = None
     if eval_report is not None:
-        metadata["eval_report"] = redact_secrets(eval_report)
-    elif status == "completed" and worker_kind in _EVAL_REPORT_WORKER_KINDS:
-        status = "deferred"
-        summary = _localized(
+        state.metadata["eval_report"] = redact_secrets(eval_report)
+    elif state.status == "completed" and worker_kind in _EVAL_REPORT_WORKER_KINDS:
+        state.status = "deferred"
+        state.summary = _localized(
             envelope,
             "结论节点未返回统一评估报告 eval_report。",
             "Conclusion node did not return the required eval_report.",
         )
-        next_action = _localized(
+        state.next_action = _localized(
             envelope,
             "重新生成并输出 eval_report（verdict/evidence_refs/threshold_met/repair_hint）。",
             "Regenerate and emit eval_report (verdict/evidence_refs/threshold_met/repair_hint).",
         )
-        blocker = blocker or "eval_report_contract_missing"
-        failure_attribution = {
-            **failure_attribution,
-            "category": failure_attribution.get("category") or "structured_output_invalid",
+        state.blocker = state.blocker or "eval_report_contract_missing"
+        state.failure_attribution = {
+            **state.failure_attribution,
+            "category": state.failure_attribution.get("category") or "structured_output_invalid",
             "blockers": _dedupe_strings(
-                (*_strings(failure_attribution.get("blockers")), "eval_report_contract_missing")
+                (*_strings(state.failure_attribution.get("blockers")), "eval_report_contract_missing")
             ),
         }
-        repair_actions = list(_dedupe_strings((*repair_actions, "emit_eval_report")))
+        state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_eval_report")))
 
-    if status in {"blocked", "deferred", "failed"} and not failure_attribution.get("category"):
-        failure_attribution["category"] = "no_progress"
-    if repair_actions:
-        metadata["repair_actions"] = list(_dedupe_strings(repair_actions))
-    failure_blockers = _strings(failure_attribution.get("blockers"))
-    if not blocker and failure_blockers:
-        blocker = failure_blockers[0]
+    if state.status in {"blocked", "deferred", "failed"} and not state.failure_attribution.get("category"):
+        state.failure_attribution["category"] = "no_progress"
+    if state.repair_actions:
+        state.metadata["repair_actions"] = list(_dedupe_strings(state.repair_actions))
+    failure_blockers = _strings(state.failure_attribution.get("blockers"))
+    if not state.blocker and failure_blockers:
+        state.blocker = failure_blockers[0]
     return {
-        "status": status,
-        "summary": _bounded_text(summary, 2000),
-        "next_action": _bounded_text(next_action, 1200),
-        "blocker": blocker,
-        "evidence_judgements": evidence_judgements,
-        "failure_attribution": failure_attribution,
-        "repair_actions": tuple(_dedupe_strings(repair_actions)),
-        "metadata": metadata,
+        "status": state.status,
+        "summary": _bounded_text(state.summary, 2000),
+        "next_action": _bounded_text(state.next_action, 1200),
+        "blocker": state.blocker,
+        "evidence_judgements": state.evidence_judgements,
+        "failure_attribution": state.failure_attribution,
+        "repair_actions": tuple(_dedupe_strings(state.repair_actions)),
+        "metadata": state.metadata,
     }
 def _channel_verdict_minimum_effort_problems(verdicts: list[dict[str, Any]]) -> tuple[tuple[str, str], ...]:
     """Enforce the minimum-effort contract on Web channel verdicts.
