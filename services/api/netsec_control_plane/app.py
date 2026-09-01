@@ -8805,6 +8805,550 @@ def _try_sync_asset_graph_neo4j(engagement_id: str, *, active_knowledge_graph_re
         daemon=True,
     ).start()
 
+
+def _next_agent_tool_loop_turn_index(engagement_id: str, task_id: str, *, active_store) -> int:
+    turns = _agent_tool_loop_turn_records(
+        active_store.list_recent_events(engagement_id, limit=2000),
+        task_id=task_id,
+        limit=10_000,
+    )
+    if not turns:
+        return 1
+    return max(turn.turn_index for turn in turns) + 1
+
+
+def _auto_cve_enrich_web_assessment(engagement_id: str, *, active_mcp_connector_store, active_settings, active_store, _cve_enrichment_inflight) -> None:
+    """Deterministically map fingerprinted technologies to known CVEs.
+
+    Runs asynchronously after Web probing: versioned/technology fingerprints
+    are sent to the approved cve MCP connector (cve_by_product or
+    nvd_search), and the result is stored as an auditable artifact + event.
+    This is the "fingerprint -> CVE" loop that turns technology lists into
+    concrete known-vulnerability candidates without depending on the LLM to
+    remember to query external sources.
+    """
+
+    if engagement_id in _cve_enrichment_inflight:
+        return
+    _cve_enrichment_inflight.add(engagement_id)
+    try:
+        assessment = active_store.get_web_assessment(engagement_id)
+        if assessment is None:
+            return
+        technologies = tuple(
+            dict.fromkeys(
+                str(tech).strip()
+                for tech in assessment.web_surface.technologies
+                if str(tech).strip() and not str(tech).strip().lower().startswith("title:")
+            )
+        )
+        queries: list[tuple[str, str]] = []
+        for tech in technologies[:8]:
+            query = tech.split(":", 1)[0] if ":" in tech else tech
+            if not query:
+                continue
+            queries.append((tech, query[:60]))
+        if not queries:
+            return
+        schemas = active_mcp_connector_store.list_tool_schema_documents("cve")
+        tool = next((item for item in schemas if item.tool_name == "cve_by_product"), None)
+        if tool is None:
+            tool = next((item for item in schemas if item.tool_name == "nvd_search"), None)
+        if tool is None:
+            return
+        host = active_settings.host if active_settings.host in {"127.0.0.1", "localhost"} else "127.0.0.1"
+        base_url = f"http://{host}:{active_settings.port}"
+        results: list[dict[str, Any]] = []
+        for tech, query in queries:
+            try:
+                response = _post_json_urllib(
+                    (
+                        f"{base_url}/engagements/{quote(engagement_id, safe='')}/"
+                        f"mcp-connectors/cve/tools/{quote(tool.tool_name, safe='')}:call"
+                    ),
+                    {
+                        "agent_role": "web_asset_intelligence",
+                        "current_phase": "web_surface_assessment",
+                        "arguments": {"keyword": query, "limit": 5},
+                        "dry_run": False,
+                        "confirmed": True,
+                        "risk_mode": "safe_mode",
+                        "actor_id": "cve_auto_enricher",
+                        "reason": f"auto CVE enrichment for fingerprinted technology {tech}",
+                        "timeout_seconds": 60.0,
+                        "redact_response": True,
+                        "max_response_chars": 8000,
+                    },
+                    timeout=90.0,
+                )
+                results.append({"technology": tech, "query": query, "response": response})
+            except Exception as exc:  # noqa: BLE001 - enrichment must never break probing.
+                results.append({"technology": tech, "query": query, "error": f"{type(exc).__name__}: {str(exc)[:300]}"})
+        artifact_uri = _write_cve_enrichment_artifact(engagement_id, results)
+        active_store.append_event(
+            engagement_id,
+            event_type="web_surface.cve_enrichment_completed",
+            actor="cve_auto_enricher",
+            payload={
+                "schema_version": "netsec.web_surface_cve_enrichment/1",
+                "technology_count": len(queries),
+                "result_count": len(results),
+                "artifact_uri": artifact_uri,
+                "technologies": [item.get("technology") for item in results],
+            },
+        )
+    finally:
+        _cve_enrichment_inflight.discard(engagement_id)
+
+
+def _process_web_agent_report(
+    *,
+    engagement_id: str,
+    task: AgentRuntimeTask,
+    request: AgentRuntimeWorkerReportRequest,
+    report_id: str, active_knowledge_graph_replica, active_store, _asset_graph_sync_cooldown
+) -> tuple[AgentEvent, ...]:
+    if request.status != "completed":
+        return ()
+    metadata = request.metadata if isinstance(request.metadata, dict) else {}
+    web_events: list[AgentEvent] = []
+    strict_discovery_kinds = {"passive_recon", "dns_ownership"}
+    raw_discoveries = metadata.get("asset_discoveries_candidate")
+    discovery_rejection: tuple[str, str] | None = None
+    if task.agent_role == "web_asset_intelligence" or task.worker_kind in strict_discovery_kinds:
+        if raw_discoveries is not None:
+            if not isinstance(raw_discoveries, list):
+                if task.worker_kind in strict_discovery_kinds:
+                    discovery_rejection = ("asset_discoveries_contract_missing", "")
+            else:
+                try:
+                    discoveries = tuple(DiscoveredAsset.model_validate(item) for item in raw_discoveries)
+                except ValueError as exc:
+                    if task.worker_kind in strict_discovery_kinds:
+                        discovery_rejection = ("invalid_asset_discoveries_contract", str(exc)[:1600])
+                    discoveries = ()
+                if not discovery_rejection and discoveries:
+                    ingestion = active_store.ingest_discovered_assets(
+                        engagement_id,
+                        discoveries,
+                        actor=request.actor_id,
+                    )
+                    committed = active_store.append_event(
+                        engagement_id,
+                        event_type="agent_runtime.asset_discoveries_committed",
+                        actor=request.actor_id,
+                        mission_id=task.mission_id or None,
+                        conversation_id=task.conversation_id or None,
+                        graph_run_id=task.graph_run_id or None,
+                        payload={
+                            "source_task_id": task.task_id,
+                            "worker_report_id": report_id,
+                            "ingestion_event_id": ingestion.event.event_id,
+                            "discovery_count": len(discoveries),
+                            "asset_ids": [asset.asset_id for asset in ingestion.assets],
+                            "candidate_only": True,
+                        },
+                    )
+                    web_events.extend((ingestion.event, committed))
+        elif task.worker_kind in strict_discovery_kinds:
+            discovery_rejection = ("asset_discoveries_contract_missing", "")
+        if discovery_rejection is not None:
+            reason, validation_error = discovery_rejection
+            return (
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.web_output_rejected",
+                    actor="web_output_contract_validator",
+                    mission_id=task.mission_id or None,
+                    conversation_id=task.conversation_id or None,
+                    graph_run_id=task.graph_run_id or None,
+                    payload={
+                        "source_task_id": task.task_id,
+                        "worker_report_id": report_id,
+                        "worker_kind": task.worker_kind,
+                        "reason": reason,
+                        "validation_error": validation_error,
+                    },
+                ),
+            )
+
+    if task.worker_kind not in {"web_surface", "technology_waf", "safe_validation"}:
+        if task.worker_kind == "attack_correlator":
+            raw_paths = metadata.get("attack_paths_candidate")
+            if not isinstance(raw_paths, list):
+                # Attack correlation is an enrichment lane, not a Stage 1
+                # gate: a missing attack_paths contract must degrade to an
+                # empty hypothesis set instead of rejecting the worker and
+                # burning contract retries that replay the probe loop.
+                web_events.append(
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="agent_runtime.attack_paths_degraded",
+                        actor="web_output_contract_validator",
+                        mission_id=task.mission_id or None,
+                        conversation_id=task.conversation_id or None,
+                        graph_run_id=task.graph_run_id or None,
+                        payload={
+                            "source_task_id": task.task_id,
+                            "worker_report_id": report_id,
+                            "worker_kind": task.worker_kind,
+                            "reason": "attack_paths_contract_missing_degraded",
+                            "path_count": 0,
+                        },
+                    )
+                )
+                raw_paths = []
+            try:
+                incoming_paths = tuple(AttackPath.model_validate(item) for item in raw_paths)
+            except ValueError as exc:
+                return (
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="agent_runtime.web_output_rejected",
+                        actor="web_output_contract_validator",
+                        mission_id=task.mission_id or None,
+                        conversation_id=task.conversation_id or None,
+                        graph_run_id=task.graph_run_id or None,
+                        payload={
+                            "source_task_id": task.task_id,
+                            "worker_report_id": report_id,
+                            "worker_kind": task.worker_kind,
+                            "reason": "invalid_attack_paths_contract",
+                            "validation_error": str(exc)[:1600],
+                        },
+                    ),
+                )
+            previous = active_store.get_web_assessment(engagement_id)
+            assessment = active_store.record_web_assessment(
+                engagement_id,
+                web_surface=previous.web_surface if previous else WebSurface(),
+                asset_ids=previous.asset_ids if previous else (),
+                relations=previous.relations if previous else (),
+                candidate_findings=previous.candidate_findings if previous else (),
+                attack_paths=_merge_contract_rows(
+                    previous.attack_paths if previous else (),
+                    incoming_paths,
+                    key="path_id",
+                ),
+                evidence_refs=previous.evidence_refs if previous else (),
+                actor=request.actor_id,
+                payload={
+                    "source": "agent_worker_structured_output",
+                    "source_task_id": task.task_id,
+                    "worker_report_id": report_id,
+                    "worker_kind": task.worker_kind,
+                    "path_count": len(incoming_paths),
+                },
+            )
+            committed = active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.attack_paths_committed",
+                actor=request.actor_id,
+                mission_id=task.mission_id or None,
+                conversation_id=task.conversation_id or None,
+                graph_run_id=task.graph_run_id or None,
+                payload={
+                    "source_task_id": task.task_id,
+                    "worker_report_id": report_id,
+                    "path_count": len(assessment.attack_paths),
+                    "path_ids": [path.path_id for path in assessment.attack_paths],
+                },
+            )
+            _try_sync_asset_graph_neo4j(engagement_id, active_knowledge_graph_replica=active_knowledge_graph_replica, active_store=active_store, _asset_graph_sync_cooldown=_asset_graph_sync_cooldown)
+            chain_events = materialize_attack_chains(
+                active_store,
+                engagement_id,
+                actor_id="attack_chain_planner",
+            )
+            return (committed, *chain_events)
+        return tuple(web_events)
+    raw_assessment = metadata.get("web_assessment_candidate")
+    if not isinstance(raw_assessment, dict):
+        # web_assessment is optional enrichment: the deterministic
+        # bootstrap already recorded surface facts, and the worker may
+        # close with a compact summary.  Record a degradation warning
+        # instead of rejecting the whole worker.
+        web_events.append(
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.web_output_degraded",
+                actor="web_output_contract_validator",
+                mission_id=task.mission_id or None,
+                conversation_id=task.conversation_id or None,
+                graph_run_id=task.graph_run_id or None,
+                payload={
+                    "source_task_id": task.task_id,
+                    "worker_report_id": report_id,
+                    "worker_kind": task.worker_kind,
+                    "reason": "web_assessment_contract_missing_degraded",
+                },
+            )
+        )
+        return tuple(web_events)
+    def _resolve_web_asset_id(value: str) -> str:
+        from urllib.parse import urlsplit as _urlsplit
+
+        text = str(value or "").strip()
+        if not text:
+            return ""
+        try:
+            parsed = _urlsplit(text if "://" in text else f"//{text}")
+            host = (parsed.hostname or "").rstrip(".").lower()
+            port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+        except ValueError:
+            host = text.rstrip(".").lower()
+            port = None
+        for asset in active_store.list_assets(engagement_id):
+            asset_value = str(getattr(asset, "value", "") or "")
+            if not asset_value:
+                continue
+            if asset_value == text:
+                return asset.asset_id
+            try:
+                a_parsed = _urlsplit(asset_value if "://" in asset_value else f"//{asset_value}")
+                a_host = (a_parsed.hostname or "").rstrip(".").lower()
+                a_port = a_parsed.port or (443 if a_parsed.scheme.lower() == "https" else 80)
+            except ValueError:
+                continue
+            if a_host == host and (port is None or a_port == port):
+                return asset.asset_id
+            if a_host == text:
+                return asset.asset_id
+        return ""
+
+    raw_assessment = _coerce_web_surface_service_observations(
+        raw_assessment,
+        resolve_asset_id=_resolve_web_asset_id,
+    )
+    def _salvage_valid(contract_cls: Any, items: Any, *, label: str) -> tuple[tuple[Any, ...], list[str]]:
+        valid: list[Any] = []
+        warnings: list[str] = []
+        for index, item in enumerate(items or ()):
+            try:
+                valid.append(contract_cls.model_validate(item))
+            except ValueError as exc:
+                warnings.append(f"{label}[{index}]: {str(exc)[:240]}")
+        return tuple(valid), warnings
+
+    salvage_warnings: list[str] = []
+    try:
+        incoming_surface = WebSurface.model_validate(raw_assessment.get("web_surface") or {})
+    except ValueError as exc:
+        incoming_surface = WebSurface()
+        salvage_warnings.append(f"web_surface: {str(exc)[:240]}")
+    incoming_relations, relation_warnings = _salvage_valid(
+        AssetRelation,
+        raw_assessment.get("relations") or (),
+        label="relations",
+    )
+    incoming_findings, finding_warnings = _salvage_valid(
+        CandidateFinding,
+        raw_assessment.get("candidate_findings") or (),
+        label="candidate_findings",
+    )
+    incoming_findings = _with_validation_plans(incoming_findings, surface=incoming_surface)
+    incoming_evidence, evidence_warnings = _salvage_valid(
+        EvidenceReference,
+        raw_assessment.get("evidence_refs") or (),
+        label="evidence_refs",
+    )
+    salvage_warnings.extend(relation_warnings)
+    salvage_warnings.extend(finding_warnings)
+    salvage_warnings.extend(evidence_warnings)
+    if salvage_warnings:
+        web_events.append(
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.web_output_degraded",
+                actor="web_output_contract_validator",
+                mission_id=task.mission_id or None,
+                conversation_id=task.conversation_id or None,
+                graph_run_id=task.graph_run_id or None,
+                payload={
+                    "source_task_id": task.task_id,
+                    "worker_report_id": report_id,
+                    "worker_kind": task.worker_kind,
+                    "reason": "web_assessment_partially_valid",
+                    "warnings": salvage_warnings[:12],
+                    "valid_finding_count": len(incoming_findings),
+                    "valid_relation_count": len(incoming_relations),
+                    "valid_evidence_count": len(incoming_evidence),
+                },
+            )
+        )
+    def bind_evidence(ref: EvidenceReference) -> EvidenceReference:
+        return ref.model_copy(
+            update={
+                "mission_id": task.mission_id or ref.mission_id,
+                "conversation_id": task.conversation_id or ref.conversation_id,
+                "graph_run_id": task.graph_run_id or ref.graph_run_id,
+            }
+        )
+
+    incoming_evidence = tuple(bind_evidence(ref) for ref in incoming_evidence)
+    incoming_surface = incoming_surface.model_copy(
+        update={
+            "service_observations": tuple(
+                observation.model_copy(
+                    update={"evidence_refs": tuple(bind_evidence(ref) for ref in observation.evidence_refs)}
+                )
+                for observation in incoming_surface.service_observations
+            ),
+            "screenshots": tuple(bind_evidence(ref) for ref in incoming_surface.screenshots),
+        }
+    )
+    incoming_relations = tuple(
+        relation.model_copy(
+            update={"evidence_refs": tuple(bind_evidence(ref) for ref in relation.evidence_refs)}
+        )
+        for relation in incoming_relations
+    )
+    incoming_findings = tuple(
+        finding.model_copy(
+            update={"evidence_refs": tuple(bind_evidence(ref) for ref in finding.evidence_refs)}
+        )
+        for finding in incoming_findings
+    )
+    approved_ids = {
+        asset.asset_id
+        for asset in active_store.list_assets(engagement_id)
+        if asset.status is AssetStatus.APPROVED
+    }
+    bound_asset_ids = tuple(asset_id for asset_id in task.target_asset_ids if asset_id in approved_ids)
+    if not bound_asset_ids:
+        return tuple(
+            [
+                *web_events,
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.web_output_rejected",
+                    actor="web_output_contract_validator",
+                    mission_id=task.mission_id or None,
+                    conversation_id=task.conversation_id or None,
+                    graph_run_id=task.graph_run_id or None,
+                    payload={
+                        "source_task_id": task.task_id,
+                        "worker_report_id": report_id,
+                        "worker_kind": task.worker_kind,
+                        "reason": "no_approved_task_target_binding",
+                        "task_target_asset_ids": list(task.target_asset_ids),
+                    },
+                ),
+            ]
+        )
+    previous = active_store.get_web_assessment(engagement_id)
+    assessment = active_store.record_web_assessment(
+        engagement_id,
+        web_surface=_merge_agent_web_surfaces(previous.web_surface if previous else WebSurface(), incoming_surface),
+        asset_ids=_dedupe_preserve_order((*(previous.asset_ids if previous else ()), *bound_asset_ids)),
+        relations=tuple(
+            _dedupe_asset_relations((*(previous.relations if previous else ()), *incoming_relations))
+        ),
+        candidate_findings=_merge_contract_rows(
+            previous.candidate_findings if previous else (), incoming_findings, key="finding_id"
+        ),
+        evidence_refs=_merge_contract_rows(
+            previous.evidence_refs if previous else (), incoming_evidence, key="evidence_id"
+        ),
+        actor=request.actor_id,
+        payload={
+            "source": "agent_worker_structured_output",
+            "source_task_id": task.task_id,
+            "worker_report_id": report_id,
+            "worker_kind": task.worker_kind,
+            "target_binding_enforced": True,
+            "coverage": list(raw_assessment.get("coverage") or ()),
+        },
+    )
+    assessed_event = active_store.list_events(engagement_id)[-1]
+    committed = active_store.append_event(
+        engagement_id,
+        event_type="agent_runtime.web_assessment_committed",
+        actor=request.actor_id,
+        mission_id=task.mission_id or None,
+        conversation_id=task.conversation_id or None,
+        graph_run_id=task.graph_run_id or None,
+        evidence_refs=assessment.evidence_refs,
+        payload={
+            "source_task_id": task.task_id,
+            "worker_report_id": report_id,
+            "assessment_event_id": assessed_event.event_id,
+            "worker_kind": task.worker_kind,
+            "asset_ids": list(assessment.asset_ids),
+            "url_count": len(assessment.web_surface.urls),
+            "technology_count": len(assessment.web_surface.technologies),
+            "finding_count": len(assessment.candidate_findings),
+            "evidence_count": len(assessment.evidence_refs),
+        },
+    )
+    try:
+        active_store.update_asset_web_coverage(
+            engagement_id,
+            _derive_asset_web_coverage(
+                active_store.list_assets(engagement_id),
+                assessment,
+            ),
+            actor_id=request.actor_id,
+        )
+    except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
+        pass
+    _try_sync_asset_graph_neo4j(engagement_id, active_knowledge_graph_replica=active_knowledge_graph_replica, active_store=active_store, _asset_graph_sync_cooldown=_asset_graph_sync_cooldown)
+    return tuple([*web_events, assessed_event, committed])
+
+
+def current_mission_projection_with_events(engagement_id: str, *, active_model_config_store, active_store, conversations_view_cache, missions_view_cache):
+    engagement = active_store.get_engagement(engagement_id)
+    assets = active_store.list_assets(engagement_id)
+    assessment = active_store.get_web_assessment(engagement_id)
+    host_runs = active_store.list_host_runs(engagement_id)
+    event_views = active_store.list_recent_event_views(engagement_id, limit=600)
+    now = time.monotonic()
+    signature = hashlib.sha256(
+        (_stateful_event_signature(event_views) + "|" + _host_runs_signature(host_runs)).encode("utf-8")
+    ).hexdigest()[:24]
+    with _mission_projection_cache_lock:
+        cached = _mission_projection_cache.get(engagement_id)
+        if (
+            cached is not None
+            and cached[1] == signature
+            and now - cached[0] <= _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS
+        ):
+            return cached[2], cached[3]
+    # A projection recompute means the event signature changed (or the
+    # cache aged out).  Drop the product list caches so archived/restored
+    # conversations, new missions and phase transitions become visible
+    # immediately instead of lingering behind their TTL.
+    conversations_view_cache.invalidate()
+    missions_view_cache.invalidate()
+    # Full ledger, not a fixed window: action requests, host-run gates and
+    # missions created earlier than the last ~1000 events otherwise
+    # silently vanish from the projection and cannot be decided/resumed
+    # (observed: host_runtime_start gate of an attack-chain successor was
+    # unreachable after the ledger passed 1000 events).  The projection
+    # cache keeps repeated reads cheap.
+    events = active_store.list_events(engagement_id) or active_store.list_recent_events(engagement_id, limit=1000)
+    projection = build_mission_control_projection(
+        engagement=engagement,
+        snapshot=build_current_engagement_agent_runtime(
+            engagement_id=engagement_id,
+            engagement=engagement,
+            assets=assets,
+            assessment=assessment,
+            host_runs=host_runs,
+            events=events,
+            lightweight=True,
+            active_model_config_store=active_model_config_store,
+        ),
+        host_runs=host_runs,
+        events=events,
+    )
+    with _mission_projection_cache_lock:
+        _mission_projection_cache[engagement_id] = (time.monotonic(), signature, projection, events)
+        if len(_mission_projection_cache) > 64:
+            for key in list(_mission_projection_cache)[:32]:
+                _mission_projection_cache.pop(key, None)
+    return projection, events
+
 def create_app(
     *,
     store: ControlPlaneStore | None = None,
@@ -10436,7 +10980,7 @@ def create_app(
             engagement_id=engagement_id,
             task=task,
             request=request,
-            report_id=report_id,
+            report_id=report_id, active_knowledge_graph_replica=active_knowledge_graph_replica, active_store=active_store, _asset_graph_sync_cooldown=_asset_graph_sync_cooldown
         )
         committed_web_evidence_refs = _dedupe_preserve_order(
             ref.evidence_id
@@ -11597,61 +12141,9 @@ def create_app(
 
 
     def current_mission_projection(engagement_id: str):
-        projection, _events = current_mission_projection_with_events(engagement_id)
+        projection, _events = current_mission_projection_with_events(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store, conversations_view_cache=conversations_view_cache, missions_view_cache=missions_view_cache)
         return projection
 
-    def current_mission_projection_with_events(engagement_id: str):
-        engagement = active_store.get_engagement(engagement_id)
-        assets = active_store.list_assets(engagement_id)
-        assessment = active_store.get_web_assessment(engagement_id)
-        host_runs = active_store.list_host_runs(engagement_id)
-        event_views = active_store.list_recent_event_views(engagement_id, limit=600)
-        now = time.monotonic()
-        signature = hashlib.sha256(
-            (_stateful_event_signature(event_views) + "|" + _host_runs_signature(host_runs)).encode("utf-8")
-        ).hexdigest()[:24]
-        with _mission_projection_cache_lock:
-            cached = _mission_projection_cache.get(engagement_id)
-            if (
-                cached is not None
-                and cached[1] == signature
-                and now - cached[0] <= _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS
-            ):
-                return cached[2], cached[3]
-        # A projection recompute means the event signature changed (or the
-        # cache aged out).  Drop the product list caches so archived/restored
-        # conversations, new missions and phase transitions become visible
-        # immediately instead of lingering behind their TTL.
-        conversations_view_cache.invalidate()
-        missions_view_cache.invalidate()
-        # Full ledger, not a fixed window: action requests, host-run gates and
-        # missions created earlier than the last ~1000 events otherwise
-        # silently vanish from the projection and cannot be decided/resumed
-        # (observed: host_runtime_start gate of an attack-chain successor was
-        # unreachable after the ledger passed 1000 events).  The projection
-        # cache keeps repeated reads cheap.
-        events = active_store.list_events(engagement_id) or active_store.list_recent_events(engagement_id, limit=1000)
-        projection = build_mission_control_projection(
-            engagement=engagement,
-            snapshot=build_current_engagement_agent_runtime(
-                engagement_id=engagement_id,
-                engagement=engagement,
-                assets=assets,
-                assessment=assessment,
-                host_runs=host_runs,
-                events=events,
-                lightweight=True,
-                active_model_config_store=active_model_config_store,
-            ),
-            host_runs=host_runs,
-            events=events,
-        )
-        with _mission_projection_cache_lock:
-            _mission_projection_cache[engagement_id] = (time.monotonic(), signature, projection, events)
-            if len(_mission_projection_cache) > 64:
-                for key in list(_mission_projection_cache)[:32]:
-                    _mission_projection_cache.pop(key, None)
-        return projection, events
 
     def locate_mission(mission_id: str):
         for engagement in active_store.list_engagements():
@@ -11774,399 +12266,6 @@ def create_app(
 
 
 
-    def _process_web_agent_report(
-        *,
-        engagement_id: str,
-        task: AgentRuntimeTask,
-        request: AgentRuntimeWorkerReportRequest,
-        report_id: str,
-    ) -> tuple[AgentEvent, ...]:
-        if request.status != "completed":
-            return ()
-        metadata = request.metadata if isinstance(request.metadata, dict) else {}
-        web_events: list[AgentEvent] = []
-        strict_discovery_kinds = {"passive_recon", "dns_ownership"}
-        raw_discoveries = metadata.get("asset_discoveries_candidate")
-        discovery_rejection: tuple[str, str] | None = None
-        if task.agent_role == "web_asset_intelligence" or task.worker_kind in strict_discovery_kinds:
-            if raw_discoveries is not None:
-                if not isinstance(raw_discoveries, list):
-                    if task.worker_kind in strict_discovery_kinds:
-                        discovery_rejection = ("asset_discoveries_contract_missing", "")
-                else:
-                    try:
-                        discoveries = tuple(DiscoveredAsset.model_validate(item) for item in raw_discoveries)
-                    except ValueError as exc:
-                        if task.worker_kind in strict_discovery_kinds:
-                            discovery_rejection = ("invalid_asset_discoveries_contract", str(exc)[:1600])
-                        discoveries = ()
-                    if not discovery_rejection and discoveries:
-                        ingestion = active_store.ingest_discovered_assets(
-                            engagement_id,
-                            discoveries,
-                            actor=request.actor_id,
-                        )
-                        committed = active_store.append_event(
-                            engagement_id,
-                            event_type="agent_runtime.asset_discoveries_committed",
-                            actor=request.actor_id,
-                            mission_id=task.mission_id or None,
-                            conversation_id=task.conversation_id or None,
-                            graph_run_id=task.graph_run_id or None,
-                            payload={
-                                "source_task_id": task.task_id,
-                                "worker_report_id": report_id,
-                                "ingestion_event_id": ingestion.event.event_id,
-                                "discovery_count": len(discoveries),
-                                "asset_ids": [asset.asset_id for asset in ingestion.assets],
-                                "candidate_only": True,
-                            },
-                        )
-                        web_events.extend((ingestion.event, committed))
-            elif task.worker_kind in strict_discovery_kinds:
-                discovery_rejection = ("asset_discoveries_contract_missing", "")
-            if discovery_rejection is not None:
-                reason, validation_error = discovery_rejection
-                return (
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="agent_runtime.web_output_rejected",
-                        actor="web_output_contract_validator",
-                        mission_id=task.mission_id or None,
-                        conversation_id=task.conversation_id or None,
-                        graph_run_id=task.graph_run_id or None,
-                        payload={
-                            "source_task_id": task.task_id,
-                            "worker_report_id": report_id,
-                            "worker_kind": task.worker_kind,
-                            "reason": reason,
-                            "validation_error": validation_error,
-                        },
-                    ),
-                )
-
-        if task.worker_kind not in {"web_surface", "technology_waf", "safe_validation"}:
-            if task.worker_kind == "attack_correlator":
-                raw_paths = metadata.get("attack_paths_candidate")
-                if not isinstance(raw_paths, list):
-                    # Attack correlation is an enrichment lane, not a Stage 1
-                    # gate: a missing attack_paths contract must degrade to an
-                    # empty hypothesis set instead of rejecting the worker and
-                    # burning contract retries that replay the probe loop.
-                    web_events.append(
-                        active_store.append_event(
-                            engagement_id,
-                            event_type="agent_runtime.attack_paths_degraded",
-                            actor="web_output_contract_validator",
-                            mission_id=task.mission_id or None,
-                            conversation_id=task.conversation_id or None,
-                            graph_run_id=task.graph_run_id or None,
-                            payload={
-                                "source_task_id": task.task_id,
-                                "worker_report_id": report_id,
-                                "worker_kind": task.worker_kind,
-                                "reason": "attack_paths_contract_missing_degraded",
-                                "path_count": 0,
-                            },
-                        )
-                    )
-                    raw_paths = []
-                try:
-                    incoming_paths = tuple(AttackPath.model_validate(item) for item in raw_paths)
-                except ValueError as exc:
-                    return (
-                        active_store.append_event(
-                            engagement_id,
-                            event_type="agent_runtime.web_output_rejected",
-                            actor="web_output_contract_validator",
-                            mission_id=task.mission_id or None,
-                            conversation_id=task.conversation_id or None,
-                            graph_run_id=task.graph_run_id or None,
-                            payload={
-                                "source_task_id": task.task_id,
-                                "worker_report_id": report_id,
-                                "worker_kind": task.worker_kind,
-                                "reason": "invalid_attack_paths_contract",
-                                "validation_error": str(exc)[:1600],
-                            },
-                        ),
-                    )
-                previous = active_store.get_web_assessment(engagement_id)
-                assessment = active_store.record_web_assessment(
-                    engagement_id,
-                    web_surface=previous.web_surface if previous else WebSurface(),
-                    asset_ids=previous.asset_ids if previous else (),
-                    relations=previous.relations if previous else (),
-                    candidate_findings=previous.candidate_findings if previous else (),
-                    attack_paths=_merge_contract_rows(
-                        previous.attack_paths if previous else (),
-                        incoming_paths,
-                        key="path_id",
-                    ),
-                    evidence_refs=previous.evidence_refs if previous else (),
-                    actor=request.actor_id,
-                    payload={
-                        "source": "agent_worker_structured_output",
-                        "source_task_id": task.task_id,
-                        "worker_report_id": report_id,
-                        "worker_kind": task.worker_kind,
-                        "path_count": len(incoming_paths),
-                    },
-                )
-                committed = active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.attack_paths_committed",
-                    actor=request.actor_id,
-                    mission_id=task.mission_id or None,
-                    conversation_id=task.conversation_id or None,
-                    graph_run_id=task.graph_run_id or None,
-                    payload={
-                        "source_task_id": task.task_id,
-                        "worker_report_id": report_id,
-                        "path_count": len(assessment.attack_paths),
-                        "path_ids": [path.path_id for path in assessment.attack_paths],
-                    },
-                )
-                _try_sync_asset_graph_neo4j(engagement_id, active_knowledge_graph_replica=active_knowledge_graph_replica, active_store=active_store, _asset_graph_sync_cooldown=_asset_graph_sync_cooldown)
-                chain_events = materialize_attack_chains(
-                    active_store,
-                    engagement_id,
-                    actor_id="attack_chain_planner",
-                )
-                return (committed, *chain_events)
-            return tuple(web_events)
-        raw_assessment = metadata.get("web_assessment_candidate")
-        if not isinstance(raw_assessment, dict):
-            # web_assessment is optional enrichment: the deterministic
-            # bootstrap already recorded surface facts, and the worker may
-            # close with a compact summary.  Record a degradation warning
-            # instead of rejecting the whole worker.
-            web_events.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.web_output_degraded",
-                    actor="web_output_contract_validator",
-                    mission_id=task.mission_id or None,
-                    conversation_id=task.conversation_id or None,
-                    graph_run_id=task.graph_run_id or None,
-                    payload={
-                        "source_task_id": task.task_id,
-                        "worker_report_id": report_id,
-                        "worker_kind": task.worker_kind,
-                        "reason": "web_assessment_contract_missing_degraded",
-                    },
-                )
-            )
-            return tuple(web_events)
-        def _resolve_web_asset_id(value: str) -> str:
-            from urllib.parse import urlsplit as _urlsplit
-
-            text = str(value or "").strip()
-            if not text:
-                return ""
-            try:
-                parsed = _urlsplit(text if "://" in text else f"//{text}")
-                host = (parsed.hostname or "").rstrip(".").lower()
-                port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
-            except ValueError:
-                host = text.rstrip(".").lower()
-                port = None
-            for asset in active_store.list_assets(engagement_id):
-                asset_value = str(getattr(asset, "value", "") or "")
-                if not asset_value:
-                    continue
-                if asset_value == text:
-                    return asset.asset_id
-                try:
-                    a_parsed = _urlsplit(asset_value if "://" in asset_value else f"//{asset_value}")
-                    a_host = (a_parsed.hostname or "").rstrip(".").lower()
-                    a_port = a_parsed.port or (443 if a_parsed.scheme.lower() == "https" else 80)
-                except ValueError:
-                    continue
-                if a_host == host and (port is None or a_port == port):
-                    return asset.asset_id
-                if a_host == text:
-                    return asset.asset_id
-            return ""
-
-        raw_assessment = _coerce_web_surface_service_observations(
-            raw_assessment,
-            resolve_asset_id=_resolve_web_asset_id,
-        )
-        def _salvage_valid(contract_cls: Any, items: Any, *, label: str) -> tuple[tuple[Any, ...], list[str]]:
-            valid: list[Any] = []
-            warnings: list[str] = []
-            for index, item in enumerate(items or ()):
-                try:
-                    valid.append(contract_cls.model_validate(item))
-                except ValueError as exc:
-                    warnings.append(f"{label}[{index}]: {str(exc)[:240]}")
-            return tuple(valid), warnings
-
-        salvage_warnings: list[str] = []
-        try:
-            incoming_surface = WebSurface.model_validate(raw_assessment.get("web_surface") or {})
-        except ValueError as exc:
-            incoming_surface = WebSurface()
-            salvage_warnings.append(f"web_surface: {str(exc)[:240]}")
-        incoming_relations, relation_warnings = _salvage_valid(
-            AssetRelation,
-            raw_assessment.get("relations") or (),
-            label="relations",
-        )
-        incoming_findings, finding_warnings = _salvage_valid(
-            CandidateFinding,
-            raw_assessment.get("candidate_findings") or (),
-            label="candidate_findings",
-        )
-        incoming_findings = _with_validation_plans(incoming_findings, surface=incoming_surface)
-        incoming_evidence, evidence_warnings = _salvage_valid(
-            EvidenceReference,
-            raw_assessment.get("evidence_refs") or (),
-            label="evidence_refs",
-        )
-        salvage_warnings.extend(relation_warnings)
-        salvage_warnings.extend(finding_warnings)
-        salvage_warnings.extend(evidence_warnings)
-        if salvage_warnings:
-            web_events.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.web_output_degraded",
-                    actor="web_output_contract_validator",
-                    mission_id=task.mission_id or None,
-                    conversation_id=task.conversation_id or None,
-                    graph_run_id=task.graph_run_id or None,
-                    payload={
-                        "source_task_id": task.task_id,
-                        "worker_report_id": report_id,
-                        "worker_kind": task.worker_kind,
-                        "reason": "web_assessment_partially_valid",
-                        "warnings": salvage_warnings[:12],
-                        "valid_finding_count": len(incoming_findings),
-                        "valid_relation_count": len(incoming_relations),
-                        "valid_evidence_count": len(incoming_evidence),
-                    },
-                )
-            )
-        def bind_evidence(ref: EvidenceReference) -> EvidenceReference:
-            return ref.model_copy(
-                update={
-                    "mission_id": task.mission_id or ref.mission_id,
-                    "conversation_id": task.conversation_id or ref.conversation_id,
-                    "graph_run_id": task.graph_run_id or ref.graph_run_id,
-                }
-            )
-
-        incoming_evidence = tuple(bind_evidence(ref) for ref in incoming_evidence)
-        incoming_surface = incoming_surface.model_copy(
-            update={
-                "service_observations": tuple(
-                    observation.model_copy(
-                        update={"evidence_refs": tuple(bind_evidence(ref) for ref in observation.evidence_refs)}
-                    )
-                    for observation in incoming_surface.service_observations
-                ),
-                "screenshots": tuple(bind_evidence(ref) for ref in incoming_surface.screenshots),
-            }
-        )
-        incoming_relations = tuple(
-            relation.model_copy(
-                update={"evidence_refs": tuple(bind_evidence(ref) for ref in relation.evidence_refs)}
-            )
-            for relation in incoming_relations
-        )
-        incoming_findings = tuple(
-            finding.model_copy(
-                update={"evidence_refs": tuple(bind_evidence(ref) for ref in finding.evidence_refs)}
-            )
-            for finding in incoming_findings
-        )
-        approved_ids = {
-            asset.asset_id
-            for asset in active_store.list_assets(engagement_id)
-            if asset.status is AssetStatus.APPROVED
-        }
-        bound_asset_ids = tuple(asset_id for asset_id in task.target_asset_ids if asset_id in approved_ids)
-        if not bound_asset_ids:
-            return tuple(
-                [
-                    *web_events,
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="agent_runtime.web_output_rejected",
-                        actor="web_output_contract_validator",
-                        mission_id=task.mission_id or None,
-                        conversation_id=task.conversation_id or None,
-                        graph_run_id=task.graph_run_id or None,
-                        payload={
-                            "source_task_id": task.task_id,
-                            "worker_report_id": report_id,
-                            "worker_kind": task.worker_kind,
-                            "reason": "no_approved_task_target_binding",
-                            "task_target_asset_ids": list(task.target_asset_ids),
-                        },
-                    ),
-                ]
-            )
-        previous = active_store.get_web_assessment(engagement_id)
-        assessment = active_store.record_web_assessment(
-            engagement_id,
-            web_surface=_merge_agent_web_surfaces(previous.web_surface if previous else WebSurface(), incoming_surface),
-            asset_ids=_dedupe_preserve_order((*(previous.asset_ids if previous else ()), *bound_asset_ids)),
-            relations=tuple(
-                _dedupe_asset_relations((*(previous.relations if previous else ()), *incoming_relations))
-            ),
-            candidate_findings=_merge_contract_rows(
-                previous.candidate_findings if previous else (), incoming_findings, key="finding_id"
-            ),
-            evidence_refs=_merge_contract_rows(
-                previous.evidence_refs if previous else (), incoming_evidence, key="evidence_id"
-            ),
-            actor=request.actor_id,
-            payload={
-                "source": "agent_worker_structured_output",
-                "source_task_id": task.task_id,
-                "worker_report_id": report_id,
-                "worker_kind": task.worker_kind,
-                "target_binding_enforced": True,
-                "coverage": list(raw_assessment.get("coverage") or ()),
-            },
-        )
-        assessed_event = active_store.list_events(engagement_id)[-1]
-        committed = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.web_assessment_committed",
-            actor=request.actor_id,
-            mission_id=task.mission_id or None,
-            conversation_id=task.conversation_id or None,
-            graph_run_id=task.graph_run_id or None,
-            evidence_refs=assessment.evidence_refs,
-            payload={
-                "source_task_id": task.task_id,
-                "worker_report_id": report_id,
-                "assessment_event_id": assessed_event.event_id,
-                "worker_kind": task.worker_kind,
-                "asset_ids": list(assessment.asset_ids),
-                "url_count": len(assessment.web_surface.urls),
-                "technology_count": len(assessment.web_surface.technologies),
-                "finding_count": len(assessment.candidate_findings),
-                "evidence_count": len(assessment.evidence_refs),
-            },
-        )
-        try:
-            active_store.update_asset_web_coverage(
-                engagement_id,
-                _derive_asset_web_coverage(
-                    active_store.list_assets(engagement_id),
-                    assessment,
-                ),
-                actor_id=request.actor_id,
-            )
-        except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
-            pass
-        _try_sync_asset_graph_neo4j(engagement_id, active_knowledge_graph_replica=active_knowledge_graph_replica, active_store=active_store, _asset_graph_sync_cooldown=_asset_graph_sync_cooldown)
-        return tuple([*web_events, assessed_event, committed])
 
     def _process_skill_intelligence_report(
         *,
@@ -14524,88 +14623,6 @@ def create_app(
 
     _cve_enrichment_inflight: set[str] = set()
 
-    def _auto_cve_enrich_web_assessment(engagement_id: str) -> None:
-        """Deterministically map fingerprinted technologies to known CVEs.
-
-        Runs asynchronously after Web probing: versioned/technology fingerprints
-        are sent to the approved cve MCP connector (cve_by_product or
-        nvd_search), and the result is stored as an auditable artifact + event.
-        This is the "fingerprint -> CVE" loop that turns technology lists into
-        concrete known-vulnerability candidates without depending on the LLM to
-        remember to query external sources.
-        """
-
-        if engagement_id in _cve_enrichment_inflight:
-            return
-        _cve_enrichment_inflight.add(engagement_id)
-        try:
-            assessment = active_store.get_web_assessment(engagement_id)
-            if assessment is None:
-                return
-            technologies = tuple(
-                dict.fromkeys(
-                    str(tech).strip()
-                    for tech in assessment.web_surface.technologies
-                    if str(tech).strip() and not str(tech).strip().lower().startswith("title:")
-                )
-            )
-            queries: list[tuple[str, str]] = []
-            for tech in technologies[:8]:
-                query = tech.split(":", 1)[0] if ":" in tech else tech
-                if not query:
-                    continue
-                queries.append((tech, query[:60]))
-            if not queries:
-                return
-            schemas = active_mcp_connector_store.list_tool_schema_documents("cve")
-            tool = next((item for item in schemas if item.tool_name == "cve_by_product"), None)
-            if tool is None:
-                tool = next((item for item in schemas if item.tool_name == "nvd_search"), None)
-            if tool is None:
-                return
-            host = active_settings.host if active_settings.host in {"127.0.0.1", "localhost"} else "127.0.0.1"
-            base_url = f"http://{host}:{active_settings.port}"
-            results: list[dict[str, Any]] = []
-            for tech, query in queries:
-                try:
-                    response = _post_json_urllib(
-                        (
-                            f"{base_url}/engagements/{quote(engagement_id, safe='')}/"
-                            f"mcp-connectors/cve/tools/{quote(tool.tool_name, safe='')}:call"
-                        ),
-                        {
-                            "agent_role": "web_asset_intelligence",
-                            "current_phase": "web_surface_assessment",
-                            "arguments": {"keyword": query, "limit": 5},
-                            "dry_run": False,
-                            "confirmed": True,
-                            "risk_mode": "safe_mode",
-                            "actor_id": "cve_auto_enricher",
-                            "reason": f"auto CVE enrichment for fingerprinted technology {tech}",
-                            "timeout_seconds": 60.0,
-                            "redact_response": True,
-                            "max_response_chars": 8000,
-                        },
-                        timeout=90.0,
-                    )
-                    results.append({"technology": tech, "query": query, "response": response})
-                except Exception as exc:  # noqa: BLE001 - enrichment must never break probing.
-                    results.append({"technology": tech, "query": query, "error": f"{type(exc).__name__}: {str(exc)[:300]}"})
-            artifact_uri = _write_cve_enrichment_artifact(engagement_id, results)
-            active_store.append_event(
-                engagement_id,
-                event_type="web_surface.cve_enrichment_completed",
-                actor="cve_auto_enricher",
-                payload={
-                    "schema_version": "netsec.web_surface_cve_enrichment/1",
-                    "technology_count": len(queries),
-                    "result_count": len(results),
-                    "artifact_uri": artifact_uri,
-                    "technologies": [item.get("technology") for item in results],
-                },
-            )
-        finally:
-            _cve_enrichment_inflight.discard(engagement_id)
 
 
 
@@ -15061,15 +15078,6 @@ def create_app(
 
 
 
-    def _next_agent_tool_loop_turn_index(engagement_id: str, task_id: str) -> int:
-        turns = _agent_tool_loop_turn_records(
-            active_store.list_recent_events(engagement_id, limit=2000),
-            task_id=task_id,
-            limit=10_000,
-        )
-        if not turns:
-            return 1
-        return max(turn.turn_index for turn in turns) + 1
 
     def _append_projected_host_stage_tool_loop_turn(
         *,
@@ -15110,7 +15118,7 @@ def create_app(
             or metadata.get("execution_id")
             or _stable_task_id("host_stage_projection_exec", engagement_id, run_id, node_id)
         )
-        turn_index = _next_agent_tool_loop_turn_index(engagement_id, task.task_id)
+        turn_index = _next_agent_tool_loop_turn_index(engagement_id, task.task_id, active_store=active_store)
         llm_content = {
             "status": status,
             "summary": summary,
@@ -18622,7 +18630,7 @@ def create_app(
         active_store=active_store,
         conversations_view_cache=conversations_view_cache,
         current_mission_projection=current_mission_projection,
-        current_mission_projection_with_events=current_mission_projection_with_events,
+        current_mission_projection_with_events=partial(current_mission_projection_with_events, active_model_config_store=active_model_config_store, active_store=active_store, conversations_view_cache=conversations_view_cache, missions_view_cache=missions_view_cache),
         fork_engagement_agent_runtime_session=fork_engagement_agent_runtime_session,
         locate_conversation=locate_conversation,
         missions_view_cache=missions_view_cache,
@@ -18816,7 +18824,7 @@ def create_app(
         _maybe_run_auto_retention=partial(_maybe_run_auto_retention, active_store=active_store, _retention_state=_retention_state),
         _model_stream_tail=partial(_model_stream_tail, model_stream_lock=model_stream_lock, model_stream_store=model_stream_store),
         _process_skill_intelligence_report=_process_skill_intelligence_report,
-        _process_web_agent_report=_process_web_agent_report,
+        _process_web_agent_report=partial(_process_web_agent_report, active_knowledge_graph_replica=active_knowledge_graph_replica, active_store=active_store, _asset_graph_sync_cooldown=_asset_graph_sync_cooldown),
         _push_runtime_entity_graph_candidates=partial(_push_runtime_entity_graph_candidates, active_knowledge_sql_store=active_knowledge_sql_store),
         _release_gate_blocked_tasks=partial(_release_gate_blocked_tasks, active_model_config_store=active_model_config_store, active_store=active_store),
         _runtime_entities_from_report_metadata=_runtime_entities_from_report_metadata,
@@ -19033,7 +19041,7 @@ def create_app(
     register_engagement_misc_routes(
         app,
         JSONResponse=JSONResponse,
-        _auto_cve_enrich_web_assessment=_auto_cve_enrich_web_assessment,
+        _auto_cve_enrich_web_assessment=partial(_auto_cve_enrich_web_assessment, active_mcp_connector_store=active_mcp_connector_store, active_settings=active_settings, active_store=active_store, _cve_enrichment_inflight=_cve_enrichment_inflight),
         _continue_engagement_graph=_continue_engagement_graph,
         _continue_graph_after_passive_discovery=_continue_graph_after_passive_discovery,
         _distill_skill_draft_from_web_assessment=_distill_skill_draft_from_web_assessment,
