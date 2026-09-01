@@ -3242,6 +3242,817 @@ def _report_snapshot_by_id(report_id: str, *, active_store) -> EngagementReportR
     raise ContractViolation(f"unknown persisted report {report_id}")
 
 
+def _inherit_host_mission_context(record: HostRunRecord, *, actor_id: str, active_store) -> tuple[AgentEvent, ...]:
+    """Snapshot Stage 1 context attachments into an isolated Host Mission."""
+
+    events = active_store.list_events(record.engagement_id)
+    source_mission_id = stage1_mission_id(record.engagement_id)
+    source_conversation_id = runtime_conversation_id(record.engagement_id, "supervisor")
+    created: list[AgentEvent] = []
+
+    current_skill_refs, current_skill_event = _engagement_skill_selection(
+        events,
+        mission_id=record.mission_id,
+        conversation_id=record.conversation_id,
+    )
+    if current_skill_event is None:
+        source_skill_refs, source_skill_event = _engagement_skill_selection(
+            events,
+            mission_id=source_mission_id,
+            conversation_id=source_conversation_id,
+        )
+        inherited_skill_refs = tuple(
+            dict.fromkeys((*record.handoff.skill_refs, *source_skill_refs, *current_skill_refs))
+        )
+        if inherited_skill_refs or source_skill_event is not None:
+            created.append(
+                active_store.append_event(
+                    record.engagement_id,
+                    event_type="agent_context.skills_selected",
+                    actor=actor_id,
+                    run_id=record.run_id,
+                    mission_id=record.mission_id,
+                    conversation_id=record.conversation_id,
+                    graph_run_id=record.graph_run_id,
+                    payload={
+                        "schema_version": "netsec.mission_skill_selection/1",
+                        "mission_id": record.mission_id,
+                        "conversation_id": record.conversation_id,
+                        "skill_refs": list(inherited_skill_refs),
+                        "loaded_skill_refs": list(inherited_skill_refs),
+                        "inherited_from_mission_id": source_mission_id,
+                        "inherited_from_conversation_id": source_conversation_id,
+                        "inherited_from_event_id": source_skill_event.event_id if source_skill_event else "",
+                        "reason": "Snapshot Skill context when creating the isolated Host Mission.",
+                    },
+                )
+            )
+
+    current_knowledge_refs, current_knowledge_event = _mission_knowledge_selection(
+        events,
+        mission_id=record.mission_id,
+        conversation_id=record.conversation_id,
+    )
+    if current_knowledge_event is None:
+        source_knowledge_refs, source_knowledge_event = _mission_knowledge_selection(
+            events,
+            mission_id=source_mission_id,
+            conversation_id=source_conversation_id,
+        )
+        inherited_knowledge_refs = tuple(dict.fromkeys((*source_knowledge_refs, *current_knowledge_refs)))
+        if inherited_knowledge_refs or source_knowledge_event is not None:
+            created.append(
+                active_store.append_event(
+                    record.engagement_id,
+                    event_type="agent_context.knowledge_selected",
+                    actor=actor_id,
+                    run_id=record.run_id,
+                    mission_id=record.mission_id,
+                    conversation_id=record.conversation_id,
+                    graph_run_id=record.graph_run_id,
+                    payload={
+                        "schema_version": "netsec.mission_knowledge_selection/1",
+                        "mission_id": record.mission_id,
+                        "conversation_id": record.conversation_id,
+                        "knowledge_refs": list(inherited_knowledge_refs),
+                        "inherited_from_mission_id": source_mission_id,
+                        "inherited_from_conversation_id": source_conversation_id,
+                        "inherited_from_event_id": source_knowledge_event.event_id if source_knowledge_event else "",
+                        "reason": "Snapshot Knowledge context when creating the isolated Host Mission.",
+                    },
+                )
+            )
+    return tuple(created)
+
+def _dispatch_target_asset_ids(engagement_id: str, task: AgentRuntimeTask, *, active_store) -> tuple[str, ...]:
+    explicit_ids = tuple(asset_id for asset_id in task.target_asset_ids if asset_id)
+    if explicit_ids:
+        return tuple(asset.asset_id for asset in (_asset_if_approved(engagement_id, asset_id, active_store=active_store) for asset_id in explicit_ids) if asset)
+    assets = active_store.list_assets(engagement_id)
+    assessment = active_store.get_web_assessment(engagement_id)
+    approved_assets = tuple(asset for asset in assets if asset.status is AssetStatus.APPROVED)
+    if task.worker_kind in {"web_surface", "safe_validation"}:
+        web_missing = stage2_web_coverage_missing_assets(approved_assets, assessment)
+        return tuple(asset.asset_id for asset in web_missing)
+    if task.worker_kind in {"host_handoff", "host_pentest"}:
+        return tuple(asset.asset_id for asset in stage2_ready_assets(approved_assets, assessment))
+    return tuple(asset.asset_id for asset in approved_assets)
+
+def _dispatch_evidence_judge_worker(
+    engagement_id: str,
+    task: AgentRuntimeTask,
+    dispatch_id: str,
+    context: AgentContextResponse, *, active_store,
+) -> AgentRuntimeDispatchExecution:
+    assessment = active_store.get_web_assessment(engagement_id)
+    host_runs = tuple(
+        run
+        for run in active_store.list_host_runs(engagement_id)
+        if not task.host_run_id or run.run_id == task.host_run_id
+    )
+    selected_host_run = host_runs[0] if task.host_run_id and host_runs else None
+    web_evidence_refs = (
+        tuple(selected_host_run.handoff.evidence_refs)
+        if selected_host_run is not None
+        else tuple(assessment.evidence_refs if assessment else ())
+    )
+    web_evidence_count = len(web_evidence_refs)
+    host_evidence_count = sum(
+        len(event.evidence_refs)
+        for event in active_store.list_events(engagement_id)
+        if event.event_type.startswith("host_run.evidence")
+        and (
+            not task.host_run_id
+            or event.run_id == task.host_run_id
+            or event.mission_id == task.mission_id
+            or event.conversation_id == task.conversation_id
+            or event.graph_run_id == task.graph_run_id
+        )
+    )
+    all_tool_result_envelopes = tuple(context.tool_result_envelopes)
+    tool_result_envelopes = tuple(
+        envelope for envelope in all_tool_result_envelopes if envelope.information_source == "observation"
+    )
+    knowledge_result_envelope_count = len(all_tool_result_envelopes) - len(tool_result_envelopes)
+    tool_result_envelope_refs = tuple(envelope.envelope_id for envelope in tool_result_envelopes)
+    tool_result_resource_refs = _host_stage_tool_result_resource_refs(tool_result_envelopes)
+    tool_result_level_counts: dict[str, int] = {}
+    tool_result_freshness_counts: dict[str, int] = {}
+    for envelope in tool_result_envelopes:
+        level = str(envelope.evidence_level or "observation")
+        tool_result_level_counts[level] = tool_result_level_counts.get(level, 0) + 1
+        freshness = str(envelope.freshness.value if hasattr(envelope.freshness, "value") else envelope.freshness)
+        tool_result_freshness_counts[freshness] = tool_result_freshness_counts.get(freshness, 0) + 1
+    stale_or_superseded = tuple(
+        envelope.envelope_id
+        for envelope in tool_result_envelopes
+        if str(envelope.freshness.value if hasattr(envelope.freshness, "value") else envelope.freshness)
+        in {"stale", "superseded", "expired"}
+    )
+    candidate_findings = (
+        tuple(selected_host_run.handoff.hypotheses)
+        if selected_host_run is not None
+        else tuple(assessment.candidate_findings if assessment else ())
+    )
+    stage1_candidate_without_refs = tuple(
+        finding.finding_id for finding in candidate_findings if not finding.evidence_refs
+    )
+    status = (
+        "completed"
+        if (web_evidence_count or host_evidence_count or host_runs or tool_result_envelopes)
+        and not stage1_candidate_without_refs
+        else "deferred"
+    )
+    judge_feedback = {
+        "schema_version": "netsec.evidence_judge_feedback/1",
+        "accepted_information_source": "observation",
+        "knowledge_context_envelope_count": knowledge_result_envelope_count,
+        "tool_result_envelope_refs": list(tool_result_envelope_refs[:24]),
+        "tool_result_resource_refs": list(tool_result_resource_refs[:24]),
+        "tool_result_level_counts": tool_result_level_counts,
+        "tool_result_freshness_counts": tool_result_freshness_counts,
+        "stale_or_superseded_refs": list(stale_or_superseded[:12]),
+        "downgrade_policy": (
+            "Tool output is observation context. Promote only target-bound evidence refs with exact proof; "
+            "attempted, stale, superseded, banner-only or candidate-only signals stay below Command Primitive/L4/L5."
+        ),
+        "resource_read_policy": "Use focused resource_read for exact raw lines before accepting or rejecting a specific claim.",
+    }
+    event = active_store.append_event(
+        engagement_id,
+        event_type="agent_runtime.evidence_judged",
+        actor="evidence_judge",
+        run_id=task.host_run_id,
+        mission_id=task.mission_id,
+        conversation_id=task.conversation_id,
+        graph_run_id=task.graph_run_id,
+        payload={
+            "schema_version": "netsec.agent_runtime_dispatch/1",
+            "dispatch_id": dispatch_id,
+            "task_id": task.task_id,
+            "status": status,
+            "context_fingerprint": context.context_fingerprint,
+            "context_plan": _runtime_task_context_plan_summary(context),
+            "web_evidence_ref_count": web_evidence_count,
+            "host_evidence_ref_count": host_evidence_count,
+            "host_run_count": len(host_runs),
+            "tool_result_envelope_count": len(tool_result_envelopes),
+            "knowledge_context_envelope_count": knowledge_result_envelope_count,
+            "tool_result_resource_ref_count": len(tool_result_resource_refs),
+            "judge_feedback": judge_feedback,
+            "stage1_candidate_without_evidence_count": len(stage1_candidate_without_refs),
+        },
+    )
+    return AgentRuntimeDispatchExecution(
+        status=status,
+        summary=(
+            f"Evidence Judge reviewed {web_evidence_count} Web evidence ref(s), "
+            f"{host_evidence_count} Host event evidence ref(s), {len(tool_result_envelopes)} tool observation envelope(s), "
+            f"{knowledge_result_envelope_count} Knowledge context envelope(s), "
+            f"and {len(host_runs)} Host run(s)."
+        ),
+        next_action=(
+            "Collect target-bound evidence for Web candidates or keep them as unverified candidates."
+            if stage1_candidate_without_refs
+            else "Keep attempted/candidate/success levels separate and cite evidence refs before reporting conclusions."
+        ),
+        blockers=(
+            tuple(
+                f"candidate finding {finding_id} has no evidence refs"
+                for finding_id in stage1_candidate_without_refs[:8]
+            )
+            if stage1_candidate_without_refs
+            else (() if status == "completed" else ("No evidence refs or Host runs are available for judging yet.",))
+        ),
+        context_fingerprint=context.context_fingerprint,
+        context_plan_summary=_runtime_task_context_plan_summary(context),
+        context_recommended_actions=context.context_plan.recommended_actions,
+        metrics={
+            "web_evidence_ref_count": web_evidence_count,
+            "host_evidence_ref_count": host_evidence_count,
+            "host_run_count": len(host_runs),
+            "tool_result_envelope_count": len(tool_result_envelopes),
+            "knowledge_context_envelope_count": knowledge_result_envelope_count,
+            "tool_result_resource_ref_count": len(tool_result_resource_refs),
+            "stale_or_superseded_tool_result_count": len(stale_or_superseded),
+            "stage1_candidate_without_evidence_count": len(stage1_candidate_without_refs),
+        },
+        metadata=(
+            {
+                "failure_category": "evidence_gap",
+                "tool_names": ["evidence_judge"],
+                "tool_result_envelope_refs": list(tool_result_envelope_refs[:24]),
+                "tool_result_resource_refs": list(tool_result_resource_refs[:24]),
+                "stale_or_superseded_refs": list(stale_or_superseded[:12]),
+                "judge_feedback": judge_feedback,
+                "dedupe_key": f"{task.task_id}:evidence_gap:{context.context_fingerprint}",
+                "suggested_profile_updates": {
+                    "runtime.web_evidence_ref_count": web_evidence_count,
+                    "runtime.host_evidence_ref_count": host_evidence_count,
+                    "runtime.tool_result_envelope_count": len(tool_result_envelopes),
+                    "runtime.stage1_candidate_without_evidence_count": len(stage1_candidate_without_refs),
+                },
+            }
+            if status != "completed"
+            else {
+                "tool_result_envelope_refs": list(tool_result_envelope_refs[:24]),
+                "tool_result_resource_refs": list(tool_result_resource_refs[:24]),
+                "stale_or_superseded_refs": list(stale_or_superseded[:12]),
+                "judge_feedback": judge_feedback,
+            }
+        ),
+        events=(event,),
+    )
+
+def _dispatch_safe_validation_worker(
+    engagement_id: str,
+    task: AgentRuntimeTask,
+    context: AgentContextResponse, *, active_store,
+) -> AgentRuntimeDispatchExecution:
+    assessment = active_store.get_web_assessment(engagement_id)
+    if assessment is None:
+        raise ContractViolation("safe_validation worker requires a Web assessment")
+    candidate_without_evidence = tuple(
+        finding.finding_id for finding in assessment.candidate_findings if not finding.evidence_refs
+    )
+    status = "completed" if not candidate_without_evidence else "deferred"
+    blockers = (
+        tuple(
+            f"candidate finding {finding_id} has no target-bound evidence refs"
+            for finding_id in candidate_without_evidence[:8]
+        )
+        if candidate_without_evidence
+        else ()
+    )
+    return AgentRuntimeDispatchExecution(
+        status=status,
+        summary=(
+            f"Safe validation reviewed {len(assessment.candidate_findings)} Web candidate finding(s) "
+            f"and {len(assessment.evidence_refs)} Stage 1 evidence reference(s)."
+        ),
+        next_action=(
+            "Collect target-bound evidence refs for candidate findings or downgrade them before handoff."
+            if candidate_without_evidence
+            else "Keep Web results capped as candidates unless Host handoff or stronger evidence proves a higher level."
+        ),
+        blockers=blockers,
+        evidence_refs=tuple(ref.evidence_id for ref in assessment.evidence_refs),
+        artifact_refs=tuple(ref.artifact_uri for ref in assessment.evidence_refs),
+        context_fingerprint=context.context_fingerprint,
+        context_plan_summary=_runtime_task_context_plan_summary(context),
+        context_recommended_actions=context.context_plan.recommended_actions,
+        metrics={
+            "candidate_finding_count": len(assessment.candidate_findings),
+            "candidate_without_evidence_count": len(candidate_without_evidence),
+            "evidence_ref_count": len(assessment.evidence_refs),
+            "assessed_asset_count": len(assessment.asset_ids),
+        },
+        metadata=(
+            {
+                "failure_category": "evidence_gap",
+                "tool_names": ["evidence_judge", "safe_validation"],
+                "dedupe_key": f"{task.task_id}:safe_validation_evidence_gap:{context.context_fingerprint}",
+                "suggested_profile_updates": {
+                    "runtime.evidence_gap_count": len(candidate_without_evidence),
+                    "runtime.context_fingerprint": context.context_fingerprint,
+                },
+            }
+            if candidate_without_evidence
+            else {}
+        ),
+    )
+
+def _dispatch_dns_ownership_worker(
+    engagement_id: str,
+    task: AgentRuntimeTask, *, active_store,
+) -> AgentRuntimeDispatchExecution:
+    assets = active_store.list_assets(engagement_id)
+    candidate_assets = tuple(asset for asset in assets if asset.status is AssetStatus.CANDIDATE)
+    approved_assets = tuple(asset for asset in assets if asset.status is AssetStatus.APPROVED)
+    status = "waiting_user" if candidate_assets else "completed"
+    blockers = (
+        (f"{len(candidate_assets)} candidate asset(s) require operator ownership/scope confirmation.",)
+        if candidate_assets
+        else ()
+    )
+    return AgentRuntimeDispatchExecution(
+        status=status,
+        summary=(
+            f"Ownership review summarized {len(candidate_assets)} candidate asset(s) "
+            f"and {len(approved_assets)} approved asset(s)."
+        ),
+        next_action=(
+            "Approve owned assets or reject out-of-scope/CDN/shared/SaaS assets before active probing."
+            if candidate_assets
+            else "Continue to Web surface assessment for approved assets."
+        ),
+        blockers=blockers,
+        metrics={
+            "candidate_asset_count": len(candidate_assets),
+            "approved_asset_count": len(approved_assets),
+            "target_asset_count": len(task.target_asset_ids),
+        },
+    )
+
+def _dispatch_passive_recon_worker(
+    engagement_id: str,
+    task: AgentRuntimeTask,
+    request: AgentRuntimeDispatchRequest, *, active_store,
+) -> AgentRuntimeDispatchExecution:
+    profile = request.passive_profile or PassiveDiscoveryProfile(dry_run=request.dry_run)
+    if request.dry_run and not profile.dry_run:
+        profile = profile.model_copy(update={"dry_run": True})
+    before_ids = _event_ids(engagement_id, active_store=active_store)
+    response = run_passive_discovery(
+        engagement_id,
+        PassiveDiscoveryRequest(
+            profile=profile,
+            ingest_candidates=request.ingest_passive_candidates,
+            actor_id=request.actor_id,
+        ),
+    )
+    new_events = _events_not_in(engagement_id, before_ids, active_store=active_store)
+    warning_count = len(response.run.warnings)
+    failed = bool(warning_count and not response.run.discoveries and not response.run.planned_commands and not profile.dry_run)
+    return AgentRuntimeDispatchExecution(
+        status="failed" if failed else "completed",
+        summary=(
+            f"Passive recon {'planned' if profile.dry_run else 'executed'} "
+            f"{len(response.run.planned_commands)} command(s), found {len(response.run.discoveries)} candidate(s)."
+        ),
+        next_action="Review candidate assets and confirm scope before active Web probing.",
+        blockers=response.run.warnings if failed else (),
+        metrics={
+            "dry_run": profile.dry_run,
+            "planned_command_count": len(response.run.planned_commands),
+            "discovery_count": len(response.run.discoveries),
+            "warning_count": warning_count,
+            "ingested_candidate_count": len(response.ingestion.assets) if response.ingestion else 0,
+        },
+        events=new_events,
+    )
+
+def _runtime_task_input_evidence_context(
+    engagement_id: str,
+    task: AgentRuntimeTask, *, active_store,
+) -> dict[str, Any]:
+    input_ids = tuple(
+        _dedupe_preserve_order(
+            str(item).strip()
+            for item in task.metadata.get("input_evidence_refs", ())
+            if str(item).strip()
+        )
+    )[:24]
+    if not input_ids:
+        return {"input_evidence_refs": [], "input_evidence_records": []}
+    assessment = active_store.get_web_assessment(engagement_id)
+    all_refs = collect_evidence_refs(
+        assessment_refs=assessment.evidence_refs if assessment else (),
+        host_events=active_store.list_events(engagement_id),
+    )
+    by_id = {ref.evidence_id: ref for ref in all_refs}
+    records = []
+    for evidence_id in input_ids:
+        ref = by_id.get(evidence_id)
+        if ref is None:
+            records.append({"evidence_id": evidence_id, "status": "unresolved"})
+            continue
+        records.append(
+            ref.model_dump(
+                mode="json",
+                include={
+                    "evidence_id",
+                    "stage",
+                    "evidence_type",
+                    "artifact_uri",
+                    "content_hash",
+                    "observed_at",
+                    "target_binding",
+                },
+            )
+        )
+    return {
+        "input_evidence_refs": list(input_ids),
+        "input_evidence_records": records,
+    }
+
+def _build_evidence_material_index(engagement_id: str, *, active_store) -> dict[str, dict[str, str]]:
+    """Map evidence ids to structured material from tool envelopes.
+
+    The Report Writer agent needs the actual probe/command details behind
+    each evidence id (tool, method, URL, command, result, key facts) so it
+    can write concrete PoC/repro/target fields instead of "未提供".
+    """
+    index: dict[str, dict[str, str]] = {}
+    try:
+        events = active_store.list_events(engagement_id)
+    except Exception:  # noqa: BLE001 - best-effort material index
+        return index
+    for event in events:
+        if str(getattr(event, "event_type", "") or "") != "agent_runtime.tool_loop_turn_recorded":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        for env in (payload.get("tool_result_envelopes") or ()):
+            if not isinstance(env, dict):
+                continue
+            refs = env.get("evidence_refs") or ()
+            if not refs:
+                continue
+            tool_id = str(env.get("tool_id") or "")
+            args = env.get("request_arguments") or {}
+            method = str(args.get("method") or "")
+            url = str(args.get("url") or "")
+            command = env.get("command")
+            if isinstance(command, list):
+                command = " ".join(str(x) for x in command)
+            command = str(command or "").strip()
+            summary = str(env.get("summary") or "").strip().replace("\n", " ")[:260]
+            key_facts = env.get("key_facts") or ()
+            facts = "；".join(
+                f"{str(x.get('type') or '')}={str(x.get('status') or '')}"
+                for x in key_facts if isinstance(x, dict) and x.get("type")
+            )[:160]
+            def _probe_param(raw_url: str, raw_command: str) -> str:
+                if raw_url:
+                    try:
+                        parsed = urlparse(raw_url if "://" in raw_url else f"//{raw_url}")
+                        if parsed.query:
+                            qs = parse_qs(parsed.query, keep_blank_values=True)
+                            if qs:
+                                return next(iter(qs))
+                    except Exception:  # noqa: BLE001 - best-effort param extraction
+                        pass
+                candidates: dict[str, int] = {}
+
+                def _add(key: str, score: int) -> None:
+                    key = key.strip()
+                    if not key or len(key) > 40 or key.isupper():
+                        return
+                    candidates[key] = max(candidates.get(key, 0), score)
+
+                for matched in re.finditer(
+                    r"(?:--data-urlencode|--data(?:-binary)?|-d)\s*[\"']?([A-Za-z_][A-Za-z0-9_.-]*)\s*=",
+                    raw_command,
+                ):
+                    _add(matched.group(1), 4)
+                for matched in re.finditer(
+                    r"[\?&]([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*[^&\"'\s]",
+                    raw_command,
+                ):
+                    _add(matched.group(1), 3)
+                for matched in re.finditer(
+                    r"[\"']([a-z][A-Za-z0-9_.-]*)\s*=\s*[^&\"'\s]",
+                    raw_command,
+                ):
+                    _add(matched.group(1), 1)
+                if not candidates:
+                    return ""
+                vuln_zone = re.search(
+                    r"(vulnerabilities/|exec|sqli|xss|upload|setup|config|backup|id=)",
+                    raw_command,
+                    re.I,
+                )
+                if vuln_zone:
+                    zone_start = max(0, vuln_zone.start() - 100)
+                    zone_end = min(len(raw_command), vuln_zone.end() + 220)
+                    zone = raw_command[zone_start:zone_end]
+                    for key in list(candidates):
+                        if key in zone:
+                            candidates[key] += 2
+                best_key, best_score, best_pos = "", -1, 10**9
+                for key, score in candidates.items():
+                    pos = raw_command.find(key)
+                    if score > best_score or (score == best_score and pos != -1 and pos < best_pos):
+                        best_key, best_score, best_pos = key, score, pos
+                return best_key
+
+            def _command_context(raw_command: str) -> str:
+                high_priority = (
+                    "/vulnerabilities/exec", "/vulnerabilities/sqli_blind",
+                    "/vulnerabilities/sqli", "/vulnerabilities/xss_r",
+                    "/vulnerabilities/xss_s", "/vulnerabilities/upload",
+                    "/vulnerabilities/fi", "/setup.php", "/config/",
+                    "/security.php", "/phpinfo.php",
+                )
+                low_priority = ("/login.php", "/vulnerabilities/")
+                best = None
+                for markers in (high_priority, low_priority):
+                    for marker in markers:
+                        idx = raw_command.find(marker)
+                        if idx != -1 and (best is None or idx < best[0]):
+                            best = (idx, marker)
+                    if best:
+                        break
+                if best:
+                    idx = best[0]
+                    return raw_command[max(0, idx - 160):idx + 360]
+                return raw_command[:260]
+
+            material = {
+                "tool_id": tool_id,
+                "method": method,
+                "url": url,
+                "param": _probe_param(url, command)[:48],
+                "command": _report_bounded_sentences(_command_context(command), 420),
+                "summary": _report_bounded_sentences(summary, 260),
+                "facts": _report_bounded_sentences(facts, 160),
+            }
+            for ref in refs:
+                if not isinstance(ref, dict):
+                    continue
+                eid = str(ref.get("evidence_id") or "").strip()
+                if eid and eid not in index:
+                    index[eid] = material
+    return index
+
+def _host_stage_guidance(
+    engagement_id: str,
+    run_id: str,
+    node_id: str,
+    stage_state: Any,
+    events: list[Any], *, active_store,
+) -> dict[str, Any]:
+    """Build concrete, model-actionable guidance for proof-loop nodes.
+
+    This is context/feedback, not a decision: the model still chooses the
+    channel, the tool, whether to construct a difference pair, or whether
+    to declare downgrade_to_evidence_only."""
+    channels: list[dict[str, Any]] = []
+    assessment = active_store.get_web_assessment(engagement_id)
+    findings = getattr(assessment, "candidate_findings", ()) if assessment is not None else ()
+    seen_titles: set[str] = set()
+    for finding in findings:
+        title = str(getattr(finding, "title", "") or "")
+        if not title or title in seen_titles:
+            continue
+        seen_titles.add(title)
+        channels.append(
+            {
+                "title": title[:160],
+                "category": str(getattr(finding, "category", "") or ""),
+                "url": str(getattr(finding, "url", "") or "")[:240],
+                "param": str(getattr(finding, "param", "") or ""),
+                "method": str(getattr(finding, "method", "") or ""),
+                "severity": str(getattr(finding, "severity_signal", "") or ""),
+            }
+        )
+    # L3 candidates discovered during the run (module-level hypotheses)
+    # must also reach the workbench; otherwise the model only sees the
+    # Stage-1 handoff channels and never issues verdicts for the rest.
+    try:
+        observed_paths = list(
+            getattr(getattr(assessment, "web_surface", None), "observed_paths", ()) or ()
+        )
+    except Exception:  # noqa: BLE001 - best-effort
+        observed_paths = []
+    seen_ids = {str(ch.get("url") or str(ch.get("title") or "")).strip().lower() for ch in channels}
+    for ref in _host_stage_l3_candidate_refs(events, run_id):
+        ch = _l3_ref_to_attack_channel(str(ref or ""), observed_paths)
+        if not ch:
+            continue
+        key = str(ch.get("url") or ch.get("title") or "").strip().lower()
+        if key and key in seen_ids:
+            continue
+        seen_ids.add(key)
+        channels.append(
+            {
+                "title": str(ch.get("title") or "")[:160],
+                "category": str(ch.get("category") or ""),
+                "url": str(ch.get("url") or "")[:240],
+                "param": str(ch.get("param") or ""),
+                "method": str(ch.get("method") or ""),
+                "severity": str(ch.get("severity_signal") or ""),
+                "finding_id": str(ch.get("finding_id") or ""),
+                "source": str(ch.get("source") or ""),
+            }
+        )
+    recent_tools: list[dict[str, Any]] = []
+    repair_actions: list[str] = []
+    for event in reversed(events):
+        if len(recent_tools) >= 6 and repair_actions:
+            break
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if str(event.event_type or "") == "agent_runtime.tool_call_completed" and len(recent_tools) < 6:
+            recent_tools.append(
+                {
+                    "tool": str(payload.get("tool_id") or ""),
+                    "status": str(payload.get("status") or ""),
+                    "summary": str(payload.get("summary") or "")[:400],
+                }
+            )
+        if str(event.event_type or "") == "agent_runtime.tool_loop_turn_recorded":
+            metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+            repair_actions = [
+                str(item) for item in (_strings_from_any(metadata.get("repair_actions")) or ())
+            ] or repair_actions
+    if not recent_tools and not channels:
+        return {"feedback": "", "workbench": {}}
+    # Detect endpoints the model probed but never registered as channels.
+    # Without registration the probed surface never reaches L4/L5 or the
+    # report (observed: DVWA /vulnerabilities/sqli|exec|upload were tested
+    # with tools, but only config-class ASM candidates were handed off).
+    registered_urls = {str(item.get("url") or "").rstrip("/") for item in channels}
+    probed_urls: list[str] = []
+    for item in recent_tools:
+        summary = str(item.get("summary") or "")
+        for match in re.finditer(r"https?://[^\s\"'<>]+", summary):
+            candidate_url = match.group(0).rstrip(".,;:)]}").split("?")[0]
+            if candidate_url not in registered_urls and candidate_url not in probed_urls:
+                probed_urls.append(candidate_url)
+    feedback_lines = [
+        f"上一轮 {node_id} 未能完成：缺少 {node_id} 需要的结构化证明 refs。",
+    ]
+    if probed_urls:
+        feedback_lines.append(
+            "你最近探测了以下尚未登记为通道的端点：" + "、".join(probed_urls[:5])
+            + "。请为每个新端点登记 work_order/channel（例如 SQLi 通道用 sqlmap_safe_probe 或请求对验证、"
+            "命令注入用 canary 对比、文件上传用可访问 marker 证明），并在结构化输出中绑定 target-bound 证据；"
+            "只有登记后的通道才能进入 L4/L5 与最终报告。"
+        )
+    if recent_tools:
+        feedback_lines.append(
+            "最近工具调用：" + "; ".join(f"{item['tool']} ({item['status']})" for item in recent_tools[:5]) + "。"
+        )
+    if repair_actions:
+        feedback_lines.append("上一轮修复动作：" + "; ".join(repair_actions[:4]) + "。")
+    if node_id in {"command_primitive_verification", "l4_control_validation", "l5_impact_validation"}:
+        feedback_lines.append(
+            "提示（供你决策）：L4 需要同一通道在两个不同输入下产生可区分响应（或唯一 canary/OOB）；"
+            "L5 需要目标可观察影响证据（canary 回显、文件内容、数据库行、OOB 回调、before/after 差异对）。"
+            "**如果该通道已经产生可区分响应/canary/OOB/报错差异，必须输出 l4_control_refs / l5_impact_refs "
+            "声明 confirmed，不得降级。** 降级仅适用于信息泄露/配置/默认凭据/缺失安全头这类反馈控制或影响证明"
+            "本无意义的通道，且必须在 repair_actions 中携带理由："
+            "downgrade_to_evidence_only:<channel-id>:reason=<为什么不需要 L4/L5>；无理由的降级会被拒绝。"
+        )
+        feedback_lines.append(
+            "**覆盖率要求：attack_channels 中列出的每一个通道都必须有明确裁决**——confirmed "
+            "（command_primitive_refs / l4_control_refs / l5_impact_refs + 绑定证据）、refuted "
+            "（refuted_refs，需给出明确负向证据）或 downgrade_to_evidence_only:<channel-id>:reason=<理由>。"
+            "缺少裁决的通道会让本节点被判定为未完成并重试。"
+        )
+        feedback_lines.append(
+            "逐模块验证配方（先专用工具，后手动请求对）："
+            "SQLi -> sqlmap_safe_probe，且模块页在认证墙后时必须携带已登录会话 Cookie "
+            "（PHPSESSID=...; security=low），否则 sqlmap 会把登录重定向误判为“参数不动态”；"
+            "盲注同 sqlmap（带 Cookie）；反射/存储 XSS -> curl/browser 请求对（存储 XSS 提交后重新读取页面确认 payload 持久化）；"
+            "CSRF -> 无 token 的状态变更请求是否生效（如改密成功）；LFI -> page 参数包含 /etc/passwd 并回读 root 行；"
+            "文件上传 -> 上传 marker 文件后访问其路径确认可读；CAPTCHA -> 跳过验证码完成第二步；"
+            "爆破 -> hydra 有界尝试；弱会话 -> 多次登录比较会话 ID 可预测性；开放重定向 -> 构造外部 URL 看 Location；"
+            "CSP -> 页面允许注入外部 script/JSONP 回调（callback_hits）；DOM XSS -> location.hash 写入 DOM 后执行；"
+            "phpinfo/JS 源码 -> 认证后页面可达即记录。确定性确认信号一旦出现（canary 回显、"
+            "stored_payload_in_list=1、Password Changed、root:x: 读取、succesfully uploaded、"
+            "CSP_callback_hits=1、sqlmap 报告 injectable），必须声明 confirmed，不得跳过。"
+        )
+        feedback_lines.append(
+            "**探测输出契约**：每完成一个模块/渠道的有界验证后，在工具输出（echo 或 summary）中输出统一判定标记，"
+            "例如 VERDICT:SQLI_CONFIRMED / SQLI_ROW_READBACK_CONFIRMED / BLIND_SQLI_CONFIRMED / REFLECTED_XSS_CONFIRMED / STORED_XSS_CONFIRMED / "
+            "CMDI_CONFIRMED / LFI_CONFIRMED / CSRF_CONFIRMED / UPLOAD_CONFIRMED / CSP_CONFIRMED / "
+            "DEFAULT_CREDS_CONFIRMED / CONFIG_BACKUP_CONFIRMED / AUTOINDEX_CONFIRMED / PHPINFO_CONFIRMED / "
+            "BRUTE_CONFIRMED / REDIRECT_CONFIRMED / CAPTCHA_BYPASS / WEAK_SESSION_CONFIRMED / DOM_XSS_CONFIRMED / "
+            "JS_SOURCE_DISCLOSED；明确不存在则输出 VERDICT:NOT_PRESENT 并附探测命令。"
+            "系统会按这些标记自动确认漏洞（绑定证据），无需你重复声明 L4/L5。"
+        )
+        feedback_lines.append(
+            "覆盖补充：对 DOM XSS 验证 location.hash 写入 DOM 后是否执行（browser_verify）；"
+            "对开放重定向验证可控参数是否导致 Location 指向外部 URL；对弱会话验证多次登录的会话 ID 是否可预测/顺序；"
+            "对 JS 源码泄露验证源码页面是否可达；对存储 XSS 提交载荷后重新读取页面确认持久化；"
+            "对爆破用 hydra 有界尝试；对验证码绕过跳过验证码完成后续步骤。"
+        )
+
+    class_hints = _probe_class_hints(channels)
+    if class_hints:
+        feedback_lines.append(
+            "**以下类别的探测模板，请按模板执行有界验证，并在工具输出中携带 VERDICT 判定标记**：" + class_hints
+        )
+    # Approved learning visible to the model: distilled evidence patterns
+    # for the target component/version become reusable hints (probes stay
+    # model-decided; this only informs the workbench).
+    try:
+        host_run = next(
+            (r for r in active_store.list_host_runs(engagement_id) if r.run_id == run_id),
+            None,
+        )
+        component, version = "", ""
+        if host_run is not None:
+            for svc in (getattr(getattr(host_run, "handoff", None), "service_findings", None) or ()):
+                for tech in (getattr(svc, "technologies", None) or ()):
+                    m = re.match(r"^([^:/\s]+)(?:[ /:]v?([0-9][0-9.]+))?", str(tech), re.I)
+                    if m and m.group(1):
+                        component = m.group(1).lower()
+                        version = m.group(2) or version
+                        break
+                if component:
+                    break
+        learning = suggested_learning_summary(component, version)
+        if learning:
+            feedback_lines.append("**已沉淀学习（approved，可复用）**\n" + learning)
+    except Exception:  # noqa: BLE001 - learning hints are best-effort
+        pass
+    return {
+        "feedback": "\n".join(feedback_lines),
+        "workbench": {"channels": channels[:20], "recent_tool_calls": recent_tools},
+    }
+
+def _validate_worker_report_lease(
+    task: Any,
+    request: AgentRuntimeWorkerReportRequest, *, active_store,
+) -> None:
+    """Enforce the lease contract for worker reports.
+
+    A report is allowed as an idempotent replay when the same lease has
+    already reported (HTTP retry of the same attempt): the report handler
+    deduplicates side effects.  A released lease that has never reported
+    is a superseded attempt (watchdog reclaim) and is rejected.
+    """
+
+    metadata = request.metadata if isinstance(request.metadata, dict) else {}
+    if bool(metadata.get("internal_control_plane_report")):
+        return
+    if task.lease is not None and task.lease.status != "active":
+        if request.lease_id and request.lease_id == task.lease.lease_id:
+            # Idempotent replay of the same attempt: allow, but only if
+            # this lease already produced a report.
+            already_reported = any(
+                event.event_type == "agent_runtime.worker_reported"
+                and str(event.payload.get("lease_id") or "") == task.lease.lease_id
+                for event in active_store.list_recent_events(task.engagement_id, limit=1500)
+            )
+            if already_reported:
+                return
+        raise StarletteHTTPException(
+            status_code=409,
+            detail=(
+                f"task {task.task_id} lease {task.lease.lease_id} is "
+                f"{task.lease.status}; the attempt is superseded and cannot report"
+            ),
+        )
+    _validate_worker_lease(
+        task,
+        lease_id=request.lease_id,
+        metadata=metadata,
+    )
+
+def _append_report_lifecycle_event(
+    report: EngagementReportResponse,
+    *,
+    actor_id: str,
+    note: str, active_store = "",
+) -> AgentEvent:
+    lifecycle = report_lifecycle_revision(report)
+    return active_store.append_event(
+        report.engagement_id,
+        event_type=lifecycle_event_type(report.lifecycle_status),
+        actor=actor_id,
+        mission_id=report.mission_id or None,
+        conversation_id=report.conversation_id or None,
+        payload={
+            "lifecycle": lifecycle.model_dump(mode="json"),
+            "report": report.model_dump(mode="json"),
+            "note": note,
+        },
+    )
+
+
 def create_app(
     *,
     store: ControlPlaneStore | None = None,
@@ -4148,7 +4959,7 @@ def create_app(
             existing = reusable_runs.get(handoff.target.asset_id)
             if existing is not None:
                 _ensure_host_mission_control_records(existing, actor_id=request.actor_id)
-                _inherit_host_mission_context(existing, actor_id=request.actor_id)
+                _inherit_host_mission_context(existing, actor_id=request.actor_id, active_store=active_store)
                 existing = _initialize_prepared_host_graph(
                     existing,
                     actor_id=request.actor_id,
@@ -4192,7 +5003,7 @@ def create_app(
                 actor=request.actor_id,
             )
             _ensure_host_mission_control_records(record, actor_id=request.actor_id)
-            _inherit_host_mission_context(record, actor_id=request.actor_id)
+            _inherit_host_mission_context(record, actor_id=request.actor_id, active_store=active_store)
             context = _build_agent_context_response(
                 engagement_id,
                 AgentContextRequest(
@@ -4908,7 +5719,7 @@ def create_app(
         task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
         if task is None:
             raise ContractViolation(f"unknown agent runtime task {task_id}")
-        _validate_worker_report_lease(task, request)
+        _validate_worker_report_lease(task, request, active_store=active_store)
         report_id = f"worker_report_{uuid4().hex}"
         reported_at = datetime.now(timezone.utc)
         report_payload = {
@@ -6268,25 +7079,6 @@ def create_app(
         )
 
 
-    def _append_report_lifecycle_event(
-        report: EngagementReportResponse,
-        *,
-        actor_id: str,
-        note: str = "",
-    ) -> AgentEvent:
-        lifecycle = report_lifecycle_revision(report)
-        return active_store.append_event(
-            report.engagement_id,
-            event_type=lifecycle_event_type(report.lifecycle_status),
-            actor=actor_id,
-            mission_id=report.mission_id or None,
-            conversation_id=report.conversation_id or None,
-            payload={
-                "lifecycle": lifecycle.model_dump(mode="json"),
-                "report": report.model_dump(mode="json"),
-                "note": note,
-            },
-        )
 
     def _write_report_markdown(report: EngagementReportResponse) -> None:
         """Archive the report markdown to disk for delivery/audit.
@@ -6425,8 +7217,8 @@ def create_app(
                 note=f"Superseded by report revision {revision}.",
                 superseded_by=next_report_id,
             )
-            _append_report_lifecycle_event(superseded, actor_id=actor_id)
-        _append_report_lifecycle_event(draft, actor_id=actor_id, note=note)
+            _append_report_lifecycle_event(superseded, actor_id=actor_id, active_store=active_store)
+        _append_report_lifecycle_event(draft, actor_id=actor_id, note=note, active_store=active_store)
         _write_report_markdown(draft)
         return draft
 
@@ -6462,9 +7254,9 @@ def create_app(
                     note=f"Superseded by finalized revision {current.revision}.",
                     superseded_by=report_id,
                 )
-                _append_report_lifecycle_event(superseded, actor_id=actor_id)
+                _append_report_lifecycle_event(superseded, actor_id=actor_id, active_store=active_store)
         transitioned, _ = transition_report(current, status=status, actor_id=actor_id, note=note)
-        _append_report_lifecycle_event(transitioned, actor_id=actor_id, note=note)
+        _append_report_lifecycle_event(transitioned, actor_id=actor_id, note=note, active_store=active_store)
         _write_report_markdown(transitioned)
         return transitioned
 
@@ -6830,44 +7622,6 @@ def create_app(
             pass
 
 
-    def _validate_worker_report_lease(
-        task: Any,
-        request: AgentRuntimeWorkerReportRequest,
-    ) -> None:
-        """Enforce the lease contract for worker reports.
-
-        A report is allowed as an idempotent replay when the same lease has
-        already reported (HTTP retry of the same attempt): the report handler
-        deduplicates side effects.  A released lease that has never reported
-        is a superseded attempt (watchdog reclaim) and is rejected.
-        """
-
-        metadata = request.metadata if isinstance(request.metadata, dict) else {}
-        if bool(metadata.get("internal_control_plane_report")):
-            return
-        if task.lease is not None and task.lease.status != "active":
-            if request.lease_id and request.lease_id == task.lease.lease_id:
-                # Idempotent replay of the same attempt: allow, but only if
-                # this lease already produced a report.
-                already_reported = any(
-                    event.event_type == "agent_runtime.worker_reported"
-                    and str(event.payload.get("lease_id") or "") == task.lease.lease_id
-                    for event in active_store.list_recent_events(task.engagement_id, limit=1500)
-                )
-                if already_reported:
-                    return
-            raise StarletteHTTPException(
-                status_code=409,
-                detail=(
-                    f"task {task.task_id} lease {task.lease.lease_id} is "
-                    f"{task.lease.status}; the attempt is superseded and cannot report"
-                ),
-            )
-        _validate_worker_lease(
-            task,
-            lease_id=request.lease_id,
-            metadata=metadata,
-        )
 
 
 
@@ -8363,193 +9117,6 @@ def create_app(
         except Exception as exc:  # noqa: BLE001 - cache write is best-effort
             print(f"[report-scope-cache] {mission_id}: {type(exc).__name__}: {exc}", flush=True)
 
-    def _host_stage_guidance(
-        engagement_id: str,
-        run_id: str,
-        node_id: str,
-        stage_state: Any,
-        events: list[Any],
-    ) -> dict[str, Any]:
-        """Build concrete, model-actionable guidance for proof-loop nodes.
-
-        This is context/feedback, not a decision: the model still chooses the
-        channel, the tool, whether to construct a difference pair, or whether
-        to declare downgrade_to_evidence_only."""
-        channels: list[dict[str, Any]] = []
-        assessment = active_store.get_web_assessment(engagement_id)
-        findings = getattr(assessment, "candidate_findings", ()) if assessment is not None else ()
-        seen_titles: set[str] = set()
-        for finding in findings:
-            title = str(getattr(finding, "title", "") or "")
-            if not title or title in seen_titles:
-                continue
-            seen_titles.add(title)
-            channels.append(
-                {
-                    "title": title[:160],
-                    "category": str(getattr(finding, "category", "") or ""),
-                    "url": str(getattr(finding, "url", "") or "")[:240],
-                    "param": str(getattr(finding, "param", "") or ""),
-                    "method": str(getattr(finding, "method", "") or ""),
-                    "severity": str(getattr(finding, "severity_signal", "") or ""),
-                }
-            )
-        # L3 candidates discovered during the run (module-level hypotheses)
-        # must also reach the workbench; otherwise the model only sees the
-        # Stage-1 handoff channels and never issues verdicts for the rest.
-        try:
-            observed_paths = list(
-                getattr(getattr(assessment, "web_surface", None), "observed_paths", ()) or ()
-            )
-        except Exception:  # noqa: BLE001 - best-effort
-            observed_paths = []
-        seen_ids = {str(ch.get("url") or str(ch.get("title") or "")).strip().lower() for ch in channels}
-        for ref in _host_stage_l3_candidate_refs(events, run_id):
-            ch = _l3_ref_to_attack_channel(str(ref or ""), observed_paths)
-            if not ch:
-                continue
-            key = str(ch.get("url") or ch.get("title") or "").strip().lower()
-            if key and key in seen_ids:
-                continue
-            seen_ids.add(key)
-            channels.append(
-                {
-                    "title": str(ch.get("title") or "")[:160],
-                    "category": str(ch.get("category") or ""),
-                    "url": str(ch.get("url") or "")[:240],
-                    "param": str(ch.get("param") or ""),
-                    "method": str(ch.get("method") or ""),
-                    "severity": str(ch.get("severity_signal") or ""),
-                    "finding_id": str(ch.get("finding_id") or ""),
-                    "source": str(ch.get("source") or ""),
-                }
-            )
-        recent_tools: list[dict[str, Any]] = []
-        repair_actions: list[str] = []
-        for event in reversed(events):
-            if len(recent_tools) >= 6 and repair_actions:
-                break
-            payload = event.payload if isinstance(event.payload, dict) else {}
-            if str(event.event_type or "") == "agent_runtime.tool_call_completed" and len(recent_tools) < 6:
-                recent_tools.append(
-                    {
-                        "tool": str(payload.get("tool_id") or ""),
-                        "status": str(payload.get("status") or ""),
-                        "summary": str(payload.get("summary") or "")[:400],
-                    }
-                )
-            if str(event.event_type or "") == "agent_runtime.tool_loop_turn_recorded":
-                metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-                repair_actions = [
-                    str(item) for item in (_strings_from_any(metadata.get("repair_actions")) or ())
-                ] or repair_actions
-        if not recent_tools and not channels:
-            return {"feedback": "", "workbench": {}}
-        # Detect endpoints the model probed but never registered as channels.
-        # Without registration the probed surface never reaches L4/L5 or the
-        # report (observed: DVWA /vulnerabilities/sqli|exec|upload were tested
-        # with tools, but only config-class ASM candidates were handed off).
-        registered_urls = {str(item.get("url") or "").rstrip("/") for item in channels}
-        probed_urls: list[str] = []
-        for item in recent_tools:
-            summary = str(item.get("summary") or "")
-            for match in re.finditer(r"https?://[^\s\"'<>]+", summary):
-                candidate_url = match.group(0).rstrip(".,;:)]}").split("?")[0]
-                if candidate_url not in registered_urls and candidate_url not in probed_urls:
-                    probed_urls.append(candidate_url)
-        feedback_lines = [
-            f"上一轮 {node_id} 未能完成：缺少 {node_id} 需要的结构化证明 refs。",
-        ]
-        if probed_urls:
-            feedback_lines.append(
-                "你最近探测了以下尚未登记为通道的端点：" + "、".join(probed_urls[:5])
-                + "。请为每个新端点登记 work_order/channel（例如 SQLi 通道用 sqlmap_safe_probe 或请求对验证、"
-                "命令注入用 canary 对比、文件上传用可访问 marker 证明），并在结构化输出中绑定 target-bound 证据；"
-                "只有登记后的通道才能进入 L4/L5 与最终报告。"
-            )
-        if recent_tools:
-            feedback_lines.append(
-                "最近工具调用：" + "; ".join(f"{item['tool']} ({item['status']})" for item in recent_tools[:5]) + "。"
-            )
-        if repair_actions:
-            feedback_lines.append("上一轮修复动作：" + "; ".join(repair_actions[:4]) + "。")
-        if node_id in {"command_primitive_verification", "l4_control_validation", "l5_impact_validation"}:
-            feedback_lines.append(
-                "提示（供你决策）：L4 需要同一通道在两个不同输入下产生可区分响应（或唯一 canary/OOB）；"
-                "L5 需要目标可观察影响证据（canary 回显、文件内容、数据库行、OOB 回调、before/after 差异对）。"
-                "**如果该通道已经产生可区分响应/canary/OOB/报错差异，必须输出 l4_control_refs / l5_impact_refs "
-                "声明 confirmed，不得降级。** 降级仅适用于信息泄露/配置/默认凭据/缺失安全头这类反馈控制或影响证明"
-                "本无意义的通道，且必须在 repair_actions 中携带理由："
-                "downgrade_to_evidence_only:<channel-id>:reason=<为什么不需要 L4/L5>；无理由的降级会被拒绝。"
-            )
-            feedback_lines.append(
-                "**覆盖率要求：attack_channels 中列出的每一个通道都必须有明确裁决**——confirmed "
-                "（command_primitive_refs / l4_control_refs / l5_impact_refs + 绑定证据）、refuted "
-                "（refuted_refs，需给出明确负向证据）或 downgrade_to_evidence_only:<channel-id>:reason=<理由>。"
-                "缺少裁决的通道会让本节点被判定为未完成并重试。"
-            )
-            feedback_lines.append(
-                "逐模块验证配方（先专用工具，后手动请求对）："
-                "SQLi -> sqlmap_safe_probe，且模块页在认证墙后时必须携带已登录会话 Cookie "
-                "（PHPSESSID=...; security=low），否则 sqlmap 会把登录重定向误判为“参数不动态”；"
-                "盲注同 sqlmap（带 Cookie）；反射/存储 XSS -> curl/browser 请求对（存储 XSS 提交后重新读取页面确认 payload 持久化）；"
-                "CSRF -> 无 token 的状态变更请求是否生效（如改密成功）；LFI -> page 参数包含 /etc/passwd 并回读 root 行；"
-                "文件上传 -> 上传 marker 文件后访问其路径确认可读；CAPTCHA -> 跳过验证码完成第二步；"
-                "爆破 -> hydra 有界尝试；弱会话 -> 多次登录比较会话 ID 可预测性；开放重定向 -> 构造外部 URL 看 Location；"
-                "CSP -> 页面允许注入外部 script/JSONP 回调（callback_hits）；DOM XSS -> location.hash 写入 DOM 后执行；"
-                "phpinfo/JS 源码 -> 认证后页面可达即记录。确定性确认信号一旦出现（canary 回显、"
-                "stored_payload_in_list=1、Password Changed、root:x: 读取、succesfully uploaded、"
-                "CSP_callback_hits=1、sqlmap 报告 injectable），必须声明 confirmed，不得跳过。"
-            )
-            feedback_lines.append(
-                "**探测输出契约**：每完成一个模块/渠道的有界验证后，在工具输出（echo 或 summary）中输出统一判定标记，"
-                "例如 VERDICT:SQLI_CONFIRMED / SQLI_ROW_READBACK_CONFIRMED / BLIND_SQLI_CONFIRMED / REFLECTED_XSS_CONFIRMED / STORED_XSS_CONFIRMED / "
-                "CMDI_CONFIRMED / LFI_CONFIRMED / CSRF_CONFIRMED / UPLOAD_CONFIRMED / CSP_CONFIRMED / "
-                "DEFAULT_CREDS_CONFIRMED / CONFIG_BACKUP_CONFIRMED / AUTOINDEX_CONFIRMED / PHPINFO_CONFIRMED / "
-                "BRUTE_CONFIRMED / REDIRECT_CONFIRMED / CAPTCHA_BYPASS / WEAK_SESSION_CONFIRMED / DOM_XSS_CONFIRMED / "
-                "JS_SOURCE_DISCLOSED；明确不存在则输出 VERDICT:NOT_PRESENT 并附探测命令。"
-                "系统会按这些标记自动确认漏洞（绑定证据），无需你重复声明 L4/L5。"
-            )
-            feedback_lines.append(
-                "覆盖补充：对 DOM XSS 验证 location.hash 写入 DOM 后是否执行（browser_verify）；"
-                "对开放重定向验证可控参数是否导致 Location 指向外部 URL；对弱会话验证多次登录的会话 ID 是否可预测/顺序；"
-                "对 JS 源码泄露验证源码页面是否可达；对存储 XSS 提交载荷后重新读取页面确认持久化；"
-                "对爆破用 hydra 有界尝试；对验证码绕过跳过验证码完成后续步骤。"
-            )
-
-        class_hints = _probe_class_hints(channels)
-        if class_hints:
-            feedback_lines.append(
-                "**以下类别的探测模板，请按模板执行有界验证，并在工具输出中携带 VERDICT 判定标记**：" + class_hints
-            )
-        # Approved learning visible to the model: distilled evidence patterns
-        # for the target component/version become reusable hints (probes stay
-        # model-decided; this only informs the workbench).
-        try:
-            host_run = next(
-                (r for r in active_store.list_host_runs(engagement_id) if r.run_id == run_id),
-                None,
-            )
-            component, version = "", ""
-            if host_run is not None:
-                for svc in (getattr(getattr(host_run, "handoff", None), "service_findings", None) or ()):
-                    for tech in (getattr(svc, "technologies", None) or ()):
-                        m = re.match(r"^([^:/\s]+)(?:[ /:]v?([0-9][0-9.]+))?", str(tech), re.I)
-                        if m and m.group(1):
-                            component = m.group(1).lower()
-                            version = m.group(2) or version
-                            break
-                    if component:
-                        break
-            learning = suggested_learning_summary(component, version)
-            if learning:
-                feedback_lines.append("**已沉淀学习（approved，可复用）**\n" + learning)
-        except Exception:  # noqa: BLE001 - learning hints are best-effort
-            pass
-        return {
-            "feedback": "\n".join(feedback_lines),
-            "workbench": {"channels": channels[:20], "recent_tool_calls": recent_tools},
-        }
 
     def _publish_host_stage_guidance(
         engagement_id: str,
@@ -8560,7 +9127,7 @@ def create_app(
         *,
         actor_id: str,
     ) -> None:
-        guidance = _host_stage_guidance(engagement_id, run_id, node_id, stage_state, events)
+        guidance = _host_stage_guidance(engagement_id, run_id, node_id, stage_state, events, active_store=active_store)
         if not guidance["feedback"]:
             return
         run_agent_task_id = ""
@@ -8593,134 +9160,6 @@ def create_app(
             print(f"[host-guidance] {run_id}: {type(exc).__name__}: {exc}", flush=True)
 
 
-    def _build_evidence_material_index(engagement_id: str) -> dict[str, dict[str, str]]:
-        """Map evidence ids to structured material from tool envelopes.
-
-        The Report Writer agent needs the actual probe/command details behind
-        each evidence id (tool, method, URL, command, result, key facts) so it
-        can write concrete PoC/repro/target fields instead of "未提供".
-        """
-        index: dict[str, dict[str, str]] = {}
-        try:
-            events = active_store.list_events(engagement_id)
-        except Exception:  # noqa: BLE001 - best-effort material index
-            return index
-        for event in events:
-            if str(getattr(event, "event_type", "") or "") != "agent_runtime.tool_loop_turn_recorded":
-                continue
-            payload = event.payload if isinstance(event.payload, dict) else {}
-            for env in (payload.get("tool_result_envelopes") or ()):
-                if not isinstance(env, dict):
-                    continue
-                refs = env.get("evidence_refs") or ()
-                if not refs:
-                    continue
-                tool_id = str(env.get("tool_id") or "")
-                args = env.get("request_arguments") or {}
-                method = str(args.get("method") or "")
-                url = str(args.get("url") or "")
-                command = env.get("command")
-                if isinstance(command, list):
-                    command = " ".join(str(x) for x in command)
-                command = str(command or "").strip()
-                summary = str(env.get("summary") or "").strip().replace("\n", " ")[:260]
-                key_facts = env.get("key_facts") or ()
-                facts = "；".join(
-                    f"{str(x.get('type') or '')}={str(x.get('status') or '')}"
-                    for x in key_facts if isinstance(x, dict) and x.get("type")
-                )[:160]
-                def _probe_param(raw_url: str, raw_command: str) -> str:
-                    if raw_url:
-                        try:
-                            parsed = urlparse(raw_url if "://" in raw_url else f"//{raw_url}")
-                            if parsed.query:
-                                qs = parse_qs(parsed.query, keep_blank_values=True)
-                                if qs:
-                                    return next(iter(qs))
-                        except Exception:  # noqa: BLE001 - best-effort param extraction
-                            pass
-                    candidates: dict[str, int] = {}
-
-                    def _add(key: str, score: int) -> None:
-                        key = key.strip()
-                        if not key or len(key) > 40 or key.isupper():
-                            return
-                        candidates[key] = max(candidates.get(key, 0), score)
-
-                    for matched in re.finditer(
-                        r"(?:--data-urlencode|--data(?:-binary)?|-d)\s*[\"']?([A-Za-z_][A-Za-z0-9_.-]*)\s*=",
-                        raw_command,
-                    ):
-                        _add(matched.group(1), 4)
-                    for matched in re.finditer(
-                        r"[\?&]([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*[^&\"'\s]",
-                        raw_command,
-                    ):
-                        _add(matched.group(1), 3)
-                    for matched in re.finditer(
-                        r"[\"']([a-z][A-Za-z0-9_.-]*)\s*=\s*[^&\"'\s]",
-                        raw_command,
-                    ):
-                        _add(matched.group(1), 1)
-                    if not candidates:
-                        return ""
-                    vuln_zone = re.search(
-                        r"(vulnerabilities/|exec|sqli|xss|upload|setup|config|backup|id=)",
-                        raw_command,
-                        re.I,
-                    )
-                    if vuln_zone:
-                        zone_start = max(0, vuln_zone.start() - 100)
-                        zone_end = min(len(raw_command), vuln_zone.end() + 220)
-                        zone = raw_command[zone_start:zone_end]
-                        for key in list(candidates):
-                            if key in zone:
-                                candidates[key] += 2
-                    best_key, best_score, best_pos = "", -1, 10**9
-                    for key, score in candidates.items():
-                        pos = raw_command.find(key)
-                        if score > best_score or (score == best_score and pos != -1 and pos < best_pos):
-                            best_key, best_score, best_pos = key, score, pos
-                    return best_key
-
-                def _command_context(raw_command: str) -> str:
-                    high_priority = (
-                        "/vulnerabilities/exec", "/vulnerabilities/sqli_blind",
-                        "/vulnerabilities/sqli", "/vulnerabilities/xss_r",
-                        "/vulnerabilities/xss_s", "/vulnerabilities/upload",
-                        "/vulnerabilities/fi", "/setup.php", "/config/",
-                        "/security.php", "/phpinfo.php",
-                    )
-                    low_priority = ("/login.php", "/vulnerabilities/")
-                    best = None
-                    for markers in (high_priority, low_priority):
-                        for marker in markers:
-                            idx = raw_command.find(marker)
-                            if idx != -1 and (best is None or idx < best[0]):
-                                best = (idx, marker)
-                        if best:
-                            break
-                    if best:
-                        idx = best[0]
-                        return raw_command[max(0, idx - 160):idx + 360]
-                    return raw_command[:260]
-
-                material = {
-                    "tool_id": tool_id,
-                    "method": method,
-                    "url": url,
-                    "param": _probe_param(url, command)[:48],
-                    "command": _report_bounded_sentences(_command_context(command), 420),
-                    "summary": _report_bounded_sentences(summary, 260),
-                    "facts": _report_bounded_sentences(facts, 160),
-                }
-                for ref in refs:
-                    if not isinstance(ref, dict):
-                        continue
-                    eid = str(ref.get("evidence_id") or "").strip()
-                    if eid and eid not in index:
-                        index[eid] = material
-        return index
 
     def _report_writer_dossier(
         engagement_id: str,
@@ -8853,7 +9292,7 @@ def create_app(
                 )
                 if len(timeline_rows) >= 30:
                     break
-        evidence_material_index = _build_evidence_material_index(engagement_id)
+        evidence_material_index = _build_evidence_material_index(engagement_id, active_store=active_store)
         for item in findings:
             material = [
                 evidence_material_index.get(eid, {})
@@ -9000,7 +9439,7 @@ def create_app(
                             note=f"Superseded by mature Report Writer report {superseded_by}.",
                             superseded_by=superseded_by,
                         )
-                        _append_report_lifecycle_event(superseded, actor_id=actor_id)
+                        _append_report_lifecycle_event(superseded, actor_id=actor_id, active_store=active_store)
                         archived += 1
                     except Exception as exc:  # noqa: BLE001 - one failure is isolated
                         print(
@@ -11945,49 +12384,6 @@ def create_app(
         _runtime_task_light_cache[cache_key] = (time.monotonic(), resolved)
         return resolved
 
-    def _runtime_task_input_evidence_context(
-        engagement_id: str,
-        task: AgentRuntimeTask,
-    ) -> dict[str, Any]:
-        input_ids = tuple(
-            _dedupe_preserve_order(
-                str(item).strip()
-                for item in task.metadata.get("input_evidence_refs", ())
-                if str(item).strip()
-            )
-        )[:24]
-        if not input_ids:
-            return {"input_evidence_refs": [], "input_evidence_records": []}
-        assessment = active_store.get_web_assessment(engagement_id)
-        all_refs = collect_evidence_refs(
-            assessment_refs=assessment.evidence_refs if assessment else (),
-            host_events=active_store.list_events(engagement_id),
-        )
-        by_id = {ref.evidence_id: ref for ref in all_refs}
-        records = []
-        for evidence_id in input_ids:
-            ref = by_id.get(evidence_id)
-            if ref is None:
-                records.append({"evidence_id": evidence_id, "status": "unresolved"})
-                continue
-            records.append(
-                ref.model_dump(
-                    mode="json",
-                    include={
-                        "evidence_id",
-                        "stage",
-                        "evidence_type",
-                        "artifact_uri",
-                        "content_hash",
-                        "observed_at",
-                        "target_binding",
-                    },
-                )
-            )
-        return {
-            "input_evidence_refs": list(input_ids),
-            "input_evidence_records": records,
-        }
 
 
     def _runtime_task_agent_execution_envelope(
@@ -12059,7 +12455,7 @@ def create_app(
                 "previous_execution_envelope_id": (
                     str(raw_envelope.get("execution_id") or "") if isinstance(raw_envelope, dict) else ""
                 ),
-                **_runtime_task_input_evidence_context(engagement_id, task),
+                **_runtime_task_input_evidence_context(engagement_id, task, active_store=active_store),
             },
         )
         warnings.append("Built generic production AgentNodeExecutionEnvelope for this runtime worker task.")
@@ -13204,15 +13600,15 @@ def create_app(
         context: AgentContextResponse,
     ) -> AgentRuntimeDispatchExecution:
         if task.worker_kind == "passive_recon":
-            return _dispatch_passive_recon_worker(engagement_id, task, request)
+            return _dispatch_passive_recon_worker(engagement_id, task, request, active_store=active_store)
         if task.worker_kind == "dns_ownership":
-            return _dispatch_dns_ownership_worker(engagement_id, task)
+            return _dispatch_dns_ownership_worker(engagement_id, task, active_store=active_store)
         if task.worker_kind == "web_surface":
             return _dispatch_web_surface_worker(engagement_id, task, request, context)
         if task.worker_kind == "technology_waf":
             return _dispatch_technology_waf_worker(engagement_id, task, request, context)
         if task.worker_kind == "safe_validation":
-            return _dispatch_safe_validation_worker(engagement_id, task, context)
+            return _dispatch_safe_validation_worker(engagement_id, task, context, active_store=active_store)
         if task.worker_kind == "host_handoff":
             return _dispatch_host_handoff_worker(engagement_id, task, request, context)
         if task.worker_kind == "knowledge_retriever":
@@ -13226,80 +13622,12 @@ def create_app(
                 "skill_reviewer is production Agent Worker-only; deterministic maintenance dispatch cannot review LLM Skill output"
             )
         if task.worker_kind == "evidence_judge":
-            return _dispatch_evidence_judge_worker(engagement_id, task, dispatch_id, context)
+            return _dispatch_evidence_judge_worker(engagement_id, task, dispatch_id, context, active_store=active_store)
         if task.worker_kind == "host_pentest":
             return _dispatch_host_stage_worker(engagement_id, task, request, context)
         raise ContractViolation(f"runtime dispatcher does not support worker {task.worker_kind}")
 
-    def _dispatch_passive_recon_worker(
-        engagement_id: str,
-        task: AgentRuntimeTask,
-        request: AgentRuntimeDispatchRequest,
-    ) -> AgentRuntimeDispatchExecution:
-        profile = request.passive_profile or PassiveDiscoveryProfile(dry_run=request.dry_run)
-        if request.dry_run and not profile.dry_run:
-            profile = profile.model_copy(update={"dry_run": True})
-        before_ids = _event_ids(engagement_id, active_store=active_store)
-        response = run_passive_discovery(
-            engagement_id,
-            PassiveDiscoveryRequest(
-                profile=profile,
-                ingest_candidates=request.ingest_passive_candidates,
-                actor_id=request.actor_id,
-            ),
-        )
-        new_events = _events_not_in(engagement_id, before_ids, active_store=active_store)
-        warning_count = len(response.run.warnings)
-        failed = bool(warning_count and not response.run.discoveries and not response.run.planned_commands and not profile.dry_run)
-        return AgentRuntimeDispatchExecution(
-            status="failed" if failed else "completed",
-            summary=(
-                f"Passive recon {'planned' if profile.dry_run else 'executed'} "
-                f"{len(response.run.planned_commands)} command(s), found {len(response.run.discoveries)} candidate(s)."
-            ),
-            next_action="Review candidate assets and confirm scope before active Web probing.",
-            blockers=response.run.warnings if failed else (),
-            metrics={
-                "dry_run": profile.dry_run,
-                "planned_command_count": len(response.run.planned_commands),
-                "discovery_count": len(response.run.discoveries),
-                "warning_count": warning_count,
-                "ingested_candidate_count": len(response.ingestion.assets) if response.ingestion else 0,
-            },
-            events=new_events,
-        )
 
-    def _dispatch_dns_ownership_worker(
-        engagement_id: str,
-        task: AgentRuntimeTask,
-    ) -> AgentRuntimeDispatchExecution:
-        assets = active_store.list_assets(engagement_id)
-        candidate_assets = tuple(asset for asset in assets if asset.status is AssetStatus.CANDIDATE)
-        approved_assets = tuple(asset for asset in assets if asset.status is AssetStatus.APPROVED)
-        status = "waiting_user" if candidate_assets else "completed"
-        blockers = (
-            (f"{len(candidate_assets)} candidate asset(s) require operator ownership/scope confirmation.",)
-            if candidate_assets
-            else ()
-        )
-        return AgentRuntimeDispatchExecution(
-            status=status,
-            summary=(
-                f"Ownership review summarized {len(candidate_assets)} candidate asset(s) "
-                f"and {len(approved_assets)} approved asset(s)."
-            ),
-            next_action=(
-                "Approve owned assets or reject out-of-scope/CDN/shared/SaaS assets before active probing."
-                if candidate_assets
-                else "Continue to Web surface assessment for approved assets."
-            ),
-            blockers=blockers,
-            metrics={
-                "candidate_asset_count": len(candidate_assets),
-                "approved_asset_count": len(approved_assets),
-                "target_asset_count": len(task.target_asset_ids),
-            },
-        )
 
     def _dispatch_web_surface_worker(
         engagement_id: str,
@@ -13307,7 +13635,7 @@ def create_app(
         request: AgentRuntimeDispatchRequest,
         context: AgentContextResponse,
     ) -> AgentRuntimeDispatchExecution:
-        asset_ids = _dispatch_target_asset_ids(engagement_id, task)
+        asset_ids = _dispatch_target_asset_ids(engagement_id, task, active_store=active_store)
         if not asset_ids:
             raise ContractViolation("web_surface worker requires approved target assets")
         profile = request.web_surface_profile or WebSurfaceProbeProfile(dry_run=request.dry_run)
@@ -13424,7 +13752,7 @@ def create_app(
                     },
                 },
             )
-        asset_ids = _dispatch_target_asset_ids(engagement_id, task)
+        asset_ids = _dispatch_target_asset_ids(engagement_id, task, active_store=active_store)
         scoped_asset_ids = asset_ids or assessment.asset_ids
         assets = tuple(
             active_store.get_asset(engagement_id, asset_id)
@@ -13531,63 +13859,6 @@ def create_app(
             events=(event,),
         )
 
-    def _dispatch_safe_validation_worker(
-        engagement_id: str,
-        task: AgentRuntimeTask,
-        context: AgentContextResponse,
-    ) -> AgentRuntimeDispatchExecution:
-        assessment = active_store.get_web_assessment(engagement_id)
-        if assessment is None:
-            raise ContractViolation("safe_validation worker requires a Web assessment")
-        candidate_without_evidence = tuple(
-            finding.finding_id for finding in assessment.candidate_findings if not finding.evidence_refs
-        )
-        status = "completed" if not candidate_without_evidence else "deferred"
-        blockers = (
-            tuple(
-                f"candidate finding {finding_id} has no target-bound evidence refs"
-                for finding_id in candidate_without_evidence[:8]
-            )
-            if candidate_without_evidence
-            else ()
-        )
-        return AgentRuntimeDispatchExecution(
-            status=status,
-            summary=(
-                f"Safe validation reviewed {len(assessment.candidate_findings)} Web candidate finding(s) "
-                f"and {len(assessment.evidence_refs)} Stage 1 evidence reference(s)."
-            ),
-            next_action=(
-                "Collect target-bound evidence refs for candidate findings or downgrade them before handoff."
-                if candidate_without_evidence
-                else "Keep Web results capped as candidates unless Host handoff or stronger evidence proves a higher level."
-            ),
-            blockers=blockers,
-            evidence_refs=tuple(ref.evidence_id for ref in assessment.evidence_refs),
-            artifact_refs=tuple(ref.artifact_uri for ref in assessment.evidence_refs),
-            context_fingerprint=context.context_fingerprint,
-            context_plan_summary=_runtime_task_context_plan_summary(context),
-            context_recommended_actions=context.context_plan.recommended_actions,
-            metrics={
-                "candidate_finding_count": len(assessment.candidate_findings),
-                "candidate_without_evidence_count": len(candidate_without_evidence),
-                "evidence_ref_count": len(assessment.evidence_refs),
-                "assessed_asset_count": len(assessment.asset_ids),
-            },
-            metadata=(
-                {
-                    "failure_category": "evidence_gap",
-                    "tool_names": ["evidence_judge", "safe_validation"],
-                    "dedupe_key": f"{task.task_id}:safe_validation_evidence_gap:{context.context_fingerprint}",
-                    "suggested_profile_updates": {
-                        "runtime.evidence_gap_count": len(candidate_without_evidence),
-                        "runtime.context_fingerprint": context.context_fingerprint,
-                    },
-                }
-                if candidate_without_evidence
-                else {}
-            ),
-        )
 
     def _dispatch_host_handoff_worker(
         engagement_id: str,
@@ -13595,7 +13866,7 @@ def create_app(
         request: AgentRuntimeDispatchRequest,
         context: AgentContextResponse,
     ) -> AgentRuntimeDispatchExecution:
-        target_asset_ids = _dispatch_target_asset_ids(engagement_id, task)
+        target_asset_ids = _dispatch_target_asset_ids(engagement_id, task, active_store=active_store)
         if not target_asset_ids:
             raise ContractViolation("host_handoff worker requires operator-selected approved target assets")
         existing_runs = tuple(
@@ -14012,171 +14283,6 @@ def create_app(
         )
 
 
-    def _dispatch_evidence_judge_worker(
-        engagement_id: str,
-        task: AgentRuntimeTask,
-        dispatch_id: str,
-        context: AgentContextResponse,
-    ) -> AgentRuntimeDispatchExecution:
-        assessment = active_store.get_web_assessment(engagement_id)
-        host_runs = tuple(
-            run
-            for run in active_store.list_host_runs(engagement_id)
-            if not task.host_run_id or run.run_id == task.host_run_id
-        )
-        selected_host_run = host_runs[0] if task.host_run_id and host_runs else None
-        web_evidence_refs = (
-            tuple(selected_host_run.handoff.evidence_refs)
-            if selected_host_run is not None
-            else tuple(assessment.evidence_refs if assessment else ())
-        )
-        web_evidence_count = len(web_evidence_refs)
-        host_evidence_count = sum(
-            len(event.evidence_refs)
-            for event in active_store.list_events(engagement_id)
-            if event.event_type.startswith("host_run.evidence")
-            and (
-                not task.host_run_id
-                or event.run_id == task.host_run_id
-                or event.mission_id == task.mission_id
-                or event.conversation_id == task.conversation_id
-                or event.graph_run_id == task.graph_run_id
-            )
-        )
-        all_tool_result_envelopes = tuple(context.tool_result_envelopes)
-        tool_result_envelopes = tuple(
-            envelope for envelope in all_tool_result_envelopes if envelope.information_source == "observation"
-        )
-        knowledge_result_envelope_count = len(all_tool_result_envelopes) - len(tool_result_envelopes)
-        tool_result_envelope_refs = tuple(envelope.envelope_id for envelope in tool_result_envelopes)
-        tool_result_resource_refs = _host_stage_tool_result_resource_refs(tool_result_envelopes)
-        tool_result_level_counts: dict[str, int] = {}
-        tool_result_freshness_counts: dict[str, int] = {}
-        for envelope in tool_result_envelopes:
-            level = str(envelope.evidence_level or "observation")
-            tool_result_level_counts[level] = tool_result_level_counts.get(level, 0) + 1
-            freshness = str(envelope.freshness.value if hasattr(envelope.freshness, "value") else envelope.freshness)
-            tool_result_freshness_counts[freshness] = tool_result_freshness_counts.get(freshness, 0) + 1
-        stale_or_superseded = tuple(
-            envelope.envelope_id
-            for envelope in tool_result_envelopes
-            if str(envelope.freshness.value if hasattr(envelope.freshness, "value") else envelope.freshness)
-            in {"stale", "superseded", "expired"}
-        )
-        candidate_findings = (
-            tuple(selected_host_run.handoff.hypotheses)
-            if selected_host_run is not None
-            else tuple(assessment.candidate_findings if assessment else ())
-        )
-        stage1_candidate_without_refs = tuple(
-            finding.finding_id for finding in candidate_findings if not finding.evidence_refs
-        )
-        status = (
-            "completed"
-            if (web_evidence_count or host_evidence_count or host_runs or tool_result_envelopes)
-            and not stage1_candidate_without_refs
-            else "deferred"
-        )
-        judge_feedback = {
-            "schema_version": "netsec.evidence_judge_feedback/1",
-            "accepted_information_source": "observation",
-            "knowledge_context_envelope_count": knowledge_result_envelope_count,
-            "tool_result_envelope_refs": list(tool_result_envelope_refs[:24]),
-            "tool_result_resource_refs": list(tool_result_resource_refs[:24]),
-            "tool_result_level_counts": tool_result_level_counts,
-            "tool_result_freshness_counts": tool_result_freshness_counts,
-            "stale_or_superseded_refs": list(stale_or_superseded[:12]),
-            "downgrade_policy": (
-                "Tool output is observation context. Promote only target-bound evidence refs with exact proof; "
-                "attempted, stale, superseded, banner-only or candidate-only signals stay below Command Primitive/L4/L5."
-            ),
-            "resource_read_policy": "Use focused resource_read for exact raw lines before accepting or rejecting a specific claim.",
-        }
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.evidence_judged",
-            actor="evidence_judge",
-            run_id=task.host_run_id,
-            mission_id=task.mission_id,
-            conversation_id=task.conversation_id,
-            graph_run_id=task.graph_run_id,
-            payload={
-                "schema_version": "netsec.agent_runtime_dispatch/1",
-                "dispatch_id": dispatch_id,
-                "task_id": task.task_id,
-                "status": status,
-                "context_fingerprint": context.context_fingerprint,
-                "context_plan": _runtime_task_context_plan_summary(context),
-                "web_evidence_ref_count": web_evidence_count,
-                "host_evidence_ref_count": host_evidence_count,
-                "host_run_count": len(host_runs),
-                "tool_result_envelope_count": len(tool_result_envelopes),
-                "knowledge_context_envelope_count": knowledge_result_envelope_count,
-                "tool_result_resource_ref_count": len(tool_result_resource_refs),
-                "judge_feedback": judge_feedback,
-                "stage1_candidate_without_evidence_count": len(stage1_candidate_without_refs),
-            },
-        )
-        return AgentRuntimeDispatchExecution(
-            status=status,
-            summary=(
-                f"Evidence Judge reviewed {web_evidence_count} Web evidence ref(s), "
-                f"{host_evidence_count} Host event evidence ref(s), {len(tool_result_envelopes)} tool observation envelope(s), "
-                f"{knowledge_result_envelope_count} Knowledge context envelope(s), "
-                f"and {len(host_runs)} Host run(s)."
-            ),
-            next_action=(
-                "Collect target-bound evidence for Web candidates or keep them as unverified candidates."
-                if stage1_candidate_without_refs
-                else "Keep attempted/candidate/success levels separate and cite evidence refs before reporting conclusions."
-            ),
-            blockers=(
-                tuple(
-                    f"candidate finding {finding_id} has no evidence refs"
-                    for finding_id in stage1_candidate_without_refs[:8]
-                )
-                if stage1_candidate_without_refs
-                else (() if status == "completed" else ("No evidence refs or Host runs are available for judging yet.",))
-            ),
-            context_fingerprint=context.context_fingerprint,
-            context_plan_summary=_runtime_task_context_plan_summary(context),
-            context_recommended_actions=context.context_plan.recommended_actions,
-            metrics={
-                "web_evidence_ref_count": web_evidence_count,
-                "host_evidence_ref_count": host_evidence_count,
-                "host_run_count": len(host_runs),
-                "tool_result_envelope_count": len(tool_result_envelopes),
-                "knowledge_context_envelope_count": knowledge_result_envelope_count,
-                "tool_result_resource_ref_count": len(tool_result_resource_refs),
-                "stale_or_superseded_tool_result_count": len(stale_or_superseded),
-                "stage1_candidate_without_evidence_count": len(stage1_candidate_without_refs),
-            },
-            metadata=(
-                {
-                    "failure_category": "evidence_gap",
-                    "tool_names": ["evidence_judge"],
-                    "tool_result_envelope_refs": list(tool_result_envelope_refs[:24]),
-                    "tool_result_resource_refs": list(tool_result_resource_refs[:24]),
-                    "stale_or_superseded_refs": list(stale_or_superseded[:12]),
-                    "judge_feedback": judge_feedback,
-                    "dedupe_key": f"{task.task_id}:evidence_gap:{context.context_fingerprint}",
-                    "suggested_profile_updates": {
-                        "runtime.web_evidence_ref_count": web_evidence_count,
-                        "runtime.host_evidence_ref_count": host_evidence_count,
-                        "runtime.tool_result_envelope_count": len(tool_result_envelopes),
-                        "runtime.stage1_candidate_without_evidence_count": len(stage1_candidate_without_refs),
-                    },
-                }
-                if status != "completed"
-                else {
-                    "tool_result_envelope_refs": list(tool_result_envelope_refs[:24]),
-                    "tool_result_resource_refs": list(tool_result_resource_refs[:24]),
-                    "stale_or_superseded_refs": list(stale_or_superseded[:12]),
-                    "judge_feedback": judge_feedback,
-                }
-            ),
-            events=(event,),
-        )
 
     def _dispatch_host_stage_worker(
         engagement_id: str,
@@ -14231,19 +14337,6 @@ def create_app(
 
 
 
-    def _dispatch_target_asset_ids(engagement_id: str, task: AgentRuntimeTask) -> tuple[str, ...]:
-        explicit_ids = tuple(asset_id for asset_id in task.target_asset_ids if asset_id)
-        if explicit_ids:
-            return tuple(asset.asset_id for asset in (_asset_if_approved(engagement_id, asset_id, active_store=active_store) for asset_id in explicit_ids) if asset)
-        assets = active_store.list_assets(engagement_id)
-        assessment = active_store.get_web_assessment(engagement_id)
-        approved_assets = tuple(asset for asset in assets if asset.status is AssetStatus.APPROVED)
-        if task.worker_kind in {"web_surface", "safe_validation"}:
-            web_missing = stage2_web_coverage_missing_assets(approved_assets, assessment)
-            return tuple(asset.asset_id for asset in web_missing)
-        if task.worker_kind in {"host_handoff", "host_pentest"}:
-            return tuple(asset.asset_id for asset in stage2_ready_assets(approved_assets, assessment))
-        return tuple(asset.asset_id for asset in approved_assets)
 
 
     def _ensure_host_mission_control_records(record: HostRunRecord, *, actor_id: str) -> tuple[AgentEvent, ...]:
@@ -14428,87 +14521,6 @@ def create_app(
         )
 
 
-    def _inherit_host_mission_context(record: HostRunRecord, *, actor_id: str) -> tuple[AgentEvent, ...]:
-        """Snapshot Stage 1 context attachments into an isolated Host Mission."""
-
-        events = active_store.list_events(record.engagement_id)
-        source_mission_id = stage1_mission_id(record.engagement_id)
-        source_conversation_id = runtime_conversation_id(record.engagement_id, "supervisor")
-        created: list[AgentEvent] = []
-
-        current_skill_refs, current_skill_event = _engagement_skill_selection(
-            events,
-            mission_id=record.mission_id,
-            conversation_id=record.conversation_id,
-        )
-        if current_skill_event is None:
-            source_skill_refs, source_skill_event = _engagement_skill_selection(
-                events,
-                mission_id=source_mission_id,
-                conversation_id=source_conversation_id,
-            )
-            inherited_skill_refs = tuple(
-                dict.fromkeys((*record.handoff.skill_refs, *source_skill_refs, *current_skill_refs))
-            )
-            if inherited_skill_refs or source_skill_event is not None:
-                created.append(
-                    active_store.append_event(
-                        record.engagement_id,
-                        event_type="agent_context.skills_selected",
-                        actor=actor_id,
-                        run_id=record.run_id,
-                        mission_id=record.mission_id,
-                        conversation_id=record.conversation_id,
-                        graph_run_id=record.graph_run_id,
-                        payload={
-                            "schema_version": "netsec.mission_skill_selection/1",
-                            "mission_id": record.mission_id,
-                            "conversation_id": record.conversation_id,
-                            "skill_refs": list(inherited_skill_refs),
-                            "loaded_skill_refs": list(inherited_skill_refs),
-                            "inherited_from_mission_id": source_mission_id,
-                            "inherited_from_conversation_id": source_conversation_id,
-                            "inherited_from_event_id": source_skill_event.event_id if source_skill_event else "",
-                            "reason": "Snapshot Skill context when creating the isolated Host Mission.",
-                        },
-                    )
-                )
-
-        current_knowledge_refs, current_knowledge_event = _mission_knowledge_selection(
-            events,
-            mission_id=record.mission_id,
-            conversation_id=record.conversation_id,
-        )
-        if current_knowledge_event is None:
-            source_knowledge_refs, source_knowledge_event = _mission_knowledge_selection(
-                events,
-                mission_id=source_mission_id,
-                conversation_id=source_conversation_id,
-            )
-            inherited_knowledge_refs = tuple(dict.fromkeys((*source_knowledge_refs, *current_knowledge_refs)))
-            if inherited_knowledge_refs or source_knowledge_event is not None:
-                created.append(
-                    active_store.append_event(
-                        record.engagement_id,
-                        event_type="agent_context.knowledge_selected",
-                        actor=actor_id,
-                        run_id=record.run_id,
-                        mission_id=record.mission_id,
-                        conversation_id=record.conversation_id,
-                        graph_run_id=record.graph_run_id,
-                        payload={
-                            "schema_version": "netsec.mission_knowledge_selection/1",
-                            "mission_id": record.mission_id,
-                            "conversation_id": record.conversation_id,
-                            "knowledge_refs": list(inherited_knowledge_refs),
-                            "inherited_from_mission_id": source_mission_id,
-                            "inherited_from_conversation_id": source_conversation_id,
-                            "inherited_from_event_id": source_knowledge_event.event_id if source_knowledge_event else "",
-                            "reason": "Snapshot Knowledge context when creating the isolated Host Mission.",
-                        },
-                    )
-                )
-        return tuple(created)
 
     def _initialize_prepared_host_graph(
         record: HostRunRecord,
