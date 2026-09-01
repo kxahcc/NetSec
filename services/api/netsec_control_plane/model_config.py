@@ -1222,37 +1222,23 @@ def _local_no_key_provider(normalized_provider: str) -> bool:
 
 def _context_window_hint(model: str) -> int | None:
     normalized = str(model or "").lower()
-    # Family-aware hints first: modern cloud models have large windows and the
-    # model id itself usually does not encode the size (deepseek-v4-flash,
-    # claude-4-sonnet, gpt-4o, gemini-2.5-flash, qwen-plus, kimi-k2, glm-4.6).
-    if "deepseek" in normalized:
-        return 131_072
-    if "claude" in normalized:
-        return 200_000
-    if "gpt-5" in normalized or "gpt-4.1" in normalized or "gpt-4o" in normalized:
-        return 400_000 if "gpt-4.1" in normalized else 131_072
-    if "gemini" in normalized:
-        return 1_000_000
-    if "qwen" in normalized:
-        return 131_072
-    if "kimi" in normalized or "moonshot" in normalized:
-        return 131_072
-    if "glm" in normalized:
-        return 131_072
-    if "doubao" in normalized or "ark" in normalized:
-        return 256_000
-    if "1m" in normalized or "1000000" in normalized:
-        return 1_000_000
-    if "256k" in normalized or "250k" in normalized:
-        return 262_144
-    if "200k" in normalized:
-        return 200_000
-    if "128k" in normalized or "131072" in normalized:
-        return 131_072
-    if "64k" in normalized or "65536" in normalized:
-        return 65_536
-    if "32k" in normalized or "32768" in normalized:
-        return 32_768
+    if "gpt-4.1" in normalized:
+        return 400_000
+    rules = (
+        (("deepseek", "qwen", "kimi", "moonshot", "glm", "gpt-5", "gpt-4o"), 131_072),
+        (("claude",), 200_000),
+        (("gemini",), 1_000_000),
+        (("doubao", "ark"), 256_000),
+        (("1m", "1000000"), 1_000_000),
+        (("256k", "250k"), 262_144),
+        (("200k",), 200_000),
+        (("128k", "131072"), 131_072),
+        (("64k", "65536"), 65_536),
+        (("32k", "32768"), 32_768),
+    )
+    for tokens, window in rules:
+        if any(token in normalized for token in tokens):
+            return window
     return None
 
 

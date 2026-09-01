@@ -3922,22 +3922,20 @@ def _build_framework_context_assembly(
         return None
 
 def _agent_framework_node_for_phase(current_phase: str) -> str:
-    if current_phase == "scope_confirmation":
-        return "scope_confirmation"
-    if current_phase == "asset_review":
-        return "asset_review"
-    if current_phase in {"asset_discovery", "passive_discovery"}:
-        return "web_asset_discovery"
-    if current_phase in {"web_surface_assessment", "web_surface_coverage", "safe_validation"}:
-        return "web_surface_assessment"
-    if current_phase == "stage1_summary":
-        return "stage1_summary"
-    if current_phase in {"stage2_handoff", "host_run_start"}:
-        return "target_selection"
-    if current_phase in {"host_pentest_running", "host_run_review", "host_pentest"}:
-        return "host_pentest"
-    if current_phase in {"evidence_judge", "report"}:
-        return "evidence_judge" if current_phase == "evidence_judge" else "report_recovery"
+    phase_rules = (
+        ({"scope_confirmation"}, "scope_confirmation"),
+        ({"asset_review"}, "asset_review"),
+        ({"asset_discovery", "passive_discovery"}, "web_asset_discovery"),
+        ({"web_surface_assessment", "web_surface_coverage", "safe_validation"}, "web_surface_assessment"),
+        ({"stage1_summary"}, "stage1_summary"),
+        ({"stage2_handoff", "host_run_start"}, "target_selection"),
+        ({"host_pentest_running", "host_run_review", "host_pentest"}, "host_pentest"),
+        ({"evidence_judge"}, "evidence_judge"),
+        ({"report"}, "report_recovery"),
+    )
+    for phases, node in phase_rules:
+        if current_phase in phases:
+            return node
     return "operator_intake"
 
 def _framework_web_assessment_id(assessment: WebAssessmentRecord | None) -> str:
