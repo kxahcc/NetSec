@@ -3968,6 +3968,8 @@ def _host_stage_turn_cap(host_stage_node: str, default_cap: int) -> int:
 
     caps = {
         "host_context_bootstrap": 4,
+        "host_high_risk_gate": 4,
+        "host_checkpoint_resume": 4,
         "web_attack_channel_review": 4,
         "l1_service_recheck": 6,
         "l2_hypothesis_generation": 8,
