@@ -6662,6 +6662,129 @@ def _host_stage_execution_patch(
         "metadata": metadata,
     }
 
+
+def _append_host_stage_tool_loop_progress_event(
+    *,
+    engagement_id: str,
+    task: AgentRuntimeTask,
+    request: AgentToolLoopTurnRequest,
+    turn_id: str,
+    source_event_id: str, active_store
+) -> AgentEvent | None:
+    is_host_stage_task = (
+        task.metadata.get("source") == "host_stage_langgraph_materializer"
+        or bool(task.metadata.get("host_stage_run_agent"))
+    )
+    if not is_host_stage_task or not task.host_run_id:
+        return None
+    node_id = str(task.metadata.get("host_stage_node") or task.phase or "").strip()
+    if not node_id:
+        return None
+    progress = _host_stage_progress_from_tool_loop_turn(
+        task=task,
+        node_id=node_id,
+        request=request,
+        turn_id=turn_id,
+        source_event_id=source_event_id,
+    )
+    if not progress:
+        return None
+    return active_store.append_event(
+        engagement_id,
+        event_type="agent_runtime.host_stage_tool_loop_progress",
+        actor=request.actor_id,
+        run_id=task.host_run_id,
+        mission_id=task.mission_id,
+        conversation_id=task.conversation_id,
+        graph_run_id=task.graph_run_id,
+        payload=progress,
+    )
+
+
+def _resolve_model_owner(request: Request, explicit_owner: str | None = None, *, active_auth_backend, active_settings) -> str | None:
+    """Resolve which tenant scope owns a model-provider read/write.
+
+    Admin/system principals operate on the global scope (None) unless they
+    explicitly pass a tenant owner (used by embedded workers to resolve
+    the task owner's model routing); regular users always resolve to their
+    own scope and cannot read or write another tenant's model config.
+    """
+    owner, is_admin = _tenant_owner_from_request(request, active_auth_backend=active_auth_backend, active_settings=active_settings)
+    if explicit_owner and is_admin:
+        return str(explicit_owner).strip() or None
+    return None if is_admin else owner
+
+
+def _memory_item_or_raise(engagement_id: str, memory_id: str, *, active_knowledge_embedding_provider, active_store) -> Any:
+    snapshot = current_engagement_conversation_memory(
+        engagement_id,
+        ConversationMemoryQuery(max_items=200, include_deferred=True),
+        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
+        active_store=active_store,
+    )
+    source = next((item for item in snapshot.items if item.memory_id == memory_id), None)
+    if source is None:
+        raise ContractViolation(f"unknown conversation memory item {memory_id}")
+    return source
+
+
+def _task_conversation_id_for_agent(engagement_id: str, task_id: str, *, active_model_config_store, active_store) -> str | None:
+    task = next(
+        (
+            item
+            for item in current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store).tasks
+            if item.task_id == task_id
+        ),
+        None,
+    )
+    return (task.conversation_id or None) if task is not None else None
+
+
+def _runtime_reap_expired_leases_if_enabled(
+    *,
+    engagement_id: str,
+    actor_id: str,
+    enabled: bool,
+    reason: str, active_model_config_store, active_store
+) -> tuple[tuple[str, ...], tuple[AgentEvent, ...]]:
+    if not enabled:
+        return (), ()
+    snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store)
+    expired_task_ids, events = sweep_expired_task_leases(
+        engagement_id=engagement_id,
+        snapshot=snapshot,
+        actor_id=actor_id,
+        reason=reason or "worker pool auto-reaped expired runtime leases before dispatch",
+    )
+    appended: list[AgentEvent] = []
+    for event in events:
+        appended.append(
+            active_store.append_event(
+                engagement_id,
+                event_type=event.event_type,
+                actor=event.actor,
+                run_id=event.run_id,
+                payload={
+                    **(event.payload if isinstance(event.payload, dict) else {}),
+                    "auto_reaped_by_worker_pool": True,
+                },
+            )
+        )
+    if expired_task_ids:
+        appended.append(
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.worker_pool_expired_leases_reaped",
+                actor=actor_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_worker_pool/1",
+                    "expired_task_ids": list(expired_task_ids),
+                    "reason": reason,
+                },
+            )
+        )
+    return expired_task_ids, tuple(appended)
+
 def create_app(
     *,
     store: ControlPlaneStore | None = None,
@@ -9281,18 +9404,6 @@ def create_app(
     # bounded; a restart simply falls back to a fresh, deterministic replan.
 
 
-    def _resolve_model_owner(request: Request, explicit_owner: str | None = None) -> str | None:
-        """Resolve which tenant scope owns a model-provider read/write.
-
-        Admin/system principals operate on the global scope (None) unless they
-        explicitly pass a tenant owner (used by embedded workers to resolve
-        the task owner's model routing); regular users always resolve to their
-        own scope and cannot read or write another tenant's model config.
-        """
-        owner, is_admin = _tenant_owner_from_request(request, active_auth_backend=active_auth_backend, active_settings=active_settings)
-        if explicit_owner and is_admin:
-            return str(explicit_owner).strip() or None
-        return None if is_admin else owner
 
 
     operator_intake_plan_cache: dict[str, tuple[float, OperatorIntakePlan, dict[str, Any]]] = {}
@@ -9709,17 +9820,6 @@ def create_app(
 
 
 
-    def _memory_item_or_raise(engagement_id: str, memory_id: str) -> Any:
-        snapshot = current_engagement_conversation_memory(
-            engagement_id,
-            ConversationMemoryQuery(max_items=200, include_deferred=True),
-            active_knowledge_embedding_provider=active_knowledge_embedding_provider,
-            active_store=active_store,
-        )
-        source = next((item for item in snapshot.items if item.memory_id == memory_id), None)
-        if source is None:
-            raise ContractViolation(f"unknown conversation memory item {memory_id}")
-        return source
 
 
 
@@ -9993,16 +10093,6 @@ def create_app(
         return tuple(events)
 
 
-    def _task_conversation_id_for_agent(engagement_id: str, task_id: str) -> str | None:
-        task = next(
-            (
-                item
-                for item in current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store).tasks
-                if item.task_id == task_id
-            ),
-            None,
-        )
-        return (task.conversation_id or None) if task is not None else None
 
     def _process_web_agent_report(
         *,
@@ -13211,50 +13301,6 @@ def create_app(
             raise RuntimeError(f"unsupported worker-pool preflight path: {path}")
 
 
-    def _runtime_reap_expired_leases_if_enabled(
-        *,
-        engagement_id: str,
-        actor_id: str,
-        enabled: bool,
-        reason: str,
-    ) -> tuple[tuple[str, ...], tuple[AgentEvent, ...]]:
-        if not enabled:
-            return (), ()
-        snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store)
-        expired_task_ids, events = sweep_expired_task_leases(
-            engagement_id=engagement_id,
-            snapshot=snapshot,
-            actor_id=actor_id,
-            reason=reason or "worker pool auto-reaped expired runtime leases before dispatch",
-        )
-        appended: list[AgentEvent] = []
-        for event in events:
-            appended.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type=event.event_type,
-                    actor=event.actor,
-                    run_id=event.run_id,
-                    payload={
-                        **(event.payload if isinstance(event.payload, dict) else {}),
-                        "auto_reaped_by_worker_pool": True,
-                    },
-                )
-            )
-        if expired_task_ids:
-            appended.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.worker_pool_expired_leases_reaped",
-                    actor=actor_id,
-                    payload={
-                        "schema_version": "netsec.agent_runtime_worker_pool/1",
-                        "expired_task_ids": list(expired_task_ids),
-                        "reason": reason,
-                    },
-                )
-            )
-        return expired_task_ids, tuple(appended)
 
     def _runtime_worker_pool_status(engagement_id: str) -> AgentRuntimeWorkerPoolStatusResponse:
         events = active_store.list_events(engagement_id)
@@ -14138,47 +14184,11 @@ def create_app(
             task=task,
             request=request,
             turn_id=turn_id,
-            source_event_id=turn_event.event_id,
+            source_event_id=turn_event.event_id, active_store=active_store
         )
         return (turn_event, progress_event) if progress_event is not None else (turn_event,)
 
 
-    def _append_host_stage_tool_loop_progress_event(
-        *,
-        engagement_id: str,
-        task: AgentRuntimeTask,
-        request: AgentToolLoopTurnRequest,
-        turn_id: str,
-        source_event_id: str,
-    ) -> AgentEvent | None:
-        is_host_stage_task = (
-            task.metadata.get("source") == "host_stage_langgraph_materializer"
-            or bool(task.metadata.get("host_stage_run_agent"))
-        )
-        if not is_host_stage_task or not task.host_run_id:
-            return None
-        node_id = str(task.metadata.get("host_stage_node") or task.phase or "").strip()
-        if not node_id:
-            return None
-        progress = _host_stage_progress_from_tool_loop_turn(
-            task=task,
-            node_id=node_id,
-            request=request,
-            turn_id=turn_id,
-            source_event_id=source_event_id,
-        )
-        if not progress:
-            return None
-        return active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.host_stage_tool_loop_progress",
-            actor=request.actor_id,
-            run_id=task.host_run_id,
-            mission_id=task.mission_id,
-            conversation_id=task.conversation_id,
-            graph_run_id=task.graph_run_id,
-            payload=progress,
-        )
 
 
 
@@ -18592,7 +18602,7 @@ def create_app(
     )
     register_model_provider_routes(
         app,
-        _resolve_model_owner=_resolve_model_owner,
+        _resolve_model_owner=partial(_resolve_model_owner, active_auth_backend=active_auth_backend, active_settings=active_settings),
         _snapshot_config_before_change=partial(_snapshot_config_before_change, active_config_snapshot_store=active_config_snapshot_store),
         active_model_config_store=active_model_config_store,
     )
@@ -18725,7 +18735,7 @@ def create_app(
         _WorkerPoolPreflightInProcessClient=_WorkerPoolPreflightInProcessClient,
         _agent_tool_loop_turn_records=_agent_tool_loop_turn_records,
         _agent_worker_status_snapshot=_agent_worker_status_snapshot,
-        _append_host_stage_tool_loop_progress_event=_append_host_stage_tool_loop_progress_event,
+        _append_host_stage_tool_loop_progress_event=partial(_append_host_stage_tool_loop_progress_event, active_store=active_store),
         _apply_operator_intake_amendment=_apply_operator_intake_amendment,
         _apply_session_worker_pool_control=_apply_session_worker_pool_control,
         _bootstrap_passive_discovery=_bootstrap_passive_discovery,
@@ -18746,7 +18756,7 @@ def create_app(
         _push_runtime_entity_graph_candidates=partial(_push_runtime_entity_graph_candidates, active_knowledge_sql_store=active_knowledge_sql_store),
         _release_gate_blocked_tasks=_release_gate_blocked_tasks,
         _runtime_entities_from_report_metadata=_runtime_entities_from_report_metadata,
-        _runtime_reap_expired_leases_if_enabled=_runtime_reap_expired_leases_if_enabled,
+        _runtime_reap_expired_leases_if_enabled=partial(_runtime_reap_expired_leases_if_enabled, active_model_config_store=active_model_config_store, active_store=active_store),
         _runtime_session_by_id=_runtime_session_by_id,
         _runtime_session_cockpit_response=_runtime_session_cockpit_response,
         _runtime_session_fork_source_task=_runtime_session_fork_source_task,
@@ -18799,7 +18809,7 @@ def create_app(
         app,
         _agent_inbox_text=_agent_inbox_text,
         _deliver_agent_inbox=_deliver_agent_inbox,
-        _task_conversation_id_for_agent=_task_conversation_id_for_agent,
+        _task_conversation_id_for_agent=partial(_task_conversation_id_for_agent, active_model_config_store=active_model_config_store, active_store=active_store),
         active_skill_registry=active_skill_registry,
         active_store=active_store,
         active_subagent_profile_config_store=active_subagent_profile_config_store,
@@ -18838,7 +18848,7 @@ def create_app(
 
     register_engagement_conversation_memory_routes(
         app,
-        _memory_item_or_raise=_memory_item_or_raise,
+        _memory_item_or_raise=partial(_memory_item_or_raise, active_knowledge_embedding_provider=active_knowledge_embedding_provider, active_store=active_store),
         active_store=active_store,
         current_engagement_conversation_memory=partial(current_engagement_conversation_memory, active_knowledge_embedding_provider=active_knowledge_embedding_provider, active_store=active_store),
     )
