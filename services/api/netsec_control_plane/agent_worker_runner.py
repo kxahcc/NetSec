@@ -83,6 +83,29 @@ def _task_wall_clock_exceeded(*, config: AgentWorkerRunnerConfig, claim_started_
     return time.monotonic() - claim_started_at > config.max_task_wall_clock_seconds
 
 
+def _dedupe_model_tools(tools: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+    """Deduplicate function-calling schemas by name before a model call.
+
+    Built-in harness tools are intentionally ordered first and therefore win
+    over catalog/registry rows that shadow them. The returned duplicate list is
+    for warning/telemetry, not execution.
+    """
+
+    seen: set[str] = set()
+    deduped: list[dict[str, Any]] = []
+    duplicates: list[str] = []
+    for tool in tools:
+        name = str((tool.get("function") or {}).get("name") or "").strip()
+        if not name:
+            continue
+        if name in seen:
+            duplicates.append(name)
+            continue
+        seen.add(name)
+        deduped.append(tool)
+    return deduped, sorted(set(duplicates))
+
+
 
 
 
@@ -687,22 +710,11 @@ def _run_claimed_task_impl(
     # Strict providers reject duplicate function names. Built-in harness tools
     # must win over any catalog/registry row that shadows them, and every name
     # must appear exactly once in the payload sent to the model.
-    seen_tool_names: set[str] = set()
-    deduped_tools: list[dict[str, Any]] = []
-    duplicate_tool_names: list[str] = []
-    for tool in tools:
-        tool_name = str((tool.get("function") or {}).get("name") or "").strip()
-        if not tool_name:
-            continue
-        if tool_name in seen_tool_names:
-            duplicate_tool_names.append(tool_name)
-            continue
-        seen_tool_names.add(tool_name)
-        deduped_tools.append(tool)
+    deduped_tools, duplicate_tool_names = _dedupe_model_tools(tools)
     if duplicate_tool_names:
         logging.getLogger(__name__).warning(
             "Duplicate tool schema names were dropped before the model call: %s",
-            sorted(set(duplicate_tool_names)),
+            duplicate_tool_names,
         )
     tools = deduped_tools
     blocked_prefixes = _node_blocked_tool_prefixes(task)

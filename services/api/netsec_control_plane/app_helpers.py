@@ -10456,6 +10456,22 @@ class _AgentLlmLangChainChatModel:
     def _message(item: Any) -> dict[str, Any]:
         role = str(getattr(item, "type", "human") or "human")
         content = getattr(item, "content", "")
+        if role == "ai":
+            role = "assistant"
+        if isinstance(content, str):
+            return {"role": role, "content": content}
+        if isinstance(content, (list, tuple)):
+            text_parts: list[str] = []
+            for part in content:
+                if isinstance(part, str):
+                    text_parts.append(part)
+                elif isinstance(part, dict):
+                    value = part.get("text") or part.get("content")
+                    if isinstance(value, str):
+                        text_parts.append(value)
+            content = "\n".join(text_parts)
+        elif content is None:
+            content = ""
         return {"role": role, "content": content}
 
 

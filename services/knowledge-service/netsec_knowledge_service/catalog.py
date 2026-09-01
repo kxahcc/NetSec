@@ -87,6 +87,7 @@ class KnowledgeCatalogStore:
         self.reranker = reranker
         self.query_rewriter = query_rewriter
         self.query_rewrite_model = query_rewrite_model
+        self._rag_graph_cache: dict[tuple[Any, ...], Any] = {}
         if reranker is not None:
             self.registry.retrieval_backend = HybridKnowledgeRetrievalBackend(reranker=reranker)
 
@@ -239,9 +240,15 @@ class KnowledgeCatalogStore:
         second data source.
         """
 
+        effective_query = query
+        rewrite_notes: list[str] = []
+        if not skip_query_rewrite and self.query_rewriter is not None and _should_rewrite_query(query):
+            rewritten, rewrite_notes = _bounded_query_rewrite(self, query)
+            if rewritten is not None:
+                effective_query = rewritten
         response = self.search(
-            query,
-            skip_query_rewrite=skip_query_rewrite,
+            effective_query,
+            skip_query_rewrite=True,
             skip_reranker=skip_reranker,
             query_embedding_timeout_seconds=query_embedding_timeout_seconds,
             bounded_candidates_only=bounded_candidates_only,
@@ -249,7 +256,7 @@ class KnowledgeCatalogStore:
         if not response.hits:
             return response
 
-        resolved_top_n = max(1, int(top_n or query.max_results or len(response.hits)))
+        resolved_top_n = max(1, int(top_n or effective_query.max_results or len(response.hits)))
 
         def search_for_rag(inner_query: KnowledgeQuery) -> KnowledgeSearchResponse:
             return self.search(
@@ -260,18 +267,29 @@ class KnowledgeCatalogStore:
                 bounded_candidates_only=bounded_candidates_only,
             )
 
-        base_retriever = KnowledgeBaseRetriever(search=search_for_rag, k=max(16, resolved_top_n * 2))
-        compressor = (
-            KnowledgeRerankCompressor(reranker=reranker, top_n=resolved_top_n)
-            if reranker is not None
-            else None
+        graph_key = (
+            skip_query_rewrite,
+            skip_reranker,
+            query_embedding_timeout_seconds,
+            bounded_candidates_only,
+            reranker.name if reranker is not None else "",
+            resolved_top_n,
         )
-        rag_graph = build_knowledge_rag_graph(
-            retriever=base_retriever,
-            compressor=compressor,
-        )
+        rag_graph = self._rag_graph_cache.get(graph_key)
+        if rag_graph is None:
+            base_retriever = KnowledgeBaseRetriever(search=search_for_rag, k=max(16, resolved_top_n * 2))
+            compressor = (
+                KnowledgeRerankCompressor(reranker=reranker, top_n=resolved_top_n)
+                if reranker is not None
+                else None
+            )
+            rag_graph = build_knowledge_rag_graph(
+                retriever=base_retriever,
+                compressor=compressor,
+            )
+            self._rag_graph_cache[graph_key] = rag_graph
         try:
-            documents = list((rag_graph.invoke({"query": query.query}) or {}).get("documents") or ())
+            documents = list((rag_graph.invoke({"query": effective_query.query}) or {}).get("documents") or ())
         except Exception as exc:  # noqa: BLE001 - RAG ordering is an enhancement, never a hard dependency.
             logging.getLogger(__name__).warning(
                 "RAG final ranking failed and fell back to authoritative ordering: %s",
@@ -302,10 +320,10 @@ class KnowledgeCatalogStore:
 
         trace = response.retrieval.model_copy(
             update={
-                "notes": tuple(dict.fromkeys((*response.retrieval.notes, "rag_pipeline_final_ranking"))),
+                "notes": tuple(dict.fromkeys((*response.retrieval.notes, *rewrite_notes, "rag_pipeline_final_ranking"))),
             }
         )
-        return KnowledgeSearchResponse(query=query, hits=tuple(reordered), retrieval=trace)
+        return KnowledgeSearchResponse(query=effective_query, hits=tuple(reordered), retrieval=trace)
 
     def load_source(self, source_id: str) -> KnowledgeSourceDocumentResponse:
         source, chunks = self.registry.find_source(source_id, statuses=(KnowledgeStatus.ACTIVE,))

@@ -406,6 +406,20 @@ def test_direct_model_tools_do_not_shadow_builtin_harness_tools() -> None:
     assert counts["tool_call"] == 1
 
 
+def test_dedupe_model_tools_returns_first_winner_and_duplicate_names() -> None:
+    from netsec_control_plane.agent_worker_runner import _dedupe_model_tools
+
+    tools = [
+        {"function": {"name": "tool_search", "parameters": {}}},
+        {"function": {"name": "tool_search", "parameters": {"shadow": True}}},
+        {"function": {"name": "resource_read", "parameters": {}}},
+    ]
+    deduped, duplicates = _dedupe_model_tools(tools)
+
+    assert [tool["function"]["name"] for tool in deduped] == ["tool_search", "resource_read"]
+    assert duplicates == ["tool_search"]
+
+
 def test_model_call_failure_classification_schema_invalid() -> None:
     from netsec_control_plane.agent_worker_runner import _classify_model_call_failure
 
