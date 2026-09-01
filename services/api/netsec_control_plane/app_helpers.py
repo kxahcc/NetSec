@@ -7020,17 +7020,16 @@ def _host_stage_status(
     recovery: HostRunRecoveryResponse,
 ) -> Literal["running", "waiting_user", "repairing", "completed", "blocked"]:
     status = host_run.status.value
-    if status == "running":
-        return "running"
-    if status in {"prepared", "queued"}:
-        # Preparing the isolated Host Mission may assemble context, but it
-        # must not start target-facing work before the explicit Host runtime
-        # ActionRequest is approved.
-        return "waiting_user"
-    if status == "succeeded":
-        return "completed"
-    if status in {"failed", "cancelled"}:
-        return "blocked"
+    status_map = {
+        "running": "running",
+        "prepared": "waiting_user",
+        "queued": "waiting_user",
+        "succeeded": "completed",
+        "failed": "blocked",
+        "cancelled": "blocked",
+    }
+    if status in status_map:
+        return status_map[status]
     if recovery.flow.pending_actions:
         return "repairing"
     return "waiting_user"
