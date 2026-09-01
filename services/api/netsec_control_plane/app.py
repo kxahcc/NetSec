@@ -4037,7 +4037,7 @@ def _append_report_lifecycle_event(
     report: EngagementReportResponse,
     *,
     actor_id: str,
-    note: str, active_store = "",
+    note: str = "", active_store = "",
 ) -> AgentEvent:
     lifecycle = report_lifecycle_revision(report)
     return active_store.append_event(
