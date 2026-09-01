@@ -15340,18 +15340,18 @@ def create_app(
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI):
-        if agent_worker_daemon is not None:
-            agent_worker_daemon.start()
-        if interaction_server is not None:
-            interaction_server.start()
-        if ldap_interaction_server is not None:
-            ldap_interaction_server.start()
-        if dns_interaction_server is not None:
-            dns_interaction_server.start()
-        if knowledge_maintenance_daemon is not None:
-            knowledge_maintenance_daemon.start()
+        if runtime.agent_worker_daemon is not None:
+            runtime.agent_worker_daemon.start()
+        if runtime.interaction_server is not None:
+            runtime.interaction_server.start()
+        if runtime.ldap_interaction_server is not None:
+            runtime.ldap_interaction_server.start()
+        if runtime.dns_interaction_server is not None:
+            runtime.dns_interaction_server.start()
+        if runtime.knowledge_maintenance_daemon is not None:
+            runtime.knowledge_maintenance_daemon.start()
         knowledge_reindex_thread = threading.Thread(
-            target=partial(_deferred_knowledge_reindex_loop, active_knowledge_catalog_store=active_knowledge_catalog_store, knowledge_reindex_lock=knowledge_reindex_lock, knowledge_reindex_pending=knowledge_reindex_pending),
+            target=partial(_deferred_knowledge_reindex_loop, active_knowledge_catalog_store=runtime.active_knowledge_catalog_store, knowledge_reindex_lock=runtime.knowledge_reindex_lock, knowledge_reindex_pending=runtime.knowledge_reindex_pending),
             name="knowledge-deferred-reindex",
             daemon=True,
         )
@@ -15359,17 +15359,17 @@ def create_app(
         try:
             yield
         finally:
-            knowledge_reindex_pending.set()
-            if dns_interaction_server is not None:
-                dns_interaction_server.stop()
-            if ldap_interaction_server is not None:
-                ldap_interaction_server.stop()
-            if interaction_server is not None:
-                interaction_server.stop()
-            if knowledge_maintenance_daemon is not None:
-                knowledge_maintenance_daemon.stop()
-            if agent_worker_daemon is not None:
-                agent_worker_daemon.stop()
+            runtime.knowledge_reindex_pending.set()
+            if runtime.dns_interaction_server is not None:
+                runtime.dns_interaction_server.stop()
+            if runtime.ldap_interaction_server is not None:
+                runtime.ldap_interaction_server.stop()
+            if runtime.interaction_server is not None:
+                runtime.interaction_server.stop()
+            if runtime.knowledge_maintenance_daemon is not None:
+                runtime.knowledge_maintenance_daemon.stop()
+            if runtime.agent_worker_daemon is not None:
+                runtime.agent_worker_daemon.stop()
 
     app = FastAPI(title="NetSec Control Plane", version="2.0.0", lifespan=lifespan)
     @app.post("/action-requests/{action_request_id}:decide")
@@ -15380,7 +15380,7 @@ def create_app(
         selected = None
         selected_engagement_id = ""
         selected_projection = None
-        for engagement in active_store.list_engagements():
+        for engagement in runtime.active_store.list_engagements():
             projection = current_mission_projection(engagement.engagement_id, runtime=runtime)
             selected = next(
                 (item for item in projection.action_requests if item.action_request_id == action_request_id),
@@ -15404,19 +15404,19 @@ def create_app(
             )
         if graph_kind == "host_start" and request.decision.value == "approve":
             _require_configured_model_role(
-                active_model_config_store,
+                runtime.active_model_config_store,
                 "host_pentest",
                 operation="starting the Host Agent runtime",
             )
 
-        existing_events = active_store.list_events(selected_engagement_id)
+        existing_events = runtime.active_store.list_events(selected_engagement_id)
         if not any(
             event.event_type == "action_request.created"
             and str(event.payload.get("action_request", {}).get("action_request_id") if isinstance(event.payload.get("action_request"), dict) else "")
             == action_request_id
             for event in existing_events
         ):
-            active_store.append_event(
+            runtime.active_store.append_event(
                 selected_engagement_id,
                 event_type="action_request.created",
                 actor="control_plane",
@@ -15426,7 +15426,7 @@ def create_app(
                 graph_run_id=selected.graph_run_id,
                 payload={"action_request": selected.model_dump(mode="json")},
             )
-        decision_event = active_store.append_event(
+        decision_event = runtime.active_store.append_event(
             selected_engagement_id,
             event_type="action_request.decided",
             actor=request.actor_id,
@@ -15445,7 +15445,7 @@ def create_app(
                 "requested_resume_payload": request.resume_payload,
             },
         )
-        execution_started_event = active_store.append_event(
+        execution_started_event = runtime.active_store.append_event(
             selected_engagement_id,
             event_type="action_request.execution_started",
             actor=request.actor_id,
@@ -15471,13 +15471,13 @@ def create_app(
                 if selected.gate_type != "skill_publication" or not skill_name:
                     raise ContractViolation("Skill publication gate is missing its immutable draft reference")
                 if request.decision.value == "approve":
-                    skill, approved_path = active_skill_draft_store.approve_draft(
+                    skill, approved_path = runtime.active_skill_draft_store.approve_draft(
                         skill_name,
                         actor_id=request.actor_id,
                         notes=request.reason or "Approved through the Skill publication Human Gate.",
                     )
-                    active_skill_registry.set_enabled(skill.name, True)
-                    active_store.append_event(
+                    runtime.active_skill_registry.set_enabled(skill.name, True)
+                    runtime.active_store.append_event(
                         selected_engagement_id,
                         event_type="skill.approved",
                         actor=request.actor_id,
@@ -15500,12 +15500,12 @@ def create_app(
                     }
                     resumed = True
                 else:
-                    skill, rejected_path = active_skill_draft_store.reject_draft(
+                    skill, rejected_path = runtime.active_skill_draft_store.reject_draft(
                         skill_name,
                         actor_id=request.actor_id,
                         notes=request.reason or "Rejected through the Skill publication Human Gate.",
                     )
-                    active_store.append_event(
+                    runtime.active_store.append_event(
                         selected_engagement_id,
                         event_type="skill.rejected",
                         actor=request.actor_id,
@@ -15530,7 +15530,7 @@ def create_app(
             elif graph_kind == "agent_tool":
                 runtime_task_id = str(selected.resume_payload.get("runtime_task_id") or "")
                 fingerprint = str(selected.resume_payload.get("tool_call_fingerprint") or "")
-                snapshot = current_engagement_agent_runtime(selected_engagement_id, active_model_config_store=active_model_config_store, active_store=active_store)
+                snapshot = current_engagement_agent_runtime(selected_engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
                 runtime_task = next((item for item in snapshot.tasks if item.task_id == runtime_task_id), None)
                 if runtime_task is None:
                     # The node task was superseded while the gate waited (the
@@ -15547,7 +15547,7 @@ def create_app(
                         "note": "Originating runtime task was superseded while the tool gate waited; the tool action was not replayed.",
                     }
                     resumed = False
-                    active_store.append_event(
+                    runtime.active_store.append_event(
                         selected_engagement_id,
                         event_type="action_request.superseded",
                         actor=request.actor_id,
@@ -15596,7 +15596,7 @@ def create_app(
                                 "continuation_kind": "execute_approved_tool_then_resume_llm",
                             }
                         )
-                    active_store.append_event(
+                    runtime.active_store.append_event(
                         selected_engagement_id,
                         event_type="agent_runtime.task_updated",
                         actor=request.actor_id,
@@ -15633,7 +15633,7 @@ def create_app(
                     resumed = request.decision.value == "approve"
             else:
                 control_effects = _apply_action_request_control_plane_effects(
-                    store=active_store,
+                    store=runtime.active_store,
                     action_request=selected,
                     decision=request.decision.value,
                     actor_id=request.actor_id,
@@ -15714,12 +15714,12 @@ def create_app(
                     }
             if graph_kind == "host_start" and selected.host_run_id:
                 if request.decision.value == "approve":
-                    current_host_record = active_store.get_host_run(
+                    current_host_record = runtime.active_store.get_host_run(
                         selected_engagement_id,
                         selected.host_run_id,
                     )
                     if current_host_record.status.value == "prepared" and not current_host_record.execution_requested:
-                        started_record = active_host_scheduler.start_host_run(
+                        started_record = runtime.active_host_scheduler.start_host_run(
                             selected_engagement_id,
                             selected.host_run_id,
                             actor=request.actor_id,
@@ -15754,7 +15754,7 @@ def create_app(
                     _complete_host_runtime_start_coordination_tasks(
                         started_record,
                         action_request=selected,
-                        actor_id=request.actor_id, active_model_config_store=active_model_config_store, active_store=active_store
+                        actor_id=request.actor_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
                     )
                     completion_payload = {
                         "action_request_id": selected.action_request_id,
@@ -15765,12 +15765,12 @@ def create_app(
                     }
                     resumed = True
                 else:
-                    current_host_record = active_store.get_host_run(
+                    current_host_record = runtime.active_store.get_host_run(
                         selected_engagement_id,
                         selected.host_run_id,
                     )
                     if current_host_record.status.value not in {"succeeded", "failed", "cancelled"}:
-                        current_host_record = active_host_scheduler.cancel_host_run(
+                        current_host_record = runtime.active_host_scheduler.cancel_host_run(
                             selected_engagement_id,
                             selected.host_run_id,
                             actor=request.actor_id,
@@ -15782,7 +15782,7 @@ def create_app(
                         actor_id=request.actor_id,
                         reason=request.reason or "Operator rejected Host runtime start.",
                         blocker="operator_rejected_host_runtime_start",
-                        action_request_id=selected.action_request_id, active_model_config_store=active_model_config_store, active_store=active_store
+                        action_request_id=selected.action_request_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
                     )
                     completion_payload = {
                         "action_request_id": selected.action_request_id,
@@ -15910,7 +15910,7 @@ def create_app(
                     "host_prepare": host_prepare_payload,
                 }
                 resumed = True
-            active_store.append_event(
+            runtime.active_store.append_event(
                 selected_engagement_id,
                 event_type="action_request.completed",
                 actor="agent_runtime",
@@ -15922,7 +15922,7 @@ def create_app(
             )
         except Exception as exc:
             execution_error = str(exc) or exc.__class__.__name__
-            active_store.append_event(
+            runtime.active_store.append_event(
                 selected_engagement_id,
                 event_type="action_request.execution_failed",
                 actor="agent_runtime",
@@ -15954,8 +15954,8 @@ def create_app(
 
     @app.post("/engagements/{engagement_id}/host-runs:prepare", response_model=HostRunPrepareResponse)
     def prepare_host_runs(engagement_id: str, request: HandoffPreviewRequest) -> HostRunPrepareResponse:
-        built = _build_stage2_handoffs(active_store, engagement_id, request, model_config_store=active_model_config_store)
-        engagement = active_store.get_engagement(engagement_id)
+        built = _build_stage2_handoffs(runtime.active_store, engagement_id, request, model_config_store=runtime.active_model_config_store)
+        engagement = runtime.active_store.get_engagement(engagement_id)
         risk_mode_value = str(
             getattr(getattr(engagement.scope_snapshot, "risk_mode", None), "value", "")
             or getattr(engagement.scope_snapshot, "risk_mode", "")
@@ -15975,31 +15975,31 @@ def create_app(
         context_fingerprints: list[str] = []
         reusable_runs = {
             run.handoff.target.asset_id: run
-            for run in active_store.list_host_runs(engagement_id)
+            for run in runtime.active_store.list_host_runs(engagement_id)
             if run.status.value in {"prepared", "running"}
         }
         reused_run_ids: list[str] = []
-        direct_host_entry = _latest_intake_is_direct_host(active_store.list_events(engagement_id))
+        direct_host_entry = _latest_intake_is_direct_host(runtime.active_store.list_events(engagement_id))
         intake_conversation_id = runtime_conversation_id(engagement_id, "supervisor")
         for handoff_index, handoff in enumerate(built.handoffs):
             existing = reusable_runs.get(handoff.target.asset_id)
             if existing is not None:
-                _ensure_host_mission_control_records(existing, actor_id=request.actor_id, active_store=active_store)
-                _inherit_host_mission_context(existing, actor_id=request.actor_id, active_store=active_store)
+                _ensure_host_mission_control_records(existing, actor_id=request.actor_id, active_store=runtime.active_store)
+                _inherit_host_mission_context(existing, actor_id=request.actor_id, active_store=runtime.active_store)
                 existing = _initialize_prepared_host_graph(
                     existing,
                     actor_id=request.actor_id,
                     reason=f"initialize prepared Host Mission graph for {existing.run_id}",
                     start_runtime=start_runtime, runtime=runtime
                 )
-                context_file = active_host_scheduler.context_envelope_path(existing.run_id)
+                context_file = runtime.active_host_scheduler.context_envelope_path(existing.run_id)
                 host_runs.append(existing)
                 resolved_handoffs.append(existing.handoff)
                 context_files.append(str(context_file))
                 context_fingerprints.append(_host_agent_context_file_fingerprint(context_file))
                 reused_run_ids.append(existing.run_id)
                 continue
-            context_file = active_host_scheduler.context_envelope_path(handoff.run_isolation.run_namespace)
+            context_file = runtime.active_host_scheduler.context_envelope_path(handoff.run_isolation.run_namespace)
             # A concrete IP/service intake is already an authorized Stage 2
             # mission.  Promote the conversation the operator is currently in
             # to the first Host Mission instead of creating a hidden planning
@@ -16014,7 +16014,7 @@ def create_app(
                     handoff.run_isolation.run_namespace,
                 )
             )
-            record = active_store.create_host_run(
+            record = runtime.active_store.create_host_run(
                 HostRunRecord(
                     run_id=handoff.run_isolation.run_namespace,
                     engagement_id=engagement_id,
@@ -16028,8 +16028,8 @@ def create_app(
                 ),
                 actor=request.actor_id,
             )
-            _ensure_host_mission_control_records(record, actor_id=request.actor_id, active_store=active_store)
-            _inherit_host_mission_context(record, actor_id=request.actor_id, active_store=active_store)
+            _ensure_host_mission_control_records(record, actor_id=request.actor_id, active_store=runtime.active_store)
+            _inherit_host_mission_context(record, actor_id=request.actor_id, active_store=runtime.active_store)
             context = _build_agent_context_response(
                 engagement_id,
                 AgentContextRequest(
@@ -16043,15 +16043,15 @@ def create_app(
                     include_untrusted_knowledge=True,
                     include_expired_knowledge=False,
                 ),
-                store=active_store,
-                model_config_store=active_model_config_store,
-                skill_registry=active_skill_registry,
-                knowledge_registry=active_knowledge_registry,
-                knowledge_sql_store=active_knowledge_sql_store,
-                knowledge_embedding_provider=active_knowledge_embedding_provider,
-                knowledge_catalog_store=active_knowledge_catalog_store,
-                tools_path=active_settings.tools_path,
-                mcp_servers_path=active_mcp_connector_store.catalog_path(),
+                store=runtime.active_store,
+                model_config_store=runtime.active_model_config_store,
+                skill_registry=runtime.active_skill_registry,
+                knowledge_registry=runtime.active_knowledge_registry,
+                knowledge_sql_store=runtime.active_knowledge_sql_store,
+                knowledge_embedding_provider=runtime.active_knowledge_embedding_provider,
+                knowledge_catalog_store=runtime.active_knowledge_catalog_store,
+                tools_path=runtime.active_settings.tools_path,
+                mcp_servers_path=runtime.active_mcp_connector_store.catalog_path(),
             )
             _write_host_agent_context_file(context_file, context)
             host_runs.append(record)
@@ -16081,7 +16081,7 @@ def create_app(
             if direct_host_entry and host_runs
             else graph_run_id_for(summary_conversation_id)
         )
-        event = active_store.append_event(
+        event = runtime.active_store.append_event(
             engagement_id,
             event_type="host_runs.prepared",
             actor=request.actor_id,
@@ -16132,10 +16132,10 @@ def create_app(
         engagement_id: str,
         request: AgentRuntimePlanRequest,
     ) -> AgentRuntimePlanResponse:
-        events_before = active_store.list_events(engagement_id)
-        snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store)
+        events_before = runtime.active_store.list_events(engagement_id)
+        snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
         plan_id = f"runtime_plan_{uuid4().hex}"
-        assessment = active_store.get_web_assessment(engagement_id)
+        assessment = runtime.active_store.get_web_assessment(engagement_id)
         evidence_refs = tuple(
             dict.fromkeys(
                 ref.evidence_id
@@ -16156,7 +16156,7 @@ def create_app(
         created_events: list[AgentEvent] = []
         for task in tasks:
             created_events.append(
-                active_store.append_event(
+                runtime.active_store.append_event(
                     engagement_id,
                     event_type="agent_runtime.task_created",
                     actor=request.actor_id,
@@ -16172,7 +16172,7 @@ def create_app(
                     },
                 )
             )
-        plan_event = active_store.append_event(
+        plan_event = runtime.active_store.append_event(
             engagement_id,
             event_type="agent_runtime.plan_materialized",
             actor=request.actor_id,
@@ -16195,7 +16195,7 @@ def create_app(
             created_task_ids=tuple(task.task_id for task in tasks),
             skipped_task_ids=skipped_task_ids,
             events=(*created_events, plan_event),
-            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store),
+            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
         )
 
     @app.post(
@@ -16207,7 +16207,7 @@ def create_app(
         session_id: str,
         request: AgentRuntimeSessionControlRequest,
     ) -> AgentRuntimeSessionMutationResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store)
+        snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
         session = _runtime_session_by_id(snapshot, session_id)
         projection = current_mission_projection(engagement_id, runtime=runtime)
         conversation_id = session.conversation_id or session.session_id
@@ -16261,7 +16261,7 @@ def create_app(
         fork_graph_events: list[AgentEvent] = []
         if session.agent_role == "host_pentest" and session.host_run_id:
             host_graph = compile_host_pentest_langgraph(
-                checkpointer=durable_checkpointer(_langgraph_checkpoint_uri(active_settings))
+                checkpointer=durable_checkpointer(_langgraph_checkpoint_uri(runtime.active_settings))
             )
             source_namespace = "" if source_graph_run.checkpoint_namespace in {"", "main", "root"} else source_graph_run.checkpoint_namespace
             source_config = {
@@ -16316,7 +16316,7 @@ def create_app(
             )
             fork_graph_status = "interrupted" if source_pending is not None else "blocked"
             fork_graph_events.append(
-                active_store.append_event(
+                runtime.active_store.append_event(
                     engagement_id,
                     event_type="agent_runtime.host_graph_forked",
                     actor=request.actor_id,
@@ -16364,7 +16364,7 @@ def create_app(
                     }
                 )
                 fork_graph_events.append(
-                    active_store.append_event(
+                    runtime.active_store.append_event(
                         engagement_id,
                         event_type="action_request.created",
                         actor="agent_runtime",
@@ -16377,7 +16377,7 @@ def create_app(
                 )
         else:
             graph_response = run_engagement_agent_graph(
-                active_store,
+                runtime.active_store,
                 engagement_id,
                 EngagementAgentGraphRunRequest(
                     actor_id=request.actor_id,
@@ -16396,7 +16396,7 @@ def create_app(
                     reason=request.reason or f"fork conversation {session.session_id} from durable checkpoint",
                     handler_mode="production_plan",
                 ),
-                checkpoint_uri=_langgraph_checkpoint_uri(active_settings),
+                checkpoint_uri=_langgraph_checkpoint_uri(runtime.active_settings),
                 passive_discovery_bootstrap=lambda: _bootstrap_passive_discovery(
                     engagement_id, request.actor_id, runtime=runtime
                 ),
@@ -16429,7 +16429,7 @@ def create_app(
         # with an immutable snapshot of the source branch and then evolves
         # independently; reading the Mission primary selection here would make
         # later branch edits leak across conversations.
-        source_events = active_store.list_events(engagement_id)
+        source_events = runtime.active_store.list_events(engagement_id)
         inherited_skill_refs, source_skill_event = _engagement_skill_selection(
             source_events,
             mission_id=forked_task.mission_id,
@@ -16437,7 +16437,7 @@ def create_app(
         )
         if source_skill_event is not None:
             fork_graph_events.append(
-                active_store.append_event(
+                runtime.active_store.append_event(
                     engagement_id,
                     event_type="agent_context.skills_selected",
                     actor=request.actor_id,
@@ -16464,7 +16464,7 @@ def create_app(
         )
         if source_knowledge_event is not None:
             fork_graph_events.append(
-                active_store.append_event(
+                runtime.active_store.append_event(
                     engagement_id,
                     event_type="agent_context.knowledge_selected",
                     actor=request.actor_id,
@@ -16485,7 +16485,7 @@ def create_app(
             )
         events = [
             *fork_graph_events,
-            active_store.append_event(
+            runtime.active_store.append_event(
                 engagement_id,
                 event_type="agent_runtime.task_created",
                 actor=request.actor_id,
@@ -16495,7 +16495,7 @@ def create_app(
                 graph_run_id=forked_task.graph_run_id,
                 payload={"task": forked_task.model_dump(mode="json")},
             ),
-            active_store.append_event(
+            runtime.active_store.append_event(
                 engagement_id,
                 event_type="agent_runtime.session_forked",
                 actor=request.actor_id,
@@ -16526,9 +16526,9 @@ def create_app(
             control=request.worker_pool_control,
             actor_id=request.actor_id,
             reason=request.reason or f"operator forked session {session.session_id}",
-            events=events, active_model_config_store=active_model_config_store, active_store=active_store
+            events=events, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
         )
-        updated_snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store)
+        updated_snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
         return AgentRuntimeSessionMutationResponse(
             engagement_id=engagement_id,
             session=_runtime_session_by_id(updated_snapshot, forked_task.session_id),
@@ -16546,18 +16546,18 @@ def create_app(
         engagement_id: str,
         request: AgentRuntimeSchedulerTickRequest,
     ) -> AgentRuntimeSchedulerTickResponse:
-        active_store.get_engagement(engagement_id)
+        runtime.active_store.get_engagement(engagement_id)
         tick_id = f"runtime_tick_{uuid4().hex}"
         materialized_task_ids: list[str] = []
         skipped_task_ids: list[str] = []
         events: list[AgentEvent] = []
         gate_events = apply_gate_timeout_policy(
             current_mission_projection(engagement_id, runtime=runtime).action_requests,
-            active_store.list_events(engagement_id),
+            runtime.active_store.list_events(engagement_id),
         )
         for gate_event in gate_events:
             events.append(
-                active_store.append_event(
+                runtime.active_store.append_event(
                     engagement_id,
                     event_type=str(gate_event["event_type"]),
                     actor=str(gate_event["actor"]),
@@ -16574,11 +16574,11 @@ def create_app(
             ):
                 _release_gate_blocked_tasks(
                     engagement_id,
-                    str((gate_event.get("payload") or {}).get("action_request_id") or ""), active_model_config_store=active_model_config_store, active_store=active_store
+                    str((gate_event.get("payload") or {}).get("action_request_id") or ""), active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
                 )
         if request.ensure_plan_materialized:
-            events_before = active_store.list_events(engagement_id)
-            snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store)
+            events_before = runtime.active_store.list_events(engagement_id)
+            snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
             plan_request = AgentRuntimePlanRequest(
                 actor_id=request.actor_id,
                 include_supervisor=request.include_supervisor,
@@ -16597,7 +16597,7 @@ def create_app(
             for task in tasks:
                 materialized_task_ids.append(task.task_id)
                 events.append(
-                    active_store.append_event(
+                    runtime.active_store.append_event(
                         engagement_id,
                         event_type="agent_runtime.task_created",
                         actor=request.actor_id,
@@ -16611,7 +16611,7 @@ def create_app(
                 )
             if tasks:
                 events.append(
-                    active_store.append_event(
+                    runtime.active_store.append_event(
                         engagement_id,
                         event_type="agent_runtime.plan_materialized",
                         actor=request.actor_id,
@@ -16632,7 +16632,7 @@ def create_app(
         if request.allow_claims:
             with _engagement_claim_lock(engagement_id):
                 for index in range(request.max_claims):
-                    snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store)
+                    snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
                     task, claim_skipped, claim_reason = claimable_task_for_scheduler_tick(snapshot, request)
                     skipped_task_ids.extend(claim_skipped)
                     if task is None:
@@ -16649,7 +16649,7 @@ def create_app(
                             note=request.reason,
                         ),
                     )
-                    event = active_store.append_event(
+                    event = runtime.active_store.append_event(
                         engagement_id,
                         event_type="agent_runtime.task_leased",
                         actor=request.actor_id,
@@ -16691,7 +16691,7 @@ def create_app(
             claim_reason = "maintenance-only tick; claim-next owns production task claiming"
         if assignments:
             events.append(
-                active_store.append_event(
+                runtime.active_store.append_event(
                     engagement_id,
                     event_type="agent_runtime.scheduler_tick",
                     actor=request.actor_id,
@@ -16710,7 +16710,7 @@ def create_app(
             )
         try:
             chain_events = orchestrate_attack_chains(
-                active_store,
+                runtime.active_store,
                 engagement_id,
                 actor_id="runtime_scheduler",
             )
@@ -16718,8 +16718,8 @@ def create_app(
         except Exception:  # noqa: BLE001 - chain orchestration is best-effort per tick.
             pass
         for event in events:
-            _dispatch_governance(event, active_hook_registry=active_hook_registry, active_notification_outbox=active_notification_outbox, active_notification_registry=active_notification_registry, active_store=active_store)
-        _maybe_run_auto_retention(active_store=active_store, _retention_state=_retention_state)
+            _dispatch_governance(event, active_hook_registry=runtime.active_hook_registry, active_notification_outbox=runtime.active_notification_outbox, active_notification_registry=runtime.active_notification_registry, active_store=runtime.active_store)
+        _maybe_run_auto_retention(active_store=runtime.active_store, _retention_state=runtime._retention_state)
         return AgentRuntimeSchedulerTickResponse(
             engagement_id=engagement_id,
             tick_id=tick_id,
@@ -16729,7 +16729,7 @@ def create_app(
             assignments=tuple(assignments),
             events=tuple(events),
             reason=claim_reason,
-            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store),
+            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
         )
 
     @app.post(
@@ -16741,11 +16741,11 @@ def create_app(
         task_id: str,
         request: AgentRuntimeWorkerReportRequest,
     ) -> AgentRuntimeWorkerReportResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store)
+        snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
         task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
         if task is None:
             raise ContractViolation(f"unknown agent runtime task {task_id}")
-        _validate_worker_report_lease(task, request, active_store=active_store)
+        _validate_worker_report_lease(task, request, active_store=runtime.active_store)
         report_id = f"worker_report_{uuid4().hex}"
         reported_at = datetime.now(timezone.utc)
         report_payload = {
@@ -16765,19 +16765,19 @@ def create_app(
             "release_lease": request.release_lease,
             "reported_at": reported_at.isoformat(),
         }
-        report_event = active_store.append_event(
+        report_event = runtime.active_store.append_event(
             engagement_id,
             event_type="agent_runtime.worker_reported",
             actor=request.actor_id,
             run_id=task.host_run_id,
             payload=report_payload,
         )
-        _dispatch_governance(report_event, active_hook_registry=active_hook_registry, active_notification_outbox=active_notification_outbox, active_notification_registry=active_notification_registry, active_store=active_store)
+        _dispatch_governance(report_event, active_hook_registry=runtime.active_hook_registry, active_notification_outbox=runtime.active_notification_outbox, active_notification_registry=runtime.active_notification_registry, active_store=runtime.active_store)
         web_events = _process_web_agent_report(
             engagement_id=engagement_id,
             task=task,
             request=request,
-            report_id=report_id, active_knowledge_graph_replica=active_knowledge_graph_replica, active_store=active_store, _asset_graph_sync_cooldown=_asset_graph_sync_cooldown
+            report_id=report_id, active_knowledge_graph_replica=runtime.active_knowledge_graph_replica, active_store=runtime.active_store, _asset_graph_sync_cooldown=runtime._asset_graph_sync_cooldown
         )
         committed_web_evidence_refs = _dedupe_preserve_order(
             ref.evidence_id
@@ -16853,7 +16853,7 @@ def create_app(
                 "metadata": effective_metadata,
             }
         )
-        update_event = active_store.append_event(
+        update_event = runtime.active_store.append_event(
             engagement_id,
             event_type="agent_runtime.task_updated",
             actor=request.actor_id,
@@ -16888,7 +16888,7 @@ def create_app(
             task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
             report_metrics = request.metrics if isinstance(request.metrics, dict) else {}
             report_metadata = request.metadata if isinstance(request.metadata, dict) else {}
-            memory_event = active_store.append_event(
+            memory_event = runtime.active_store.append_event(
                 engagement_id,
                 event_type="agent_runtime.memory_snapshot_recorded",
                 actor=request.actor_id,
@@ -16937,7 +16937,7 @@ def create_app(
             # G33: every task records which skills it actually used and how the
             # run ended, so skill search/ranking can learn from outcomes.
             events.append(
-                active_store.append_event(
+                runtime.active_store.append_event(
                     engagement_id,
                     event_type="agent_runtime.skill_usage_feedback_recorded",
                     actor=request.actor_id,
@@ -16966,7 +16966,7 @@ def create_app(
                     "cancelled": "cancelled",
                 }.get(updated_task.status, "deferred")
                 for skill_name in applied_skills[:16]:
-                    active_skill_learning_store.record(
+                    runtime.active_skill_learning_store.record(
                         SkillRunOutcome(
                             signal_id=f"{task_id}:{skill_name}:{report_id}",
                             skill_name=skill_name,
@@ -16995,7 +16995,7 @@ def create_app(
             # when the Knowledge graph store is available, candidate entities
             # for the review gate.
             events.append(
-                active_store.append_event(
+                runtime.active_store.append_event(
                     engagement_id,
                     event_type="agent_runtime.entity_observation_recorded",
                     actor=request.actor_id,
@@ -17019,7 +17019,7 @@ def create_app(
                 runtime_entities,
                 evidence_refs=list(request.evidence_refs),
                 version=str(report_metadata.get("execution_id") or report_id),
-                active_knowledge_sql_store=active_knowledge_sql_store,
+                active_knowledge_sql_store=runtime.active_knowledge_sql_store,
             )
         observation_feedback = (
             request.metadata.get("observation_feedback")
@@ -17028,7 +17028,7 @@ def create_app(
         )
         if observation_feedback:
             events.append(
-                active_store.append_event(
+                runtime.active_store.append_event(
                     engagement_id,
                     event_type="agent_runtime.observation_feedback_recorded",
                     actor=request.actor_id,
@@ -17064,7 +17064,7 @@ def create_app(
                 ),
             )
             events.append(
-                active_store.append_event(
+                runtime.active_store.append_event(
                     engagement_id,
                     event_type="agent_runtime.task_released",
                     actor=request.actor_id,
@@ -17079,7 +17079,7 @@ def create_app(
                 )
             )
         action_event = append_runtime_worker_report_action_candidates(
-            active_store,
+            runtime.active_store,
             engagement_id,
             final_task,
             report_event,
@@ -17099,7 +17099,7 @@ def create_app(
             _sync_subagent_graph_status_from_task(
                 engagement_id=engagement_id,
                 task=final_task,
-                actor_id=request.actor_id, active_model_config_store=active_model_config_store, active_store=active_store
+                actor_id=request.actor_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
             )
         )
         step_metadata = request.metadata if isinstance(request.metadata, dict) else {}
@@ -17113,7 +17113,7 @@ def create_app(
         ):
             try:
                 _chain, advance_events = advance_attack_chain_execution(
-                    active_store,
+                    runtime.active_store,
                     engagement_id,
                     chain_id,
                     AttackChainAdvanceRequest(
@@ -17132,7 +17132,7 @@ def create_app(
             report_id=report_id,
             task=final_task,
             events=tuple(events),
-            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store),
+            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
         )
 
     @app.post(
@@ -17143,7 +17143,7 @@ def create_app(
         engagement_id: str,
         request: AgentRuntimeDispatchRequest,
     ) -> AgentRuntimeDispatchResponse:
-        active_store.get_engagement(engagement_id)
+        runtime.active_store.get_engagement(engagement_id)
         dispatch_id = f"runtime_dispatch_{uuid4().hex}"
         worker_kinds, filtered_worker_kinds = _runtime_dispatch_worker_kinds(request.worker_kinds)
         if not request.worker_kinds:
@@ -17159,7 +17159,7 @@ def create_app(
                 ),
                 stop_reason_hint="maintenance_worker_kinds_required",
             )
-            skipped_event = active_store.append_event(
+            skipped_event = runtime.active_store.append_event(
                 engagement_id,
                 event_type="agent_runtime.dispatch_skipped",
                 actor=request.actor_id,
@@ -17171,7 +17171,7 @@ def create_app(
                     "filtered_worker_kinds": [],
                 },
             )
-            completed_event = active_store.append_event(
+            completed_event = runtime.active_store.append_event(
                 engagement_id,
                 event_type="agent_runtime.dispatch_completed",
                 actor=request.actor_id,
@@ -17204,7 +17204,7 @@ def create_app(
                     "dry_run": request.dry_run,
                     "maintenance_worker_kinds_required": True,
                 },
-                snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store),
+                snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
             )
         if request.worker_kinds and not worker_kinds:
             decision = _runtime_dispatch_decision(
@@ -17215,7 +17215,7 @@ def create_app(
                 filtered_worker_kinds=filtered_worker_kinds,
                 dry_run=request.dry_run,
             )
-            skipped_event = active_store.append_event(
+            skipped_event = runtime.active_store.append_event(
                 engagement_id,
                 event_type="agent_runtime.dispatch_skipped",
                 actor=request.actor_id,
@@ -17226,7 +17226,7 @@ def create_app(
                     "filtered_worker_kinds": list(filtered_worker_kinds),
                 },
             )
-            completed_event = active_store.append_event(
+            completed_event = runtime.active_store.append_event(
                 engagement_id,
                 event_type="agent_runtime.dispatch_completed",
                 actor=request.actor_id,
@@ -17258,7 +17258,7 @@ def create_app(
                     "requires_user_attention": decision.requires_user_attention,
                     "dry_run": request.dry_run,
                 },
-                snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store),
+                snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
             )
         tick = tick_engagement_agent_runtime_scheduler(
             engagement_id,
@@ -17291,7 +17291,7 @@ def create_app(
         executed_task_ids: list[str] = []
         skipped_task_ids: list[str] = list(tick.skipped_task_ids)
         if filtered_worker_kinds:
-            skipped_event = active_store.append_event(
+            skipped_event = runtime.active_store.append_event(
                 engagement_id,
                 event_type="agent_runtime.dispatch_skipped",
                 actor=request.actor_id,
@@ -17304,7 +17304,7 @@ def create_app(
             )
             events.append(skipped_event)
         for assignment in tick.assignments:
-            task = _runtime_task_by_id(engagement_id, assignment.task_id, active_model_config_store=active_model_config_store, active_store=active_store)
+            task = _runtime_task_by_id(engagement_id, assignment.task_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
             result, result_events = _dispatch_single_runtime_task(
                 engagement_id=engagement_id,
                 task=task,
@@ -17325,7 +17325,7 @@ def create_app(
             filtered_worker_kinds=filtered_worker_kinds,
             dry_run=request.dry_run,
         )
-        completed_event = active_store.append_event(
+        completed_event = runtime.active_store.append_event(
             engagement_id,
             event_type="agent_runtime.dispatch_completed",
             actor=request.actor_id,
@@ -17362,7 +17362,7 @@ def create_app(
                 "requires_user_attention": decision.requires_user_attention,
                 "dry_run": request.dry_run,
             },
-            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store),
+            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
         )
 
     @app.post(
@@ -17373,7 +17373,7 @@ def create_app(
         engagement_id: str,
         request: AgentRuntimeDispatchLoopRequest,
     ) -> AgentRuntimeDispatchLoopResponse:
-        active_store.get_engagement(engagement_id)
+        runtime.active_store.get_engagement(engagement_id)
         loop_id = f"runtime_dispatch_loop_{uuid4().hex}"
         dispatches: list[AgentRuntimeDispatchResponse] = []
         events: list[AgentEvent] = []
@@ -17408,7 +17408,7 @@ def create_app(
             dispatches=tuple(dispatches),
             dry_run=request.dispatch.dry_run,
         )
-        loop_event = active_store.append_event(
+        loop_event = runtime.active_store.append_event(
             engagement_id,
             event_type="agent_runtime.dispatch_loop_completed",
             actor=request.actor_id,
@@ -17452,7 +17452,7 @@ def create_app(
                 "requires_user_attention": decision.requires_user_attention,
                 "dry_run": request.dispatch.dry_run,
             },
-            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store),
+            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
         )
 
     @app.post("/engagements/{engagement_id}/agent-runtime/tasks", response_model=AgentRuntimeMutationResponse)
@@ -17460,21 +17460,21 @@ def create_app(
         engagement_id: str,
         request: AgentRuntimeTaskCreateRequest,
     ) -> AgentRuntimeMutationResponse:
-        engagement = active_store.get_engagement(engagement_id)
+        engagement = runtime.active_store.get_engagement(engagement_id)
         flow_state = _build_flow_state(
             engagement_id,
-            assets=active_store.list_assets(engagement_id),
-            assessment=active_store.get_web_assessment(engagement_id),
-            host_runs=active_store.list_host_runs(engagement_id),
+            assets=runtime.active_store.list_assets(engagement_id),
+            assessment=runtime.active_store.get_web_assessment(engagement_id),
+            host_runs=runtime.active_store.list_host_runs(engagement_id),
             model_provider=None,
-            events=active_store.list_events(engagement_id),
+            events=runtime.active_store.list_events(engagement_id),
         )
         task = task_from_create_request(
             engagement_id=engagement_id,
             current_phase=flow_state.current_phase,
             request=request,
         )
-        snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store)
+        snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
         session_has_active_task = any(
             item.session_id == task.session_id
             and item.lease is not None
@@ -17482,7 +17482,7 @@ def create_app(
             for item in snapshot.tasks
         )
         task = task.model_copy(update={"status": "planned" if session_has_active_task else "ready"})
-        event = active_store.append_event(
+        event = runtime.active_store.append_event(
             engagement_id,
             event_type="agent_runtime.task_created",
             actor=request.actor_id,
@@ -17496,7 +17496,7 @@ def create_app(
             engagement_id=engagement.engagement_id,
             task=task,
             event=event,
-            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store),
+            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
         )
 
     # ------------------------------------------------------------------
@@ -17975,10 +17975,10 @@ def create_app(
         poll_interval_seconds: float = Query(default=3.0, ge=2.0, le=15.0),
     ) -> None:
         await websocket.accept()
-        if active_settings.auth_enabled:
+        if runtime.active_settings.auth_enabled:
             token = websocket.query_params.get("access_token") or ""
             try:
-                current = active_auth_backend.resolve_bearer(f"Bearer {token}")
+                current = runtime.active_auth_backend.resolve_bearer(f"Bearer {token}")
             except Exception:
                 await websocket.send_json(
                     {
@@ -17991,7 +17991,7 @@ def create_app(
                 return
             if str(getattr(current, "role", "") or "") != "admin":
                 try:
-                    record = active_store.get_engagement(engagement_id)
+                    record = runtime.active_store.get_engagement(engagement_id)
                     allowed = record.owner_user_id == str(getattr(current, "user_id", "") or "")
                 except Exception:
                     allowed = False
@@ -18006,7 +18006,7 @@ def create_app(
                     await websocket.close(code=4403)
                     return
         try:
-            active_store.get_engagement(engagement_id)
+            runtime.active_store.get_engagement(engagement_id)
         except Exception as exc:  # noqa: BLE001 - websocket clients need structured close feedback.
             await websocket.send_json(
                 {
@@ -18032,7 +18032,7 @@ def create_app(
         )
         try:
             while sent_count < max_events:
-                all_events = active_store.list_events(engagement_id)
+                all_events = runtime.active_store.list_events(engagement_id)
                 selected_events, cursor_found, has_more, truncated = _select_events_after_cursor(
                     all_events,
                     after_event_id=cursor,
@@ -18630,7 +18630,7 @@ def create_app(
 
     @app.middleware("http")
     async def _governance_auth_middleware(request: Any, call_next: Any) -> Any:
-        bind_host = str(getattr(active_settings, "host", "") or "")
+        bind_host = str(getattr(runtime.active_settings, "host", "") or "")
         require = auth_required() or (bind_host and not is_loopback_host(bind_host))
         if require:
             if not auth_token():
@@ -18655,10 +18655,10 @@ def create_app(
         engagement_id: str,
         request: EngagementSkillSelectionRequest,
     ) -> EngagementSkillSelectionResponse:
-        active_store.get_engagement(engagement_id)
+        runtime.active_store.get_engagement(engagement_id)
         mission_id = request.mission_id or stage1_mission_id(engagement_id)
         conversation_id = request.conversation_id or runtime_conversation_id(engagement_id, "supervisor")
-        approved_names = {skill.name for skill in active_skill_registry.list_skills()}
+        approved_names = {skill.name for skill in runtime.active_skill_registry.list_skills()}
         selected = tuple(dict.fromkeys(ref.strip() for ref in request.skill_refs if ref.strip()))
         unknown = tuple(ref for ref in selected if ref not in approved_names)
         if unknown:
@@ -18679,7 +18679,7 @@ def create_app(
             projection=projection,
             conversation_id=conversation_id,
         )
-        event = active_store.append_event(
+        event = runtime.active_store.append_event(
             engagement_id,
             event_type="agent_context.skills_selected",
             actor=request.actor_id,
