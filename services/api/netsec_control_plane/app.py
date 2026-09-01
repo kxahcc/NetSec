@@ -1317,6 +1317,1913 @@ def _build_core_services(
     )
 
 
+def operator_intake_cache_input(
+    request: OperatorIntakeRequest,
+    *,
+    plan: OperatorIntakePlan | None = None,
+    confirmation: bool = False,
+) -> dict[str, Any]:
+    payload = {
+        name: getattr(request, name)
+        for name in OperatorIntakeRequest.model_fields
+    }
+    payload["message"] = " ".join(str(payload.get("message") or "").split())
+    if plan is not None:
+        # The Web planner deliberately replaces the editable target chips
+        # with the canonical targets it showed to the operator and commits
+        # the generated engagement id.  Those are confirmations of the
+        # same plan, not new planning inputs.
+        canonical_targets = tuple(target.value for target in plan.targets)
+        submitted_targets = tuple(payload.get("explicit_targets") or ())
+        payload["explicit_targets"] = (
+            submitted_targets if confirmation and submitted_targets else canonical_targets
+        )
+        submitted_engagement_id = str(payload.get("engagement_id") or "")
+        payload["engagement_id"] = (
+            submitted_engagement_id
+            if confirmation
+            and submitted_engagement_id
+            and submitted_engagement_id != plan.engagement_request.engagement_id
+            else plan.engagement_request.engagement_id
+        )
+    else:
+        payload["explicit_targets"] = tuple(payload.get("explicit_targets") or ())
+    return payload
+
+def _live_report_cached(
+    cache_key: str,
+    signature: str,
+    builder,
+) -> EngagementReportResponse:
+    now = time.monotonic()
+    cached = _live_report_cache.get(cache_key)
+    if cached is not None and cached[1] == signature and now - cached[0] <= 10.0:
+        return cached[2]
+    report = builder()
+    _live_report_cache[cache_key] = (now, signature, report)
+    if len(_live_report_cache) > 128:
+        for key in list(_live_report_cache)[:64]:
+            _live_report_cache.pop(key, None)
+    return report
+
+def _report_result_signature(report: EngagementReportResponse) -> str:
+    """Result-only fingerprint used to decide whether an open draft needs a
+    refresh.  Audit/process sections (events, stats, dispatch decisions)
+    are excluded so incidental event growth never spams new revisions."""
+    result_section_ids = {
+        "summary", "scope", "assets", "web_surface", "web_findings",
+        "host_validation", "judgement", "evidence", "remediation", "stage_reports",
+    }
+    parts = [report.executive_summary]
+    for section in report.sections:
+        if section.section_id in result_section_ids:
+            parts.append(section.model_dump_json())
+    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
+
+def _report_narrative_facts(report: EngagementReportResponse) -> dict[str, Any]:
+    """Build the fact bundle for the report narrative from the live report only."""
+    by_id = {section.section_id: section for section in report.sections}
+    highest_risk = "none"
+    candidate_count = 0
+    confirmed_count = 0
+    summary_section = by_id.get("summary")
+    if summary_section is not None and summary_section.items:
+        row = summary_section.items[0]
+        highest_risk = str(row.get("highest_risk_level") or "none")
+        candidate_count = int(row.get("candidate_finding_count") or 0)
+        confirmed_count = int(row.get("confirmed_finding_count") or 0)
+    top_findings: list[dict[str, Any]] = []
+    for section_id in ("web_findings", "host_validation"):
+        section = by_id.get(section_id)
+        if section is None:
+            continue
+        for item in section.items[:6]:
+            top_findings.append(
+                {
+                    "title": str(
+                        item.get("title")
+                        or item.get("summary")
+                        or item.get("proof_refs")
+                        or "unnamed finding"
+                    )[:120],
+                    "risk_level": str(item.get("risk_level") or item.get("status") or "info"),
+                }
+            )
+    return {
+        "target_label": report.mission_id or report.engagement_id,
+        "confirmed_count": confirmed_count,
+        "candidate_count": candidate_count,
+        "highest_risk": highest_risk,
+        "evidence_count": int(report.metrics.get("evidence_ref_count") or 0),
+        "host_run_count": int(report.metrics.get("host_run_count") or 0),
+        "completed_host_run_count": int(report.metrics.get("completed_host_run_count") or 0),
+        "top_findings": tuple(top_findings),
+    }
+
+def _runtime_entities_from_report_metadata(metadata: dict[str, Any]) -> list[dict[str, Any]]:
+    """G14/G36: extract candidate entities from worker observations."""
+
+    entities: list[dict[str, Any]] = []
+    observations = metadata.get("service_observations")
+    if isinstance(observations, list):
+        for observation in observations:
+            if not isinstance(observation, dict):
+                continue
+            name = str(
+                observation.get("product")
+                or observation.get("service")
+                or observation.get("name")
+                or ""
+            ).strip()
+            if not name:
+                continue
+            entity_type = "service" if observation.get("service") else "product"
+            entities.append(
+                {
+                    "entity_type": entity_type,
+                    "name": name,
+                    "version": str(observation.get("version") or ""),
+                    "metadata": {
+                        key: observation.get(key)
+                        for key in ("port", "host", "protocol", "transport")
+                        if observation.get(key) is not None
+                    },
+                }
+            )
+    assessment = metadata.get("web_assessment_candidate")
+    if isinstance(assessment, dict):
+        technologies = assessment.get("technologies")
+        if isinstance(technologies, list):
+            for technology in technologies:
+                if not isinstance(technology, dict):
+                    continue
+                name = str(technology.get("name") or "").strip()
+                if name:
+                    entities.append(
+                        {
+                            "entity_type": "technology",
+                            "name": name,
+                            "version": str(technology.get("version") or ""),
+                            "metadata": {},
+                        }
+                    )
+    return entities[:24]
+
+def _validate_worker_lease(
+    task: Any,
+    *,
+    lease_id: str,
+    metadata: dict[str, Any],
+) -> None:
+    """Enforce the lease contract for worker writes (reports and turns).
+
+    A worker write must carry the exact lease it claimed AND that lease
+    must still be active.  A released/expired lease (watchdog reclaim,
+    operator cancel, reap) makes any late write a 409 conflict, so a
+    superseded attempt can never contaminate the task history or drive
+    graph continuation.  Control-plane internal finalizers explicitly
+    mark themselves internal so they are not rejected when they finalize
+    tasks that never went through a claim.
+    """
+
+    if bool(metadata.get("internal_control_plane_report")):
+        return
+    if task.lease is not None:
+        if task.lease.status != "active":
+            raise StarletteHTTPException(
+                status_code=409,
+                detail=(
+                    f"task {task.task_id} lease {task.lease.lease_id} is "
+                    f"{task.lease.status}, not active; late writes are rejected"
+                ),
+            )
+        if not lease_id or lease_id != task.lease.lease_id:
+            raise StarletteHTTPException(
+                status_code=409,
+                detail=(
+                    f"task {task.task_id} lease mismatch: write lease "
+                    f"{lease_id or '<empty>'} does not match active lease {task.lease.lease_id}"
+                ),
+            )
+    elif lease_id:
+        raise StarletteHTTPException(
+            status_code=409,
+            detail=f"task {task.task_id} has no active lease but a lease id was supplied",
+        )
+
+def _agent_inbox_text(
+    graph: AgentGraphSnapshot,
+    target_agent_id: str,
+    message_id: str,
+    from_agent_id: str,
+    message_type: str,
+    content: str,
+) -> str:
+    sender = next(
+        (item.name for item in graph.agents if item.agent_id == from_agent_id),
+        from_agent_id,
+    )
+    return (
+        f"[Message {message_id} | from {sender} ({from_agent_id}) | "
+        f"type={message_type}]\n{content}"
+    )
+
+def _mission_report_scope_path() -> Path:
+    return Path("runtime/state/mission-report-scopes.json")
+
+def _zh_report_stage_label(node: str) -> str:
+    value = str(node or "").strip()
+    mapping = {
+        "asm": "Web 资产情报",
+        "web_asset_intelligence": "Web 资产情报",
+        "web": "Web 资产情报",
+        "host": "Host 渗透测试",
+        "host_pentest": "Host 渗透测试",
+        "host_stage_start": "Host 阶段启动",
+        "host_stage_review": "Host 证据复核",
+        "host_stage_tool_loop": "Host 工具循环",
+        "report_writer": "报告生成",
+        "report": "报告生成",
+    }
+    if value in mapping:
+        return mapping[value]
+    lowered = value.lower().replace("_", " ").replace("-", " ")
+    return lowered[:1].upper() + lowered[1:] if lowered else "未知阶段"
+
+def _workspace_state_readable(workspace: dict[str, Any], *, include_details: bool = False) -> dict[str, Any]:
+    readable: dict[str, Any] = {
+        "当前阶段": str(workspace.get("phase") or ""),
+        "覆盖深度": str(workspace.get("coverage_depth") or ""),
+        "渠道总数": int(workspace.get("channel_count") or 0),
+        "终态渠道数": int(workspace.get("terminal_channel_count") or 0),
+        "未裁定渠道数": int(workspace.get("candidate_channel_count") or 0),
+        "证据事实数": int(workspace.get("evidence_count") or 0),
+        "证据裁判投影数": int(workspace.get("evidence_judgement_count") or 0),
+    }
+    if include_details:
+        readable["未裁定渠道"] = workspace.get("unadjudicated_channels") or []
+        readable["证据事实摘要"] = workspace.get("evidence") or []
+        readable["证据裁判摘要"] = workspace.get("judgement_summary") or []
+    return readable
+
+def _audit_markdown_fallback(report: EngagementReportResponse) -> str:
+    """Deterministic mature audit fallback using the durable audit sections.
+
+    The generic section dump is intentionally not used here because it
+    produces raw English/execution-timeline headings when the LLM audit
+    generation fails. This branch renders the same required headings as the
+    audit prompt: process overview, timeline, model/cost, tool statistics,
+    evidence/artifacts, Host run records, and agent/audit events.
+    """
+    zh = report.response_language == "zh-CN"
+    labels = {
+        "process_overview": "过程概述" if zh else "Process Overview",
+        "timeline": "执行时间线" if zh else "Execution Timeline",
+        "model_cost": "模型与成本" if zh else "Model & Cost",
+        "tool_stats": "工具调用统计" if zh else "Tool Usage Statistics",
+        "evidence_artifacts": "证据与产物" if zh else "Evidence & Artifacts",
+        "host_runs": "Host 运行记录" if zh else "Host Run Records",
+        "agent_actions": "Agent 动作与审计事件" if zh else "Agent Actions & Audit Events",
+    }
+    sections = {section.section_id: section for section in report.sections}
+    metrics = report.metrics
+
+    def _items(section_id: str) -> list[dict[str, Any]]:
+        section = sections.get(section_id)
+        return [dict(item) for item in (section.items if section else ())]
+
+    def _table(headers: tuple[str, ...], rows: list[tuple[str, ...]]) -> list[str]:
+        if not rows:
+            return ["-"]
+        out = ["| " + " | ".join(headers) + " |", "| " + " | ".join("---" for _ in headers) + " |"]
+        for row in rows:
+            out.append("| " + " | ".join(str(value or "-") for value in row) + " |")
+        return out
+
+    process_stats = _items("process_stats")
+    host_runs = _items("host_runs")
+    tool_runtime = _items("host_tool_runtime")
+    evidence_syncs = _items("host_evidence")
+    agent_actions = _items("agent_actions")
+    timeline = _items("process_timeline")
+
+    total_model_calls = sum(int(item.get("model_call_count") or 0) for item in process_stats)
+    total_tool_calls = sum(int(item.get("tool_call_count") or 0) for item in process_stats)
+    total_tokens = sum(int(item.get("total_tokens") or 0) for item in process_stats)
+    uncached_tokens = sum(int(item.get("uncached_prompt_tokens") or 0) for item in process_stats)
+
+    overview = (
+        f"本次任务共执行 {int(metrics.get('host_run_count') or 0)} 次 Host 运行，"
+        f"确认发现 {int(metrics.get('host_validation_finding_count') or 0)} 条；"
+        f"记录证据引用 {int(metrics.get('evidence_ref_count') or 0)} 条，"
+        f"过程事件 {int(metrics.get('event_count') or 0)} 条。\n\n"
+        f"模型调用约 {total_model_calls} 次，工具调用约 {total_tool_calls} 次；"
+        f"token 总量约 {total_tokens}，未命中 token 约 {uncached_tokens}。"
+        if zh else
+        f"This engagement executed {int(metrics.get('host_run_count') or 0)} Host run(s) "
+        f"with {int(metrics.get('host_validation_finding_count') or 0)} confirmed finding(s); "
+        f"{int(metrics.get('evidence_ref_count') or 0)} evidence reference(s) and "
+        f"{int(metrics.get('event_count') or 0)} process event(s).\n\n"
+        f"About {total_model_calls} model call(s), {total_tool_calls} tool call(s), "
+        f"{total_tokens} total token(s), {uncached_tokens} uncached token(s)."
+    )
+
+    timeline_rows = [
+        (
+            str(item.get("阶段") or ""),
+            str(item.get("推进次数") or ""),
+            str(item.get("状态分布") or ""),
+            str(item.get("起止") or ""),
+            str(item.get("耗时") or ""),
+        )
+        for item in timeline[:40]
+    ]
+    model_rows = [
+        (
+            str(item.get("stage") or ""),
+            str(item.get("model_call_count") or 0),
+            f"{int(item.get('completed_calls') or 0)}/{int(item.get('failed_calls') or 0)}",
+            str(item.get("total_tokens") or 0),
+            str(item.get("cached_prompt_tokens") or 0),
+            str(item.get("uncached_prompt_tokens") or 0),
+            str(item.get("tool_call_count") or 0),
+        )
+        for item in process_stats
+    ]
+    tool_rows: list[tuple[str, ...]] = []
+    for item in tool_runtime:
+        tool_rows.append((
+            str(item.get("run_id") or ""),
+            str(item.get("registered_native_tool_count") or 0),
+            str(item.get("missing_native_tool_count") or 0),
+            str(item.get("gated_native_tool_count") or 0),
+            str(item.get("external_mcp_tool_count") or 0),
+            "、".join(str(tool) for tool in (item.get("top_native_tools") or [])[:8]),
+        ))
+    evidence_rows = [
+        (
+            str(item.get("run_id") or ""),
+            str(item.get("artifact_count") or 0),
+            str(item.get("evidence_ref_count") or 0),
+            str(item.get("checkpoint_count") or 0),
+            "是" if item.get("snapshot_ok") else "否" if zh else "yes" if item.get("snapshot_ok") else "no",
+            str(item.get("latest_recap_at") or ""),
+        )
+        for item in evidence_syncs
+    ]
+    host_rows = [
+        (
+            str(item.get("run_id") or ""),
+            str(item.get("status") or ""),
+            str(item.get("target") or ""),
+            str(item.get("llm_total_tokens") or 0),
+            str(item.get("evidence_sync_count") or 0),
+        )
+        for item in host_runs
+    ]
+    action_rows = [
+        (
+            str(item.get("action_type") or ""),
+            str(item.get("status") or ""),
+            str(item.get("risk") or ""),
+            str(item.get("operator_action") or "")[:160],
+        )
+        for item in agent_actions[:40]
+    ]
+
+    lines = [
+        f"# {report.title}",
+        "",
+        f"## {labels['process_overview']}",
+        "",
+        overview,
+        "",
+        f"## {labels['timeline']}",
+        "",
+        *_table(("阶段" if zh else "Stage", "推进次数" if zh else "Count", "状态分布" if zh else "Statuses", "起止" if zh else "Start/End", "耗时" if zh else "Duration"), timeline_rows),
+        "",
+        f"## {labels['model_cost']}",
+        "",
+        *_table(("阶段" if zh else "Stage", "模型调用" if zh else "Model Calls", "完成/失败" if zh else "Done/Failed", "Token 总量" if zh else "Total Tokens", "缓存 Token" if zh else "Cached Tokens", "未命中 Token" if zh else "Uncached Tokens", "工具调用" if zh else "Tool Calls"), model_rows),
+        "",
+        f"## {labels['tool_stats']}",
+        "",
+        *_table(("run_id", "原生工具" if zh else "Native", "缺失" if zh else "Missing", "门控" if zh else "Gated", "外部 MCP" if zh else "External MCP", "高频工具" if zh else "Top Tools"), tool_rows),
+        "",
+        f"## {labels['evidence_artifacts']}",
+        "",
+        *_table(("run_id", "产物数" if zh else "Artifacts", "证据引用数" if zh else "Evidence Refs", "检查点数" if zh else "Checkpoints", "快照正常" if zh else "Snapshot OK", "最近同步" if zh else "Last Sync"), evidence_rows),
+        "",
+        f"## {labels['host_runs']}",
+        "",
+        *_table(("run_id", "状态" if zh else "Status", "目标" if zh else "Target", "Token 总量" if zh else "Tokens", "证据同步数" if zh else "Evidence Syncs"), host_rows),
+        "",
+        f"## {labels['agent_actions']}",
+        "",
+        *_table(("动作" if zh else "Action", "状态" if zh else "Status", "风险" if zh else "Risk", "操作建议" if zh else "Operator Action"), action_rows),
+    ]
+    return "\n".join(lines).strip()
+
+def _report_with_full_markdown(report: EngagementReportResponse, markdown: str) -> EngagementReportResponse:
+    first_line = ""
+    title = str(report.title or "")
+    for line in markdown.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("# ") and not stripped.startswith("## "):
+            title = stripped[2:].strip()
+            continue
+        if not first_line:
+            first_line = stripped
+    return report.model_copy(
+        update={
+            "title": title,
+            "sections": (),
+            "narrative": "",
+            "executive_summary": first_line[:600],
+            "markdown": markdown,
+            "markdown_sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
+        }
+    )
+
+def _json_dumps_readable(payload: dict[str, Any]) -> str:
+    return json.dumps(payload, ensure_ascii=False, indent=1, default=str)
+
+def _host_stage_materialization_summary(materialization: HostStageMaterializeResponse) -> dict[str, Any]:
+    return {
+        "schema_version": materialization.schema_version,
+        "run_id": materialization.run_id,
+        "created_task_ids": list(materialization.created_task_ids),
+        "reused_task_ids": list(materialization.reused_task_ids),
+        "agent_context_file": materialization.agent_context_file,
+        "host_stage_context_file": materialization.host_stage_context_file,
+        "agent_context_fingerprint": materialization.agent_context_fingerprint,
+        "node_task_count": len(materialization.state.node_tasks),
+    }
+
+def _parse_int_query_value(
+    values: list[str] | None,
+    *,
+    default: int,
+    minimum: int,
+    maximum: int,
+) -> int:
+    if not values:
+        return default
+    try:
+        value = int(values[0])
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, value))
+
+def _runtime_worker_pool_recovery_recommendations(
+    *,
+    snapshot: AgentRuntimeSnapshot,
+    stale_runner_count: int,
+    policy: AgentRuntimeWorkerPoolPolicy,
+) -> tuple[str, ...]:
+    recommendations: list[str] = []
+    expired_tasks = tuple(task for task in snapshot.tasks if task.lease is not None and task.lease.status == "expired")
+    if expired_tasks:
+        recommendations.append(
+            f"回收 {len(expired_tasks)} 个过期运行 lease，并在任务会话里选择 retry/resume/fork。"
+        )
+    if stale_runner_count:
+        recommendations.append(
+            f"{stale_runner_count} 个后台 runner 心跳已过期；重启 daemon 或切换为 Web 手动 tick。"
+        )
+    if policy.enabled and policy.paused:
+        recommendations.append("Worker Pool 已暂停；确认当前任务后从 Session Cockpit 继续。")
+    blocked_or_deferred = tuple(task for task in snapshot.tasks if task.status in {"blocked", "deferred", "failed"})
+    if blocked_or_deferred:
+        recommendations.append(
+            f"{len(blocked_or_deferred)} 个任务需要查看 blocker / evidence / repair action 后恢复。"
+        )
+    return tuple(recommendations[:4])
+
+def _runtime_session_by_id(snapshot: AgentRuntimeSnapshot, session_id: str) -> AgentRuntimeSession:
+    session = next((item for item in snapshot.sessions if item.session_id == session_id), None)
+    if session is None:
+        raise ContractViolation(f"unknown agent runtime session {session_id}")
+    return session
+
+def _runtime_session_tasks(
+    snapshot: AgentRuntimeSnapshot,
+    session: AgentRuntimeSession,
+    *,
+    include_child_tasks: bool = True,
+) -> tuple[AgentRuntimeTask, ...]:
+    tasks = tuple(task for task in snapshot.tasks if task.session_id == session.session_id)
+    if not include_child_tasks:
+        tasks = tuple(task for task in tasks if task.task_id == session.root_task_id)
+    if not tasks:
+        raise ContractViolation(f"runtime session {session.session_id} has no tasks")
+    return tasks
+
+def _runtime_session_focus_task(
+    tasks: tuple[AgentRuntimeTask, ...],
+    *,
+    root_task_id: str = "",
+    requested_task_id: str = "",
+) -> AgentRuntimeTask:
+    product_tasks = tuple(
+        task
+        for task in tasks
+        if str(task.metadata.get("source") or "") != "derived_projection"
+        and not bool(task.metadata.get("internal_worker"))
+    )
+    focus_tasks = product_tasks or tasks
+
+    def latest_successor(task_id: str) -> AgentRuntimeTask | None:
+        successors = [item for item in focus_tasks if item.source_task_id == task_id]
+        if not successors:
+            return None
+        return sorted(
+            successors,
+            key=lambda item: (item.attempt, item.updated_at, item.task_id),
+            reverse=True,
+        )[0]
+
+    active = [
+        task
+        for task in focus_tasks
+        if task.lease is not None
+        and task.lease.status == "active"
+        and task.status in {"leased", "running"}
+    ]
+    if active:
+        return sorted(active, key=lambda task: (task.updated_at, task.priority, task.task_id), reverse=True)[0]
+
+    requested = requested_task_id.strip()
+    if requested:
+        task = next((item for item in focus_tasks if item.task_id == requested), None)
+        if task is None:
+            task = next((item for item in tasks if item.task_id == requested), None)
+        if task is None:
+            raise ContractViolation(f"task {requested} is not part of the selected runtime session")
+        if str(task.metadata.get("source") or "") == "derived_projection":
+            requested = ""
+        else:
+            return latest_successor(task.task_id) or task
+    actionable = [
+        task
+        for task in focus_tasks
+        if task.status in {"ready", "running", "waiting_user", "blocked"} and not task.blockers
+    ]
+    if actionable:
+        return sorted(
+            actionable,
+            key=lambda task: (
+                0 if task.status == "running" else 1,
+                -task.priority,
+                -task.updated_at.timestamp(),
+                task.task_id,
+            ),
+        )[0]
+    root = next((item for item in focus_tasks if item.task_id == root_task_id), None)
+    if root is not None:
+        return latest_successor(root.task_id) or root
+    superseded_task_ids = {task.source_task_id for task in focus_tasks if task.source_task_id}
+    status_order = {
+        "running": 0,
+        "waiting_user": 1,
+        "blocked": 2,
+        "deferred": 3,
+        "failed": 4,
+        "ready": 5,
+        "planned": 6,
+        "completed": 7,
+        "cancelled": 8,
+    }
+    return sorted(
+        focus_tasks,
+        key=lambda task: (
+            task.task_id in superseded_task_ids,
+            status_order.get(task.status, 50),
+            -task.priority,
+            -task.updated_at.timestamp(),
+            task.task_id,
+        ),
+    )[0]
+
+def _runtime_session_focus_view(task: AgentRuntimeTask) -> Literal["execute", "review", "recover", "complete"]:
+    if task.status in {"completed", "cancelled"}:
+        return "complete"
+    if task.status == "failed":
+        return "recover"
+    if task.status in {"waiting_user", "blocked", "deferred"} or task.blockers:
+        return "review"
+    return "execute"
+
+def _runtime_session_host_stage_feedback_task_id(
+    feedback: dict[str, Any],
+    tasks: tuple[AgentRuntimeTask, ...],
+) -> str:
+    node_id = str(feedback.get("node_id") or "").strip()
+    if not node_id:
+        return ""
+    for task in tasks:
+        if str(task.metadata.get("host_stage_node") or task.phase or "").strip() == node_id:
+            return task.task_id
+    return ""
+
+def _runtime_session_action_candidates(
+    events: tuple[AgentEvent, ...],
+    *,
+    session: AgentRuntimeSession,
+    tasks: tuple[AgentRuntimeTask, ...],
+    limit: int,
+) -> tuple[AgentActionCandidate, ...]:
+    task_ids = {task.task_id for task in tasks}
+    task_plan_ids = {f"runtime-task:{task_id}" for task_id in task_ids}
+    conversation_id = session.conversation_id or session.session_id
+    session_actions: list[AgentActionCandidate] = []
+    for candidate in collect_agent_action_candidates(events):
+        # Product lineage is authoritative. A Host fork intentionally
+        # shares source_run_id with its parent, so run-only matching would
+        # leak the parent's Human Gate into the new Conversation.
+        if candidate.mission_id and session.mission_id and candidate.mission_id != session.mission_id:
+            continue
+        if candidate.conversation_id:
+            if candidate.conversation_id != conversation_id:
+                continue
+            if candidate.graph_run_id and session.graph_run_id and candidate.graph_run_id != session.graph_run_id:
+                continue
+            session_actions.append(candidate)
+            continue
+        if candidate.graph_run_id:
+            if candidate.graph_run_id == session.graph_run_id:
+                session_actions.append(candidate)
+            continue
+        # Only legacy/system candidates without Conversation or Graph
+        # identity may fall back to internal task/run correlation.
+        if candidate.source_plan_id in task_plan_ids:
+            session_actions.append(candidate)
+            continue
+        if session.host_run_id and candidate.source_run_id == session.host_run_id:
+            session_actions.append(candidate)
+            continue
+        profile_task_id = str(candidate.suggested_profile_updates.get("runtime.task_id") or "")
+        if profile_task_id in task_ids:
+            session_actions.append(candidate)
+    return tuple(session_actions[:limit])
+
+def _runtime_session_evidence_ids(
+    session: AgentRuntimeSession,
+    tasks: tuple[AgentRuntimeTask, ...],
+    latest_turn: AgentToolLoopTurnRecord | None,
+) -> set[str]:
+    evidence_ids = set(session.evidence_refs)
+    for task in tasks:
+        evidence_ids.update(task.evidence_refs)
+    if latest_turn is not None:
+        evidence_ids.update(latest_turn.evidence_ref_ids)
+    return evidence_ids
+
+def _runtime_session_worker_pool_summary(
+    status: AgentRuntimeWorkerPoolStatusResponse,
+) -> AgentRuntimeSessionCockpitWorkerPoolSummary:
+    latest_job = status.latest_job
+    return AgentRuntimeSessionCockpitWorkerPoolSummary(
+        desired_state=status.desired_state,
+        active_lease_count=status.active_lease_count,
+        expired_lease_count=status.expired_lease_count,
+        stale_runner_count=status.stale_runner_count,
+        open_task_count=status.open_task_count,
+        blocker_count=status.blocker_count,
+        latest_job_id=latest_job.job_id if latest_job is not None else "",
+        latest_job_type=latest_job.job_type if latest_job is not None else "",
+        latest_job_stop_reason=latest_job.stop_reason if latest_job is not None else "",
+        latest_decision_severity=status.latest_decision.severity,
+        latest_decision_summary=status.latest_decision.summary,
+        next_action=status.next_action,
+        recovery_recommendations=status.recovery_recommendations,
+    )
+
+def _runtime_session_navigation_targets(
+    engagement_id: str,
+    *,
+    session: AgentRuntimeSession,
+    focus_task: AgentRuntimeTask,
+    actions: tuple[AgentActionCandidate, ...],
+    evidence_count: int,
+    report_id: str,
+) -> tuple[AgentRuntimeSessionCockpitNavigationTarget, ...]:
+    task_path = f"/engagements/{engagement_id}/agent-runtime/tasks/{focus_task.task_id}"
+    return (
+        AgentRuntimeSessionCockpitNavigationTarget(
+            target_id="focus_task",
+            label="Focus task",
+            panel="runtime",
+            endpoint=task_path,
+            reason="Inspect status, blockers, lease, context fingerprint and retry options for the current task.",
+        ),
+        AgentRuntimeSessionCockpitNavigationTarget(
+            target_id="tool_loop",
+            label="Tool-loop ledger",
+            panel="tool_loop",
+            endpoint=f"{task_path}/tool-loop?limit=50",
+            reason="Review compressed tool observations, reflection requests and Evidence Judge requirements.",
+        ),
+        AgentRuntimeSessionCockpitNavigationTarget(
+            target_id="action_queue",
+            label="Action Queue",
+            panel="actions",
+            endpoint=f"/engagements/{engagement_id}/agent-actions",
+            enabled=bool(actions),
+            reason="Resolve user gates, recovery actions, safe retries and evidence-gap repair tasks.",
+        ),
+        AgentRuntimeSessionCockpitNavigationTarget(
+            target_id="evidence",
+            label="Evidence Explorer",
+            panel="evidence",
+            endpoint=f"/engagements/{engagement_id}/evidence",
+            enabled=evidence_count > 0,
+            reason="Open target-bound evidence refs before upgrading claims or preparing reports.",
+        ),
+        AgentRuntimeSessionCockpitNavigationTarget(
+            target_id="knowledge",
+            label="Knowledge",
+            panel="knowledge",
+            endpoint="/knowledge/catalog",
+            reason="Manage imported/cited Knowledge sources used by this long-running Agent session.",
+        ),
+        AgentRuntimeSessionCockpitNavigationTarget(
+            target_id="skills",
+            label="Skills",
+            panel="skills",
+            endpoint="/skills",
+            reason="Review approved Skills and drafts available to future Agent runs.",
+        ),
+        AgentRuntimeSessionCockpitNavigationTarget(
+            target_id="report",
+            label="Unified report",
+            panel="report",
+            endpoint=f"/engagements/{engagement_id}/report",
+            enabled=bool(report_id),
+            reason="Open the current report projection for audit trail, findings and next actions.",
+        ),
+        AgentRuntimeSessionCockpitNavigationTarget(
+            target_id="session_branch",
+            label="Branch / checkpoint",
+            panel="recovery",
+            endpoint=f"/engagements/{engagement_id}/agent-runtime/sessions/{session.session_id}",
+            reason="Pause, continue, fork or resume this Agent conversation without losing context.",
+        ),
+    )
+
+def _runtime_session_cockpit_operations(
+    engagement_id: str,
+    *,
+    session: AgentRuntimeSession,
+    tasks: tuple[AgentRuntimeTask, ...],
+    focus_task: AgentRuntimeTask,
+    worker_pool_status: AgentRuntimeWorkerPoolStatusResponse,
+    action_candidates: tuple[AgentActionCandidate, ...],
+    graph_run: AgentGraphRunRecord | None,
+) -> tuple[AgentRuntimeSessionCockpitOperation, ...]:
+    session_path = f"/engagements/{engagement_id}/agent-runtime/sessions/{session.session_id}"
+    task_path = f"/engagements/{engagement_id}/agent-runtime/tasks/{focus_task.task_id}"
+    terminal = focus_task.status in {"completed", "cancelled"}
+    actionable = focus_task.status in {"waiting_user", "blocked", "deferred", "failed", "cancelled"}
+    session_complete = session.status in {"completed", "failed"}
+    has_live_execution = any(
+        task.lease is not None
+        and task.lease.status == "active"
+        and task.status in {"leased", "running"}
+        for task in tasks
+    )
+    return (
+        AgentRuntimeSessionCockpitOperation(
+            operation_id="refresh_cockpit",
+            label="Refresh cockpit",
+            method="GET",
+            endpoint=f"{session_path}/cockpit?task_id={focus_task.task_id}",
+            tone="neutral",
+            reason="Reload the session aggregate without mutating runtime state.",
+        ),
+        AgentRuntimeSessionCockpitOperation(
+            operation_id="load_agent_envelope",
+            label="Load Agent envelope",
+            method="GET",
+            endpoint=f"{task_path}/execution-envelope?actor_id=web_console",
+            task_id=focus_task.task_id,
+            tone="primary",
+            reason="Inspect the LLM execution package, context sections, tool intents and evidence requirements.",
+        ),
+        AgentRuntimeSessionCockpitOperation(
+            operation_id="load_tool_loop",
+            label="Load tool-loop",
+            method="GET",
+            endpoint=f"{task_path}/tool-loop?limit=50",
+            task_id=focus_task.task_id,
+            tone="neutral",
+            reason="Review the append-only LLM/tool observation ledger for the focus task.",
+        ),
+        AgentRuntimeSessionCockpitOperation(
+            operation_id="pause_session",
+            label="Pause session",
+            endpoint=f"{session_path}:pause",
+            enabled=not session_complete and session.status != "paused",
+            tone="warn",
+            reason="Cooperatively pause open tasks in this long-running Agent session.",
+            request_template={
+                "actor_id": "operator",
+                "reason": "operator paused runtime session from cockpit",
+                "include_child_tasks": True,
+                "worker_pool_control": "pause",
+            },
+        ),
+        AgentRuntimeSessionCockpitOperation(
+            operation_id="continue_session",
+            label="Continue session",
+            endpoint=f"{session_path}:continue",
+            enabled=(
+                not session_complete
+                and not has_live_execution
+                and (session.status == "paused" or focus_task.status in {"waiting_user", "blocked", "deferred"})
+            ),
+            tone="primary",
+            reason="Return paused or waiting tasks to the runnable queue.",
+            request_template={
+                "actor_id": "operator",
+                "reason": "operator continued runtime session from cockpit",
+                "include_child_tasks": True,
+                "worker_pool_control": "resume",
+            },
+        ),
+        AgentRuntimeSessionCockpitOperation(
+            operation_id="fork_session",
+            label="Fork from focus task",
+            endpoint=f"/conversations/{session.conversation_id or session.session_id}:fork",
+            enabled=bool(
+                graph_run is not None
+                and graph_run.backend == "langgraph"
+                and graph_run.checkpoint_durable
+                and graph_run.checkpoint_id
+            ),
+            tone="neutral",
+            task_id=focus_task.task_id,
+            reason="Create an independent Conversation and LangGraph thread from a durable checkpoint.",
+            request_template={
+                "actor_id": "operator",
+                "reason": "operator forked runtime session from cockpit",
+                "include_child_tasks": True,
+                "source_task_id": focus_task.task_id,
+                "worker_pool_control": "unchanged",
+            },
+        ),
+        AgentRuntimeSessionCockpitOperation(
+            operation_id="cancel_focus_task",
+            label="Cancel focus task",
+            endpoint=f"{task_path}:cancel",
+            enabled=not terminal,
+            tone="danger",
+            task_id=focus_task.task_id,
+            reason="Stop this task without mutating sibling tasks in the same session.",
+            request_template={
+                "actor_id": "operator",
+                "reason": "operator cancelled focus task from cockpit",
+                "metadata": {"controlled_from": "session_cockpit"},
+            },
+        ),
+        AgentRuntimeSessionCockpitOperation(
+            operation_id="retry_focus_task",
+            label="Retry / resume focus",
+            endpoint=f"{task_path}:retry",
+            enabled=actionable,
+            tone="primary" if actionable else "neutral",
+            task_id=focus_task.task_id,
+            reason="Create a retry/resume task after reviewing failure attribution and evidence gaps.",
+            request_template={
+                "actor_id": "operator",
+                "branch_mode": "retry" if focus_task.status == "failed" else "resume",
+                "status": "ready",
+                "reason": "operator retried focus task from cockpit",
+                "metadata": {"controlled_from": "session_cockpit"},
+            },
+        ),
+        AgentRuntimeSessionCockpitOperation(
+            operation_id="resume_worker_pool",
+            label="Resume maintenance workers",
+            method="PUT",
+            endpoint=f"/engagements/{engagement_id}/agent-runtime/worker-pool",
+            enabled=worker_pool_status.desired_state != "running",
+            tone="primary",
+            reason="Enable the advanced maintenance worker policy for explicitly selected runtime tasks.",
+            request_template={
+                "actor_id": "operator",
+                "enabled": True,
+                "paused": False,
+                "reason": "operator resumed worker pool from cockpit",
+            },
+        ),
+        AgentRuntimeSessionCockpitOperation(
+            operation_id="tick_worker_pool",
+            label="Tick maintenance workers",
+            endpoint=f"/engagements/{engagement_id}/agent-runtime/worker-pool:tick",
+            enabled=worker_pool_status.desired_state in {"running", "paused"},
+            tone="primary" if worker_pool_status.desired_state == "running" else "warn",
+            reason="Run one bounded worker-pool iteration and refresh the cockpit.",
+            request_template={
+                "actor_id": "worker_pool",
+                "force": worker_pool_status.desired_state == "paused",
+                "reason": "operator ticked worker pool from cockpit",
+            },
+        ),
+        AgentRuntimeSessionCockpitOperation(
+            operation_id="review_action_queue",
+            label="Review Action Queue",
+            method="GET",
+            endpoint=f"/engagements/{engagement_id}/agent-actions",
+            enabled=bool(action_candidates),
+            tone="warn" if action_candidates else "neutral",
+            action_id=action_candidates[0].action_id if action_candidates else "",
+            reason="Review pending human decisions, retries, failures or evidence-gap recovery actions.",
+        ),
+        AgentRuntimeSessionCockpitOperation(
+            operation_id="open_report",
+            label="Open report",
+            method="GET",
+            endpoint=f"/engagements/{engagement_id}/report",
+            enabled=True,
+            tone="neutral",
+            reason="Open the unified evidence/report view for the current engagement.",
+        ),
+    )
+
+def _runtime_session_cockpit_warnings(
+    *,
+    snapshot: AgentRuntimeSnapshot,
+    session: AgentRuntimeSession,
+    focus_task: AgentRuntimeTask,
+    latest_turn: AgentToolLoopTurnRecord | None,
+    worker_pool_status: AgentRuntimeWorkerPoolStatusResponse,
+    runners: tuple[AgentRuntimeWorkerPoolRunnerRecord, ...],
+    action_candidates: tuple[AgentActionCandidate, ...],
+    graph_run: AgentGraphRunRecord | None,
+) -> tuple[str, ...]:
+    warnings: list[str] = []
+    if session.status == "paused":
+        warnings.append("Session is paused; continue it before expecting background workers to claim new tasks.")
+    if focus_task.blockers:
+        warnings.append(f"Focus task has {len(focus_task.blockers)} blocker(s); review failure attribution before retrying.")
+    if latest_turn is not None and latest_turn.reflection_required:
+        warnings.append("Latest tool-loop turn requested reflection; inspect repair actions before continuing.")
+    if latest_turn is not None and latest_turn.judge_required:
+        warnings.append("Latest tool-loop turn requested Evidence Judge review before upgrading claims.")
+    if worker_pool_status.desired_state == "running" and not any(runner.online for runner in runners):
+        warnings.append("Worker Pool is running but no online runner heartbeat is visible.")
+    if any(action.status is AgentActionCandidateStatus.AWAITING_USER for action in action_candidates):
+        warnings.append("Action Queue has user decisions pending for this session.")
+    if snapshot.context_window.overflow_state != "ok":
+        warnings.append(f"Runtime context window is {snapshot.context_window.overflow_state}; load deferred resources on demand.")
+    if graph_run is None:
+        warnings.append("No LangGraph run is attached to this Conversation; pause, resume and fork guarantees are unavailable.")
+    elif graph_run.backend in {"dependency_missing", "failed"}:
+        warnings.append(
+            "The production LangGraph runtime is unavailable. Install and configure the SQLite or PostgreSQL "
+            "LangGraph checkpointer before running or forking this Conversation."
+        )
+    elif not graph_run.checkpoint_durable or not graph_run.checkpoint_id:
+        warnings.append(
+            "This Conversation has no durable LangGraph checkpoint yet; Fork remains disabled until the Graph "
+            "persists a checkpoint."
+        )
+    return tuple(warnings)
+
+def _runtime_session_cockpit_next_action(
+    *,
+    session: AgentRuntimeSession,
+    focus_task: AgentRuntimeTask,
+    latest_turn: AgentToolLoopTurnRecord | None,
+    worker_pool_status: AgentRuntimeWorkerPoolStatusResponse,
+    action_candidates: tuple[AgentActionCandidate, ...],
+) -> str:
+    if session.status == "paused":
+        return "Continue the session when the operator is ready, or fork it to explore an alternate path."
+    awaiting = next(
+        (action for action in action_candidates if action.status is AgentActionCandidateStatus.AWAITING_USER),
+        None,
+    )
+    if awaiting is not None:
+        return f"Review Action Queue item {awaiting.action_id}: {awaiting.operator_action}"
+    if latest_turn is not None and latest_turn.next_action:
+        return latest_turn.next_action
+    if focus_task.next_action:
+        return focus_task.next_action
+    if focus_task.status in {"ready", "planned"}:
+        return "Load the Agent execution envelope, then let a worker-pool runner or manual tick execute the focus task."
+    if focus_task.status == "running":
+        return "Monitor runner heartbeat and tool-loop turn history until the active lease reports progress."
+    return worker_pool_status.next_action
+
+def _compact_conversation_memory_for_prompt(memory: Any) -> list[dict[str, Any]]:
+    if memory is None:
+        return []
+    retained = getattr(memory, "retained_items", ()) or ()
+    rows: list[dict[str, Any]] = []
+    for item in retained[:12]:
+        rows.append(
+            {
+                "memory_id": str(getattr(item, "memory_id", "") or ""),
+                "channel": str(getattr(item, "channel", "") or ""),
+                "priority": str(getattr(item, "priority", "") or ""),
+                "summary": _compact_event_text(str(getattr(item, "summary", "") or ""), 500),
+                "tags": list(getattr(item, "tags", ()) or ())[:6],
+                "refs": list(getattr(item, "refs", ()) or ())[:8],
+            }
+        )
+    return rows
+
+def _host_stage_tool_loop_worker_report_projection(
+    task: AgentRuntimeTask,
+    request: AgentToolLoopTurnRequest,
+    progress: dict[str, Any],
+) -> dict[str, Any]:
+    base_blockers = _dedupe_preserve_order(
+        (
+            *_strings_from_any(request.failure_attribution.get("blockers")),
+            *(request.repair_actions if request.status in {"blocked", "failed"} else ()),
+        )
+    )
+    status = request.status
+    summary = (
+        request.summary
+        or request.thought_summary
+        or request.chosen_action
+        or f"Recorded Agent tool-loop turn {request.turn_index}."
+    )
+    next_action = request.next_action
+    metadata: dict[str, Any] = {}
+    if task.metadata.get("source") != "host_stage_langgraph_materializer":
+        return {
+            "status": status,
+            "summary": summary,
+            "next_action": next_action,
+            "blockers": base_blockers,
+            "metadata": metadata,
+        }
+
+    node_id = str(task.metadata.get("host_stage_node") or task.phase or "").strip()
+    parsed_content = _parse_tool_loop_message_content(request.llm_message)
+    evidence_judgements = _dedupe_host_stage_evidence_judgements(
+        (
+            *_dicts_from_any(progress.get("evidence_judgements")),
+            *request.evidence_judgements,
+            *_dicts_from_any(parsed_content.get("evidence_judgements") or parsed_content.get("judgements")),
+        )
+    )
+    evidence_ref_ids = tuple(_strings_from_any(progress.get("evidence_ref_ids"))) or tuple(
+        ref.evidence_id for ref in request.evidence_refs if ref.evidence_id
+    )
+    blockers = base_blockers
+    if (
+        node_id == "l2_hypothesis_generation"
+        and status == "completed"
+        and not progress.get("hypothesis_refs")
+        and not progress.get("work_order_refs")
+        and not progress.get("hypotheses")
+        and not progress.get("work_orders")
+    ):
+        # Surface-derived hypotheses/work orders (no candidate channel
+        # existed) are valid completion; only a truly empty contract is a
+        # contract failure that retries.
+        status = "deferred"
+        blockers = _dedupe_preserve_order((*blockers, "host_l2_hypothesis_refs_missing"))
+        summary = (
+            "Host L2 Agent turn completed tool-loop execution, but did not emit structured hypothesis_refs "
+            "or work_order_refs."
+        )
+        next_action = next_action or "Run reflection with Knowledge/Skill context and emit bounded hypothesis_refs/work_order_refs."
+        metadata.update(
+            {
+                "failure_category": "knowledge_skill",
+                "repair_actions": ["emit_structured_hypothesis_refs", "emit_attack_work_order_refs"],
+                "stage_completion_projected_from_tool_loop": True,
+            }
+        )
+
+    if node_id == "l3_safe_validation" and status == "completed" and progress.get("l3_candidate_refs") and not evidence_ref_ids:
+        status = "deferred"
+        blockers = _dedupe_preserve_order((*blockers, "host_l3_candidate_without_evidence_ref"))
+        summary = (
+            "Host L3 Agent turn produced candidate validation refs, but no target-bound EvidenceReference "
+            "was attached."
+        )
+        next_action = (
+            next_action
+            or "Bind exact output/callback/readback/template evidence, then ask Evidence Judge to re-evaluate."
+        )
+        metadata.update(
+            {
+                "failure_category": "evidence_gap",
+                "repair_actions": ["bind_l3_candidate_to_evidence_ref"],
+                "stage_completion_projected_from_tool_loop": True,
+            }
+        )
+
+    if node_id == "poc_strategy_selection" and status == "completed" and not progress.get("poc_strategy_refs"):
+        status = "deferred"
+        blockers = _dedupe_preserve_order((*blockers, "host_poc_strategy_refs_missing"))
+        summary = "Host PoC Agent turn completed, but did not emit structured poc_strategy_refs."
+        next_action = next_action or "Reflect with L3 evidence plus Knowledge/Skill context, then emit explicit strategy refs."
+        metadata.update(
+            {
+                "failure_category": "strategy_selection",
+                "repair_actions": ["emit_poc_strategy_refs", "bind_strategy_to_evidence_standard"],
+                "stage_completion_projected_from_tool_loop": True,
+            }
+        )
+
+    strict_proof_nodes: dict[str, tuple[str, tuple[str, ...], str, str]] = {
+        "command_primitive_verification": (
+            "command_primitive_refs",
+            ("command", "command_primitive"),
+            "command_primitive_without_evidence_ref",
+            "bind_command_primitive_to_callback_readback_or_session_evidence",
+        ),
+        "l4_control_validation": (
+            "l4_control_refs",
+            ("l4", "l4_control", "feedback_control", "control"),
+            "l4_control_without_evidence_ref",
+            "bind_l4_control_to_feedback_or_before_after_evidence",
+        ),
+        "l5_impact_validation": (
+            "l5_impact_refs",
+            ("l5", "l5_impact", "impact"),
+            "l5_impact_without_evidence_ref",
+            "bind_l5_impact_to_before_after_evidence",
+        ),
+    }
+    if node_id in strict_proof_nodes and status == "completed":
+        ref_key, accepted_levels, missing_blocker, repair_action = strict_proof_nodes[node_id]
+        proof_refs = tuple(_strings_from_any(progress.get(ref_key)))
+        evidence_bound = bool(
+            evidence_ref_ids or _host_stage_accepted_evidence_judgement_refs(evidence_judgements, accepted_levels)
+        )
+        if not proof_refs:
+            status = "deferred"
+            blockers = _dedupe_preserve_order((*blockers, f"{ref_key}_missing"))
+            summary = f"Host {node_id} completed a tool-loop turn, but did not emit {ref_key}."
+            next_action = next_action or "Continue the Host proof-loop and emit structured proof refs only after target-bound evidence is available."
+            metadata.update(
+                {
+                    "failure_category": "evidence_gap",
+                    "repair_actions": [repair_action],
+                    "stage_completion_projected_from_tool_loop": True,
+                }
+            )
+        elif not evidence_bound:
+            status = "deferred"
+            blockers = _dedupe_preserve_order((*blockers, missing_blocker))
+            summary = f"Host {node_id} emitted {ref_key}, but no target-bound EvidenceReference was attached."
+            next_action = (
+                next_action
+                or "Bind exact callback/readback/session/before-after evidence, then ask Evidence Judge to re-evaluate."
+            )
+            metadata.update(
+                {
+                    "failure_category": "evidence_gap",
+                    "repair_actions": [repair_action],
+                    "stage_completion_projected_from_tool_loop": True,
+                }
+            )
+
+    if node_id == "host_evidence_judge":
+        judge_feedback = _host_stage_evidence_judge_feedback(evidence_judgements)
+        if judge_feedback:
+            metadata["evidence_judge_feedback"] = judge_feedback
+            if judge_feedback["repair_actions"]:
+                metadata["repair_actions"] = list(
+                    _dedupe_preserve_order(
+                        (*_strings_from_any(metadata.get("repair_actions")), *judge_feedback["repair_actions"])
+                    )
+                )
+            if judge_feedback["blockers"] and status == "completed":
+                status = "deferred"
+                blockers = _dedupe_preserve_order((*blockers, *judge_feedback["blockers"]))
+                summary = (
+                    "Host Evidence Judge found evidence gaps or downgraded proof claims; the proof-loop must repair "
+                    "or preserve the downgraded evidence level before continuing."
+                )
+                next_action = (
+                    next_action
+                    or "Route to Host repair reflection with the Evidence Judge feedback and bind exact target-side evidence before retrying promotion."
+                )
+                metadata["failure_category"] = metadata.get("failure_category") or "evidence_gap"
+                metadata["stage_completion_projected_from_tool_loop"] = True
+
+    if node_id == "host_repair_reflection" and status == "completed":
+        has_repair_output = bool(
+            progress.get("repair_actions")
+            or progress.get("resume_plan_refs")
+            or progress.get("failure_attribution_refs")
+            or request.failure_attribution
+        )
+        # Reflection is also the graph's audited pass-through after an
+        # Evidence Judge retry succeeds. In that case the model may
+        # correctly report that no repair is required.
+        has_active_failure = bool(
+            blockers
+            or request.status in {"blocked", "deferred", "failed"}
+            or request.repair_actions
+            or request.failure_attribution
+            or metadata.get("failure_category")
+        )
+        if not has_repair_output and has_active_failure:
+            status = "deferred"
+            blockers = _dedupe_preserve_order((*blockers, "host_repair_reflection_output_missing"))
+            summary = "Host repair reflection completed, but did not emit failure attribution, repair action or resume plan refs."
+            next_action = next_action or "Reflect on the latest blocker/tool observation and emit structured repair_actions or resume_plan_refs."
+            metadata.update(
+                {
+                    "failure_category": "repair_reflection",
+                    "repair_actions": ["emit_failure_attribution_and_repair_actions"],
+                    "stage_completion_projected_from_tool_loop": True,
+                }
+            )
+
+    if node_id == "host_checkpoint_resume" and status == "completed":
+        if not progress.get("checkpoint_refs") or not progress.get("resume_plan_refs"):
+            status = "deferred"
+            blockers = _dedupe_preserve_order((*blockers, "host_checkpoint_resume_plan_incomplete"))
+            summary = "Host checkpoint resume completed, but checkpoint_refs or resume_plan_refs were missing."
+            next_action = next_action or "Select a concrete checkpoint and emit a resume/fork plan before preparing the branch."
+            metadata.update(
+                {
+                    "failure_category": "checkpoint_resume",
+                    "repair_actions": ["select_checkpoint_and_emit_resume_plan_refs"],
+                    "stage_completion_projected_from_tool_loop": True,
+                }
+            )
+
+    return {
+        "status": status,
+        "summary": summary,
+        "next_action": next_action,
+        "blockers": blockers,
+        "metadata": metadata,
+    }
+
+def _derive_host_checkpoint_refs_from_progress(
+    *,
+    task: AgentRuntimeTask,
+    node_id: str,
+    parsed_content: dict[str, Any],
+    metadata: dict[str, Any],
+    request: AgentToolLoopTurnRequest,
+) -> tuple[str, ...]:
+    refs: list[str] = []
+    for key in ("checkpoint_refs", "checkpoint_ids", "checkpoint_ref_ids", "checkpoints"):
+        refs.extend(_strings_from_any(metadata.get(key)))
+        refs.extend(_strings_from_any(parsed_content.get(key)))
+    for key in ("checkpoint", "latest_checkpoint", "source_checkpoint_id", "source_checkpoint_path"):
+        refs.extend(_strings_from_any(metadata.get(key)))
+        refs.extend(_strings_from_any(parsed_content.get(key)))
+        refs.extend(_strings_from_any(request.failure_attribution.get(key)))
+    for item in _dicts_from_any(parsed_content.get("resume_plans") or parsed_content.get("checkpoint_resume_plans")):
+        for key in ("checkpoint_ref", "checkpoint_id", "checkpoint_path", "source_checkpoint_id", "source_checkpoint_path"):
+            value = str(item.get(key) or "").strip()
+            if value:
+                refs.append(value)
+    return _dedupe_preserve_order(refs)
+
+def _derive_host_resume_plan_refs_from_progress(
+    *,
+    task: AgentRuntimeTask,
+    node_id: str,
+    parsed_content: dict[str, Any],
+    metadata: dict[str, Any],
+    checkpoint_refs: tuple[str, ...],
+) -> tuple[str, ...]:
+    refs: list[str] = []
+    for key in ("resume_plan_refs", "resume_refs", "prepared_resume_refs"):
+        refs.extend(_strings_from_any(metadata.get(key)))
+        refs.extend(_strings_from_any(parsed_content.get(key)))
+    for index, item in enumerate(
+        _dicts_from_any(parsed_content.get("resume_plans") or parsed_content.get("checkpoint_resume_plans")),
+        start=1,
+    ):
+        explicit = str(item.get("id") or item.get("ref") or item.get("resume_plan_id") or "").strip()
+        if explicit:
+            refs.append(explicit)
+            continue
+        checkpoint = str(
+            item.get("checkpoint_ref")
+            or item.get("checkpoint_id")
+            or item.get("checkpoint_path")
+            or next(iter(checkpoint_refs), "")
+        ).strip()
+        reason = str(item.get("reason") or item.get("summary") or item.get("next_action") or node_id).strip()
+        refs.append(_stable_host_stage_ref("resume_plan", task, node_id, checkpoint, reason, str(index)))
+    if node_id == "host_checkpoint_resume" and checkpoint_refs and not refs:
+        refs.append(_stable_host_stage_ref("resume_plan", task, node_id, ",".join(checkpoint_refs[:3])))
+    return _dedupe_preserve_order(refs)
+
+def _derive_host_failure_attribution_refs_from_progress(
+    *,
+    task: AgentRuntimeTask,
+    node_id: str,
+    parsed_content: dict[str, Any],
+    metadata: dict[str, Any],
+    request: AgentToolLoopTurnRequest,
+    failure_category: str,
+    blockers: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    refs: list[str] = []
+    for key in ("failure_attribution_refs", "failure_refs", "failure_ids"):
+        refs.extend(_strings_from_any(metadata.get(key)))
+        refs.extend(_strings_from_any(parsed_content.get(key)))
+    failure = request.failure_attribution or {}
+    parsed_failure = parsed_content.get("failure_attribution") if isinstance(parsed_content.get("failure_attribution"), dict) else {}
+    merged_blockers = _dedupe_preserve_order(
+        (
+            *blockers,
+            *_strings_from_any(failure.get("blockers")),
+            *_strings_from_any(parsed_failure.get("blockers")),
+            *_strings_from_any(metadata.get("blockers")),
+        )
+    )
+    category = str(failure.get("category") or parsed_failure.get("category") or failure_category or "").strip()
+    if category or merged_blockers or request.status in {"blocked", "deferred", "failed"}:
+        refs.append(
+            _stable_host_stage_ref(
+                "failure_attribution",
+                task,
+                node_id,
+                category,
+                ",".join(merged_blockers[:8]),
+                str(request.turn_index),
+            )
+        )
+    return _dedupe_preserve_order(refs)
+
+def _compact_host_stage_progress_metadata(progress: dict[str, Any]) -> dict[str, Any]:
+    if not progress:
+        return {}
+    keys = (
+        "host_stage_node",
+        "service_finding_refs",
+        "hypothesis_refs",
+        "work_order_refs",
+        "l3_candidate_refs",
+        "poc_strategy_refs",
+        "command_primitive_refs",
+        "l4_control_refs",
+        "l5_impact_refs",
+        "checkpoint_refs",
+        "resume_plan_refs",
+        "failure_attribution_refs",
+        "tool_result_envelope_refs",
+        "tool_result_resource_refs",
+        "evidence_ref_ids",
+        "evidence_judgements",
+        "evidence_judge_feedback",
+        "blockers",
+        "repair_actions",
+        "failure_category",
+        "derivation_source",
+        "host_stage_projection",
+    )
+    return {key: progress[key] for key in keys if key in progress and progress[key]}
+
+def _compact_mapping_for_event(value: dict[str, Any], *, limit: int, chars: int) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for index, (key, item) in enumerate((value or {}).items()):
+        if index >= limit:
+            result["..."] = f"{len(value) - limit} more key(s)"
+            break
+        if isinstance(item, dict):
+            result[str(key)] = _compact_mapping_for_event(item, limit=max(4, limit // 2), chars=chars)
+        elif isinstance(item, list):
+            result[str(key)] = [_compact_event_text(child, chars) for child in item[:8]]
+        else:
+            result[str(key)] = _compact_event_text(item, chars) if isinstance(item, str) else item
+    return result
+
+def _runtime_task_context_plan_summary(context: AgentContextResponse) -> dict[str, Any]:
+    plan = context.context_plan
+    tool_preflight = plan.tool_preflight
+    return {
+        "schema_version": plan.schema_version,
+        "agent_role": plan.agent_role,
+        "current_phase": plan.current_phase,
+        "objective": plan.objective,
+        "query_focus": list(plan.query_focus[:12]),
+        "retrieval_lanes": [
+            {
+                "lane": lane.lane,
+                "status": lane.status,
+                "selected_refs": list(lane.selected_refs[:6]),
+                "next_action": lane.next_action,
+            }
+            for lane in plan.retrieval_lanes[:6]
+        ],
+        "tool_preflight": {
+            "bootstrap_tool_count": len(tool_preflight.bootstrap_tool_ids),
+            "native_callable_tool_count": len(tool_preflight.native_callable_tool_ids),
+            "external_mcp_tool_count": len(tool_preflight.external_mcp_tool_ids),
+            "bootstrap_tool_ids": list(tool_preflight.bootstrap_tool_ids[:12]),
+            "native_callable_tool_ids": list(tool_preflight.native_callable_tool_ids[:24]),
+            "external_mcp_tool_ids": list(tool_preflight.external_mcp_tool_ids[:12]),
+            "missing_required_tool_ids": list(tool_preflight.missing_required_tool_ids),
+            "gated_tool_ids": list(tool_preflight.gated_tool_ids),
+        },
+        "llm_contract": {
+            "model_route": plan.llm_contract.model_route,
+            "must_do": list(plan.llm_contract.must_do[:4]),
+            "must_not_do": list(plan.llm_contract.must_not_do[:4]),
+            "tool_call_policy": plan.llm_contract.tool_call_policy,
+        },
+        "warnings": list(plan.warnings[:8]),
+        "recommended_actions": list(plan.recommended_actions[:8]),
+    }
+
+def _runtime_assembly_citation_ref(value: Any) -> str:
+    if not isinstance(value, dict):
+        return ""
+    for key in ("source_id", "url", "title", "chunk_id"):
+        raw = value.get(key)
+        if raw:
+            return _compact_event_text(raw, 180)
+    return ""
+
+def _context_plan_lane(context: AgentContextResponse, lane_name: str) -> dict[str, Any]:
+    for lane in context.context_plan.retrieval_lanes:
+        if lane.lane == lane_name:
+            return lane.model_dump(mode="json")
+    return {}
+
+def _runtime_service_failure_attribution(execution: AgentRuntimeDispatchExecution) -> dict[str, Any]:
+    metadata = execution.metadata if isinstance(execution.metadata, dict) else {}
+    category = str(metadata.get("failure_category") or "")
+    blockers = tuple(_strings_from_any(execution.blockers))
+    if not category and execution.status in {"blocked", "failed", "deferred", "waiting_user"}:
+        joined = " ".join(blockers).lower()
+        if "scope" in joined or "drift" in joined:
+            category = "scope_policy"
+        elif "quota" in joined or "budget" in joined:
+            category = "quota_capacity"
+        elif "tool" in joined or "missing" in joined or "dependency" in joined:
+            category = "local_environment"
+        elif "evidence" in joined:
+            category = "evidence_insufficient"
+        elif execution.status == "waiting_user":
+            category = "operator_gate"
+        else:
+            category = "runtime_retry"
+    if not category and execution.status in {"completed", "running"}:
+        return {}
+    return {
+        "category": category or "runtime_retry",
+        "status": execution.status,
+        "blockers": list(blockers),
+        "worker_report_summary": execution.summary,
+    }
+
+def _skill_distiller_success_level(
+    task: AgentRuntimeTask,
+) -> Literal["stage1_candidate", "l3_candidate", "command_primitive", "l4_control", "l5_impact"]:
+    metadata = task.metadata if isinstance(task.metadata, dict) else {}
+    requested = str(metadata.get("success_level") or "").strip()
+    if requested in {"stage1_candidate", "l3_candidate", "command_primitive", "l4_control", "l5_impact"}:
+        return requested  # type: ignore[return-value]
+    refs = tuple(str(item) for item in metadata.get("input_evidence_refs", ()) if str(item).strip())
+    text = " ".join((*refs, task.title, task.objective)).lower()
+    if "l5" in text or "impact" in text:
+        return "l5_impact"
+    if "l4" in text or "control" in text:
+        return "l4_control"
+    if "command" in text or "callback" in text or "session" in text or "readback" in text:
+        return "command_primitive"
+    return "l3_candidate"
+
+def _host_start_mode_warning(record: HostRunRecord) -> dict[str, str]:
+    """Return a warning when Stage 1 handed off channels that safe_mode cannot validate."""
+
+    unvalidated = tuple(finding for finding in record.handoff.hypotheses if finding.channel_type or finding.url)
+    if not unvalidated or str(record.handoff.risk_mode.value) != "safe_mode":
+        return {}
+    return {
+        "risk_mode_warning": (
+            f"{len(unvalidated)} handed-off Web attack channel(s) require manual_review (or open_mode) before "
+            "sqlmap/nuclei/Burp can validate them; safe_mode only allows observation-level checks. Switch the "
+            "engagement or Host run risk mode before approving, or approve now and validate in a later "
+            "manual_review run."
+        )
+    }
+
+def _host_stage_run_entrypoint(
+    graph: AgentGraphSpec,
+    state: HostPentestStageState,
+    *,
+    requested: str,
+) -> str:
+    node_ids = {node.node_id for node in graph.nodes}
+    requested_node = (requested or "auto").strip()
+    if requested_node and requested_node not in {"auto", "current"}:
+        return requested_node if requested_node in node_ids else graph.entrypoint
+    latest_node = str(state.metadata.get("latest_host_stage_node") or "").strip()
+    latest_status = str(state.metadata.get("latest_host_stage_node_status") or "").strip()
+    terminal_nodes = set(graph.terminal_nodes or ())
+    # 阶段 4 real-lab finding: after the run agent finished the terminal
+    # node (host_report_recovery), the framework state phase stays on that
+    # node, so every subsequent graph:run re-entered it, re-armed the run
+    # agent to the same node and replayed it forever (280 checkpoints).
+    # A completed terminal node means the run is done: no entry point.
+    if latest_node in node_ids and latest_status == "completed" and latest_node in terminal_nodes:
+        return ""
+    if latest_node in node_ids and latest_status in {
+        "waiting_user",
+        "waiting_worker",
+        "deferred",
+        "blocked",
+        "failed",
+        "running",
+    }:
+        return latest_node
+    if latest_node in node_ids and state.status in {"running", "repairing"}:
+        return latest_node
+    if state.phase in node_ids and state.phase != "host_evidence_judge":
+        return state.phase
+    return graph.entrypoint
+
+def _existing_host_stage_runtime_tasks(
+    snapshot: AgentRuntimeSnapshot,
+    run_id: str,
+) -> dict[str, AgentRuntimeTask]:
+    """Return the current projection, never the original creation payload.
+
+    Host nodes are durable tasks. Reading only ``task_created`` events
+    resurrected completed nodes as ``ready`` whenever the board was
+    materialized again, causing the embedded Worker to loop forever on
+    context bootstrap.
+    """
+
+    existing: dict[str, AgentRuntimeTask] = {}
+    for task in snapshot.tasks:
+        if task.host_run_id != run_id:
+            continue
+        if task.metadata.get("source") != "host_stage_langgraph_materializer":
+            continue
+        dedupe_key = str(task.metadata.get("host_stage_dedupe_key") or "")
+        if dedupe_key:
+            existing[dedupe_key] = task
+    return existing
+
+def _host_stage_root_runtime_task(snapshot: AgentRuntimeSnapshot, run_id: str) -> AgentRuntimeTask | None:
+    candidates = [
+        task
+        for task in snapshot.tasks
+        if task.host_run_id == run_id
+        and task.worker_kind == "host_pentest"
+        and task.metadata.get("source") != "host_stage_langgraph_materializer"
+    ]
+    if not candidates:
+        return None
+    return sorted(candidates, key=lambda task: (-task.priority, task.created_at, task.task_id))[0]
+
+def _host_stage_node_task_summaries(
+    snapshot: AgentRuntimeSnapshot,
+    run_id: str,
+) -> tuple[HostStageNodeRuntimeTaskSummary, ...]:
+    graph = build_host_pentest_graph_spec()
+    order = {node.node_id: index for index, node in enumerate(graph.nodes)}
+    latest_by_node: dict[str, AgentRuntimeTask] = {}
+    for task in snapshot.tasks:
+        if task.host_run_id != run_id:
+            continue
+        if task.metadata.get("source") != "host_stage_langgraph_materializer":
+            continue
+        node_id = str(task.metadata.get("host_stage_node") or "")
+        if not node_id:
+            continue
+        current = latest_by_node.get(node_id)
+        if current is None or (task.updated_at, task.created_at, task.task_id) > (
+            current.updated_at,
+            current.created_at,
+            current.task_id,
+        ):
+            latest_by_node[node_id] = task
+    summaries: list[HostStageNodeRuntimeTaskSummary] = []
+    for node in sorted(graph.nodes, key=lambda item: order.get(item.node_id, 999)):
+        task = latest_by_node.get(node.node_id)
+        if task is None:
+            continue
+        summaries.append(
+            HostStageNodeRuntimeTaskSummary(
+                node_id=node.node_id,
+                node_title=node.title,
+                task_id=task.task_id,
+                mission_id=task.mission_id,
+                conversation_id=task.conversation_id,
+                graph_run_id=task.graph_run_id,
+                parent_mission_id=task.parent_mission_id,
+                status=task.status,
+                phase=task.phase,
+                priority=task.priority,
+                depends_on_task_ids=task.depends_on_task_ids,
+                blockers=task.blockers,
+                evidence_refs=task.evidence_refs,
+                next_action=task.next_action,
+                requires_human_gate=bool(task.metadata.get("requires_human_gate")),
+                context_fingerprint=task.context_fingerprint,
+                agent_execution_envelope_id=str(task.metadata.get("agent_execution_envelope_id") or ""),
+                reasoning_patterns=tuple(_strings_from_any(task.metadata.get("agent_reasoning_patterns"))),
+                tool_intent_count=int(task.metadata.get("agent_tool_intent_count") or 0),
+                resource_read_intent_count=int(task.metadata.get("agent_resource_read_intent_count") or 0),
+            )
+        )
+    return tuple(summaries)
+
+def _host_stage_state_from_langgraph_state(
+    graph_state: dict[str, Any],
+    *,
+    base: HostPentestStageState,
+) -> HostPentestStageState:
+    updates: dict[str, Any] = {}
+    for field_name in (
+        "engagement_id",
+        "host_run_id",
+        "handoff_id",
+        "target_asset_id",
+        "target",
+        "phase",
+        "status",
+        "risk_mode",
+        "autonomy_mode",
+        "next_action",
+    ):
+        if field_name in graph_state:
+            updates[field_name] = graph_state.get(field_name) or ""
+    cumulative_ref_fields = (
+        "service_finding_refs",
+        "hypothesis_refs",
+        "work_order_refs",
+        "web_existence_refs",
+        "web_access_refs",
+        "attack_path_refs",
+        "l3_candidate_refs",
+        "poc_strategy_refs",
+        "command_primitive_refs",
+        "l4_control_refs",
+        "l5_impact_refs",
+        "evidence_refs",
+        "checkpoint_refs",
+        "resume_plan_refs",
+        "failure_attribution_refs",
+        "tool_result_envelope_refs",
+        "tool_result_resource_refs",
+        "knowledge_refs",
+        "skill_refs",
+        "loaded_skill_names",
+        "tool_manifest_hashes",
+    )
+    for field_name in cumulative_ref_fields:
+        if field_name in graph_state:
+            # Cumulative reference lanes must never lose facts discovered
+            # by later worker generations. The freshly assembled base
+            # state (events -> refs) is the authoritative floor; the
+            # checkpoint can only add to it.
+            updates[field_name] = _dedupe_preserve_order(
+                (*getattr(base, field_name, ()), *(graph_state.get(field_name) or ()))
+            )
+    for field_name in (
+        "pending_gate_ids",
+        "repair_actions",
+        "blockers",
+    ):
+        if field_name in graph_state:
+            updates[field_name] = _dedupe_preserve_order(graph_state.get(field_name) or ())
+    if "metrics" in graph_state:
+        updates["metrics"] = dict(graph_state.get("metrics") or {})
+    metadata = dict(base.metadata)
+    if isinstance(graph_state.get("metadata"), dict):
+        metadata.update(graph_state["metadata"])
+    visited = graph_state.get("visited_nodes")
+    if isinstance(visited, list):
+        metadata["host_stage_visited_nodes"] = [str(item) for item in visited]
+    updates["metadata"] = metadata
+    return base.model_copy(update=updates)
+
+def _host_stage_status_from_worker_status(status: str) -> str:
+    if status == "completed":
+        return "completed"
+    if status in {"waiting_user", "deferred"}:
+        return "waiting_user"
+    if status in {"blocked", "failed"}:
+        return "blocked"
+    return "running"
+
+def _pop_latest_host_stage_execution(
+    handler_results: list[tuple[str, AgentRuntimeDispatchExecution]],
+    node_id: str,
+) -> AgentRuntimeDispatchExecution | None:
+    for index in range(len(handler_results) - 1, -1, -1):
+        current_node_id, execution = handler_results[index]
+        if current_node_id == node_id:
+            handler_results.pop(index)
+            return execution
+    return None
+
+def _host_stage_progress_is_projection(
+    payload: dict[str, Any],
+    *,
+    events: tuple[AgentEvent, ...],
+) -> bool:
+    if bool(payload.get("host_stage_projection")):
+        return True
+    metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    if bool(metadata.get("host_stage_projection")):
+        return True
+    source_event_id = str(payload.get("source_event_id") or "")
+    if not source_event_id:
+        return False
+    source_event = next((event for event in events if event.event_id == source_event_id), None)
+    if source_event is None:
+        return False
+    source_payload = source_event.payload if isinstance(source_event.payload, dict) else {}
+    source_metadata = source_payload.get("metadata") if isinstance(source_payload.get("metadata"), dict) else {}
+    return bool(source_metadata.get("host_stage_projection"))
+
+def _host_stage_effective_status_from_real_progress(
+    progress: dict[str, Any],
+    task: AgentRuntimeTask | None,
+) -> str:
+    progress_status = str(progress.get("status") or "deferred")
+    if task is None:
+        return progress_status
+    if task.status in {"completed", "waiting_user", "blocked", "deferred", "failed"}:
+        return task.status
+    if progress_status == "running":
+        return "deferred"
+    return progress_status
+
+def _host_stage_real_progress_summary(
+    progress: dict[str, Any],
+    task: AgentRuntimeTask | None,
+) -> str:
+    if task is not None:
+        summary = str(task.metadata.get("last_worker_report_summary") or task.metadata.get("summary") or "").strip()
+        if summary:
+            return summary
+    return str(progress.get("summary") or "Host stage consumed production LLM tool-loop progress.").strip()
+
+def _host_stage_real_progress_next_action(
+    progress: dict[str, Any],
+    task: AgentRuntimeTask | None,
+) -> str:
+    if task is not None and task.next_action:
+        return task.next_action
+    return str(progress.get("next_action") or "Continue Host proof-loop routing from the latest production worker turn.").strip()
+
+def _host_stage_real_progress_blockers(
+    progress: dict[str, Any],
+    task: AgentRuntimeTask | None,
+) -> tuple[str, ...]:
+    failure = progress.get("failure_attribution") if isinstance(progress.get("failure_attribution"), dict) else {}
+    return _dedupe_preserve_order(
+        (
+            *(task.blockers if task is not None else ()),
+            *_strings_from_any(failure.get("blockers")),
+            *_strings_from_any(progress.get("blockers")),
+        )
+    )
+
+def _host_stage_real_progress_metadata(
+    progress: dict[str, Any],
+    *,
+    progress_event: AgentEvent,
+    node_task: AgentRuntimeTask | None,
+) -> dict[str, Any]:
+    task_metadata = node_task.metadata if node_task is not None and isinstance(node_task.metadata, dict) else {}
+    metadata: dict[str, Any] = {
+        "real_tool_loop_consumed_by_host_graph": True,
+        "source_progress_event_id": progress_event.event_id,
+        "source_tool_loop_turn_id": str(progress.get("turn_id") or ""),
+        "source_tool_loop_event_id": str(progress.get("source_event_id") or ""),
+        "host_stage_node": str(progress.get("host_stage_node") or ""),
+        "tool_result_envelope_refs": list(_strings_from_any(progress.get("tool_result_envelope_refs"))),
+        "tool_result_resource_refs": list(_strings_from_any(progress.get("tool_result_resource_refs"))),
+        "evidence_ref_ids": list(_strings_from_any(progress.get("evidence_ref_ids"))),
+        "evidence_judgements": [
+            dict(item)
+            for item in (progress.get("evidence_judgements") if isinstance(progress.get("evidence_judgements"), list) else [])
+            if isinstance(item, dict)
+        ],
+        "repair_actions": list(_strings_from_any(progress.get("repair_actions"))),
+        "failure_category": str(progress.get("failure_category") or task_metadata.get("failure_category") or ""),
+        "framework_context_assembly_summary": task_metadata.get("framework_context_assembly_summary") or {},
+        "production_service_handler": task_metadata.get("production_service_handler") or {},
+        "observation_feedback": task_metadata.get("observation_feedback") or {},
+        "artifact_refs": task_metadata.get("last_worker_report_artifact_refs") or [],
+        "turn_index": int(task_metadata.get("tool_loop_turn_index") or 0),
+        "host_stage_projection": False,
+    }
+    for key in (
+        "service_finding_refs",
+        "hypothesis_refs",
+        "work_order_refs",
+        "l3_candidate_refs",
+        "poc_strategy_refs",
+        "command_primitive_refs",
+        "l4_control_refs",
+        "l5_impact_refs",
+        "checkpoint_refs",
+        "resume_plan_refs",
+        "failure_attribution_refs",
+        "knowledge_refs",
+        "skill_refs",
+        "loaded_skill_names",
+    ):
+        values = _strings_from_any(progress.get(key)) or _strings_from_any(task_metadata.get(key))
+        if values:
+            metadata[key] = list(values)
+    if node_task is not None:
+        metadata.update(
+            {
+                "task_status_from_worker_report": node_task.status,
+                "last_worker_report_id": str(task_metadata.get("last_worker_report_id") or ""),
+                "last_worker_report_at": str(task_metadata.get("last_worker_report_at") or ""),
+            }
+        )
+    return metadata
+
+def _host_stage_context_summary(state: HostPentestStageState) -> dict[str, int | float | str | bool]:
+    return {
+        "web_attack_channel_count": len(state.attack_channels),
+        "web_existence_ref_count": len(state.web_existence_refs),
+        "web_access_ref_count": len(state.web_access_refs),
+        "service_finding_ref_count": len(state.service_finding_refs),
+        "hypothesis_ref_count": len(state.hypothesis_refs),
+        "work_order_ref_count": len(state.work_order_refs),
+        "l3_candidate_ref_count": len(state.l3_candidate_refs),
+        "poc_strategy_ref_count": len(state.poc_strategy_refs),
+        "command_primitive_ref_count": len(state.command_primitive_refs),
+        "l4_control_ref_count": len(state.l4_control_refs),
+        "l5_impact_ref_count": len(state.l5_impact_refs),
+        "evidence_ref_count": len(state.evidence_refs),
+        "checkpoint_ref_count": len(state.checkpoint_refs),
+        "resume_plan_ref_count": len(state.resume_plan_refs),
+        "failure_attribution_ref_count": len(state.failure_attribution_refs),
+        "tool_result_envelope_ref_count": len(state.tool_result_envelope_refs),
+        "tool_result_resource_ref_count": len(state.tool_result_resource_refs),
+        "knowledge_ref_count": len(state.knowledge_refs),
+        "skill_ref_count": len(state.skill_refs),
+        "pending_gate_count": len(state.pending_gate_ids),
+    }
+
+def _host_stage_graph_node(node_id: str) -> Any:
+    for node in build_host_pentest_graph_spec().nodes:
+        if node.node_id == node_id:
+            return node
+    graph = build_host_pentest_graph_spec()
+    return next(iter(graph.nodes))
+
+def _host_stage_proof_evidence_channels(state: HostPentestStageState) -> tuple[dict[str, Any], ...]:
+    """Proof-loop workbench = channels the model already validated at L3.
+
+    Feeding every seeded module endpoint into L4 overwhelms the model and
+    gives it an easy "downgrade everything" escape. Only channels whose
+    finding id appears in l3_candidate_refs are carried into
+    command_primitive/L4/L5; un-evidenced seeds stay out."""
+    backed = {
+        _host_stage_finding_token(str(ref))
+        for ref in (state.l3_candidate_refs or ())
+        if str(ref).strip()
+    }
+    if not backed:
+        return tuple(state.attack_channels)
+    return tuple(
+        ch
+        for ch in state.attack_channels
+        if _host_stage_finding_token(str(ch.get("finding_id") or "")) in backed
+    )
+
+def _require_admin() -> None:
+    if auth_required() and auth_role() != "admin":
+        raise ContractViolation("admin role required")
+
+def _audit_governance(event_type: str, payload: dict[str, Any], *, actor: str = "operator") -> None:
+    path = Path.cwd() / "runtime" / "state" / "governance-audit.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps(
+                {
+                    "event_type": event_type,
+                    "actor": actor,
+                    "payload": payload,
+                    "at": datetime.now(timezone.utc).isoformat(),
+                },
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+
+
 def create_app(
     *,
     store: ControlPlaneStore | None = None,
@@ -3977,38 +5884,6 @@ def create_app(
     task_execution_envelope_flights: dict[tuple[str, str, str], threading.Event] = {}
     task_execution_envelope_cache_lock = threading.RLock()
 
-    def operator_intake_cache_input(
-        request: OperatorIntakeRequest,
-        *,
-        plan: OperatorIntakePlan | None = None,
-        confirmation: bool = False,
-    ) -> dict[str, Any]:
-        payload = {
-            name: getattr(request, name)
-            for name in OperatorIntakeRequest.model_fields
-        }
-        payload["message"] = " ".join(str(payload.get("message") or "").split())
-        if plan is not None:
-            # The Web planner deliberately replaces the editable target chips
-            # with the canonical targets it showed to the operator and commits
-            # the generated engagement id.  Those are confirmations of the
-            # same plan, not new planning inputs.
-            canonical_targets = tuple(target.value for target in plan.targets)
-            submitted_targets = tuple(payload.get("explicit_targets") or ())
-            payload["explicit_targets"] = (
-                submitted_targets if confirmation and submitted_targets else canonical_targets
-            )
-            submitted_engagement_id = str(payload.get("engagement_id") or "")
-            payload["engagement_id"] = (
-                submitted_engagement_id
-                if confirmation
-                and submitted_engagement_id
-                and submitted_engagement_id != plan.engagement_request.engagement_id
-                else plan.engagement_request.engagement_id
-            )
-        else:
-            payload["explicit_targets"] = tuple(payload.get("explicit_targets") or ())
-        return payload
 
     def cache_operator_intake_plan(request: OperatorIntakeRequest, plan: OperatorIntakePlan) -> None:
         now = time.monotonic()
@@ -4201,21 +6076,6 @@ def create_app(
                     _readiness_cache.pop(key, None)
         return result
 
-    def _live_report_cached(
-        cache_key: str,
-        signature: str,
-        builder,
-    ) -> EngagementReportResponse:
-        now = time.monotonic()
-        cached = _live_report_cache.get(cache_key)
-        if cached is not None and cached[1] == signature and now - cached[0] <= 10.0:
-            return cached[2]
-        report = builder()
-        _live_report_cache[cache_key] = (now, signature, report)
-        if len(_live_report_cache) > 128:
-            for key in list(_live_report_cache)[:64]:
-                _live_report_cache.pop(key, None)
-        return report
 
     def current_engagement_report(
         engagement_id: str,
@@ -4432,59 +6292,7 @@ def create_app(
         except Exception as exc:  # noqa: BLE001 - export is best-effort
             print(f"[report-export] {report.engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
-    def _report_result_signature(report: EngagementReportResponse) -> str:
-        """Result-only fingerprint used to decide whether an open draft needs a
-        refresh.  Audit/process sections (events, stats, dispatch decisions)
-        are excluded so incidental event growth never spams new revisions."""
-        result_section_ids = {
-            "summary", "scope", "assets", "web_surface", "web_findings",
-            "host_validation", "judgement", "evidence", "remediation", "stage_reports",
-        }
-        parts = [report.executive_summary]
-        for section in report.sections:
-            if section.section_id in result_section_ids:
-                parts.append(section.model_dump_json())
-        return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
-    def _report_narrative_facts(report: EngagementReportResponse) -> dict[str, Any]:
-        """Build the fact bundle for the report narrative from the live report only."""
-        by_id = {section.section_id: section for section in report.sections}
-        highest_risk = "none"
-        candidate_count = 0
-        confirmed_count = 0
-        summary_section = by_id.get("summary")
-        if summary_section is not None and summary_section.items:
-            row = summary_section.items[0]
-            highest_risk = str(row.get("highest_risk_level") or "none")
-            candidate_count = int(row.get("candidate_finding_count") or 0)
-            confirmed_count = int(row.get("confirmed_finding_count") or 0)
-        top_findings: list[dict[str, Any]] = []
-        for section_id in ("web_findings", "host_validation"):
-            section = by_id.get(section_id)
-            if section is None:
-                continue
-            for item in section.items[:6]:
-                top_findings.append(
-                    {
-                        "title": str(
-                            item.get("title")
-                            or item.get("summary")
-                            or item.get("proof_refs")
-                            or "unnamed finding"
-                        )[:120],
-                        "risk_level": str(item.get("risk_level") or item.get("status") or "info"),
-                    }
-                )
-        return {
-            "target_label": report.mission_id or report.engagement_id,
-            "confirmed_count": confirmed_count,
-            "candidate_count": candidate_count,
-            "highest_risk": highest_risk,
-            "evidence_count": int(report.metrics.get("evidence_ref_count") or 0),
-            "host_run_count": int(report.metrics.get("host_run_count") or 0),
-            "completed_host_run_count": int(report.metrics.get("completed_host_run_count") or 0),
-            "top_findings": tuple(top_findings),
-        }
 
     def _with_report_narrative(live_report: EngagementReportResponse) -> EngagementReportResponse:
         """Attach a factual LLM findings-narrative to a report before persisting.
@@ -4963,54 +6771,6 @@ def create_app(
 
 
 
-    def _runtime_entities_from_report_metadata(metadata: dict[str, Any]) -> list[dict[str, Any]]:
-        """G14/G36: extract candidate entities from worker observations."""
-
-        entities: list[dict[str, Any]] = []
-        observations = metadata.get("service_observations")
-        if isinstance(observations, list):
-            for observation in observations:
-                if not isinstance(observation, dict):
-                    continue
-                name = str(
-                    observation.get("product")
-                    or observation.get("service")
-                    or observation.get("name")
-                    or ""
-                ).strip()
-                if not name:
-                    continue
-                entity_type = "service" if observation.get("service") else "product"
-                entities.append(
-                    {
-                        "entity_type": entity_type,
-                        "name": name,
-                        "version": str(observation.get("version") or ""),
-                        "metadata": {
-                            key: observation.get(key)
-                            for key in ("port", "host", "protocol", "transport")
-                            if observation.get(key) is not None
-                        },
-                    }
-                )
-        assessment = metadata.get("web_assessment_candidate")
-        if isinstance(assessment, dict):
-            technologies = assessment.get("technologies")
-            if isinstance(technologies, list):
-                for technology in technologies:
-                    if not isinstance(technology, dict):
-                        continue
-                    name = str(technology.get("name") or "").strip()
-                    if name:
-                        entities.append(
-                            {
-                                "entity_type": "technology",
-                                "name": name,
-                                "version": str(technology.get("version") or ""),
-                                "metadata": {},
-                            }
-                        )
-        return entities[:24]
 
     def _push_runtime_entity_graph_candidates(
         engagement_id: str,
@@ -5057,47 +6817,6 @@ def create_app(
         except Exception:  # noqa: BLE001 - graph archival must never fail the report.
             pass
 
-    def _validate_worker_lease(
-        task: Any,
-        *,
-        lease_id: str,
-        metadata: dict[str, Any],
-    ) -> None:
-        """Enforce the lease contract for worker writes (reports and turns).
-
-        A worker write must carry the exact lease it claimed AND that lease
-        must still be active.  A released/expired lease (watchdog reclaim,
-        operator cancel, reap) makes any late write a 409 conflict, so a
-        superseded attempt can never contaminate the task history or drive
-        graph continuation.  Control-plane internal finalizers explicitly
-        mark themselves internal so they are not rejected when they finalize
-        tasks that never went through a claim.
-        """
-
-        if bool(metadata.get("internal_control_plane_report")):
-            return
-        if task.lease is not None:
-            if task.lease.status != "active":
-                raise StarletteHTTPException(
-                    status_code=409,
-                    detail=(
-                        f"task {task.task_id} lease {task.lease.lease_id} is "
-                        f"{task.lease.status}, not active; late writes are rejected"
-                    ),
-                )
-            if not lease_id or lease_id != task.lease.lease_id:
-                raise StarletteHTTPException(
-                    status_code=409,
-                    detail=(
-                        f"task {task.task_id} lease mismatch: write lease "
-                        f"{lease_id or '<empty>'} does not match active lease {task.lease.lease_id}"
-                    ),
-                )
-        elif lease_id:
-            raise StarletteHTTPException(
-                status_code=409,
-                detail=f"task {task.task_id} has no active lease but a lease id was supplied",
-            )
 
     def _validate_worker_report_lease(
         task: Any,
@@ -5394,22 +7113,6 @@ def create_app(
         )
         return tuple(events)
 
-    def _agent_inbox_text(
-        graph: AgentGraphSnapshot,
-        target_agent_id: str,
-        message_id: str,
-        from_agent_id: str,
-        message_type: str,
-        content: str,
-    ) -> str:
-        sender = next(
-            (item.name for item in graph.agents if item.agent_id == from_agent_id),
-            from_agent_id,
-        )
-        return (
-            f"[Message {message_id} | from {sender} ({from_agent_id}) | "
-            f"type={message_type}]\n{content}"
-        )
 
     def _task_conversation_id_for_agent(engagement_id: str, task_id: str) -> str | None:
         task = next(
@@ -6620,8 +8323,6 @@ def create_app(
         except Exception as exc:  # noqa: BLE001 - best-effort queue
             print(f"[report-writer] enqueue failed {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
-    def _mission_report_scope_path() -> Path:
-        return Path("runtime/state/mission-report-scopes.json")
 
     def _load_mission_report_scopes() -> dict[str, dict[str, str]]:
         try:
@@ -6879,24 +8580,6 @@ def create_app(
         except Exception as exc:  # noqa: BLE001 - guidance is best-effort
             print(f"[host-guidance] {run_id}: {type(exc).__name__}: {exc}", flush=True)
 
-    def _zh_report_stage_label(node: str) -> str:
-        value = str(node or "").strip()
-        mapping = {
-            "asm": "Web 资产情报",
-            "web_asset_intelligence": "Web 资产情报",
-            "web": "Web 资产情报",
-            "host": "Host 渗透测试",
-            "host_pentest": "Host 渗透测试",
-            "host_stage_start": "Host 阶段启动",
-            "host_stage_review": "Host 证据复核",
-            "host_stage_tool_loop": "Host 工具循环",
-            "report_writer": "报告生成",
-            "report": "报告生成",
-        }
-        if value in mapping:
-            return mapping[value]
-        lowered = value.lower().replace("_", " ").replace("-", " ")
-        return lowered[:1].upper() + lowered[1:] if lowered else "未知阶段"
 
     def _build_evidence_material_index(engagement_id: str) -> dict[str, dict[str, str]]:
         """Map evidence ids to structured material from tool envelopes.
@@ -7536,21 +9219,6 @@ def create_app(
             "mission_report_ids": mission_report_ids,
         }
 
-    def _workspace_state_readable(workspace: dict[str, Any], *, include_details: bool = False) -> dict[str, Any]:
-        readable: dict[str, Any] = {
-            "当前阶段": str(workspace.get("phase") or ""),
-            "覆盖深度": str(workspace.get("coverage_depth") or ""),
-            "渠道总数": int(workspace.get("channel_count") or 0),
-            "终态渠道数": int(workspace.get("terminal_channel_count") or 0),
-            "未裁定渠道数": int(workspace.get("candidate_channel_count") or 0),
-            "证据事实数": int(workspace.get("evidence_count") or 0),
-            "证据裁判投影数": int(workspace.get("evidence_judgement_count") or 0),
-        }
-        if include_details:
-            readable["未裁定渠道"] = workspace.get("unadjudicated_channels") or []
-            readable["证据事实摘要"] = workspace.get("evidence") or []
-            readable["证据裁判摘要"] = workspace.get("judgement_summary") or []
-        return readable
 
     def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
         def _material_readable(m: dict[str, Any]) -> str:
@@ -8042,163 +9710,6 @@ def create_app(
             )
         raise ValueError(f"report generation failed after retries: {last_error}")
 
-    def _audit_markdown_fallback(report: EngagementReportResponse) -> str:
-        """Deterministic mature audit fallback using the durable audit sections.
-
-        The generic section dump is intentionally not used here because it
-        produces raw English/execution-timeline headings when the LLM audit
-        generation fails. This branch renders the same required headings as the
-        audit prompt: process overview, timeline, model/cost, tool statistics,
-        evidence/artifacts, Host run records, and agent/audit events.
-        """
-        zh = report.response_language == "zh-CN"
-        labels = {
-            "process_overview": "过程概述" if zh else "Process Overview",
-            "timeline": "执行时间线" if zh else "Execution Timeline",
-            "model_cost": "模型与成本" if zh else "Model & Cost",
-            "tool_stats": "工具调用统计" if zh else "Tool Usage Statistics",
-            "evidence_artifacts": "证据与产物" if zh else "Evidence & Artifacts",
-            "host_runs": "Host 运行记录" if zh else "Host Run Records",
-            "agent_actions": "Agent 动作与审计事件" if zh else "Agent Actions & Audit Events",
-        }
-        sections = {section.section_id: section for section in report.sections}
-        metrics = report.metrics
-
-        def _items(section_id: str) -> list[dict[str, Any]]:
-            section = sections.get(section_id)
-            return [dict(item) for item in (section.items if section else ())]
-
-        def _table(headers: tuple[str, ...], rows: list[tuple[str, ...]]) -> list[str]:
-            if not rows:
-                return ["-"]
-            out = ["| " + " | ".join(headers) + " |", "| " + " | ".join("---" for _ in headers) + " |"]
-            for row in rows:
-                out.append("| " + " | ".join(str(value or "-") for value in row) + " |")
-            return out
-
-        process_stats = _items("process_stats")
-        host_runs = _items("host_runs")
-        tool_runtime = _items("host_tool_runtime")
-        evidence_syncs = _items("host_evidence")
-        agent_actions = _items("agent_actions")
-        timeline = _items("process_timeline")
-
-        total_model_calls = sum(int(item.get("model_call_count") or 0) for item in process_stats)
-        total_tool_calls = sum(int(item.get("tool_call_count") or 0) for item in process_stats)
-        total_tokens = sum(int(item.get("total_tokens") or 0) for item in process_stats)
-        uncached_tokens = sum(int(item.get("uncached_prompt_tokens") or 0) for item in process_stats)
-
-        overview = (
-            f"本次任务共执行 {int(metrics.get('host_run_count') or 0)} 次 Host 运行，"
-            f"确认发现 {int(metrics.get('host_validation_finding_count') or 0)} 条；"
-            f"记录证据引用 {int(metrics.get('evidence_ref_count') or 0)} 条，"
-            f"过程事件 {int(metrics.get('event_count') or 0)} 条。\n\n"
-            f"模型调用约 {total_model_calls} 次，工具调用约 {total_tool_calls} 次；"
-            f"token 总量约 {total_tokens}，未命中 token 约 {uncached_tokens}。"
-            if zh else
-            f"This engagement executed {int(metrics.get('host_run_count') or 0)} Host run(s) "
-            f"with {int(metrics.get('host_validation_finding_count') or 0)} confirmed finding(s); "
-            f"{int(metrics.get('evidence_ref_count') or 0)} evidence reference(s) and "
-            f"{int(metrics.get('event_count') or 0)} process event(s).\n\n"
-            f"About {total_model_calls} model call(s), {total_tool_calls} tool call(s), "
-            f"{total_tokens} total token(s), {uncached_tokens} uncached token(s)."
-        )
-
-        timeline_rows = [
-            (
-                str(item.get("阶段") or ""),
-                str(item.get("推进次数") or ""),
-                str(item.get("状态分布") or ""),
-                str(item.get("起止") or ""),
-                str(item.get("耗时") or ""),
-            )
-            for item in timeline[:40]
-        ]
-        model_rows = [
-            (
-                str(item.get("stage") or ""),
-                str(item.get("model_call_count") or 0),
-                f"{int(item.get('completed_calls') or 0)}/{int(item.get('failed_calls') or 0)}",
-                str(item.get("total_tokens") or 0),
-                str(item.get("cached_prompt_tokens") or 0),
-                str(item.get("uncached_prompt_tokens") or 0),
-                str(item.get("tool_call_count") or 0),
-            )
-            for item in process_stats
-        ]
-        tool_rows: list[tuple[str, ...]] = []
-        for item in tool_runtime:
-            tool_rows.append((
-                str(item.get("run_id") or ""),
-                str(item.get("registered_native_tool_count") or 0),
-                str(item.get("missing_native_tool_count") or 0),
-                str(item.get("gated_native_tool_count") or 0),
-                str(item.get("external_mcp_tool_count") or 0),
-                "、".join(str(tool) for tool in (item.get("top_native_tools") or [])[:8]),
-            ))
-        evidence_rows = [
-            (
-                str(item.get("run_id") or ""),
-                str(item.get("artifact_count") or 0),
-                str(item.get("evidence_ref_count") or 0),
-                str(item.get("checkpoint_count") or 0),
-                "是" if item.get("snapshot_ok") else "否" if zh else "yes" if item.get("snapshot_ok") else "no",
-                str(item.get("latest_recap_at") or ""),
-            )
-            for item in evidence_syncs
-        ]
-        host_rows = [
-            (
-                str(item.get("run_id") or ""),
-                str(item.get("status") or ""),
-                str(item.get("target") or ""),
-                str(item.get("llm_total_tokens") or 0),
-                str(item.get("evidence_sync_count") or 0),
-            )
-            for item in host_runs
-        ]
-        action_rows = [
-            (
-                str(item.get("action_type") or ""),
-                str(item.get("status") or ""),
-                str(item.get("risk") or ""),
-                str(item.get("operator_action") or "")[:160],
-            )
-            for item in agent_actions[:40]
-        ]
-
-        lines = [
-            f"# {report.title}",
-            "",
-            f"## {labels['process_overview']}",
-            "",
-            overview,
-            "",
-            f"## {labels['timeline']}",
-            "",
-            *_table(("阶段" if zh else "Stage", "推进次数" if zh else "Count", "状态分布" if zh else "Statuses", "起止" if zh else "Start/End", "耗时" if zh else "Duration"), timeline_rows),
-            "",
-            f"## {labels['model_cost']}",
-            "",
-            *_table(("阶段" if zh else "Stage", "模型调用" if zh else "Model Calls", "完成/失败" if zh else "Done/Failed", "Token 总量" if zh else "Total Tokens", "缓存 Token" if zh else "Cached Tokens", "未命中 Token" if zh else "Uncached Tokens", "工具调用" if zh else "Tool Calls"), model_rows),
-            "",
-            f"## {labels['tool_stats']}",
-            "",
-            *_table(("run_id", "原生工具" if zh else "Native", "缺失" if zh else "Missing", "门控" if zh else "Gated", "外部 MCP" if zh else "External MCP", "高频工具" if zh else "Top Tools"), tool_rows),
-            "",
-            f"## {labels['evidence_artifacts']}",
-            "",
-            *_table(("run_id", "产物数" if zh else "Artifacts", "证据引用数" if zh else "Evidence Refs", "检查点数" if zh else "Checkpoints", "快照正常" if zh else "Snapshot OK", "最近同步" if zh else "Last Sync"), evidence_rows),
-            "",
-            f"## {labels['host_runs']}",
-            "",
-            *_table(("run_id", "状态" if zh else "Status", "目标" if zh else "Target", "Token 总量" if zh else "Tokens", "证据同步数" if zh else "Evidence Syncs"), host_rows),
-            "",
-            f"## {labels['agent_actions']}",
-            "",
-            *_table(("动作" if zh else "Action", "状态" if zh else "Status", "风险" if zh else "Risk", "操作建议" if zh else "Operator Action"), action_rows),
-        ]
-        return "\n".join(lines).strip()
 
     def _sections_markdown_fallback(report: EngagementReportResponse) -> str:
         if report.report_kind == "audit":
@@ -8256,31 +9767,7 @@ def create_app(
                 lines.append("")
         return "\n".join(lines).replace("\n{3,}", "\n\n").strip()
 
-    def _report_with_full_markdown(report: EngagementReportResponse, markdown: str) -> EngagementReportResponse:
-        first_line = ""
-        title = str(report.title or "")
-        for line in markdown.splitlines():
-            stripped = line.strip()
-            if not stripped:
-                continue
-            if stripped.startswith("# ") and not stripped.startswith("## "):
-                title = stripped[2:].strip()
-                continue
-            if not first_line:
-                first_line = stripped
-        return report.model_copy(
-            update={
-                "title": title,
-                "sections": (),
-                "narrative": "",
-                "executive_summary": first_line[:600],
-                "markdown": markdown,
-                "markdown_sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
-            }
-        )
 
-    def _json_dumps_readable(payload: dict[str, Any]) -> str:
-        return json.dumps(payload, ensure_ascii=False, indent=1, default=str)
 
     def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system") -> None:
         """Auto-maintain report drafts when a stage completes.
@@ -9842,17 +11329,6 @@ def create_app(
             )
         return tuple(materializations)
 
-    def _host_stage_materialization_summary(materialization: HostStageMaterializeResponse) -> dict[str, Any]:
-        return {
-            "schema_version": materialization.schema_version,
-            "run_id": materialization.run_id,
-            "created_task_ids": list(materialization.created_task_ids),
-            "reused_task_ids": list(materialization.reused_task_ids),
-            "agent_context_file": materialization.agent_context_file,
-            "host_stage_context_file": materialization.host_stage_context_file,
-            "agent_context_fingerprint": materialization.agent_context_fingerprint,
-            "node_task_count": len(materialization.state.node_tasks),
-        }
 
 
 
@@ -9925,20 +11401,6 @@ def create_app(
                 ).model_dump(mode="json")
             raise RuntimeError(f"unsupported worker-pool preflight path: {path}")
 
-    def _parse_int_query_value(
-        values: list[str] | None,
-        *,
-        default: int,
-        minimum: int,
-        maximum: int,
-    ) -> int:
-        if not values:
-            return default
-        try:
-            value = int(values[0])
-        except (TypeError, ValueError):
-            return default
-        return max(minimum, min(maximum, value))
 
     def _runtime_reap_expired_leases_if_enabled(
         *,
@@ -10064,49 +11526,8 @@ def create_app(
             snapshot=snapshot,
         )
 
-    def _runtime_worker_pool_recovery_recommendations(
-        *,
-        snapshot: AgentRuntimeSnapshot,
-        stale_runner_count: int,
-        policy: AgentRuntimeWorkerPoolPolicy,
-    ) -> tuple[str, ...]:
-        recommendations: list[str] = []
-        expired_tasks = tuple(task for task in snapshot.tasks if task.lease is not None and task.lease.status == "expired")
-        if expired_tasks:
-            recommendations.append(
-                f"回收 {len(expired_tasks)} 个过期运行 lease，并在任务会话里选择 retry/resume/fork。"
-            )
-        if stale_runner_count:
-            recommendations.append(
-                f"{stale_runner_count} 个后台 runner 心跳已过期；重启 daemon 或切换为 Web 手动 tick。"
-            )
-        if policy.enabled and policy.paused:
-            recommendations.append("Worker Pool 已暂停；确认当前任务后从 Session Cockpit 继续。")
-        blocked_or_deferred = tuple(task for task in snapshot.tasks if task.status in {"blocked", "deferred", "failed"})
-        if blocked_or_deferred:
-            recommendations.append(
-                f"{len(blocked_or_deferred)} 个任务需要查看 blocker / evidence / repair action 后恢复。"
-            )
-        return tuple(recommendations[:4])
 
-    def _runtime_session_by_id(snapshot: AgentRuntimeSnapshot, session_id: str) -> AgentRuntimeSession:
-        session = next((item for item in snapshot.sessions if item.session_id == session_id), None)
-        if session is None:
-            raise ContractViolation(f"unknown agent runtime session {session_id}")
-        return session
 
-    def _runtime_session_tasks(
-        snapshot: AgentRuntimeSnapshot,
-        session: AgentRuntimeSession,
-        *,
-        include_child_tasks: bool = True,
-    ) -> tuple[AgentRuntimeTask, ...]:
-        tasks = tuple(task for task in snapshot.tasks if task.session_id == session.session_id)
-        if not include_child_tasks:
-            tasks = tuple(task for task in tasks if task.task_id == session.root_task_id)
-        if not tasks:
-            raise ContractViolation(f"runtime session {session.session_id} has no tasks")
-        return tasks
 
     def _runtime_session_fork_source_task(
         snapshot: AgentRuntimeSnapshot,
@@ -10279,100 +11700,7 @@ def create_app(
             snapshot=snapshot if include_snapshot else None,
         )
 
-    def _runtime_session_focus_task(
-        tasks: tuple[AgentRuntimeTask, ...],
-        *,
-        root_task_id: str = "",
-        requested_task_id: str = "",
-    ) -> AgentRuntimeTask:
-        product_tasks = tuple(
-            task
-            for task in tasks
-            if str(task.metadata.get("source") or "") != "derived_projection"
-            and not bool(task.metadata.get("internal_worker"))
-        )
-        focus_tasks = product_tasks or tasks
 
-        def latest_successor(task_id: str) -> AgentRuntimeTask | None:
-            successors = [item for item in focus_tasks if item.source_task_id == task_id]
-            if not successors:
-                return None
-            return sorted(
-                successors,
-                key=lambda item: (item.attempt, item.updated_at, item.task_id),
-                reverse=True,
-            )[0]
-
-        active = [
-            task
-            for task in focus_tasks
-            if task.lease is not None
-            and task.lease.status == "active"
-            and task.status in {"leased", "running"}
-        ]
-        if active:
-            return sorted(active, key=lambda task: (task.updated_at, task.priority, task.task_id), reverse=True)[0]
-
-        requested = requested_task_id.strip()
-        if requested:
-            task = next((item for item in focus_tasks if item.task_id == requested), None)
-            if task is None:
-                task = next((item for item in tasks if item.task_id == requested), None)
-            if task is None:
-                raise ContractViolation(f"task {requested} is not part of the selected runtime session")
-            if str(task.metadata.get("source") or "") == "derived_projection":
-                requested = ""
-            else:
-                return latest_successor(task.task_id) or task
-        actionable = [
-            task
-            for task in focus_tasks
-            if task.status in {"ready", "running", "waiting_user", "blocked"} and not task.blockers
-        ]
-        if actionable:
-            return sorted(
-                actionable,
-                key=lambda task: (
-                    0 if task.status == "running" else 1,
-                    -task.priority,
-                    -task.updated_at.timestamp(),
-                    task.task_id,
-                ),
-            )[0]
-        root = next((item for item in focus_tasks if item.task_id == root_task_id), None)
-        if root is not None:
-            return latest_successor(root.task_id) or root
-        superseded_task_ids = {task.source_task_id for task in focus_tasks if task.source_task_id}
-        status_order = {
-            "running": 0,
-            "waiting_user": 1,
-            "blocked": 2,
-            "deferred": 3,
-            "failed": 4,
-            "ready": 5,
-            "planned": 6,
-            "completed": 7,
-            "cancelled": 8,
-        }
-        return sorted(
-            focus_tasks,
-            key=lambda task: (
-                task.task_id in superseded_task_ids,
-                status_order.get(task.status, 50),
-                -task.priority,
-                -task.updated_at.timestamp(),
-                task.task_id,
-            ),
-        )[0]
-
-    def _runtime_session_focus_view(task: AgentRuntimeTask) -> Literal["execute", "review", "recover", "complete"]:
-        if task.status in {"completed", "cancelled"}:
-            return "complete"
-        if task.status == "failed":
-            return "recover"
-        if task.status in {"waiting_user", "blocked", "deferred"} or task.blockers:
-            return "review"
-        return "execute"
 
     def _runtime_session_latest_observation_feedback(
         events: tuple[AgentEvent, ...],
@@ -10459,90 +11787,9 @@ def create_app(
             candidates.append(candidate)
         return candidates[0] if candidates else None
 
-    def _runtime_session_host_stage_feedback_task_id(
-        feedback: dict[str, Any],
-        tasks: tuple[AgentRuntimeTask, ...],
-    ) -> str:
-        node_id = str(feedback.get("node_id") or "").strip()
-        if not node_id:
-            return ""
-        for task in tasks:
-            if str(task.metadata.get("host_stage_node") or task.phase or "").strip() == node_id:
-                return task.task_id
-        return ""
 
-    def _runtime_session_action_candidates(
-        events: tuple[AgentEvent, ...],
-        *,
-        session: AgentRuntimeSession,
-        tasks: tuple[AgentRuntimeTask, ...],
-        limit: int,
-    ) -> tuple[AgentActionCandidate, ...]:
-        task_ids = {task.task_id for task in tasks}
-        task_plan_ids = {f"runtime-task:{task_id}" for task_id in task_ids}
-        conversation_id = session.conversation_id or session.session_id
-        session_actions: list[AgentActionCandidate] = []
-        for candidate in collect_agent_action_candidates(events):
-            # Product lineage is authoritative. A Host fork intentionally
-            # shares source_run_id with its parent, so run-only matching would
-            # leak the parent's Human Gate into the new Conversation.
-            if candidate.mission_id and session.mission_id and candidate.mission_id != session.mission_id:
-                continue
-            if candidate.conversation_id:
-                if candidate.conversation_id != conversation_id:
-                    continue
-                if candidate.graph_run_id and session.graph_run_id and candidate.graph_run_id != session.graph_run_id:
-                    continue
-                session_actions.append(candidate)
-                continue
-            if candidate.graph_run_id:
-                if candidate.graph_run_id == session.graph_run_id:
-                    session_actions.append(candidate)
-                continue
-            # Only legacy/system candidates without Conversation or Graph
-            # identity may fall back to internal task/run correlation.
-            if candidate.source_plan_id in task_plan_ids:
-                session_actions.append(candidate)
-                continue
-            if session.host_run_id and candidate.source_run_id == session.host_run_id:
-                session_actions.append(candidate)
-                continue
-            profile_task_id = str(candidate.suggested_profile_updates.get("runtime.task_id") or "")
-            if profile_task_id in task_ids:
-                session_actions.append(candidate)
-        return tuple(session_actions[:limit])
 
-    def _runtime_session_evidence_ids(
-        session: AgentRuntimeSession,
-        tasks: tuple[AgentRuntimeTask, ...],
-        latest_turn: AgentToolLoopTurnRecord | None,
-    ) -> set[str]:
-        evidence_ids = set(session.evidence_refs)
-        for task in tasks:
-            evidence_ids.update(task.evidence_refs)
-        if latest_turn is not None:
-            evidence_ids.update(latest_turn.evidence_ref_ids)
-        return evidence_ids
 
-    def _runtime_session_worker_pool_summary(
-        status: AgentRuntimeWorkerPoolStatusResponse,
-    ) -> AgentRuntimeSessionCockpitWorkerPoolSummary:
-        latest_job = status.latest_job
-        return AgentRuntimeSessionCockpitWorkerPoolSummary(
-            desired_state=status.desired_state,
-            active_lease_count=status.active_lease_count,
-            expired_lease_count=status.expired_lease_count,
-            stale_runner_count=status.stale_runner_count,
-            open_task_count=status.open_task_count,
-            blocker_count=status.blocker_count,
-            latest_job_id=latest_job.job_id if latest_job is not None else "",
-            latest_job_type=latest_job.job_type if latest_job is not None else "",
-            latest_job_stop_reason=latest_job.stop_reason if latest_job is not None else "",
-            latest_decision_severity=status.latest_decision.severity,
-            latest_decision_summary=status.latest_decision.summary,
-            next_action=status.next_action,
-            recovery_recommendations=status.recovery_recommendations,
-        )
 
     def _runtime_session_cockpit_context_connectors(
         *,
@@ -10597,323 +11844,9 @@ def create_app(
             loaded_skill_ref_count=len(skill_refs),
         )
 
-    def _runtime_session_navigation_targets(
-        engagement_id: str,
-        *,
-        session: AgentRuntimeSession,
-        focus_task: AgentRuntimeTask,
-        actions: tuple[AgentActionCandidate, ...],
-        evidence_count: int,
-        report_id: str,
-    ) -> tuple[AgentRuntimeSessionCockpitNavigationTarget, ...]:
-        task_path = f"/engagements/{engagement_id}/agent-runtime/tasks/{focus_task.task_id}"
-        return (
-            AgentRuntimeSessionCockpitNavigationTarget(
-                target_id="focus_task",
-                label="Focus task",
-                panel="runtime",
-                endpoint=task_path,
-                reason="Inspect status, blockers, lease, context fingerprint and retry options for the current task.",
-            ),
-            AgentRuntimeSessionCockpitNavigationTarget(
-                target_id="tool_loop",
-                label="Tool-loop ledger",
-                panel="tool_loop",
-                endpoint=f"{task_path}/tool-loop?limit=50",
-                reason="Review compressed tool observations, reflection requests and Evidence Judge requirements.",
-            ),
-            AgentRuntimeSessionCockpitNavigationTarget(
-                target_id="action_queue",
-                label="Action Queue",
-                panel="actions",
-                endpoint=f"/engagements/{engagement_id}/agent-actions",
-                enabled=bool(actions),
-                reason="Resolve user gates, recovery actions, safe retries and evidence-gap repair tasks.",
-            ),
-            AgentRuntimeSessionCockpitNavigationTarget(
-                target_id="evidence",
-                label="Evidence Explorer",
-                panel="evidence",
-                endpoint=f"/engagements/{engagement_id}/evidence",
-                enabled=evidence_count > 0,
-                reason="Open target-bound evidence refs before upgrading claims or preparing reports.",
-            ),
-            AgentRuntimeSessionCockpitNavigationTarget(
-                target_id="knowledge",
-                label="Knowledge",
-                panel="knowledge",
-                endpoint="/knowledge/catalog",
-                reason="Manage imported/cited Knowledge sources used by this long-running Agent session.",
-            ),
-            AgentRuntimeSessionCockpitNavigationTarget(
-                target_id="skills",
-                label="Skills",
-                panel="skills",
-                endpoint="/skills",
-                reason="Review approved Skills and drafts available to future Agent runs.",
-            ),
-            AgentRuntimeSessionCockpitNavigationTarget(
-                target_id="report",
-                label="Unified report",
-                panel="report",
-                endpoint=f"/engagements/{engagement_id}/report",
-                enabled=bool(report_id),
-                reason="Open the current report projection for audit trail, findings and next actions.",
-            ),
-            AgentRuntimeSessionCockpitNavigationTarget(
-                target_id="session_branch",
-                label="Branch / checkpoint",
-                panel="recovery",
-                endpoint=f"/engagements/{engagement_id}/agent-runtime/sessions/{session.session_id}",
-                reason="Pause, continue, fork or resume this Agent conversation without losing context.",
-            ),
-        )
 
-    def _runtime_session_cockpit_operations(
-        engagement_id: str,
-        *,
-        session: AgentRuntimeSession,
-        tasks: tuple[AgentRuntimeTask, ...],
-        focus_task: AgentRuntimeTask,
-        worker_pool_status: AgentRuntimeWorkerPoolStatusResponse,
-        action_candidates: tuple[AgentActionCandidate, ...],
-        graph_run: AgentGraphRunRecord | None,
-    ) -> tuple[AgentRuntimeSessionCockpitOperation, ...]:
-        session_path = f"/engagements/{engagement_id}/agent-runtime/sessions/{session.session_id}"
-        task_path = f"/engagements/{engagement_id}/agent-runtime/tasks/{focus_task.task_id}"
-        terminal = focus_task.status in {"completed", "cancelled"}
-        actionable = focus_task.status in {"waiting_user", "blocked", "deferred", "failed", "cancelled"}
-        session_complete = session.status in {"completed", "failed"}
-        has_live_execution = any(
-            task.lease is not None
-            and task.lease.status == "active"
-            and task.status in {"leased", "running"}
-            for task in tasks
-        )
-        return (
-            AgentRuntimeSessionCockpitOperation(
-                operation_id="refresh_cockpit",
-                label="Refresh cockpit",
-                method="GET",
-                endpoint=f"{session_path}/cockpit?task_id={focus_task.task_id}",
-                tone="neutral",
-                reason="Reload the session aggregate without mutating runtime state.",
-            ),
-            AgentRuntimeSessionCockpitOperation(
-                operation_id="load_agent_envelope",
-                label="Load Agent envelope",
-                method="GET",
-                endpoint=f"{task_path}/execution-envelope?actor_id=web_console",
-                task_id=focus_task.task_id,
-                tone="primary",
-                reason="Inspect the LLM execution package, context sections, tool intents and evidence requirements.",
-            ),
-            AgentRuntimeSessionCockpitOperation(
-                operation_id="load_tool_loop",
-                label="Load tool-loop",
-                method="GET",
-                endpoint=f"{task_path}/tool-loop?limit=50",
-                task_id=focus_task.task_id,
-                tone="neutral",
-                reason="Review the append-only LLM/tool observation ledger for the focus task.",
-            ),
-            AgentRuntimeSessionCockpitOperation(
-                operation_id="pause_session",
-                label="Pause session",
-                endpoint=f"{session_path}:pause",
-                enabled=not session_complete and session.status != "paused",
-                tone="warn",
-                reason="Cooperatively pause open tasks in this long-running Agent session.",
-                request_template={
-                    "actor_id": "operator",
-                    "reason": "operator paused runtime session from cockpit",
-                    "include_child_tasks": True,
-                    "worker_pool_control": "pause",
-                },
-            ),
-            AgentRuntimeSessionCockpitOperation(
-                operation_id="continue_session",
-                label="Continue session",
-                endpoint=f"{session_path}:continue",
-                enabled=(
-                    not session_complete
-                    and not has_live_execution
-                    and (session.status == "paused" or focus_task.status in {"waiting_user", "blocked", "deferred"})
-                ),
-                tone="primary",
-                reason="Return paused or waiting tasks to the runnable queue.",
-                request_template={
-                    "actor_id": "operator",
-                    "reason": "operator continued runtime session from cockpit",
-                    "include_child_tasks": True,
-                    "worker_pool_control": "resume",
-                },
-            ),
-            AgentRuntimeSessionCockpitOperation(
-                operation_id="fork_session",
-                label="Fork from focus task",
-                endpoint=f"/conversations/{session.conversation_id or session.session_id}:fork",
-                enabled=bool(
-                    graph_run is not None
-                    and graph_run.backend == "langgraph"
-                    and graph_run.checkpoint_durable
-                    and graph_run.checkpoint_id
-                ),
-                tone="neutral",
-                task_id=focus_task.task_id,
-                reason="Create an independent Conversation and LangGraph thread from a durable checkpoint.",
-                request_template={
-                    "actor_id": "operator",
-                    "reason": "operator forked runtime session from cockpit",
-                    "include_child_tasks": True,
-                    "source_task_id": focus_task.task_id,
-                    "worker_pool_control": "unchanged",
-                },
-            ),
-            AgentRuntimeSessionCockpitOperation(
-                operation_id="cancel_focus_task",
-                label="Cancel focus task",
-                endpoint=f"{task_path}:cancel",
-                enabled=not terminal,
-                tone="danger",
-                task_id=focus_task.task_id,
-                reason="Stop this task without mutating sibling tasks in the same session.",
-                request_template={
-                    "actor_id": "operator",
-                    "reason": "operator cancelled focus task from cockpit",
-                    "metadata": {"controlled_from": "session_cockpit"},
-                },
-            ),
-            AgentRuntimeSessionCockpitOperation(
-                operation_id="retry_focus_task",
-                label="Retry / resume focus",
-                endpoint=f"{task_path}:retry",
-                enabled=actionable,
-                tone="primary" if actionable else "neutral",
-                task_id=focus_task.task_id,
-                reason="Create a retry/resume task after reviewing failure attribution and evidence gaps.",
-                request_template={
-                    "actor_id": "operator",
-                    "branch_mode": "retry" if focus_task.status == "failed" else "resume",
-                    "status": "ready",
-                    "reason": "operator retried focus task from cockpit",
-                    "metadata": {"controlled_from": "session_cockpit"},
-                },
-            ),
-            AgentRuntimeSessionCockpitOperation(
-                operation_id="resume_worker_pool",
-                label="Resume maintenance workers",
-                method="PUT",
-                endpoint=f"/engagements/{engagement_id}/agent-runtime/worker-pool",
-                enabled=worker_pool_status.desired_state != "running",
-                tone="primary",
-                reason="Enable the advanced maintenance worker policy for explicitly selected runtime tasks.",
-                request_template={
-                    "actor_id": "operator",
-                    "enabled": True,
-                    "paused": False,
-                    "reason": "operator resumed worker pool from cockpit",
-                },
-            ),
-            AgentRuntimeSessionCockpitOperation(
-                operation_id="tick_worker_pool",
-                label="Tick maintenance workers",
-                endpoint=f"/engagements/{engagement_id}/agent-runtime/worker-pool:tick",
-                enabled=worker_pool_status.desired_state in {"running", "paused"},
-                tone="primary" if worker_pool_status.desired_state == "running" else "warn",
-                reason="Run one bounded worker-pool iteration and refresh the cockpit.",
-                request_template={
-                    "actor_id": "worker_pool",
-                    "force": worker_pool_status.desired_state == "paused",
-                    "reason": "operator ticked worker pool from cockpit",
-                },
-            ),
-            AgentRuntimeSessionCockpitOperation(
-                operation_id="review_action_queue",
-                label="Review Action Queue",
-                method="GET",
-                endpoint=f"/engagements/{engagement_id}/agent-actions",
-                enabled=bool(action_candidates),
-                tone="warn" if action_candidates else "neutral",
-                action_id=action_candidates[0].action_id if action_candidates else "",
-                reason="Review pending human decisions, retries, failures or evidence-gap recovery actions.",
-            ),
-            AgentRuntimeSessionCockpitOperation(
-                operation_id="open_report",
-                label="Open report",
-                method="GET",
-                endpoint=f"/engagements/{engagement_id}/report",
-                enabled=True,
-                tone="neutral",
-                reason="Open the unified evidence/report view for the current engagement.",
-            ),
-        )
 
-    def _runtime_session_cockpit_warnings(
-        *,
-        snapshot: AgentRuntimeSnapshot,
-        session: AgentRuntimeSession,
-        focus_task: AgentRuntimeTask,
-        latest_turn: AgentToolLoopTurnRecord | None,
-        worker_pool_status: AgentRuntimeWorkerPoolStatusResponse,
-        runners: tuple[AgentRuntimeWorkerPoolRunnerRecord, ...],
-        action_candidates: tuple[AgentActionCandidate, ...],
-        graph_run: AgentGraphRunRecord | None,
-    ) -> tuple[str, ...]:
-        warnings: list[str] = []
-        if session.status == "paused":
-            warnings.append("Session is paused; continue it before expecting background workers to claim new tasks.")
-        if focus_task.blockers:
-            warnings.append(f"Focus task has {len(focus_task.blockers)} blocker(s); review failure attribution before retrying.")
-        if latest_turn is not None and latest_turn.reflection_required:
-            warnings.append("Latest tool-loop turn requested reflection; inspect repair actions before continuing.")
-        if latest_turn is not None and latest_turn.judge_required:
-            warnings.append("Latest tool-loop turn requested Evidence Judge review before upgrading claims.")
-        if worker_pool_status.desired_state == "running" and not any(runner.online for runner in runners):
-            warnings.append("Worker Pool is running but no online runner heartbeat is visible.")
-        if any(action.status is AgentActionCandidateStatus.AWAITING_USER for action in action_candidates):
-            warnings.append("Action Queue has user decisions pending for this session.")
-        if snapshot.context_window.overflow_state != "ok":
-            warnings.append(f"Runtime context window is {snapshot.context_window.overflow_state}; load deferred resources on demand.")
-        if graph_run is None:
-            warnings.append("No LangGraph run is attached to this Conversation; pause, resume and fork guarantees are unavailable.")
-        elif graph_run.backend in {"dependency_missing", "failed"}:
-            warnings.append(
-                "The production LangGraph runtime is unavailable. Install and configure the SQLite or PostgreSQL "
-                "LangGraph checkpointer before running or forking this Conversation."
-            )
-        elif not graph_run.checkpoint_durable or not graph_run.checkpoint_id:
-            warnings.append(
-                "This Conversation has no durable LangGraph checkpoint yet; Fork remains disabled until the Graph "
-                "persists a checkpoint."
-            )
-        return tuple(warnings)
 
-    def _runtime_session_cockpit_next_action(
-        *,
-        session: AgentRuntimeSession,
-        focus_task: AgentRuntimeTask,
-        latest_turn: AgentToolLoopTurnRecord | None,
-        worker_pool_status: AgentRuntimeWorkerPoolStatusResponse,
-        action_candidates: tuple[AgentActionCandidate, ...],
-    ) -> str:
-        if session.status == "paused":
-            return "Continue the session when the operator is ready, or fork it to explore an alternate path."
-        awaiting = next(
-            (action for action in action_candidates if action.status is AgentActionCandidateStatus.AWAITING_USER),
-            None,
-        )
-        if awaiting is not None:
-            return f"Review Action Queue item {awaiting.action_id}: {awaiting.operator_action}"
-        if latest_turn is not None and latest_turn.next_action:
-            return latest_turn.next_action
-        if focus_task.next_action:
-            return focus_task.next_action
-        if focus_task.status in {"ready", "planned"}:
-            return "Load the Agent execution envelope, then let a worker-pool runner or manual tick execute the focus task."
-        if focus_task.status == "running":
-            return "Monitor runner heartbeat and tool-loop turn history until the active lease reports progress."
-        return worker_pool_status.next_action
 
     def _apply_session_worker_pool_control(
         engagement_id: str,
@@ -11044,23 +11977,6 @@ def create_app(
             "input_evidence_records": records,
         }
 
-    def _compact_conversation_memory_for_prompt(memory: Any) -> list[dict[str, Any]]:
-        if memory is None:
-            return []
-        retained = getattr(memory, "retained_items", ()) or ()
-        rows: list[dict[str, Any]] = []
-        for item in retained[:12]:
-            rows.append(
-                {
-                    "memory_id": str(getattr(item, "memory_id", "") or ""),
-                    "channel": str(getattr(item, "channel", "") or ""),
-                    "priority": str(getattr(item, "priority", "") or ""),
-                    "summary": _compact_event_text(str(getattr(item, "summary", "") or ""), 500),
-                    "tags": list(getattr(item, "tags", ()) or ())[:6],
-                    "refs": list(getattr(item, "refs", ()) or ())[:8],
-                }
-            )
-        return rows
 
     def _runtime_task_agent_execution_envelope(
         engagement_id: str,
@@ -11612,235 +12528,6 @@ def create_app(
         )
         return (turn_event, progress_event) if progress_event is not None else (turn_event,)
 
-    def _host_stage_tool_loop_worker_report_projection(
-        task: AgentRuntimeTask,
-        request: AgentToolLoopTurnRequest,
-        progress: dict[str, Any],
-    ) -> dict[str, Any]:
-        base_blockers = _dedupe_preserve_order(
-            (
-                *_strings_from_any(request.failure_attribution.get("blockers")),
-                *(request.repair_actions if request.status in {"blocked", "failed"} else ()),
-            )
-        )
-        status = request.status
-        summary = (
-            request.summary
-            or request.thought_summary
-            or request.chosen_action
-            or f"Recorded Agent tool-loop turn {request.turn_index}."
-        )
-        next_action = request.next_action
-        metadata: dict[str, Any] = {}
-        if task.metadata.get("source") != "host_stage_langgraph_materializer":
-            return {
-                "status": status,
-                "summary": summary,
-                "next_action": next_action,
-                "blockers": base_blockers,
-                "metadata": metadata,
-            }
-
-        node_id = str(task.metadata.get("host_stage_node") or task.phase or "").strip()
-        parsed_content = _parse_tool_loop_message_content(request.llm_message)
-        evidence_judgements = _dedupe_host_stage_evidence_judgements(
-            (
-                *_dicts_from_any(progress.get("evidence_judgements")),
-                *request.evidence_judgements,
-                *_dicts_from_any(parsed_content.get("evidence_judgements") or parsed_content.get("judgements")),
-            )
-        )
-        evidence_ref_ids = tuple(_strings_from_any(progress.get("evidence_ref_ids"))) or tuple(
-            ref.evidence_id for ref in request.evidence_refs if ref.evidence_id
-        )
-        blockers = base_blockers
-        if (
-            node_id == "l2_hypothesis_generation"
-            and status == "completed"
-            and not progress.get("hypothesis_refs")
-            and not progress.get("work_order_refs")
-            and not progress.get("hypotheses")
-            and not progress.get("work_orders")
-        ):
-            # Surface-derived hypotheses/work orders (no candidate channel
-            # existed) are valid completion; only a truly empty contract is a
-            # contract failure that retries.
-            status = "deferred"
-            blockers = _dedupe_preserve_order((*blockers, "host_l2_hypothesis_refs_missing"))
-            summary = (
-                "Host L2 Agent turn completed tool-loop execution, but did not emit structured hypothesis_refs "
-                "or work_order_refs."
-            )
-            next_action = next_action or "Run reflection with Knowledge/Skill context and emit bounded hypothesis_refs/work_order_refs."
-            metadata.update(
-                {
-                    "failure_category": "knowledge_skill",
-                    "repair_actions": ["emit_structured_hypothesis_refs", "emit_attack_work_order_refs"],
-                    "stage_completion_projected_from_tool_loop": True,
-                }
-            )
-
-        if node_id == "l3_safe_validation" and status == "completed" and progress.get("l3_candidate_refs") and not evidence_ref_ids:
-            status = "deferred"
-            blockers = _dedupe_preserve_order((*blockers, "host_l3_candidate_without_evidence_ref"))
-            summary = (
-                "Host L3 Agent turn produced candidate validation refs, but no target-bound EvidenceReference "
-                "was attached."
-            )
-            next_action = (
-                next_action
-                or "Bind exact output/callback/readback/template evidence, then ask Evidence Judge to re-evaluate."
-            )
-            metadata.update(
-                {
-                    "failure_category": "evidence_gap",
-                    "repair_actions": ["bind_l3_candidate_to_evidence_ref"],
-                    "stage_completion_projected_from_tool_loop": True,
-                }
-            )
-
-        if node_id == "poc_strategy_selection" and status == "completed" and not progress.get("poc_strategy_refs"):
-            status = "deferred"
-            blockers = _dedupe_preserve_order((*blockers, "host_poc_strategy_refs_missing"))
-            summary = "Host PoC Agent turn completed, but did not emit structured poc_strategy_refs."
-            next_action = next_action or "Reflect with L3 evidence plus Knowledge/Skill context, then emit explicit strategy refs."
-            metadata.update(
-                {
-                    "failure_category": "strategy_selection",
-                    "repair_actions": ["emit_poc_strategy_refs", "bind_strategy_to_evidence_standard"],
-                    "stage_completion_projected_from_tool_loop": True,
-                }
-            )
-
-        strict_proof_nodes: dict[str, tuple[str, tuple[str, ...], str, str]] = {
-            "command_primitive_verification": (
-                "command_primitive_refs",
-                ("command", "command_primitive"),
-                "command_primitive_without_evidence_ref",
-                "bind_command_primitive_to_callback_readback_or_session_evidence",
-            ),
-            "l4_control_validation": (
-                "l4_control_refs",
-                ("l4", "l4_control", "feedback_control", "control"),
-                "l4_control_without_evidence_ref",
-                "bind_l4_control_to_feedback_or_before_after_evidence",
-            ),
-            "l5_impact_validation": (
-                "l5_impact_refs",
-                ("l5", "l5_impact", "impact"),
-                "l5_impact_without_evidence_ref",
-                "bind_l5_impact_to_before_after_evidence",
-            ),
-        }
-        if node_id in strict_proof_nodes and status == "completed":
-            ref_key, accepted_levels, missing_blocker, repair_action = strict_proof_nodes[node_id]
-            proof_refs = tuple(_strings_from_any(progress.get(ref_key)))
-            evidence_bound = bool(
-                evidence_ref_ids or _host_stage_accepted_evidence_judgement_refs(evidence_judgements, accepted_levels)
-            )
-            if not proof_refs:
-                status = "deferred"
-                blockers = _dedupe_preserve_order((*blockers, f"{ref_key}_missing"))
-                summary = f"Host {node_id} completed a tool-loop turn, but did not emit {ref_key}."
-                next_action = next_action or "Continue the Host proof-loop and emit structured proof refs only after target-bound evidence is available."
-                metadata.update(
-                    {
-                        "failure_category": "evidence_gap",
-                        "repair_actions": [repair_action],
-                        "stage_completion_projected_from_tool_loop": True,
-                    }
-                )
-            elif not evidence_bound:
-                status = "deferred"
-                blockers = _dedupe_preserve_order((*blockers, missing_blocker))
-                summary = f"Host {node_id} emitted {ref_key}, but no target-bound EvidenceReference was attached."
-                next_action = (
-                    next_action
-                    or "Bind exact callback/readback/session/before-after evidence, then ask Evidence Judge to re-evaluate."
-                )
-                metadata.update(
-                    {
-                        "failure_category": "evidence_gap",
-                        "repair_actions": [repair_action],
-                        "stage_completion_projected_from_tool_loop": True,
-                    }
-                )
-
-        if node_id == "host_evidence_judge":
-            judge_feedback = _host_stage_evidence_judge_feedback(evidence_judgements)
-            if judge_feedback:
-                metadata["evidence_judge_feedback"] = judge_feedback
-                if judge_feedback["repair_actions"]:
-                    metadata["repair_actions"] = list(
-                        _dedupe_preserve_order(
-                            (*_strings_from_any(metadata.get("repair_actions")), *judge_feedback["repair_actions"])
-                        )
-                    )
-                if judge_feedback["blockers"] and status == "completed":
-                    status = "deferred"
-                    blockers = _dedupe_preserve_order((*blockers, *judge_feedback["blockers"]))
-                    summary = (
-                        "Host Evidence Judge found evidence gaps or downgraded proof claims; the proof-loop must repair "
-                        "or preserve the downgraded evidence level before continuing."
-                    )
-                    next_action = (
-                        next_action
-                        or "Route to Host repair reflection with the Evidence Judge feedback and bind exact target-side evidence before retrying promotion."
-                    )
-                    metadata["failure_category"] = metadata.get("failure_category") or "evidence_gap"
-                    metadata["stage_completion_projected_from_tool_loop"] = True
-
-        if node_id == "host_repair_reflection" and status == "completed":
-            has_repair_output = bool(
-                progress.get("repair_actions")
-                or progress.get("resume_plan_refs")
-                or progress.get("failure_attribution_refs")
-                or request.failure_attribution
-            )
-            # Reflection is also the graph's audited pass-through after an
-            # Evidence Judge retry succeeds. In that case the model may
-            # correctly report that no repair is required.
-            has_active_failure = bool(
-                blockers
-                or request.status in {"blocked", "deferred", "failed"}
-                or request.repair_actions
-                or request.failure_attribution
-                or metadata.get("failure_category")
-            )
-            if not has_repair_output and has_active_failure:
-                status = "deferred"
-                blockers = _dedupe_preserve_order((*blockers, "host_repair_reflection_output_missing"))
-                summary = "Host repair reflection completed, but did not emit failure attribution, repair action or resume plan refs."
-                next_action = next_action or "Reflect on the latest blocker/tool observation and emit structured repair_actions or resume_plan_refs."
-                metadata.update(
-                    {
-                        "failure_category": "repair_reflection",
-                        "repair_actions": ["emit_failure_attribution_and_repair_actions"],
-                        "stage_completion_projected_from_tool_loop": True,
-                    }
-                )
-
-        if node_id == "host_checkpoint_resume" and status == "completed":
-            if not progress.get("checkpoint_refs") or not progress.get("resume_plan_refs"):
-                status = "deferred"
-                blockers = _dedupe_preserve_order((*blockers, "host_checkpoint_resume_plan_incomplete"))
-                summary = "Host checkpoint resume completed, but checkpoint_refs or resume_plan_refs were missing."
-                next_action = next_action or "Select a concrete checkpoint and emit a resume/fork plan before preparing the branch."
-                metadata.update(
-                    {
-                        "failure_category": "checkpoint_resume",
-                        "repair_actions": ["select_checkpoint_and_emit_resume_plan_refs"],
-                        "stage_completion_projected_from_tool_loop": True,
-                    }
-                )
-
-        return {
-            "status": status,
-            "summary": summary,
-            "next_action": next_action,
-            "blockers": blockers,
-            "metadata": metadata,
-        }
 
     def _append_host_stage_tool_loop_progress_event(
         *,
@@ -12110,127 +12797,9 @@ def create_app(
             return {}
         return derived
 
-    def _derive_host_checkpoint_refs_from_progress(
-        *,
-        task: AgentRuntimeTask,
-        node_id: str,
-        parsed_content: dict[str, Any],
-        metadata: dict[str, Any],
-        request: AgentToolLoopTurnRequest,
-    ) -> tuple[str, ...]:
-        refs: list[str] = []
-        for key in ("checkpoint_refs", "checkpoint_ids", "checkpoint_ref_ids", "checkpoints"):
-            refs.extend(_strings_from_any(metadata.get(key)))
-            refs.extend(_strings_from_any(parsed_content.get(key)))
-        for key in ("checkpoint", "latest_checkpoint", "source_checkpoint_id", "source_checkpoint_path"):
-            refs.extend(_strings_from_any(metadata.get(key)))
-            refs.extend(_strings_from_any(parsed_content.get(key)))
-            refs.extend(_strings_from_any(request.failure_attribution.get(key)))
-        for item in _dicts_from_any(parsed_content.get("resume_plans") or parsed_content.get("checkpoint_resume_plans")):
-            for key in ("checkpoint_ref", "checkpoint_id", "checkpoint_path", "source_checkpoint_id", "source_checkpoint_path"):
-                value = str(item.get(key) or "").strip()
-                if value:
-                    refs.append(value)
-        return _dedupe_preserve_order(refs)
 
-    def _derive_host_resume_plan_refs_from_progress(
-        *,
-        task: AgentRuntimeTask,
-        node_id: str,
-        parsed_content: dict[str, Any],
-        metadata: dict[str, Any],
-        checkpoint_refs: tuple[str, ...],
-    ) -> tuple[str, ...]:
-        refs: list[str] = []
-        for key in ("resume_plan_refs", "resume_refs", "prepared_resume_refs"):
-            refs.extend(_strings_from_any(metadata.get(key)))
-            refs.extend(_strings_from_any(parsed_content.get(key)))
-        for index, item in enumerate(
-            _dicts_from_any(parsed_content.get("resume_plans") or parsed_content.get("checkpoint_resume_plans")),
-            start=1,
-        ):
-            explicit = str(item.get("id") or item.get("ref") or item.get("resume_plan_id") or "").strip()
-            if explicit:
-                refs.append(explicit)
-                continue
-            checkpoint = str(
-                item.get("checkpoint_ref")
-                or item.get("checkpoint_id")
-                or item.get("checkpoint_path")
-                or next(iter(checkpoint_refs), "")
-            ).strip()
-            reason = str(item.get("reason") or item.get("summary") or item.get("next_action") or node_id).strip()
-            refs.append(_stable_host_stage_ref("resume_plan", task, node_id, checkpoint, reason, str(index)))
-        if node_id == "host_checkpoint_resume" and checkpoint_refs and not refs:
-            refs.append(_stable_host_stage_ref("resume_plan", task, node_id, ",".join(checkpoint_refs[:3])))
-        return _dedupe_preserve_order(refs)
 
-    def _derive_host_failure_attribution_refs_from_progress(
-        *,
-        task: AgentRuntimeTask,
-        node_id: str,
-        parsed_content: dict[str, Any],
-        metadata: dict[str, Any],
-        request: AgentToolLoopTurnRequest,
-        failure_category: str,
-        blockers: tuple[str, ...] = (),
-    ) -> tuple[str, ...]:
-        refs: list[str] = []
-        for key in ("failure_attribution_refs", "failure_refs", "failure_ids"):
-            refs.extend(_strings_from_any(metadata.get(key)))
-            refs.extend(_strings_from_any(parsed_content.get(key)))
-        failure = request.failure_attribution or {}
-        parsed_failure = parsed_content.get("failure_attribution") if isinstance(parsed_content.get("failure_attribution"), dict) else {}
-        merged_blockers = _dedupe_preserve_order(
-            (
-                *blockers,
-                *_strings_from_any(failure.get("blockers")),
-                *_strings_from_any(parsed_failure.get("blockers")),
-                *_strings_from_any(metadata.get("blockers")),
-            )
-        )
-        category = str(failure.get("category") or parsed_failure.get("category") or failure_category or "").strip()
-        if category or merged_blockers or request.status in {"blocked", "deferred", "failed"}:
-            refs.append(
-                _stable_host_stage_ref(
-                    "failure_attribution",
-                    task,
-                    node_id,
-                    category,
-                    ",".join(merged_blockers[:8]),
-                    str(request.turn_index),
-                )
-            )
-        return _dedupe_preserve_order(refs)
 
-    def _compact_host_stage_progress_metadata(progress: dict[str, Any]) -> dict[str, Any]:
-        if not progress:
-            return {}
-        keys = (
-            "host_stage_node",
-            "service_finding_refs",
-            "hypothesis_refs",
-            "work_order_refs",
-            "l3_candidate_refs",
-            "poc_strategy_refs",
-            "command_primitive_refs",
-            "l4_control_refs",
-            "l5_impact_refs",
-            "checkpoint_refs",
-            "resume_plan_refs",
-            "failure_attribution_refs",
-            "tool_result_envelope_refs",
-            "tool_result_resource_refs",
-            "evidence_ref_ids",
-            "evidence_judgements",
-            "evidence_judge_feedback",
-            "blockers",
-            "repair_actions",
-            "failure_category",
-            "derivation_source",
-            "host_stage_projection",
-        )
-        return {key: progress[key] for key in keys if key in progress and progress[key]}
 
     def _compact_tool_loop_message(message: dict[str, Any]) -> dict[str, Any]:
         compacted: dict[str, Any] = {}
@@ -12261,19 +12830,6 @@ def create_app(
             "arguments": _compact_event_text(value.get("arguments") or "", 1200),
         }
 
-    def _compact_mapping_for_event(value: dict[str, Any], *, limit: int, chars: int) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for index, (key, item) in enumerate((value or {}).items()):
-            if index >= limit:
-                result["..."] = f"{len(value) - limit} more key(s)"
-                break
-            if isinstance(item, dict):
-                result[str(key)] = _compact_mapping_for_event(item, limit=max(4, limit // 2), chars=chars)
-            elif isinstance(item, list):
-                result[str(key)] = [_compact_event_text(child, chars) for child in item[:8]]
-            else:
-                result[str(key)] = _compact_event_text(item, chars) if isinstance(item, str) else item
-        return result
 
     def _build_runtime_task_agent_context(engagement_id: str, task: AgentRuntimeTask) -> AgentContextResponse:
         previous_framework = (
@@ -12336,43 +12892,6 @@ def create_app(
             return "web_asset_intelligence"
         return "auto"
 
-    def _runtime_task_context_plan_summary(context: AgentContextResponse) -> dict[str, Any]:
-        plan = context.context_plan
-        tool_preflight = plan.tool_preflight
-        return {
-            "schema_version": plan.schema_version,
-            "agent_role": plan.agent_role,
-            "current_phase": plan.current_phase,
-            "objective": plan.objective,
-            "query_focus": list(plan.query_focus[:12]),
-            "retrieval_lanes": [
-                {
-                    "lane": lane.lane,
-                    "status": lane.status,
-                    "selected_refs": list(lane.selected_refs[:6]),
-                    "next_action": lane.next_action,
-                }
-                for lane in plan.retrieval_lanes[:6]
-            ],
-            "tool_preflight": {
-                "bootstrap_tool_count": len(tool_preflight.bootstrap_tool_ids),
-                "native_callable_tool_count": len(tool_preflight.native_callable_tool_ids),
-                "external_mcp_tool_count": len(tool_preflight.external_mcp_tool_ids),
-                "bootstrap_tool_ids": list(tool_preflight.bootstrap_tool_ids[:12]),
-                "native_callable_tool_ids": list(tool_preflight.native_callable_tool_ids[:24]),
-                "external_mcp_tool_ids": list(tool_preflight.external_mcp_tool_ids[:12]),
-                "missing_required_tool_ids": list(tool_preflight.missing_required_tool_ids),
-                "gated_tool_ids": list(tool_preflight.gated_tool_ids),
-            },
-            "llm_contract": {
-                "model_route": plan.llm_contract.model_route,
-                "must_do": list(plan.llm_contract.must_do[:4]),
-                "must_not_do": list(plan.llm_contract.must_not_do[:4]),
-                "tool_call_policy": plan.llm_contract.tool_call_policy,
-            },
-            "warnings": list(plan.warnings[:8]),
-            "recommended_actions": list(plan.recommended_actions[:8]),
-        }
 
     def _runtime_task_framework_assembly_summary(context: AgentContextResponse) -> dict[str, Any]:
         assembly = context.framework_context_assembly
@@ -12429,20 +12948,7 @@ def create_app(
             "warnings": list(assembly.warnings[:12]),
         }
 
-    def _runtime_assembly_citation_ref(value: Any) -> str:
-        if not isinstance(value, dict):
-            return ""
-        for key in ("source_id", "url", "title", "chunk_id"):
-            raw = value.get(key)
-            if raw:
-                return _compact_event_text(raw, 180)
-        return ""
 
-    def _context_plan_lane(context: AgentContextResponse, lane_name: str) -> dict[str, Any]:
-        for lane in context.context_plan.retrieval_lanes:
-            if lane.lane == lane_name:
-                return lane.model_dump(mode="json")
-        return {}
 
     def _dispatch_single_runtime_task(
         *,
@@ -12676,32 +13182,6 @@ def create_app(
             result_events,
         )
 
-    def _runtime_service_failure_attribution(execution: AgentRuntimeDispatchExecution) -> dict[str, Any]:
-        metadata = execution.metadata if isinstance(execution.metadata, dict) else {}
-        category = str(metadata.get("failure_category") or "")
-        blockers = tuple(_strings_from_any(execution.blockers))
-        if not category and execution.status in {"blocked", "failed", "deferred", "waiting_user"}:
-            joined = " ".join(blockers).lower()
-            if "scope" in joined or "drift" in joined:
-                category = "scope_policy"
-            elif "quota" in joined or "budget" in joined:
-                category = "quota_capacity"
-            elif "tool" in joined or "missing" in joined or "dependency" in joined:
-                category = "local_environment"
-            elif "evidence" in joined:
-                category = "evidence_insufficient"
-            elif execution.status == "waiting_user":
-                category = "operator_gate"
-            else:
-                category = "runtime_retry"
-        if not category and execution.status in {"completed", "running"}:
-            return {}
-        return {
-            "category": category or "runtime_retry",
-            "status": execution.status,
-            "blockers": list(blockers),
-            "worker_report_summary": execution.summary,
-        }
 
     def _execute_safe_runtime_worker(
         *,
@@ -13519,22 +13999,6 @@ def create_app(
             events=new_events,
         )
 
-    def _skill_distiller_success_level(
-        task: AgentRuntimeTask,
-    ) -> Literal["stage1_candidate", "l3_candidate", "command_primitive", "l4_control", "l5_impact"]:
-        metadata = task.metadata if isinstance(task.metadata, dict) else {}
-        requested = str(metadata.get("success_level") or "").strip()
-        if requested in {"stage1_candidate", "l3_candidate", "command_primitive", "l4_control", "l5_impact"}:
-            return requested  # type: ignore[return-value]
-        refs = tuple(str(item) for item in metadata.get("input_evidence_refs", ()) if str(item).strip())
-        text = " ".join((*refs, task.title, task.objective)).lower()
-        if "l5" in text or "impact" in text:
-            return "l5_impact"
-        if "l4" in text or "control" in text:
-            return "l4_control"
-        if "command" in text or "callback" in text or "session" in text or "readback" in text:
-            return "command_primitive"
-        return "l3_candidate"
 
     def _dispatch_evidence_judge_worker(
         engagement_id: str,
@@ -13958,20 +14422,6 @@ def create_app(
             ),
         )
 
-    def _host_start_mode_warning(record: HostRunRecord) -> dict[str, str]:
-        """Return a warning when Stage 1 handed off channels that safe_mode cannot validate."""
-
-        unvalidated = tuple(finding for finding in record.handoff.hypotheses if finding.channel_type or finding.url)
-        if not unvalidated or str(record.handoff.risk_mode.value) != "safe_mode":
-            return {}
-        return {
-            "risk_mode_warning": (
-                f"{len(unvalidated)} handed-off Web attack channel(s) require manual_review (or open_mode) before "
-                "sqlmap/nuclei/Burp can validate them; safe_mode only allows observation-level checks. Switch the "
-                "engagement or Host run risk mode before approving, or approve now and validate in a later "
-                "manual_review run."
-            )
-        }
 
     def _inherit_host_mission_context(record: HostRunRecord, *, actor_id: str) -> tuple[AgentEvent, ...]:
         """Snapshot Stage 1 context attachments into an isolated Host Mission."""
@@ -14919,40 +15369,6 @@ def create_app(
             notes=("Host stage graph ran with production service handlers; target-facing Host runtime start remains explicit.",),
         )
 
-    def _host_stage_run_entrypoint(
-        graph: AgentGraphSpec,
-        state: HostPentestStageState,
-        *,
-        requested: str,
-    ) -> str:
-        node_ids = {node.node_id for node in graph.nodes}
-        requested_node = (requested or "auto").strip()
-        if requested_node and requested_node not in {"auto", "current"}:
-            return requested_node if requested_node in node_ids else graph.entrypoint
-        latest_node = str(state.metadata.get("latest_host_stage_node") or "").strip()
-        latest_status = str(state.metadata.get("latest_host_stage_node_status") or "").strip()
-        terminal_nodes = set(graph.terminal_nodes or ())
-        # 阶段 4 real-lab finding: after the run agent finished the terminal
-        # node (host_report_recovery), the framework state phase stays on that
-        # node, so every subsequent graph:run re-entered it, re-armed the run
-        # agent to the same node and replayed it forever (280 checkpoints).
-        # A completed terminal node means the run is done: no entry point.
-        if latest_node in node_ids and latest_status == "completed" and latest_node in terminal_nodes:
-            return ""
-        if latest_node in node_ids and latest_status in {
-            "waiting_user",
-            "waiting_worker",
-            "deferred",
-            "blocked",
-            "failed",
-            "running",
-        }:
-            return latest_node
-        if latest_node in node_ids and state.status in {"running", "repairing"}:
-            return latest_node
-        if state.phase in node_ids and state.phase != "host_evidence_judge":
-            return state.phase
-        return graph.entrypoint
 
     def _materialize_host_stage_runtime_tasks(
         *,
@@ -15671,163 +16087,9 @@ def create_app(
             )
         return tuple(specs)
 
-    def _existing_host_stage_runtime_tasks(
-        snapshot: AgentRuntimeSnapshot,
-        run_id: str,
-    ) -> dict[str, AgentRuntimeTask]:
-        """Return the current projection, never the original creation payload.
 
-        Host nodes are durable tasks. Reading only ``task_created`` events
-        resurrected completed nodes as ``ready`` whenever the board was
-        materialized again, causing the embedded Worker to loop forever on
-        context bootstrap.
-        """
 
-        existing: dict[str, AgentRuntimeTask] = {}
-        for task in snapshot.tasks:
-            if task.host_run_id != run_id:
-                continue
-            if task.metadata.get("source") != "host_stage_langgraph_materializer":
-                continue
-            dedupe_key = str(task.metadata.get("host_stage_dedupe_key") or "")
-            if dedupe_key:
-                existing[dedupe_key] = task
-        return existing
 
-    def _host_stage_root_runtime_task(snapshot: AgentRuntimeSnapshot, run_id: str) -> AgentRuntimeTask | None:
-        candidates = [
-            task
-            for task in snapshot.tasks
-            if task.host_run_id == run_id
-            and task.worker_kind == "host_pentest"
-            and task.metadata.get("source") != "host_stage_langgraph_materializer"
-        ]
-        if not candidates:
-            return None
-        return sorted(candidates, key=lambda task: (-task.priority, task.created_at, task.task_id))[0]
-
-    def _host_stage_node_task_summaries(
-        snapshot: AgentRuntimeSnapshot,
-        run_id: str,
-    ) -> tuple[HostStageNodeRuntimeTaskSummary, ...]:
-        graph = build_host_pentest_graph_spec()
-        order = {node.node_id: index for index, node in enumerate(graph.nodes)}
-        latest_by_node: dict[str, AgentRuntimeTask] = {}
-        for task in snapshot.tasks:
-            if task.host_run_id != run_id:
-                continue
-            if task.metadata.get("source") != "host_stage_langgraph_materializer":
-                continue
-            node_id = str(task.metadata.get("host_stage_node") or "")
-            if not node_id:
-                continue
-            current = latest_by_node.get(node_id)
-            if current is None or (task.updated_at, task.created_at, task.task_id) > (
-                current.updated_at,
-                current.created_at,
-                current.task_id,
-            ):
-                latest_by_node[node_id] = task
-        summaries: list[HostStageNodeRuntimeTaskSummary] = []
-        for node in sorted(graph.nodes, key=lambda item: order.get(item.node_id, 999)):
-            task = latest_by_node.get(node.node_id)
-            if task is None:
-                continue
-            summaries.append(
-                HostStageNodeRuntimeTaskSummary(
-                    node_id=node.node_id,
-                    node_title=node.title,
-                    task_id=task.task_id,
-                    mission_id=task.mission_id,
-                    conversation_id=task.conversation_id,
-                    graph_run_id=task.graph_run_id,
-                    parent_mission_id=task.parent_mission_id,
-                    status=task.status,
-                    phase=task.phase,
-                    priority=task.priority,
-                    depends_on_task_ids=task.depends_on_task_ids,
-                    blockers=task.blockers,
-                    evidence_refs=task.evidence_refs,
-                    next_action=task.next_action,
-                    requires_human_gate=bool(task.metadata.get("requires_human_gate")),
-                    context_fingerprint=task.context_fingerprint,
-                    agent_execution_envelope_id=str(task.metadata.get("agent_execution_envelope_id") or ""),
-                    reasoning_patterns=tuple(_strings_from_any(task.metadata.get("agent_reasoning_patterns"))),
-                    tool_intent_count=int(task.metadata.get("agent_tool_intent_count") or 0),
-                    resource_read_intent_count=int(task.metadata.get("agent_resource_read_intent_count") or 0),
-                )
-            )
-        return tuple(summaries)
-
-    def _host_stage_state_from_langgraph_state(
-        graph_state: dict[str, Any],
-        *,
-        base: HostPentestStageState,
-    ) -> HostPentestStageState:
-        updates: dict[str, Any] = {}
-        for field_name in (
-            "engagement_id",
-            "host_run_id",
-            "handoff_id",
-            "target_asset_id",
-            "target",
-            "phase",
-            "status",
-            "risk_mode",
-            "autonomy_mode",
-            "next_action",
-        ):
-            if field_name in graph_state:
-                updates[field_name] = graph_state.get(field_name) or ""
-        cumulative_ref_fields = (
-            "service_finding_refs",
-            "hypothesis_refs",
-            "work_order_refs",
-            "web_existence_refs",
-            "web_access_refs",
-            "attack_path_refs",
-            "l3_candidate_refs",
-            "poc_strategy_refs",
-            "command_primitive_refs",
-            "l4_control_refs",
-            "l5_impact_refs",
-            "evidence_refs",
-            "checkpoint_refs",
-            "resume_plan_refs",
-            "failure_attribution_refs",
-            "tool_result_envelope_refs",
-            "tool_result_resource_refs",
-            "knowledge_refs",
-            "skill_refs",
-            "loaded_skill_names",
-            "tool_manifest_hashes",
-        )
-        for field_name in cumulative_ref_fields:
-            if field_name in graph_state:
-                # Cumulative reference lanes must never lose facts discovered
-                # by later worker generations. The freshly assembled base
-                # state (events -> refs) is the authoritative floor; the
-                # checkpoint can only add to it.
-                updates[field_name] = _dedupe_preserve_order(
-                    (*getattr(base, field_name, ()), *(graph_state.get(field_name) or ()))
-                )
-        for field_name in (
-            "pending_gate_ids",
-            "repair_actions",
-            "blockers",
-        ):
-            if field_name in graph_state:
-                updates[field_name] = _dedupe_preserve_order(graph_state.get(field_name) or ())
-        if "metrics" in graph_state:
-            updates["metrics"] = dict(graph_state.get("metrics") or {})
-        metadata = dict(base.metadata)
-        if isinstance(graph_state.get("metadata"), dict):
-            metadata.update(graph_state["metadata"])
-        visited = graph_state.get("visited_nodes")
-        if isinstance(visited, list):
-            metadata["host_stage_visited_nodes"] = [str(item) for item in visited]
-        updates["metadata"] = metadata
-        return base.model_copy(update=updates)
 
     def _host_stage_execution_patch(
         state: HostPentestStageState,
@@ -15960,25 +16222,7 @@ def create_app(
             "metadata": metadata,
         }
 
-    def _host_stage_status_from_worker_status(status: str) -> str:
-        if status == "completed":
-            return "completed"
-        if status in {"waiting_user", "deferred"}:
-            return "waiting_user"
-        if status in {"blocked", "failed"}:
-            return "blocked"
-        return "running"
 
-    def _pop_latest_host_stage_execution(
-        handler_results: list[tuple[str, AgentRuntimeDispatchExecution]],
-        node_id: str,
-    ) -> AgentRuntimeDispatchExecution | None:
-        for index in range(len(handler_results) - 1, -1, -1):
-            current_node_id, execution = handler_results[index]
-            if current_node_id == node_id:
-                handler_results.pop(index)
-                return execution
-        return None
 
     def _host_stage_runtime_task_for_node(
         engagement_id: str,
@@ -16213,128 +16457,11 @@ def create_app(
             is not None
         )
 
-    def _host_stage_progress_is_projection(
-        payload: dict[str, Any],
-        *,
-        events: tuple[AgentEvent, ...],
-    ) -> bool:
-        if bool(payload.get("host_stage_projection")):
-            return True
-        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-        if bool(metadata.get("host_stage_projection")):
-            return True
-        source_event_id = str(payload.get("source_event_id") or "")
-        if not source_event_id:
-            return False
-        source_event = next((event for event in events if event.event_id == source_event_id), None)
-        if source_event is None:
-            return False
-        source_payload = source_event.payload if isinstance(source_event.payload, dict) else {}
-        source_metadata = source_payload.get("metadata") if isinstance(source_payload.get("metadata"), dict) else {}
-        return bool(source_metadata.get("host_stage_projection"))
 
-    def _host_stage_effective_status_from_real_progress(
-        progress: dict[str, Any],
-        task: AgentRuntimeTask | None,
-    ) -> str:
-        progress_status = str(progress.get("status") or "deferred")
-        if task is None:
-            return progress_status
-        if task.status in {"completed", "waiting_user", "blocked", "deferred", "failed"}:
-            return task.status
-        if progress_status == "running":
-            return "deferred"
-        return progress_status
 
-    def _host_stage_real_progress_summary(
-        progress: dict[str, Any],
-        task: AgentRuntimeTask | None,
-    ) -> str:
-        if task is not None:
-            summary = str(task.metadata.get("last_worker_report_summary") or task.metadata.get("summary") or "").strip()
-            if summary:
-                return summary
-        return str(progress.get("summary") or "Host stage consumed production LLM tool-loop progress.").strip()
 
-    def _host_stage_real_progress_next_action(
-        progress: dict[str, Any],
-        task: AgentRuntimeTask | None,
-    ) -> str:
-        if task is not None and task.next_action:
-            return task.next_action
-        return str(progress.get("next_action") or "Continue Host proof-loop routing from the latest production worker turn.").strip()
 
-    def _host_stage_real_progress_blockers(
-        progress: dict[str, Any],
-        task: AgentRuntimeTask | None,
-    ) -> tuple[str, ...]:
-        failure = progress.get("failure_attribution") if isinstance(progress.get("failure_attribution"), dict) else {}
-        return _dedupe_preserve_order(
-            (
-                *(task.blockers if task is not None else ()),
-                *_strings_from_any(failure.get("blockers")),
-                *_strings_from_any(progress.get("blockers")),
-            )
-        )
 
-    def _host_stage_real_progress_metadata(
-        progress: dict[str, Any],
-        *,
-        progress_event: AgentEvent,
-        node_task: AgentRuntimeTask | None,
-    ) -> dict[str, Any]:
-        task_metadata = node_task.metadata if node_task is not None and isinstance(node_task.metadata, dict) else {}
-        metadata: dict[str, Any] = {
-            "real_tool_loop_consumed_by_host_graph": True,
-            "source_progress_event_id": progress_event.event_id,
-            "source_tool_loop_turn_id": str(progress.get("turn_id") or ""),
-            "source_tool_loop_event_id": str(progress.get("source_event_id") or ""),
-            "host_stage_node": str(progress.get("host_stage_node") or ""),
-            "tool_result_envelope_refs": list(_strings_from_any(progress.get("tool_result_envelope_refs"))),
-            "tool_result_resource_refs": list(_strings_from_any(progress.get("tool_result_resource_refs"))),
-            "evidence_ref_ids": list(_strings_from_any(progress.get("evidence_ref_ids"))),
-            "evidence_judgements": [
-                dict(item)
-                for item in (progress.get("evidence_judgements") if isinstance(progress.get("evidence_judgements"), list) else [])
-                if isinstance(item, dict)
-            ],
-            "repair_actions": list(_strings_from_any(progress.get("repair_actions"))),
-            "failure_category": str(progress.get("failure_category") or task_metadata.get("failure_category") or ""),
-            "framework_context_assembly_summary": task_metadata.get("framework_context_assembly_summary") or {},
-            "production_service_handler": task_metadata.get("production_service_handler") or {},
-            "observation_feedback": task_metadata.get("observation_feedback") or {},
-            "artifact_refs": task_metadata.get("last_worker_report_artifact_refs") or [],
-            "turn_index": int(task_metadata.get("tool_loop_turn_index") or 0),
-            "host_stage_projection": False,
-        }
-        for key in (
-            "service_finding_refs",
-            "hypothesis_refs",
-            "work_order_refs",
-            "l3_candidate_refs",
-            "poc_strategy_refs",
-            "command_primitive_refs",
-            "l4_control_refs",
-            "l5_impact_refs",
-            "checkpoint_refs",
-            "resume_plan_refs",
-            "failure_attribution_refs",
-            "knowledge_refs",
-            "skill_refs",
-            "loaded_skill_names",
-        ):
-            values = _strings_from_any(progress.get(key)) or _strings_from_any(task_metadata.get(key))
-            if values:
-                metadata[key] = list(values)
-        if node_task is not None:
-            metadata.update(
-                {
-                    "task_status_from_worker_report": node_task.status,
-                    "last_worker_report_id": str(task_metadata.get("last_worker_report_id") or ""),
-                    "last_worker_report_at": str(task_metadata.get("last_worker_report_at") or ""),
-                }
-            )
-        return metadata
 
     def _auto_sync_host_run_evidence(*, engagement_id: str, run_id: str, actor_id: str) -> None:
         """Best-effort automatic Host evidence sync after graph execution.
@@ -17922,56 +18049,8 @@ def create_app(
             events=(*extra_events, event),
         )
 
-    def _host_stage_context_summary(state: HostPentestStageState) -> dict[str, int | float | str | bool]:
-        return {
-            "web_attack_channel_count": len(state.attack_channels),
-            "web_existence_ref_count": len(state.web_existence_refs),
-            "web_access_ref_count": len(state.web_access_refs),
-            "service_finding_ref_count": len(state.service_finding_refs),
-            "hypothesis_ref_count": len(state.hypothesis_refs),
-            "work_order_ref_count": len(state.work_order_refs),
-            "l3_candidate_ref_count": len(state.l3_candidate_refs),
-            "poc_strategy_ref_count": len(state.poc_strategy_refs),
-            "command_primitive_ref_count": len(state.command_primitive_refs),
-            "l4_control_ref_count": len(state.l4_control_refs),
-            "l5_impact_ref_count": len(state.l5_impact_refs),
-            "evidence_ref_count": len(state.evidence_refs),
-            "checkpoint_ref_count": len(state.checkpoint_refs),
-            "resume_plan_ref_count": len(state.resume_plan_refs),
-            "failure_attribution_ref_count": len(state.failure_attribution_refs),
-            "tool_result_envelope_ref_count": len(state.tool_result_envelope_refs),
-            "tool_result_resource_ref_count": len(state.tool_result_resource_refs),
-            "knowledge_ref_count": len(state.knowledge_refs),
-            "skill_ref_count": len(state.skill_refs),
-            "pending_gate_count": len(state.pending_gate_ids),
-        }
 
-    def _host_stage_graph_node(node_id: str) -> Any:
-        for node in build_host_pentest_graph_spec().nodes:
-            if node.node_id == node_id:
-                return node
-        graph = build_host_pentest_graph_spec()
-        return next(iter(graph.nodes))
 
-    def _host_stage_proof_evidence_channels(state: HostPentestStageState) -> tuple[dict[str, Any], ...]:
-        """Proof-loop workbench = channels the model already validated at L3.
-
-        Feeding every seeded module endpoint into L4 overwhelms the model and
-        gives it an easy "downgrade everything" escape. Only channels whose
-        finding id appears in l3_candidate_refs are carried into
-        command_primitive/L4/L5; un-evidenced seeds stay out."""
-        backed = {
-            _host_stage_finding_token(str(ref))
-            for ref in (state.l3_candidate_refs or ())
-            if str(ref).strip()
-        }
-        if not backed:
-            return tuple(state.attack_channels)
-        return tuple(
-            ch
-            for ch in state.attack_channels
-            if _host_stage_finding_token(str(ch.get("finding_id") or "")) in backed
-        )
 
     def _host_stage_agent_execution_envelope(
         *,
@@ -18051,26 +18130,7 @@ def create_app(
     ensure_default_notification_rules(active_notification_registry)
     _retention_state: dict[str, float] = {"last_run": 0.0}
 
-    def _require_admin() -> None:
-        if auth_required() and auth_role() != "admin":
-            raise ContractViolation("admin role required")
 
-    def _audit_governance(event_type: str, payload: dict[str, Any], *, actor: str = "operator") -> None:
-        path = Path.cwd() / "runtime" / "state" / "governance-audit.jsonl"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(
-                json.dumps(
-                    {
-                        "event_type": event_type,
-                        "actor": actor,
-                        "payload": payload,
-                        "at": datetime.now(timezone.utc).isoformat(),
-                    },
-                    ensure_ascii=False,
-                )
-                + "\n"
-            )
 
     def _snapshot_config_before_change() -> None:
         for path in (
