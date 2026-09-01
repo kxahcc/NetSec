@@ -646,15 +646,7 @@ def _assemble_claimed_task_messages_and_tools(
     return messages, tools, first_llm_turn, tool_schema_hash, task
 
 
-def _run_claimed_task_impl(
-    client: JsonHttpClient,
-    config: AgentWorkerRunnerConfig,
-    *,
-    runner_id: str,
-    task: dict[str, Any],
-    trace: _TaskExecutionTrace,
-    stop_requested: Any = lambda: False,
-) -> AgentWorkerTaskSummary:
+def _claim_task_and_resolve_provider(client: Any, config: AgentWorkerRunnerConfig, runner_id: str, task: dict[str, Any], trace: Any) -> tuple:
     task_id = str(task.get("task_id") or "")
     if not task_id:
         raise ValueError("claimed task payload did not contain task_id")
@@ -692,6 +684,53 @@ def _run_claimed_task_impl(
     # claim that starts after it fails the subagent with a structured report
     # to the parent instead of re-claiming forever.
     subagent_budget_ttl = safe_int(_subagent_budget(task).get("ttl_seconds"), default=0)
+    return (
+        task_id,
+        claim_started_at,
+        claimed_metadata,
+        profile_max_tool_calls,
+        config,
+        lease_id,
+        worker_id,
+        holder_id,
+        engagement,
+        task_path,
+        envelope,
+        execution_id,
+        runtime,
+        provider,
+        provider_meta,
+        subagent_budget_ttl,
+    )
+
+
+def _run_claimed_task_impl(
+    client: JsonHttpClient,
+    config: AgentWorkerRunnerConfig,
+    *,
+    runner_id: str,
+    task: dict[str, Any],
+    trace: _TaskExecutionTrace,
+    stop_requested: Any = lambda: False,
+) -> AgentWorkerTaskSummary:
+    (
+        task_id,
+        claim_started_at,
+        claimed_metadata,
+        profile_max_tool_calls,
+        config,
+        lease_id,
+        worker_id,
+        holder_id,
+        engagement,
+        task_path,
+        envelope,
+        execution_id,
+        runtime,
+        provider,
+        provider_meta,
+        subagent_budget_ttl,
+    ) = _claim_task_and_resolve_provider(client, config, runner_id, task, trace)
     if subagent_budget_ttl > 0:
         deadline_epoch = _safe_float(claimed_metadata.get("subagent_budget_deadline_epoch"), default=0.0)
         if not deadline_epoch:
