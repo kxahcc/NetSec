@@ -4312,6 +4312,713 @@ def _report_lifecycle_projection(
     )
 
 
+def _refresh_host_stage_context_files(
+    *,
+    engagement_id: str,
+    run_id: str,
+    state: HostStageFrameworkStateResponse,
+    task_ids: tuple[str, ...],
+    reason: str,
+ active_host_scheduler, active_knowledge_catalog_store, active_knowledge_embedding_provider, active_knowledge_registry, active_knowledge_sql_store, active_mcp_connector_store, active_model_config_store, active_settings, active_skill_registry, active_store) -> tuple[str, str, str]:
+    host_run = active_store.get_host_run(engagement_id, run_id)
+    context_file = active_host_scheduler.context_envelope_path(run_id)
+    context = _build_agent_context_response(
+        engagement_id,
+        AgentContextRequest(
+            agent_role="host_pentest",
+            mission_id=host_run.mission_id,
+            conversation_id=host_run.conversation_id,
+            graph_run_id=host_run.graph_run_id,
+            asset_ids=(host_run.handoff.target.asset_id,),
+            host_run_id=run_id,
+            explicit_goal=reason or f"Continue Host Pentest proof-loop for {host_run.handoff.handoff_id}",
+            max_knowledge_hits=6,
+            include_untrusted_knowledge=True,
+            include_expired_knowledge=False,
+        ),
+        store=active_store,
+        model_config_store=active_model_config_store,
+        skill_registry=active_skill_registry,
+        knowledge_registry=active_knowledge_registry,
+        knowledge_sql_store=active_knowledge_sql_store,
+        knowledge_embedding_provider=active_knowledge_embedding_provider,
+        knowledge_catalog_store=active_knowledge_catalog_store,
+        tools_path=active_settings.tools_path,
+        mcp_servers_path=active_mcp_connector_store.catalog_path(),
+    )
+    host_stage_payload = _host_stage_context_payload(
+        state,
+        materialized_task_ids=task_ids,
+        agent_context_fingerprint=context.context_fingerprint,
+    )
+    _write_host_agent_context_file(context_file, context, host_stage_framework=host_stage_payload)
+    stage_context_file = context_file.with_name("host-stage-framework.json")
+    _write_json_file(stage_context_file, host_stage_payload)
+    return str(context_file), str(stage_context_file), context.context_fingerprint
+
+def _dispatch_skill_loader_worker(
+    engagement_id: str,
+    task: AgentRuntimeTask,
+    request: AgentRuntimeDispatchRequest,
+    context: AgentContextResponse,
+ *, active_skill_registry, active_store) -> AgentRuntimeDispatchExecution:
+    skill_lane = _context_plan_lane(context, "skill")
+    event = active_store.append_event(
+        engagement_id,
+        event_type="agent_runtime.skill_catalog_ready",
+        actor=request.actor_id,
+        run_id=task.host_run_id,
+        payload={
+            "schema_version": "netsec.agent_runtime_dispatch/1",
+            "task_id": task.task_id,
+            "context_fingerprint": context.context_fingerprint,
+            "context_plan": _runtime_task_context_plan_summary(context),
+            "skill_catalog_total": context.skill_catalog_total,
+            "lane_status": skill_lane.get("status", ""),
+            "lane_next_action": skill_lane.get("next_action", ""),
+        },
+    )
+    return AgentRuntimeDispatchExecution(
+        status="completed",
+        summary=(
+            f"Skill catalog ready: {context.skill_catalog_total} approved Skills exposed as metadata; "
+            "the model loads selected SKILL.md bodies on demand."
+        ),
+        next_action="Use skill_search/skill_load from the Agent context when a body is needed.",
+        blockers=(),
+        artifact_refs=(),
+        context_fingerprint=context.context_fingerprint,
+        context_plan_summary=_runtime_task_context_plan_summary(context),
+        context_recommended_actions=context.context_plan.recommended_actions,
+        metrics={
+            "skill_catalog_total": context.skill_catalog_total,
+            "approved_skill_count": len(active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))),
+        },
+        metadata={
+            "tool_names": ["skill_search", "skill_load"],
+            "dedupe_key": f"{task.task_id}:skill_catalog_ready:{context.context_fingerprint}",
+        },
+        events=(event,),
+    )
+
+def _dispatch_knowledge_retriever_worker(
+    engagement_id: str,
+    task: AgentRuntimeTask,
+    request: AgentRuntimeDispatchRequest,
+    context: AgentContextResponse,
+ *, active_agent_runtime_config_store, active_store) -> AgentRuntimeDispatchExecution:
+    knowledge_enabled = _runtime_task_knowledge_enabled(
+        active_store,
+        task,
+        default=active_agent_runtime_config_store.get_document().enable_knowledge_default,
+    )
+    if not knowledge_enabled:
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.knowledge_skipped",
+            actor=request.actor_id,
+            run_id=task.host_run_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_dispatch/1",
+                "task_id": task.task_id,
+                "context_fingerprint": context.context_fingerprint,
+                "reason": "knowledge_retrieval_disabled",
+            },
+        )
+        return AgentRuntimeDispatchExecution(
+            status="completed",
+            summary="Knowledge retrieval disabled for this task; Skills, MCP and native tools remain available.",
+            next_action="Enable knowledge on this task or in Agent runtime config to resume retrieval.",
+            blockers=(),
+            context_fingerprint=context.context_fingerprint,
+            context_plan_summary=_runtime_task_context_plan_summary(context),
+            context_recommended_actions=context.context_plan.recommended_actions,
+            metrics={
+                "knowledge_hit_count": 0,
+                "knowledge_disabled": True,
+            },
+            metadata={
+                "knowledge_disabled": True,
+                "tool_names": [],
+                "dedupe_key": f"{task.task_id}:knowledge_disabled:{context.context_fingerprint}",
+            },
+            events=(event,),
+        )
+    knowledge_lane = _context_plan_lane(context, "knowledge")
+    status = "completed" if context.knowledge_hits else "deferred"
+    blockers = (
+        ("Knowledge lane returned no cited hits for this worker context.",)
+        if not context.knowledge_hits
+        else ()
+    )
+    event = active_store.append_event(
+        engagement_id,
+        event_type="agent_runtime.knowledge_retrieved",
+        actor=request.actor_id,
+        run_id=task.host_run_id,
+        payload={
+            "schema_version": "netsec.agent_runtime_dispatch/1",
+            "task_id": task.task_id,
+            "context_fingerprint": context.context_fingerprint,
+            "context_plan": _runtime_task_context_plan_summary(context),
+            "knowledge_hit_count": len(context.knowledge_hits),
+            "knowledge_source_ids": [hit.source.source_id for hit in context.knowledge_hits],
+            "query_hash": hashlib.sha256(context.knowledge_query.query.encode("utf-8")).hexdigest(),
+            "lane_status": knowledge_lane.get("status", ""),
+            "lane_next_action": knowledge_lane.get("next_action", ""),
+        },
+    )
+    return AgentRuntimeDispatchExecution(
+        status=status,
+        summary=f"Knowledge retriever loaded {len(context.knowledge_hits)} cited hit(s) for current runtime context.",
+        next_action=(
+            "Import/update Knowledge or enable online Knowledge Gateway search, then retry retrieval."
+            if not context.knowledge_hits
+            else "Use cited Knowledge hits as planning context only; do not turn untrusted retrieved text directly into commands."
+        ),
+        blockers=blockers,
+        artifact_refs=tuple(hit.source.source_id for hit in context.knowledge_hits),
+        context_fingerprint=context.context_fingerprint,
+        context_plan_summary=_runtime_task_context_plan_summary(context),
+        context_recommended_actions=context.context_plan.recommended_actions,
+        metrics={
+            "knowledge_hit_count": len(context.knowledge_hits),
+            "context_section_count": len(context.runtime_context.context_window.sections),
+            "retrieval_lane_count": len(context.context_plan.retrieval_lanes),
+            "knowledge_lane_empty": not bool(context.knowledge_hits),
+        },
+        metadata=(
+            {
+                "failure_category": "knowledge_skill",
+                "tool_names": ["knowledge_search"],
+                "dedupe_key": f"{task.task_id}:knowledge_empty:{context.context_fingerprint}",
+                "suggested_profile_updates": {
+                    "runtime.knowledge_lane_status": knowledge_lane.get("status", ""),
+                    "runtime.context_fingerprint": context.context_fingerprint,
+                },
+            }
+            if not context.knowledge_hits
+            else {}
+        ),
+        events=(event,),
+    )
+
+def _dispatch_technology_waf_worker(
+    engagement_id: str,
+    task: AgentRuntimeTask,
+    request: AgentRuntimeDispatchRequest,
+    context: AgentContextResponse,
+ *, active_store) -> AgentRuntimeDispatchExecution:
+    assessment = active_store.get_web_assessment(engagement_id)
+    if assessment is None:
+        return AgentRuntimeDispatchExecution(
+            status="deferred",
+            summary="Technology/WAF worker is waiting for a Web surface assessment before building fingerprints.",
+            next_action="Run Web surface assessment first, then retry Technology/WAF context building.",
+            blockers=("Web assessment is not available for the selected approved assets.",),
+            context_fingerprint=context.context_fingerprint,
+            context_plan_summary=_runtime_task_context_plan_summary(context),
+            context_recommended_actions=context.context_plan.recommended_actions,
+            metrics={
+                "web_assessment_available": False,
+                "target_asset_count": len(task.target_asset_ids),
+            },
+            metadata={
+                "failure_category": "dependency_missing",
+                "tool_names": ["technology_waf"],
+                "dedupe_key": f"{task.task_id}:technology_waf_missing_assessment:{context.context_fingerprint}",
+                "suggested_profile_updates": {
+                    "runtime.required_predecessor": "web_surface",
+                    "runtime.context_fingerprint": context.context_fingerprint,
+                },
+            },
+        )
+    asset_ids = _dispatch_target_asset_ids(engagement_id, task, active_store=active_store)
+    scoped_asset_ids = asset_ids or assessment.asset_ids
+    assets = tuple(
+        active_store.get_asset(engagement_id, asset_id)
+        for asset_id in scoped_asset_ids
+        if any(asset.asset_id == asset_id for asset in active_store.list_assets(engagement_id))
+    )
+    surface = assessment.web_surface
+    observation_technologies = tuple(
+        technology
+        for observation in surface.service_observations
+        for technology in observation.technologies
+        if technology
+    )
+    technologies = _dedupe_preserve_order((*surface.technologies, *observation_technologies))
+    services = _dedupe_preserve_order((*surface.services, *(item.service for item in surface.service_observations)))
+    boundary_flags = _dedupe_preserve_order(
+        flag
+        for asset in assets
+        for flag in asset.risk_flags
+        if any(marker in flag.lower() for marker in ("cdn", "waf", "shared", "saas", "cloud", "third"))
+    )
+    evidence_refs = _dedupe_preserve_order(
+        ref.evidence_id
+        for ref in (
+            *assessment.evidence_refs,
+            *(ref for observation in surface.service_observations for ref in observation.evidence_refs),
+            *surface.screenshots,
+        )
+    )
+    confidence_inputs = {
+        "technology_count": len(technologies),
+        "service_count": len(services),
+        "waf_detected": bool(surface.waf),
+        "cdn_detected": bool(surface.cdn),
+        "boundary_flag_count": len(boundary_flags),
+        "evidence_ref_count": len(evidence_refs),
+    }
+    event = active_store.append_event(
+        engagement_id,
+        event_type="agent_runtime.technology_waf_context_built",
+        actor=request.actor_id,
+        payload={
+            "schema_version": "netsec.agent_runtime_dispatch/1",
+            "task_id": task.task_id,
+            "context_fingerprint": context.context_fingerprint,
+            "context_plan": _runtime_task_context_plan_summary(context),
+            "asset_ids": list(scoped_asset_ids),
+            "technologies": list(technologies),
+            "services": list(services),
+            "waf": surface.waf,
+            "cdn": surface.cdn,
+            "boundary_flags": list(boundary_flags),
+            "url_count": len(surface.urls),
+            "api_endpoint_count": len(surface.api_endpoints),
+            "admin_interface_count": len(surface.admin_interfaces),
+            "login_interface_count": len(surface.login_interfaces),
+            "evidence_refs": list(evidence_refs),
+            "confidence_inputs": confidence_inputs,
+            "usage_policy": (
+                "Treat technology/WAF/CDN signals as planning context for LLM route, Knowledge retrieval and Skill "
+                "selection; do not promote vulnerability claims without target-bound validation evidence."
+            ),
+        },
+    )
+    return AgentRuntimeDispatchExecution(
+        status="completed",
+        summary=(
+            f"Technology/WAF worker normalized {len(technologies)} technology signal(s), "
+            f"{len(services)} service hint(s), WAF={surface.waf or 'unknown'}, CDN={surface.cdn or 'unknown'}."
+        ),
+        next_action=(
+            "Use these fingerprints to bias Knowledge/Skill retrieval and let the LLM choose safe Web validation "
+            "or Stage 2 handoff strategy within the approved target boundary."
+        ),
+        evidence_refs=tuple(evidence_refs),
+        artifact_refs=tuple(ref.artifact_uri for ref in (*assessment.evidence_refs, *surface.screenshots) if ref.artifact_uri),
+        context_fingerprint=context.context_fingerprint,
+        context_plan_summary=_runtime_task_context_plan_summary(context),
+        context_recommended_actions=context.context_plan.recommended_actions,
+        metrics={
+            **confidence_inputs,
+            "asset_count": len(scoped_asset_ids),
+            "url_count": len(surface.urls),
+            "api_endpoint_count": len(surface.api_endpoints),
+            "admin_interface_count": len(surface.admin_interfaces),
+            "login_interface_count": len(surface.login_interfaces),
+        },
+        metadata={
+            "technologies": list(technologies[:24]),
+            "services": list(services[:24]),
+            "waf": surface.waf or "",
+            "cdn": surface.cdn or "",
+            "boundary_flags": list(boundary_flags[:24]),
+            "knowledge_query_hints": list(
+                _dedupe_preserve_order(
+                    (
+                        *(technology.lower() for technology in technologies[:12]),
+                        *(service.lower() for service in services[:8]),
+                        *((surface.waf or "").lower(), (surface.cdn or "").lower()),
+                    )
+                )
+            ),
+        },
+        events=(event,),
+    )
+
+def _runtime_session_cockpit_context_connectors(
+    *,
+    events: tuple[AgentEvent, ...],
+    snapshot: AgentRuntimeSnapshot,
+    session: AgentRuntimeSession,
+    tasks: tuple[AgentRuntimeTask, ...],
+ active_knowledge_registry, active_skill_registry) -> AgentRuntimeSessionCockpitContextConnectors:
+    latest_plan = _operator_intake_plan_from_event(_latest_operator_intake_event(events))
+    knowledge_refs: set[str] = set()
+    skill_refs: set[str] = set()
+    for section in session.context_window.sections:
+        if section.section_id == "knowledge_skill":
+            for ref in section.refs:
+                if ref.startswith(("skill:", "netsec-skill:", "approved-skill:")):
+                    skill_refs.add(ref)
+                else:
+                    knowledge_refs.add(ref)
+    for task in tasks:
+        for key in ("skill_refs", "loaded_skill_refs", "knowledge_refs", "knowledge_source_ids"):
+            raw = task.metadata.get(key)
+            if isinstance(raw, list):
+                for item in raw:
+                    value = str(item)
+                    if key.startswith("skill") or "skill" in key:
+                        skill_refs.add(value)
+                    else:
+                        knowledge_refs.add(value)
+    try:
+        active_knowledge_source_count = len(active_knowledge_registry.list_sources())
+    except Exception:
+        active_knowledge_source_count = 0
+    try:
+        approved_skill_count = len(active_skill_registry.list_skills())
+    except Exception:
+        approved_skill_count = 0
+    return AgentRuntimeSessionCockpitContextConnectors(
+        operator_intake_plan_id=latest_plan.plan_id if latest_plan is not None else "",
+        operator_intake_route=latest_plan.start_phase if latest_plan is not None else "",
+        operator_goal=_compact_event_text(latest_plan.normalized_goal, 280) if latest_plan is not None else "",
+        model_route=session.model_route,
+        knowledge_default=latest_plan.runtime_config.knowledge_default if latest_plan is not None else "connected_by_context",
+        network_context_default=latest_plan.runtime_config.network_context_default if latest_plan is not None else "builtin_direct_http",
+        skill_loading_default=latest_plan.runtime_config.skill_loading_default if latest_plan is not None else "recommend",
+        context_cache_enabled=bool(latest_plan.runtime_config.use_context_cache) if latest_plan is not None else False,
+        context_fingerprint=session.context_fingerprint or snapshot.context_window.schema_version,
+        context_overflow_state=session.context_window.overflow_state,
+        context_sections=tuple(section.section_id for section in session.context_window.sections),
+        active_knowledge_source_count=active_knowledge_source_count,
+        approved_skill_count=approved_skill_count,
+        retrieved_knowledge_ref_count=len(knowledge_refs),
+        loaded_skill_ref_count=len(skill_refs),
+    )
+
+def _supersede_legacy_template_revisions(
+    *,
+    engagement_id: str,
+    mission_id: str,
+    conversation_id: str,
+    mature_document_id: str,
+    superseded_by: str,
+    actor_id: str,
+ active_store) -> int:
+    """Archive legacy deterministic-template drafts after a mature Report
+    Writer revision lands in a different document family.
+
+    The daemon auto-drafts are persisted under en-US document families
+    ("Auto draft after stage completion").  The mature Report Writer family
+    is created under the operator/UI language.  Both families stay open in
+    the Web lifecycle unless the template family is superseded, which made
+    the review panel show old template drafts next to the mature report
+    (observed: R10-D4 en-US results r1..r102).  Only auto-generated
+    template drafts are archived; operator drafts/in-review revisions are
+    never touched."""
+    archived = 0
+    for language in ("zh-CN", "en-US"):
+        for kind in ("results", "audit"):
+            document_id = report_document_id(
+                engagement_id,
+                mission_id,
+                conversation_id,
+                language,
+                kind,
+            )
+            if document_id == mature_document_id:
+                continue
+            try:
+                projection = _report_lifecycle_projection(
+                    engagement_id=engagement_id,
+                    mission_id=mission_id,
+                    conversation_id=conversation_id,
+                    document_id=document_id,
+                    active_store=active_store,
+                )
+            except Exception:  # noqa: BLE001 - best-effort archive
+                continue
+            for revision in projection.revisions:
+                if revision.status not in {"draft", "in_review"}:
+                    continue
+                created_by = str(revision.created_by or "")
+                review_notes = str(revision.review_notes or "")
+                # Only archive deterministic template drafts ("Auto draft").
+                # The Report Writer's mature revisions are also created by
+                # system/embedded_agent_worker, so created_by alone is not
+                # sufficient -- archiving them would make results/audit
+                # mature families supersede each other (observed in DVWA
+                # regression run after B1).
+                if "Report Writer Agent" in review_notes:
+                    continue
+                if created_by not in {"embedded_agent_worker", "system"}:
+                    continue
+                if "Auto draft" not in review_notes:
+                    continue
+                try:
+                    current = _report_snapshot_by_id(revision.report_id, active_store=active_store)
+                except Exception:  # noqa: BLE001 - best-effort archive
+                    continue
+                try:
+                    superseded, _ = transition_report(
+                        current,
+                        status="superseded",
+                        actor_id=actor_id,
+                        note=f"Superseded by mature Report Writer report {superseded_by}.",
+                        superseded_by=superseded_by,
+                    )
+                    _append_report_lifecycle_event(superseded, actor_id=actor_id, active_store=active_store)
+                    archived += 1
+                except Exception as exc:  # noqa: BLE001 - one failure is isolated
+                    print(
+                        f"[report-writer] archive template draft {revision.report_id}: "
+                        f"{type(exc).__name__}: {exc}",
+                        flush=True,
+                    )
+    return archived
+
+def _record_applied_skill_outcomes(
+    *,
+    engagement_id: str,
+    task: AgentRuntimeTask,
+    request: AgentRuntimeWorkerReportRequest,
+    report_id: str,
+ active_skill_learning_store, active_skill_registry, active_store) -> tuple[AgentEvent, ...]:
+    refs = tuple(
+        dict.fromkeys(
+            str(item).split(":", 1)[-1].strip()
+            for item in request.metadata.get("applied_skill_refs", ())
+            if str(item).strip()
+        )
+    )
+    if not refs:
+        return ()
+    status_map = {
+        "completed": "succeeded",
+        "failed": "failed",
+        "blocked": "blocked",
+        "deferred": "deferred",
+        "cancelled": "cancelled",
+    }
+    outcome_status = status_map.get(request.status)
+    if outcome_status is None:
+        return ()
+    usage = request.metadata.get("usage") if isinstance(request.metadata.get("usage"), dict) else {}
+    failure = request.metadata.get("failure_attribution") if isinstance(request.metadata.get("failure_attribution"), dict) else {}
+    events: list[AgentEvent] = []
+    catalog = {
+        skill.name: skill for skill in active_skill_registry.list_skills(statuses=tuple(SkillStatus))
+    }
+    for skill_name in refs:
+        skill = catalog.get(skill_name)
+        version = skill.version if skill is not None else "unknown"
+        outcome = SkillRunOutcome(
+            signal_id=_stable_task_id("skill_outcome", report_id, skill_name, version),
+            skill_name=skill_name,
+            skill_version=version,
+            engagement_id=engagement_id,
+            mission_id=task.mission_id,
+            run_id=task.host_run_id or task.graph_run_id,
+            task_id=task.task_id,
+            environment_fingerprint=task.context_fingerprint,
+            status=outcome_status,  # type: ignore[arg-type]
+            success_level=str(task.metadata.get("success_level") or task.phase),
+            evidence_accepted=bool(request.evidence_refs),
+            evidence_ref_count=len(request.evidence_refs),
+            tool_call_count=int(request.metrics.get("tool_call_count") or 0),
+            total_tokens=int(usage.get("total_tokens") or request.metrics.get("total_tokens") or 0),
+            latency_ms=int(request.metrics.get("latency_ms") or 0),
+            failure_category=str(failure.get("category") or request.metadata.get("failure_category") or ""),
+            repair_actions=tuple(str(item) for item in request.metadata.get("repair_actions", ()) if str(item).strip()),
+        )
+        path = active_skill_learning_store.record(outcome)
+        events.append(
+            active_store.append_event(
+                engagement_id,
+                event_type="skill.learning_signal_recorded",
+                actor="skill_learning",
+                run_id=task.host_run_id,
+                mission_id=task.mission_id or None,
+                conversation_id=task.conversation_id or None,
+                graph_run_id=task.graph_run_id or None,
+                payload={
+                    "schema_version": "v2.skill_run_outcome/1",
+                    "outcome": outcome.model_dump(mode="json"),
+                    "record_path": str(path),
+                },
+            )
+        )
+    return tuple(events)
+
+def _skill_intelligence_source(
+    *,
+    engagement_id: str,
+    task: AgentRuntimeTask,
+    proposal: SkillLLMDraftProposal,
+    actor_id: str,
+ active_skill_draft_store, active_skill_registry, active_store) -> tuple[SkillDistillationInput, SkillDistillationRequest]:
+    record = active_store.get_engagement(engagement_id)
+    assessment = active_store.get_web_assessment(engagement_id)
+    if assessment is None:
+        raise ValueError("Skill Reviewer requires the source Web assessment")
+    assessed_ids = set(assessment.asset_ids)
+    assets = tuple(
+        asset for asset in active_store.list_assets(engagement_id)
+        if asset.status is AssetStatus.APPROVED and asset.asset_id in assessed_ids
+    )
+    if not assets:
+        raise ValueError("Skill Reviewer requires assessed approved assets")
+    source = SkillDistillationInput(
+        engagement_id=engagement_id,
+        risk_mode=record.scope_snapshot.risk_mode,
+        assets=assets,
+        web_surface=assessment.web_surface,
+        candidate_findings=assessment.candidate_findings,
+        evidence_refs=assessment.evidence_refs,
+        host_runs=active_store.list_host_runs(engagement_id),
+        existing_skills=(
+            *active_skill_registry.list_skills(statuses=tuple(SkillStatus)),
+            *active_skill_draft_store.list_drafts(),
+        ),
+    )
+    return source, SkillDistillationRequest(
+        actor_id=actor_id,
+        name=proposal.name,
+        title=proposal.title,
+        source_run_id=task.host_run_id,
+        success_level=str(task.metadata.get("success_level") or "l3_candidate"),  # type: ignore[arg-type]
+        include_host_runs=True,
+    )
+
+def build_current_engagement_agent_runtime(
+    *,
+    engagement_id: str,
+    engagement: Any,
+    assets: Any,
+    assessment: Any,
+    host_runs: Any,
+    events: Any,
+    lightweight: bool = False,
+    prebuilt_explicit_tasks: tuple[AgentRuntimeTask, ...] | None = None,
+ active_model_config_store) -> AgentRuntimeSnapshot:
+    flow_state = _build_flow_state(
+        engagement_id,
+        assets=assets,
+        assessment=assessment,
+        host_runs=host_runs,
+        model_provider=None,
+        events=events,
+    )
+    try:
+        role_profiles = active_model_config_store.list_role_statuses()
+    except ValueError:
+        role_profiles = ()
+    return build_agent_runtime_snapshot(
+        engagement=engagement,
+        assets=assets,
+        assessment=assessment,
+        host_runs=host_runs,
+        events=events,
+        flow_state=flow_state,
+        role_profiles=role_profiles,
+        lightweight=lightweight,
+        prebuilt_explicit_tasks=prebuilt_explicit_tasks,
+    )
+
+def _with_report_narrative(live_report: EngagementReportResponse, *, active_model_config_store) -> EngagementReportResponse:
+    """Attach a factual LLM findings-narrative to a report before persisting.
+
+    The LLM is allowed to rephrase facts but not to invent vulnerabilities,
+    severities, PoCs or results; any failure falls back to deterministic
+    fact-only prose so report creation never blocks or fabricates.
+    """
+    facts = _report_narrative_facts(live_report)
+    if os.environ.get("NETSEC_REPORT_NARRATIVE") == "0":
+        return apply_report_narrative(
+            live_report,
+            build_deterministic_narrative(
+                response_language=live_report.response_language,
+                **facts,
+            ),
+        )
+    try:
+        status = active_model_config_store.get_role_status("host_pentest")
+        if not getattr(status, "configured", False):
+            raise RuntimeError("model provider not configured")
+        for secret_key, secret_value in active_model_config_store.secret_environment().items():
+            os.environ.setdefault(secret_key, secret_value)
+        config = LLMConfig(
+            provider=status.provider,
+            base_url=status.base_url or "",
+            api_path=status.api_path or "/chat/completions",
+            model=status.model,
+            auth_env=status.auth_env or "",
+            backend=status.backend or "auto",
+            timeout_seconds=60.0,
+        )
+        provider = build_provider(config)
+        facts_json = json.dumps(facts, ensure_ascii=False)[:4000]
+        if live_report.report_kind == "audit":
+            system_narrative = (
+                "You write the process-overview section of a security assessment audit report. "
+                "Use ONLY the supplied structured facts; summarize the execution scope, work "
+                "volume, evidence coverage and outcome in 2-4 concise paragraphs. Do not invent "
+                "findings or results."
+            )
+        else:
+            system_narrative = (
+                "You are a senior penetration-test report writer. Write the executive summary "
+                "and vulnerability overview of a security assessment report using ONLY the "
+                "supplied structured facts: confirmed/candidate counts, highest risk, target, "
+                "evidence volume and the key findings. Never invent vulnerabilities, severities, "
+                "PoCs or results. Output 4-6 concise paragraphs; do not add remediation or "
+                "recommendation content."
+            )
+        language_instruction = (
+                "Write in Simplified Chinese with professional security-report wording; keep "
+                "technical terms (CWE, PoC, HTTP methods) in English where conventional."
+                if live_report.response_language == "zh-CN"
+                else "Write in English."
+            )
+        messages = [
+            {
+                "role": "system",
+                "content": f"{system_narrative}\n{language_instruction}",
+            },
+            {
+                "role": "user",
+                "content": f"Report kind: {live_report.report_kind}\nReport language: {live_report.response_language}\n\nStructured facts:\n{facts_json}",
+            },
+        ]
+        result = provider.chat(messages, temperature=0.1)
+        text = str((result.message or {}).get("content") or "").strip()
+        if not text:
+            raise RuntimeError("empty narrative from LLM")
+        return apply_report_narrative(live_report, text)
+    except Exception as exc:  # noqa: BLE001 - narrative must never break report creation
+        print(f"[report-narrative] fallback: {type(exc).__name__}: {exc}", flush=True)
+        return apply_report_narrative(
+            live_report,
+            build_deterministic_narrative(
+                response_language=live_report.response_language,
+                **facts,
+            ),
+        )
+
+def _write_report_markdown(report: EngagementReportResponse, *, active_settings) -> None:
+    """Archive the report markdown to disk for delivery/audit.
+
+    Reports are persisted as lifecycle events in the control-plane store;
+    this mirrors each revision to a readable .md file under
+    runtime/reports/<engagement_id>/.
+    """
+    try:
+        export_dir = Path(active_settings.report_export_dir) / report.engagement_id
+        export_dir.mkdir(parents=True, exist_ok=True)
+        token = re.sub(r"[^A-Za-z0-9_.-]+", "_", report.mission_id or "project")[:80] or "project"
+        filename = f"{report.report_level}-{token}-r{report.revision}-{report.lifecycle_status}.md"
+        (export_dir / filename).write_text(report.markdown or "", encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001 - export is best-effort
+        print(f"[report-export] {report.engagement_id}: {type(exc).__name__}: {exc}", flush=True)
+
+
 def create_app(
     *,
     store: ControlPlaneStore | None = None,
@@ -7325,103 +8032,9 @@ def create_app(
 
 
 
-    def _write_report_markdown(report: EngagementReportResponse) -> None:
-        """Archive the report markdown to disk for delivery/audit.
-
-        Reports are persisted as lifecycle events in the control-plane store;
-        this mirrors each revision to a readable .md file under
-        runtime/reports/<engagement_id>/.
-        """
-        try:
-            export_dir = Path(active_settings.report_export_dir) / report.engagement_id
-            export_dir.mkdir(parents=True, exist_ok=True)
-            token = re.sub(r"[^A-Za-z0-9_.-]+", "_", report.mission_id or "project")[:80] or "project"
-            filename = f"{report.report_level}-{token}-r{report.revision}-{report.lifecycle_status}.md"
-            (export_dir / filename).write_text(report.markdown or "", encoding="utf-8")
-        except Exception as exc:  # noqa: BLE001 - export is best-effort
-            print(f"[report-export] {report.engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
 
 
-    def _with_report_narrative(live_report: EngagementReportResponse) -> EngagementReportResponse:
-        """Attach a factual LLM findings-narrative to a report before persisting.
-
-        The LLM is allowed to rephrase facts but not to invent vulnerabilities,
-        severities, PoCs or results; any failure falls back to deterministic
-        fact-only prose so report creation never blocks or fabricates.
-        """
-        facts = _report_narrative_facts(live_report)
-        if os.environ.get("NETSEC_REPORT_NARRATIVE") == "0":
-            return apply_report_narrative(
-                live_report,
-                build_deterministic_narrative(
-                    response_language=live_report.response_language,
-                    **facts,
-                ),
-            )
-        try:
-            status = active_model_config_store.get_role_status("host_pentest")
-            if not getattr(status, "configured", False):
-                raise RuntimeError("model provider not configured")
-            for secret_key, secret_value in active_model_config_store.secret_environment().items():
-                os.environ.setdefault(secret_key, secret_value)
-            config = LLMConfig(
-                provider=status.provider,
-                base_url=status.base_url or "",
-                api_path=status.api_path or "/chat/completions",
-                model=status.model,
-                auth_env=status.auth_env or "",
-                backend=status.backend or "auto",
-                timeout_seconds=60.0,
-            )
-            provider = build_provider(config)
-            facts_json = json.dumps(facts, ensure_ascii=False)[:4000]
-            if live_report.report_kind == "audit":
-                system_narrative = (
-                    "You write the process-overview section of a security assessment audit report. "
-                    "Use ONLY the supplied structured facts; summarize the execution scope, work "
-                    "volume, evidence coverage and outcome in 2-4 concise paragraphs. Do not invent "
-                    "findings or results."
-                )
-            else:
-                system_narrative = (
-                    "You are a senior penetration-test report writer. Write the executive summary "
-                    "and vulnerability overview of a security assessment report using ONLY the "
-                    "supplied structured facts: confirmed/candidate counts, highest risk, target, "
-                    "evidence volume and the key findings. Never invent vulnerabilities, severities, "
-                    "PoCs or results. Output 4-6 concise paragraphs; do not add remediation or "
-                    "recommendation content."
-                )
-            language_instruction = (
-                    "Write in Simplified Chinese with professional security-report wording; keep "
-                    "technical terms (CWE, PoC, HTTP methods) in English where conventional."
-                    if live_report.response_language == "zh-CN"
-                    else "Write in English."
-                )
-            messages = [
-                {
-                    "role": "system",
-                    "content": f"{system_narrative}\n{language_instruction}",
-                },
-                {
-                    "role": "user",
-                    "content": f"Report kind: {live_report.report_kind}\nReport language: {live_report.response_language}\n\nStructured facts:\n{facts_json}",
-                },
-            ]
-            result = provider.chat(messages, temperature=0.1)
-            text = str((result.message or {}).get("content") or "").strip()
-            if not text:
-                raise RuntimeError("empty narrative from LLM")
-            return apply_report_narrative(live_report, text)
-        except Exception as exc:  # noqa: BLE001 - narrative must never break report creation
-            print(f"[report-narrative] fallback: {type(exc).__name__}: {exc}", flush=True)
-            return apply_report_narrative(
-                live_report,
-                build_deterministic_narrative(
-                    response_language=live_report.response_language,
-                    **facts,
-                ),
-            )
 
     def _create_persisted_report_draft(
         live_report: EngagementReportResponse,
@@ -7445,7 +8058,7 @@ def create_app(
         narrative_report = (
             live_report
             if not live_report.sections
-            else _with_report_narrative(live_report)
+            else _with_report_narrative(live_report, active_model_config_store=active_model_config_store)
         )
         draft, _lifecycle = create_report_draft(
             narrative_report,
@@ -7465,7 +8078,7 @@ def create_app(
             )
             _append_report_lifecycle_event(superseded, actor_id=actor_id, active_store=active_store)
         _append_report_lifecycle_event(draft, actor_id=actor_id, note=note, active_store=active_store)
-        _write_report_markdown(draft)
+        _write_report_markdown(draft, active_settings=active_settings)
         return draft
 
     def _transition_persisted_report(
@@ -7504,7 +8117,7 @@ def create_app(
                 _append_report_lifecycle_event(superseded, actor_id=actor_id, active_store=active_store)
         transitioned, _ = transition_report(current, status=status, actor_id=actor_id, note=note)
         _append_report_lifecycle_event(transitioned, actor_id=actor_id, note=note, active_store=active_store)
-        _write_report_markdown(transitioned)
+        _write_report_markdown(transitioned, active_settings=active_settings)
         return transitioned
 
     def _resolve_report_view(
@@ -7564,6 +8177,7 @@ def create_app(
                 events=events,
                 lightweight=lightweight,
                 prebuilt_explicit_tasks=prebuilt,
+                active_model_config_store=active_model_config_store,
             )
         else:
             # No warm incremental projection (e.g. process restart): the
@@ -7581,6 +8195,7 @@ def create_app(
                 host_runs=host_runs,
                 events=rebuild_events,
                 lightweight=lightweight,
+                active_model_config_store=active_model_config_store,
             )
             if rebuild_events:
                 from .agent_runtime import AgentRuntimeContextWindow
@@ -7617,40 +8232,6 @@ def create_app(
                     _agent_runtime_cache.pop(key, None)
         return result
 
-    def build_current_engagement_agent_runtime(
-        *,
-        engagement_id: str,
-        engagement: Any,
-        assets: Any,
-        assessment: Any,
-        host_runs: Any,
-        events: Any,
-        lightweight: bool = False,
-        prebuilt_explicit_tasks: tuple[AgentRuntimeTask, ...] | None = None,
-    ) -> AgentRuntimeSnapshot:
-        flow_state = _build_flow_state(
-            engagement_id,
-            assets=assets,
-            assessment=assessment,
-            host_runs=host_runs,
-            model_provider=None,
-            events=events,
-        )
-        try:
-            role_profiles = active_model_config_store.list_role_statuses()
-        except ValueError:
-            role_profiles = ()
-        return build_agent_runtime_snapshot(
-            engagement=engagement,
-            assets=assets,
-            assessment=assessment,
-            host_runs=host_runs,
-            events=events,
-            flow_state=flow_state,
-            role_profiles=role_profiles,
-            lightweight=lightweight,
-            prebuilt_explicit_tasks=prebuilt_explicit_tasks,
-        )
 
     def current_mission_projection(engagement_id: str):
         projection, _events = current_mission_projection_with_events(engagement_id)
@@ -7697,6 +8278,7 @@ def create_app(
                 host_runs=host_runs,
                 events=events,
                 lightweight=True,
+                active_model_config_store=active_model_config_store,
             ),
             host_runs=host_runs,
             events=events,
@@ -8548,6 +9130,9 @@ def create_app(
                 task=task,
                 request=request,
                 report_id=report_id,
+                active_skill_learning_store=active_skill_learning_store,
+                active_skill_registry=active_skill_registry,
+                active_store=active_store,
             )
         )
         if request.status != "completed":
@@ -8667,6 +9252,9 @@ def create_app(
                     task=task,
                     proposal=proposal,
                     actor_id=request.actor_id,
+                    active_skill_draft_store=active_skill_draft_store,
+                    active_skill_registry=active_skill_registry,
+                    active_store=active_store,
                 )
                 result = SkillDistiller().distill_llm_proposal(source, distillation_request, proposal, verdict)
             except (FileNotFoundError, ValueError) as exc:
@@ -8724,118 +9312,7 @@ def create_app(
             )
         return tuple(generated)
 
-    def _skill_intelligence_source(
-        *,
-        engagement_id: str,
-        task: AgentRuntimeTask,
-        proposal: SkillLLMDraftProposal,
-        actor_id: str,
-    ) -> tuple[SkillDistillationInput, SkillDistillationRequest]:
-        record = active_store.get_engagement(engagement_id)
-        assessment = active_store.get_web_assessment(engagement_id)
-        if assessment is None:
-            raise ValueError("Skill Reviewer requires the source Web assessment")
-        assessed_ids = set(assessment.asset_ids)
-        assets = tuple(
-            asset for asset in active_store.list_assets(engagement_id)
-            if asset.status is AssetStatus.APPROVED and asset.asset_id in assessed_ids
-        )
-        if not assets:
-            raise ValueError("Skill Reviewer requires assessed approved assets")
-        source = SkillDistillationInput(
-            engagement_id=engagement_id,
-            risk_mode=record.scope_snapshot.risk_mode,
-            assets=assets,
-            web_surface=assessment.web_surface,
-            candidate_findings=assessment.candidate_findings,
-            evidence_refs=assessment.evidence_refs,
-            host_runs=active_store.list_host_runs(engagement_id),
-            existing_skills=(
-                *active_skill_registry.list_skills(statuses=tuple(SkillStatus)),
-                *active_skill_draft_store.list_drafts(),
-            ),
-        )
-        return source, SkillDistillationRequest(
-            actor_id=actor_id,
-            name=proposal.name,
-            title=proposal.title,
-            source_run_id=task.host_run_id,
-            success_level=str(task.metadata.get("success_level") or "l3_candidate"),  # type: ignore[arg-type]
-            include_host_runs=True,
-        )
 
-    def _record_applied_skill_outcomes(
-        *,
-        engagement_id: str,
-        task: AgentRuntimeTask,
-        request: AgentRuntimeWorkerReportRequest,
-        report_id: str,
-    ) -> tuple[AgentEvent, ...]:
-        refs = tuple(
-            dict.fromkeys(
-                str(item).split(":", 1)[-1].strip()
-                for item in request.metadata.get("applied_skill_refs", ())
-                if str(item).strip()
-            )
-        )
-        if not refs:
-            return ()
-        status_map = {
-            "completed": "succeeded",
-            "failed": "failed",
-            "blocked": "blocked",
-            "deferred": "deferred",
-            "cancelled": "cancelled",
-        }
-        outcome_status = status_map.get(request.status)
-        if outcome_status is None:
-            return ()
-        usage = request.metadata.get("usage") if isinstance(request.metadata.get("usage"), dict) else {}
-        failure = request.metadata.get("failure_attribution") if isinstance(request.metadata.get("failure_attribution"), dict) else {}
-        events: list[AgentEvent] = []
-        catalog = {
-            skill.name: skill for skill in active_skill_registry.list_skills(statuses=tuple(SkillStatus))
-        }
-        for skill_name in refs:
-            skill = catalog.get(skill_name)
-            version = skill.version if skill is not None else "unknown"
-            outcome = SkillRunOutcome(
-                signal_id=_stable_task_id("skill_outcome", report_id, skill_name, version),
-                skill_name=skill_name,
-                skill_version=version,
-                engagement_id=engagement_id,
-                mission_id=task.mission_id,
-                run_id=task.host_run_id or task.graph_run_id,
-                task_id=task.task_id,
-                environment_fingerprint=task.context_fingerprint,
-                status=outcome_status,  # type: ignore[arg-type]
-                success_level=str(task.metadata.get("success_level") or task.phase),
-                evidence_accepted=bool(request.evidence_refs),
-                evidence_ref_count=len(request.evidence_refs),
-                tool_call_count=int(request.metrics.get("tool_call_count") or 0),
-                total_tokens=int(usage.get("total_tokens") or request.metrics.get("total_tokens") or 0),
-                latency_ms=int(request.metrics.get("latency_ms") or 0),
-                failure_category=str(failure.get("category") or request.metadata.get("failure_category") or ""),
-                repair_actions=tuple(str(item) for item in request.metadata.get("repair_actions", ()) if str(item).strip()),
-            )
-            path = active_skill_learning_store.record(outcome)
-            events.append(
-                active_store.append_event(
-                    engagement_id,
-                    event_type="skill.learning_signal_recorded",
-                    actor="skill_learning",
-                    run_id=task.host_run_id,
-                    mission_id=task.mission_id or None,
-                    conversation_id=task.conversation_id or None,
-                    graph_run_id=task.graph_run_id or None,
-                    payload={
-                        "schema_version": "v2.skill_run_outcome/1",
-                        "outcome": outcome.model_dump(mode="json"),
-                        "record_path": str(path),
-                    },
-                )
-            )
-        return tuple(events)
 
 
 
@@ -9577,86 +10054,6 @@ def create_app(
             ),
         }
 
-    def _supersede_legacy_template_revisions(
-        *,
-        engagement_id: str,
-        mission_id: str,
-        conversation_id: str,
-        mature_document_id: str,
-        superseded_by: str,
-        actor_id: str,
-    ) -> int:
-        """Archive legacy deterministic-template drafts after a mature Report
-        Writer revision lands in a different document family.
-
-        The daemon auto-drafts are persisted under en-US document families
-        ("Auto draft after stage completion").  The mature Report Writer family
-        is created under the operator/UI language.  Both families stay open in
-        the Web lifecycle unless the template family is superseded, which made
-        the review panel show old template drafts next to the mature report
-        (observed: R10-D4 en-US results r1..r102).  Only auto-generated
-        template drafts are archived; operator drafts/in-review revisions are
-        never touched."""
-        archived = 0
-        for language in ("zh-CN", "en-US"):
-            for kind in ("results", "audit"):
-                document_id = report_document_id(
-                    engagement_id,
-                    mission_id,
-                    conversation_id,
-                    language,
-                    kind,
-                )
-                if document_id == mature_document_id:
-                    continue
-                try:
-                    projection = _report_lifecycle_projection(
-                        engagement_id=engagement_id,
-                        mission_id=mission_id,
-                        conversation_id=conversation_id,
-                        document_id=document_id,
-                        active_store=active_store,
-                    )
-                except Exception:  # noqa: BLE001 - best-effort archive
-                    continue
-                for revision in projection.revisions:
-                    if revision.status not in {"draft", "in_review"}:
-                        continue
-                    created_by = str(revision.created_by or "")
-                    review_notes = str(revision.review_notes or "")
-                    # Only archive deterministic template drafts ("Auto draft").
-                    # The Report Writer's mature revisions are also created by
-                    # system/embedded_agent_worker, so created_by alone is not
-                    # sufficient -- archiving them would make results/audit
-                    # mature families supersede each other (observed in DVWA
-                    # regression run after B1).
-                    if "Report Writer Agent" in review_notes:
-                        continue
-                    if created_by not in {"embedded_agent_worker", "system"}:
-                        continue
-                    if "Auto draft" not in review_notes:
-                        continue
-                    try:
-                        current = _report_snapshot_by_id(revision.report_id, active_store=active_store)
-                    except Exception:  # noqa: BLE001 - best-effort archive
-                        continue
-                    try:
-                        superseded, _ = transition_report(
-                            current,
-                            status="superseded",
-                            actor_id=actor_id,
-                            note=f"Superseded by mature Report Writer report {superseded_by}.",
-                            superseded_by=superseded_by,
-                        )
-                        _append_report_lifecycle_event(superseded, actor_id=actor_id, active_store=active_store)
-                        archived += 1
-                    except Exception as exc:  # noqa: BLE001 - one failure is isolated
-                        print(
-                            f"[report-writer] archive template draft {revision.report_id}: "
-                            f"{type(exc).__name__}: {exc}",
-                            flush=True,
-                        )
-        return archived
 
     def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenerate: bool = False) -> dict[str, Any]:
         """Run the report-writing stage: LLM generates mature Chinese reports
@@ -9782,6 +10179,7 @@ def create_app(
             mature_document_id=results_draft.document_id,
             superseded_by=results_draft.report_id,
             actor_id=actor_id,
+            active_store=active_store,
         )
         _supersede_legacy_template_revisions(
             engagement_id=engagement_id,
@@ -9790,6 +10188,7 @@ def create_app(
             mature_document_id=audit_draft.document_id,
             superseded_by=audit_draft.report_id,
             actor_id=actor_id,
+            active_store=active_store,
         )
         mission_report_ids: list[dict[str, Any]] = []
         try:
@@ -9835,6 +10234,7 @@ def create_app(
                     mature_document_id=mission_results_draft.document_id,
                     superseded_by=mission_results_draft.report_id,
                     actor_id=actor_id,
+                    active_store=active_store,
                 )
                 _supersede_legacy_template_revisions(
                     engagement_id=engagement_id,
@@ -9843,6 +10243,7 @@ def create_app(
                     mature_document_id=mission_audit_draft.document_id,
                     superseded_by=mission_audit_draft.report_id,
                     actor_id=actor_id,
+                    active_store=active_store,
                 )
                 _remember_mission_report_scope(
                     mission_id,
@@ -12297,6 +12698,8 @@ def create_app(
             snapshot=snapshot,
             session=session,
             tasks=tasks,
+            active_knowledge_registry=active_knowledge_registry,
+            active_skill_registry=active_skill_registry,
         )
         navigation_targets = _runtime_session_navigation_targets(
             engagement_id,
@@ -12453,58 +12856,6 @@ def create_app(
 
 
 
-    def _runtime_session_cockpit_context_connectors(
-        *,
-        events: tuple[AgentEvent, ...],
-        snapshot: AgentRuntimeSnapshot,
-        session: AgentRuntimeSession,
-        tasks: tuple[AgentRuntimeTask, ...],
-    ) -> AgentRuntimeSessionCockpitContextConnectors:
-        latest_plan = _operator_intake_plan_from_event(_latest_operator_intake_event(events))
-        knowledge_refs: set[str] = set()
-        skill_refs: set[str] = set()
-        for section in session.context_window.sections:
-            if section.section_id == "knowledge_skill":
-                for ref in section.refs:
-                    if ref.startswith(("skill:", "netsec-skill:", "approved-skill:")):
-                        skill_refs.add(ref)
-                    else:
-                        knowledge_refs.add(ref)
-        for task in tasks:
-            for key in ("skill_refs", "loaded_skill_refs", "knowledge_refs", "knowledge_source_ids"):
-                raw = task.metadata.get(key)
-                if isinstance(raw, list):
-                    for item in raw:
-                        value = str(item)
-                        if key.startswith("skill") or "skill" in key:
-                            skill_refs.add(value)
-                        else:
-                            knowledge_refs.add(value)
-        try:
-            active_knowledge_source_count = len(active_knowledge_registry.list_sources())
-        except Exception:
-            active_knowledge_source_count = 0
-        try:
-            approved_skill_count = len(active_skill_registry.list_skills())
-        except Exception:
-            approved_skill_count = 0
-        return AgentRuntimeSessionCockpitContextConnectors(
-            operator_intake_plan_id=latest_plan.plan_id if latest_plan is not None else "",
-            operator_intake_route=latest_plan.start_phase if latest_plan is not None else "",
-            operator_goal=_compact_event_text(latest_plan.normalized_goal, 280) if latest_plan is not None else "",
-            model_route=session.model_route,
-            knowledge_default=latest_plan.runtime_config.knowledge_default if latest_plan is not None else "connected_by_context",
-            network_context_default=latest_plan.runtime_config.network_context_default if latest_plan is not None else "builtin_direct_http",
-            skill_loading_default=latest_plan.runtime_config.skill_loading_default if latest_plan is not None else "recommend",
-            context_cache_enabled=bool(latest_plan.runtime_config.use_context_cache) if latest_plan is not None else False,
-            context_fingerprint=session.context_fingerprint or snapshot.context_window.schema_version,
-            context_overflow_state=session.context_window.overflow_state,
-            context_sections=tuple(section.section_id for section in session.context_window.sections),
-            active_knowledge_source_count=active_knowledge_source_count,
-            approved_skill_count=approved_skill_count,
-            retrieved_knowledge_ref_count=len(knowledge_refs),
-            loaded_skill_ref_count=len(skill_refs),
-        )
 
 
 
@@ -13817,15 +14168,15 @@ def create_app(
         if task.worker_kind == "web_surface":
             return _dispatch_web_surface_worker(engagement_id, task, request, context)
         if task.worker_kind == "technology_waf":
-            return _dispatch_technology_waf_worker(engagement_id, task, request, context)
+            return _dispatch_technology_waf_worker(engagement_id, task, request, context, active_store=active_store)
         if task.worker_kind == "safe_validation":
             return _dispatch_safe_validation_worker(engagement_id, task, context, active_store=active_store)
         if task.worker_kind == "host_handoff":
             return _dispatch_host_handoff_worker(engagement_id, task, request, context)
         if task.worker_kind == "knowledge_retriever":
-            return _dispatch_knowledge_retriever_worker(engagement_id, task, request, context)
+            return _dispatch_knowledge_retriever_worker(engagement_id, task, request, context, active_agent_runtime_config_store=active_agent_runtime_config_store, active_store=active_store)
         if task.worker_kind == "skill_loader":
-            return _dispatch_skill_loader_worker(engagement_id, task, request, context)
+            return _dispatch_skill_loader_worker(engagement_id, task, request, context, active_skill_registry=active_skill_registry, active_store=active_store)
         if task.worker_kind == "skill_distiller":
             return _dispatch_skill_distiller_worker(engagement_id, task, request, context)
         if task.worker_kind == "skill_reviewer":
@@ -13933,142 +14284,6 @@ def create_app(
             events=new_events,
         )
 
-    def _dispatch_technology_waf_worker(
-        engagement_id: str,
-        task: AgentRuntimeTask,
-        request: AgentRuntimeDispatchRequest,
-        context: AgentContextResponse,
-    ) -> AgentRuntimeDispatchExecution:
-        assessment = active_store.get_web_assessment(engagement_id)
-        if assessment is None:
-            return AgentRuntimeDispatchExecution(
-                status="deferred",
-                summary="Technology/WAF worker is waiting for a Web surface assessment before building fingerprints.",
-                next_action="Run Web surface assessment first, then retry Technology/WAF context building.",
-                blockers=("Web assessment is not available for the selected approved assets.",),
-                context_fingerprint=context.context_fingerprint,
-                context_plan_summary=_runtime_task_context_plan_summary(context),
-                context_recommended_actions=context.context_plan.recommended_actions,
-                metrics={
-                    "web_assessment_available": False,
-                    "target_asset_count": len(task.target_asset_ids),
-                },
-                metadata={
-                    "failure_category": "dependency_missing",
-                    "tool_names": ["technology_waf"],
-                    "dedupe_key": f"{task.task_id}:technology_waf_missing_assessment:{context.context_fingerprint}",
-                    "suggested_profile_updates": {
-                        "runtime.required_predecessor": "web_surface",
-                        "runtime.context_fingerprint": context.context_fingerprint,
-                    },
-                },
-            )
-        asset_ids = _dispatch_target_asset_ids(engagement_id, task, active_store=active_store)
-        scoped_asset_ids = asset_ids or assessment.asset_ids
-        assets = tuple(
-            active_store.get_asset(engagement_id, asset_id)
-            for asset_id in scoped_asset_ids
-            if any(asset.asset_id == asset_id for asset in active_store.list_assets(engagement_id))
-        )
-        surface = assessment.web_surface
-        observation_technologies = tuple(
-            technology
-            for observation in surface.service_observations
-            for technology in observation.technologies
-            if technology
-        )
-        technologies = _dedupe_preserve_order((*surface.technologies, *observation_technologies))
-        services = _dedupe_preserve_order((*surface.services, *(item.service for item in surface.service_observations)))
-        boundary_flags = _dedupe_preserve_order(
-            flag
-            for asset in assets
-            for flag in asset.risk_flags
-            if any(marker in flag.lower() for marker in ("cdn", "waf", "shared", "saas", "cloud", "third"))
-        )
-        evidence_refs = _dedupe_preserve_order(
-            ref.evidence_id
-            for ref in (
-                *assessment.evidence_refs,
-                *(ref for observation in surface.service_observations for ref in observation.evidence_refs),
-                *surface.screenshots,
-            )
-        )
-        confidence_inputs = {
-            "technology_count": len(technologies),
-            "service_count": len(services),
-            "waf_detected": bool(surface.waf),
-            "cdn_detected": bool(surface.cdn),
-            "boundary_flag_count": len(boundary_flags),
-            "evidence_ref_count": len(evidence_refs),
-        }
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.technology_waf_context_built",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.agent_runtime_dispatch/1",
-                "task_id": task.task_id,
-                "context_fingerprint": context.context_fingerprint,
-                "context_plan": _runtime_task_context_plan_summary(context),
-                "asset_ids": list(scoped_asset_ids),
-                "technologies": list(technologies),
-                "services": list(services),
-                "waf": surface.waf,
-                "cdn": surface.cdn,
-                "boundary_flags": list(boundary_flags),
-                "url_count": len(surface.urls),
-                "api_endpoint_count": len(surface.api_endpoints),
-                "admin_interface_count": len(surface.admin_interfaces),
-                "login_interface_count": len(surface.login_interfaces),
-                "evidence_refs": list(evidence_refs),
-                "confidence_inputs": confidence_inputs,
-                "usage_policy": (
-                    "Treat technology/WAF/CDN signals as planning context for LLM route, Knowledge retrieval and Skill "
-                    "selection; do not promote vulnerability claims without target-bound validation evidence."
-                ),
-            },
-        )
-        return AgentRuntimeDispatchExecution(
-            status="completed",
-            summary=(
-                f"Technology/WAF worker normalized {len(technologies)} technology signal(s), "
-                f"{len(services)} service hint(s), WAF={surface.waf or 'unknown'}, CDN={surface.cdn or 'unknown'}."
-            ),
-            next_action=(
-                "Use these fingerprints to bias Knowledge/Skill retrieval and let the LLM choose safe Web validation "
-                "or Stage 2 handoff strategy within the approved target boundary."
-            ),
-            evidence_refs=tuple(evidence_refs),
-            artifact_refs=tuple(ref.artifact_uri for ref in (*assessment.evidence_refs, *surface.screenshots) if ref.artifact_uri),
-            context_fingerprint=context.context_fingerprint,
-            context_plan_summary=_runtime_task_context_plan_summary(context),
-            context_recommended_actions=context.context_plan.recommended_actions,
-            metrics={
-                **confidence_inputs,
-                "asset_count": len(scoped_asset_ids),
-                "url_count": len(surface.urls),
-                "api_endpoint_count": len(surface.api_endpoints),
-                "admin_interface_count": len(surface.admin_interfaces),
-                "login_interface_count": len(surface.login_interfaces),
-            },
-            metadata={
-                "technologies": list(technologies[:24]),
-                "services": list(services[:24]),
-                "waf": surface.waf or "",
-                "cdn": surface.cdn or "",
-                "boundary_flags": list(boundary_flags[:24]),
-                "knowledge_query_hints": list(
-                    _dedupe_preserve_order(
-                        (
-                            *(technology.lower() for technology in technologies[:12]),
-                            *(service.lower() for service in services[:8]),
-                            *((surface.waf or "").lower(), (surface.cdn or "").lower()),
-                        )
-                    )
-                ),
-            },
-            events=(event,),
-        )
 
 
     def _dispatch_host_handoff_worker(
@@ -14250,152 +14465,7 @@ def create_app(
             events=(*new_events, *materialization_events, event),
         )
 
-    def _dispatch_knowledge_retriever_worker(
-        engagement_id: str,
-        task: AgentRuntimeTask,
-        request: AgentRuntimeDispatchRequest,
-        context: AgentContextResponse,
-    ) -> AgentRuntimeDispatchExecution:
-        knowledge_enabled = _runtime_task_knowledge_enabled(
-            active_store,
-            task,
-            default=active_agent_runtime_config_store.get_document().enable_knowledge_default,
-        )
-        if not knowledge_enabled:
-            event = active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.knowledge_skipped",
-                actor=request.actor_id,
-                run_id=task.host_run_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_dispatch/1",
-                    "task_id": task.task_id,
-                    "context_fingerprint": context.context_fingerprint,
-                    "reason": "knowledge_retrieval_disabled",
-                },
-            )
-            return AgentRuntimeDispatchExecution(
-                status="completed",
-                summary="Knowledge retrieval disabled for this task; Skills, MCP and native tools remain available.",
-                next_action="Enable knowledge on this task or in Agent runtime config to resume retrieval.",
-                blockers=(),
-                context_fingerprint=context.context_fingerprint,
-                context_plan_summary=_runtime_task_context_plan_summary(context),
-                context_recommended_actions=context.context_plan.recommended_actions,
-                metrics={
-                    "knowledge_hit_count": 0,
-                    "knowledge_disabled": True,
-                },
-                metadata={
-                    "knowledge_disabled": True,
-                    "tool_names": [],
-                    "dedupe_key": f"{task.task_id}:knowledge_disabled:{context.context_fingerprint}",
-                },
-                events=(event,),
-            )
-        knowledge_lane = _context_plan_lane(context, "knowledge")
-        status = "completed" if context.knowledge_hits else "deferred"
-        blockers = (
-            ("Knowledge lane returned no cited hits for this worker context.",)
-            if not context.knowledge_hits
-            else ()
-        )
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.knowledge_retrieved",
-            actor=request.actor_id,
-            run_id=task.host_run_id,
-            payload={
-                "schema_version": "netsec.agent_runtime_dispatch/1",
-                "task_id": task.task_id,
-                "context_fingerprint": context.context_fingerprint,
-                "context_plan": _runtime_task_context_plan_summary(context),
-                "knowledge_hit_count": len(context.knowledge_hits),
-                "knowledge_source_ids": [hit.source.source_id for hit in context.knowledge_hits],
-                "query_hash": hashlib.sha256(context.knowledge_query.query.encode("utf-8")).hexdigest(),
-                "lane_status": knowledge_lane.get("status", ""),
-                "lane_next_action": knowledge_lane.get("next_action", ""),
-            },
-        )
-        return AgentRuntimeDispatchExecution(
-            status=status,
-            summary=f"Knowledge retriever loaded {len(context.knowledge_hits)} cited hit(s) for current runtime context.",
-            next_action=(
-                "Import/update Knowledge or enable online Knowledge Gateway search, then retry retrieval."
-                if not context.knowledge_hits
-                else "Use cited Knowledge hits as planning context only; do not turn untrusted retrieved text directly into commands."
-            ),
-            blockers=blockers,
-            artifact_refs=tuple(hit.source.source_id for hit in context.knowledge_hits),
-            context_fingerprint=context.context_fingerprint,
-            context_plan_summary=_runtime_task_context_plan_summary(context),
-            context_recommended_actions=context.context_plan.recommended_actions,
-            metrics={
-                "knowledge_hit_count": len(context.knowledge_hits),
-                "context_section_count": len(context.runtime_context.context_window.sections),
-                "retrieval_lane_count": len(context.context_plan.retrieval_lanes),
-                "knowledge_lane_empty": not bool(context.knowledge_hits),
-            },
-            metadata=(
-                {
-                    "failure_category": "knowledge_skill",
-                    "tool_names": ["knowledge_search"],
-                    "dedupe_key": f"{task.task_id}:knowledge_empty:{context.context_fingerprint}",
-                    "suggested_profile_updates": {
-                        "runtime.knowledge_lane_status": knowledge_lane.get("status", ""),
-                        "runtime.context_fingerprint": context.context_fingerprint,
-                    },
-                }
-                if not context.knowledge_hits
-                else {}
-            ),
-            events=(event,),
-        )
 
-    def _dispatch_skill_loader_worker(
-        engagement_id: str,
-        task: AgentRuntimeTask,
-        request: AgentRuntimeDispatchRequest,
-        context: AgentContextResponse,
-    ) -> AgentRuntimeDispatchExecution:
-        skill_lane = _context_plan_lane(context, "skill")
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.skill_catalog_ready",
-            actor=request.actor_id,
-            run_id=task.host_run_id,
-            payload={
-                "schema_version": "netsec.agent_runtime_dispatch/1",
-                "task_id": task.task_id,
-                "context_fingerprint": context.context_fingerprint,
-                "context_plan": _runtime_task_context_plan_summary(context),
-                "skill_catalog_total": context.skill_catalog_total,
-                "lane_status": skill_lane.get("status", ""),
-                "lane_next_action": skill_lane.get("next_action", ""),
-            },
-        )
-        return AgentRuntimeDispatchExecution(
-            status="completed",
-            summary=(
-                f"Skill catalog ready: {context.skill_catalog_total} approved Skills exposed as metadata; "
-                "the model loads selected SKILL.md bodies on demand."
-            ),
-            next_action="Use skill_search/skill_load from the Agent context when a body is needed.",
-            blockers=(),
-            artifact_refs=(),
-            context_fingerprint=context.context_fingerprint,
-            context_plan_summary=_runtime_task_context_plan_summary(context),
-            context_recommended_actions=context.context_plan.recommended_actions,
-            metrics={
-                "skill_catalog_total": context.skill_catalog_total,
-                "approved_skill_count": len(active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))),
-            },
-            metadata={
-                "tool_names": ["skill_search", "skill_load"],
-                "dedupe_key": f"{task.task_id}:skill_catalog_ready:{context.context_fingerprint}",
-            },
-            events=(event,),
-        )
 
     def _dispatch_skill_distiller_worker(
         engagement_id: str,
@@ -15436,6 +15506,16 @@ def create_app(
             state=_build_host_stage_framework_state(engagement_id, run_id),
             task_ids=tuple(record.task_id for record in execution_records if record.task_id),
             reason=f"{request.reason}; refresh Host stage context after graph execution",
+            active_host_scheduler=active_host_scheduler,
+            active_knowledge_catalog_store=active_knowledge_catalog_store,
+            active_knowledge_embedding_provider=active_knowledge_embedding_provider,
+            active_knowledge_registry=active_knowledge_registry,
+            active_knowledge_sql_store=active_knowledge_sql_store,
+            active_mcp_connector_store=active_mcp_connector_store,
+            active_model_config_store=active_model_config_store,
+            active_settings=active_settings,
+            active_skill_registry=active_skill_registry,
+            active_store=active_store,
         )
         summary_event = active_store.append_event(
             engagement_id,
@@ -15768,6 +15848,16 @@ def create_app(
             state=refreshed_state,
             task_ids=(*created_task_ids, *reused_task_ids),
             reason=reason,
+            active_host_scheduler=active_host_scheduler,
+            active_knowledge_catalog_store=active_knowledge_catalog_store,
+            active_knowledge_embedding_provider=active_knowledge_embedding_provider,
+            active_knowledge_registry=active_knowledge_registry,
+            active_knowledge_sql_store=active_knowledge_sql_store,
+            active_mcp_connector_store=active_mcp_connector_store,
+            active_model_config_store=active_model_config_store,
+            active_settings=active_settings,
+            active_skill_registry=active_skill_registry,
+            active_store=active_store,
         )
         # Materialization is also used as an idempotent graph/worker
         # synchronization handshake.  Persisting a product timeline event for
@@ -15828,49 +15918,6 @@ def create_app(
             },
         )
 
-    def _refresh_host_stage_context_files(
-        *,
-        engagement_id: str,
-        run_id: str,
-        state: HostStageFrameworkStateResponse,
-        task_ids: tuple[str, ...],
-        reason: str,
-    ) -> tuple[str, str, str]:
-        host_run = active_store.get_host_run(engagement_id, run_id)
-        context_file = active_host_scheduler.context_envelope_path(run_id)
-        context = _build_agent_context_response(
-            engagement_id,
-            AgentContextRequest(
-                agent_role="host_pentest",
-                mission_id=host_run.mission_id,
-                conversation_id=host_run.conversation_id,
-                graph_run_id=host_run.graph_run_id,
-                asset_ids=(host_run.handoff.target.asset_id,),
-                host_run_id=run_id,
-                explicit_goal=reason or f"Continue Host Pentest proof-loop for {host_run.handoff.handoff_id}",
-                max_knowledge_hits=6,
-                include_untrusted_knowledge=True,
-                include_expired_knowledge=False,
-            ),
-            store=active_store,
-            model_config_store=active_model_config_store,
-            skill_registry=active_skill_registry,
-            knowledge_registry=active_knowledge_registry,
-            knowledge_sql_store=active_knowledge_sql_store,
-            knowledge_embedding_provider=active_knowledge_embedding_provider,
-            knowledge_catalog_store=active_knowledge_catalog_store,
-            tools_path=active_settings.tools_path,
-            mcp_servers_path=active_mcp_connector_store.catalog_path(),
-        )
-        host_stage_payload = _host_stage_context_payload(
-            state,
-            materialized_task_ids=task_ids,
-            agent_context_fingerprint=context.context_fingerprint,
-        )
-        _write_host_agent_context_file(context_file, context, host_stage_framework=host_stage_payload)
-        stage_context_file = context_file.with_name("host-stage-framework.json")
-        _write_json_file(stage_context_file, host_stage_payload)
-        return str(context_file), str(stage_context_file), context.context_fingerprint
 
     def _build_host_stage_framework_state(engagement_id: str, run_id: str) -> HostStageFrameworkStateResponse:
         host_run = active_store.get_host_run(engagement_id, run_id)
@@ -16946,6 +16993,16 @@ def create_app(
                 state=state_response,
                 task_ids=tuple(task.task_id for task in state_response.node_tasks),
                 reason=f"{reason}; Host context bootstrap",
+                active_host_scheduler=active_host_scheduler,
+                active_knowledge_catalog_store=active_knowledge_catalog_store,
+                active_knowledge_embedding_provider=active_knowledge_embedding_provider,
+                active_knowledge_registry=active_knowledge_registry,
+                active_knowledge_sql_store=active_knowledge_sql_store,
+                active_mcp_connector_store=active_mcp_connector_store,
+                active_model_config_store=active_model_config_store,
+                active_settings=active_settings,
+                active_skill_registry=active_skill_registry,
+                active_store=active_store,
             )
             return emit(
                 engagement_id=engagement_id,
