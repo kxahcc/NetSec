@@ -17,6 +17,7 @@ from typing import Any, Literal
 from urllib.parse import parse_qs, quote, unquote, urlparse
 import urllib.request
 from uuid import uuid4
+from types import SimpleNamespace
 
 from fastapi import Body, FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -964,117 +965,23 @@ def _risk_level_from_cvss(score: float) -> str:
     return "info"
 
 
-def create_app(
+def _build_knowledge_services(
     *,
-    store: ControlPlaneStore | None = None,
-    settings: ServerSettings | None = None,
-    skill_registry: SkillRegistry | None = None,
-    skill_draft_store: SkillDraftStore | None = None,
-    skill_lifecycle_store: SkillLifecycleStore | None = None,
-    skill_learning_store: SkillLearningStore | None = None,
-    knowledge_registry: KnowledgeRegistry | None = None,
-    knowledge_catalog_store: KnowledgeCatalogStore | None = None,
-    host_run_executor: HostRunExecutor | None = None,
-    model_config_store: LocalModelConfigStore | None = None,
-    project_memory_store: LocalProjectMemoryStore | None = None,
-    system_config_store: LocalSystemConfigStore | None = None,
-    mcp_connector_store: LocalMCPConnectorConfigStore | None = None,
-    mcp_connector_prober: MCPConnectorProber | None = None,
-    mcp_external_tool_caller: MCPExternalToolCaller | None = None,
-    mcp_resource_caller: MCPResourceCaller | None = None,
-    knowledge_embedding_provider: Any | None = None,
-    knowledge_online_search_gateway: KnowledgeOnlineSearchGateway | None = None,
-    enable_background_services: bool = False,
-) -> FastAPI:
-    active_settings = resolve_server_settings_paths(settings or ServerSettings())
-    require_safe_bind(active_settings)
-    active_store = store or create_control_plane_store(active_settings.database_url)
-    # Per-app-instance view caches: module-level caches leak responses between
-    # independently constructed apps (unit tests, embedded daemons, workers).
-    conversations_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
-    missions_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
-    engagements_view_cache = _AppScopedViewCache(
-        max_age_seconds=_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS
-    )
-    channel_graph_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
-    # Report Writer single-flight: the Host terminal path launches generation
-    # directly in a background thread (no daemon poll round-trip), and the
-    # daemon dispatch is only an idempotent fallback.  The per-engagement lock
-    # guarantees two triggers can never both pass the completed-event check and
-    # append duplicate reports.
-    report_writer_single_flight: dict[str, threading.Lock] = {}
-    report_writer_single_flight_guard = threading.Lock()
-    analytics_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
-    spans_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
-    active_skill_learning_store = skill_learning_store or SkillLearningStore()
-    active_skill_registry = skill_registry or SkillRegistry()
-    active_skill_draft_store = skill_draft_store or SkillDraftStore()
-    active_skill_lifecycle_store = skill_lifecycle_store or SkillLifecycleStore(
-        registry=active_skill_registry,
-        learning_store=active_skill_learning_store,
-    )
-    active_system_config_store = system_config_store or LocalSystemConfigStore(
-        config_path=Path(active_settings.system_config_path),
-        secret_path=Path(active_settings.system_secret_path),
-        defaults_path=Path(active_settings.runtime_config_path),
-    )
-    active_agent_runtime_config_store = LocalAgentRuntimeConfigStore(
-        active_settings.agent_runtime_config_path
-    )
-    active_subagent_profile_config_store = LocalSubagentProfileConfigStore(
-        active_settings.subagent_profile_config_path
-    )
-    active_test_identity_store = TestIdentityStore(active_settings.test_identities_path)
-    active_channel_journal_store = ChannelJournalStore(active_settings.channel_journal_path)
-    active_canary_store = CanaryStore(active_settings.canaries_path)
-    active_web_traffic_store = WebTrafficStore(active_settings.web_traffic_path)
-    active_poc_store = PoCStore(active_settings.poc_contracts_path)
-    active_browser_session_store = BrowserSessionStore(active_settings.browser_sessions_path)
-    active_action_governance_store = ActionGovernanceStore(active_settings.action_governance_path)
-    active_cve_intel_store = CveIntelStore(active_settings.cve_intel_path)
-    active_stage_gate_store = StageGateStore(active_settings.stage_gates_path)
-    active_roe_store = RoEStore(active_settings.roe_path)
-    active_capability_telemetry_store = CapabilityTelemetryStore(
-        active_settings.capability_telemetry_path
-    )
-    active_learning_loop_store = LearningLoopStore(active_settings.learning_loop_path)
-    active_subagent_consistency_store = AgentConsistencyStore(
-        active_settings.subagent_consistency_path
-    )
-    active_spa_snapshot_store = SpaSnapshotStore(active_settings.spa_snapshots_path)
-    active_api_contract_store = ApiContractStore(active_settings.api_contracts_path)
-    active_proxy_session_store = ProxySessionStore(active_settings.proxy_sessions_path)
-    active_project_memory_store = project_memory_store or LocalProjectMemoryStore(
-        active_settings.project_memory_path
-    )
-    active_secret_store = SecretStore(Path.cwd() / "runtime" / "secrets")
-    active_model_config_store = model_config_store or LocalModelConfigStore(
-        active_settings.model_defaults,
-        config_path=Path(active_settings.model_config_path),
-        secret_path=Path(active_settings.model_secret_path),
-        secret_store=active_secret_store,
-    )
-    try:
-        active_app_config = load_app_config(active_settings.runtime_config_path)
-        apply_network_context_environment(active_app_config, overwrite=False)
-        active_gate_policy = GatePolicy.from_mapping({
-            "human_gate_actions": list(getattr(active_app_config.run, "require_human_gate_for", ()) or ()),
-            "open_mode_auto_approve": True,
-            "default_timeout_seconds": 600,
-        })
-        active_subagent_fanout_policy = SubagentFanoutPolicy.from_mapping({
-            "min_channels": getattr(active_app_config.run, "subagent_fanout_min_channels", 2),
-            "max_groups": getattr(active_app_config.run, "subagent_fanout_max_groups", 4),
-        })
-    except (FileNotFoundError, ValueError):
-        active_gate_policy = GatePolicy()
-        active_subagent_fanout_policy = SubagentFanoutPolicy()
-    active_mcp_connector_store = mcp_connector_store or LocalMCPConnectorConfigStore(
-        defaults_path=Path(active_settings.runtime_config_path),
-    )
-    active_mcp_connector_prober = mcp_connector_prober or DefaultMCPConnectorProber()
-    active_mcp_external_tool_caller = mcp_external_tool_caller or DefaultMCPExternalToolCaller()
-    active_mcp_resource_caller = mcp_resource_caller or DefaultMCPResourceCaller()
+    active_settings: ServerSettings,
+    active_system_config_store: LocalSystemConfigStore,
+    active_model_config_store: LocalModelConfigStore,
+    knowledge_registry: KnowledgeRegistry | None,
+    knowledge_embedding_provider: Any | None,
+    knowledge_online_search_gateway: KnowledgeOnlineSearchGateway | None,
+    knowledge_catalog_store: KnowledgeCatalogStore | None,
+    enable_background_services: bool,
+) -> SimpleNamespace:
+    """Build the knowledge/RAG service graph used by this app instance.
+
+    Kept as one factory so the ~150 lines of conditional wiring (vector index,
+    search index, graph replica, object storage, document/refresh services) do
+    not inflate ``create_app``.
+    """
     active_knowledge_online_search_gateway = knowledge_online_search_gateway or KnowledgeOnlineSearchGateway()
     active_knowledge_registry = knowledge_registry or KnowledgeRegistry()
     active_system_environment = active_system_config_store.effective_environment()
@@ -1225,6 +1132,171 @@ def create_app(
                 active_knowledge_refresh_service,
                 interval_seconds=active_settings.knowledge_maintenance_interval_seconds,
             )
+
+    return SimpleNamespace(
+        active_knowledge_online_search_gateway=active_knowledge_online_search_gateway,
+        active_knowledge_registry=active_knowledge_registry,
+        active_system_environment=active_system_environment,
+        active_knowledge_sql_store=active_knowledge_sql_store,
+        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
+        active_knowledge_reranker=active_knowledge_reranker,
+        active_knowledge_query_rewriter=active_knowledge_query_rewriter,
+        active_knowledge_graph_extractor=active_knowledge_graph_extractor,
+        active_knowledge_llm_model_name=active_knowledge_llm_model_name,
+        active_knowledge_search_index=active_knowledge_search_index,
+        active_knowledge_graph_replica=active_knowledge_graph_replica,
+        active_embedding_secret_fingerprint=active_embedding_secret_fingerprint,
+        active_reranker_secret_fingerprint=active_reranker_secret_fingerprint,
+        active_search_index_secret_fingerprint=active_search_index_secret_fingerprint,
+        active_knowledge_graph_secret_fingerprint=active_knowledge_graph_secret_fingerprint,
+        active_object_storage_access_key_fingerprint=active_object_storage_access_key_fingerprint,
+        active_object_storage_secret_key_fingerprint=active_object_storage_secret_key_fingerprint,
+        active_knowledge_catalog_store=active_knowledge_catalog_store,
+        document_sql_catalog=document_sql_catalog,
+        active_knowledge_document_service=active_knowledge_document_service,
+        active_knowledge_refresh_service=active_knowledge_refresh_service,
+        knowledge_maintenance_daemon=knowledge_maintenance_daemon,
+    )
+
+
+def create_app(
+    *,
+    store: ControlPlaneStore | None = None,
+    settings: ServerSettings | None = None,
+    skill_registry: SkillRegistry | None = None,
+    skill_draft_store: SkillDraftStore | None = None,
+    skill_lifecycle_store: SkillLifecycleStore | None = None,
+    skill_learning_store: SkillLearningStore | None = None,
+    knowledge_registry: KnowledgeRegistry | None = None,
+    knowledge_catalog_store: KnowledgeCatalogStore | None = None,
+    host_run_executor: HostRunExecutor | None = None,
+    model_config_store: LocalModelConfigStore | None = None,
+    project_memory_store: LocalProjectMemoryStore | None = None,
+    system_config_store: LocalSystemConfigStore | None = None,
+    mcp_connector_store: LocalMCPConnectorConfigStore | None = None,
+    mcp_connector_prober: MCPConnectorProber | None = None,
+    mcp_external_tool_caller: MCPExternalToolCaller | None = None,
+    mcp_resource_caller: MCPResourceCaller | None = None,
+    knowledge_embedding_provider: Any | None = None,
+    knowledge_online_search_gateway: KnowledgeOnlineSearchGateway | None = None,
+    enable_background_services: bool = False,
+) -> FastAPI:
+    active_settings = resolve_server_settings_paths(settings or ServerSettings())
+    require_safe_bind(active_settings)
+    active_store = store or create_control_plane_store(active_settings.database_url)
+    # Per-app-instance view caches: module-level caches leak responses between
+    # independently constructed apps (unit tests, embedded daemons, workers).
+    conversations_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
+    missions_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
+    engagements_view_cache = _AppScopedViewCache(
+        max_age_seconds=_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS
+    )
+    channel_graph_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
+    # Report Writer single-flight: the Host terminal path launches generation
+    # directly in a background thread (no daemon poll round-trip), and the
+    # daemon dispatch is only an idempotent fallback.  The per-engagement lock
+    # guarantees two triggers can never both pass the completed-event check and
+    # append duplicate reports.
+    report_writer_single_flight: dict[str, threading.Lock] = {}
+    report_writer_single_flight_guard = threading.Lock()
+    analytics_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
+    spans_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
+    active_skill_learning_store = skill_learning_store or SkillLearningStore()
+    active_skill_registry = skill_registry or SkillRegistry()
+    active_skill_draft_store = skill_draft_store or SkillDraftStore()
+    active_skill_lifecycle_store = skill_lifecycle_store or SkillLifecycleStore(
+        registry=active_skill_registry,
+        learning_store=active_skill_learning_store,
+    )
+    active_system_config_store = system_config_store or LocalSystemConfigStore(
+        config_path=Path(active_settings.system_config_path),
+        secret_path=Path(active_settings.system_secret_path),
+        defaults_path=Path(active_settings.runtime_config_path),
+    )
+    active_agent_runtime_config_store = LocalAgentRuntimeConfigStore(
+        active_settings.agent_runtime_config_path
+    )
+    active_subagent_profile_config_store = LocalSubagentProfileConfigStore(
+        active_settings.subagent_profile_config_path
+    )
+    active_test_identity_store = TestIdentityStore(active_settings.test_identities_path)
+    active_channel_journal_store = ChannelJournalStore(active_settings.channel_journal_path)
+    active_canary_store = CanaryStore(active_settings.canaries_path)
+    active_web_traffic_store = WebTrafficStore(active_settings.web_traffic_path)
+    active_poc_store = PoCStore(active_settings.poc_contracts_path)
+    active_browser_session_store = BrowserSessionStore(active_settings.browser_sessions_path)
+    active_action_governance_store = ActionGovernanceStore(active_settings.action_governance_path)
+    active_cve_intel_store = CveIntelStore(active_settings.cve_intel_path)
+    active_stage_gate_store = StageGateStore(active_settings.stage_gates_path)
+    active_roe_store = RoEStore(active_settings.roe_path)
+    active_capability_telemetry_store = CapabilityTelemetryStore(
+        active_settings.capability_telemetry_path
+    )
+    active_learning_loop_store = LearningLoopStore(active_settings.learning_loop_path)
+    active_subagent_consistency_store = AgentConsistencyStore(
+        active_settings.subagent_consistency_path
+    )
+    active_spa_snapshot_store = SpaSnapshotStore(active_settings.spa_snapshots_path)
+    active_api_contract_store = ApiContractStore(active_settings.api_contracts_path)
+    active_proxy_session_store = ProxySessionStore(active_settings.proxy_sessions_path)
+    active_project_memory_store = project_memory_store or LocalProjectMemoryStore(
+        active_settings.project_memory_path
+    )
+    active_secret_store = SecretStore(Path.cwd() / "runtime" / "secrets")
+    active_model_config_store = model_config_store or LocalModelConfigStore(
+        active_settings.model_defaults,
+        config_path=Path(active_settings.model_config_path),
+        secret_path=Path(active_settings.model_secret_path),
+        secret_store=active_secret_store,
+    )
+    try:
+        active_app_config = load_app_config(active_settings.runtime_config_path)
+        apply_network_context_environment(active_app_config, overwrite=False)
+        active_gate_policy = GatePolicy.from_mapping({
+            "human_gate_actions": list(getattr(active_app_config.run, "require_human_gate_for", ()) or ()),
+            "open_mode_auto_approve": True,
+            "default_timeout_seconds": 600,
+        })
+        active_subagent_fanout_policy = SubagentFanoutPolicy.from_mapping({
+            "min_channels": getattr(active_app_config.run, "subagent_fanout_min_channels", 2),
+            "max_groups": getattr(active_app_config.run, "subagent_fanout_max_groups", 4),
+        })
+    except (FileNotFoundError, ValueError):
+        active_gate_policy = GatePolicy()
+        active_subagent_fanout_policy = SubagentFanoutPolicy()
+    active_mcp_connector_store = mcp_connector_store or LocalMCPConnectorConfigStore(
+        defaults_path=Path(active_settings.runtime_config_path),
+    )
+    active_mcp_connector_prober = mcp_connector_prober or DefaultMCPConnectorProber()
+    active_mcp_external_tool_caller = mcp_external_tool_caller or DefaultMCPExternalToolCaller()
+    active_mcp_resource_caller = mcp_resource_caller or DefaultMCPResourceCaller()
+    _knowledge = _build_knowledge_services(
+        active_settings=active_settings,
+        active_system_config_store=active_system_config_store,
+        active_model_config_store=active_model_config_store,
+        knowledge_registry=knowledge_registry,
+        knowledge_embedding_provider=knowledge_embedding_provider,
+        knowledge_online_search_gateway=knowledge_online_search_gateway,
+        knowledge_catalog_store=knowledge_catalog_store,
+        enable_background_services=enable_background_services,
+    )
+    active_knowledge_online_search_gateway = _knowledge.active_knowledge_online_search_gateway
+    active_knowledge_registry = _knowledge.active_knowledge_registry
+    active_system_environment = _knowledge.active_system_environment
+    active_knowledge_sql_store = _knowledge.active_knowledge_sql_store
+    active_knowledge_embedding_provider = _knowledge.active_knowledge_embedding_provider
+    active_knowledge_reranker = _knowledge.active_knowledge_reranker
+    active_knowledge_graph_replica = _knowledge.active_knowledge_graph_replica
+    active_embedding_secret_fingerprint = _knowledge.active_embedding_secret_fingerprint
+    active_reranker_secret_fingerprint = _knowledge.active_reranker_secret_fingerprint
+    active_search_index_secret_fingerprint = _knowledge.active_search_index_secret_fingerprint
+    active_knowledge_graph_secret_fingerprint = _knowledge.active_knowledge_graph_secret_fingerprint
+    active_object_storage_access_key_fingerprint = _knowledge.active_object_storage_access_key_fingerprint
+    active_object_storage_secret_key_fingerprint = _knowledge.active_object_storage_secret_key_fingerprint
+    active_knowledge_catalog_store = _knowledge.active_knowledge_catalog_store
+    active_knowledge_document_service = _knowledge.active_knowledge_document_service
+    active_knowledge_refresh_service = _knowledge.active_knowledge_refresh_service
+    knowledge_maintenance_daemon = _knowledge.knowledge_maintenance_daemon
     active_host_executor = host_run_executor or GraphHostRunExecutor()
     active_host_scheduler = HostRunScheduler(active_store, executor=active_host_executor)
     if enable_background_services:
