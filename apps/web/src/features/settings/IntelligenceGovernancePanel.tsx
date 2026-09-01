@@ -506,7 +506,7 @@ export function IntelligenceGovernancePanel() {
     () => [
       {
         title: L("intel.col.component"),
-        key: "component",
+        key: "component", sorter: (a, b) => (a.component || "").localeCompare(b.component || ""),
         width: 170,
         render: (_, row) => (
           <Space direction="vertical" size={2}>
@@ -543,13 +543,13 @@ export function IntelligenceGovernancePanel() {
       },
       {
         title: L("intel.col.status"),
-        dataIndex: "status",
+        dataIndex: "status", sorter: (a, b) => (a.status || "").localeCompare(b.status || ""),
         width: 90,
         render: (v: string) => (
           <Tag color={statusColor(v)}>{v === "approved" ? L("intel.approved") : L("intel.candidate")}</Tag>
         ),
       },
-      { title: L("intel.col.learnedAt"), dataIndex: "learned_at", width: 150, render: (v: string) => formatTime(v) },
+      { title: L("intel.col.learnedAt"), dataIndex: "learned_at", sorter: (a, b) => (a.learned_at || "").localeCompare(b.learned_at || ""), width: 150, render: (v: string) => formatTime(v) },
       {
         title: L("intel.col.actions"),
         key: "actions",
@@ -562,8 +562,8 @@ export function IntelligenceGovernancePanel() {
 
   const payloadColumns: ColumnsType<LearnedPayloadEntry> = useMemo(
     () => [
-      { title: L("intel.col.class"), dataIndex: "payload_class", width: 140, render: (v: string) => <Tag color="blue">{v}</Tag> },
-      { title: L("intel.col.name"), dataIndex: "name", width: 120, render: (v: string) => (v ? <Typography.Text>{v}</Typography.Text> : <Typography.Text type="secondary">-</Typography.Text>) },
+      { title: L("intel.col.class"), dataIndex: "payload_class", sorter: (a, b) => (a.payload_class || "").localeCompare(b.payload_class || ""), width: 140, render: (v: string) => <Tag color="blue">{v}</Tag> },
+      { title: L("intel.col.name"), dataIndex: "name", sorter: (a, b) => (a.name || "").localeCompare(b.name || ""), width: 120, render: (v: string) => (v ? <Typography.Text>{v}</Typography.Text> : <Typography.Text type="secondary">-</Typography.Text>) },
       {
         title: L("intel.col.payload"),
         dataIndex: "value",
@@ -578,13 +578,13 @@ export function IntelligenceGovernancePanel() {
       },
       {
         title: L("intel.col.status"),
-        dataIndex: "status",
+        dataIndex: "status", sorter: (a, b) => (a.status || "").localeCompare(b.status || ""),
         width: 90,
         render: (v: string) => (
           <Tag color={statusColor(v)}>{v === "approved" ? L("intel.approved") : L("intel.candidate")}</Tag>
         ),
       },
-      { title: L("intel.col.learnedAt"), dataIndex: "learned_at", width: 150, render: (v: string) => formatTime(v) },
+      { title: L("intel.col.learnedAt"), dataIndex: "learned_at", sorter: (a, b) => (a.learned_at || "").localeCompare(b.learned_at || ""), width: 150, render: (v: string) => formatTime(v) },
       {
         title: L("intel.col.actions"),
         key: "actions",
@@ -632,16 +632,16 @@ export function IntelligenceGovernancePanel() {
   const capabilityColumns: ColumnsType<CapabilityRow> = [
     {
       title: L("intel.col.kind"),
-      dataIndex: "kind",
+      dataIndex: "kind", sorter: (a, b) => a.kind.localeCompare(b.kind),
       width: 120,
       render: (v: string) => <Tag color={v === "probeSpec" ? "purple" : "cyan"}>{kindLabel(v)}</Tag>,
     },
-    { title: L("intel.col.category"), dataIndex: "category", width: 150, render: (v: string) => (v ? <Tag color="blue">{v}</Tag> : "-") },
-    { title: L("intel.col.cwe"), dataIndex: "cwe", width: 100, render: (v: string) => (v ? <Tag color="orange">{v}</Tag> : "-") },
-    { title: L("intel.col.title"), dataIndex: "title", ellipsis: { showTitle: true } },
+    { title: L("intel.col.category"), dataIndex: "category", sorter: (a, b) => (a.category || "").localeCompare(b.category || ""), width: 150, render: (v: string) => (v ? <Tag color="blue">{v}</Tag> : "-") },
+    { title: L("intel.col.cwe"), dataIndex: "cwe", sorter: (a, b) => (a.cwe || "").localeCompare(b.cwe || ""), width: 100, render: (v: string) => (v ? <Tag color="orange">{v}</Tag> : "-") },
+    { title: L("intel.col.title"), dataIndex: "title", sorter: (a, b) => (a.title || "").localeCompare(b.title || ""), ellipsis: { showTitle: true } },
     {
       title: L("intel.col.status"),
-      dataIndex: "status",
+      dataIndex: "status", sorter: (a, b) => (a.status || "").localeCompare(b.status || ""),
       width: 100,
       render: (v: string) => (
         <Tag color={v === "approved" ? "green" : v === "invalid" ? "red" : "gold"}>
@@ -698,6 +698,8 @@ export function IntelligenceGovernancePanel() {
   const [cvePageSize, setCvePageSize] = useState(8);
   const [payloadPage, setPayloadPage] = useState(1);
   const [payloadPageSize, setPayloadPageSize] = useState(8);
+  const [capabilityPage, setCapabilityPage] = useState(1);
+  const [capabilityPageSize, setCapabilityPageSize] = useState(8);
   const cvePagination = useMemo(
     () => ({
       current: cvePage,
@@ -727,6 +729,22 @@ export function IntelligenceGovernancePanel() {
       },
     }),
     [payloadPage, payloadPageSize, L],
+  );
+
+  const capabilityPagination = useMemo(
+    () => ({
+      current: capabilityPage,
+      pageSize: capabilityPageSize,
+      showSizeChanger: true,
+      pageSizeOptions: [8, 20, 50, 100],
+      showTotal: (total: number) => L("intel.totalCount", { count: total }),
+      onChange: (page: number) => setCapabilityPage(page),
+      onShowSizeChange: (_: number, size: number) => {
+        setCapabilityPageSize(size);
+        setCapabilityPage(1);
+      },
+    }),
+    [capabilityPage, capabilityPageSize, L],
   );
 
   return (
@@ -957,7 +975,7 @@ export function IntelligenceGovernancePanel() {
             size="small"
             columns={capabilityColumns}
             dataSource={capabilityFiltered}
-            pagination={{ pageSize: 8, showSizeChanger: false }}
+            pagination={capabilityPagination}
             expandable={{
               expandedRowRender: (row) => (
                 <div style={{ padding: "4px 8px" }}>

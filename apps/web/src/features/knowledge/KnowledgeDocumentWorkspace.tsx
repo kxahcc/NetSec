@@ -92,9 +92,26 @@ export function KnowledgeDocumentWorkspace() {
   const [gcSelectedUris, setGcSelectedUris] = useState<string[]>([]);
   const [gcConfirmation, setGcConfirmation] = useState("");
   const [gcReason, setGcReason] = useState("");
+  const [documentPage, setDocumentPage] = useState(1);
+  const [documentPageSize, setDocumentPageSize] = useState(10);
   const [urlForm] = Form.useForm<UrlForm>();
   const [markdownForm] = Form.useForm<MarkdownForm>();
   const observedDocumentStatesRef = useRef<Map<string, KnowledgeDocumentVersionRecord["status"]>>(new Map());
+  const documentPagination = useMemo(
+    () => ({
+      current: documentPage,
+      pageSize: documentPageSize,
+      showSizeChanger: true,
+      pageSizeOptions: [10, 20, 50, 100],
+      showTotal: (total: number) => t("knowledge.documents.totalCount", { count: total }),
+      onChange: (page: number) => setDocumentPage(page),
+      onShowSizeChange: (_: number, size: number) => {
+        setDocumentPageSize(size);
+        setDocumentPage(1);
+      },
+    }),
+    [documentPage, documentPageSize, t],
+  );
 
   const documentsQuery = useQuery({
     queryKey: netsecQueryKeys.global.knowledgeDocuments,
@@ -797,7 +814,7 @@ export function KnowledgeDocumentWorkspace() {
         loading={documentsQuery.isLoading}
         dataSource={documentsQuery.data?.documents || []}
         columns={columns}
-        pagination={{ pageSize: 10, hideOnSinglePage: true }}
+        pagination={documentPagination}
         scroll={{ x: 860 }}
         locale={{ emptyText: <Empty description={t("knowledge.documents.empty")} /> }}
       />
