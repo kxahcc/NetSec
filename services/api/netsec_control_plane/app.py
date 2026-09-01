@@ -1159,28 +1159,27 @@ def _build_knowledge_services(
     )
 
 
-def create_app(
+def _build_core_services(
     *,
-    store: ControlPlaneStore | None = None,
-    settings: ServerSettings | None = None,
-    skill_registry: SkillRegistry | None = None,
-    skill_draft_store: SkillDraftStore | None = None,
-    skill_lifecycle_store: SkillLifecycleStore | None = None,
-    skill_learning_store: SkillLearningStore | None = None,
-    knowledge_registry: KnowledgeRegistry | None = None,
-    knowledge_catalog_store: KnowledgeCatalogStore | None = None,
-    host_run_executor: HostRunExecutor | None = None,
-    model_config_store: LocalModelConfigStore | None = None,
-    project_memory_store: LocalProjectMemoryStore | None = None,
-    system_config_store: LocalSystemConfigStore | None = None,
-    mcp_connector_store: LocalMCPConnectorConfigStore | None = None,
-    mcp_connector_prober: MCPConnectorProber | None = None,
-    mcp_external_tool_caller: MCPExternalToolCaller | None = None,
-    mcp_resource_caller: MCPResourceCaller | None = None,
-    knowledge_embedding_provider: Any | None = None,
-    knowledge_online_search_gateway: KnowledgeOnlineSearchGateway | None = None,
-    enable_background_services: bool = False,
-) -> FastAPI:
+    settings: ServerSettings | None,
+    store: ControlPlaneStore | None,
+    skill_learning_store: SkillLearningStore | None,
+    skill_registry: SkillRegistry | None,
+    skill_draft_store: SkillDraftStore | None,
+    skill_lifecycle_store: SkillLifecycleStore | None,
+    system_config_store: LocalSystemConfigStore | None,
+    project_memory_store: LocalProjectMemoryStore | None,
+    model_config_store: LocalModelConfigStore | None,
+    mcp_connector_store: LocalMCPConnectorConfigStore | None,
+    mcp_connector_prober: MCPConnectorProber | None,
+    mcp_external_tool_caller: MCPExternalToolCaller | None,
+    mcp_resource_caller: MCPResourceCaller | None,
+) -> SimpleNamespace:
+    """Build the core stores, caches, gate policies and MCP callers.
+
+    Extracted from ``create_app`` so the ~90 lines of store wiring do not
+    inflate the app factory; it returns a namespace consumed by the factory.
+    """
     active_settings = resolve_server_settings_paths(settings or ServerSettings())
     require_safe_bind(active_settings)
     active_store = store or create_control_plane_store(active_settings.database_url)
@@ -1270,6 +1269,133 @@ def create_app(
     active_mcp_connector_prober = mcp_connector_prober or DefaultMCPConnectorProber()
     active_mcp_external_tool_caller = mcp_external_tool_caller or DefaultMCPExternalToolCaller()
     active_mcp_resource_caller = mcp_resource_caller or DefaultMCPResourceCaller()
+
+    return SimpleNamespace(
+        active_settings=active_settings,
+        active_store=active_store,
+        conversations_view_cache=conversations_view_cache,
+        missions_view_cache=missions_view_cache,
+        engagements_view_cache=engagements_view_cache,
+        channel_graph_view_cache=channel_graph_view_cache,
+        report_writer_single_flight=report_writer_single_flight,
+        report_writer_single_flight_guard=report_writer_single_flight_guard,
+        analytics_view_cache=analytics_view_cache,
+        spans_view_cache=spans_view_cache,
+        active_skill_learning_store=active_skill_learning_store,
+        active_skill_registry=active_skill_registry,
+        active_skill_draft_store=active_skill_draft_store,
+        active_skill_lifecycle_store=active_skill_lifecycle_store,
+        active_system_config_store=active_system_config_store,
+        active_agent_runtime_config_store=active_agent_runtime_config_store,
+        active_subagent_profile_config_store=active_subagent_profile_config_store,
+        active_test_identity_store=active_test_identity_store,
+        active_channel_journal_store=active_channel_journal_store,
+        active_canary_store=active_canary_store,
+        active_web_traffic_store=active_web_traffic_store,
+        active_poc_store=active_poc_store,
+        active_browser_session_store=active_browser_session_store,
+        active_action_governance_store=active_action_governance_store,
+        active_cve_intel_store=active_cve_intel_store,
+        active_stage_gate_store=active_stage_gate_store,
+        active_roe_store=active_roe_store,
+        active_capability_telemetry_store=active_capability_telemetry_store,
+        active_learning_loop_store=active_learning_loop_store,
+        active_subagent_consistency_store=active_subagent_consistency_store,
+        active_spa_snapshot_store=active_spa_snapshot_store,
+        active_api_contract_store=active_api_contract_store,
+        active_proxy_session_store=active_proxy_session_store,
+        active_project_memory_store=active_project_memory_store,
+        active_secret_store=active_secret_store,
+        active_model_config_store=active_model_config_store,
+        active_app_config=active_app_config,
+        active_gate_policy=active_gate_policy,
+        active_subagent_fanout_policy=active_subagent_fanout_policy,
+        active_mcp_connector_store=active_mcp_connector_store,
+        active_mcp_connector_prober=active_mcp_connector_prober,
+        active_mcp_external_tool_caller=active_mcp_external_tool_caller,
+        active_mcp_resource_caller=active_mcp_resource_caller,
+    )
+
+
+def create_app(
+    *,
+    store: ControlPlaneStore | None = None,
+    settings: ServerSettings | None = None,
+    skill_registry: SkillRegistry | None = None,
+    skill_draft_store: SkillDraftStore | None = None,
+    skill_lifecycle_store: SkillLifecycleStore | None = None,
+    skill_learning_store: SkillLearningStore | None = None,
+    knowledge_registry: KnowledgeRegistry | None = None,
+    knowledge_catalog_store: KnowledgeCatalogStore | None = None,
+    host_run_executor: HostRunExecutor | None = None,
+    model_config_store: LocalModelConfigStore | None = None,
+    project_memory_store: LocalProjectMemoryStore | None = None,
+    system_config_store: LocalSystemConfigStore | None = None,
+    mcp_connector_store: LocalMCPConnectorConfigStore | None = None,
+    mcp_connector_prober: MCPConnectorProber | None = None,
+    mcp_external_tool_caller: MCPExternalToolCaller | None = None,
+    mcp_resource_caller: MCPResourceCaller | None = None,
+    knowledge_embedding_provider: Any | None = None,
+    knowledge_online_search_gateway: KnowledgeOnlineSearchGateway | None = None,
+    enable_background_services: bool = False,
+) -> FastAPI:
+    _core = _build_core_services(
+        settings=settings,
+        store=store,
+        skill_learning_store=skill_learning_store,
+        skill_registry=skill_registry,
+        skill_draft_store=skill_draft_store,
+        skill_lifecycle_store=skill_lifecycle_store,
+        system_config_store=system_config_store,
+        project_memory_store=project_memory_store,
+        model_config_store=model_config_store,
+        mcp_connector_store=mcp_connector_store,
+        mcp_connector_prober=mcp_connector_prober,
+        mcp_external_tool_caller=mcp_external_tool_caller,
+        mcp_resource_caller=mcp_resource_caller,
+    )
+    active_settings = _core.active_settings
+    active_store = _core.active_store
+    conversations_view_cache = _core.conversations_view_cache
+    missions_view_cache = _core.missions_view_cache
+    engagements_view_cache = _core.engagements_view_cache
+    channel_graph_view_cache = _core.channel_graph_view_cache
+    report_writer_single_flight = _core.report_writer_single_flight
+    report_writer_single_flight_guard = _core.report_writer_single_flight_guard
+    analytics_view_cache = _core.analytics_view_cache
+    spans_view_cache = _core.spans_view_cache
+    active_skill_learning_store = _core.active_skill_learning_store
+    active_skill_registry = _core.active_skill_registry
+    active_skill_draft_store = _core.active_skill_draft_store
+    active_skill_lifecycle_store = _core.active_skill_lifecycle_store
+    active_system_config_store = _core.active_system_config_store
+    active_agent_runtime_config_store = _core.active_agent_runtime_config_store
+    active_subagent_profile_config_store = _core.active_subagent_profile_config_store
+    active_test_identity_store = _core.active_test_identity_store
+    active_channel_journal_store = _core.active_channel_journal_store
+    active_canary_store = _core.active_canary_store
+    active_web_traffic_store = _core.active_web_traffic_store
+    active_poc_store = _core.active_poc_store
+    active_browser_session_store = _core.active_browser_session_store
+    active_action_governance_store = _core.active_action_governance_store
+    active_cve_intel_store = _core.active_cve_intel_store
+    active_stage_gate_store = _core.active_stage_gate_store
+    active_roe_store = _core.active_roe_store
+    active_capability_telemetry_store = _core.active_capability_telemetry_store
+    active_learning_loop_store = _core.active_learning_loop_store
+    active_subagent_consistency_store = _core.active_subagent_consistency_store
+    active_spa_snapshot_store = _core.active_spa_snapshot_store
+    active_api_contract_store = _core.active_api_contract_store
+    active_proxy_session_store = _core.active_proxy_session_store
+    active_project_memory_store = _core.active_project_memory_store
+    active_secret_store = _core.active_secret_store
+    active_model_config_store = _core.active_model_config_store
+    active_gate_policy = _core.active_gate_policy
+    active_subagent_fanout_policy = _core.active_subagent_fanout_policy
+    active_mcp_connector_store = _core.active_mcp_connector_store
+    active_mcp_connector_prober = _core.active_mcp_connector_prober
+    active_mcp_external_tool_caller = _core.active_mcp_external_tool_caller
+    active_mcp_resource_caller = _core.active_mcp_resource_caller
     _knowledge = _build_knowledge_services(
         active_settings=active_settings,
         active_system_config_store=active_system_config_store,
