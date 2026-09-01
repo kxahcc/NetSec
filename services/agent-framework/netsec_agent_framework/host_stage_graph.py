@@ -584,32 +584,36 @@ def _route_after_l4(state: HostPentestLangGraphState) -> str:
     return "l4_verified_and_l5_enabled" if (state.get("l4_control_refs") and risk_mode in {"manual_review", "open_mode"}) else "l4_missing_or_l5_disabled"
 
 
+_REPAIR_ROUTE_RULES = (
+    (("repair_web_review", "web_attack_channel", "web_channel_review"), "repair_web_review"),
+    (("repair_web_existence", "web_existence"), "repair_web_existence"),
+    (("repair_web_access", "web_access"), "repair_web_access"),
+    (("repair_l1", "service_recheck"), "repair_discovery"),
+    (("repair_l2", "hypothesis"), "repair_hypothesis"),
+    (("repair_l3", "safe_validation"), "repair_validation"),
+    (("repair_poc", "poc_strategy"), "repair_poc"),
+    (("repair_command", "command_primitive"), "repair_command_primitive"),
+    (("repair_l4", "l4_control", "feedback_control"), "repair_l4_control"),
+    (("repair_l5", "l5_impact", "impact_validation"), "repair_l5_impact"),
+)
+
+
+def _first_repair_route(values: tuple[str, ...], *, checkpoint_destination: str, fallback: str) -> str:
+    if any(any(token in value for token in ("checkpoint", "resume", "fork")) for value in values):
+        return checkpoint_destination
+    for tokens, destination in _REPAIR_ROUTE_RULES:
+        if any(any(token in value for token in tokens) for value in values):
+            return destination
+    return fallback
+
+
 def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
     blockers = tuple(str(item) for item in state.get("blockers") or [])
     if not blockers:
         return "evidence_accepted_or_blocked"
-    if any("checkpoint" in item or "resume" in item or "fork" in item for item in blockers):
-        return "checkpoint_resume_required"
-    if any("repair_web_review" in item or "web_attack_channel" in item or "web_channel_review" in item for item in blockers):
-        return "repair_web_review"
-    if any("repair_web_existence" in item or "web_existence" in item for item in blockers):
-        return "repair_web_existence"
-    if any("repair_web_access" in item or "web_access" in item for item in blockers):
-        return "repair_web_access"
-    if any("repair_l1" in item or "service_recheck" in item for item in blockers):
-        return "repair_discovery"
-    if any("repair_l2" in item or "hypothesis" in item for item in blockers):
-        return "repair_hypothesis"
-    if any("repair_l3" in item or "safe_validation" in item for item in blockers):
-        return "repair_validation"
-    if any("repair_poc" in item or "poc_strategy" in item for item in blockers):
-        return "repair_poc"
-    if any("repair_command" in item or "command_primitive" in item for item in blockers):
-        return "repair_command_primitive"
-    if any("repair_l4" in item or "l4_control" in item or "feedback_control" in item for item in blockers):
-        return "repair_l4_control"
-    if any("repair_l5" in item or "l5_impact" in item or "impact_validation" in item for item in blockers):
-        return "repair_l5_impact"
+    routed = _first_repair_route(blockers, checkpoint_destination="checkpoint_resume_required", fallback="evidence_accepted_or_blocked")
+    if routed != "evidence_accepted_or_blocked":
+        return routed
     if state.get("failure_attribution_refs"):
         return "reflection_or_repair_plan_required"
     return "evidence_accepted_or_blocked"
@@ -617,29 +621,7 @@ def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
 
 def _route_after_repair_reflection(state: HostPentestLangGraphState) -> str:
     repair_actions = tuple(str(item) for item in state.get("repair_actions") or [])
-    if any("checkpoint" in item or "resume" in item or "fork" in item for item in repair_actions):
-        return "resume_or_fork_from_checkpoint"
-    if any("repair_web_review" in item or "web_attack_channel" in item or "web_channel_review" in item for item in repair_actions):
-        return "repair_web_review"
-    if any("repair_web_existence" in item or "web_existence" in item for item in repair_actions):
-        return "repair_web_existence"
-    if any("repair_web_access" in item or "web_access" in item for item in repair_actions):
-        return "repair_web_access"
-    if any("repair_l1" in item or "service_recheck" in item for item in repair_actions):
-        return "repair_discovery"
-    if any("repair_l2" in item or "hypothesis" in item for item in repair_actions):
-        return "repair_hypothesis"
-    if any("repair_l3" in item or "safe_validation" in item for item in repair_actions):
-        return "repair_validation"
-    if any("repair_poc" in item or "poc_strategy" in item for item in repair_actions):
-        return "repair_poc"
-    if any("repair_command" in item or "command_primitive" in item for item in repair_actions):
-        return "repair_command_primitive"
-    if any("repair_l4" in item or "l4_control" in item or "feedback_control" in item for item in repair_actions):
-        return "repair_l4_control"
-    if any("repair_l5" in item or "l5_impact" in item or "impact_validation" in item for item in repair_actions):
-        return "repair_l5_impact"
-    return "repair_blocked_or_operator_review"
+    return _first_repair_route(repair_actions, checkpoint_destination="resume_or_fork_from_checkpoint", fallback="repair_blocked_or_operator_review")
 
 
 def _route_after_checkpoint_resume(state: HostPentestLangGraphState) -> str:

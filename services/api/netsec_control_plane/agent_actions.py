@@ -440,33 +440,21 @@ def _runtime_blocker_category(
 
 
 def _normalize_runtime_category(value: str) -> str:
-    if value in {
-        "web_output_contract_rejected",
-        "output_contract_rejected",
-        "structured_output_invalid",
-        "contract_rejected",
-        "output_contract",
-        "structured_output",
-    }:
-        return "output_contract"
-    if value in {"missing_tool", "local", "local_env", "dependency", "tooling", "environment"}:
-        return "local_environment"
-    if value in {"quota", "budget", "capacity", "rate_limit"}:
-        return "quota_capacity"
-    if value in {"scope", "policy", "ownership", "boundary"}:
-        return "scope_policy"
-    if value in {"human_gate", "approval", "operator", "user"}:
-        return "operator_gate"
-    if value in {"provider", "llm", "model", "credential", "api_key"}:
-        return "model_provider"
-    if value in {"rag", "knowledge", "skill", "playbook"}:
-        return "knowledge_skill"
-    if value in {"evidence", "proof", "citation", "evidence_gap", "evidence_judge"}:
-        return "evidence_gap"
-    if value in {"host", "host_runtime", "v1"}:
-        return "host_runtime"
-    if value in {"agent_worker_runtime_error", "runtime_error", "worker_runtime_error"}:
-        return "runtime_error"
+    categories = (
+        ({"web_output_contract_rejected", "output_contract_rejected", "structured_output_invalid", "contract_rejected", "output_contract", "structured_output"}, "output_contract"),
+        ({"missing_tool", "local", "local_env", "dependency", "tooling", "environment"}, "local_environment"),
+        ({"quota", "budget", "capacity", "rate_limit"}, "quota_capacity"),
+        ({"scope", "policy", "ownership", "boundary"}, "scope_policy"),
+        ({"human_gate", "approval", "operator", "user"}, "operator_gate"),
+        ({"provider", "llm", "model", "credential", "api_key"}, "model_provider"),
+        ({"rag", "knowledge", "skill", "playbook"}, "knowledge_skill"),
+        ({"evidence", "proof", "citation", "evidence_gap", "evidence_judge"}, "evidence_gap"),
+        ({"host", "host_runtime", "v1"}, "host_runtime"),
+        ({"agent_worker_runtime_error", "runtime_error", "worker_runtime_error"}, "runtime_error"),
+    )
+    for values, normalized in categories:
+        if value in values:
+            return normalized
     return value.replace("-", "_")
 
 
