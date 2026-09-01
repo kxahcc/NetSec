@@ -3224,6 +3224,24 @@ def _audit_governance(event_type: str, payload: dict[str, Any], *, actor: str = 
         )
 
 
+def _asset_if_approved(engagement_id: str, asset_id: str, *, active_store) -> Asset | None:
+    asset = active_store.get_asset(engagement_id, asset_id)
+    return asset if asset.status is AssetStatus.APPROVED else None
+
+def _events_not_in(engagement_id: str, event_ids: set[str], *, active_store) -> tuple[AgentEvent, ...]:
+    return tuple(event for event in active_store.list_events(engagement_id) if event.event_id not in event_ids)
+
+def _event_ids(engagement_id: str, *, active_store) -> set[str]:
+    return {event.event_id for event in active_store.list_events(engagement_id)}
+
+def _report_snapshot_by_id(report_id: str, *, active_store) -> EngagementReportResponse:
+    for engagement in active_store.list_engagements():
+        payload = lifecycle_report_payload(active_store.list_events(engagement.engagement_id), report_id)
+        if payload is not None:
+            return EngagementReportResponse.model_validate(payload)
+    raise ContractViolation(f"unknown persisted report {report_id}")
+
+
 def create_app(
     *,
     store: ControlPlaneStore | None = None,
@@ -5771,7 +5789,7 @@ def create_app(
             match = _report_path_re.match(path)
             if match is not None:
                 try:
-                    report = _report_snapshot_by_id(unquote(match.group(1)))
+                    report = _report_snapshot_by_id(unquote(match.group(1)), active_store=active_store)
                 except Exception:
                     return denied
                 if not _engagement_owner_ok(report.engagement_id):
@@ -6249,12 +6267,6 @@ def create_app(
             document_id=document_id,
         )
 
-    def _report_snapshot_by_id(report_id: str) -> EngagementReportResponse:
-        for engagement in active_store.list_engagements():
-            payload = lifecycle_report_payload(active_store.list_events(engagement.engagement_id), report_id)
-            if payload is not None:
-                return EngagementReportResponse.model_validate(payload)
-        raise ContractViolation(f"unknown persisted report {report_id}")
 
     def _append_report_lifecycle_event(
         report: EngagementReportResponse,
@@ -6405,7 +6417,7 @@ def create_app(
             supersedes_report_id=supersedes_report_id,
         )
         for current in open_revisions:
-            prior = _report_snapshot_by_id(current.report_id)
+            prior = _report_snapshot_by_id(current.report_id, active_store=active_store)
             superseded, _ = transition_report(
                 prior,
                 status="superseded",
@@ -6425,7 +6437,7 @@ def create_app(
         actor_id: str,
         note: str = "",
     ) -> EngagementReportResponse:
-        current = _report_snapshot_by_id(report_id)
+        current = _report_snapshot_by_id(report_id, active_store=active_store)
         if status == "in_review" and current.lifecycle_status not in {"draft", "final"}:
             raise ContractViolation("only a draft or finalized report can enter review")
         if status == "final" and current.lifecycle_status != "in_review":
@@ -6442,7 +6454,7 @@ def create_app(
                 document_id=current.document_id,
             )
             for previous_final in (item for item in projection.revisions if item.status == "final" and item.report_id != report_id):
-                previous = _report_snapshot_by_id(previous_final.report_id)
+                previous = _report_snapshot_by_id(previous_final.report_id, active_store=active_store)
                 superseded, _ = transition_report(
                     previous,
                     status="superseded",
@@ -6474,7 +6486,7 @@ def create_app(
             if view == "latest":
                 return live_report
             raise ContractViolation("no finalized report is available for this task")
-        report = _report_snapshot_by_id(selected.report_id)
+        report = _report_snapshot_by_id(selected.report_id, active_store=active_store)
         return report.model_copy(update={"is_source_current": report.source_sha256 == live_report.source_sha256})
 
     def current_engagement_agent_runtime(
@@ -8977,7 +8989,7 @@ def create_app(
                     if "Auto draft" not in review_notes:
                         continue
                     try:
-                        current = _report_snapshot_by_id(revision.report_id)
+                        current = _report_snapshot_by_id(revision.report_id, active_store=active_store)
                     except Exception:  # noqa: BLE001 - best-effort archive
                         continue
                     try:
@@ -9793,7 +9805,7 @@ def create_app(
                     # content actually changed (e.g. ASM re-run added findings,
                     # Host terminal evidence synced).  Unchanged drafts are
                     # left alone to avoid revision spam.
-                    prior = _report_snapshot_by_id(open_revisions[0].report_id)
+                    prior = _report_snapshot_by_id(open_revisions[0].report_id, active_store=active_store)
                     live_refresh = current_mission_report(
                         mission.mission_id,
                         conversation_id=conversation_id,
@@ -9844,7 +9856,7 @@ def create_app(
             )
             open_project_revisions = tuple(item for item in project_lifecycle.revisions if item.status in {"draft", "in_review"})
             if open_project_revisions:
-                prior = _report_snapshot_by_id(open_project_revisions[0].report_id)
+                prior = _report_snapshot_by_id(open_project_revisions[0].report_id, active_store=active_store)
                 live = current_engagement_report(engagement_id, response_language=_load_report_language())
                 if _report_result_signature(prior) == _report_result_signature(live):
                     return
@@ -13227,7 +13239,7 @@ def create_app(
         profile = request.passive_profile or PassiveDiscoveryProfile(dry_run=request.dry_run)
         if request.dry_run and not profile.dry_run:
             profile = profile.model_copy(update={"dry_run": True})
-        before_ids = _event_ids(engagement_id)
+        before_ids = _event_ids(engagement_id, active_store=active_store)
         response = run_passive_discovery(
             engagement_id,
             PassiveDiscoveryRequest(
@@ -13236,7 +13248,7 @@ def create_app(
                 actor_id=request.actor_id,
             ),
         )
-        new_events = _events_not_in(engagement_id, before_ids)
+        new_events = _events_not_in(engagement_id, before_ids, active_store=active_store)
         warning_count = len(response.run.warnings)
         failed = bool(warning_count and not response.run.discoveries and not response.run.planned_commands and not profile.dry_run)
         return AgentRuntimeDispatchExecution(
@@ -13301,12 +13313,12 @@ def create_app(
         profile = request.web_surface_profile or WebSurfaceProbeProfile(dry_run=request.dry_run)
         if request.dry_run and not profile.dry_run:
             profile = profile.model_copy(update={"dry_run": True})
-        before_ids = _event_ids(engagement_id)
+        before_ids = _event_ids(engagement_id, active_store=active_store)
         response = run_web_surface_probe(
             engagement_id,
             WebSurfaceProbeRequest(asset_ids=asset_ids, profile=profile, actor_id=request.actor_id),
         )
-        new_events = _events_not_in(engagement_id, before_ids)
+        new_events = _events_not_in(engagement_id, before_ids, active_store=active_store)
         failures = response.run.command_failures
         evidence_refs = tuple(ref.evidence_id for ref in response.run.evidence_refs)
         artifact_refs = tuple(ref.artifact_uri for ref in response.run.evidence_refs if ref.artifact_uri)
@@ -13650,7 +13662,7 @@ def create_app(
             for item in task.metadata.get("skill_refs", ())
             if str(item).strip()
         )
-        before_ids = _event_ids(engagement_id)
+        before_ids = _event_ids(engagement_id, active_store=active_store)
         response = prepare_host_runs(
             engagement_id,
             HandoffPreviewRequest(
@@ -13660,7 +13672,7 @@ def create_app(
                 skill_refs=skill_refs,
             ),
         )
-        new_events = _events_not_in(engagement_id, before_ids)
+        new_events = _events_not_in(engagement_id, before_ids, active_store=active_store)
         host_run_ids = tuple(run.run_id for run in response.host_runs)
         context_files = tuple(str(item) for item in response.event.payload.get("agent_context_files", ()) if item)
         context_fingerprints = tuple(
@@ -13943,7 +13955,7 @@ def create_app(
                     "dedupe_key": f"{task.task_id}:skill_distiller_evidence_missing:{context.context_fingerprint}",
                 },
             )
-        before_ids = _event_ids(engagement_id)
+        before_ids = _event_ids(engagement_id, active_store=active_store)
         success_level = _skill_distiller_success_level(task)
         response = _distill_skill_draft_from_web_assessment(
             engagement_id,
@@ -13958,7 +13970,7 @@ def create_app(
             conversation_id=task.conversation_id,
             graph_run_id=task.graph_run_id,
         )
-        new_events = _events_not_in(engagement_id, before_ids)
+        new_events = _events_not_in(engagement_id, before_ids, active_store=active_store)
         blocker_checks = tuple(check for check in response.result.checks if not check.passed and check.severity == "blocker")
         status = "completed" if response.result.ready_for_review and not blocker_checks else "blocked"
         return AgentRuntimeDispatchExecution(
@@ -14217,16 +14229,12 @@ def create_app(
             }
         )
 
-    def _event_ids(engagement_id: str) -> set[str]:
-        return {event.event_id for event in active_store.list_events(engagement_id)}
 
-    def _events_not_in(engagement_id: str, event_ids: set[str]) -> tuple[AgentEvent, ...]:
-        return tuple(event for event in active_store.list_events(engagement_id) if event.event_id not in event_ids)
 
     def _dispatch_target_asset_ids(engagement_id: str, task: AgentRuntimeTask) -> tuple[str, ...]:
         explicit_ids = tuple(asset_id for asset_id in task.target_asset_ids if asset_id)
         if explicit_ids:
-            return tuple(asset.asset_id for asset in (_asset_if_approved(engagement_id, asset_id) for asset_id in explicit_ids) if asset)
+            return tuple(asset.asset_id for asset in (_asset_if_approved(engagement_id, asset_id, active_store=active_store) for asset_id in explicit_ids) if asset)
         assets = active_store.list_assets(engagement_id)
         assessment = active_store.get_web_assessment(engagement_id)
         approved_assets = tuple(asset for asset in assets if asset.status is AssetStatus.APPROVED)
@@ -14237,9 +14245,6 @@ def create_app(
             return tuple(asset.asset_id for asset in stage2_ready_assets(approved_assets, assessment))
         return tuple(asset.asset_id for asset in approved_assets)
 
-    def _asset_if_approved(engagement_id: str, asset_id: str) -> Asset | None:
-        asset = active_store.get_asset(engagement_id, asset_id)
-        return asset if asset.status is AssetStatus.APPROVED else None
 
     def _ensure_host_mission_control_records(record: HostRunRecord, *, actor_id: str) -> tuple[AgentEvent, ...]:
         engagement_id = record.engagement_id
