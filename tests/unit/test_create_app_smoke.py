@@ -1,0 +1,43 @@
+"""Golden smoke test: create_app must keep its full route surface.
+
+This is the cheap safety net used while C-6e migrates closures out of
+``create_app``.  Any migration that accidentally drops or renames a route is
+caught here in a few seconds instead of surfacing in a full regression run.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from netsec_control_plane import InMemoryControlPlaneStore, create_app
+
+
+_EXPECTED_ROUTE_COUNT = 399
+
+# A representative subset of critical route paths.  If one of these disappears
+# the count assertion usually fires first, but explicit paths make a failure
+# self-documenting.
+_CRITICAL_PATHS = (
+    "/health",
+    "/engagements",
+    "/knowledge:search",
+    "/agent-runtime/daemon",
+    "/engagements/{engagement_id}/agent-runtime",
+    "/engagements/{engagement_id}/host-runs:prepare",
+    "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
+    "/action-requests/{action_request_id}:decide",
+)
+
+
+def test_create_app_exposes_full_route_surface() -> None:
+    app = create_app(store=InMemoryControlPlaneStore())
+    paths = {getattr(route, "path", "") for route in app.routes}
+    assert len(app.routes) == _EXPECTED_ROUTE_COUNT, (
+        f"route count drifted: expected {_EXPECTED_ROUTE_COUNT}, got {len(app.routes)}"
+    )
+    missing = [path for path in _CRITICAL_PATHS if path not in paths]
+    assert not missing, f"critical routes disappeared: {missing}"
