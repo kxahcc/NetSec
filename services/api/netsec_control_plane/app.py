@@ -12464,6 +12464,78 @@ def _dispatch_skill_distiller_worker(
     )
 
 
+def _host_stage_report_recovery(
+    engagement_id: str,
+    run_id: str,
+    node_id: str,
+    actor_id: str,
+    host_run: Any,
+    stage_state: Any,
+    context_summary: dict[str, Any],
+    emit: Any,
+    *,
+    runtime: Any,
+) -> AgentRuntimeDispatchExecution:
+    report = current_engagement_report(engagement_id, runtime=runtime)
+    recovery = build_host_run_recovery_response(
+        engagement_id,
+        host_run,
+        events=runtime.active_store.list_events(engagement_id),
+    )
+    try:
+        if host_run.mission_id:
+            live_report = current_mission_report(
+                host_run.mission_id,
+                conversation_id=host_run.conversation_id or "",
+                response_language=_load_report_language(), runtime=runtime
+            )
+        else:
+            live_report = report
+        persisted_report = _create_persisted_report_draft(
+            live_report,
+            actor_id=actor_id,
+            note="Automatic draft created when the Host run reached report recovery.",
+            active_model_config_store=runtime.active_model_config_store,
+            active_settings=runtime.active_settings,
+            active_store=runtime.active_store,
+        )
+        report_id = persisted_report.report_id
+        report_sha256 = persisted_report.markdown_sha256
+    except Exception as exc:  # noqa: BLE001 - a report persistence failure must not fail the terminal node.
+        report_id = str(report.report_id or "")
+        report_sha256 = str(report.markdown_sha256 or "")
+        runtime.active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.host_report_persist_failed",
+            actor=str(actor_id or "system"),
+            run_id=run_id,
+            mission_id=host_run.mission_id,
+            conversation_id=host_run.conversation_id,
+            graph_run_id=host_run.graph_run_id,
+            payload={
+                "schema_version": "netsec.host_report_persist/1",
+                "error_type": type(exc).__name__,
+                "error": str(exc)[:800],
+            },
+        )
+    return emit(
+        engagement_id=engagement_id,
+        run_id=run_id,
+        node_id=node_id,
+        actor_id=actor_id,
+        status="completed",
+        summary=(
+            f"Host report/recovery summarized report={report.report_id}, "
+            f"checkpoint_count={recovery.flow.checkpoint_count}, evidence_refs={len(stage_state.evidence_refs)}."
+        ),
+        next_action="Review report, recovery branches and Skill draft candidates in the Web console.",
+        evidence_refs=stage_state.evidence_refs,
+        artifact_refs=(f"report:{report_id}",),
+        metrics={**context_summary, "report_evidence_ref_count": len(report.evidence_refs)},
+        metadata={"report_id": report_id, "report_sha256": report_sha256},
+    )
+
+
 def _evaluate_host_stage_node(
     *,
     engagement_id: str,
@@ -13819,64 +13891,7 @@ def _evaluate_host_stage_node(
             },
         )
 
-    report = current_engagement_report(engagement_id, runtime=runtime)
-    recovery = build_host_run_recovery_response(
-        engagement_id,
-        host_run,
-        events=runtime.active_store.list_events(engagement_id),
-    )
-    try:
-        if host_run.mission_id:
-            live_report = current_mission_report(
-                host_run.mission_id,
-                conversation_id=host_run.conversation_id or "",
-                response_language=_load_report_language(), runtime=runtime
-            )
-        else:
-            live_report = report
-        persisted_report = _create_persisted_report_draft(
-            live_report,
-            actor_id=actor_id,
-            note="Automatic draft created when the Host run reached report recovery.",
-            active_model_config_store=runtime.active_model_config_store,
-            active_settings=runtime.active_settings,
-            active_store=runtime.active_store,
-        )
-        report_id = persisted_report.report_id
-        report_sha256 = persisted_report.markdown_sha256
-    except Exception as exc:  # noqa: BLE001 - a report persistence failure must not fail the terminal node.
-        report_id = str(report.report_id or "")
-        report_sha256 = str(report.markdown_sha256 or "")
-        runtime.active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.host_report_persist_failed",
-            actor=str(actor_id or "system"),
-            run_id=run_id,
-            mission_id=host_run.mission_id,
-            conversation_id=host_run.conversation_id,
-            graph_run_id=host_run.graph_run_id,
-            payload={
-                "schema_version": "netsec.host_report_persist/1",
-                "error_type": type(exc).__name__,
-                "error": str(exc)[:800],
-            },
-        )
-    return emit(
-        engagement_id=engagement_id,
-        run_id=run_id,
-        node_id=node_id,
-        actor_id=actor_id,
-        status="completed",
-        summary=(
-            f"Host report/recovery summarized report={report.report_id}, "
-            f"checkpoint_count={recovery.flow.checkpoint_count}, evidence_refs={len(stage_state.evidence_refs)}."
-        ),
-        next_action="Review report, recovery branches and Skill draft candidates in the Web console.",
-        evidence_refs=stage_state.evidence_refs,
-        artifact_refs=(f"report:{report_id}",),
-        metrics={**context_summary, "report_evidence_ref_count": len(report.evidence_refs)},
-        metadata={"report_id": report_id, "report_sha256": report_sha256},
-    )
+    return _host_stage_report_recovery(engagement_id, run_id, node_id, actor_id, host_run, stage_state, context_summary, emit, runtime=runtime)
 
 
 def _dispatch_host_stage_worker(
