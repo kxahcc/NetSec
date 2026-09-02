@@ -1036,7 +1036,7 @@ def _run_claimed_task_impl(
             and total_tool_seconds >= config.max_tool_wall_clock_seconds
         ):
             cancelled_jobs = runtime.cancel_background_jobs()
-            final_status = "failed" if _subagent_budget_explicit(task) else "deferred"
+            final_status = "failed"
             final_summary = _localized(
                 envelope,
                 "Agent worker 工具累计执行时间已达本次认领预算上限，已取消后台任务并释放任务。",
@@ -1097,7 +1097,7 @@ def _run_claimed_task_impl(
             max_output_tokens=max_output_tokens,
         )
         if messages is None:
-            final_status = "failed" if _subagent_budget_explicit(task) else "deferred"
+            final_status = "failed"
             final_summary = _localized(
                 envelope,
                 "Agent worker 在发起下一次模型请求前停止，因为剩余 token 预算不足。",
@@ -1712,7 +1712,7 @@ def _run_claimed_task_impl(
                 turn_index=turn_index,
                 llm_message=message,
                 tool_calls=skipped_tool_records,
-                status="failed" if _subagent_budget_explicit(task) else "deferred",
+                status="failed",
                 summary=overrun_summary,
                 next_action=overrun_next_action,
                 failure_attribution={
@@ -1736,7 +1736,7 @@ def _run_claimed_task_impl(
                     **({"subagent_budget_exceeded": True} if _subagent_budget_explicit(task) else {}),
                 },
             )
-            final_status = "failed" if _subagent_budget_explicit(task) else "deferred"
+            final_status = "failed"
             final_summary = overrun_summary
             final_next_action = overrun_next_action
             final_blocker = "llm_token_budget_exhausted"
@@ -1930,7 +1930,7 @@ def _run_claimed_task_impl(
                 )
                 for raw_call in tool_calls
             )
-            final_status = "failed" if _subagent_budget_explicit(task) else "deferred"
+            final_status = "failed"
             final_summary = _localized(
                 envelope,
                 "模型返回的工具批次超过了该角色的单任务工具调用预算。",
@@ -2502,7 +2502,7 @@ def _run_claimed_task_impl(
                 },
             )
         else:
-            final_status = "failed" if _subagent_budget_explicit(task) else "deferred"
+            final_status = "failed"
             final_summary = _localized(
                 envelope,
                 f"Agent 已完成 {total_turns_consumed} 轮模型调用仍未产出最终响应，达到任务总轮次预算（{config.max_total_turns_per_task}）后暂停等待人工决策。{progress_note}",
