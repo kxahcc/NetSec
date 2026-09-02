@@ -64,3 +64,58 @@ def test_top_level_legal_transitions_derived_from_spec():
     transitions = legal_transition_map(spec)
     assert set(transitions) == node_ids
     assert all(isinstance(value, tuple) for value in transitions.values())
+
+
+def _minimal_fanout_spec():
+    from netsec_agent_framework.models import AgentGraphEdge, AgentGraphNode, AgentGraphSpec
+
+    nodes = (
+        AgentGraphNode(node_id="a", title="A", kind="supervisor", agent_role="supervisor"),
+        AgentGraphNode(node_id="b", title="B", kind="web_asset_worker", agent_role="web_asset_intelligence"),
+        AgentGraphNode(node_id="c", title="C", kind="evidence_worker", agent_role="evidence_judge"),
+    )
+    edges = (
+        AgentGraphEdge(source="a", target="b", framework_target="langgraph_send", fanout_targets=("b", "c"), evidence_predicate="approved_asset_ids non-empty"),
+        AgentGraphEdge(source="b", target="END"),
+        AgentGraphEdge(source="c", target="END"),
+    )
+    return AgentGraphSpec(
+        graph_id="netsec-fanout-test",
+        title="Minimal fan-out test graph",
+        entrypoint="a",
+        terminal_nodes=(),
+        nodes=nodes,
+        edges=edges,
+    )
+
+
+def test_graph_spec_accepts_and_validates_send_edges():
+    from netsec_agent_framework.graph_consistency import validate_graph_spec
+    from netsec_agent_framework.models import AgentGraphEdge, AgentGraphSpec
+
+    assert validate_graph_spec(_minimal_fanout_spec()) == ()
+
+    bad = _minimal_fanout_spec()
+    bad.edges = (*bad.edges[:1], AgentGraphEdge(source="a", target="b", framework_target="langgraph_send", fanout_targets=()))
+    assert any("fanout_targets" in issue for issue in validate_graph_spec(bad))
+
+
+def test_minimal_true_fanout_executes_both_targets():
+    from netsec_agent_framework.langgraph_backend import compile_netsec_v2_langgraph
+
+    executed: list[str] = []
+
+    def make_handler(node_id: str):
+        def handler(state):
+            executed.append(node_id)
+            return {"current_node": node_id}
+        return handler
+
+    spec = _minimal_fanout_spec()
+    compiled = compile_netsec_v2_langgraph(
+        spec=spec,
+        node_handlers={"a": make_handler("a"), "b": make_handler("b"), "c": make_handler("c")},
+        entrypoint="a",
+    )
+    compiled.invoke({"current_node": ""})
+    assert "b" in executed and "c" in executed

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, NotRequired, TypedDict
+from typing import Annotated, Any, NotRequired, TypedDict
 
 from .graph_semantics import build_node_patch
 from .graph_spec import build_netsec_v2_graph_spec
@@ -13,41 +13,63 @@ class AgentFrameworkDependencyError(RuntimeError):
     """Raised when LangGraph execution is requested before dependencies are installed."""
 
 
+def _last_write_wins(left: Any, right: Any) -> Any:
+    """Reducer for scalar keys under concurrent branches."""
+    return right
+
+
+def _dedupe_merge(left: Any, right: Any) -> list:
+    """Reducer that concatenates and dedupes ordered list keys."""
+    merged: list = []
+    seen: set = set()
+    for item in (*list(left or ()), *list(right or ())):
+        key = repr(sorted(item.items())) if isinstance(item, dict) else item
+        if key not in seen:
+            seen.add(key)
+            merged.append(item)
+    return merged
+
+
+def _dict_merge(left: Any, right: Any) -> dict:
+    """Reducer for metadata dictionaries."""
+    return {**(left or {}), **(right or {})}
+
+
 class NetSecV2GraphState(TypedDict, total=False):
-    schema_version: str
-    engagement_id: str
-    mission_id: str
-    conversation_id: str
-    graph_run_id: str
-    parent_mission_id: str
-    graph_thread_id: str
-    branch_id: str
-    parent_branch_id: str
-    current_node: str
-    current_phase: str
-    autonomy_mode: str
-    operator_intent: str
-    scope_snapshot_id: str
-    candidate_asset_ids: list[str]
-    approved_asset_ids: list[str]
-    web_assessment_id: str
-    selected_target_ids: list[str]
-    host_run_ids: list[str]
-    active_worker_ids: list[str]
-    evidence_refs: list[str]
-    skill_refs: list[str]
-    loaded_skill_names: list[str]
-    knowledge_refs: list[str]
-    blockers: list[str]
-    next_action: str
-    visited_nodes: NotRequired[list[str]]
-    pending_interrupt_ids: NotRequired[list[str]]
-    repair_actions: NotRequired[list[str]]
-    context_cache_key: NotRequired[str]
-    tool_manifest_hashes: NotRequired[list[str]]
-    conversation_memory_refs: NotRequired[list[str]]
-    metrics: NotRequired[dict[str, int | float | str | bool]]
-    metadata: NotRequired[dict[str, Any]]
+    schema_version: Annotated[str, _last_write_wins]
+    engagement_id: Annotated[str, _last_write_wins]
+    mission_id: Annotated[str, _last_write_wins]
+    conversation_id: Annotated[str, _last_write_wins]
+    graph_run_id: Annotated[str, _last_write_wins]
+    parent_mission_id: Annotated[str, _last_write_wins]
+    graph_thread_id: Annotated[str, _last_write_wins]
+    branch_id: Annotated[str, _last_write_wins]
+    parent_branch_id: Annotated[str, _last_write_wins]
+    current_node: Annotated[str, _last_write_wins]
+    current_phase: Annotated[str, _last_write_wins]
+    autonomy_mode: Annotated[str, _last_write_wins]
+    operator_intent: Annotated[str, _last_write_wins]
+    scope_snapshot_id: Annotated[str, _last_write_wins]
+    candidate_asset_ids: Annotated[list[str], _dedupe_merge]
+    approved_asset_ids: Annotated[list[str], _dedupe_merge]
+    web_assessment_id: Annotated[str, _last_write_wins]
+    selected_target_ids: Annotated[list[str], _dedupe_merge]
+    host_run_ids: Annotated[list[str], _dedupe_merge]
+    active_worker_ids: Annotated[list[str], _dedupe_merge]
+    evidence_refs: Annotated[list[str], _dedupe_merge]
+    skill_refs: Annotated[list[str], _dedupe_merge]
+    loaded_skill_names: Annotated[list[str], _dedupe_merge]
+    knowledge_refs: Annotated[list[str], _dedupe_merge]
+    blockers: Annotated[list[str], _dedupe_merge]
+    next_action: Annotated[str, _last_write_wins]
+    visited_nodes: NotRequired[Annotated[list[str], _dedupe_merge]]
+    pending_interrupt_ids: NotRequired[Annotated[list[str], _dedupe_merge]]
+    repair_actions: NotRequired[Annotated[list[str], _dedupe_merge]]
+    context_cache_key: NotRequired[Annotated[str, _last_write_wins]]
+    tool_manifest_hashes: NotRequired[Annotated[list[str], _dedupe_merge]]
+    conversation_memory_refs: NotRequired[Annotated[list[str], _dedupe_merge]]
+    metrics: NotRequired[Annotated[dict[str, int | float | str | bool], _dict_merge]]
+    metadata: NotRequired[Annotated[dict[str, Any], _dict_merge]]
 
 
 NodeHandler = Callable[[NetSecV2GraphState], dict[str, Any]]
@@ -58,6 +80,7 @@ def compile_netsec_v2_langgraph(
     node_handlers: dict[str, NodeHandler] | None = None,
     checkpointer: Any | None = None,
     entrypoint: str | None = None,
+    spec: Any | None = None,
 ) -> Any:
     """Compile the canonical NetSec V2 graph as a LangGraph StateGraph.
 
@@ -65,16 +88,20 @@ def compile_netsec_v2_langgraph(
     inject handlers that call Control Plane services, Web Asset workers, Host
     runtime, Evidence Judge and Skill Distiller. This keeps the graph backend
     mature without giving the framework ownership of NetSec safety semantics.
+
+    ``spec`` defaults to the canonical product graph; a custom spec is accepted
+    for validation/minimal-fan-out tests without altering production behavior.
     """
 
     try:
         from langgraph.graph import END, StateGraph
+        from langgraph.types import Send
     except ImportError as exc:  # pragma: no cover - exercised when optional deps absent
         raise AgentFrameworkDependencyError(
             "LangGraph is not installed. Install requirements.txt before enabling graph-backed Agent execution."
         ) from exc
 
-    spec = build_netsec_v2_graph_spec()
+    spec = spec or build_netsec_v2_graph_spec()
     handlers = node_handlers or {}
     graph = StateGraph(NetSecV2GraphState)
     for node in spec.nodes:
@@ -94,13 +121,40 @@ def compile_netsec_v2_langgraph(
         if edge.framework_target == "langgraph_edge":
             graph.add_edge(edge.source, END if edge.target == "END" else edge.target)
 
+    spec_node_ids = {node.node_id for node in spec.nodes}
     for source, route_fn in conditional_routes.items():
+        if source not in spec_node_ids:
+            continue
         mapping = {
             edge.condition: (END if edge.target == "END" else edge.target)
             for edge in spec.edges
             if edge.source == source and edge.framework_target == "langgraph_conditional_edge"
         }
         graph.add_conditional_edges(source, route_fn, mapping)
+
+    # V2-D D1b: compile declared Send/fan-out edges. The mechanism is present
+    # and validated, but no product edge declares ``langgraph_send`` yet, so the
+    # default graph remains strictly serial.
+    send_targets_by_source: dict[str, tuple[str, ...]] = {}
+    for edge in spec.edges:
+        if edge.framework_target != "langgraph_send":
+            continue
+        targets = tuple(
+            END if target == "END" else target
+            for target in edge.fanout_targets
+        )
+        existing = send_targets_by_source.get(edge.source)
+        merged = tuple(dict.fromkeys((*(existing or ()), *targets)))
+        send_targets_by_source[edge.source] = merged
+
+    def _send_route(targets: tuple[str, ...]):
+        def route(_state: NetSecV2GraphState) -> list[Any]:
+            return [Send(target, {}) for target in targets]
+        return route
+
+    for source, targets in send_targets_by_source.items():
+        graph.add_conditional_edges(source, _send_route(targets), {})
+
     if checkpointer is not None:
         return graph.compile(checkpointer=checkpointer)
     return graph.compile()

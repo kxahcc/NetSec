@@ -71,7 +71,18 @@ class AgentGraphEdge(BaseModel):
     target: str
     condition: str = ""
     gate: str = ""
-    framework_target: Literal["langgraph_edge", "langgraph_conditional_edge"] = "langgraph_edge"
+    framework_target: Literal[
+        "langgraph_edge",
+        "langgraph_conditional_edge",
+        "langgraph_send",
+    ] = "langgraph_edge"
+    # For ``langgraph_send``: the multiple nodes this edge fans out to. The
+    # ``target`` field is ignored in that mode (kept for a stable primary id).
+    fanout_targets: tuple[str, ...] = Field(default_factory=tuple)
+    # Declarative evidence predicate for a migration edge: a human/machine
+    # readable condition over state/evidence refs that must hold before this
+    # edge is taken. Declaration only for V2-D; v4 enforces it at runtime.
+    evidence_predicate: str = ""
 
 
 class AgentGraphSpec(BaseModel):

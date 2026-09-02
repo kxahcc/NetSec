@@ -91,12 +91,22 @@ def validate_graph_spec(spec: AgentGraphSpec) -> tuple[str, ...]:
             issues.append(f"edge target {edge.target!r} is not a declared node or END")
         if edge.framework_target == "langgraph_conditional_edge" and not edge.condition:
             issues.append(f"conditional edge {edge.source!r} -> {edge.target!r} has no condition")
+        if edge.framework_target == "langgraph_send" and not edge.fanout_targets:
+            issues.append(f"send edge {edge.source!r} has no fanout_targets")
+        for fanout_target in edge.fanout_targets:
+            if fanout_target not in nodes and fanout_target != "END":
+                issues.append(
+                    f"send edge {edge.source!r} fanout target {fanout_target!r} is not a declared node or END"
+                )
         key = (edge.source, edge.target, edge.condition)
         if key in seen:
             issues.append(f"duplicate edge {key!r}")
         seen.add(key)
     for node_id in nodes:
         if node_id != spec.entrypoint and node_id not in spec.terminal_nodes:
-            if not any(edge.target == node_id for edge in spec.edges):
+            if not any(
+                edge.target == node_id or node_id in edge.fanout_targets
+                for edge in spec.edges
+            ):
                 issues.append(f"node {node_id!r} is unreachable")
     return tuple(issues)
