@@ -639,7 +639,6 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onReportScopeChange={ctx.setReportScope}
         onSelectReport={(mission) =>
           runAction(async () => {
-            ctx.setReportScope("mission");
             await ctx.refreshMission(mission.mission_id, mission.primary_conversation_id);
           }, L("generated.switchReportFailed"))
         }

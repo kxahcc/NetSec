@@ -234,8 +234,9 @@ function GraphNodePill({
   if (node.kind === "service") {
     return (
       <g className={className} transform={`translate(${node.x}, ${node.y})`} onClick={onClick} onPointerDown={onPointerDown}>
-        <title>{title}</title>
-        <rect x={-104} y={-24} width={208} height={48} rx={16} />
+        <rect x={-104} y={-24} width={208} height={48} rx={16}>
+          <title>{title}</title>
+        </rect>
         <text className="graph-label" textAnchor="middle" y={-2}>
           {shortLabel(node.label, 28)}
         </text>
@@ -249,8 +250,9 @@ function GraphNodePill({
   if (node.kind === "external") {
     return (
       <g className={className} transform={`translate(${node.x}, ${node.y})`} onPointerDown={onPointerDown}>
-        <title>{title}</title>
-        <rect x={-102} y={-20} width={204} height={40} rx={14} />
+        <rect x={-102} y={-20} width={204} height={40} rx={14}>
+          <title>{title}</title>
+        </rect>
         <text className="graph-label graph-label-center" textAnchor="middle" y={5}>
           {shortLabel(node.label, 30)}
         </text>
@@ -260,8 +262,9 @@ function GraphNodePill({
 
   return (
     <g className={className} transform={`translate(${node.x}, ${node.y})`} onClick={onClick} onPointerDown={onPointerDown}>
-      <title>{title}</title>
-      <circle r={34} />
+      <circle r={34}>
+        <title>{title}</title>
+      </circle>
       {riskClass ? <circle className={riskClass} cx={26} cy={-26} r={6} /> : null}
       <text className="graph-label graph-label-center" textAnchor="middle" y={4}>
         {shortLabel(node.label, 24)}
