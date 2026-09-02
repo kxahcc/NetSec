@@ -761,7 +761,32 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
             },
             "commit_boundary": "The control plane re-validates scope and stores discoveries as candidates; ownership conclusions never promote assets without operator approval.",
         }
-    if worker_kind in {"web_surface", "technology_waf", "safe_validation"}:
+    if worker_kind == "safe_validation":
+        return {
+            **base,
+            "node_required_refs": ("validation_results",),
+            "accepted_shapes": {
+                "validation_results": [
+                    {
+                        "channel": "sqli|xss|lfi|command_injection|upload|...",
+                        "url": "exact target URL",
+                        "param": "exact param when applicable",
+                        "verdict": "confirmed|refuted|unresolved|needs_evidence",
+                        "evidence_ref_ids": ["evidence ref ids that support the verdict"],
+                        "reason": "short evidence-grounded conclusion",
+                    }
+                ]
+            },
+            "analysis_checklist": (
+                "Validate only the assigned candidate channel with low-impact probes. Confirm or refute with "
+                "exact url/param/method and evidence refs; never execute destructive payloads."
+            ),
+            "final_response_boundary": (
+                "Emit the validation_results list even when the channel is refuted or unresolved; "
+                "never return an empty contract."
+            ),
+        }
+    if worker_kind in {"web_surface", "technology_waf"}:
         return {
             **base,
             "node_required_refs": ("web_assessment",),
