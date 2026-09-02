@@ -1,0 +1,240 @@
+schema_version: netsec.deterministic_signal_specs/1
+specs:
+  sqli:
+    patterns:
+    - is vulnerable
+    - boolean-based blind
+    - error-based
+    - union-based
+    - back-end dbms
+    - union[\s\S]{0,500}(?:first name|surname|username|user name)[\s\S]{0,200}(?:password|passwd|\b[0-9a-f]{32}\b)
+    - (?:first name|surname|username|user name)[^\n]{0,60}:?[^\n]{0,120}[0-9a-f]{32}
+    url_hint:
+    - sqli
+    category: sqli
+    cwe: CWE-89
+    risk_level: high
+    param: id
+    method: GET
+    title: SQL 注入（信号自动确认）
+    impact: 参数可被注入并产生可区分响应（报错/布尔/联合查询），攻击者可读取或篡改数据库内容。
+    remediation: 改用参数化查询/预编译语句，严格校验输入，最小化数据库账号权限，部署 WAF 规则。
+  sqli_blind:
+    patterns:
+    - sqli_blind
+    - 200 exists vs 404 missing
+    - boolean-based blind
+    url_hint:
+    - sqli_blind
+    category: sqli
+    cwe: CWE-89
+    risk_level: high
+    param: id
+    method: GET
+    title: SQL 注入（盲注，信号自动确认）
+    impact: 盲注通道存在布尔/时间差异，可逐位推断数据库内容。
+    remediation: 使用参数化查询，限制错误与耗时差异，部署 WAF 并做基线复测。
+  xss_reflected:
+    patterns:
+    - payload_reflected_unescaped\s*=\s*1
+    - xssr_payload_reflected
+    - hello\s*<script
+    url_hint:
+    - xss_r
+    category: xss
+    cwe: CWE-79
+    risk_level: medium
+    param: name
+    method: GET
+    title: 反射型 XSS（信号自动确认）
+    impact: 用户输入未经编码反射到响应，可被用于窃取会话或钓鱼。
+    remediation: 对输出按上下文编码，设置 CSP 与 HttpOnly Cookie。
+  xss_stored:
+    patterns:
+    - stored_payload_in_list\s*=\s*1
+    - xsss_stored_payload
+    - storedxss
+    - stored payload
+    - stored xss
+    - guestbook
+    url_hint:
+    - xss_s
+    category: xss
+    cwe: CWE-79
+    risk_level: medium
+    param: mtxMessage
+    method: POST
+    title: 存储型 XSS（信号自动确认）
+    impact: 载荷持久化存储并在页面回读渲染，可影响所有访问者。
+    remediation: 输出编码 + 输入过滤，设置 CSP，审查富文本渲染。
+  command_injection:
+    patterns:
+    - injection_canary_hits\s*=\s*1
+    - canary
+    - uid=\d+
+    url_hint:
+    - exec
+    - commandi
+    category: command_injection
+    cwe: CWE-78
+    risk_level: high
+    param: ip
+    method: POST
+    title: 命令注入（信号自动确认）
+    impact: 注入命令可在服务器上执行并回显输出（canary/uid），可完全控制目标。
+    remediation: 白名单校验输入、禁用危险函数、最小权限运行、WAF 拦截。
+  lfi:
+    patterns:
+    - /etc/passwd
+    - 'root:x:'
+    - fi2_root_count
+    url_hint:
+    - fi
+    category: path_traversal
+    cwe: CWE-98
+    risk_level: medium
+    param: page
+    method: GET
+    title: 本地文件包含/路径穿越（信号自动确认）
+    impact: 可控参数可读取服务器文件（/etc/passwd 回读 root 行）。
+    remediation: 白名单允许路径，禁用远程包含，限制文件系统访问。
+  csrf:
+    patterns:
+    - password changed
+    url_hint:
+    - csrf
+    category: csrf
+    cwe: CWE-352
+    risk_level: medium
+    param: password_new
+    method: GET
+    title: CSRF 状态变更（信号自动确认）
+    impact: 无 token 的状态变更请求生效（改密成功），可被跨站请求利用。
+    remediation: 为所有状态变更请求加入 CSRF Token 与 SameSite Cookie。
+  file_upload:
+    patterns:
+    - succesfully uploaded
+    - successfully uploaded
+    url_hint:
+    - upload
+    category: file_upload
+    cwe: CWE-434
+    risk_level: high
+    param: uploaded
+    method: POST
+    title: 文件上传校验缺陷（信号自动确认）
+    impact: 上传文件被接受并可访问，可被用于上传可执行脚本。
+    remediation: 校验扩展名/MIME/内容，限制目录执行权限，随机化文件名。
+  csp:
+    patterns:
+    - csp_callback_hits\s*=\s*1
+    - callback_hits\s*=\s*1
+    - jsonp
+    url_hint:
+    - csp
+    category: csp
+    cwe: CWE-1021
+    risk_level: medium
+    param: include
+    method: GET
+    title: CSP 绕过（信号自动确认）
+    impact: 页面允许注入外部脚本/JSONP 回调（callback_hits=1），CSP 可被绕过。
+    remediation: 收紧 CSP（禁 unsafe-inline/eval），移除不可信 JSONP 端点。
+  default_credentials:
+    patterns:
+    - logged_in_cookie\s*=\s*1
+    - auth_index_marker\s*=\s*1
+    - welcome to damn
+    url_hint:
+    - login
+    category: auth
+    cwe: CWE-798
+    risk_level: medium
+    param: username,password
+    method: POST
+    title: 默认凭据登录成功（信号自动确认）
+    impact: 默认/弱凭据可直接登录系统。
+    remediation: 强制改密、启用 MFA、锁定策略与登录限速。
+  config_backup:
+    patterns:
+    - db_password
+    - db_user
+    url_hint:
+    - config
+    category: info_disclosure
+    cwe: CWE-200
+    risk_level: medium
+    param: ''
+    method: GET
+    title: 配置文件泄露数据库凭据（信号自动确认）
+    impact: 备份/配置文件可读且包含数据库账号口令。
+    remediation: 移除 Web 目录备份文件，轮换口令，限制敏感扩展访问。
+  autoindex:
+    patterns:
+    - index of /
+    url_hint:
+    - vulnerabilities
+    category: security_misconfiguration
+    cwe: CWE-200
+    risk_level: low
+    param: ''
+    method: GET
+    title: 目录列举开启（信号自动确认）
+    impact: 目录索引暴露文件清单，辅助信息收集。
+    remediation: 关闭目录索引，配置默认页面。
+  phpinfo:
+    patterns:
+    - phpinfo
+    - php version
+    url_hint:
+    - phpinfo
+    category: info_disclosure
+    cwe: CWE-200
+    risk_level: info
+    param: ''
+    method: GET
+    title: phpinfo 信息泄露（信号自动确认）
+    impact: phpinfo 页面可访问，泄露环境与版本信息。
+    remediation: 禁止生产环境暴露 phpinfo。
+  brute:
+    patterns:
+    - valid password
+    - 'login:\s*\S+\s*password:'
+    url_hint:
+    - brute
+    category: brute_force
+    cwe: CWE-307
+    risk_level: high
+    param: username,password
+    method: POST
+    title: 弱口令爆破成功（信号自动确认）
+    impact: hydra/有界爆破发现有效凭据，登录无有效限速。
+    remediation: 强制强口令、锁定策略、登录限速与 MFA。
+  open_redirect:
+    patterns:
+    - location:\s*https?://
+    url_hint:
+    - open_redirect
+    - redirect
+    category: open_redirect
+    cwe: CWE-601
+    risk_level: medium
+    param: url
+    method: GET
+    title: 开放重定向（信号自动确认）
+    impact: 可控参数导致响应 Location 指向外部 URL。
+    remediation: 校验重定向目标为白名单同源地址。
+  captcha:
+    patterns:
+    - no valid captcha
+    - captcha bypass
+    url_hint:
+    - captcha
+    category: captcha
+    cwe: CWE-799
+    risk_level: medium
+    param: step
+    method: POST
+    title: 验证码绕过（信号自动确认）
+    impact: 无有效验证码仍可完成后续步骤。
+    remediation: 服务端强校验验证码，绑定会话并限制重放。

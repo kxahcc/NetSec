@@ -17,7 +17,7 @@ from typing import Any, Iterable
 from .probe_specs import CLASS_PROBE_SPECS
 
 
-_SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
+_BUILTIN_SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
     {
         "signal": "sqli",
         "patterns": (
@@ -289,6 +289,58 @@ _SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
         "remediation": "\u670d\u52a1\u7aef\u5f3a\u6821\u9a8c\u9a8c\u8bc1\u7801\uff0c\u7ed1\u5b9a\u4f1a\u8bdd\u5e76\u9650\u5236\u91cd\u653e\u3002",
     },
 )
+
+
+_DETERMINISTIC_SIGNAL_SPECS_PATH = Path("configs/deterministic-signal-specs.yaml")
+
+
+def _load_deterministic_signal_specs() -> tuple[dict[str, Any], ...]:
+    """Load generic deterministic signal specs from YAML (V2-D C1).
+
+    The YAML file is the extensible source; the hardcoded tuple above is the
+    fallback when the file is missing or malformed. Regex patterns are stored
+    as strings and compiled here, so the data file stays declarative and no
+    new code is required to add a generic signal.
+    """
+    try:
+        import yaml  # noqa: PLC0415
+
+        raw = yaml.safe_load(_DETERMINISTIC_SIGNAL_SPECS_PATH.read_text(encoding="utf-8"))
+        specs = raw.get("specs") if isinstance(raw, dict) else None
+        if not isinstance(specs, dict):
+            return _BUILTIN_SIGNAL_PATTERNS
+        out: list[dict[str, Any]] = []
+        for signal, spec in specs.items():
+            if not isinstance(spec, dict):
+                continue
+            compiled = tuple(
+                re.compile(str(pattern))
+                for pattern in (spec.get("patterns") or ())
+                if str(pattern).strip()
+            )
+            if not compiled:
+                continue
+            out.append(
+                {
+                    "signal": str(signal),
+                    "patterns": compiled,
+                    "url_hint": tuple(str(x) for x in (spec.get("url_hint") or ())),
+                    "category": str(spec.get("category") or signal),
+                    "cwe": str(spec.get("cwe") or ""),
+                    "risk_level": str(spec.get("risk_level") or "medium"),
+                    "param": str(spec.get("param") or ""),
+                    "method": str(spec.get("method") or "GET"),
+                    "title": str(spec.get("title") or signal),
+                    "impact": str(spec.get("impact") or ""),
+                    "remediation": str(spec.get("remediation") or ""),
+                }
+            )
+        return tuple(out) if out else _BUILTIN_SIGNAL_PATTERNS
+    except Exception:  # noqa: BLE001 - YAML is best-effort; fall back to builtin
+        return _BUILTIN_SIGNAL_PATTERNS
+
+
+_SIGNAL_PATTERNS = _load_deterministic_signal_specs()
 
 
 # Probe verdict contract: the host model emits VERDICT:<CLASS>_CONFIRMED after
