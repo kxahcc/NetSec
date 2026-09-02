@@ -66,6 +66,28 @@ def legal_next_phases(definitions: Mapping[str, Any], phase: str) -> tuple[str, 
     return tuple(str(item) for item in (transitions.get(phase) or ()))
 
 
+def validate_model_next(
+    proposed: str,
+    *,
+    legal_next: tuple[str, ...],
+    fallback: str,
+) -> tuple[str, str]:
+    """Validate a model-proposed next step against the legal transition set.
+
+    This is the live routing gate for semi-autonomous routing (V2-D A2/A1).
+    Returns ``(accepted, reason)``. Only legal transitions are accepted; an
+    empty or illegal proposal falls back to the deterministic route. The reason
+    is a stable audit code so the routing decision is evidence-able (V2-D E).
+    """
+    proposed = str(proposed or "").strip()
+    fallback = str(fallback or "").strip()
+    if proposed and proposed in legal_next:
+        return proposed, "legal_transition_accepted"
+    if not proposed:
+        return fallback, "empty_proposal_fallback"
+    return fallback, "illegal_transition_rejected"
+
+
 def required_depth_for(
     definitions: Mapping[str, Any],
     coverage_depth: str,

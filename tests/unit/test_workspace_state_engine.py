@@ -190,3 +190,21 @@ def test_workspace_completion_advisory_from_state_matches_event_form():
     from_events = workspace_completion_advisory("eng_1", events, DEFS)
     assert from_state == from_events
     assert from_state["ready"] is False
+
+
+def test_validate_model_next_accepts_only_legal_transitions():
+    from netsec_control_plane.workspace_state_engine import validate_model_next
+
+    legal = ("hypothesis", "validation", "reporting")
+    assert validate_model_next("validation", legal_next=legal, fallback="reporting") == (
+        "validation",
+        "legal_transition_accepted",
+    )
+    assert validate_model_next("finalize", legal_next=legal, fallback="reporting") == (
+        "reporting",
+        "illegal_transition_rejected",
+    )
+    assert validate_model_next("", legal_next=legal, fallback="reporting") == (
+        "reporting",
+        "empty_proposal_fallback",
+    )
