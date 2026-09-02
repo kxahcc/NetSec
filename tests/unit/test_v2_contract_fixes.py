@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+"""Dynamic regression tests for the V2-C-6g contract/gate fixes.
+
+These exercise the actual code paths (not just AST/compile checks) so the
+fixes are verified to behave correctly at runtime.
+"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from netsec_control_plane.runner_helpers import (  # noqa: E402
+    _FinalResponseState,
+    _final_contract_present,
+    _normalize_model_deferred_status,
+    _normalize_worker_kind_contract,
+)
+from netsec_control_plane.gate_policy import decide_host_high_risk_gate  # noqa: E402
+
+
+def _state(status: str = "completed") -> _FinalResponseState:
+    return _FinalResponseState(
+        status=status,
+        summary="",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+
+
+def test_attack_correlator_missing_paths_retries_not_degrade() -> None:
+    state = _state("completed")
+    _normalize_worker_kind_contract(
+        state,
+        worker_kind="attack_correlator",
+        parsed={"summary": "text only, no JSON"},
+        envelope={},
+        task={},
+    )
+    assert state.status == "deferred"
+    assert state.failure_attribution.get("category") == "structured_output_invalid"
+    assert "attack_paths_contract_missing" in state.failure_attribution.get("blockers", ())
+
+
+def test_attack_correlator_empty_paths_is_valid() -> None:
+    state = _state("completed")
+    _normalize_worker_kind_contract(
+        state,
+        worker_kind="attack_correlator",
+        parsed={"attack_paths": []},
+        envelope={},
+        task={},
+    )
+    assert state.status == "completed"
+    assert state.metadata.get("attack_paths_candidate") == []
+
+
+def test_safe_validation_uses_validation_results_not_web_assessment() -> None:
+    state = _state("completed")
+    _normalize_worker_kind_contract(
+        state,
+        worker_kind="safe_validation",
+        parsed={"validation_results": [{"verdict": "confirmed", "evidence_ref_ids": ["ev_1"]}]},
+        envelope={},
+        task={},
+    )
+    assert state.status == "completed"
+    assert state.metadata.get("validation_results_candidate") == [{"verdict": "confirmed", "evidence_ref_ids": ["ev_1"]}]
+
+
+def test_safe_validation_missing_results_retries() -> None:
+    state = _state("completed")
+    _normalize_worker_kind_contract(
+        state,
+        worker_kind="safe_validation",
+        parsed={"web_assessment": {"web_surface": {}}},
+        envelope={},
+        task={},
+    )
+    assert state.status == "deferred"
+    assert state.failure_attribution.get("category") == "structured_output_invalid"
+
+
+def test_final_contract_present_keys_are_consistent() -> None:
+    assert _final_contract_present({"attack_paths": []}, "attack_correlator") is True
+    assert _final_contract_present({"validation_results": []}, "safe_validation") is True
+    assert _final_contract_present({"web_assessment": {}}, "technology_waf") is True
+    assert _final_contract_present({"review_verdict": {}}, "skill_reviewer") is True
+    assert _final_contract_present({"summary": "text"}, "attack_correlator") is False
+
+
+def test_open_mode_does_not_block_deferred_operator_requests() -> None:
+    normalized = {"status": "deferred", "repair_actions": ["operator approval needed"]}
+    result = _normalize_model_deferred_status(normalized, envelope={"risk_mode": "open_mode"})
+    assert result["status"] != "blocked"
+
+
+def test_manual_review_blocks_deferred_operator_requests() -> None:
+    normalized = {"status": "deferred", "repair_actions": ["operator approval needed"]}
+    result = _normalize_model_deferred_status(normalized, envelope={"risk_mode": "manual_review"})
+    assert result["status"] == "blocked"
+    assert result["blocker"] == "waiting_operator_input"
+
+
+def test_open_mode_auto_approves_high_risk_gate() -> None:
+    decision = decide_host_high_risk_gate(
+        risk_mode="open_mode",
+        has_command_primitive_refs=False,
+        gate_approved=False,
+    )
+    assert decision.status == "completed"
+    assert "host_high_risk_action" in decision.resolved_gate_ids
+
+
+def test_manual_review_waits_for_operator_on_high_risk_gate() -> None:
+    decision = decide_host_high_risk_gate(
+        risk_mode="manual_review",
+        has_command_primitive_refs=False,
+        gate_approved=False,
+    )
+    assert decision.status == "waiting_user"
+    assert decision.requires_user_confirmation is True
