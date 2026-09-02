@@ -66,6 +66,82 @@ def legal_next_phases(definitions: Mapping[str, Any], phase: str) -> tuple[str, 
     return tuple(str(item) for item in (transitions.get(phase) or ()))
 
 
+DETERMINISTIC_CHANNEL_SOURCES = frozenset(
+    {
+        "stage1_handoff",
+        "observed_surface",
+        "module_index_enum",
+        "module_index_href",
+        "attack_channels",
+        "web_existence_refs",
+        "web_access_refs",
+    }
+)
+MODEL_CHANNEL_SOURCES = frozenset(
+    {
+        "l2_work_order",
+        "l3_candidate",
+        "model_registered",
+        "candidate_finding_refs",
+        "work_order_refs",
+        "poc_strategy_refs",
+    }
+)
+
+
+def channel_source_kind(channel: Mapping[str, Any]) -> str:
+    """Classify a channel's registration source into two layers (V2-D A0).
+
+    Deterministic channels come from enumerable sources (Stage 1 handoff,
+    observed surface, module-index enumeration); model-registered channels are
+    authored by the model (work orders, L3 candidates). A non-empty unknown
+    source defaults to model-registered so an unlabeled channel is never
+    silently treated as deterministic.
+    """
+    source = str(
+        channel.get("source")
+        or channel.get("channel_source")
+        or channel.get("seed_source")
+        or ""
+    ).strip().lower()
+    if source in DETERMINISTIC_CHANNEL_SOURCES:
+        return "deterministic"
+    if source in MODEL_CHANNEL_SOURCES:
+        return "model_registered"
+    return "model_registered" if source else "deterministic"
+
+
+def channel_registration_problems(channels: Any) -> tuple[str, ...]:
+    """A0: a model-registered channel must cite an observation or a plan.
+
+    A phantom channel (the model registers an injectable param/upload/redirect
+    with neither a bound observation evidence ref nor a validation strategy)
+    inflates coverage and must be rejected. Deterministic channels are exempt
+    because they are produced by deterministic enumeration.
+    """
+    problems: list[str] = []
+    for ch in channels if isinstance(channels, (list, tuple)) else ():
+        if not isinstance(ch, Mapping):
+            continue
+        if channel_source_kind(ch) != "model_registered":
+            continue
+        has_evidence = bool(
+            str(
+                ch.get("evidence_ref")
+                or ch.get("evidence_refs")
+                or ch.get("observation_ref")
+                or ch.get("observation_evidence_ref")
+                or ""
+            ).strip()
+        )
+        has_strategy = bool(str(ch.get("validation_strategy") or "").strip())
+        if has_evidence or has_strategy:
+            continue
+        fid = str(ch.get("finding_id") or ch.get("channel_id") or ch.get("title") or ch.get("url") or "?")
+        problems.append(f"model_channel_without_evidence_or_strategy:{fid}")
+    return tuple(dict.fromkeys(problems))
+
+
 def validate_model_next(
     proposed: str,
     *,

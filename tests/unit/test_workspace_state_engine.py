@@ -208,3 +208,26 @@ def test_validate_model_next_accepts_only_legal_transitions():
         "reporting",
         "empty_proposal_fallback",
     )
+
+
+def test_channel_source_kind_and_registration_problems():
+    from netsec_control_plane.workspace_state_engine import (
+        channel_registration_problems,
+        channel_source_kind,
+    )
+
+    assert channel_source_kind({"source": "stage1_handoff"}) == "deterministic"
+    assert channel_source_kind({"source": "module_index_enum"}) == "deterministic"
+    assert channel_source_kind({"source": "l2_work_order"}) == "model_registered"
+    assert channel_source_kind({"source": "l3_candidate"}) == "model_registered"
+    assert channel_source_kind({"source": "unknown_model_source"}) == "model_registered"
+    assert channel_source_kind({}) == "deterministic"
+
+    assert channel_registration_problems(
+        [
+            {"source": "stage1_handoff", "finding_id": "c1"},  # deterministic, exempt
+            {"source": "l2_work_order", "finding_id": "c2", "validation_strategy": "sqlmap"},  # has plan
+            {"source": "l3_candidate", "finding_id": "c3", "evidence_ref": "ev:1"},  # has evidence
+            {"source": "l3_candidate", "finding_id": "c4"},  # phantom
+        ]
+    ) == ("model_channel_without_evidence_or_strategy:c4",)
