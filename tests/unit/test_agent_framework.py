@@ -8428,6 +8428,103 @@ def test_web_verdict_minimum_effort_and_mode_change_request_are_enforced() -> No
     assert escalated["metadata"]["mode_change_request"]["target_mode"] == "manual_review"
 
 
+def test_proof_node_refutation_requires_bound_evidence() -> None:
+    """V2-D B5: a bare refuted_refs token must not close a proof-loop channel.
+
+    Refuting an attack channel in a proof node (command/l4/l5) now requires a
+    rich channel_verdicts entry with a bounded probe evidence_ref plus
+    attempted_alternatives. An evidence-less refuted verdict is rejected as a
+    fake verdict, and a bare refuted_refs token leaves the channel uncovered.
+    """
+    from netsec_control_plane.agent_worker_runner import _normalize_final_agent_response
+
+    channels = [
+        {
+            "finding_id": "candidate.sqli.1",
+            "category": "sqli",
+            "channel_type": "query_param",
+            "url": "https://app.example.test/search?q=test",
+            "param": "q",
+        },
+        {
+            "finding_id": "candidate.xss.1",
+            "category": "xss",
+            "channel_type": "form",
+            "url": "https://app.example.test/comment",
+            "param": "body",
+        },
+    ]
+    envelope = {
+        "node_id": "l4_control_validation",
+        "node_phase": "l4_control_validation",
+        "response_language": "en-US",
+        "context_refs": {"attack_channels": channels},
+    }
+    task = {"task_id": "task-l4-b5", "agent_role": "host_pentest", "worker_kind": "l4_control_validation"}
+
+    # Bare refuted_refs token leaves the xss channel uncovered.
+    bare = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "sqli proven, xss refuted",
+            "l4_control_refs": ["l4_control:sqli"],
+            "evidence_ref_ids": ["ev:sqli-feedback"],
+            "refuted_refs": ["candidate.xss.1"],
+        },
+        message={"role": "assistant", "content": "{}"},
+        envelope=envelope,
+        task=task,
+    )
+    assert bare["status"] == "deferred"
+    assert bare["blocker"] == "proof_channel_coverage_incomplete"
+    assert any("xss" in item for item in bare["failure_attribution"]["unverdict_channels"])
+
+    # Evidence-bound refuted verdict closes the xss channel.
+    covered = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "sqli proven, xss refuted with negative evidence",
+            "l4_control_refs": ["l4_control:sqli"],
+            "evidence_ref_ids": ["ev:sqli-feedback"],
+            "channel_verdicts": [
+                {
+                    "channel_finding_id": "candidate.xss.1",
+                    "verdict": "refuted",
+                    "reason": "no reflection across two probe shapes",
+                    "evidence_ref": "ev:xss-negative",
+                    "attempted_alternatives": ["curl_http_probe payload A", "nuclei_safe_templates reflection check"],
+                }
+            ],
+        },
+        message={"role": "assistant", "content": "{}"},
+        envelope=envelope,
+        task=task,
+    )
+    assert covered["status"] == "completed"
+
+    # Refuted without evidence is rejected as a fake verdict.
+    fake = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "sqli proven, xss fake refute",
+            "l4_control_refs": ["l4_control:sqli"],
+            "evidence_ref_ids": ["ev:sqli-feedback"],
+            "channel_verdicts": [
+                {"channel_finding_id": "candidate.xss.1", "verdict": "refuted", "reason": "404"}
+            ],
+        },
+        message={"role": "assistant", "content": "{}"},
+        envelope=envelope,
+        task=task,
+    )
+    assert fake["status"] == "deferred"
+    assert fake["blocker"] == "channel_verdict_minimum_effort_not_met"
+    assert any(
+        "refuted_without_evidence" in item
+        for item in fake["failure_attribution"]["channel_verdict_problems"]
+    )
+
+
 def test_observation_updates_as_list_does_not_crash_final_response_normalization() -> None:
     """The model may emit observation_updates as a list of objects instead of
     a mapping.  A strict `(parsed.get(...) or {}).get(...)` raised

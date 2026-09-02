@@ -1209,7 +1209,23 @@ def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envel
                 ],
                 "evidence_ref_ids": ["ev:<target-bound-id>"],
                 "evidence_judgements": [{"level": "command_primitive", "status": "accepted|needs_evidence"}],
+                "channel_verdicts": [
+                    {
+                        "channel_finding_id": "candidate:<id>",
+                        "verdict": "refuted|unresolved",
+                        "reason": "cite the negative result or the blocking failure",
+                        "evidence_ref": "ev:<target-bound-id> (required for refuted)",
+                        "attempted_alternatives": ["tool/params tried before this verdict (required for refuted)"],
+                        "repair_actions": ["next tool/session/method change (required for unresolved)"],
+                    }
+                ],
             },
+            "verdict_rule": (
+                "confirmed channels are declared via the proof refs + evidence_ref_ids. Every OTHER attack "
+                "channel must be closed with a channel_verdicts entry: refuted requires a bounded probe "
+                "evidence_ref AND attempted_alternatives, unresolved requires repair_actions. A bare refuted "
+                "token or an evidence-less verdict does NOT close a channel and is rejected as a fake verdict."
+            ),
             "final_response_boundary": (
                 "command_primitive_refs and evidence_ref_ids must be TOP-LEVEL keys. Every claimed "
                 "command primitive MUST carry at least one target-bound evidence_ref_ids entry "
@@ -1233,7 +1249,23 @@ def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envel
                 ],
                 "evidence_ref_ids": ["ev:<target-bound-id>"],
                 "evidence_judgements": [{"level": "l4_control", "status": "accepted|needs_evidence"}],
+                "channel_verdicts": [
+                    {
+                        "channel_finding_id": "candidate:<id>",
+                        "verdict": "refuted|unresolved",
+                        "reason": "cite the negative result or the blocking failure",
+                        "evidence_ref": "ev:<target-bound-id> (required for refuted)",
+                        "attempted_alternatives": ["tool/params tried before this verdict (required for refuted)"],
+                        "repair_actions": ["next tool/session/method change (required for unresolved)"],
+                    }
+                ],
             },
+            "verdict_rule": (
+                "confirmed channels are declared via the proof refs + evidence_ref_ids. Every OTHER attack "
+                "channel must be closed with a channel_verdicts entry: refuted requires a bounded probe "
+                "evidence_ref AND attempted_alternatives, unresolved requires repair_actions. A bare refuted "
+                "token or an evidence-less verdict does NOT close a channel and is rejected as a fake verdict."
+            ),
             "completion_standard": (
                 "Feedback-control proof means the SAME channel produced a distinguishable before/after "
                 "response (or unique canary/OOB) under two different inputs. If the first channel is not "
@@ -1269,7 +1301,23 @@ def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envel
                 ],
                 "evidence_ref_ids": ["ev:<target-bound-id>"],
                 "evidence_judgements": [{"level": "l5_impact", "status": "accepted|needs_evidence"}],
+                "channel_verdicts": [
+                    {
+                        "channel_finding_id": "candidate:<id>",
+                        "verdict": "refuted|unresolved",
+                        "reason": "cite the negative result or the blocking failure",
+                        "evidence_ref": "ev:<target-bound-id> (required for refuted)",
+                        "attempted_alternatives": ["tool/params tried before this verdict (required for refuted)"],
+                        "repair_actions": ["next tool/session/method change (required for unresolved)"],
+                    }
+                ],
             },
+            "verdict_rule": (
+                "confirmed channels are declared via the proof refs + evidence_ref_ids. Every OTHER attack "
+                "channel must be closed with a channel_verdicts entry: refuted requires a bounded probe "
+                "evidence_ref AND attempted_alternatives, unresolved requires repair_actions. A bare refuted "
+                "token or an evidence-less verdict does NOT close a channel and is rejected as a fake verdict."
+            ),
             "completion_standard": (
                 "Impact proof requires target-observable evidence, not self-report: file content readback, "
                 "command output/canary, database rows, OOB callback, or a clear before/after impact pair. "
@@ -2382,6 +2430,54 @@ def _proof_channel_normalized_token(value: str) -> str:
             t = t[len(prefix):]
             break
     return re.sub(r"-[0-9a-f]{6,}$", "", t)
+def _channel_verdict_coverage_keys(verdicts: Any) -> tuple[set[str], set[str]]:
+    """Return (refuted_keys, unresolved_keys) from evidence-bound verdicts.
+
+    A refuted verdict only covers a channel when it cites a bounded probe
+    evidence_ref and lists attempted_alternatives; an unresolved verdict only
+    counts when it carries repair_actions. Bare refuted tokens or evidence-less
+    verdicts are excluded so the model cannot silently close a channel
+    (V2-D B5 fake-verdict defense). Each set holds the raw lower-cased channel
+    id, its normalized token, and its canonical module key for matching.
+    """
+    refuted: set[str] = set()
+    unresolved: set[str] = set()
+    if not isinstance(verdicts, (list, tuple)):
+        return refuted, unresolved
+    for item in verdicts:
+        if not isinstance(item, dict):
+            continue
+        verdict = str(item.get("verdict") or item.get("status") or "").strip().lower()
+        if verdict not in {"confirmed", "refuted", "unresolved"}:
+            continue
+        cid = str(
+            item.get("channel_finding_id")
+            or item.get("channel_id")
+            or item.get("channel")
+            or item.get("finding_id")
+            or ""
+        ).strip().lower()
+        if not cid:
+            continue
+        if verdict == "refuted":
+            if not str(item.get("evidence_ref") or "").strip():
+                continue
+            alternatives = item.get("attempted_alternatives")
+            if not isinstance(alternatives, (list, tuple)) or not alternatives:
+                continue
+        elif verdict == "unresolved":
+            repairs = item.get("repair_actions")
+            if not isinstance(repairs, (list, tuple)) or not repairs:
+                continue
+        target = refuted if verdict == "refuted" else unresolved
+        target.add(cid)
+        norm = _proof_channel_normalized_token(cid)
+        if norm:
+            target.add(norm)
+        key = _proof_channel_module_key(cid)
+        if key:
+            target.add(key)
+    return refuted, unresolved
 def _proof_node_coverage_problems(
     envelope: dict[str, Any],
     parsed: dict[str, Any],
@@ -2391,9 +2487,11 @@ def _proof_node_coverage_problems(
     """Channels in the proof-loop workbench that received no verdict.
 
     A channel is covered when it is confirmed (command_primitive/l4/l5 refs,
-    matched by canonical module key), explicitly refuted (refuted_refs), or
-    downgraded with a reason (repair_actions). Missing verdicts are a coverage
-    failure so the node must retry instead of silently skipping modules."""
+    matched by canonical module key), explicitly refuted with a bounded probe
+    evidence_ref plus attempted_alternatives (a rich channel_verdicts entry),
+    or downgraded with a reason (repair_actions). A bare refuted_refs token or
+    an evidence-less verdict does NOT count as covered, so the model cannot
+    silently close a channel (V2-D B5 fake-verdict defense)."""
     channels = _envelope_attack_channels(envelope)
     if not channels:
         return []
@@ -2401,9 +2499,7 @@ def _proof_node_coverage_problems(
     for key in ("command_primitive_refs", "l4_control_refs", "l5_impact_refs"):
         for ref in _strings(structured_refs.get(key)):
             confirmed_keys.add(_proof_channel_module_key(ref))
-    refuted = _strings(parsed.get("refuted_refs") or structured_refs.get("refuted_refs"))
-    refuted_norms = {_proof_channel_normalized_token(r) for r in refuted}
-    refuted_keys = {_proof_channel_module_key(r) for r in refuted}
+    refuted_keys, _ = _channel_verdict_coverage_keys(parsed.get("channel_verdicts"))
     downgrade_blob = " ".join(str(a) for a in repair_actions).lower()
     downgrade_ok = {
         "", "config_backup", "autoindex", "missing_headers", "security_level",
@@ -2419,7 +2515,7 @@ def _proof_node_coverage_problems(
         if not key:
             continue
         norm = _proof_channel_normalized_token(fid)
-        if norm and norm in refuted_norms:
+        if norm and norm in refuted_keys:
             continue
         if key in refuted_keys:
             continue
@@ -2456,20 +2552,8 @@ def _l3_coverage_problems(
     l3_norms = {_proof_channel_normalized_token(r) for r in _strings(structured_refs.get("l3_candidate_refs"))}
     refuted = _strings(parsed.get("refuted_refs") or structured_refs.get("refuted_refs"))
     refuted_norms = {_proof_channel_normalized_token(r) for r in refuted}
-    verdict_norms: set[str] = set()
-    verdict_urls: set[str] = set()
-    verdicts = parsed.get("channel_verdicts")
-    if isinstance(verdicts, list):
-        for item in verdicts:
-            if not isinstance(item, dict):
-                continue
-            status = str(item.get("status") or "").strip().lower()
-            if status not in {"accepted", "confirmed", "refuted", "unresolved", "rejected", "needs_evidence"}:
-                continue
-            cid = str(item.get("channel") or item.get("channel_id") or item.get("finding_id") or "").strip().lower()
-            if cid:
-                verdict_norms.add(_proof_channel_normalized_token(cid))
-                verdict_urls.add(cid)
+    refuted_keys, unresolved_keys = _channel_verdict_coverage_keys(parsed.get("channel_verdicts"))
+    verdict_keys = refuted_keys | unresolved_keys
     downgrade_blob = " ".join(str(a) for a in repair_actions).lower()
     problems: list[str] = []
     for ch in channels:
@@ -2477,9 +2561,9 @@ def _l3_coverage_problems(
         title = str(ch.get("title") or "").strip().lower()
         url = str(ch.get("url") or "").strip().lower()
         norm = _proof_channel_normalized_token(fid) or _proof_channel_normalized_token(title)
-        if norm and (norm in l3_norms or norm in refuted_norms or norm in verdict_norms or norm in downgrade_blob):
+        if norm and (norm in l3_norms or norm in refuted_norms or norm in verdict_keys or norm in downgrade_blob):
             continue
-        if url and (url in verdict_urls or url in downgrade_blob):
+        if url and (url in verdict_keys or url in downgrade_blob):
             continue
         problems.append(fid or title or url or norm or "?")
     return problems
@@ -3179,6 +3263,47 @@ def _normalize_node_contract(
             }
             state.repair_actions = list(_dedupe_strings((*state.repair_actions, repair_action)))
             state.blocker = state.blocker or missing_blocker
+        if state.status == "completed":
+            verdict_entries = parsed.get("channel_verdicts")
+            verdict_problems = _channel_verdict_minimum_effort_problems(
+                [
+                    item
+                    for item in (verdict_entries if isinstance(verdict_entries, list) else [])
+                    if isinstance(item, dict)
+                    and str(item.get("verdict") or item.get("status") or "").strip().lower()
+                    in {"refuted", "unresolved"}
+                ]
+            )
+            if verdict_problems:
+                state.status = "deferred"
+                state.summary = _localized(
+                    envelope,
+                    "Host 证明节点 refuted 缺少探测证据/替代尝试，或 unresolved 缺少修复动作。",
+                    "Host proof node has refuted verdicts without probe evidence/alternatives, or unresolved verdicts without repair_actions.",
+                )
+                state.next_action = _localized(
+                    envelope,
+                    "refuted 必须 cite 有界探测工具证据 + attempted_alternatives；unresolved 必须带 repair_actions。",
+                    "refuted must cite a bounded probe tool evidence_ref plus attempted_alternatives; unresolved must carry repair_actions.",
+                )
+                state.failure_attribution = {
+                    **state.failure_attribution,
+                    "category": state.failure_attribution.get("category") or "structured_output_invalid",
+                    "blockers": _dedupe_strings(
+                        (*_strings(state.failure_attribution.get("blockers")), "channel_verdict_minimum_effort_not_met")
+                    ),
+                    "channel_verdict_problems": [f"{code}: {detail}" for code, detail in verdict_problems[:6]],
+                }
+                state.repair_actions = list(
+                    _dedupe_strings(
+                        (
+                            *state.repair_actions,
+                            "attach_bounded_probe_evidence_and_alternatives_before_refuting",
+                            "attach_repair_actions_to_unresolved_verdicts",
+                        )
+                    )
+                )
+                state.blocker = state.blocker or "channel_verdict_minimum_effort_not_met"
         if state.status == "completed":
             coverage_problems = _proof_node_coverage_problems(envelope, parsed, structured_refs, state.repair_actions)
             if coverage_problems:
