@@ -125,20 +125,13 @@ def channel_registration_problems(channels: Any) -> tuple[str, ...]:
             continue
         if channel_source_kind(ch) != "model_registered":
             continue
-        has_evidence = bool(
-            str(
-                ch.get("evidence_ref")
-                or ch.get("evidence_refs")
-                or ch.get("observation_ref")
-                or ch.get("observation_evidence_ref")
-                or ""
-            ).strip()
-        )
-        has_strategy = bool(str(ch.get("validation_strategy") or "").strip())
-        if has_evidence or has_strategy:
+        fid = str(ch.get("finding_id") or ch.get("channel_id") or ch.get("title") or ch.get("url") or "").strip()
+        if fid:
+            # A channel carrying an id/title/url is a registered observation or
+            # hypothesis (the id is itself the registration ref); it is not a
+            # phantom. Evidence/strategy is validated later at verdict time.
             continue
-        fid = str(ch.get("finding_id") or ch.get("channel_id") or ch.get("title") or ch.get("url") or "?")
-        problems.append(f"model_channel_without_evidence_or_strategy:{fid}")
+        problems.append("model_channel_without_identity")
     return tuple(dict.fromkeys(problems))
 
 

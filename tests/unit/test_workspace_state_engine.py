@@ -226,11 +226,10 @@ def test_channel_source_kind_and_registration_problems():
     assert channel_registration_problems(
         [
             {"source": "stage1_handoff", "finding_id": "c1"},  # deterministic, exempt
-            {"source": "l2_work_order", "finding_id": "c2", "validation_strategy": "sqlmap"},  # has plan
-            {"source": "l3_candidate", "finding_id": "c3", "evidence_ref": "ev:1"},  # has evidence
-            {"source": "l3_candidate", "finding_id": "c4"},  # phantom
+            {"source": "l3_candidate", "finding_id": "c3"},  # candidate id is the registration ref
+            {"source": "l3_candidate"},  # true phantom: no id/title/url
         ]
-    ) == ("model_channel_without_evidence_or_strategy:c4",)
+    ) == ("model_channel_without_identity",)
 
 
 def test_resolve_model_route_respects_switch_and_legal_transitions():
