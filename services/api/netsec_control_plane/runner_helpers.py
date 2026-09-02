@@ -2571,7 +2571,9 @@ def _normalize_model_deferred_status(
             "ask the user",
         )
     )
-    if wants_operator:
+    risk_mode = str((envelope or {}).get("risk_mode") or "").strip().lower()
+    open_autonomous = risk_mode in {"open_mode", "lab_expansive"}
+    if wants_operator and not open_autonomous:
         normalized["status"] = "blocked"
         normalized["blocker"] = "waiting_operator_input"
         normalized["failure_attribution"] = {
