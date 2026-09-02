@@ -13798,7 +13798,7 @@ def _evaluate_host_stage_node(
                     "recorded for the report instead of looping back to L4/L5."
                 ),
                 next_action="Route to Host report/recovery and record unresolved coverage in the report.",
-                blockers=(),
+                blockers=("repair_budget_exhausted",),
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "repair_budget_exhausted": True, "evidence_judge_visits": judge_visits},
                 metadata={
