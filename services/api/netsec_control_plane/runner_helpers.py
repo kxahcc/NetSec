@@ -2800,7 +2800,7 @@ def _normalize_worker_kind_contract(
             )
             state.metadata["ownership_conclusions_degraded"] = True
             state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_ownership_conclusions_if_more_evidence")))
-    elif worker_kind in {"web_surface", "technology_waf", "safe_validation"}:
+    elif worker_kind in {"web_surface", "technology_waf"}:
         assessment = parsed.get("web_assessment") if isinstance(parsed.get("web_assessment"), dict) else None
         if assessment:
             state.metadata["web_assessment_candidate"] = redact_secrets(assessment)
@@ -2823,6 +2823,34 @@ def _normalize_worker_kind_contract(
             )
             state.metadata["web_assessment_degraded"] = True
             state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_web_assessment_if_more_evidence")))
+    elif worker_kind == "safe_validation":
+        results = parsed.get("validation_results") if isinstance(parsed.get("validation_results"), list) else None
+        if isinstance(results, list):
+            state.metadata["validation_results_candidate"] = redact_secrets(results)
+        elif state.status == "completed":
+            # safe_validation's contract is validation_results, not
+            # web_assessment. A missing validation_results list is a
+            # structured-output failure, so retry repair-only instead of
+            # silently closing the channel with no verdict.
+            state.status = "deferred"
+            state.summary = _localized(
+                envelope,
+                "Safe Validation 未返回结构化的 validation_results 契约，将自动重试。",
+                "Safe Validation did not return the structured validation_results contract; retrying automatically.",
+            )
+            state.next_action = _localized(
+                envelope,
+                "请仅输出 validation_results JSON 契约（verdict/evidence_ref_ids）。",
+                "Emit only the validation_results JSON contract (verdict/evidence_ref_ids).",
+            )
+            state.blocker = state.blocker or "validation_results_contract_missing"
+            state.failure_attribution = {
+                **state.failure_attribution,
+                "category": state.failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings((*_strings(state.failure_attribution.get("blockers")), state.blocker)),
+            }
+            state.metadata["validation_results_degraded"] = True
+            state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_validation_results")))
     elif worker_kind == "attack_correlator":
         paths = parsed.get("attack_paths") if isinstance(parsed.get("attack_paths"), list) else None
         if isinstance(paths, list):
