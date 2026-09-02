@@ -164,6 +164,30 @@ def validate_model_next(
     return fallback, "illegal_transition_rejected"
 
 
+def resolve_model_route(
+    *,
+    model_routing_enabled: bool,
+    deterministic_next: str,
+    legal_next: tuple[str, ...],
+    model_proposal: str = "",
+) -> tuple[str, str]:
+    """Resolve a routing decision for semi-autonomous routing (V2-D A1).
+
+    When model routing is disabled (the default), the deterministic route is
+    returned unchanged, so the mechanism has zero effect. When enabled, a
+    non-empty model proposal is validated against the legal transitions and
+    accepted only if legal; otherwise the deterministic route is the fallback.
+    Returns ``(next, reason)``.
+    """
+    if not model_routing_enabled:
+        return deterministic_next, "deterministic_routing"
+    return validate_model_next(
+        model_proposal,
+        legal_next=legal_next,
+        fallback=deterministic_next,
+    )
+
+
 def required_depth_for(
     definitions: Mapping[str, Any],
     coverage_depth: str,

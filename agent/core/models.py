@@ -28,6 +28,7 @@ class RunConfig:
     require_human_gate_for: tuple[str, ...] = ()
     subagent_fanout_min_channels: int = 2
     subagent_fanout_max_groups: int = 4
+    model_routing: bool = False
     max_llm_turns: int = 16
     context_token_budget: int = 131072
     transcript_compaction_message_threshold: int = 48

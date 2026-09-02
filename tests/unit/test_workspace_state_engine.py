@@ -231,3 +231,32 @@ def test_channel_source_kind_and_registration_problems():
             {"source": "l3_candidate", "finding_id": "c4"},  # phantom
         ]
     ) == ("model_channel_without_evidence_or_strategy:c4",)
+
+
+def test_resolve_model_route_respects_switch_and_legal_transitions():
+    from netsec_control_plane.workspace_state_engine import resolve_model_route
+
+    legal = ("hypothesis", "validation", "reporting")
+    # Switch off (default): deterministic route always wins, proposal ignored.
+    assert resolve_model_route(
+        model_routing_enabled=False,
+        deterministic_next="reporting",
+        legal_next=legal,
+        model_proposal="validation",
+    ) == ("reporting", "deterministic_routing")
+
+    # Switch on: legal proposal accepted.
+    assert resolve_model_route(
+        model_routing_enabled=True,
+        deterministic_next="reporting",
+        legal_next=legal,
+        model_proposal="validation",
+    ) == ("validation", "legal_transition_accepted")
+
+    # Switch on: illegal proposal falls back to deterministic.
+    assert resolve_model_route(
+        model_routing_enabled=True,
+        deterministic_next="reporting",
+        legal_next=legal,
+        model_proposal="finalize",
+    ) == ("reporting", "illegal_transition_rejected")
