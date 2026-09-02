@@ -2828,21 +2828,28 @@ def _normalize_worker_kind_contract(
         if isinstance(paths, list):
             state.metadata["attack_paths_candidate"] = redact_secrets(paths)
         elif state.status == "completed":
-            # Attack correlation is an enrichment lane, not a Stage 1 gate.
-            # A missing attack_paths contract must degrade to an empty
-            # hypothesis set with a warning instead of deferring and burning
-            # contract retries that replay the whole probe loop.
-            state.status = "completed"
+            # A missing attack_paths JSON contract is a structured-output
+            # failure, not a legitimate empty result. _contract_retry_plan
+            # re-claims the task repair-only (no probe replay) so the model
+            # re-emits the JSON contract instead of silently producing zero
+            # attack paths and shrinking Stage-1 coverage.
+            state.status = "deferred"
             state.summary = _localized(
                 envelope,
-                "Attack Correlator 未返回 attack_paths；已降级为空攻击链假设，不阻塞 Stage 1 交接。",
-                "Attack Correlator returned no attack_paths; degraded to an empty hypothesis set without blocking Stage 1 handoff.",
+                "Attack Correlator 未返回结构化的 attack_paths 契约，将自动重试。",
+                "Attack Correlator did not return the structured attack_paths contract; retrying automatically.",
             )
             state.next_action = _localized(
                 envelope,
-                "后续节点可在新增证据后重新生成攻击链假设。",
-                "Later nodes may regenerate attack-chain hypotheses after new evidence arrives.",
+                "请仅输出 attack_paths JSON 契约（path_id/title/chain/validation_sequence）。",
+                "Emit only the attack_paths JSON contract (path_id/title/chain/validation_sequence).",
             )
+            state.blocker = state.blocker or "attack_paths_contract_missing"
+            state.failure_attribution = {
+                **state.failure_attribution,
+                "category": state.failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings((*_strings(state.failure_attribution.get("blockers")), state.blocker)),
+            }
             state.metadata["attack_paths_degraded"] = True
             state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_attack_paths")))
     elif worker_kind == "evidence_judge":
