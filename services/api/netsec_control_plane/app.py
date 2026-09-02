@@ -1358,7 +1358,7 @@ def _live_report_cached(
 ) -> EngagementReportResponse:
     now = time.monotonic()
     cached = _live_report_cache.get(cache_key)
-    if cached is not None and cached[1] == signature and now - cached[0] <= 10.0:
+    if cached is not None and cached[1] == signature and now - cached[0] <= 300.0:
         return cached[2]
     report = builder()
     _live_report_cache[cache_key] = (now, signature, report)
