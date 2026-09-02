@@ -8602,6 +8602,36 @@ def test_host_report_recovery_completion_gate_blocks_incomplete_coverage() -> No
     assert result is None
 
 
+def test_run_report_writer_completion_gate_blocks_incomplete_coverage() -> None:
+    """V2-D B2: top-level report finalize is gated by the completion invariant.
+
+    A normal Host-completion (all runs completed/succeeded) must not finalize
+    the report while the projected WorkspaceState still has non-terminal
+    channels, unless the evidence judge repair budget is exhausted.
+    """
+    from types import SimpleNamespace
+
+    from netsec_control_plane.app import _run_report_writer
+
+    host_run = SimpleNamespace(status="completed")
+    events = [
+        {
+            "event_type": "agent_runtime.host_stage_node_executed",
+            "payload": {"attack_channels": [{"finding_id": "candidate.sqli.1", "category": "sqli"}]},
+        }
+    ]
+    runtime = SimpleNamespace(
+        active_store=SimpleNamespace(
+            list_host_runs=lambda eng: [host_run],
+            list_events=lambda eng: list(events),
+        )
+    )
+    result = _run_report_writer("eng-gate-b2", runtime=runtime)
+    assert result["status"] == "deferred"
+    assert result["reason"] == "completion_invariant_not_met"
+    assert result["blockers"]
+
+
 def test_observation_updates_as_list_does_not_crash_final_response_normalization() -> None:
     """The model may emit observation_updates as a list of objects instead of
     a mapping.  A strict `(parsed.get(...) or {}).get(...)` raised

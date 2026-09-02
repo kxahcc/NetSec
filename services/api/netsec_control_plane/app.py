@@ -10257,6 +10257,43 @@ def _report_writer_dossier(
 def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenerate: bool = False, runtime) -> dict[str, Any]:
     """Run the report-writing stage: LLM generates mature Chinese reports
     from the evidence dossier, validated and persisted as drafts."""
+    # V2-D B2: the top-level report finalize is gated by the completion
+    # invariant. Only the normal Host-completion path is gated; aborted
+    # (failed/cancelled) or ASM-only engagements still report what they have.
+    host_runs = runtime.active_store.list_host_runs(engagement_id)
+    normal_terminal = bool(host_runs) and all(
+        str(getattr(run, "status", "") or "").lower() in {"completed", "succeeded"}
+        for run in host_runs
+    )
+    if normal_terminal:
+        try:
+            from .workspace_state_engine import load_definitions, workspace_completion_advisory
+
+            events = runtime.active_store.list_events(engagement_id)
+            event_dicts: list[dict[str, Any]] = []
+            for event in events:
+                if hasattr(event, "model_dump"):
+                    event_dicts.append(event.model_dump(mode="json"))
+                elif isinstance(event, dict):
+                    event_dicts.append(dict(event))
+            advisory = workspace_completion_advisory(engagement_id, event_dicts, load_definitions())
+            if not advisory["ready"]:
+                judge_visits = sum(
+                    1
+                    for event in event_dicts
+                    if str(event.get("event_type") or "") == "agent_runtime.host_stage_node_executed"
+                    and isinstance(event.get("payload"), dict)
+                    and str(event.get("payload", {}).get("node_id") or "") == "host_evidence_judge"
+                )
+                if judge_visits < 3:
+                    return {
+                        "status": "deferred",
+                        "engagement_id": engagement_id,
+                        "reason": "completion_invariant_not_met",
+                        "blockers": [str(item.get("channel_id") or "") for item in advisory["blockers"][:20]],
+                    }
+        except Exception:  # noqa: BLE001 - projection failure must not block reporting.
+            pass
     if not regenerate:
         existing = runtime.active_store.list_events(engagement_id)
         if any(
