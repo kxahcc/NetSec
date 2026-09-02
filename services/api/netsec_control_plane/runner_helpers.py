@@ -3508,6 +3508,11 @@ def _normalize_final_agent_response(
         )
     if isinstance(parsed.get("hypotheses"), list):
         metadata["agent_hypotheses"] = redact_secrets(parsed["hypotheses"])
+    # V2-D A1: capture the model's proposed next step so the semi-autonomous
+    # routing gate can validate it against legal transitions when enabled.
+    model_next_proposal = str(parsed.get("model_next_proposal") or parsed.get("next_phase_hint") or "").strip()
+    if model_next_proposal:
+        metadata["model_next_proposal"] = model_next_proposal
     worker_kind = str(task.get("worker_kind") or "")
     skill_refs = _strings(
         (envelope.get("context_refs") or {}).get("skill_refs")
