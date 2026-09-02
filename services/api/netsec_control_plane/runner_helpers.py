@@ -3972,7 +3972,7 @@ def _final_contract_present(parsed: dict[str, Any], worker_kind: str) -> bool:
         "passive_recon": lambda p: isinstance(p.get("asset_discoveries"), list),
         "dns_ownership": lambda p: isinstance(p.get("ownership_conclusions"), list),
         "web_surface": lambda p: isinstance(p.get("web_assessment"), dict),
-        "technology_waf": lambda p: isinstance(p.get("technology_assessment"), dict),
+        "technology_waf": lambda p: isinstance(p.get("web_assessment"), dict),
         "safe_validation": lambda p: isinstance(p.get("validation_results"), list),
         "attack_correlator": lambda p: isinstance(p.get("attack_paths"), list),
         "evidence_judge": lambda p: isinstance(p.get("evidence_judgements"), list),
