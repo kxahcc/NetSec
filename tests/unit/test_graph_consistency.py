@@ -41,3 +41,26 @@ def test_host_spec_matches_compiled_graph():
         raise
     spec = build_host_pentest_graph_spec()
     assert compare_spec_to_compiled(spec, compiled) == ()
+
+
+def test_top_level_legal_transitions_derived_from_spec():
+    from netsec_agent_framework.graph_semantics import legal_next_node_ids, legal_transition_map
+
+    spec = build_netsec_v2_graph_spec()
+    assert legal_next_node_ids(spec, "operator_intake") == ("scope_confirmation",)
+    assert legal_next_node_ids(spec, "scope_confirmation") == (
+        "web_asset_discovery",
+        "target_selection",
+        "report_recovery",
+    )
+    assert legal_next_node_ids(spec, "evidence_judge") == (
+        "host_pentest",
+        "skill_distiller",
+        "report_recovery",
+    )
+    assert legal_next_node_ids(spec, "report_recovery") == ()
+
+    node_ids = {str(node.node_id or "").strip() for node in spec.nodes if str(node.node_id or "").strip()}
+    transitions = legal_transition_map(spec)
+    assert set(transitions) == node_ids
+    assert all(isinstance(value, tuple) for value in transitions.values())

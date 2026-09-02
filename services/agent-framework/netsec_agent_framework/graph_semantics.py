@@ -2,8 +2,40 @@ from __future__ import annotations
 
 from typing import Any
 
-from .models import AgentGraphNode
+from .models import AgentGraphNode, AgentGraphSpec
 from .state import AgentFrameworkHumanInterrupt, NetSecAgentGlobalState, default_human_interrupts
+
+
+def legal_next_node_ids(spec: AgentGraphSpec, node_id: str) -> tuple[str, ...]:
+    """Legal successor node ids for a top-level node (V2-D A3).
+
+    Derived from the graph spec edges, which are the single source of truth for
+    the product graph contract (C-6a). ``END`` is the terminal target, not a
+    node, so it is excluded. Preserves edge declaration order.
+    """
+    source = str(node_id or "").strip()
+    out: list[str] = []
+    for edge in spec.edges:
+        if str(edge.source or "").strip() != source:
+            continue
+        target = str(edge.target or "").strip()
+        if target and target != "END" and target not in out:
+            out.append(target)
+    return tuple(out)
+
+
+def legal_transition_map(spec: AgentGraphSpec) -> dict[str, tuple[str, ...]]:
+    """Top-level node -> legal successor nodes map (V2-D A3).
+
+    Every non-terminal node declares its legal transitions; terminal nodes map
+    to an empty tuple. Used to validate model-proposed next steps before they
+    are applied (A1/A2).
+    """
+    return {
+        str(node.node_id or "").strip(): legal_next_node_ids(spec, str(node.node_id or "").strip())
+        for node in spec.nodes
+        if str(node.node_id or "").strip()
+    }
 
 
 def build_node_patch(node: AgentGraphNode, state: NetSecAgentGlobalState) -> dict[str, Any]:
