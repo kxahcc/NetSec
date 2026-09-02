@@ -10395,7 +10395,7 @@ def _purge_engagement_checkpoints(engagement_id: str, checkpoint_uri: str) -> di
             thread_rows = conn.execute(
                 text(
                     "SELECT DISTINCT thread_id FROM checkpoints "
-                    "WHERE checkpoint LIKE :like OR thread_id IN :ids"
+                    "WHERE checkpoint::text LIKE :like OR thread_id IN :ids"
                 ).bindparams(
                     bindparam("like", value=f"%{engagement_id}%"),
                     bindparam("ids", value=list(derived_thread_ids), expanding=True),
