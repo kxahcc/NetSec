@@ -94,7 +94,7 @@ system_defaults:
     secure: true
 
 run:
-  mode: manual_review
+  mode: open_mode
   output_dir: artifacts/runs
   max_llm_turns: 16
   context_token_budget: 131072
