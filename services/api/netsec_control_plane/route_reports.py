@@ -43,6 +43,7 @@ def register_reports_routes(
         return _report_lifecycle_projection(
             engagement_id=engagement_id,
             document_id=report_document_id(engagement_id, response_language=response_language, report_kind=kind),
+            active_store=active_store,
         )
     @app.post("/engagements/{engagement_id}/reports:draft", response_model=EngagementReportResponse)
     def create_engagement_report_draft(

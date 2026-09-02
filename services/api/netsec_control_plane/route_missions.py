@@ -212,6 +212,7 @@ def register_missions_routes(
                 normalize_response_language(language),
                 report_kind=kind,
             ),
+            active_store=active_store,
         )
     @app.post("/missions/{mission_id}/reports:draft", response_model=EngagementReportResponse)
     def create_mission_report_draft(

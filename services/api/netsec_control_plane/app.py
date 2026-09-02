@@ -4037,7 +4037,8 @@ def _append_report_lifecycle_event(
     report: EngagementReportResponse,
     *,
     actor_id: str,
-    note: str = "", active_store = "",
+    note: str = "",
+    active_store,
 ) -> AgentEvent:
     lifecycle = report_lifecycle_revision(report)
     return active_store.append_event(
@@ -4068,7 +4069,8 @@ def _host_stage_node_execution(
     artifact_refs: tuple[str, ...] = (),
     metrics: dict[str, int | float | str | bool] | None = None,
     metadata: dict[str, Any] | None = None,
-    extra_events: tuple[AgentEvent, ...], active_store = (),
+    extra_events: tuple[AgentEvent, ...] = (),
+    active_store,
 ) -> AgentRuntimeDispatchExecution:
     host_run = active_store.get_host_run(engagement_id, run_id)
     event = active_store.append_event(
@@ -4302,7 +4304,8 @@ def _report_lifecycle_projection(
     engagement_id: str,
     mission_id: str = "",
     conversation_id: str = "",
-    document_id: str, active_store = "",
+    document_id: str,
+    active_store,
 ) -> ReportLifecycleListResponse:
     return project_report_lifecycle(
         active_store.list_events(engagement_id),
