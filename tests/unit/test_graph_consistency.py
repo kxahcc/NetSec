@@ -119,3 +119,29 @@ def test_minimal_true_fanout_executes_both_targets():
     )
     compiled.invoke({"current_node": ""})
     assert "b" in executed and "c" in executed
+
+
+def test_route_predicate_evidence_grounds_conditions():
+    from netsec_agent_framework.host_stage_graph import route_predicate_evidence
+
+    matched, evidence = route_predicate_evidence(
+        {"l3_candidate_refs": ["candidate:sqli"], "poc_strategy_refs": ["poc:1"]},
+        "l3_candidate_ready",
+    )
+    assert matched is True
+    assert evidence == ("candidate:sqli", "poc:1")
+
+    matched, evidence = route_predicate_evidence(
+        {"evidence_refs": ["ev:1"], "web_access_refs": []},
+        "candidate_validated",
+    )
+    assert matched is True
+    assert evidence == ("ev:1",)
+
+    matched, evidence = route_predicate_evidence({}, "web_attack_channels_present")
+    assert matched is False
+    assert evidence == ()
+
+    matched, evidence = route_predicate_evidence({}, "unknown_condition")
+    assert matched is False
+    assert evidence == ()

@@ -577,6 +577,41 @@ def _default_host_handler(node_id: str) -> HostNodeHandler:
     return handler
 
 
+_ROUTE_EVIDENCE_KEYS: dict[str, tuple[str, ...]] = {
+    # Evidence-grounded migration predicates (V2-D E1). Each condition maps to
+    # the state keys whose non-empty refs ground the routing decision.
+    "web_attack_channels_present": ("attack_channels",),
+    "work_orders_ready": ("work_order_refs", "attack_channels"),
+    "existence_refs_ready": ("web_existence_refs", "work_order_refs"),
+    "candidate_validated": ("l3_candidate_refs", "web_access_refs", "evidence_refs"),
+    "hypotheses_ready": ("hypothesis_refs",),
+    "l3_candidate_ready": ("l3_candidate_refs", "poc_strategy_refs", "evidence_refs"),
+    "command_primitive_verified_and_l4_enabled": ("command_primitive_refs",),
+    "l4_verified_and_l5_enabled": ("l4_control_refs",),
+}
+
+
+def route_predicate_evidence(
+    state: HostPentestLangGraphState,
+    condition: str,
+) -> tuple[bool, tuple[str, ...]]:
+    """Return ``(matched, grounding_evidence)`` for a route condition.
+
+    The route decision is evidence-grounded: ``matched`` is true only when at
+    least one backing evidence key is non-empty, and the returned refs are the
+    target-bound evidence that justifies the route (enumerable, auditable and
+    unit-testable). Unknown conditions return ``(False, ())``.
+    """
+    keys = _ROUTE_EVIDENCE_KEYS.get(str(condition or "").strip(), ())
+    evidence = tuple(
+        str(ref)
+        for key in keys
+        for ref in (state.get(key) or ())
+        if str(ref)
+    )
+    return (bool(evidence), evidence)
+
+
 def _route_after_bootstrap(state: HostPentestLangGraphState) -> str:
     return "web_attack_channels_present" if state.get("attack_channels") else "no_web_attack_channels"
 

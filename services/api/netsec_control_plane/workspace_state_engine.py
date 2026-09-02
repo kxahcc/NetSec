@@ -469,11 +469,12 @@ def workspace_completion_advisory(
     events: Sequence[Mapping[str, Any]],
     definitions: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Return a read-only completion/coverage view for the legacy graph.
+    """Return the completion/coverage view for the legacy graph.
 
-    This is the C-2c adapter entry point: legacy nodes can consult it before
-    entering ``host_report_recovery``/finalize, without a second runner and
-    without making ``WorkspaceState`` the recovery source.
+    This is the C-2c adapter entry point and is the live finalize hard-gate
+    (V2-D B1/B2): the legacy terminal nodes use it to block finalize when the
+    completion invariant is unsatisfied. It is a projection/check, not a second
+    runner, and does not make ``WorkspaceState`` the recovery source.
     """
     state = build_workspace_state_from_events(engagement_id, events)
     return workspace_completion_advisory_from_state(state, definitions)
