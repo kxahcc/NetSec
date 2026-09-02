@@ -544,3 +544,15 @@ def test_httpx_html_response_at_root_is_not_api_endpoint() -> None:
     stdout = '{"url":"http://target:9090/","status_code":200,"content_type":"text/html","title":"Welcome","tech":[]}\n'
     result = parse_httpx_jsonl(stdout)
     assert "http://target:9090/" not in result.web_surface.api_endpoints
+
+
+def test_httpx_jsonl_parser_promotes_deterministic_http_findings() -> None:
+    parsed = parse_httpx_jsonl(
+        '{"url":"https://app.example.test","status_code":200,"webserver":"Apache/2.4.25",'
+        '"waf":"AWS WAF",'
+        '"header":{"server":"Apache/2.4.25","strict-transport-security":"max-age=31536000"}}\n'
+    )
+    categories = {finding.category for finding in parsed.candidate_findings}
+    assert "technology-disclosure" in categories
+    assert "waf-detected" in categories
+    assert parsed.web_surface.security_headers.get("strict-transport-security") == "max-age=31536000"

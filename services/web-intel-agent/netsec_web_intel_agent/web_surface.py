@@ -1218,6 +1218,7 @@ def parse_httpx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
     technologies: list[str] = []
     cdn_values: list[str] = []
     waf_values: list[str] = []
+    security_headers: dict[str, str] = {}
     services: list[str] = []
     service_observations: list[WebServiceObservation] = []
     relation_hints: list[WebSurfaceRelationHint] = []
@@ -1279,6 +1280,22 @@ def parse_httpx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
                         classification=classification,
                     )
                 )
+                doc_webserver = _coerce_str(document.get("webserver"))
+                doc_waf = ", ".join(
+                    _extract_named_values(document, ("waf", "waf_name", "waf_provider", "firewall"))
+                )
+                doc_headers = _security_headers_from_httpx(document)
+                if doc_headers:
+                    security_headers.update(doc_headers)
+                findings.extend(
+                    _deterministic_http_findings(
+                        source_tool="httpx",
+                        url=discovered_url,
+                        webserver=doc_webserver,
+                        waf=doc_waf,
+                        security_headers=doc_headers,
+                    )
+                )
         tech_values = document.get("tech")
         if isinstance(tech_values, list):
             technologies.extend(str(item) for item in tech_values if str(item).strip())
@@ -1335,6 +1352,7 @@ def parse_httpx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
             login_interfaces=tuple(_dedupe(login_interfaces)),
             exposure_signals=tuple(_dedupe(exposure_signals)),
             technologies=tuple(_dedupe(technologies)),
+            security_headers=dict(security_headers),
             waf=", ".join(_dedupe(waf_values)) or None,
             cdn=", ".join(_dedupe(cdn_values)) or None,
             services=tuple(_dedupe(services)),
@@ -2328,6 +2346,67 @@ def _candidate_finding(
         severity_signal=severity,
         stage_cap="l3_candidate",
     )
+
+
+_MISSING_SECURITY_HEADER_KEYS = (
+    "strict-transport-security",
+    "content-security-policy",
+    "x-frame-options",
+    "x-content-type-options",
+)
+
+
+def _security_headers_from_httpx(document: dict[str, Any]) -> dict[str, str]:
+    """Extract the security-relevant response headers from one httpx JSONL doc."""
+    header = document.get("header") if isinstance(document, dict) else None
+    if not isinstance(header, dict):
+        return {}
+    out: dict[str, str] = {}
+    for key in _MISSING_SECURITY_HEADER_KEYS:
+        value = header.get(key)
+        if isinstance(value, str) and value.strip():
+            out[key] = value.strip()
+    return out
+
+
+def _deterministic_http_findings(
+    *,
+    source_tool: str,
+    url: str,
+    webserver: str,
+    waf: str,
+    security_headers: Mapping[str, str],
+) -> tuple[CandidateFinding, ...]:
+    """Deterministic coverage-floor findings from httpx fingerprint/headers.
+
+    Version disclosure, WAF presence and missing security headers must not
+    depend on the LLM; they are produced deterministically from the probe
+    output (V2-D C2 fixes technology_waf/web_surface finding regression).
+    """
+    findings: list[CandidateFinding] = []
+    if webserver:
+        findings.append(
+            _candidate_finding(
+                source_tool=source_tool,
+                url=url,
+                category="technology-disclosure",
+                title=f"Web server disclosure: {webserver}",
+                severity="info",
+            )
+        )
+    if waf:
+        findings.append(
+            _candidate_finding(
+                source_tool=source_tool,
+                url=url,
+                category="waf-detected",
+                title=f"WAF/CDN detected: {waf}",
+                severity="info",
+            )
+        )
+    # Missing security headers are left to the nuclei_safe detector so the
+    # deterministic httpx pass does not duplicate that finding when both run.
+    return tuple(findings)
 
 
 def _dedupe_candidate_family_tuples(values: Iterable[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
