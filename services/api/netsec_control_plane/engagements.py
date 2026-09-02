@@ -22,7 +22,7 @@ class EngagementCreateRequest(BaseModel):
     cidrs: tuple[str, ...] = Field(default_factory=tuple)
     asns: tuple[str, ...] = Field(default_factory=tuple)
     denied_patterns: tuple[str, ...] = Field(default_factory=tuple)
-    risk_mode: RiskMode = RiskMode.MANUAL_REVIEW
+    risk_mode: RiskMode = RiskMode.OPEN_MODE
     quotas: LayeredQuotas = Field(default_factory=LayeredQuotas)
     proof_channels: tuple[str, ...] = Field(default_factory=tuple)
     benchmark_mode: bool = False

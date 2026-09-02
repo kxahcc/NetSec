@@ -43,7 +43,7 @@ export function useConsoleLocalState({
     explicitTargets: [] as string[],
     engagementId: "",
     preferredStartPhase: "auto",
-    riskMode: "manual_review",
+    riskMode: "open_mode",
     autonomyMode: "auto",
     skillMode: "auto",
     knowledgeEnabled: true,
@@ -57,7 +57,7 @@ export function useConsoleLocalState({
     rootDomains: "",
     cidrs: "",
     asns: "",
-    riskMode: "manual_review",
+    riskMode: "open_mode",
   });
   const [quotaForm, setQuotaForm] = useState<{ quotas: Record<keyof LayeredQuotas, string>; reason: string }>({
     quotas: quotaFormFrom(DEFAULT_QUOTAS),
