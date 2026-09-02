@@ -3977,7 +3977,7 @@ def _final_contract_present(parsed: dict[str, Any], worker_kind: str) -> bool:
         "attack_correlator": lambda p: isinstance(p.get("attack_paths"), list),
         "evidence_judge": lambda p: isinstance(p.get("evidence_judgements"), list),
         "skill_distiller": lambda p: isinstance(p.get("skill_draft"), dict),
-        "skill_reviewer": lambda p: isinstance(p.get("skill_review"), dict),
+        "skill_reviewer": lambda p: isinstance(p.get("review_verdict"), dict),
         "knowledge_retriever": lambda p: isinstance(p.get("knowledge_results"), list),
     }
     checker = checks.get(str(worker_kind or ""))
