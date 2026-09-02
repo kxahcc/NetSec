@@ -710,6 +710,13 @@ _EVIDENCE_LEGAL_NEXT = (
 
 
 def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
+    # B4 escape hatch: once the judge repair budget is exhausted, the judge is
+    # a terminal pass-through to report/recovery. The blockers list is
+    # append-only, so a clean blockers=() emit does not clear prior repair
+    # blockers; the explicit flag is the reliable terminal signal.
+    metadata = state.get("metadata") or {}
+    if metadata.get("repair_budget_exhausted"):
+        return "evidence_accepted_or_blocked"
     blockers = tuple(str(item) for item in state.get("blockers") or [])
     if not blockers:
         deterministic = "evidence_accepted_or_blocked"

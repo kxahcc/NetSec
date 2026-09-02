@@ -199,3 +199,14 @@ def test_target_selection_routes_on_selected_targets_not_host_runs():
     assert _route_after_target_selection({"selected_target_ids": ["asset:1"]}) == "targets_selected_and_handoffs_prepared"
     assert _route_after_target_selection({"host_run_ids": ["run:1"]}) == "targets_selected_and_handoffs_prepared"
     assert _route_after_target_selection({}) == "targets_not_selected"
+
+
+def test_evidence_judge_routes_terminal_on_repair_budget_exhausted():
+    from netsec_agent_framework.host_stage_graph import _route_after_host_evidence
+
+    # Even with lingering repair blockers, the B4 flag must force terminal.
+    state = {"blockers": ["repair_l4_control"], "metadata": {"repair_budget_exhausted": True}}
+    assert _route_after_host_evidence(state) == "evidence_accepted_or_blocked"
+
+    # Without the flag, blockers still route to repair.
+    assert _route_after_host_evidence({"blockers": ["repair_l4_control"]}) == "repair_l4_control"
