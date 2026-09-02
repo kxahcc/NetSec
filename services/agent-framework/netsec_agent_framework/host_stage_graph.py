@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal, NotRequired, TypedDict
 from pydantic import BaseModel, ConfigDict, Field
 
 from .graph_spec import build_netsec_v2_graph_spec
+from .graph_semantics import resolve_model_route
 from .langgraph_backend import AgentFrameworkDependencyError
 from .models import AgentGraphEdge, AgentGraphNode, AgentGraphSpec
 
@@ -147,6 +148,8 @@ class HostPentestLangGraphState(TypedDict, total=False):
     repair_actions: Annotated[list[str], _dedupe_merge]
     blockers: Annotated[list[str], _dedupe_merge]
     next_action: Annotated[str, _last_write_wins]
+    model_routing_enabled: NotRequired[Annotated[bool, _last_write_wins]]
+    model_next_proposal: NotRequired[Annotated[str, _last_write_wins]]
     visited_nodes: NotRequired[Annotated[list[str], _dedupe_merge]]
     metadata: NotRequired[Annotated[dict[str, Any], _dict_merge]]
 
@@ -612,6 +615,28 @@ def route_predicate_evidence(
     return (bool(evidence), evidence)
 
 
+def _maybe_model_route(
+    state: HostPentestLangGraphState,
+    deterministic_next: str,
+    legal_next: tuple[str, ...],
+) -> str:
+    """Semi-autonomous routing gate (V2-D A1), default off.
+
+    When ``model_routing_enabled`` is set, a model proposal is validated against
+    the legal conditions and falls back to the deterministic route; otherwise the
+    deterministic route is returned unchanged.
+    """
+    if not state.get("model_routing_enabled"):
+        return deterministic_next
+    accepted, _reason = resolve_model_route(
+        model_routing_enabled=True,
+        deterministic_next=deterministic_next,
+        legal_next=legal_next,
+        model_proposal=str(state.get("model_next_proposal") or ""),
+    )
+    return accepted
+
+
 def _route_after_bootstrap(state: HostPentestLangGraphState) -> str:
     return "web_attack_channels_present" if state.get("attack_channels") else "no_web_attack_channels"
 
@@ -639,7 +664,8 @@ def _route_after_l3(state: HostPentestLangGraphState) -> str:
 def _route_after_high_risk_gate(state: HostPentestLangGraphState) -> str:
     gates = set(state.get("pending_gate_ids") or [])
     blockers = set(state.get("blockers") or [])
-    return "operator_rejected_or_paused" if ("host_high_risk_action" in gates or "high_risk_action_rejected" in blockers) else "operator_approved"
+    deterministic = "operator_rejected_or_paused" if ("host_high_risk_action" in gates or "high_risk_action_rejected" in blockers) else "operator_approved"
+    return _maybe_model_route(state, deterministic, ("operator_rejected_or_paused", "operator_approved"))
 
 
 def _route_after_command_primitive(state: HostPentestLangGraphState) -> str:
@@ -675,21 +701,44 @@ def _first_repair_route(values: tuple[str, ...], *, checkpoint_destination: str,
     return fallback
 
 
+_EVIDENCE_LEGAL_NEXT = (
+    "evidence_accepted_or_blocked",
+    "checkpoint_resume_required",
+    "reflection_or_repair_plan_required",
+    *tuple(destination for _, destination in _REPAIR_ROUTE_RULES),
+)
+
+
 def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
     blockers = tuple(str(item) for item in state.get("blockers") or [])
     if not blockers:
-        return "evidence_accepted_or_blocked"
-    routed = _first_repair_route(blockers, checkpoint_destination="checkpoint_resume_required", fallback="evidence_accepted_or_blocked")
-    if routed != "evidence_accepted_or_blocked":
-        return routed
-    if state.get("failure_attribution_refs"):
-        return "reflection_or_repair_plan_required"
-    return "evidence_accepted_or_blocked"
+        deterministic = "evidence_accepted_or_blocked"
+    else:
+        deterministic = _first_repair_route(
+            blockers,
+            checkpoint_destination="checkpoint_resume_required",
+            fallback="evidence_accepted_or_blocked",
+        )
+        if deterministic == "evidence_accepted_or_blocked" and state.get("failure_attribution_refs"):
+            deterministic = "reflection_or_repair_plan_required"
+    return _maybe_model_route(state, deterministic, _EVIDENCE_LEGAL_NEXT)
+
+
+_REPAIR_REFLECTION_LEGAL_NEXT = (
+    "resume_or_fork_from_checkpoint",
+    "repair_blocked_or_operator_review",
+    *tuple(destination for _, destination in _REPAIR_ROUTE_RULES),
+)
 
 
 def _route_after_repair_reflection(state: HostPentestLangGraphState) -> str:
     repair_actions = tuple(str(item) for item in state.get("repair_actions") or [])
-    return _first_repair_route(repair_actions, checkpoint_destination="resume_or_fork_from_checkpoint", fallback="repair_blocked_or_operator_review")
+    deterministic = _first_repair_route(
+        repair_actions,
+        checkpoint_destination="resume_or_fork_from_checkpoint",
+        fallback="repair_blocked_or_operator_review",
+    )
+    return _maybe_model_route(state, deterministic, _REPAIR_REFLECTION_LEGAL_NEXT)
 
 
 def _route_after_checkpoint_resume(state: HostPentestLangGraphState) -> str:

@@ -38,6 +38,50 @@ def legal_transition_map(spec: AgentGraphSpec) -> dict[str, tuple[str, ...]]:
     }
 
 
+def validate_model_next(
+    proposed: str,
+    *,
+    legal_next: tuple[str, ...],
+    fallback: str,
+) -> tuple[str, str]:
+    """Validate a model-proposed next step against the legal transition set.
+
+    Returns ``(accepted, reason)``. Only legal transitions are accepted; an
+    empty or illegal proposal falls back to the deterministic route. The reason
+    is a stable audit code so the routing decision is evidence-able (V2-D E).
+    """
+    proposed = str(proposed or "").strip()
+    fallback = str(fallback or "").strip()
+    if proposed and proposed in legal_next:
+        return proposed, "legal_transition_accepted"
+    if not proposed:
+        return fallback, "empty_proposal_fallback"
+    return fallback, "illegal_transition_rejected"
+
+
+def resolve_model_route(
+    *,
+    model_routing_enabled: bool,
+    deterministic_next: str,
+    legal_next: tuple[str, ...],
+    model_proposal: str = "",
+) -> tuple[str, str]:
+    """Resolve a routing decision for semi-autonomous routing (V2-D A1).
+
+    When model routing is disabled (the default), the deterministic route is
+    returned unchanged. When enabled, a non-empty model proposal is validated
+    against the legal transitions and accepted only if legal; otherwise the
+    deterministic route is the fallback. Returns ``(next, reason)``.
+    """
+    if not model_routing_enabled:
+        return deterministic_next, "deterministic_routing"
+    return validate_model_next(
+        model_proposal,
+        legal_next=legal_next,
+        fallback=deterministic_next,
+    )
+
+
 def build_node_patch(node: AgentGraphNode, state: NetSecAgentGlobalState) -> dict[str, Any]:
     """Return the canonical safe transition patch for one framework node.
 

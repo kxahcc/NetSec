@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Annotated, Any, NotRequired, TypedDict
 
-from .graph_semantics import build_node_patch
+from .graph_semantics import build_node_patch, resolve_model_route
 from .graph_spec import build_netsec_v2_graph_spec
 from .models import AgentGraphNode
 from .state import NetSecAgentGlobalState
@@ -62,6 +62,8 @@ class NetSecV2GraphState(TypedDict, total=False):
     knowledge_refs: Annotated[list[str], _dedupe_merge]
     blockers: Annotated[list[str], _dedupe_merge]
     next_action: Annotated[str, _last_write_wins]
+    model_routing_enabled: NotRequired[Annotated[bool, _last_write_wins]]
+    model_next_proposal: NotRequired[Annotated[str, _last_write_wins]]
     visited_nodes: NotRequired[Annotated[list[str], _dedupe_merge]]
     pending_interrupt_ids: NotRequired[Annotated[list[str], _dedupe_merge]]
     repair_actions: NotRequired[Annotated[list[str], _dedupe_merge]]
@@ -304,12 +306,31 @@ def _graph_patch(patch: dict[str, Any]) -> dict[str, Any]:
     return converted
 
 
+def _maybe_model_route(
+    state: NetSecV2GraphState,
+    deterministic_next: str,
+    legal_next: tuple[str, ...],
+) -> str:
+    """Semi-autonomous routing gate (V2-D A1), default off."""
+    if not state.get("model_routing_enabled"):
+        return deterministic_next
+    accepted, _reason = resolve_model_route(
+        model_routing_enabled=True,
+        deterministic_next=deterministic_next,
+        legal_next=legal_next,
+        model_proposal=str(state.get("model_next_proposal") or ""),
+    )
+    return accepted
+
+
 def _route_after_scope(state: NetSecV2GraphState) -> str:
     if state.get("blockers") or not state.get("scope_snapshot_id"):
-        return "blocked_or_no_scope"
-    if _supervisor_prefers_direct_host(state) and _has_target_selection_basis(state):
-        return "supervisor_direct_host"
-    return "scope_confirmed"
+        deterministic = "blocked_or_no_scope"
+    elif _supervisor_prefers_direct_host(state) and _has_target_selection_basis(state):
+        deterministic = "supervisor_direct_host"
+    else:
+        deterministic = "scope_confirmed"
+    return _maybe_model_route(state, deterministic, ("blocked_or_no_scope", "supervisor_direct_host", "scope_confirmed"))
 
 
 def _route_after_discovery(state: NetSecV2GraphState) -> str:
@@ -343,10 +364,16 @@ def _route_after_target_selection(state: NetSecV2GraphState) -> str:
 def _route_after_evidence_judge(state: NetSecV2GraphState) -> str:
     blockers = state.get("blockers") or []
     if any("repair_host" in blocker for blocker in blockers):
-        return "evidence_insufficient_and_repairable"
-    if state.get("evidence_refs"):
-        return "evidence_accepted"
-    return "evidence_terminal_no_skill"
+        deterministic = "evidence_insufficient_and_repairable"
+    elif state.get("evidence_refs"):
+        deterministic = "evidence_accepted"
+    else:
+        deterministic = "evidence_terminal_no_skill"
+    return _maybe_model_route(
+        state,
+        deterministic,
+        ("evidence_insufficient_and_repairable", "evidence_accepted", "evidence_terminal_no_skill"),
+    )
 
 
 def _supervisor_prefers_direct_host(state: NetSecV2GraphState) -> bool:
