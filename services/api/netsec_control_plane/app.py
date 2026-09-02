@@ -13412,6 +13412,37 @@ def _evaluate_host_stage_node(
                 metrics={**context_summary, "l4_control_ref_count": len(stage_state.l4_control_refs)},
                 metadata={"l4_control_refs": list(stage_state.l4_control_refs)},
             )
+        l4_deferred_count = sum(
+            1
+            for event in runtime.active_store.list_events(engagement_id)
+            if str(event.event_type or "") == "agent_runtime.host_stage_node_executed"
+            and isinstance(event.payload, dict)
+            and str(event.payload.get("node_id") or "") == node_id
+            and str(event.payload.get("status") or "") == "deferred"
+        )
+        if l4_deferred_count >= 3:
+            l4_uncovered_channels = _host_stage_workbench_exploit_channels(stage_state.attack_channels)
+            return emit(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="completed",
+                summary="L4 control validation could not be proven; channels explicitly downgraded to attempted/evidence_only after repair budget.",
+                next_action="Proceed to L5 only if impact is provable; otherwise route to Evidence Judge and report at the downgraded evidence level.",
+                blockers=(),
+                evidence_refs=stage_state.evidence_refs,
+                metrics={**context_summary, "l4_deferred_count": l4_deferred_count},
+                metadata={
+                    "failure_category": "coverage_downgraded",
+                    "coverage_downgrade": {
+                        "level": "attempted",
+                        "channels": l4_uncovered_channels,
+                        "reason": "l4_evidence_gap_after_repair_budget",
+                    },
+                    "l4_control_refs": list(stage_state.l4_control_refs),
+                },
+            )
         downgrade_actions_l4 = tuple(
             action
             for action in _strings_from_any(stage_state.repair_actions)
@@ -13516,37 +13547,6 @@ def _evaluate_host_stage_node(
                     "downgrade_reasons": downgrade_reasons,
                 },
             )
-        l4_deferred_count = sum(
-            1
-            for event in runtime.active_store.list_events(engagement_id)
-            if str(event.event_type or "") == "agent_runtime.host_stage_node_executed"
-            and isinstance(event.payload, dict)
-            and str(event.payload.get("node_id") or "") == node_id
-            and str(event.payload.get("status") or "") == "deferred"
-        )
-        if l4_deferred_count >= 3:
-            l4_uncovered_channels = _host_stage_workbench_exploit_channels(stage_state.attack_channels)
-            return emit(
-                engagement_id=engagement_id,
-                run_id=run_id,
-                node_id=node_id,
-                actor_id=actor_id,
-                status="completed",
-                summary="L4 control validation could not be proven; channels explicitly downgraded to attempted/evidence_only after repair budget.",
-                next_action="Proceed to L5 only if impact is provable; otherwise route to Evidence Judge and report at the downgraded evidence level.",
-                blockers=(),
-                evidence_refs=stage_state.evidence_refs,
-                metrics={**context_summary, "l4_deferred_count": l4_deferred_count},
-                metadata={
-                    "failure_category": "coverage_downgraded",
-                    "coverage_downgrade": {
-                        "level": "attempted",
-                        "channels": l4_uncovered_channels,
-                        "reason": "l4_evidence_gap_after_repair_budget",
-                    },
-                    "l4_control_refs": list(stage_state.l4_control_refs),
-                },
-            )
         _publish_host_stage_guidance(
             engagement_id,
             run_id,
@@ -13605,6 +13605,37 @@ def _evaluate_host_stage_node(
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "l5_impact_ref_count": len(stage_state.l5_impact_refs)},
                 metadata={"l5_impact_refs": list(stage_state.l5_impact_refs)},
+            )
+        l5_deferred_count = sum(
+            1
+            for event in runtime.active_store.list_events(engagement_id)
+            if str(event.event_type or "") == "agent_runtime.host_stage_node_executed"
+            and isinstance(event.payload, dict)
+            and str(event.payload.get("node_id") or "") == node_id
+            and str(event.payload.get("status") or "") == "deferred"
+        )
+        if l5_deferred_count >= 3:
+            l5_uncovered_channels = _host_stage_workbench_exploit_channels(stage_state.attack_channels)
+            return emit(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="completed",
+                summary="L5 impact validation could not be proven; channels explicitly downgraded to attempted/evidence_only after repair budget.",
+                next_action="Route to Evidence Judge and report with the downgraded evidence level and explicit scope notes.",
+                blockers=(),
+                evidence_refs=stage_state.evidence_refs,
+                metrics={**context_summary, "l5_deferred_count": l5_deferred_count},
+                metadata={
+                    "failure_category": "coverage_downgraded",
+                    "coverage_downgrade": {
+                        "level": "attempted",
+                        "channels": l5_uncovered_channels,
+                        "reason": "l5_evidence_gap_after_repair_budget",
+                    },
+                    "l5_impact_refs": list(stage_state.l5_impact_refs),
+                },
             )
         downgrade_actions_l5 = tuple(
             action
@@ -13704,37 +13735,6 @@ def _evaluate_host_stage_node(
                     "degradation_reason": "model_declared_evidence_only",
                     "downgrade_actions": list(downgrade_actions_l5),
                     "downgrade_reasons": downgrade_reasons,
-                },
-            )
-        l5_deferred_count = sum(
-            1
-            for event in runtime.active_store.list_events(engagement_id)
-            if str(event.event_type or "") == "agent_runtime.host_stage_node_executed"
-            and isinstance(event.payload, dict)
-            and str(event.payload.get("node_id") or "") == node_id
-            and str(event.payload.get("status") or "") == "deferred"
-        )
-        if l5_deferred_count >= 3:
-            l5_uncovered_channels = _host_stage_workbench_exploit_channels(stage_state.attack_channels)
-            return emit(
-                engagement_id=engagement_id,
-                run_id=run_id,
-                node_id=node_id,
-                actor_id=actor_id,
-                status="completed",
-                summary="L5 impact validation could not be proven; channels explicitly downgraded to attempted/evidence_only after repair budget.",
-                next_action="Route to Evidence Judge and report with the downgraded evidence level and explicit scope notes.",
-                blockers=(),
-                evidence_refs=stage_state.evidence_refs,
-                metrics={**context_summary, "l5_deferred_count": l5_deferred_count},
-                metadata={
-                    "failure_category": "coverage_downgraded",
-                    "coverage_downgrade": {
-                        "level": "attempted",
-                        "channels": l5_uncovered_channels,
-                        "reason": "l5_evidence_gap_after_repair_budget",
-                    },
-                    "l5_impact_refs": list(stage_state.l5_impact_refs),
                 },
             )
         _publish_host_stage_guidance(
