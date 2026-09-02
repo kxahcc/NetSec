@@ -2949,6 +2949,7 @@ def _normalize_worker_kind_contract(
                 # findings so a flaky JSON turn never shrinks Stage-1 coverage
                 # to zero.
                 state.status = "completed"
+                state.blocker = ""
                 state.summary = _localized(
                     envelope,
                     "Safe Validation 契约重试预算耗尽；已按已记录的候选发现确定性收口（降级）。",
@@ -2999,6 +3000,7 @@ def _normalize_worker_kind_contract(
                 # close from the recorded attack channels so a flaky JSON turn
                 # never shrinks Stage-1 attack-path coverage to zero.
                 state.status = "completed"
+                state.blocker = ""
                 state.summary = _localized(
                     envelope,
                     "Attack Correlator 契约重试预算耗尽；已按已登记攻击渠道确定性收口（降级）。",
