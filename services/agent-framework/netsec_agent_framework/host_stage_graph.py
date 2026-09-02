@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, Literal, NotRequired, TypedDict
+from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -11,6 +11,39 @@ from .models import AgentGraphEdge, AgentGraphNode, AgentGraphSpec
 
 
 HostStageStatus = Literal["running", "waiting_user", "repairing", "completed", "blocked"]
+
+def _last_write_wins(left: Any, right: Any) -> Any:
+    """LangGraph reducer for scalar phase/status keys under concurrent branches."""
+    return right
+
+
+def _dedupe_merge(left: Any, right: Any) -> list:
+    """LangGraph reducer that concatenates and dedupes ordered ref lists.
+
+    The Host stage patch already emits the full merged list (existing + new);
+    applying a plain operator.add would double the existing entries. Deduping
+    makes the reducer idempotent for both sequential and fan-out supersteps.
+    """
+    merged: list = []
+    seen: set = set()
+    for item in (*list(left or ()), *list(right or ())):
+        if isinstance(item, dict):
+            try:
+                key = repr(sorted(item.items()))
+            except Exception:
+                key = repr(item)
+        else:
+            key = item
+        if key not in seen:
+            seen.add(key)
+            merged.append(item)
+    return merged
+
+
+def _dict_merge(left: Any, right: Any) -> dict:
+    """LangGraph reducer for metadata dictionaries."""
+    return {**(left or {}), **(right or {})}
+
 
 
 class HostPentestStageState(BaseModel):
@@ -84,38 +117,38 @@ class HostPentestLangGraphState(TypedDict, total=False):
     handoff_id: str
     target_asset_id: str
     target: str
-    phase: str
-    status: str
-    risk_mode: str
-    autonomy_mode: str
-    attack_channels: list[dict[str, Any]]
-    web_existence_refs: list[str]
-    web_access_refs: list[str]
-    service_finding_refs: list[str]
-    hypothesis_refs: list[str]
-    work_order_refs: list[str]
-    attack_path_refs: list[str]
-    l3_candidate_refs: list[str]
-    poc_strategy_refs: list[str]
-    command_primitive_refs: list[str]
-    l4_control_refs: list[str]
-    l5_impact_refs: list[str]
-    evidence_refs: list[str]
-    checkpoint_refs: list[str]
-    resume_plan_refs: list[str]
-    failure_attribution_refs: list[str]
-    tool_result_envelope_refs: list[str]
-    tool_result_resource_refs: list[str]
-    knowledge_refs: list[str]
-    skill_refs: list[str]
-    loaded_skill_names: list[str]
-    tool_manifest_hashes: list[str]
-    pending_gate_ids: list[str]
-    repair_actions: list[str]
-    blockers: list[str]
-    next_action: str
-    visited_nodes: NotRequired[list[str]]
-    metadata: NotRequired[dict[str, Any]]
+    phase: Annotated[str, _last_write_wins]
+    status: Annotated[str, _last_write_wins]
+    risk_mode: Annotated[str, _last_write_wins]
+    autonomy_mode: Annotated[str, _last_write_wins]
+    attack_channels: Annotated[list[dict[str, Any]], _dedupe_merge]
+    web_existence_refs: Annotated[list[str], _dedupe_merge]
+    web_access_refs: Annotated[list[str], _dedupe_merge]
+    service_finding_refs: Annotated[list[str], _dedupe_merge]
+    hypothesis_refs: Annotated[list[str], _dedupe_merge]
+    work_order_refs: Annotated[list[str], _dedupe_merge]
+    attack_path_refs: Annotated[list[str], _dedupe_merge]
+    l3_candidate_refs: Annotated[list[str], _dedupe_merge]
+    poc_strategy_refs: Annotated[list[str], _dedupe_merge]
+    command_primitive_refs: Annotated[list[str], _dedupe_merge]
+    l4_control_refs: Annotated[list[str], _dedupe_merge]
+    l5_impact_refs: Annotated[list[str], _dedupe_merge]
+    evidence_refs: Annotated[list[str], _dedupe_merge]
+    checkpoint_refs: Annotated[list[str], _dedupe_merge]
+    resume_plan_refs: Annotated[list[str], _dedupe_merge]
+    failure_attribution_refs: Annotated[list[str], _dedupe_merge]
+    tool_result_envelope_refs: Annotated[list[str], _dedupe_merge]
+    tool_result_resource_refs: Annotated[list[str], _dedupe_merge]
+    knowledge_refs: Annotated[list[str], _dedupe_merge]
+    skill_refs: Annotated[list[str], _dedupe_merge]
+    loaded_skill_names: Annotated[list[str], _dedupe_merge]
+    tool_manifest_hashes: Annotated[list[str], _dedupe_merge]
+    pending_gate_ids: Annotated[list[str], _dedupe_merge]
+    repair_actions: Annotated[list[str], _dedupe_merge]
+    blockers: Annotated[list[str], _dedupe_merge]
+    next_action: Annotated[str, _last_write_wins]
+    visited_nodes: NotRequired[Annotated[list[str], _dedupe_merge]]
+    metadata: NotRequired[Annotated[dict[str, Any], _dict_merge]]
 
 
 HostNodeHandler = Callable[[HostPentestLangGraphState], dict[str, Any]]
