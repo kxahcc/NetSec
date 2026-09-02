@@ -13430,7 +13430,7 @@ def _evaluate_host_stage_node(
                 status="completed",
                 summary="L4 control validation could not be proven; channels explicitly downgraded to attempted/evidence_only after repair budget.",
                 next_action="Proceed to L5 only if impact is provable; otherwise route to Evidence Judge and report at the downgraded evidence level.",
-                blockers=(),
+                blockers=("coverage_downgraded",),
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "l4_deferred_count": l4_deferred_count},
                 metadata={
@@ -13624,7 +13624,7 @@ def _evaluate_host_stage_node(
                 status="completed",
                 summary="L5 impact validation could not be proven; channels explicitly downgraded to attempted/evidence_only after repair budget.",
                 next_action="Route to Evidence Judge and report with the downgraded evidence level and explicit scope notes.",
-                blockers=(),
+                blockers=("coverage_downgraded",),
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "l5_deferred_count": l5_deferred_count},
                 metadata={

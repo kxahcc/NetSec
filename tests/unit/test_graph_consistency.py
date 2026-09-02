@@ -208,5 +208,8 @@ def test_evidence_judge_routes_terminal_on_repair_budget_exhausted():
     state = {"blockers": ["repair_l4_control", "repair_budget_exhausted"]}
     assert _route_after_host_evidence(state) == "evidence_accepted_or_blocked"
 
+    # coverage_downgraded marker also forces terminal.
+    assert _route_after_host_evidence({"blockers": ["l4_control_evidence_missing", "coverage_downgraded"]}) == "evidence_accepted_or_blocked"
+
     # Without the marker, blockers still route to repair.
     assert _route_after_host_evidence({"blockers": ["repair_l4_control"]}) == "repair_l4_control"

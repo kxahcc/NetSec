@@ -715,7 +715,7 @@ def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
     # append-only from events, so the B4 emit uses a dedicated marker blocker
     # that the route recognizes as terminal (metadata did not propagate).
     blockers = tuple(str(item) for item in state.get("blockers") or [])
-    if any("repair_budget_exhausted" in item for item in blockers):
+    if any("repair_budget_exhausted" in item or "coverage_downgraded" in item for item in blockers):
         return "evidence_accepted_or_blocked"
     if not blockers:
         deterministic = "evidence_accepted_or_blocked"
