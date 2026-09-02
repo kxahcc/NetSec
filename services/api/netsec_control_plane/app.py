@@ -12545,6 +12545,73 @@ def _host_stage_report_recovery(
     )
 
 
+def _host_report_recovery_completion_gate(
+    *,
+    engagement_id: str,
+    run_id: str,
+    node_id: str,
+    actor_id: str,
+    stage_state: Any,
+    context_summary: dict[str, Any],
+    emit: Any,
+    runtime: Any,
+) -> Any | None:
+    """V2-D B1: completion invariant is a hard gate before Host finalize.
+
+    ``host_report_recovery`` is the legacy terminal/finalize node. Before it
+    emits ``completed``, project the legacy event stream into WorkspaceState and
+    require ``check_completion`` to be satisfied. The B4 escape hatch still
+    wins: if the evidence judge already exhausted its repair budget, finalize
+    with unresolved channels recorded. A projection failure must never hard-fail
+    the terminal node.
+    """
+    # Aborted/operator paths (operator reject/pause, blocked repair, unavailable
+    # checkpoint) still report what they have; coverage gating applies only to
+    # the normal "evidence accepted -> finalize" path.
+    if getattr(stage_state, "blockers", None):
+        return None
+    events = runtime.active_store.list_events(engagement_id)
+    event_dicts: list[dict[str, Any]] = []
+    for event in events:
+        if hasattr(event, "model_dump"):
+            event_dicts.append(event.model_dump(mode="json"))
+        elif isinstance(event, dict):
+            event_dicts.append(dict(event))
+    try:
+        from .workspace_state_engine import load_definitions, workspace_completion_advisory
+
+        advisory = workspace_completion_advisory(engagement_id, event_dicts, load_definitions())
+    except Exception:  # noqa: BLE001 - projection is advisory; never block on projection bugs.
+        return None
+    if advisory["ready"]:
+        return None
+    judge_visits = sum(
+        1
+        for event in event_dicts
+        if str(event.get("event_type") or "") == "agent_runtime.host_stage_node_executed"
+        and isinstance(event.get("payload"), dict)
+        and str(event.get("payload", {}).get("node_id") or "") == "host_evidence_judge"
+    )
+    if judge_visits >= 3:
+        return None
+    return emit(
+        engagement_id=engagement_id,
+        run_id=run_id,
+        node_id=node_id,
+        actor_id=actor_id,
+        status="deferred",
+        summary="Host completion invariant not met: unadjudicated channels remain before finalize.",
+        next_action="Route to Host evidence judge / repair reflection to resolve the remaining channels before finalizing.",
+        blockers=("completion_invariant_not_met",),
+        evidence_refs=stage_state.evidence_refs,
+        metrics={**context_summary, "completion_blocker_count": len(advisory["blockers"])},
+        metadata={
+            "failure_category": "coverage_incomplete",
+            "unadjudicated_channels": [str(item.get("channel_id") or "") for item in advisory["blockers"][:20]],
+        },
+    )
+
+
 def _evaluate_host_stage_node(
     *,
     engagement_id: str,
@@ -13941,6 +14008,20 @@ def _evaluate_host_stage_node(
                 "resume_checkpoint_id": resumed_record.resume_checkpoint_id,
             },
         )
+
+    if node_id == "host_report_recovery":
+        gate = _host_report_recovery_completion_gate(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            node_id=node_id,
+            actor_id=actor_id,
+            stage_state=stage_state,
+            context_summary=context_summary,
+            emit=emit,
+            runtime=runtime,
+        )
+        if gate is not None:
+            return gate
 
     return _host_stage_report_recovery(engagement_id, run_id, node_id, actor_id, host_run, stage_state, context_summary, emit, runtime=runtime)
 

@@ -8525,6 +8525,83 @@ def test_proof_node_refutation_requires_bound_evidence() -> None:
     )
 
 
+def test_host_report_recovery_completion_gate_blocks_incomplete_coverage() -> None:
+    """V2-D B1: host_report_recovery finalize is a hard completion gate.
+
+    A run whose projected WorkspaceState still has non-terminal channels must
+    not finalize until coverage is satisfied, unless the evidence judge repair
+    budget (B4 escape hatch) is exhausted.
+    """
+    from types import SimpleNamespace
+
+    from netsec_control_plane.app import _host_report_recovery_completion_gate
+
+    def make_gate(events, *, stage_blockers=()):
+        calls = []
+
+        def emit(**kwargs):
+            calls.append(kwargs)
+            return {
+                "status": kwargs.get("status"),
+                "blockers": kwargs.get("blockers"),
+                "metadata": kwargs.get("metadata"),
+            }
+
+        result = _host_report_recovery_completion_gate(
+            engagement_id="eng-gate-b1",
+            run_id="run-gate-b1",
+            node_id="host_report_recovery",
+            actor_id="system",
+            stage_state=SimpleNamespace(evidence_refs=(), blockers=stage_blockers),
+            context_summary={},
+            emit=emit,
+            runtime=SimpleNamespace(
+                active_store=SimpleNamespace(list_events=lambda eng: list(events))
+            ),
+        )
+        return result, calls
+
+    incomplete = [
+        {
+            "event_type": "agent_runtime.host_stage_node_executed",
+            "payload": {"attack_channels": [{"finding_id": "candidate.sqli.1", "category": "sqli"}]},
+        }
+    ]
+    result, calls = make_gate(incomplete)
+    assert result is not None
+    assert result["status"] == "deferred"
+    assert "completion_invariant_not_met" in result["blockers"]
+    assert calls
+
+    complete = [
+        {
+            "event_type": "agent_runtime.host_stage_node_executed",
+            "payload": {
+                "attack_channels": [{"finding_id": "candidate.sqli.1", "category": "sqli"}],
+                "l4_control_refs": ["candidate.sqli.1"],
+            },
+        }
+    ]
+    result, _ = make_gate(complete)
+    assert result is None
+
+    budget_exhausted = [
+        {"event_type": "agent_runtime.host_stage_node_executed", "payload": {"node_id": "host_evidence_judge"}},
+        {"event_type": "agent_runtime.host_stage_node_executed", "payload": {"node_id": "host_evidence_judge"}},
+        {"event_type": "agent_runtime.host_stage_node_executed", "payload": {"node_id": "host_evidence_judge"}},
+        {
+            "event_type": "agent_runtime.host_stage_node_executed",
+            "payload": {"attack_channels": [{"finding_id": "candidate.sqli.1", "category": "sqli"}]},
+        },
+    ]
+    result, _ = make_gate(budget_exhausted)
+    assert result is None
+
+    # Aborted/operator path (active blockers) must not be gated.
+    result, _ = make_gate(incomplete, stage_blockers=("operator_rejected",))
+    assert result is None
+
+
 def test_observation_updates_as_list_does_not_crash_final_response_normalization() -> None:
     """The model may emit observation_updates as a list of objects instead of
     a mapping.  A strict `(parsed.get(...) or {}).get(...)` raised

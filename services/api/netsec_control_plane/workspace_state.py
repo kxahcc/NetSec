@@ -467,6 +467,49 @@ def apply_legacy_event_refs(state: WorkspaceState, event: Mapping[str, Any]) -> 
                 last_error=channel.last_error,
             )
 
+    for ref in _refs(payload.get("refuted_refs")):
+        channel = new_state.channels.get(ref)
+        new_state.channels[ref] = Channel(
+            channel_id=channel.channel_id if channel is not None else ref,
+            category=(channel.category if channel is not None else "") or _category_for_ref(ref),
+            target=channel.target if channel is not None else "",
+            status=REFUTED,
+            evidence_refs=list(channel.evidence_refs) if channel is not None else [],
+            validation_depth=VALIDATION_NONE,
+            seed_source=(channel.seed_source if channel is not None else "") or "refuted_refs",
+            attempt_count=channel.attempt_count if channel is not None else 0,
+            last_error=channel.last_error if channel is not None else "",
+        )
+
+    for action in _refs(payload.get("repair_actions")):
+        lowered = str(action).lower()
+        if not (
+            lowered.startswith("downgrade_to_evidence_only:")
+            or lowered.startswith("skip_l4_control:")
+            or lowered.startswith("skip_l5_impact:")
+        ):
+            continue
+        rest = str(action).split(":", 1)[1] if ":" in str(action) else ""
+        channel_id = rest.split(":", 1)[0].strip() if rest else ""
+        reason = ""
+        if ":reason=" in rest:
+            reason = rest.split(":reason=", 1)[1].strip()
+        if not channel_id:
+            continue
+        channel = new_state.channels.get(channel_id)
+        new_state.channels[channel_id] = Channel(
+            channel_id=channel.channel_id if channel is not None else channel_id,
+            category=(channel.category if channel is not None else "") or _category_for_ref(channel_id),
+            target=channel.target if channel is not None else "",
+            status=DEGRADED,
+            evidence_refs=list(channel.evidence_refs) if channel is not None else [],
+            degraded_reason=reason or (channel.degraded_reason if channel is not None else ""),
+            validation_depth=VALIDATION_EVIDENCE_ONLY,
+            seed_source=(channel.seed_source if channel is not None else "") or "downgrade",
+            attempt_count=channel.attempt_count if channel is not None else 0,
+            last_error=channel.last_error if channel is not None else "",
+        )
+
     for ref in _refs(payload.get("evidence_refs")):
         new_state.evidence.setdefault(ref, {"evidence_id": ref})
 
