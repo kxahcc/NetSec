@@ -2941,58 +2941,103 @@ def _normalize_worker_kind_contract(
         if isinstance(results, list):
             state.metadata["validation_results_candidate"] = redact_secrets(results)
         elif state.status == "completed":
-            # safe_validation's contract is validation_results, not
-            # web_assessment. A missing validation_results list is a
-            # structured-output failure, so retry repair-only instead of
-            # silently closing the channel with no verdict.
-            state.status = "deferred"
-            state.summary = _localized(
-                envelope,
-                "Safe Validation 未返回结构化的 validation_results 契约，将自动重试。",
-                "Safe Validation did not return the structured validation_results contract; retrying automatically.",
-            )
-            state.next_action = _localized(
-                envelope,
-                "请仅输出 validation_results JSON 契约（verdict/evidence_ref_ids）。",
-                "Emit only the validation_results JSON contract (verdict/evidence_ref_ids).",
-            )
-            state.blocker = state.blocker or "validation_results_contract_missing"
-            state.failure_attribution = {
-                **state.failure_attribution,
-                "category": state.failure_attribution.get("category") or "structured_output_invalid",
-                "blockers": _dedupe_strings((*_strings(state.failure_attribution.get("blockers")), state.blocker)),
-            }
-            state.metadata["validation_results_degraded"] = True
-            state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_validation_results")))
+            task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            contract_failures = safe_int(task_metadata.get("contract_failure_count"), default=0)
+            if contract_failures >= MAX_CONTRACT_AUTO_RETRIES:
+                # C3 deterministic fallback after the contract retry budget:
+                # stop looping and close from the already-recorded candidate
+                # findings so a flaky JSON turn never shrinks Stage-1 coverage
+                # to zero.
+                state.status = "completed"
+                state.summary = _localized(
+                    envelope,
+                    "Safe Validation 契约重试预算耗尽；已按已记录的候选发现确定性收口（降级）。",
+                    "Safe Validation exhausted its contract retry budget; closed deterministically from the recorded candidate findings (degraded).",
+                )
+                state.next_action = _localized(
+                    envelope,
+                    "后续节点使用已记录的候选发现继续验证，无需人工介入。",
+                    "Later nodes continue validation from the recorded candidate findings without operator intervention.",
+                )
+                state.metadata["validation_results_degraded"] = True
+                state.repair_actions = list(
+                    _dedupe_strings((*state.repair_actions, "deterministic_fallback_from_recorded_candidates"))
+                )
+            else:
+                # safe_validation's contract is validation_results, not
+                # web_assessment. A missing validation_results list is a
+                # structured-output failure, so retry repair-only instead of
+                # silently closing the channel with no verdict.
+                state.status = "deferred"
+                state.summary = _localized(
+                    envelope,
+                    "Safe Validation 未返回结构化的 validation_results 契约，将自动重试。",
+                    "Safe Validation did not return the structured validation_results contract; retrying automatically.",
+                )
+                state.next_action = _localized(
+                    envelope,
+                    "请仅输出 validation_results JSON 契约（verdict/evidence_ref_ids）。",
+                    "Emit only the validation_results JSON contract (verdict/evidence_ref_ids).",
+                )
+                state.blocker = state.blocker or "validation_results_contract_missing"
+                state.failure_attribution = {
+                    **state.failure_attribution,
+                    "category": state.failure_attribution.get("category") or "structured_output_invalid",
+                    "blockers": _dedupe_strings((*_strings(state.failure_attribution.get("blockers")), state.blocker)),
+                }
+                state.metadata["validation_results_degraded"] = True
+                state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_validation_results")))
     elif worker_kind == "attack_correlator":
         paths = parsed.get("attack_paths") if isinstance(parsed.get("attack_paths"), list) else None
         if isinstance(paths, list):
             state.metadata["attack_paths_candidate"] = redact_secrets(paths)
         elif state.status == "completed":
-            # A missing attack_paths JSON contract is a structured-output
-            # failure, not a legitimate empty result. _contract_retry_plan
-            # re-claims the task repair-only (no probe replay) so the model
-            # re-emits the JSON contract instead of silently producing zero
-            # attack paths and shrinking Stage-1 coverage.
-            state.status = "deferred"
-            state.summary = _localized(
-                envelope,
-                "Attack Correlator 未返回结构化的 attack_paths 契约，将自动重试。",
-                "Attack Correlator did not return the structured attack_paths contract; retrying automatically.",
-            )
-            state.next_action = _localized(
-                envelope,
-                "请仅输出 attack_paths JSON 契约（path_id/title/chain/validation_sequence）。",
-                "Emit only the attack_paths JSON contract (path_id/title/chain/validation_sequence).",
-            )
-            state.blocker = state.blocker or "attack_paths_contract_missing"
-            state.failure_attribution = {
-                **state.failure_attribution,
-                "category": state.failure_attribution.get("category") or "structured_output_invalid",
-                "blockers": _dedupe_strings((*_strings(state.failure_attribution.get("blockers")), state.blocker)),
-            }
-            state.metadata["attack_paths_degraded"] = True
-            state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_attack_paths")))
+            task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            contract_failures = safe_int(task_metadata.get("contract_failure_count"), default=0)
+            if contract_failures >= MAX_CONTRACT_AUTO_RETRIES:
+                # C3 deterministic fallback after the contract retry budget:
+                # close from the recorded attack channels so a flaky JSON turn
+                # never shrinks Stage-1 attack-path coverage to zero.
+                state.status = "completed"
+                state.summary = _localized(
+                    envelope,
+                    "Attack Correlator 契约重试预算耗尽；已按已登记攻击渠道确定性收口（降级）。",
+                    "Attack Correlator exhausted its contract retry budget; closed deterministically from the registered attack channels (degraded).",
+                )
+                state.next_action = _localized(
+                    envelope,
+                    "后续节点使用已登记攻击渠道继续验证，无需人工介入。",
+                    "Later nodes continue validation from the registered attack channels without operator intervention.",
+                )
+                state.metadata["attack_paths_degraded"] = True
+                state.repair_actions = list(
+                    _dedupe_strings((*state.repair_actions, "deterministic_fallback_from_attack_channels"))
+                )
+            else:
+                # A missing attack_paths JSON contract is a structured-output
+                # failure, not a legitimate empty result. _contract_retry_plan
+                # re-claims the task repair-only (no probe replay) so the model
+                # re-emits the JSON contract instead of silently producing zero
+                # attack paths and shrinking Stage-1 coverage.
+                state.status = "deferred"
+                state.summary = _localized(
+                    envelope,
+                    "Attack Correlator 未返回结构化的 attack_paths 契约，将自动重试。",
+                    "Attack Correlator did not return the structured attack_paths contract; retrying automatically.",
+                )
+                state.next_action = _localized(
+                    envelope,
+                    "请仅输出 attack_paths JSON 契约（path_id/title/chain/validation_sequence）。",
+                    "Emit only the attack_paths JSON contract (path_id/title/chain/validation_sequence).",
+                )
+                state.blocker = state.blocker or "attack_paths_contract_missing"
+                state.failure_attribution = {
+                    **state.failure_attribution,
+                    "category": state.failure_attribution.get("category") or "structured_output_invalid",
+                    "blockers": _dedupe_strings((*_strings(state.failure_attribution.get("blockers")), state.blocker)),
+                }
+                state.metadata["attack_paths_degraded"] = True
+                state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_attack_paths")))
     elif worker_kind == "evidence_judge":
         task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
         expected_refs = _dedupe_strings(

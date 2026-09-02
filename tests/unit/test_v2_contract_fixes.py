@@ -125,3 +125,29 @@ def test_manual_review_waits_for_operator_on_high_risk_gate() -> None:
     )
     assert decision.status == "waiting_user"
     assert decision.requires_user_confirmation is True
+
+
+def test_safe_validation_falls_back_deterministically_after_retry_budget() -> None:
+    state = _state("completed")
+    _normalize_worker_kind_contract(
+        state,
+        worker_kind="safe_validation",
+        parsed={"summary": "text only, no JSON"},
+        envelope={},
+        task={"metadata": {"contract_failure_count": 3}},
+    )
+    assert state.status == "completed"
+    assert state.metadata.get("validation_results_degraded") is True
+
+
+def test_attack_correlator_falls_back_deterministically_after_retry_budget() -> None:
+    state = _state("completed")
+    _normalize_worker_kind_contract(
+        state,
+        worker_kind="attack_correlator",
+        parsed={"summary": "text only, no JSON"},
+        envelope={},
+        task={"metadata": {"contract_failure_count": 3}},
+    )
+    assert state.status == "completed"
+    assert state.metadata.get("attack_paths_degraded") is True
