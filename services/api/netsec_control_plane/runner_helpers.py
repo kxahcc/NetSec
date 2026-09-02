@@ -875,7 +875,11 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
                 "web_assessment.web_surface.observed_paths/api_endpoints/admin_interfaces/login_interfaces/upload_endpoints "
                 "or as candidate_findings with exact url/param/method/channel_type. Do not re-probe URLs already "
                 "covered, and do not loop tools to satisfy a schema; but do not close the node with zero "
-                "content-discovery coverage on a live web service - that is a coverage failure."
+                "content-discovery coverage on a live web service - that is a coverage failure. "
+                "Do not re-emit candidate_findings for version disclosure, missing security headers, or WAF/CDN "
+                "presence: those are already produced by the deterministic fingerprint/bootstrap pass. LLM "
+                "candidate_findings should be template-out findings (injection channels, exposure, unusual "
+                "behavior) that the deterministic pass cannot see."
             ),
             "commit_boundary": (
                 "Only approved task target_asset_ids are committed. Candidate findings stay capped below verified Host proof "
