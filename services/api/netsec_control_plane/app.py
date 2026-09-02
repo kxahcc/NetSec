@@ -13421,21 +13421,25 @@ def _evaluate_host_stage_node(
             and str(event.payload.get("status") or "") == "deferred"
         )
         if l4_deferred_count >= 3:
+            l4_uncovered_channels = _host_stage_workbench_exploit_channels(stage_state.attack_channels)
             return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 node_id=node_id,
                 actor_id=actor_id,
                 status="completed",
-                summary="L4 control validation could not be proven on this target; degraded to a limited conclusion after repeated evidence gaps.",
-                next_action="Proceed to L5 only if impact is provable; otherwise route to Evidence Judge and report with the limited conclusion.",
-                blockers=("l4_control_evidence_missing",),
+                summary="L4 control validation could not be proven; channels explicitly downgraded to attempted/evidence_only after repair budget.",
+                next_action="Proceed to L5 only if impact is provable; otherwise route to Evidence Judge and report at the downgraded evidence level.",
+                blockers=(),
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "l4_deferred_count": l4_deferred_count},
                 metadata={
-                    "failure_category": "evidence_gap_degraded",
-                    "degraded": True,
-                    "degradation_reason": "l4_evidence_gap_after_retries",
+                    "failure_category": "coverage_downgraded",
+                    "coverage_downgrade": {
+                        "level": "attempted",
+                        "channels": l4_uncovered_channels,
+                        "reason": "l4_evidence_gap_after_repair_budget",
+                    },
                     "l4_control_refs": list(stage_state.l4_control_refs),
                 },
             )
@@ -13607,21 +13611,25 @@ def _evaluate_host_stage_node(
             and str(event.payload.get("status") or "") == "deferred"
         )
         if l5_deferred_count >= 3:
+            l5_uncovered_channels = _host_stage_workbench_exploit_channels(stage_state.attack_channels)
             return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 node_id=node_id,
                 actor_id=actor_id,
                 status="completed",
-                summary="L5 impact validation could not be proven on this target; degraded to a limited conclusion after repeated evidence gaps.",
-                next_action="Route to Evidence Judge and report with the limited conclusion and explicit scope notes.",
-                blockers=("l5_impact_evidence_missing",),
+                summary="L5 impact validation could not be proven; channels explicitly downgraded to attempted/evidence_only after repair budget.",
+                next_action="Route to Evidence Judge and report with the downgraded evidence level and explicit scope notes.",
+                blockers=(),
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "l5_deferred_count": l5_deferred_count},
                 metadata={
-                    "failure_category": "evidence_gap_degraded",
-                    "degraded": True,
-                    "degradation_reason": "l5_evidence_gap_after_retries",
+                    "failure_category": "coverage_downgraded",
+                    "coverage_downgrade": {
+                        "level": "attempted",
+                        "channels": l5_uncovered_channels,
+                        "reason": "l5_evidence_gap_after_repair_budget",
+                    },
                     "l5_impact_refs": list(stage_state.l5_impact_refs),
                 },
             )
@@ -13693,6 +13701,11 @@ def _evaluate_host_stage_node(
                     "failure_category": "coverage_unresolved_after_repair_budget",
                     "repair_budget_exhausted": True,
                     "evidence_judge_visits": judge_visits,
+                    "coverage_downgrade": {
+                        "level": "attempted",
+                        "channels": _host_stage_workbench_exploit_channels(stage_state.attack_channels),
+                        "reason": "coverage_unresolved_after_repair_budget",
+                    },
                 },
             )
         recovery = build_host_run_recovery_response(
