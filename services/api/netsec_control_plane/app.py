@@ -13666,6 +13666,35 @@ def _evaluate_host_stage_node(
         )
 
     if node_id == "host_evidence_judge":
+        # V2-D B4 覆盖不变量逃生口：证据裁判回补有预算，避免 L4/L5 修复循环 livelock。
+        judge_visits = sum(
+            1
+            for event in runtime.active_store.list_events(engagement_id)
+            if str(event.event_type or "") == "agent_runtime.host_stage_node_executed"
+            and isinstance(event.payload, dict)
+            and str(event.payload.get("node_id") or "") == node_id
+        )
+        if judge_visits >= 3:
+            return emit(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="completed",
+                summary=(
+                    "Host Evidence Judge reached its repair budget; closing with unresolved channels "
+                    "recorded for the report instead of looping back to L4/L5."
+                ),
+                next_action="Route to Host report/recovery and record unresolved coverage in the report.",
+                blockers=(),
+                evidence_refs=stage_state.evidence_refs,
+                metrics={**context_summary, "repair_budget_exhausted": True, "evidence_judge_visits": judge_visits},
+                metadata={
+                    "failure_category": "coverage_unresolved_after_repair_budget",
+                    "repair_budget_exhausted": True,
+                    "evidence_judge_visits": judge_visits,
+                },
+            )
         recovery = build_host_run_recovery_response(
             engagement_id,
             host_run,
