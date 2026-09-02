@@ -3513,6 +3513,14 @@ def _normalize_final_agent_response(
     model_next_proposal = str(parsed.get("model_next_proposal") or parsed.get("next_phase_hint") or "").strip()
     if model_next_proposal:
         metadata["model_next_proposal"] = model_next_proposal
+    # V2-D B1/B5: persist channel verdicts (evidence-bound refutations) and
+    # bare refuted_refs so the finalize-gate WorkspaceState projection can mark
+    # refuted channels terminal instead of misreading them as CANDIDATE.
+    if isinstance(parsed.get("channel_verdicts"), list):
+        metadata["channel_verdicts"] = redact_secrets(parsed["channel_verdicts"])
+    refuted_refs = _strings(parsed.get("refuted_refs"))
+    if refuted_refs:
+        metadata["refuted_refs"] = list(refuted_refs)
     worker_kind = str(task.get("worker_kind") or "")
     skill_refs = _strings(
         (envelope.get("context_refs") or {}).get("skill_refs")

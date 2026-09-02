@@ -467,7 +467,11 @@ def apply_legacy_event_refs(state: WorkspaceState, event: Mapping[str, Any]) -> 
                 last_error=channel.last_error,
             )
 
-    for ref in _refs(payload.get("refuted_refs")):
+    metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    refuted_refs = tuple(
+        _refs(payload.get("refuted_refs")) + _refs(metadata.get("refuted_refs"))
+    )
+    for ref in refuted_refs:
         channel = new_state.channels.get(ref)
         new_state.channels[ref] = Channel(
             channel_id=channel.channel_id if channel is not None else ref,
@@ -477,6 +481,43 @@ def apply_legacy_event_refs(state: WorkspaceState, event: Mapping[str, Any]) -> 
             evidence_refs=list(channel.evidence_refs) if channel is not None else [],
             validation_depth=VALIDATION_NONE,
             seed_source=(channel.seed_source if channel is not None else "") or "refuted_refs",
+            attempt_count=channel.attempt_count if channel is not None else 0,
+            last_error=channel.last_error if channel is not None else "",
+        )
+
+    # Evidence-bound refutations (rich channel_verdicts) also mark a channel
+    # REFUTED, consistent with B5's verdict-quality enforcement. Bare
+    # refuted_refs above is the legacy shorthand; channel_verdicts is the
+    # authoritative evidence-bound signal.
+    channel_verdicts = tuple(
+        item
+        for source in (payload.get("channel_verdicts"), metadata.get("channel_verdicts"))
+        if isinstance(source, (list, tuple))
+        for item in source
+        if isinstance(item, Mapping)
+    )
+    for verdict in channel_verdicts:
+        if str(verdict.get("verdict") or verdict.get("status") or "").strip().lower() != "refuted":
+            continue
+        cid = str(
+            verdict.get("channel_finding_id")
+            or verdict.get("channel_id")
+            or verdict.get("finding_id")
+            or ""
+        ).strip().lower()
+        if not cid:
+            continue
+        channel = new_state.channels.get(cid)
+        if channel is not None and channel.status in TERMINAL_STATUSES:
+            continue
+        new_state.channels[cid] = Channel(
+            channel_id=channel.channel_id if channel is not None else cid,
+            category=(channel.category if channel is not None else "") or _category_for_ref(cid),
+            target=channel.target if channel is not None else "",
+            status=REFUTED,
+            evidence_refs=list(channel.evidence_refs) if channel is not None else [],
+            validation_depth=VALIDATION_NONE,
+            seed_source=(channel.seed_source if channel is not None else "") or "channel_verdicts",
             attempt_count=channel.attempt_count if channel is not None else 0,
             last_error=channel.last_error if channel is not None else "",
         )

@@ -259,3 +259,32 @@ def test_resolve_model_route_respects_switch_and_legal_transitions():
         legal_next=legal,
         model_proposal="finalize",
     ) == ("reporting", "illegal_transition_rejected")
+
+
+def test_build_workspace_state_projects_evidence_bound_refutations_from_metadata():
+    from netsec_control_plane.workspace_state_engine import build_workspace_state_from_events
+
+    state = build_workspace_state_from_events(
+        "eng_refute",
+        [
+            {
+                "event_type": "agent_runtime.host_stage_node_executed",
+                "payload": {
+                    "attack_channels": [{"finding_id": "candidate.sqli.1", "category": "sqli"}],
+                    "metadata": {
+                        "channel_verdicts": [
+                            {
+                                "channel_finding_id": "candidate.sqli.1",
+                                "verdict": "refuted",
+                                "evidence_ref": "ev:negative",
+                                "attempted_alternatives": ["sqlmap_safe_probe"],
+                            }
+                        ]
+                    },
+                },
+            },
+        ],
+    )
+    channel = state.channels.get("candidate.sqli.1")
+    assert channel is not None
+    assert channel.status == "refuted"
