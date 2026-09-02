@@ -189,7 +189,7 @@ def next_node(node_id: str, state: NetSecAgentGlobalState) -> str:
     if node_id == "stage1_summary":
         return "target_selection" if _stage1_completion_status(state) == "handoff_ready" else "report_recovery"
     if node_id == "target_selection":
-        return "host_pentest" if state.host_run_ids else "report_recovery"
+        return "host_pentest" if (state.host_run_ids or state.selected_target_ids) else "report_recovery"
     if node_id == "host_pentest":
         return "evidence_judge"
     if node_id == "evidence_judge":

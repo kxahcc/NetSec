@@ -358,7 +358,14 @@ def _route_after_stage1_summary(state: NetSecV2GraphState) -> str:
 
 
 def _route_after_target_selection(state: NetSecV2GraphState) -> str:
-    return "targets_selected_and_handoffs_prepared" if state.get("host_run_ids") else "targets_not_selected"
+    # Route on selected_target_ids (deterministic at target selection), not
+    # host_run_ids (populated asynchronously by host_handoff). Routing on
+    # host_run_ids alone races the host_handoff and can skip Stage 2 straight
+    # into report_recovery. host_pentest itself defers while host_run_ids is
+    # still empty.
+    if state.get("host_run_ids") or state.get("selected_target_ids"):
+        return "targets_selected_and_handoffs_prepared"
+    return "targets_not_selected"
 
 
 def _route_after_evidence_judge(state: NetSecV2GraphState) -> str:

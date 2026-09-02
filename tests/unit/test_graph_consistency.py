@@ -188,3 +188,14 @@ def test_top_level_model_routing_gate():
     assert _route_after_evidence_judge(
         {"model_routing_enabled": True, "model_next_proposal": "evidence_accepted"}
     ) == "evidence_accepted"
+
+
+def test_target_selection_routes_on_selected_targets_not_host_runs():
+    from netsec_agent_framework.langgraph_backend import _route_after_target_selection
+
+    # Targets selected but host_handoff not yet created the Host run: must
+    # still route to Stage 2 (host_pentest defers while host_run_ids is empty),
+    # not fall through to report_recovery.
+    assert _route_after_target_selection({"selected_target_ids": ["asset:1"]}) == "targets_selected_and_handoffs_prepared"
+    assert _route_after_target_selection({"host_run_ids": ["run:1"]}) == "targets_selected_and_handoffs_prepared"
+    assert _route_after_target_selection({}) == "targets_not_selected"
