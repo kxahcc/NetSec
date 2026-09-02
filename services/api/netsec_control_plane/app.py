@@ -13058,7 +13058,7 @@ def _evaluate_host_stage_node(
             if node_id == "web_existence_validation"
             else stage_state.web_access_refs
         )
-        if web_refs or stage_state.evidence_refs:
+        if web_refs:
             return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
