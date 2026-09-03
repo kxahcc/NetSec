@@ -13869,22 +13869,37 @@ def _evaluate_host_stage_node(
         )
         checkpoint_refs = _host_stage_checkpoint_refs(recovery, runtime.active_store.list_events(engagement_id), run_id)
         repair_actions = tuple(recovery.flow.pending_actions) or tuple(stage_state.repair_actions)
+        host_proof_refs = _host_stage_refs_from_events(
+            runtime.active_store.list_events(engagement_id),
+            run_id,
+            ("l3_candidate_refs", "command_primitive_refs", "l4_control_refs", "l5_impact_refs"),
+        )
+        host_proof_refs = _dedupe_preserve_order(
+            (
+                *stage_state.l3_candidate_refs,
+                *stage_state.command_primitive_refs,
+                *stage_state.l4_control_refs,
+                *stage_state.l5_impact_refs,
+                *host_proof_refs,
+            )
+        )
+        evidence_ready = bool(host_proof_refs or recovery.session_available)
         return emit(
             engagement_id=engagement_id,
             run_id=run_id,
             node_id=node_id,
             actor_id=actor_id,
-            status="completed" if stage_state.evidence_refs or recovery.session_available else "deferred",
+            status="completed" if evidence_ready else "deferred",
             summary=(
-                f"Host Evidence Judge reviewed {len(stage_state.evidence_refs)} evidence ref(s), "
+                f"Host Evidence Judge reviewed {len(host_proof_refs)} Host proof ref(s), "
                 f"session_available={recovery.session_available}."
             ),
             next_action=(
                 "Repair missing proof or route accepted evidence toward Skill distillation/reporting."
-                if stage_state.evidence_refs
-                else "Sync Host evidence or keep Host claims unproven."
+                if evidence_ready
+                else "Sync Host proof evidence or keep Host claims unproven."
             ),
-            blockers=() if stage_state.evidence_refs or recovery.session_available else ("host_evidence_missing",),
+            blockers=() if evidence_ready else ("host_evidence_missing",),
             evidence_refs=stage_state.evidence_refs,
             metrics={
                 **context_summary,
