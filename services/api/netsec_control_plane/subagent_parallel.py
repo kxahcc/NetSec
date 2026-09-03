@@ -18,6 +18,9 @@ from .workspace_state import WorkspaceState, apply_event
 
 _TERMINAL_STATUSES = frozenset({"confirmed", "refuted", "degraded"})
 
+def _fanout_channel_key(category: str, channel_id: str) -> str:
+    return f"{category}:{channel_id}"
+
 # Categories that benefit from a specialized parallel validator.  Info/recon
 # classes (info_disclosure, autoindex, security_misconfiguration, setup_unauth,
 # content_discovery) are usually confirmed by observation and do not need a
@@ -158,7 +161,7 @@ def should_fan_out(
         for channel in state.channels.values()
         if channel.status not in _TERMINAL_STATUSES
         and is_fanout_worthy_category(channel.category or "")
-        and (channel.category or "") not in dispatched_categories
+        and _fanout_channel_key(channel.category or "", channel.channel_id) not in dispatched_categories
     ]
     return len(unresolved) >= policy.min_channels
 
@@ -268,56 +271,64 @@ def partition_channel_dicts(
 ) -> tuple[tuple[str, tuple[str, ...]], ...]:
     """Partition attack-channel dicts from the host-stage channel source.
 
-    The host stage seeds lab module channels in its state (not necessarily in
-    the event stream), so fan-out must partition the same channel dicts the
-    validation nodes consume.
+    Each returned group is a single channel so one subagent owns one verdict,
+    instead of a broad category group that exhausts its tool budget.
     """
-    groups: dict[str, list[str]] = {}
+    rows: list[tuple[str, str]] = []
     for channel in channels:
         if not isinstance(channel, Mapping):
             continue
         category = str(channel.get("category") or "").strip()
         if not is_fanout_worthy_category(category):
             continue
-        if category in dispatched_categories:
-            continue
         channel_id = str(
             channel.get("finding_id") or channel.get("channel_id") or channel.get("id") or ""
         ).strip()
         if not channel_id:
             continue
-        groups.setdefault(category, []).append(channel_id)
-    ordered = sorted(groups.items(), key=lambda item: -len(item[1]))
+        key = _fanout_channel_key(category, channel_id)
+        if key in dispatched_categories:
+            continue
+        rows.append((category, channel_id))
+    ordered = sorted(rows, key=lambda item: item[1])
     if max_groups and len(ordered) > max_groups:
         ordered = ordered[:max_groups]
-    return tuple((category, tuple(ids)) for category, ids in ordered)
+    return tuple((category, (channel_id,)) for category, channel_id in ordered)
 
 
 def build_subagent_spawn_plan(
     groups: Sequence[tuple[str, tuple[str, ...]]],
     *,
     profile_resolver: Callable[[str], str] | None = None,
-    task_template: str = "Validate and adjudicate unresolved {category} channels.",
+    task_template: str = "Validate and adjudicate unresolved {category} channel {channel_id}.",
 ) -> tuple[SubagentSpawnSpec, ...]:
     """Build a deterministic spawn plan without executing anything.
 
-    The runtime dispatches each spec through the existing ``agent_spawn`` route
-    so the worker daemon schedules them in parallel; this module never creates
-    threads or a second executor.
+    Each spec is scoped to exactly one channel so one subagent owns one verdict
+    and the per-subagent tool budget is not consumed by several different
+    channels in the same category.
     """
     specs: list[SubagentSpawnSpec] = []
     for category, channel_ids in groups:
         category = category or "other"
         profile = profile_resolver(category) if profile_resolver else ""
-        specs.append(
-            SubagentSpawnSpec(
-                category=category,
-                channel_ids=tuple(channel_ids),
-                profile=profile,
-                task=task_template.format(category=category),
-                metadata={"subagent_parallel_group": category},
+        for channel_id in channel_ids:
+            if not channel_id:
+                continue
+            key = _fanout_channel_key(category, channel_id)
+            specs.append(
+                SubagentSpawnSpec(
+                    category=category,
+                    channel_ids=(channel_id,),
+                    profile=profile,
+                    task=task_template.format(category=category, channel_id=channel_id),
+                    metadata={
+                        "subagent_parallel_group": key,
+                        "subagent_parallel_category": category,
+                        "subagent_parallel_channel_id": channel_id,
+                    },
+                )
             )
-        )
     return tuple(specs)
 
 

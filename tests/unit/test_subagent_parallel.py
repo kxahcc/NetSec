@@ -86,7 +86,7 @@ def test_spawn_spec_to_spawn_request_matches_agent_spawn_shape():
     assert request["scope_snapshot_id"] == "scope-1"
     assert request["risk_mode"] == "manual_review"
     assert request["metadata"]["spawned_by"] == "parent-1"
-    assert request["metadata"]["subagent_parallel_group"] == "sqli"
+    assert request["metadata"]["subagent_parallel_group"] == "sqli:candidate:sqli"
 
 
 def test_build_subagent_fanout_requests_from_events():
@@ -105,7 +105,7 @@ def test_build_subagent_fanout_requests_from_events():
         actor_id="operator",
     )
     assert len(requests) == 2
-    assert {request["metadata"]["subagent_parallel_group"] for request in requests} == {"sqli", "xss"}
+    assert {request["metadata"]["subagent_parallel_group"] for request in requests} == {"sqli:candidate:sqli", "xss:candidate:xss"}
 
 
 def test_build_subagent_fanout_requests_respects_min_channels():
@@ -215,7 +215,7 @@ def test_spawn_subagent_fanout_merges_profile_and_fanout_metadata(tmp_path):
     for event in registered:
         metadata = event.payload.get("metadata") or {}
         assert metadata.get("spawn_reason") == "coverage_fanout"
-        assert metadata.get("subagent_parallel_group") in {"sqli", "xss"}
+        assert metadata.get("subagent_parallel_group") in {"sqli:candidate:sqli", "xss:candidate:xss"}
         assert metadata.get("subagent_profile")
 
 
@@ -227,7 +227,8 @@ def test_partition_channel_dicts_and_build_requests_from_channels():
         {"finding_id": "candidate:info", "category": "info_disclosure"},
     ]
     groups = partition_channel_dicts(channels, max_groups=4)
-    assert dict(groups) == {"sqli": ("candidate:sqli", "candidate:sqli_blind"), "xss": ("candidate:xss_r",)}
+    assert [category for category, _ in groups] == ["sqli", "sqli", "xss"]
+    assert {channel_id for _, ids in groups for channel_id in ids} == {"candidate:sqli", "candidate:sqli_blind", "candidate:xss_r"}
 
     requests = build_subagent_fanout_requests_from_channels(
         channels,
@@ -238,5 +239,5 @@ def test_partition_channel_dicts_and_build_requests_from_channels():
         risk_mode="open_mode",
         actor_id="o",
     )
-    assert len(requests) == 2
+    assert len(requests) == 3
     assert {r["name"] for r in requests} == {"sqli-validator", "xss-validator"}
