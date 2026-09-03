@@ -77,6 +77,40 @@ def approved_asset(asset_type: AssetType = AssetType.SUBDOMAIN, value: str = "ww
     )
 
 
+def test_generic_asm_profile_includes_baseline_katana_and_nuclei_safe() -> None:
+    asset = approved_asset()
+    profile = WebSurfaceProbeProfile(
+        dry_run=True,
+        include_katana=True,
+        include_nuclei_safe=True,
+    )
+    commands = tuple(_commands_for_asset(asset, "https://www.example.test", profile=profile))
+    tool_names = {command.tool_name for command in commands}
+    assert "katana" in tool_names
+    assert "nuclei_safe" in tool_names
+
+
+def test_httpx_parser_generates_baseline_findings_without_lab_profile() -> None:
+    httpx_doc = {
+        "url": "https://www.example.test/login.php",
+        "status_code": 200,
+        "webserver": "Apache/2.4.41",
+        "tech": ["PHP"],
+        "content_type": "text/html",
+    }
+    parsed = parse_httpx_jsonl(
+        "\n".join(
+            [
+                '{"url":"https://www.example.test/login.php","status_code":200,"webserver":"Apache/2.4.41","tech":["PHP"],"content_type":"text/html"}',
+            ]
+        )
+    )
+    categories = {finding.category for finding in parsed.candidate_findings}
+    assert "technology-disclosure" in categories
+    assert "login-interface" in categories
+    assert parsed.web_surface.urls == ("https://www.example.test/login.php",)
+
+
 def test_all_generated_web_commands_are_policy_allowed() -> None:
     policy = WebSurfaceToolExecutionPolicy()
     asset = approved_asset()
