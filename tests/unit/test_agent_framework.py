@@ -7045,7 +7045,7 @@ def test_agent_worker_keeps_executing_until_total_turn_budget_then_defers(tmp_pa
     assert second["metadata"]["total_turns_consumed"] == 4
 
     third = run_once()
-    assert third["status"] == "deferred"
+    assert third["status"] == "failed"
     assert "max_turns_reached" in third["blockers"]
     assert third["metadata"]["auto_continue_count"] == 2
     assert third["metadata"]["total_turns_consumed"] == 6
@@ -7127,7 +7127,7 @@ def test_agent_worker_defers_safely_when_stream_stopped_mid_call(tmp_path: Path)
     )
 
     assert summary.claimed_count == 1
-    assert summary.tasks[0].status == "deferred"
+    assert summary.tasks[0].status == "failed"
     assert summary.tasks[0].blocker == "worker_stopped"
     events = client.get("/engagements/eng-stop-stream-1/events").json()["events"]
     assert any(
@@ -7251,14 +7251,14 @@ def test_agent_worker_stops_before_second_provider_call_when_token_budget_is_exh
     )
 
     assert summary.claimed_count == 1
-    assert summary.tasks[0].status == "deferred"
+    assert summary.tasks[0].status == "failed"
     assert summary.tasks[0].blocker == "llm_token_budget_exhausted"
     assert summary.tasks[0].tool_call_count == 1
     history = client.get(f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-loop").json()
     assert history["metrics"]["turn_count"] == 2
     assert history["metrics"]["tool_call_count"] == 1
     assert history["turns"][0]["metadata"]["usage"]["total_tokens"] == 49_500
-    assert history["turns"][1]["status"] == "deferred"
+    assert history["turns"][1]["status"] == "failed"
     assert history["turns"][1]["metadata"]["request_skipped"] is True
     assert history["turns"][1]["metadata"]["used_tokens"] == 49_500
     final_task = next(
@@ -7266,7 +7266,7 @@ def test_agent_worker_stops_before_second_provider_call_when_token_budget_is_exh
         for task in client.get(f"/engagements/{engagement_id}/agent-runtime").json()["tasks"]
         if task["task_id"] == task_id
     )
-    assert final_task["status"] == "deferred"
+    assert final_task["status"] == "failed"
     assert "llm_token_budget_exhausted" in final_task["blockers"]
     assert final_task["lease"]["status"] == "released"
 
@@ -7334,7 +7334,7 @@ def test_agent_worker_skips_tool_batch_when_actual_provider_usage_exceeds_budget
         client=http,
     )
 
-    assert summary.tasks[0].status == "deferred"
+    assert summary.tasks[0].status == "failed"
     assert summary.tasks[0].blocker == "llm_token_budget_exhausted"
     assert summary.tasks[0].tool_call_count == 0
     history = client.get(f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-loop").json()
@@ -7416,7 +7416,7 @@ def test_agent_worker_rejects_oversized_tool_batch_without_partial_execution(tmp
     )
 
     assert summary.claimed_count == 1
-    assert summary.tasks[0].status == "deferred"
+    assert summary.tasks[0].status == "failed"
     assert summary.tasks[0].blocker == "tool_call_budget_exceeded"
     assert summary.tasks[0].tool_call_count == 0
     assert summary.tasks[0].envelope_count == 0
