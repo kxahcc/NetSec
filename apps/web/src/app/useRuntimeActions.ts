@@ -664,7 +664,8 @@ export function useRuntimeActions({
     if (!sessionId) {
       throw new Error("Select a runtime session first.");
     }
-    const payload = (await api.agentRuntimeSessionCockpit(engagementId, sessionId, taskId)) as AgentRuntimeSessionCockpitResponse;
+    const safeTaskId = taskId.endsWith(":0") ? "" : taskId;
+    const payload = (await api.agentRuntimeSessionCockpit(engagementId, sessionId, safeTaskId)) as AgentRuntimeSessionCockpitResponse;
     queryClient.setQueryData(
       netsecQueryKeys.engagement.runtimeSessionCockpit(
         engagementId,
