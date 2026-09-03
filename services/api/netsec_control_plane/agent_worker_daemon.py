@@ -891,10 +891,16 @@ class AgentWorkerDaemon:
             )
             with self._graph_advance_lock:
                 if not structurally_finished:
+                    advance_client = UrlLibJsonHttpClient(
+                        self.config.control_plane_url,
+                        timeout_seconds=30,
+                        max_retries=1,
+                        bearer_token=self.config.auth_bearer_token,
+                    )
                     for summary in summaries:
-                        self._continue_authoritative_graphs(client, engagement_id=engagement_id, tasks=summary.tasks)
-                    self._continue_idle_host_graph(client, engagement_id=engagement_id)
-                    self._continue_idle_global_graph(client, engagement_id=engagement_id, tasks=poll_tasks)
+                        self._continue_authoritative_graphs(advance_client, engagement_id=engagement_id, tasks=summary.tasks)
+                    self._continue_idle_host_graph(advance_client, engagement_id=engagement_id)
+                    self._continue_idle_global_graph(advance_client, engagement_id=engagement_id, tasks=poll_tasks)
             for summary in summaries:
                 for task in getattr(summary, "tasks", ()) or ():
                     task_id = str(getattr(task, "task_id", "") or "")
