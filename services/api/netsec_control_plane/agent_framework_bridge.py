@@ -1242,13 +1242,21 @@ def _engagement_graph_production_service_caller(
                 except Exception:  # noqa: BLE001 - bootstrap is a best-effort safety net.
                     pass
 
+        if call.node_id == "asset_review":
+            # Candidate rows discovered during this same graph run are not
+            # visible to the pre-run auto-approval; resolve them now so the
+            # open_mode/auto-approve path does not leave a transient review gate
+            # that the UI surfaces as "candidate pending".
+            _auto_resolve_candidate_assets(store, engagement_id, actor=actor)
+        fresh_assets = tuple(store.list_assets(engagement_id))
         service_status, blockers = _production_service_status(
             call,
             global_state,
             approved_assets=tuple(
-                asset
-                for asset in store.list_assets(engagement_id)
-                if asset.status is AssetStatus.APPROVED
+                asset for asset in fresh_assets if asset.status is AssetStatus.APPROVED
+            ),
+            candidate_asset_ids=tuple(
+                asset.asset_id for asset in fresh_assets if asset.status is AssetStatus.CANDIDATE
             ),
             web_assessment=store.get_web_assessment(engagement_id),
             specs=tuple(specs),
@@ -2274,6 +2282,7 @@ def _production_service_status(
     global_state: NetSecAgentGlobalState,
     *,
     approved_assets: tuple[Asset, ...] = (),
+    candidate_asset_ids: tuple[str, ...] | None = None,
     web_assessment: WebAssessmentRecord | None = None,
     specs: tuple[_RuntimeTaskSpec, ...],
     task_records: tuple[dict[str, Any], ...],
@@ -2292,7 +2301,12 @@ def _production_service_status(
                 return "completed", ()
         return status, failures
     if call.node_id == "asset_review":
-        return ("completed" if not global_state.candidate_asset_ids else "deferred"), ()
+        candidates = (
+            tuple(global_state.candidate_asset_ids)
+            if candidate_asset_ids is None
+            else tuple(candidate_asset_ids)
+        )
+        return ("completed" if not candidates else "deferred"), ()
     if call.node_id == "web_surface_assessment" and not task_records:
         if not global_state.web_assessment_id:
             return "deferred", ()
