@@ -477,4 +477,5 @@ def workspace_completion_advisory_from_state(
         "phase": snapshot.phase,
         "legal_next_phases": list(snapshot.legal_next_phases),
         "blockers": list(blockers),
+        "registration_problems": registration_problems,
     }

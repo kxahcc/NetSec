@@ -241,6 +241,46 @@ def test_host_routes_do_not_advance_waiting_worker_or_deferred():
     assert _route_after_bootstrap({"status": "completed", "attack_channels": [{"channel_type": "web"}]}) == "web_attack_channels_present"
 
 
+def test_top_level_model_route_accepts_every_legal_next():
+    from netsec_control_plane.agent_framework_bridge import _top_level_model_route_conditions
+    from netsec_agent_framework.langgraph_backend import _route_after_scope, _route_after_evidence_judge
+
+    scope_conditions = _top_level_model_route_conditions()["scope_confirmation"]
+    for condition in scope_conditions:
+        assert _route_after_scope(
+            {"scope_snapshot_id": "s", "model_routing_enabled": True, "model_next_proposal": condition}
+        ) == condition
+
+    evidence_conditions = _top_level_model_route_conditions()["evidence_judge"]
+    for condition in evidence_conditions:
+        assert _route_after_evidence_judge(
+            {"model_routing_enabled": True, "model_next_proposal": condition}
+        ) == condition
+
+
+def test_host_model_route_accepts_every_legal_next():
+    from netsec_agent_framework.host_stage_graph import (
+        _EVIDENCE_LEGAL_NEXT,
+        _REPAIR_REFLECTION_LEGAL_NEXT,
+        _route_after_high_risk_gate,
+        _route_after_host_evidence,
+        _route_after_repair_reflection,
+    )
+
+    for condition in ("operator_rejected_or_paused", "operator_approved"):
+        assert _route_after_high_risk_gate(
+            {"model_routing_enabled": True, "model_next_proposal": condition}
+        ) == condition
+    for condition in _EVIDENCE_LEGAL_NEXT:
+        assert _route_after_host_evidence(
+            {"model_routing_enabled": True, "model_next_proposal": condition}
+        ) == condition
+    for condition in _REPAIR_REFLECTION_LEGAL_NEXT:
+        assert _route_after_repair_reflection(
+            {"model_routing_enabled": True, "model_next_proposal": condition}
+        ) == condition
+
+
 def test_global_model_route_conditions_derived_from_spec():
     from netsec_control_plane.agent_framework_bridge import _top_level_model_route_conditions
 

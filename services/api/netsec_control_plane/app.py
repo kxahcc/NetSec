@@ -10291,6 +10291,13 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
                 elif isinstance(event, dict):
                     event_dicts.append(dict(event))
             advisory = workspace_completion_advisory(engagement_id, event_dicts, load_definitions())
+            if not advisory["ready"] and advisory.get("registration_problems"):
+                return {
+                    "status": "deferred",
+                    "engagement_id": engagement_id,
+                    "reason": "model_channel_without_identity",
+                    "blockers": [str(item or "model_channel_without_identity") for item in advisory["registration_problems"]],
+                }
             if not advisory["ready"]:
                 judge_visits = sum(
                     1
@@ -12644,6 +12651,20 @@ def _host_report_recovery_completion_gate(
         return None
     if advisory["ready"]:
         return None
+    if advisory.get("registration_problems"):
+        return emit(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            node_id=node_id,
+            actor_id=actor_id,
+            status="deferred",
+            summary="Model registered a channel without an identity/evidence ref; resolve the phantom channel before finalizing.",
+            next_action="Remove or bind the model-registered channel to a target URL/param/finding before retrying Host finalize.",
+            blockers=("model_channel_without_identity",),
+            evidence_refs=stage_state.evidence_refs,
+            metrics={**context_summary, "registration_problem_count": len(advisory["registration_problems"])},
+            metadata={"failure_category": "model_channel_without_identity", "registration_problems": advisory["registration_problems"]},
+        )
     judge_visits = sum(
         1
         for event in event_dicts
