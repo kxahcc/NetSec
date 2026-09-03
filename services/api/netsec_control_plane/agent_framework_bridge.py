@@ -1254,9 +1254,9 @@ def _task_specs_for_graph_node(
     store: ControlPlaneStore,
     source_metrics: dict[str, int | float | str | bool],
 ) -> tuple[_RuntimeTaskSpec, ...]:
-    if call.node_id in {"web_asset_discovery", "web_surface_assessment", "stage1_summary"}:
-        # V2-D ASM deterministic-first: Stage 1 asset/surface/summary lanes are
-        # produced by deterministic bootstraps, not repeated LLM agent loops.
+    if call.node_id in {"web_asset_discovery", "stage1_summary"}:
+        # V2-D ASM: asset discovery and the final Stage1 summary are deterministic;
+        # web_surface_assessment materializes exactly one adaptive LLM Stage1 agent.
         return ()
     eval_retry = _eval_retry_spec_for_node(call, global_state, store=store)
     if eval_retry is not None:
@@ -1310,82 +1310,23 @@ def _task_specs_for_graph_node(
                 store,
                 global_state.engagement_id,
             )
-            specs.extend(
-                (
-                    _RuntimeTaskSpec(
-                        agent_role="web_asset_intelligence",
-                        worker_kind="web_surface",
-                        title="Web/API surface assessment",
-                        objective=(
-                            "Probe approved Web/domain assets for HTTP(S) liveness, paths, APIs, admin/login surfaces, "
-                            "screenshots, redirects, headers and non-destructive attack-surface facts."
-                        ),
-                        target_asset_ids=llm_web_target_ids,
-                        status="ready",
-                        priority=86,
-                        next_action="Lease Web Surface worker and record a target-bound WebAssessmentRecord.",
-                    ),
-                    _RuntimeTaskSpec(
-                        agent_role="web_asset_intelligence",
-                        worker_kind="technology_waf",
-                        title="Technology, WAF and CDN fingerprinting",
-                        objective=(
-                            "Identify technology stack, WAF/CDN/shared hosting signals and framework hints that should "
-                            "drive Knowledge retrieval, Skill selection and safe validation strategy."
-                        ),
-                        target_asset_ids=llm_web_target_ids,
-                        status="ready",
-                        priority=80,
-                        next_action="Lease Technology/WAF worker and return normalized fingerprints with evidence refs.",
-                    ),
-                    _RuntimeTaskSpec(
-                        agent_role="knowledge",
-                        worker_kind="knowledge_retriever",
-                        title="Retrieve Web surface Knowledge context",
-                        objective=(
-                            "Retrieve cited Knowledge for the observed Web stack, WAF/CDN context, candidate exposure "
-                            "classes and safe validation playbooks before the next model planning turn."
-                        ),
-                        target_asset_ids=llm_web_target_ids,
-                        status="ready",
-                        priority=74,
-                        next_action="Run RAG retrieval and attach cited Knowledge refs to the runtime context.",
-                    ),
-                    _RuntimeTaskSpec(
-                        agent_role="web_asset_intelligence",
-                        worker_kind="skill_loader",
-                        title="Recommend Web Asset Skills",
-                        objective=(
-                            "Search approved Skills that match the current Web/API surface, technologies, WAF/CDN "
-                            "signals and previous successful safe-validation paths."
-                        ),
-                        target_asset_ids=llm_web_target_ids,
-                        status="ready",
-                        priority=72,
-                        next_action="Load approved Skill recommendations for operator selection or model context.",
-                    ),
-                )
-            )
-        if global_state.web_assessment_id:
             specs.append(
                 _RuntimeTaskSpec(
                     agent_role="web_asset_intelligence",
-                    worker_kind="safe_validation",
-                    title="Safe Web validation",
+                    worker_kind="web_surface",
+                    title="Stage1 adaptive Web surface agent",
                     objective=(
-                        "Run only non-destructive validation over current WebAssessmentRecord: safe nuclei templates, "
-                        "exposure signals, weak configuration and candidate Web vulnerability evidence."
+                        "Read the deterministic Web surface seed, then adaptively probe/verify approved Web assets: "
+                        "diagnose tool failures, choose safe per-target parameters, discover candidate endpoints/channels, "
+                        "and emit asset confidence plus template-out findings grounded in evidence refs."
                     ),
-                    target_asset_ids=approved_asset_ids,
+                    target_asset_ids=llm_web_target_ids,
                     status="ready",
-                    priority=84,
-                    next_action="Lease Safe Validation worker; keep findings at candidate/pre-L3 unless evidence is target-bound.",
-                    metadata={
-                        "web_assessment_id": global_state.web_assessment_id,
-                        "candidate_finding_count": int(source_metrics.get("candidate_finding_count") or 0),
-                    },
+                    priority=86,
+                    next_action="Lease the single Stage1 Web surface agent and record target-bound WebAssessmentRecord.",
                 )
             )
+
     elif call.node_id == "target_selection":
         if selected_target_ids and not global_state.host_run_ids:
             specs.append(
