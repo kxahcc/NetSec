@@ -159,6 +159,23 @@ class HostPentestLangGraphState(TypedDict, total=False):
 HostNodeHandler = Callable[[HostPentestLangGraphState], dict[str, Any]]
 
 
+_HOST_GRAPH_METADATA_KEYS = frozenset({
+    "requires_web_channel_review",
+    "resume_prepared",
+    "approved_gate_consumed",
+})
+
+
+def _host_graph_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+    """Project only graph-routing control facts into LangGraph state."""
+    return {
+        key: value
+        for key, value in (metadata or {}).items()
+        if key in _HOST_GRAPH_METADATA_KEYS
+        and isinstance(value, (str, int, float, bool))
+    }
+
+
 def build_host_pentest_graph_spec() -> AgentGraphSpec:
     from .graph_consistency import ensure_graph_spec_valid
 
@@ -349,7 +366,7 @@ def host_stage_state_to_langgraph_state(state: HostPentestStageState) -> HostPen
         "blockers": list(state.blockers),
         "terminal_markers": list(state.terminal_markers),
         "next_action": state.next_action,
-        "metadata": dict(state.metadata),
+        "metadata": _host_graph_metadata(state.metadata),
     }
 
 

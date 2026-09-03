@@ -8382,6 +8382,36 @@ def _host_stage_node_waits_for_agent_worker(
     return task.status in {"planned", "ready", "running", "waiting_user"}
 
 
+def _has_active_coverage_fanout_tasks(
+    engagement_id: str,
+    *,
+    active_model_config_store,
+    active_store,
+) -> bool:
+    """True while any coverage-fanout subagent is not terminal.
+
+    Fan-out is an accelerator, not a fire-and-forget path. The owning Host
+    validation node must wait for every spawned subagent to finish (completed,
+    failed, blocked, or cancelled) before it can continue.
+    """
+    try:
+        snapshot = current_engagement_agent_runtime(
+            engagement_id,
+            active_model_config_store=active_model_config_store,
+            active_store=active_store,
+        )
+    except Exception:  # noqa: BLE001 - snapshot is best-effort
+        return False
+    terminal_statuses = {"completed", "failed", "cancelled", "blocked"}
+    for task in snapshot.tasks:
+        metadata = task.metadata if isinstance(task.metadata, dict) else {}
+        if str(metadata.get("source") or "") != "coverage_fanout":
+            continue
+        if str(task.status or "").strip().lower() not in terminal_statuses:
+            return True
+    return False
+
+
 def _maybe_run_auto_retention(*, active_store, _retention_state) -> None:
     if time.monotonic() - _retention_state["last_run"] < 21600:
         return
@@ -12796,6 +12826,24 @@ def _evaluate_host_stage_node(
             )
         except Exception:  # noqa: BLE001 - fan-out is best-effort
             pass
+    if node_id in FANOUT_VALIDATION_NODES and _has_active_coverage_fanout_tasks(
+        engagement_id,
+        active_model_config_store=runtime.active_model_config_store,
+        active_store=runtime.active_store,
+    ):
+        return _host_stage_node_execution(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            node_id=node_id,
+            actor_id=actor_id,
+            status="waiting_worker",
+            summary=f"Host {node_id} is waiting for coverage fan-out subagents to reach a terminal state.",
+            next_action="Wait for all coverage-fanout subagents to report verdicts before continuing this Host node.",
+            metrics={**context_summary, "waiting_for_fanout_subagents": True},
+            metadata={"awaiting_fanout_subagents": True, "skip_projection": True, "skip_reflection": True},
+            extra_events=(),
+            active_store=runtime.active_store,
+        )
     if _host_stage_node_waits_for_agent_worker(
         node_id=node_id,
         task=node_task,

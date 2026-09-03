@@ -311,6 +311,24 @@ def test_bootstrap_web_target_without_channels_waits_instead_of_service_path():
     assert _route_after_bootstrap({"metadata": {"requires_web_channel_review": False}}) == "no_web_attack_channels"
 
 
+def test_host_graph_metadata_projects_only_routing_facts():
+    from netsec_agent_framework.host_stage_graph import _host_graph_metadata
+
+    assert _host_graph_metadata(
+        {
+            "requires_web_channel_review": True,
+            "resume_prepared": False,
+            "approved_gate_consumed": True,
+            "context_cache_key": "should-not-enter-graph-state",
+            "agent_context": {"huge": "payload"},
+        }
+    ) == {
+        "requires_web_channel_review": True,
+        "resume_prepared": False,
+        "approved_gate_consumed": True,
+    }
+
+
 def test_host_model_route_accepts_every_legal_next():
     from netsec_agent_framework.host_stage_graph import (
         _EVIDENCE_LEGAL_NEXT,
