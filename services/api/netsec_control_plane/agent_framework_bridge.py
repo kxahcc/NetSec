@@ -2287,26 +2287,27 @@ def _production_service_status(
     specs: tuple[_RuntimeTaskSpec, ...],
     task_records: tuple[dict[str, Any], ...],
 ) -> tuple[Literal["completed", "deferred", "blocked", "failed"], tuple[str, ...]]:
+    fresh_candidate_asset_ids = (
+        tuple(global_state.candidate_asset_ids)
+        if candidate_asset_ids is None
+        else tuple(candidate_asset_ids)
+    )
+    fresh_approved_asset_count = len(approved_assets)
     if call.node_id == "scope_confirmation" and not global_state.scope_snapshot_id:
         return "blocked", ("scope_snapshot_missing",)
     if call.node_id == "web_asset_discovery" and not task_records:
-        return ("completed" if (global_state.candidate_asset_ids or global_state.approved_asset_ids) else "deferred"), ()
+        return ("completed" if (fresh_candidate_asset_ids or fresh_approved_asset_count) else "deferred"), ()
     if call.node_id == "web_asset_discovery":
         status, failures = _runtime_generation_status(task_records)
         if status != "completed" and not _generation_has_active_tasks(task_records):
             # The deterministic passive-discovery bootstrap already ingested
             # candidate assets; a terminal-but-failed LLM generation must not
             # stall the pipeline behind enrichment that already happened.
-            if global_state.candidate_asset_ids or global_state.approved_asset_ids:
+            if fresh_candidate_asset_ids or fresh_approved_asset_count:
                 return "completed", ()
         return status, failures
     if call.node_id == "asset_review":
-        candidates = (
-            tuple(global_state.candidate_asset_ids)
-            if candidate_asset_ids is None
-            else tuple(candidate_asset_ids)
-        )
-        return ("completed" if not candidates else "deferred"), ()
+        return ("completed" if not fresh_candidate_asset_ids else "deferred"), ()
     if call.node_id == "web_surface_assessment" and not task_records:
         if not global_state.web_assessment_id:
             return "deferred", ()

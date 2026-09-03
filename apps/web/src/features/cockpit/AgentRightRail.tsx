@@ -40,6 +40,7 @@ export function AgentRightRail({
   runtime,
   flowState,
   cockpit,
+  events,
   actionRequests,
   agentActions,
   currentEngagementId,
@@ -184,6 +185,7 @@ export function AgentRightRail({
             cockpit={activeCockpit}
             selectedRuntimeSession={selectedRuntimeSession}
             focusTask={focusedTask}
+            events={events}
             waitingCount={operatorQueueCount}
             attentionSummary={attentionSummary}
             onOpenWorkspace={onOpenWorkspace}

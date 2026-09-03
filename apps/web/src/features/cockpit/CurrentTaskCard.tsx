@@ -9,10 +9,11 @@ import type {
   AgentRuntimeSessionCockpitResponse,
   AgentRuntimeSnapshot,
   AgentRuntimeTask,
+  AgentEvent,
   FlowStateResponse,
 } from "../../types";
 import type { Localizer } from "./cockpitTypes";
-import { getSessionDisplayStatus } from "./session-control-capabilities";
+import { getSessionDisplayStatus, hasLiveTaskExecution } from "./session-control-capabilities";
 
 export function CurrentTaskCard({
   L,
@@ -23,6 +24,7 @@ export function CurrentTaskCard({
   cockpit,
   selectedRuntimeSession,
   focusTask,
+  events,
   waitingCount,
   attentionSummary,
   onOpenWorkspace,
@@ -37,6 +39,7 @@ export function CurrentTaskCard({
   cockpit: AgentRuntimeSessionCockpitResponse | null;
   selectedRuntimeSession: AgentRuntimeSession | null;
   focusTask: AgentRuntimeTask | null;
+  events: AgentEvent[];
   waitingCount: number;
   attentionSummary?: string;
   onOpenWorkspace: (workspace: string) => void;
@@ -46,12 +49,25 @@ export function CurrentTaskCard({
   onLoadEnvelope: (taskId?: string) => void;
 }) {
   const phase = flowState?.current_phase || runtime?.current_phase || cockpit?.focus_task?.task?.phase || focusTask?.phase || focusTask?.worker_kind || "";
-  const status = getSessionDisplayStatus({
+  const executing = hasLiveTaskExecution(focusTask, Boolean(cockpit?.focus_task?.has_active_lease));
+  let status = getSessionDisplayStatus({
     session: selectedRuntimeSession,
     task: focusTask,
     waitingForUser: waitingCount > 0,
     cockpitHasActiveLease: Boolean(cockpit?.focus_task?.has_active_lease),
   });
+  const terminalEventTypes = new Set(["report.generated", "stage1.summary", "host_run.completed", "host_runs.prepared"]);
+  const activeEventTypes = new Set(["agent_runtime.task_created", "agent_runtime.task_leased", "agent_runtime.model_call_started", "agent_runtime.tool_call_started", "agent_runtime.host_stage_run_started"]);
+  let lastTerminalIndex = -1;
+  events.forEach((event, index) => {
+    if (terminalEventTypes.has(event.event_type)) lastTerminalIndex = index;
+  });
+  const hasTerminalProjection =
+    lastTerminalIndex >= 0 &&
+    !events.slice(lastTerminalIndex + 1).some((event) => activeEventTypes.has(event.event_type));
+  if (["ready", "planned", "queued", "not_started"].includes(status) && hasTerminalProjection && !executing && waitingCount === 0) {
+    status = "completed";
+  }
   const agentRole = phase.includes("host")
     ? "host_pentest"
     : focusTask?.agent_role || selectedRuntimeSession?.agent_role || "supervisor";
