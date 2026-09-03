@@ -2410,24 +2410,38 @@ def _host_stage_tool_loop_worker_report_projection(
             }
         )
 
-    if node_id == "l3_safe_validation" and status == "completed" and progress.get("l3_candidate_refs") and not evidence_ref_ids:
-        status = "deferred"
-        blockers = _dedupe_preserve_order((*blockers, "host_l3_candidate_without_evidence_ref"))
-        summary = (
-            "Host L3 Agent turn produced candidate validation refs, but no target-bound EvidenceReference "
-            "was attached."
-        )
-        next_action = (
-            next_action
-            or "Bind exact output/callback/readback/template evidence, then ask Evidence Judge to re-evaluate."
-        )
-        metadata.update(
-            {
-                "failure_category": "evidence_gap",
-                "repair_actions": ["bind_l3_candidate_to_evidence_ref"],
-                "stage_completion_projected_from_tool_loop": True,
-            }
-        )
+    if node_id == "l3_safe_validation" and status == "completed":
+        l3_candidate_refs = _strings_from_any(progress.get("l3_candidate_refs")) or _strings_from_any(progress.get("validation_refs"))
+        if not l3_candidate_refs:
+            status = "deferred"
+            blockers = _dedupe_preserve_order((*blockers, "host_l3_candidate_refs_missing"))
+            summary = "Host L3 Agent turn completed, but did not emit structured l3_candidate_refs."
+            next_action = next_action or "Run bounded validation through Host runtime or import current-run evidence, then emit l3_candidate_refs."
+            metadata.update(
+                {
+                    "failure_category": "evidence_gap",
+                    "repair_actions": ["emit_l3_candidate_refs"],
+                    "stage_completion_projected_from_tool_loop": True,
+                }
+            )
+        elif not evidence_ref_ids:
+            status = "deferred"
+            blockers = _dedupe_preserve_order((*blockers, "host_l3_candidate_without_evidence_ref"))
+            summary = (
+                "Host L3 Agent turn produced candidate validation refs, but no target-bound EvidenceReference "
+                "was attached."
+            )
+            next_action = (
+                next_action
+                or "Bind exact output/callback/readback/template evidence, then ask Evidence Judge to re-evaluate."
+            )
+            metadata.update(
+                {
+                    "failure_category": "evidence_gap",
+                    "repair_actions": ["bind_l3_candidate_to_evidence_ref"],
+                    "stage_completion_projected_from_tool_loop": True,
+                }
+            )
 
     if node_id == "poc_strategy_selection" and status == "completed" and not progress.get("poc_strategy_refs"):
         status = "deferred"
@@ -13058,17 +13072,18 @@ def _evaluate_host_stage_node(
 
     if node_id == "web_attack_channel_review":
         channels = tuple(stage_state.attack_channels)
-        if channels:
+        work_order_refs = tuple(stage_state.work_order_refs)
+        if work_order_refs:
             return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 node_id=node_id,
                 actor_id=actor_id,
                 status="completed",
-                summary=f"Web attack channel review bound {len(channels)} handed-off channel(s) into validation scope.",
+                summary=f"Web attack channel review produced {len(work_order_refs)} model-authored work order ref(s) over {len(channels)} handed-off channel(s).",
                 next_action="Proceed to Web existence validation (nuclei-safe/ffuf/curl request pairs) for each channel work order.",
                 evidence_refs=stage_state.evidence_refs,
-                metrics={**context_summary, "web_attack_channel_count": len(channels)},
+                metrics={**context_summary, "web_attack_channel_count": len(channels), "work_order_ref_count": len(work_order_refs)},
                 metadata={
                     "web_attack_channels": [
                         {
@@ -13078,7 +13093,7 @@ def _evaluate_host_stage_node(
                         }
                         for item in channels[:12]
                     ],
-                    "work_order_refs": list(stage_state.work_order_refs),
+                    "work_order_refs": list(work_order_refs),
                     "tool_manifest_hashes": list(stage_state.tool_manifest_hashes),
                     "tool_result_envelope_refs": list(stage_state.tool_result_envelope_refs[:24]),
                     "tool_result_resource_refs": list(stage_state.tool_result_resource_refs[:24]),
@@ -13090,13 +13105,14 @@ def _evaluate_host_stage_node(
             node_id=node_id,
             actor_id=actor_id,
             status="deferred",
-            summary="No handed-off web attack channels for this Host run.",
-            next_action="Continue with L1 service recheck and the port/service-led proof-loop.",
-            blockers=("web_attack_channel_missing",),
+            summary="Web attack channel review has not produced model-authored work order refs yet.",
+            next_action="Let the Host Web channel worker bind handed-off attack channels into explicit work_order_refs before validation.",
+            blockers=("repair_web_review_work_orders_missing",),
             evidence_refs=stage_state.evidence_refs,
-            metrics=context_summary,
+            metrics={**context_summary, "web_attack_channel_count": len(channels)},
             metadata={
                 "failure_category": "evidence_gap",
+                "repair_actions": ["emit_attack_work_order_refs"],
                 "tool_names": ["nuclei_safe_templates", "ffuf", "curl_http_probe"],
             },
         )

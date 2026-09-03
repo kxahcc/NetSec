@@ -129,14 +129,21 @@ def test_route_predicate_evidence_grounds_conditions():
         "l3_candidate_ready",
     )
     assert matched is True
-    assert evidence == ("candidate:sqli", "poc:1")
+    assert evidence == ("candidate:sqli",)
+
+    matched, evidence = route_predicate_evidence(
+        {"evidence_refs": ["ev:1"], "web_access_refs": ["access:1"]},
+        "candidate_validated",
+    )
+    assert matched is True
+    assert evidence == ("access:1",)
 
     matched, evidence = route_predicate_evidence(
         {"evidence_refs": ["ev:1"], "web_access_refs": []},
         "candidate_validated",
     )
-    assert matched is True
-    assert evidence == ("ev:1",)
+    assert matched is False
+    assert evidence == ()
 
     matched, evidence = route_predicate_evidence({}, "web_attack_channels_present")
     assert matched is False
@@ -271,6 +278,15 @@ def test_l2_route_uses_repair_edge_when_hypotheses_missing():
     assert _route_after_l2({"blockers": ["host_l2_hypothesis_refs_missing"]}) == "l2_repair_needed"
     assert _route_after_l2({"hypothesis_refs": ["hypothesis:1"]}) == "hypotheses_ready"
     assert _route_after_l2({}) == "blocked_no_hypotheses"
+
+
+def test_l3_route_requires_l3_candidate_refs_not_cumulative_evidence():
+    from netsec_agent_framework.host_stage_graph import _route_after_l3
+
+    # Cumulative evidence from an earlier Web access node must not satisfy L3.
+    assert _route_after_l3({"evidence_refs": ["ev:web-access"]}) == "no_l3_candidate_or_repair_needed"
+    assert _route_after_l3({"l3_candidate_refs": ["l3:1"]}) == "l3_candidate_ready"
+    assert _route_after_l3({"l3_candidate_refs": ["l3:1"], "evidence_refs": ["ev:web-access"]}) == "l3_candidate_ready"
 
 
 def test_host_model_route_accepts_every_legal_next():

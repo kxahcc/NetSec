@@ -647,11 +647,11 @@ _ROUTE_EVIDENCE_KEYS: dict[str, tuple[str, ...]] = {
     # Evidence-grounded migration predicates (V2-D E1). Each condition maps to
     # the state keys whose non-empty refs ground the routing decision.
     "web_attack_channels_present": ("attack_channels",),
-    "work_orders_ready": ("work_order_refs", "attack_channels"),
-    "existence_refs_ready": ("web_existence_refs", "work_order_refs"),
-    "candidate_validated": ("l3_candidate_refs", "web_access_refs", "evidence_refs"),
+    "work_orders_ready": ("work_order_refs",),
+    "existence_refs_ready": ("web_existence_refs",),
+    "candidate_validated": ("web_access_refs",),
     "hypotheses_ready": ("hypothesis_refs",),
-    "l3_candidate_ready": ("l3_candidate_refs", "poc_strategy_refs", "evidence_refs"),
+    "l3_candidate_ready": ("l3_candidate_refs",),
     "command_primitive_verified_and_l4_enabled": ("command_primitive_refs",),
     "l4_verified_and_l5_enabled": ("l4_control_refs",),
 }
@@ -741,7 +741,10 @@ def _route_after_l3(state: HostPentestLangGraphState) -> str:
     waiting = _waiting_route(state)
     if waiting:
         return waiting
-    return "l3_candidate_ready" if state.get("evidence_refs") else "no_l3_candidate_or_repair_needed"
+    # L3 completion is scoped to this node's output refs. ``evidence_refs`` is
+    # cumulative and may already be non-empty from web_access_validation, so it
+    # must not be used as the L3 proof gate.
+    return "l3_candidate_ready" if state.get("l3_candidate_refs") else "no_l3_candidate_or_repair_needed"
 
 
 def _route_after_high_risk_gate(state: HostPentestLangGraphState) -> str:

@@ -892,12 +892,11 @@ class AgentWorkerDaemon:
             )
             with self._graph_advance_lock:
                 if not structurally_finished:
-                    advance_client = UrlLibJsonHttpClient(
-                        self.config.control_plane_url,
-                        timeout_seconds=30,
-                        max_retries=1,
-                        bearer_token=self.config.auth_bearer_token,
-                    )
+                    # Reuse the poll client so graph continuation goes through
+                    # the same configured HTTP boundary (and is testable with a
+                    # fake client). A separate client here previously bypassed
+                    # injected fakes and also duplicated timeout/retry setup.
+                    advance_client = client
                     for summary in summaries:
                         self._continue_authoritative_graphs(advance_client, engagement_id=engagement_id, tasks=summary.tasks)
                     self._continue_idle_host_graph(advance_client, engagement_id=engagement_id)
