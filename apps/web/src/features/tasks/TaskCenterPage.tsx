@@ -263,10 +263,17 @@ export function TaskCenterPage({
       okButtonProps: { danger: true },
       okText: L("generated.delete"),
       cancelText: L("generated.cancel.68f563da"),
-      onOk: async () => {
-        await api.deleteEngagement(engagement.engagement_id);
-        await queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
-        onRefresh();
+      onOk: () => {
+        const queryKey = ["netsec", "engagements"] as const;
+        queryClient.setQueryData<{ engagements?: EngagementSummary[] }>(queryKey, (current) => ({
+          engagements: (current?.engagements || []).filter((item) => item.engagement_id !== engagement.engagement_id),
+        }));
+        void api.deleteEngagement(engagement.engagement_id)
+          .catch(() => undefined)
+          .finally(() => {
+            void queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
+            onRefresh();
+          });
       },
     });
   }
