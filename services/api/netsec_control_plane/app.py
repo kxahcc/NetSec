@@ -6534,6 +6534,19 @@ def _runtime_task_framework_assembly_summary(context: AgentContextResponse) -> d
     }
 
 
+_HOST_TERMINAL_BLOCKERS = frozenset({
+    "repair_budget_exhausted",
+    "coverage_downgraded",
+    "host_runtime_failed",
+    "host_runtime_cancelled",
+    "host_checkpoint_unavailable",
+    "host_checkpoint_resume_requires_operator_decision",
+    "host_checkpoint_resume_prepare_failed",
+    "high_risk_action_rejected",
+    "operator_rejected_or_paused",
+    "repair_blocked_or_operator_review",
+})
+
 def _host_stage_execution_patch(
     state: HostPentestStageState,
     *,
