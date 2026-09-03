@@ -13243,18 +13243,19 @@ def _evaluate_host_stage_node(
             run_id,
             ("l3_candidate_refs", "validation_refs"),
         )
-        if stage_state.evidence_refs:
+        if l3_candidate_refs and stage_state.evidence_refs:
             return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 node_id=node_id,
                 actor_id=actor_id,
                 status="completed",
-                summary=f"L3 safe validation reviewed {len(stage_state.evidence_refs)} target-bound evidence ref(s).",
+                summary=f"L3 safe validation produced {len(l3_candidate_refs)} candidate ref(s) and reviewed {len(stage_state.evidence_refs)} target-bound evidence ref(s).",
                 next_action="Select a PoC/tool strategy only for hypotheses that have current-run evidence support.",
                 evidence_refs=stage_state.evidence_refs,
-                metrics={**context_summary, "evidence_ref_count": len(stage_state.evidence_refs)},
+                metrics={**context_summary, "l3_candidate_ref_count": len(l3_candidate_refs), "evidence_ref_count": len(stage_state.evidence_refs)},
                 metadata={
+                    "l3_candidate_refs": list(l3_candidate_refs),
                     "poc_strategy_refs": list(stage_state.poc_strategy_refs),
                     "tool_result_envelope_refs": list(stage_state.tool_result_envelope_refs[:24]),
                     "tool_result_resource_refs": list(stage_state.tool_result_resource_refs[:24]),
@@ -13288,7 +13289,7 @@ def _evaluate_host_stage_node(
             node_id=node_id,
             actor_id=actor_id,
             status="deferred",
-            summary="L3 safe validation needs current-run evidence before PoC strategy selection.",
+            summary="L3 safe validation needs current-run candidate validation refs and target-bound evidence before PoC strategy selection.",
             next_action="Run bounded validation through Host runtime or import evidence from the approved Web assessment.",
             blockers=("host_l3_evidence_missing",),
             metrics=context_summary,
