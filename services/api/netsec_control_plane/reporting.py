@@ -348,6 +348,7 @@ def build_engagement_report(
                 auth_gated_paths=_auth_gated_url_paths(assessment, events),
             ),
             _judgement_section(engagement.scope_snapshot, events),
+            _runtime_dispatch_decision_section(dispatch_decisions),
             _remediation_section(assessment, flow, response_language=response_language),
         ), response_language=response_language)
     metrics = {

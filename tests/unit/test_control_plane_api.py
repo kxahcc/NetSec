@@ -4905,7 +4905,7 @@ def test_control_plane_api_worker_pool_is_maintenance_only_and_cannot_compete_wi
     assert report_payload["metrics"]["runtime_dispatch_decision_count"] >= 1
     assert report_payload["metrics"]["latest_runtime_dispatch_decision_severity"] in {"ok", "idle", "review"}
     assert "runtime_dispatch_decisions" in {section["section_id"] for section in report_payload["sections"]}
-    audit = client.get("/engagements/eng-readiness-api-1/report?kind=audit")
+    audit = client.get("/engagements/eng-agent-runtime-worker-pool-1/report?kind=audit")
     assert "Worker Pool dispatch decisions" in audit.json()["markdown"]
     assert paused["desired_state"] == "paused"
     assert paused_tick["executed"] is False
