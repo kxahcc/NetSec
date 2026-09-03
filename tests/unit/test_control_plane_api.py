@@ -6683,6 +6683,36 @@ def test_control_plane_resource_read_uses_virtual_resource_loader(tmp_path: Path
     assert '"httpx"' in response.text
 
 
+def test_control_plane_resource_read_resolves_run_scoped_artifact_name(tmp_path: Path) -> None:
+    from netsec_control_plane.resource_reader import read_engagement_resource
+    from netsec_v2_contracts import ToolResourceReadMode, ToolResourceReadRequest
+
+    artifact = tmp_path / "artifacts" / "runs" / "aw-host_handoff-1" / "artifacts" / "pentest_handoff_asset.json"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text(json.dumps({"handoff_id": "handoff-1"}), encoding="utf-8")
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-run-artifact-name-1", root_domains=("example.test",))
+    )
+
+    response = read_engagement_resource(
+        store,
+        engagement.engagement_id,
+        ToolResourceReadRequest(
+            actor_id="operator",
+            uri="artifacts/pentest_handoff_asset.json",
+            mode=ToolResourceReadMode.HEAD,
+            line_count=20,
+            reason="verify logical run-artifact name fallback",
+        ),
+        workspace_root=tmp_path,
+    )
+
+    assert response.status == "ok"
+    assert response.resolved_uri == str(artifact)
+    assert '"handoff-1"' in response.text
+
+
 def test_control_plane_resource_read_tool_inventory_via_api() -> None:
     store = InMemoryControlPlaneStore()
     engagement = store.create_engagement(

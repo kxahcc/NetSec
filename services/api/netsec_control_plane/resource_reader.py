@@ -967,6 +967,18 @@ def _resolve_resource_path(
     path = _path_from_uri(uri, workspace_root=workspace_root)
     if path is None:
         return None, "", [f"unsupported resource uri scheme for local artifact read: {uri}"]
+    # Run-scoped workers sometimes cite the logical package path
+    # ``artifacts/<name>`` while the artifact actually lives under
+    # ``artifacts/runs/<run_id>/artifacts/<name>``. Resolve that exact
+    # single-run form before treating the request as not_found.
+    raw_uri = str(uri or "").strip()
+    if not path.exists() and raw_uri.startswith("artifacts/"):
+        rest = raw_uri[len("artifacts/"):]
+        parts = Path(rest).parts
+        if rest and not any(part in {"", ".", ".."} for part in parts):
+            matches = sorted((workspace_root / "artifacts" / "runs").glob(f"*/artifacts/{rest}"))
+            if len(matches) == 1:
+                path = matches[0]
     resolved = path.resolve()
     allowed_roots = _allowed_roots(index=index, workspace_root=workspace_root)
     referenced = uri in index.referenced_uris or str(path) in index.referenced_uris or path.as_posix() in index.referenced_uris
