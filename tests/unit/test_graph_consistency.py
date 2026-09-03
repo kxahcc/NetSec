@@ -258,6 +258,13 @@ def test_top_level_model_route_accepts_every_legal_next():
         ) == condition
 
 
+def test_web_channel_review_requires_model_work_orders():
+    from netsec_agent_framework.host_stage_graph import _route_after_web_channel_review
+
+    assert _route_after_web_channel_review({"work_order_refs": ["wo:1"]}) == "work_orders_ready"
+    assert _route_after_web_channel_review({"attack_channels": [{"channel_type": "sqli"}]}) == "no_work_orders"
+
+
 def test_l2_route_uses_repair_edge_when_hypotheses_missing():
     from netsec_agent_framework.host_stage_graph import _route_after_l2
 

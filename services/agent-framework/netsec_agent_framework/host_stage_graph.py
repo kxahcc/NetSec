@@ -711,7 +711,7 @@ def _route_after_web_channel_review(state: HostPentestLangGraphState) -> str:
     waiting = _waiting_route(state)
     if waiting:
         return waiting
-    return "work_orders_ready" if (state.get("work_order_refs") or state.get("attack_channels")) else "no_work_orders"
+    return "work_orders_ready" if state.get("work_order_refs") else "no_work_orders"
 
 
 def _route_after_web_existence(state: HostPentestLangGraphState) -> str:
