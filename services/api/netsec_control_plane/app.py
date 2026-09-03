@@ -2384,6 +2384,44 @@ def _host_stage_tool_loop_worker_report_projection(
         ref.evidence_id for ref in request.evidence_refs if ref.evidence_id
     )
     blockers = base_blockers
+    strict_web_nodes: dict[str, tuple[str, str, str]] = {
+        "web_attack_channel_review": (
+            "work_order_refs",
+            "repair_web_review_work_orders_missing",
+            "emit_attack_work_order_refs",
+        ),
+        "web_existence_validation": (
+            "web_existence_refs",
+            "web_existence_refs_missing",
+            "emit_web_existence_refs",
+        ),
+        "web_access_validation": (
+            "web_access_refs",
+            "web_access_refs_missing",
+            "emit_web_access_refs",
+        ),
+        "l1_service_recheck": (
+            "service_finding_refs",
+            "l1_service_finding_refs_missing",
+            "emit_service_finding_refs",
+        ),
+    }
+    if node_id in strict_web_nodes and status == "completed":
+        ref_key, missing_blocker, repair_action = strict_web_nodes[node_id]
+        output_refs = _strings_from_any(progress.get(ref_key))
+        if not output_refs:
+            status = "deferred"
+            blockers = _dedupe_preserve_order((*blockers, missing_blocker))
+            summary = f"Host {node_id} completed a tool-loop turn, but did not emit structured {ref_key}."
+            next_action = next_action or f"Run or resume the Host worker and emit {ref_key} before advancing."
+            metadata.update(
+                {
+                    "failure_category": "evidence_gap",
+                    "repair_actions": [repair_action],
+                    "stage_completion_projected_from_tool_loop": True,
+                }
+            )
+
     if (
         node_id == "l2_hypothesis_generation"
         and status == "completed"

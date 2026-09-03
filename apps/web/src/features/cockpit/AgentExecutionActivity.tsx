@@ -100,7 +100,12 @@ export function AgentExecutionActivity({
   const hasTerminalProjection =
     lastTerminalIndex >= 0 &&
     !events.slice(lastTerminalIndex + 1).some((event) => activeEventTypes.has(event.event_type));
-  if (displayStatus === "ready" && hasTerminalProjection && !executing && !waitingForUser) {
+  if (
+    ["ready", "planned", "queued", "not_started"].includes(displayStatus) &&
+    hasTerminalProjection &&
+    !executing &&
+    !waitingForUser
+  ) {
     displayStatus = "completed";
   }
   const failed = ["failed", "cancelled", "canceled"].includes(displayStatus);
