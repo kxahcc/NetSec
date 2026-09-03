@@ -2176,6 +2176,30 @@ def test_normalize_web_existence_refs_and_confirmed_verdict_fallback() -> None:
     assert "ev:sqli-200" in normalized["metadata"]["web_existence_refs"]
 
 
+def test_host_stage_refs_from_events_extracts_fanout_subagent_results() -> None:
+    from netsec_control_plane.app import _host_stage_refs_from_events
+    from netsec_v2_contracts import AgentEvent
+
+    event = AgentEvent(
+        event_id="evt-fanout-refs-1",
+        engagement_id="eng-fanout-refs-1",
+        event_type="agent_runtime.worker_reported",
+        actor="agent_worker",
+        run_id=None,
+        payload={
+            "task_id": "subagent-sqli",
+            "metadata": {
+                "l3_candidate_refs": ["l3:sqli"],
+                "channel_verdicts": [
+                    {"channel_finding_id": "candidate:sqli", "verdict": "refuted", "evidence_ref": "ev:negative"}
+                ],
+            },
+        },
+    )
+    refs = _host_stage_refs_from_events((event,), "run-web-1", ("l3_candidate_refs",))
+    assert "l3:sqli" in refs
+
+
 def test_host_stage_refs_from_events_extracts_web_refs() -> None:
     from netsec_control_plane.app import _host_stage_refs_from_events
     from netsec_v2_contracts import AgentEvent
