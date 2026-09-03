@@ -13143,7 +13143,7 @@ def _evaluate_host_stage_node(
                     status="deferred",
                     summary="L2 has hypothesis references but no model-authored attack work order references.",
                     next_action="Let the Host L2 Agent compare hypotheses and emit explicit bounded work_order_refs.",
-                    blockers=("host_l2_work_order_refs_missing",),
+                    blockers=("repair_l2_work_order_refs_missing",),
                     evidence_refs=stage_state.evidence_refs,
                     metrics={**context_summary, "hypothesis_ref_count": len(hypothesis_refs)},
                     metadata={

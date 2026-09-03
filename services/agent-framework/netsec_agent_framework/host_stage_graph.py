@@ -526,6 +526,7 @@ def _host_edges() -> tuple[AgentGraphEdge, ...]:
         AgentGraphEdge(source="web_access_validation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="no_validated_candidate"),
         AgentGraphEdge(source="l1_service_recheck", target="l2_hypothesis_generation"),
         AgentGraphEdge(source="l2_hypothesis_generation", target="l3_safe_validation", framework_target="langgraph_conditional_edge", condition="hypotheses_ready"),
+        AgentGraphEdge(source="l2_hypothesis_generation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="l2_repair_needed"),
         AgentGraphEdge(source="l2_hypothesis_generation", target="host_report_recovery", framework_target="langgraph_conditional_edge", condition="blocked_no_hypotheses"),
         AgentGraphEdge(source="l3_safe_validation", target="poc_strategy_selection", framework_target="langgraph_conditional_edge", condition="l3_candidate_ready"),
         AgentGraphEdge(source="l3_safe_validation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="no_l3_candidate_or_repair_needed"),
