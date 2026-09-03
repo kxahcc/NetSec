@@ -123,10 +123,15 @@ def register_knowledge_routes(
             raise StarletteHTTPException(status_code=404, detail="knowledge source not found")
         return loaded
     @app.get("/knowledge/index-runs", response_model=KnowledgeIndexRunListResponse)
-    def list_knowledge_index_runs() -> KnowledgeIndexRunListResponse:
+    def list_knowledge_index_runs(
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+    ) -> KnowledgeIndexRunListResponse:
         if active_knowledge_sql_store is None:
             return KnowledgeIndexRunListResponse()
-        return KnowledgeIndexRunListResponse(index_runs=active_knowledge_sql_store.list_index_runs())
+        return KnowledgeIndexRunListResponse(
+            index_runs=active_knowledge_sql_store.list_index_runs(limit=limit, offset=offset)
+        )
     @app.get("/knowledge/graph", response_model=KnowledgeGraphViewResponse)
     def get_knowledge_graph(
         source_id: str | None = None,
@@ -273,9 +278,16 @@ def register_knowledge_routes(
                 },
             )
     @app.get("/knowledge/documents", response_model=KnowledgeDocumentListResponse)
-    def list_knowledge_documents(request: Request) -> KnowledgeDocumentListResponse:
+    def list_knowledge_documents(
+        request: Request,
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+    ) -> KnowledgeDocumentListResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
-        response = _require_knowledge_document_service(active_knowledge_document_service).list_documents()
+        response = _require_knowledge_document_service(active_knowledge_document_service).list_documents(
+            limit=limit,
+            offset=offset,
+        )
         documents = response.documents
         if owner:
             documents = tuple(

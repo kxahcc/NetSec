@@ -37,6 +37,7 @@ def register_agent_framework_routes(
     active_knowledge_embedding_provider: Any,
     active_settings: Any,
     active_store: Any,
+    model_routing_enabled: bool = False,
 ) -> None:
     @app.get("/agent-framework", response_model=AgentFrameworkOverviewResponse)
     def agent_framework_overview() -> AgentFrameworkOverviewResponse:
@@ -61,6 +62,7 @@ def register_agent_framework_routes(
             active_store,
             engagement_id,
             embedding_provider=active_knowledge_embedding_provider,
+            model_routing_enabled=model_routing_enabled,
         )
     @app.get(
         "/engagements/{engagement_id}/agent-framework/runs",
@@ -84,6 +86,7 @@ def register_agent_framework_routes(
             engagement_id,
             request,
             checkpoint_uri=_langgraph_checkpoint_uri(active_settings),
+            model_routing_enabled=model_routing_enabled,
         )
     @app.post(
         "/engagements/{engagement_id}/agent-framework/graph:run",

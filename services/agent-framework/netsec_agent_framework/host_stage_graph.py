@@ -350,6 +350,55 @@ def host_stage_state_to_langgraph_state(state: HostPentestStageState) -> HostPen
     }
 
 
+_WAITING_FOR_HOST_STATE = "waiting_for_host_state"
+_WAITING_STATUSES = {"deferred", "waiting_worker"}
+_WAITING_CONDITIONAL_SOURCES = (
+    "host_context_bootstrap",
+    "web_attack_channel_review",
+    "web_existence_validation",
+    "web_access_validation",
+    "l2_hypothesis_generation",
+    "l3_safe_validation",
+    "host_high_risk_gate",
+    "command_primitive_verification",
+    "l4_control_validation",
+    "host_evidence_judge",
+    "host_repair_reflection",
+    "host_checkpoint_resume",
+)
+
+
+def _waiting_route(
+    state: HostPentestLangGraphState,
+    *,
+    repair_actions_are_terminal: bool = False,
+) -> str | None:
+    """Keep non-terminal worker states from advancing through a normal edge.
+
+    ``waiting_worker``/``deferred`` mean the node has not produced a final
+    routing fact yet.  A durable terminal marker always wins; explicit repair
+    actions only win for the reflection router that owns them. ``waiting_user``
+    is intentionally not routed here because existing gate predicates preserve
+    the human-in-the-loop semantics.
+    """
+    status = str(state.get("status") or "").strip()
+    if status not in _WAITING_STATUSES:
+        return None
+    if state.get("terminal_markers"):
+        return None
+    if repair_actions_are_terminal and state.get("repair_actions"):
+        return None
+    return _WAITING_FOR_HOST_STATE
+
+
+def _route_with_waiting(
+    state: HostPentestLangGraphState,
+    deterministic_next: str,
+    legal_next: tuple[str, ...],
+) -> str:
+    return _waiting_route(state) or _maybe_model_route(state, deterministic_next, legal_next)
+
+
 def _host_nodes() -> tuple[AgentGraphNode, ...]:
     return (
         AgentGraphNode(
@@ -518,6 +567,15 @@ def _host_nodes() -> tuple[AgentGraphNode, ...]:
 
 
 def _host_edges() -> tuple[AgentGraphEdge, ...]:
+    waiting_edges = tuple(
+        AgentGraphEdge(
+            source=source,
+            target="END",
+            framework_target="langgraph_conditional_edge",
+            condition=_WAITING_FOR_HOST_STATE,
+        )
+        for source in _WAITING_CONDITIONAL_SOURCES
+    )
     return (
         AgentGraphEdge(source="host_context_bootstrap", target="web_attack_channel_review", framework_target="langgraph_conditional_edge", condition="web_attack_channels_present"),
         AgentGraphEdge(source="host_context_bootstrap", target="l1_service_recheck", framework_target="langgraph_conditional_edge", condition="no_web_attack_channels"),
@@ -569,6 +627,7 @@ def _host_edges() -> tuple[AgentGraphEdge, ...]:
         AgentGraphEdge(source="host_checkpoint_resume", target="host_report_recovery", framework_target="langgraph_conditional_edge", condition="resume_waiting_or_unavailable"),
         AgentGraphEdge(source="host_evidence_judge", target="host_report_recovery", framework_target="langgraph_conditional_edge", condition="evidence_accepted_or_blocked"),
         AgentGraphEdge(source="host_report_recovery", target="END"),
+        *waiting_edges,
     )
 
 
@@ -642,26 +701,44 @@ def _maybe_model_route(
 
 
 def _route_after_bootstrap(state: HostPentestLangGraphState) -> str:
+    waiting = _waiting_route(state)
+    if waiting:
+        return waiting
     return "web_attack_channels_present" if state.get("attack_channels") else "no_web_attack_channels"
 
 
 def _route_after_web_channel_review(state: HostPentestLangGraphState) -> str:
+    waiting = _waiting_route(state)
+    if waiting:
+        return waiting
     return "work_orders_ready" if (state.get("work_order_refs") or state.get("attack_channels")) else "no_work_orders"
 
 
 def _route_after_web_existence(state: HostPentestLangGraphState) -> str:
+    waiting = _waiting_route(state)
+    if waiting:
+        return waiting
     return "existence_refs_ready" if state.get("web_existence_refs") else "no_existence_refs"
 
 
 def _route_after_web_access(state: HostPentestLangGraphState) -> str:
+    waiting = _waiting_route(state)
+    if waiting:
+        return waiting
     return "candidate_validated" if state.get("web_access_refs") else "no_validated_candidate"
 
 
 def _route_after_l2(state: HostPentestLangGraphState) -> str:
+    waiting = _waiting_route(state)
+    if waiting:
+        return waiting
     return "blocked_no_hypotheses" if (state.get("blockers") and not state.get("hypothesis_refs")) else "hypotheses_ready"
 
 
 def _route_after_l3(state: HostPentestLangGraphState) -> str:
+    waiting = _waiting_route(state)
+    if waiting:
+        return waiting
     return "l3_candidate_ready" if state.get("evidence_refs") else "no_l3_candidate_or_repair_needed"
 
 
@@ -669,15 +746,24 @@ def _route_after_high_risk_gate(state: HostPentestLangGraphState) -> str:
     gates = set(state.get("pending_gate_ids") or [])
     blockers = set((state.get("blockers") or []) + (state.get("terminal_markers") or []))
     deterministic = "operator_rejected_or_paused" if ("host_high_risk_action" in gates or "high_risk_action_rejected" in blockers) else "operator_approved"
+    waiting = _waiting_route(state)
+    if waiting:
+        return waiting
     return _maybe_model_route(state, deterministic, ("operator_rejected_or_paused", "operator_approved"))
 
 
 def _route_after_command_primitive(state: HostPentestLangGraphState) -> str:
+    waiting = _waiting_route(state)
+    if waiting:
+        return waiting
     risk_mode = str(state.get("risk_mode") or "")
     return "command_primitive_verified_and_l4_enabled" if (state.get("command_primitive_refs") and risk_mode in {"manual_review", "open_mode"}) else "command_primitive_missing_or_l4_disabled"
 
 
 def _route_after_l4(state: HostPentestLangGraphState) -> str:
+    waiting = _waiting_route(state)
+    if waiting:
+        return waiting
     risk_mode = str(state.get("risk_mode") or "")
     return "l4_verified_and_l5_enabled" if (state.get("l4_control_refs") and risk_mode in {"manual_review", "open_mode"}) else "l4_missing_or_l5_disabled"
 
@@ -714,6 +800,9 @@ _EVIDENCE_LEGAL_NEXT = (
 
 
 def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
+    waiting = _waiting_route(state)
+    if waiting:
+        return waiting
     # B4 escape hatch: once the judge repair budget is exhausted, the judge is
     # a terminal pass-through to report/recovery. Blockers are accumulated
     # append-only from events, so the B4 emit uses a dedicated marker blocker
@@ -743,6 +832,9 @@ _REPAIR_REFLECTION_LEGAL_NEXT = (
 
 
 def _route_after_repair_reflection(state: HostPentestLangGraphState) -> str:
+    waiting = _waiting_route(state, repair_actions_are_terminal=True)
+    if waiting:
+        return waiting
     repair_actions = tuple(str(item) for item in state.get("repair_actions") or [])
     deterministic = _first_repair_route(
         repair_actions,
@@ -753,6 +845,9 @@ def _route_after_repair_reflection(state: HostPentestLangGraphState) -> str:
 
 
 def _route_after_checkpoint_resume(state: HostPentestLangGraphState) -> str:
+    waiting = _waiting_route(state)
+    if waiting:
+        return waiting
     blockers = tuple(str(item) for item in (state.get("blockers") or []) + (state.get("terminal_markers") or []))
     metadata = state.get("metadata") or {}
     resume_prepared = bool(metadata.get("resume_prepared") or metadata.get("approved_gate_consumed"))

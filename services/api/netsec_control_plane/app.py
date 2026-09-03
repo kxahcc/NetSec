@@ -11632,6 +11632,7 @@ def _execute_engagement_agent_graph(
     LLM tool loop; deterministic dispatch endpoints are maintenance-only.
     """
 
+    app_config = getattr(runtime, "active_app_config", None)
     graph_response = run_engagement_agent_graph(
         runtime.active_store,
         engagement_id,
@@ -11643,6 +11644,7 @@ def _execute_engagement_agent_graph(
         web_surface_bootstrap=lambda: _bootstrap_web_surface_probe(
             engagement_id, request.actor_id, runtime=runtime
         ),
+        model_routing_enabled=bool(getattr(getattr(app_config, "run", None), "model_routing", False)),
     )
     try:
         # Coverage-driven safety net: every graph pass re-checks approved
@@ -17046,6 +17048,7 @@ def create_app(
                     )
                 )
         else:
+            app_config = getattr(runtime, "active_app_config", None)
             graph_response = run_engagement_agent_graph(
                 runtime.active_store,
                 engagement_id,
@@ -17073,6 +17076,7 @@ def create_app(
                 web_surface_bootstrap=lambda: _bootstrap_web_surface_probe(
                     engagement_id, request.actor_id, runtime=runtime
                 ),
+                model_routing_enabled=bool(getattr(getattr(app_config, "run", None), "model_routing", False)),
             )
             materialized_checkpoint_id = (
                 graph_response.graph_run.checkpoints[-1].checkpoint_id
@@ -19127,6 +19131,7 @@ def create_app(
         active_knowledge_embedding_provider=active_knowledge_embedding_provider,
         active_settings=active_settings,
         active_store=active_store,
+        model_routing_enabled=bool(getattr(getattr(getattr(runtime, "active_app_config", None), "run", None), "model_routing", False)),
     )
 
     register_subagent_profiles_routes(

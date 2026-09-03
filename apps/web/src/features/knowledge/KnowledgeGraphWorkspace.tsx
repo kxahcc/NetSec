@@ -16,6 +16,8 @@ export function KnowledgeGraphWorkspace() {
   const graphRef = useRef<cytoscape.Core | null>(null);
   const [sourceId, setSourceId] = useState("");
   const [selectedNodeId, setSelectedNodeId] = useState("");
+  const [documentLoadMoreOffset, setDocumentLoadMoreOffset] = useState(50);
+  const [documentLoadMoreEnabled, setDocumentLoadMoreEnabled] = useState(false);
   const graphQuery = useQuery({
     queryKey: netsecQueryKeys.global.knowledgeGraph(sourceId),
     queryFn: () => api.knowledgeGraph(sourceId || undefined) as Promise<KnowledgeGraphViewResponse>,
@@ -24,6 +26,23 @@ export function KnowledgeGraphWorkspace() {
     queryKey: netsecQueryKeys.global.knowledgeDocuments,
     queryFn: () => api.knowledgeDocuments({ limit: 50 }) as Promise<KnowledgeDocumentListResponse>,
   });
+  const moreDocumentsQuery = useQuery({
+    queryKey: [...netsecQueryKeys.global.knowledgeDocuments, { offset: documentLoadMoreOffset }],
+    queryFn: () =>
+      api.knowledgeDocuments({ limit: 50, offset: documentLoadMoreOffset }) as Promise<KnowledgeDocumentListResponse>,
+    enabled: documentLoadMoreEnabled,
+  });
+  const visibleDocuments = useMemo(() => {
+    const base = documentsQuery.data?.documents || [];
+    const extra = moreDocumentsQuery.data?.documents || [];
+    const seen = new Set<string>();
+    return [...base, ...extra].filter((document) => {
+      if (seen.has(document.source_id)) return false;
+      seen.add(document.source_id);
+      return true;
+    });
+  }, [documentsQuery.data?.documents, moreDocumentsQuery.data?.documents]);
+  const hasMoreDocuments = ((moreDocumentsQuery.data?.documents ?? documentsQuery.data?.documents)?.length || 0) === 50;
   const selectedNode = graphQuery.data?.nodes.find((node) => node.node_id === selectedNodeId);
   const nodeOptions = useMemo(
     () =>
@@ -151,9 +170,21 @@ export function KnowledgeGraphWorkspace() {
               setSourceId(value || "");
               setSelectedNodeId("");
             }}
-            options={(documentsQuery.data?.documents || []).map((document) => ({ value: document.source_id, label: document.title }))}
+            options={visibleDocuments.map((document) => ({ value: document.source_id, label: document.title }))}
             style={{ minWidth: 220 }}
           />
+          {hasMoreDocuments ? (
+            <Button
+              size="small"
+              loading={moreDocumentsQuery.isFetching}
+              onClick={() => {
+                setDocumentLoadMoreEnabled(true);
+                setDocumentLoadMoreOffset((value) => value + 50);
+              }}
+            >
+              {t("common.loadMore")}
+            </Button>
+          ) : null}
           <Button icon={<ReloadOutlined />} loading={graphQuery.isFetching} onClick={() => void graphQuery.refetch()}>
             {t("common.refresh")}
           </Button>

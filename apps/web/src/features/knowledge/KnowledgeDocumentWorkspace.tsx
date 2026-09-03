@@ -94,6 +94,8 @@ export function KnowledgeDocumentWorkspace() {
   const [gcReason, setGcReason] = useState("");
   const [documentPage, setDocumentPage] = useState(1);
   const [documentPageSize, setDocumentPageSize] = useState(10);
+  const [documentLoadMoreOffset, setDocumentLoadMoreOffset] = useState(50);
+  const [documentLoadMoreEnabled, setDocumentLoadMoreEnabled] = useState(false);
   const [urlForm] = Form.useForm<UrlForm>();
   const [markdownForm] = Form.useForm<MarkdownForm>();
   const observedDocumentStatesRef = useRef<Map<string, KnowledgeDocumentVersionRecord["status"]>>(new Map());
@@ -121,6 +123,24 @@ export function KnowledgeDocumentWorkspace() {
         ? 2500
         : false,
   });
+  const moreDocumentsQuery = useQuery({
+    queryKey: [...netsecQueryKeys.global.knowledgeDocuments, { offset: documentLoadMoreOffset }],
+    queryFn: () =>
+      api.knowledgeDocuments({ limit: 50, offset: documentLoadMoreOffset }) as Promise<KnowledgeDocumentListResponse>,
+    enabled: documentLoadMoreEnabled,
+  });
+  const allDocuments = useMemo(() => {
+    const base = documentsQuery.data?.documents || [];
+    const extra = moreDocumentsQuery.data?.documents || [];
+    const seen = new Set<string>();
+    return [...base, ...extra].filter((document) => {
+      if (seen.has(document.document_id)) return false;
+      seen.add(document.document_id);
+      return true;
+    });
+  }, [documentsQuery.data?.documents, moreDocumentsQuery.data?.documents]);
+  const latestDocumentBatch = moreDocumentsQuery.data?.documents ?? documentsQuery.data?.documents;
+  const hasMoreDocuments = (latestDocumentBatch?.length || 0) === 50;
   const detailQuery = useQuery({
     queryKey: netsecQueryKeys.global.knowledgeDocument(selectedDocumentId),
     queryFn: () => api.knowledgeDocument(selectedDocumentId) as Promise<KnowledgeDocumentDetailResponse>,
@@ -808,11 +828,23 @@ export function KnowledgeDocumentWorkspace() {
       {documentsQuery.isError ? (
         <Alert type="error" showIcon title={t("knowledge.documents.loadFailed")} description={String(documentsQuery.error)} />
       ) : null}
+      {hasMoreDocuments ? (
+        <Button
+          size="small"
+          onClick={() => {
+            setDocumentLoadMoreEnabled(true);
+            setDocumentLoadMoreOffset((value) => value + 50);
+          }}
+          loading={moreDocumentsQuery.isFetching}
+        >
+          {t("common.loadMore")}
+        </Button>
+      ) : null}
       <Table<KnowledgeDocumentRecord>
         className="knowledge-document-table"
         rowKey="document_id"
-        loading={documentsQuery.isLoading}
-        dataSource={documentsQuery.data?.documents || []}
+        loading={documentsQuery.isLoading || moreDocumentsQuery.isFetching}
+        dataSource={allDocuments}
         columns={columns}
         pagination={documentPagination}
         scroll={{ x: 860 }}

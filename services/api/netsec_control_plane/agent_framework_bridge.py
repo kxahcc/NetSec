@@ -173,7 +173,7 @@ def build_engagement_agent_framework_state(
     graph_thread_id: str = "",
     parent_mission_id: str = "",
     embedding_provider: Any | None = None,
-    model_routing_enabled: bool | None = None,
+    model_routing_enabled: bool = False,
 ) -> EngagementAgentFrameworkStateResponse:
     candidate_asset_ids = tuple(asset.asset_id for asset in assets if asset.status is AssetStatus.CANDIDATE)
     approved_asset_ids = tuple(asset.asset_id for asset in assets if asset.status is AssetStatus.APPROVED)
@@ -280,7 +280,7 @@ def build_engagement_agent_framework_state(
         metrics=metrics,
         metadata={
             "source": "control_plane_event_sourced_bridge",
-            "model_routing_enabled": (model_routing_enabled if model_routing_enabled is not None else os.environ.get("NETSEC_MODEL_ROUTING", "0").strip().lower() in {"1", "true", "yes"}),
+            "model_routing_enabled": bool(model_routing_enabled),
             "model_next_proposal": "",
             "mission_id": resolved_mission_id,
             "conversation_id": resolved_conversation_id,
@@ -336,7 +336,7 @@ def build_engagement_agent_framework_state_from_store(
     graph_thread_id: str = "",
     parent_mission_id: str = "",
     embedding_provider: Any | None = None,
-    model_routing_enabled: bool | None = None,
+    model_routing_enabled: bool = False,
 ) -> EngagementAgentFrameworkStateResponse:
     return build_engagement_agent_framework_state(
         engagement=store.get_engagement(engagement_id),
@@ -363,6 +363,7 @@ def run_engagement_agent_graph_dry_run(
     request: EngagementAgentGraphRunRequest,
     *,
     checkpoint_uri: str = "",
+    model_routing_enabled: bool = False,
 ) -> EngagementAgentGraphRunResponse:
     state = build_engagement_agent_framework_state_from_store(
         store,
@@ -374,6 +375,7 @@ def run_engagement_agent_graph_dry_run(
         graph_run_id=request.graph_run_id,
         graph_thread_id=request.graph_thread_id,
         parent_mission_id=request.parent_mission_id,
+        model_routing_enabled=model_routing_enabled,
     )
     graph_runtime = NetSecGraphExecutionRuntime(
         config=AgentGraphRuntimeConfig(
@@ -801,6 +803,7 @@ def run_engagement_agent_graph(
     checkpoint_uri: str = "",
     passive_discovery_bootstrap: Callable[[], None] | None = None,
     web_surface_bootstrap: Callable[[], None] | None = None,
+    model_routing_enabled: bool = False,
 ) -> EngagementAgentGraphRunResponse:
     if request.handler_mode == "production_plan":
         _auto_resolve_candidate_assets(store, engagement_id, actor=request.actor_id)
@@ -814,6 +817,7 @@ def run_engagement_agent_graph(
         graph_run_id=request.graph_run_id,
         graph_thread_id=request.graph_thread_id,
         parent_mission_id=request.parent_mission_id,
+        model_routing_enabled=model_routing_enabled,
     )
     if request.handler_mode == "production_plan":
         caller = _engagement_graph_production_service_caller(

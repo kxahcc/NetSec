@@ -195,6 +195,8 @@ def global_state_to_langgraph_state(state: NetSecAgentGlobalState) -> NetSecV2Gr
         "context_cache_key": state.context_cache_key,
         "tool_manifest_hashes": list(state.tool_manifest_hashes),
         "conversation_memory_refs": list(state.conversation_memory_refs),
+        "model_routing_enabled": bool(state.metadata.get("model_routing_enabled", False)),
+        "model_next_proposal": str(state.metadata.get("model_next_proposal") or ""),
         "metrics": dict(state.metrics),
         "metadata": dict(state.metadata),
     }
@@ -250,6 +252,10 @@ def langgraph_state_to_global_state(
         updates["metrics"] = dict(graph_state.get("metrics") or {})
     metadata = dict(base_state.metadata)
     metadata.update(dict(graph_state.get("metadata") or {}))
+    if "model_routing_enabled" in graph_state:
+        metadata["model_routing_enabled"] = bool(graph_state.get("model_routing_enabled"))
+    if "model_next_proposal" in graph_state:
+        metadata["model_next_proposal"] = str(graph_state.get("model_next_proposal") or "")
     if "visited_nodes" in graph_state:
         metadata["langgraph_visited_nodes"] = list(graph_state.get("visited_nodes") or [])
     updates["metadata"] = metadata

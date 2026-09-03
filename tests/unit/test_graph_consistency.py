@@ -190,6 +190,57 @@ def test_top_level_model_routing_gate():
     ) == "evidence_accepted"
 
 
+def test_global_langgraph_state_reads_and_writes_model_routing_fields():
+    from netsec_agent_framework.langgraph_backend import (
+        global_state_to_langgraph_state,
+        langgraph_state_to_global_state,
+    )
+    from netsec_agent_framework.state import NetSecAgentGlobalState
+
+    source = NetSecAgentGlobalState(metadata={"model_routing_enabled": True, "model_next_proposal": "supervisor_direct_host"})
+    graph_state = global_state_to_langgraph_state(source)
+    assert graph_state["model_routing_enabled"] is True
+    assert graph_state["model_next_proposal"] == "supervisor_direct_host"
+
+    round_tripped = langgraph_state_to_global_state(
+        graph_state,
+        base_state=NetSecAgentGlobalState(),
+    )
+    assert round_tripped.metadata["model_routing_enabled"] is True
+    assert round_tripped.metadata["model_next_proposal"] == "supervisor_direct_host"
+
+
+def test_host_routes_do_not_advance_waiting_worker_or_deferred():
+    from netsec_agent_framework.host_stage_graph import (
+        _route_after_bootstrap,
+        _route_after_web_channel_review,
+        _route_after_host_evidence,
+        _route_after_high_risk_gate,
+    )
+
+    for status in ("deferred", "waiting_worker"):
+        assert _route_after_bootstrap({"status": status}) == "waiting_for_host_state"
+        assert _route_after_web_channel_review({"status": status}) == "waiting_for_host_state"
+        assert _route_after_host_evidence({"status": status}) == "waiting_for_host_state"
+
+    # A terminal marker remains a real route signal for the evidence judge.
+    assert _route_after_host_evidence(
+        {"status": "deferred", "terminal_markers": ["repair_budget_exhausted"]}
+    ) == "evidence_accepted_or_blocked"
+    # Evidence judge does not own repair_actions; a deferred judge still waits.
+    assert _route_after_host_evidence(
+        {"status": "deferred", "repair_actions": ["repair_l4_control"]}
+    ) == "waiting_for_host_state"
+
+    # waiting_user is not routed to the waiting sink; high-risk gate semantics stay.
+    assert _route_after_high_risk_gate(
+        {"status": "waiting_user", "pending_gate_ids": ["host_high_risk_action"]}
+    ) == "operator_rejected_or_paused"
+
+    # completed still routes normally.
+    assert _route_after_bootstrap({"status": "completed", "attack_channels": [{"channel_type": "web"}]}) == "web_attack_channels_present"
+
+
 def test_target_selection_routes_on_selected_targets_not_host_runs():
     from netsec_agent_framework.langgraph_backend import _route_after_target_selection
 

@@ -35,6 +35,8 @@ export function KnowledgePage({
   catalogProps: KnowledgeCatalogPanelProps;
 }) {
   const [retrievalHitCount, setRetrievalHitCount] = useState(0);
+  const [indexRunsOffset, setIndexRunsOffset] = useState(50);
+  const [indexRunsLoadMoreEnabled, setIndexRunsLoadMoreEnabled] = useState(false);
   const queryClient = useQueryClient();
   const runtimeQuery = useQuery({
     queryKey: ["netsec", "agent-runtime-config"],
@@ -52,6 +54,17 @@ export function KnowledgePage({
     queryFn: () => api.knowledgeIndexRuns({ limit: 50 }) as Promise<{ index_runs?: any[] }>,
     refetchInterval: 10000,
   });
+  const moreIndexRunsQuery = useQuery({
+    queryKey: ["netsec", "knowledge", "index-runs", { offset: indexRunsOffset }],
+    queryFn: () =>
+      api.knowledgeIndexRuns({ limit: 50, offset: indexRunsOffset }) as Promise<{ index_runs?: any[] }>,
+    enabled: indexRunsLoadMoreEnabled,
+  });
+  const visibleIndexRuns = [
+    ...(indexRunsQuery.data?.index_runs || []),
+    ...(moreIndexRunsQuery.data?.index_runs || []),
+  ].filter((run, index, array) => array.findIndex((item) => item.index_id === run.index_id) === index);
+  const hasMoreIndexRuns = ((moreIndexRunsQuery.data?.index_runs ?? indexRunsQuery.data?.index_runs)?.length || 0) === 50;
   const saveRuntime = useMutation({
     mutationFn: (update: {
       enable_knowledge_default?: boolean;
@@ -111,13 +124,13 @@ export function KnowledgePage({
       />
       <AdvancedSection
         title={L("generated.knowledgeRecentIndexRuns")}
-        meta={`${(indexRunsQuery.data?.index_runs || []).length} ${L("generated.indexRuns.274e3ded")}`}
+        meta={`${visibleIndexRuns.length} ${L("generated.indexRuns.274e3ded")}`}
         className="span-12 knowledge-index-runs-section"
-        defaultOpen={Boolean(indexRunsQuery.data?.index_runs?.length)}
+        defaultOpen={Boolean(visibleIndexRuns.length)}
       >
-        {(indexRunsQuery.data?.index_runs || []).length ? (
+        {visibleIndexRuns.length ? (
           <div className="knowledge-index-runs">
-            {(indexRunsQuery.data?.index_runs || []).slice(0, 8).map((run: any) => (
+            {visibleIndexRuns.slice(0, 8).map((run: any) => (
               <div className="knowledge-index-run-card" key={run.index_id}>
                 <div className="knowledge-index-run-card-head">
                   <span className="knowledge-index-run-backend">{run.backend}</span>
@@ -136,6 +149,18 @@ export function KnowledgePage({
         ) : (
           <p className="muted">{L("generated.noIndexRunYetConfigureKnowledgeStorageAndRebuildTheIndex")}</p>
         )}
+        {hasMoreIndexRuns ? (
+          <Button
+            size="small"
+            loading={moreIndexRunsQuery.isFetching}
+            onClick={() => {
+              setIndexRunsLoadMoreEnabled(true);
+              setIndexRunsOffset((value) => value + 50);
+            }}
+          >
+            {t("common.loadMore")}
+          </Button>
+        ) : null}
       </AdvancedSection>
       <Tabs
         className="knowledge-main-tabs"
