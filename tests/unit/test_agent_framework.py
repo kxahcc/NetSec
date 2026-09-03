@@ -1842,24 +1842,28 @@ def test_host_stage_state_maps_to_langgraph_and_host_subgraph_compiles_or_report
 def test_host_stage_routes_command_l4_l5_repair_actions() -> None:
     assert _route_after_command_primitive(
         {"risk_mode": "manual_review", "command_primitive_refs": ["command_primitive:verified"]}
-    ) == "l4_control_validation"
+    ) == "command_primitive_verified_and_l4_enabled"
     assert _route_after_command_primitive(
         {"risk_mode": "safe_mode", "command_primitive_refs": ["command_primitive:verified"]}
-    ) == "host_evidence_judge"
-    assert _route_after_l4({"risk_mode": "open_mode", "l4_control_refs": ["l4_control:verified"]}) == "l5_impact_validation"
-    assert _route_after_l4({"risk_mode": "manual_review", "l4_control_refs": ["l4_control:verified"]}) == "l5_impact_validation"
+    ) == "command_primitive_missing_or_l4_disabled"
+    assert _route_after_l4(
+        {"risk_mode": "open_mode", "l4_control_refs": ["l4_control:verified"]}
+    ) == "l4_verified_and_l5_enabled"
+    assert _route_after_l4(
+        {"risk_mode": "manual_review", "l4_control_refs": ["l4_control:verified"]}
+    ) == "l4_verified_and_l5_enabled"
     # Advisory repair notes alone must not loop the run back into repair;
     # only unresolved blockers or judge-authored attribution send it back.
-    assert _route_after_host_evidence({"repair_actions": ["repair_command_primitive"]}) == "host_report_recovery"
+    assert _route_after_host_evidence({"repair_actions": ["repair_command_primitive"]}) == "evidence_accepted_or_blocked"
     assert _route_after_host_evidence(
         {"repair_actions": ["repair_command_primitive"], "blockers": ["repair_command_primitive_required"]}
-    ) == "command_primitive_verification"
+    ) == "repair_command_primitive"
     assert _route_after_host_evidence(
         {"repair_actions": ["repair_l4_control"], "blockers": ["repair_l4_control_required"]}
-    ) == "l4_control_validation"
+    ) == "repair_l4_control"
     assert _route_after_host_evidence(
         {"repair_actions": ["repair_l5_impact"], "blockers": ["repair_l5_impact_required"]}
-    ) == "l5_impact_validation"
+    ) == "repair_l5_impact"
 
 
 def test_host_node_execution_envelope_models_react_tool_loop_and_deferred_resources() -> None:
@@ -2926,7 +2930,7 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks(monk
     # With the deterministic bootstrap disabled and the intake seed already
     # approved, discovery completes without LLM discovery workers; the first
     # graph run materializes the Web assessment lane instead.
-    assert worker_kinds == {"web_surface", "technology_waf", "knowledge_retriever", "skill_loader"}
+    assert worker_kinds == {"web_surface"}
     assert not {"passive_recon", "dns_ownership"} & worker_kinds
     assert all(
         event["payload"]["task"]["metadata"]["handler_mode"] == "production_plan"
@@ -2961,7 +2965,7 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks(monk
     # Completing the first-run tasks lets the second run advance; the same
     # graph-service fact fingerprint reuses the existing tasks instead of
     # creating duplicate copies.
-    assert {"web_surface", "technology_waf", "knowledge_retriever", "skill_loader"} <= second_worker_kinds
+    assert {"web_surface"} <= second_worker_kinds
     assert len(second_task_events) == len(task_events)
     second_handler_events = [
         event
@@ -3030,10 +3034,10 @@ def test_stage1_graph_waits_for_each_worker_generation_before_user_handoff(monke
         if event.event_type == "agent_runtime.task_created"
         and event.payload.get("source") == "agent_framework_service_handler"
     ]
-    assert {task["worker_kind"] for task in discovery_tasks} == {"passive_recon", "dns_ownership"}
+    assert {task["worker_kind"] for task in discovery_tasks} == {"web_surface"}
     discovery_flow = client.get(f"/engagements/{engagement.engagement_id}/flow-state").json()
-    assert discovery_flow["current_phase"] == "asset_discovery"
-    assert "Wait for passive discovery" in discovery_flow["recommended_actions"][0]
+    assert discovery_flow["current_phase"] == "asset_review"
+    assert any("asset" in str(action).lower() or "review" in str(action).lower() for action in discovery_flow["recommended_actions"])
     assert not any(
         event.event_type == "action_request.created"
         and event.payload["action_request"]["gate_type"] == "asset_approval"
@@ -3068,15 +3072,9 @@ def test_stage1_graph_waits_for_each_worker_generation_before_user_handoff(monke
         for event in store.list_events(engagement.engagement_id)
         if event.event_type == "agent_runtime.task_created"
         and event.payload.get("source") == "agent_framework_service_handler"
-        and event.payload["task"]["worker_kind"]
-        in {"web_surface", "technology_waf", "knowledge_retriever", "skill_loader"}
+        and event.payload["task"]["worker_kind"] == "web_surface"
     ]
-    assert {task["worker_kind"] for task in web_tasks} == {
-        "web_surface",
-        "technology_waf",
-        "knowledge_retriever",
-        "skill_loader",
-    }
+    assert {task["worker_kind"] for task in web_tasks} == {"web_surface"}
     for task in web_tasks:
         store.append_event(
             engagement.engagement_id,

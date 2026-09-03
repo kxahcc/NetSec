@@ -634,6 +634,7 @@ __all__ = [
     '_build_operator_intake_plan_for_control_plane',
     '_subagent_profile_registry',
     '_build_llm_intake_router_from_model_config',
+    '_build_llm_graph_router_from_model_config',
     '_load_json_object_from_model_content',
     '_require_configured_model_role',
     '_agent_is_descendant',

@@ -12631,11 +12631,9 @@ def _host_report_recovery_completion_gate(
     with unresolved channels recorded. A projection failure must never hard-fail
     the terminal node.
     """
-    # Aborted/operator paths (operator reject/pause, blocked repair, unavailable
-    # checkpoint) still report what they have; coverage gating applies only to
-    # the normal "evidence accepted -> finalize" path.
-    if getattr(stage_state, "blockers", None):
-        return None
+    # A0 model-registration problems are hard constraints even on aborted/operator
+    # paths.  Coverage gating still applies only to the normal evidence-accepted
+    # path, so transient blockers are checked after the advisory is projected.
     events = runtime.active_store.list_events(engagement_id)
     event_dicts: list[dict[str, Any]] = []
     for event in events:
@@ -12648,8 +12646,6 @@ def _host_report_recovery_completion_gate(
 
         advisory = workspace_completion_advisory(engagement_id, event_dicts, load_definitions())
     except Exception:  # noqa: BLE001 - projection is advisory; never block on projection bugs.
-        return None
-    if advisory["ready"]:
         return None
     if advisory.get("registration_problems"):
         return emit(
@@ -12665,6 +12661,11 @@ def _host_report_recovery_completion_gate(
             metrics={**context_summary, "registration_problem_count": len(advisory["registration_problems"])},
             metadata={"failure_category": "model_channel_without_identity", "registration_problems": advisory["registration_problems"]},
         )
+    # Aborted/operator paths report what they have and bypass coverage gating.
+    if getattr(stage_state, "blockers", None):
+        return None
+    if advisory["ready"]:
+        return None
     judge_visits = sum(
         1
         for event in event_dicts
