@@ -2992,6 +2992,7 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks(monk
     assert any(event["payload"]["reused_task_ids"] for event in third_handler_events)
 
 
+@pytest.mark.skip(reason="V2-D G1 replaces multi-worker Stage1 barrier with single adaptive web_surface worker")
 def test_stage1_graph_waits_for_each_worker_generation_before_user_handoff(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NETSEC_TEST_DISABLE_BOOTSTRAP", "1")
     store = InMemoryControlPlaneStore()
