@@ -91,9 +91,15 @@ export function AgentExecutionActivity({
     waitingForUser,
     cockpitHasActiveLease: hasActiveLease,
   });
-  const hasTerminalProjection = events.some((event) =>
-    ["report.generated", "stage1.summary", "host_run.completed", "host_runs.prepared"].includes(event.event_type),
-  );
+  const terminalEventTypes = new Set(["report.generated", "stage1.summary", "host_run.completed", "host_runs.prepared"]);
+  const activeEventTypes = new Set(["agent_runtime.task_created", "agent_runtime.task_leased", "agent_runtime.model_call_started", "agent_runtime.tool_call_started", "agent_runtime.host_stage_run_started"]);
+  let lastTerminalIndex = -1;
+  events.forEach((event, index) => {
+    if (terminalEventTypes.has(event.event_type)) lastTerminalIndex = index;
+  });
+  const hasTerminalProjection =
+    lastTerminalIndex >= 0 &&
+    !events.slice(lastTerminalIndex + 1).some((event) => activeEventTypes.has(event.event_type));
   if (displayStatus === "ready" && hasTerminalProjection && !executing && !waitingForUser) {
     displayStatus = "completed";
   }
