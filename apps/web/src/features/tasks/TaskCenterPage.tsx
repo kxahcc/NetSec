@@ -107,6 +107,7 @@ export function TaskCenterPage({
     queryKey: ["netsec", "engagements"],
     queryFn: () => api.listEngagements() as Promise<{ engagements?: EngagementSummary[] }>,
     staleTime: 30_000,
+    refetchInterval: 5000,
   });
   const engagements = engagementsData?.engagements || [];
   const leftProjects = engagements.filter((project) => {
