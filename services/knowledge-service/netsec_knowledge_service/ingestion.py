@@ -591,8 +591,8 @@ class KnowledgeDocumentIngestionService:
             reason=request.reason,
         )
 
-    def list_documents(self) -> KnowledgeDocumentListResponse:
-        return self.document_store.list_documents()
+    def list_documents(self, *, limit: int | None = None, offset: int = 0) -> KnowledgeDocumentListResponse:
+        return self.document_store.list_documents(limit=limit, offset=offset)
 
     def detail(self, document_id: str) -> KnowledgeDocumentDetailResponse:
         return self.document_store.detail(document_id)

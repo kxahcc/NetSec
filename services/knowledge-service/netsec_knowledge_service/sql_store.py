@@ -1141,14 +1141,16 @@ class KnowledgeSqlCatalogStore:
         )
         return KnowledgeSearchResponse(query=query, hits=result.hits, retrieval=trace)
 
-    def list_index_runs(self) -> tuple[KnowledgeIndexRunRecord, ...]:
+    def list_index_runs(self, *, limit: int | None = None, offset: int = 0) -> tuple[KnowledgeIndexRunRecord, ...]:
         with self.engine.begin() as conn:
-            rows = conn.execute(
-                select(knowledge_index_runs).order_by(
-                    knowledge_index_runs.c.created_at.desc(),
-                    knowledge_index_runs.c.index_id.desc(),
-                )
-            ).mappings()
+            query = select(knowledge_index_runs).order_by(
+                knowledge_index_runs.c.created_at.desc(),
+                knowledge_index_runs.c.index_id.desc(),
+            )
+            if limit is not None:
+                query = query.limit(limit)
+            query = query.offset(offset)
+            rows = conn.execute(query).mappings()
             return tuple(
                 KnowledgeIndexRunRecord(
                     index_id=row["index_id"],

@@ -141,7 +141,7 @@ export function useConsoleQueryState({
   );
   const knowledgeIndexRuns = useSafeQuery(
     global.knowledgeIndexRuns,
-    () => api.knowledgeIndexRuns() as Promise<KnowledgeIndexRunListResponse>,
+    () => api.knowledgeIndexRuns({ limit: 50 }) as Promise<KnowledgeIndexRunListResponse>,
     needsKnowledgeCatalog,
   );
   const approvedSkills = useSafeQuery(

@@ -22,7 +22,7 @@ export function KnowledgeGraphWorkspace() {
   });
   const documentsQuery = useQuery({
     queryKey: netsecQueryKeys.global.knowledgeDocuments,
-    queryFn: () => api.knowledgeDocuments() as Promise<KnowledgeDocumentListResponse>,
+    queryFn: () => api.knowledgeDocuments({ limit: 50 }) as Promise<KnowledgeDocumentListResponse>,
   });
   const selectedNode = graphQuery.data?.nodes.find((node) => node.node_id === selectedNodeId);
   const nodeOptions = useMemo(

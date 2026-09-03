@@ -1,4 +1,4 @@
-﻿import { getAccessToken, refreshSession } from "./auth";
+import { getAccessToken, refreshSession } from "./auth";
 const API_BASE_STORAGE_KEY = "netsec.v2.apiBase";
 const API_BASE_MIGRATION_KEY = "netsec.v2.apiBase.default-port-migrated";
 export const API_BASE_CHANGED_EVENT = "netsec:v2-api-base-changed";
@@ -1144,8 +1144,20 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  knowledgeIndexRuns: () => requestJson("/knowledge/index-runs"),
-  knowledgeDocuments: () => requestJson("/knowledge/documents"),
+  knowledgeIndexRuns: (options: { limit?: number; offset?: number } = {}) => {
+    const params = new URLSearchParams();
+    if (options.limit) params.set("limit", String(options.limit));
+    if (options.offset) params.set("offset", String(options.offset));
+    const suffix = params.toString() ? `?${params.toString()}` : "";
+    return requestJson(`/knowledge/index-runs${suffix}`);
+  },
+  knowledgeDocuments: (options: { limit?: number; offset?: number } = {}) => {
+    const params = new URLSearchParams();
+    if (options.limit) params.set("limit", String(options.limit));
+    if (options.offset) params.set("offset", String(options.offset));
+    const suffix = params.toString() ? `?${params.toString()}` : "";
+    return requestJson(`/knowledge/documents${suffix}`);
+  },
   knowledgeReconciliation: () => requestJson("/knowledge/reconciliation"),
   knowledgeObjectGcPreview: (minimumAgeSeconds = 86400) =>
     requestJson(`/knowledge/objects/gc-preview?minimum_age_seconds=${encodeURIComponent(String(minimumAgeSeconds))}`),

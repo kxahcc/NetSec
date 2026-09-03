@@ -115,7 +115,7 @@ export function KnowledgeDocumentWorkspace() {
 
   const documentsQuery = useQuery({
     queryKey: netsecQueryKeys.global.knowledgeDocuments,
-    queryFn: () => api.knowledgeDocuments() as Promise<KnowledgeDocumentListResponse>,
+    queryFn: () => api.knowledgeDocuments({ limit: 50 }) as Promise<KnowledgeDocumentListResponse>,
     refetchInterval: (query) =>
       query.state.data?.documents.some((document) => isProcessingDocumentStatus(document.latest.status))
         ? 2500

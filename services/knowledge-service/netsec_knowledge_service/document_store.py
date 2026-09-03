@@ -649,11 +649,13 @@ class KnowledgeDocumentSqlStore:
             self.latest_job(document_id, latest_version),
         )
 
-    def list_documents(self) -> KnowledgeDocumentListResponse:
+    def list_documents(self, *, limit: int | None = None, offset: int = 0) -> KnowledgeDocumentListResponse:
         with self.engine.begin() as conn:
-            document_rows = list(
-                conn.execute(select(knowledge_documents).order_by(knowledge_documents.c.updated_at.desc())).mappings()
-            )
+            query = select(knowledge_documents).order_by(knowledge_documents.c.updated_at.desc())
+            if limit is not None:
+                query = query.limit(limit)
+            query = query.offset(offset)
+            document_rows = list(conn.execute(query).mappings())
             records: list[KnowledgeDocumentRecord] = []
             for row in document_rows:
                 latest = conn.execute(

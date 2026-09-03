@@ -49,7 +49,7 @@ export function KnowledgePage({
   });
   const indexRunsQuery = useQuery({
     queryKey: ["netsec", "knowledge", "index-runs"],
-    queryFn: () => api.knowledgeIndexRuns() as Promise<{ index_runs?: any[] }>,
+    queryFn: () => api.knowledgeIndexRuns({ limit: 50 }) as Promise<{ index_runs?: any[] }>,
     refetchInterval: 10000,
   });
   const saveRuntime = useMutation({
