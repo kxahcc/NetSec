@@ -279,6 +279,8 @@ def build_engagement_agent_framework_state(
         metrics=metrics,
         metadata={
             "source": "control_plane_event_sourced_bridge",
+            "model_routing_enabled": os.environ.get("NETSEC_MODEL_ROUTING", "0").strip().lower() in {"1", "true", "yes"},
+            "model_next_proposal": "",
             "mission_id": resolved_mission_id,
             "conversation_id": resolved_conversation_id,
             "graph_run_id": resolved_graph_run_id,

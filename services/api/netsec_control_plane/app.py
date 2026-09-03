@@ -1251,6 +1251,7 @@ def _build_core_services(
     )
     try:
         active_app_config = load_app_config(active_settings.runtime_config_path)
+        os.environ["NETSEC_MODEL_ROUTING"] = "1" if bool(getattr(getattr(active_app_config, "run", None), "model_routing", False)) else "0"
         apply_network_context_environment(active_app_config, overwrite=False)
         active_gate_policy = GatePolicy.from_mapping({
             "human_gate_actions": list(getattr(active_app_config.run, "require_human_gate_for", ()) or ()),
