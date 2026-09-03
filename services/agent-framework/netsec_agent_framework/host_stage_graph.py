@@ -732,7 +732,9 @@ def _route_after_l2(state: HostPentestLangGraphState) -> str:
     waiting = _waiting_route(state)
     if waiting:
         return waiting
-    return "blocked_no_hypotheses" if (state.get("blockers") and not state.get("hypothesis_refs")) else "hypotheses_ready"
+    if state.get("blockers") and not state.get("hypothesis_refs"):
+        return "l2_repair_needed"
+    return "hypotheses_ready" if state.get("hypothesis_refs") else "blocked_no_hypotheses"
 
 
 def _route_after_l3(state: HostPentestLangGraphState) -> str:
