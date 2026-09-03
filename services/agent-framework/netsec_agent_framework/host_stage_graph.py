@@ -103,6 +103,7 @@ class HostPentestStageState(BaseModel):
     pending_gate_ids: tuple[str, ...] = Field(default_factory=tuple)
     repair_actions: tuple[str, ...] = Field(default_factory=tuple)
     blockers: tuple[str, ...] = Field(default_factory=tuple)
+    terminal_markers: tuple[str, ...] = Field(default_factory=tuple)
     next_action: str = ""
     metrics: dict[str, int | float | str | bool] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -146,7 +147,8 @@ class HostPentestLangGraphState(TypedDict, total=False):
     tool_manifest_hashes: Annotated[list[str], _dedupe_merge]
     pending_gate_ids: Annotated[list[str], _dedupe_merge]
     repair_actions: Annotated[list[str], _dedupe_merge]
-    blockers: Annotated[list[str], _dedupe_merge]
+    blockers: Annotated[list[str], _last_write_wins]
+    terminal_markers: Annotated[list[str], _dedupe_merge]
     next_action: Annotated[str, _last_write_wins]
     model_routing_enabled: NotRequired[Annotated[bool, _last_write_wins]]
     model_next_proposal: NotRequired[Annotated[str, _last_write_wins]]
@@ -342,6 +344,7 @@ def host_stage_state_to_langgraph_state(state: HostPentestStageState) -> HostPen
         "pending_gate_ids": list(state.pending_gate_ids),
         "repair_actions": list(state.repair_actions),
         "blockers": list(state.blockers),
+        "terminal_markers": list(state.terminal_markers),
         "next_action": state.next_action,
         "metadata": dict(state.metadata),
     }
@@ -716,7 +719,8 @@ def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
     # append-only from events, so the B4 emit uses a dedicated marker blocker
     # that the route recognizes as terminal (metadata did not propagate).
     blockers = tuple(str(item) for item in state.get("blockers") or [])
-    if any("repair_budget_exhausted" in item or "coverage_downgraded" in item for item in blockers):
+    terminal_markers = tuple(str(item) for item in state.get("terminal_markers") or [])
+    if terminal_markers:
         return "evidence_accepted_or_blocked"
     if not blockers:
         deterministic = "evidence_accepted_or_blocked"

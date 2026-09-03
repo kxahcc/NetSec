@@ -204,12 +204,12 @@ def test_target_selection_routes_on_selected_targets_not_host_runs():
 def test_evidence_judge_routes_terminal_on_repair_budget_exhausted():
     from netsec_agent_framework.host_stage_graph import _route_after_host_evidence
 
-    # The B4 marker blocker must force terminal even with lingering repair blockers.
-    state = {"blockers": ["repair_l4_control", "repair_budget_exhausted"]}
+    # Terminal markers are carried separately from transient blockers.
+    state = {"blockers": ["repair_l4_control"], "terminal_markers": ["repair_budget_exhausted"]}
     assert _route_after_host_evidence(state) == "evidence_accepted_or_blocked"
 
     # coverage_downgraded marker also forces terminal.
-    assert _route_after_host_evidence({"blockers": ["l4_control_evidence_missing", "coverage_downgraded"]}) == "evidence_accepted_or_blocked"
+    assert _route_after_host_evidence({"blockers": ["l4_control_evidence_missing"], "terminal_markers": ["coverage_downgraded"]}) == "evidence_accepted_or_blocked"
 
     # Without the marker, blockers still route to repair.
     assert _route_after_host_evidence({"blockers": ["repair_l4_control"]}) == "repair_l4_control"
