@@ -6675,6 +6675,7 @@ def _host_stage_execution_patch(
         ),
         "blockers": list(_dedupe_preserve_order(execution.blockers)),
         "next_action": execution.next_action,
+        "model_next_proposal": str(execution.metadata.get("model_next_proposal") or state.metadata.get("model_next_proposal") or ""),
         "metrics": metrics,
         "metadata": metadata,
     }
