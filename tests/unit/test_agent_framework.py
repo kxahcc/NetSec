@@ -1220,6 +1220,7 @@ def _prepare_host_stage_fixture(
     asset_value: str = "admin.example.test",
     service: str = "https",
     port: int = 443,
+    risk_mode: str = "manual_review",
 ) -> tuple[str, str]:
     engagement = store.create_engagement(EngagementCreateRequest(engagement_id=engagement_id, root_domains=("example.test",)))
     ingestion = store.ingest_discovered_assets(
@@ -1280,7 +1281,7 @@ def _prepare_host_stage_fixture(
     )
     prepared = client.post(
         f"/engagements/{engagement_id}/host-runs:prepare",
-        json={"asset_ids": [asset_id], "actor_id": "operator", "skill_refs": ["web-safe-recon"]},
+        json={"asset_ids": [asset_id], "actor_id": "operator", "skill_refs": ["web-safe-recon"], "risk_mode": risk_mode},
     )
     assert prepared.status_code == 200
     return asset_id, prepared.json()["host_runs"][0]["run_id"]
@@ -3495,7 +3496,7 @@ def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None
     )
     prepared = client.post(
         "/engagements/eng-host-stage-materialize-1/host-runs:prepare",
-        json={"asset_ids": [asset_id], "actor_id": "operator", "skill_refs": ["web-safe-recon"]},
+        json={"asset_ids": [asset_id], "actor_id": "operator", "skill_refs": ["web-safe-recon"], "risk_mode": "manual_review"},
     )
     assert prepared.status_code == 200
     run_id = prepared.json()["host_runs"][0]["run_id"]

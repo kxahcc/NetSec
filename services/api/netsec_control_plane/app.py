@@ -16693,11 +16693,15 @@ def create_app(
     def prepare_host_runs(engagement_id: str, request: HandoffPreviewRequest) -> HostRunPrepareResponse:
         built = _build_stage2_handoffs(runtime.active_store, engagement_id, request, model_config_store=runtime.active_model_config_store)
         engagement = runtime.active_store.get_engagement(engagement_id)
-        risk_mode_value = str(
-            getattr(getattr(engagement.scope_snapshot, "risk_mode", None), "value", "")
-            or getattr(engagement.scope_snapshot, "risk_mode", "")
-            or ""
-        )
+        scope_risk_mode = getattr(engagement.scope_snapshot, "risk_mode", None)
+        if request.risk_mode is not None:
+            risk_mode_value = str(
+                getattr(request.risk_mode, "value", "") or request.risk_mode or ""
+            )
+        else:
+            risk_mode_value = str(
+                getattr(scope_risk_mode, "value", "") or scope_risk_mode or ""
+            )
         # G7: auto-start Stage 2 when the operator asks for it or the risk
         # mode explicitly allows unattended progression.  Human gates for
         # high-risk tool actions remain untouched.
