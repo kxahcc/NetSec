@@ -196,7 +196,7 @@ export function useConsoleLifecycleEffects({
   }, [
     activeWorkspace,
     agentConversations,
-    currentEngagementId,
+    // currentEngagementId intentionally omitted: this sync should only follow a newly selected conversation, not revert a manual project selection.
     engagementCatalogLoaded,
     engagementConversationsLoaded,
     engagements,
