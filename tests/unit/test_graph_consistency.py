@@ -91,7 +91,7 @@ def _minimal_fanout_spec():
 
 def test_graph_spec_accepts_and_validates_send_edges():
     from netsec_agent_framework.graph_consistency import validate_graph_spec
-    from netsec_agent_framework.models import AgentGraphEdge, AgentGraphSpec
+    from netsec_agent_framework.models import AgentGraphEdge
 
     assert validate_graph_spec(_minimal_fanout_spec()) == ()
 
@@ -258,6 +258,42 @@ def test_global_model_route_conditions_derived_from_spec():
     # These nodes are deterministic only and must not accept a model proposal.
     assert "operator_intake" not in conditions
     assert "host_pentest" not in conditions
+
+
+def test_global_model_route_patch_only_affects_declared_branch_points():
+    from netsec_agent_framework.state import NetSecAgentGlobalState
+    from netsec_control_plane.agent_framework_bridge import _global_model_route_patch
+
+    state = NetSecAgentGlobalState(metadata={"model_routing_enabled": True})
+
+    def fake_route(node_id, context, legal_next):
+        assert node_id in {"scope_confirmation", "evidence_judge"}
+        return legal_next[1] if len(legal_next) > 1 else legal_next[0]
+
+    # Legal proposal is accepted for a routable node.
+    patch = _global_model_route_patch("scope_confirmation", state, fake_route)
+    assert patch == {"model_next_proposal": "supervisor_direct_host"}
+
+    # Deterministic conditional nodes are never model-routed.
+    assert _global_model_route_patch("web_asset_discovery", state, fake_route) == {}
+    assert _global_model_route_patch("target_selection", state, fake_route) == {}
+
+    # Illegal proposal is dropped; deterministic fallback remains untouched.
+    def illegal_route(node_id, context, legal_next):
+        return "not_a_legal_next"
+
+    assert _global_model_route_patch("evidence_judge", state, illegal_route) == {}
+
+    # Disabled routing never calls the model.
+    disabled = NetSecAgentGlobalState(metadata={"model_routing_enabled": False})
+    called = []
+
+    def never_route(node_id, context, legal_next):
+        called.append(node_id)
+        return legal_next[0]
+
+    assert _global_model_route_patch("scope_confirmation", disabled, never_route) == {}
+    assert called == []
 
 
 def test_target_selection_routes_on_selected_targets_not_host_runs():

@@ -95,6 +95,52 @@ def _top_level_model_route_conditions() -> dict[str, tuple[str, ...]]:
 
 
 _TOP_LEVEL_MODEL_ROUTE_CONDITIONS = _top_level_model_route_conditions()
+_GLOBAL_MODEL_ROUTABLE_NODES = frozenset({"scope_confirmation", "evidence_judge"})
+
+
+def _global_model_route_patch(
+    node_id: str,
+    global_state: NetSecAgentGlobalState,
+    model_route_fn: Callable[[str, dict[str, Any], tuple[str, ...]], str] | None,
+) -> dict[str, Any]:
+    """Return the state patch for a global semi-autonomous route, if any.
+
+    This is the only live entry point for global model routing. It is limited
+    to the few true branch points declared in V2-D A1; deterministic nodes with
+    conditional edges (for example service-handler pending/terminal) never call
+    a model. A missing/illegal/empty proposal leaves the patch empty so the
+    LangGraph route falls back to its deterministic decision.
+    """
+    if model_route_fn is None:
+        return {}
+    if str(node_id or "") not in _GLOBAL_MODEL_ROUTABLE_NODES:
+        return {}
+    if not bool(global_state.metadata.get("model_routing_enabled")):
+        return {}
+    legal_conditions = _TOP_LEVEL_MODEL_ROUTE_CONDITIONS.get(str(node_id or ""), ())
+    if not legal_conditions:
+        return {}
+    try:
+        proposal = model_route_fn(
+            str(node_id or ""),
+            {
+                "current_phase": global_state.current_phase,
+                "blockers": list(global_state.blockers),
+                "next_action": global_state.next_action,
+                "approved_asset_count": len(global_state.approved_asset_ids),
+                "web_assessment_id": global_state.web_assessment_id,
+                "selected_target_count": len(global_state.selected_target_ids),
+                "host_run_count": len(global_state.host_run_ids),
+                "evidence_ref_count": len(global_state.evidence_refs),
+            },
+            legal_conditions,
+        )
+    except Exception:  # noqa: BLE001 - best-effort routing; deterministic fallback wins.
+        return {}
+    proposal = str(proposal or "").strip()
+    if proposal not in legal_conditions:
+        return {}
+    return {"model_next_proposal": proposal}
 
 
 class EngagementAgentFrameworkStateResponse(BaseModel):
@@ -1261,31 +1307,7 @@ def _engagement_graph_production_service_caller(
         if stage1_completion_status:
             metrics["stage1_completion_status"] = stage1_completion_status
         state_patch: dict[str, Any] = {"next_action": stage1_next_action} if stage1_next_action else {}
-        legal_conditions = _TOP_LEVEL_MODEL_ROUTE_CONDITIONS.get(str(call.node_id or ""), ())
-        if (
-            model_route_fn is not None
-            and legal_conditions
-            and bool(global_state.metadata.get("model_routing_enabled"))
-        ):
-            try:
-                proposal = model_route_fn(
-                    str(call.node_id or ""),
-                    {
-                        "current_phase": global_state.current_phase,
-                        "blockers": list(global_state.blockers),
-                        "next_action": global_state.next_action,
-                        "approved_asset_count": len(global_state.approved_asset_ids),
-                        "web_assessment_id": global_state.web_assessment_id,
-                        "selected_target_count": len(global_state.selected_target_ids),
-                        "host_run_count": len(global_state.host_run_ids),
-                        "evidence_ref_count": len(global_state.evidence_refs),
-                    },
-                    legal_conditions,
-                )
-            except Exception:  # noqa: BLE001 - routing is best-effort; deterministic fallback wins.
-                proposal = ""
-            if str(proposal or "").strip() in legal_conditions:
-                state_patch["model_next_proposal"] = str(proposal).strip()
+        state_patch.update(_global_model_route_patch(str(call.node_id or ""), global_state, model_route_fn))
         return AgentGraphServiceResult(
             node_id=call.node_id,
             status=service_status,
