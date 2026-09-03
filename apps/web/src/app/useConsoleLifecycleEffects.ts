@@ -1,4 +1,4 @@
-﻿import { useEffect } from "react";
+import { useEffect } from "react";
 
 import { type Locale } from "../i18n";
 import type { WorkspaceId } from "../product/workspaces";
@@ -165,8 +165,8 @@ export function useConsoleLifecycleEffects({
     // The report page owns its scope through the task switcher (project vs
     // mission). A lifecycle-driven conversation sync would silently jump the
     // report back to the last mission, so it is disabled there.
-    if (activeWorkspace === "reports") return;
-    if (!selectedConversationId) return;
+    const SCOPE_OWNING_WORKSPACES = new Set(["runtime", "assets", "host", "deeptest", "reports"]);
+    if (SCOPE_OWNING_WORKSPACES.has(activeWorkspace)) return;
     const persistedConversation = agentConversations.find(
       (conversation) => conversation.conversation_id === selectedConversationId,
     );
