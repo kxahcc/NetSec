@@ -106,9 +106,10 @@ def channel_source_kind(channel: Mapping[str, Any]) -> str:
     ).strip().lower()
     if source in DETERMINISTIC_CHANNEL_SOURCES:
         return "deterministic"
-    if source in MODEL_CHANNEL_SOURCES:
-        return "model_registered"
-    return "model_registered" if source else "deterministic"
+    # Any other source, including an empty/unlabeled source, is treated as
+    # model-registered so an unlabeled channel can never silently bypass the
+    # A0 phantom-channel check. Deterministic sources must be explicit.
+    return "model_registered"
 
 
 def channel_registration_problems(channels: Any) -> tuple[str, ...]:

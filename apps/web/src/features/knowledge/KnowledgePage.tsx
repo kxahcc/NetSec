@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api";
 import { KnowledgeCatalogPanel, KnowledgeGatewayPanel } from "../../components/knowledge-board";
+import { netsecQueryKeys } from "../../product/query-keys";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
 import { KnowledgeDocumentWorkspace } from "./KnowledgeDocumentWorkspace";
 import { KnowledgeGraphWorkspace } from "./KnowledgeGraphWorkspace";
@@ -50,12 +51,12 @@ export function KnowledgePage({
       }>,
   });
   const indexRunsQuery = useQuery({
-    queryKey: ["netsec", "knowledge", "index-runs"],
+    queryKey: netsecQueryKeys.global.knowledgeIndexRuns,
     queryFn: () => api.knowledgeIndexRuns({ limit: 50 }) as Promise<{ index_runs?: any[] }>,
     refetchInterval: 10000,
   });
   const moreIndexRunsQuery = useQuery({
-    queryKey: ["netsec", "knowledge", "index-runs", { offset: indexRunsOffset }],
+    queryKey: [...netsecQueryKeys.global.knowledgeIndexRuns, { offset: indexRunsOffset }],
     queryFn: () =>
       api.knowledgeIndexRuns({ limit: 50, offset: indexRunsOffset }) as Promise<{ index_runs?: any[] }>,
     enabled: indexRunsLoadMoreEnabled,

@@ -221,7 +221,7 @@ def test_channel_source_kind_and_registration_problems():
     assert channel_source_kind({"source": "l2_work_order"}) == "model_registered"
     assert channel_source_kind({"source": "l3_candidate"}) == "model_registered"
     assert channel_source_kind({"source": "unknown_model_source"}) == "model_registered"
-    assert channel_source_kind({}) == "deterministic"
+    assert channel_source_kind({}) == "model_registered"
 
     assert channel_registration_problems(
         [
