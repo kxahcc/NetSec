@@ -290,7 +290,7 @@ def test_l3_route_requires_l3_candidate_refs_not_cumulative_evidence():
 
 
 def test_l1_and_l5_do_not_use_unconditional_pass_through_edges():
-    from netsec_agent_framework.host_stage_graph import _route_after_l1, _route_after_l5
+    from netsec_agent_framework.host_stage_graph import _route_after_l1, _route_after_l5, _route_after_poc
 
     assert _route_after_l1({"service_finding_refs": ["svc:1"]}) == "service_findings_ready"
     assert _route_after_l1({}) == "service_findings_missing"
@@ -298,6 +298,9 @@ def test_l1_and_l5_do_not_use_unconditional_pass_through_edges():
 
     assert _route_after_l5({"l5_impact_refs": ["l5:1"]}) == "l5_terminal"
     assert _route_after_l5({"status": "waiting_worker"}) == "waiting_for_host_state"
+    assert _route_after_poc({"poc_strategy_refs": ["poc:1"]}) == "poc_strategy_ready"
+    assert _route_after_poc({}) == "poc_strategy_missing"
+    assert _route_after_poc({"status": "deferred"}) == "waiting_for_host_state"
 
 
 def test_bootstrap_web_target_without_channels_waits_instead_of_service_path():

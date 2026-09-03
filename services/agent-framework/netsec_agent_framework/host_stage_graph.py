@@ -281,6 +281,7 @@ def compile_host_pentest_langgraph(
         "l1_service_recheck": _route_after_l1,
         "l2_hypothesis_generation": _route_after_l2,
         "l3_safe_validation": _route_after_l3,
+        "poc_strategy_selection": _route_after_poc,
         "host_high_risk_gate": _route_after_high_risk_gate,
         "command_primitive_verification": _route_after_command_primitive,
         "l4_control_validation": _route_after_l4,
@@ -362,6 +363,7 @@ _WAITING_CONDITIONAL_SOURCES = (
     "l1_service_recheck",
     "l2_hypothesis_generation",
     "l3_safe_validation",
+    "poc_strategy_selection",
     "host_high_risk_gate",
     "command_primitive_verification",
     "l4_control_validation",
@@ -596,7 +598,8 @@ def _host_edges() -> tuple[AgentGraphEdge, ...]:
         AgentGraphEdge(source="l2_hypothesis_generation", target="host_report_recovery", framework_target="langgraph_conditional_edge", condition="blocked_no_hypotheses"),
         AgentGraphEdge(source="l3_safe_validation", target="poc_strategy_selection", framework_target="langgraph_conditional_edge", condition="l3_candidate_ready"),
         AgentGraphEdge(source="l3_safe_validation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="no_l3_candidate_or_repair_needed"),
-        AgentGraphEdge(source="poc_strategy_selection", target="host_high_risk_gate", gate="host_high_risk_action"),
+        AgentGraphEdge(source="poc_strategy_selection", target="host_high_risk_gate", framework_target="langgraph_conditional_edge", condition="poc_strategy_ready"),
+        AgentGraphEdge(source="poc_strategy_selection", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="poc_strategy_missing"),
         AgentGraphEdge(source="host_high_risk_gate", target="command_primitive_verification", framework_target="langgraph_conditional_edge", condition="operator_approved"),
         AgentGraphEdge(source="host_high_risk_gate", target="host_report_recovery", framework_target="langgraph_conditional_edge", condition="operator_rejected_or_paused"),
         AgentGraphEdge(source="command_primitive_verification", target="l4_control_validation", framework_target="langgraph_conditional_edge", condition="command_primitive_verified_and_l4_enabled"),
@@ -768,6 +771,13 @@ def _route_after_l3(state: HostPentestLangGraphState) -> str:
     # cumulative and may already be non-empty from web_access_validation, so it
     # must not be used as the L3 proof gate.
     return "l3_candidate_ready" if state.get("l3_candidate_refs") else "no_l3_candidate_or_repair_needed"
+
+
+def _route_after_poc(state: HostPentestLangGraphState) -> str:
+    waiting = _waiting_route(state)
+    if waiting:
+        return waiting
+    return "poc_strategy_ready" if state.get("poc_strategy_refs") else "poc_strategy_missing"
 
 
 def _route_after_high_risk_gate(state: HostPentestLangGraphState) -> str:
