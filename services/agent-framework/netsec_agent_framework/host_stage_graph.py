@@ -824,7 +824,15 @@ def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
             checkpoint_destination="checkpoint_resume_required",
             fallback="evidence_accepted_or_blocked",
         )
-        if deterministic == "evidence_accepted_or_blocked" and state.get("failure_attribution_refs"):
+        terminal_budget_escape = any(
+            token in blockers
+            for token in ("repair_budget_exhausted", "coverage_unresolved_after_repair_budget")
+        )
+        if (
+            deterministic == "evidence_accepted_or_blocked"
+            and not terminal_budget_escape
+            and (state.get("failure_attribution_refs") or blockers)
+        ):
             deterministic = "reflection_or_repair_plan_required"
     return _maybe_model_route(state, deterministic, _EVIDENCE_LEGAL_NEXT)
 

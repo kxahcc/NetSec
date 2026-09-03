@@ -390,3 +390,9 @@ def test_evidence_judge_routes_terminal_on_repair_budget_exhausted():
 
     # Without the marker, blockers still route to repair.
     assert _route_after_host_evidence({"blockers": ["repair_l4_control"]}) == "repair_l4_control"
+
+    # Generic missing Host proof must go to reflection/repair, not report.
+    assert _route_after_host_evidence({"blockers": ["host_evidence_missing"]}) == "reflection_or_repair_plan_required"
+
+    # Judge repair-budget escape remains terminal even without a terminal marker.
+    assert _route_after_host_evidence({"blockers": ["repair_budget_exhausted"]}) == "evidence_accepted_or_blocked"
