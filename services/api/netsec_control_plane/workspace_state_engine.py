@@ -179,6 +179,19 @@ def check_completion(
         definitions.get("default_coverage_depth") or "standard"
     )
     blockers: list[dict[str, Any]] = []
+    if not state.channels and not state.findings:
+        blockers.append(
+            {
+                "channel_id": "coverage_empty",
+                "status": "candidate",
+                "validation_depth": VALIDATION_NONE,
+                "required_depth": required_depth_for(
+                    definitions,
+                    coverage_depth,
+                    "default",
+                ),
+            }
+        )
     for channel in state.channels.values():
         required = required_depth_for(definitions, coverage_depth, channel.category)
         if not _channel_ready(channel, required):

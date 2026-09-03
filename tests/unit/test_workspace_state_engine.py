@@ -70,6 +70,14 @@ def test_check_completion_requires_depth_and_terminal_status():
     assert ready is True and blockers == ()
 
 
+def test_check_completion_blocks_empty_attack_surface():
+    from netsec_control_plane.workspace_state import WorkspaceState
+
+    ready, blockers = check_completion(WorkspaceState(engagement_id="eng_empty"), DEFS)
+    assert ready is False
+    assert any(blocker["channel_id"] == "coverage_empty" for blocker in blockers)
+
+
 def test_evaluate_state_returns_constrained_decision_space():
     state = _state()
     snap = evaluate_state(state, DEFS)

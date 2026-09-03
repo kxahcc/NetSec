@@ -586,7 +586,7 @@ def _host_edges() -> tuple[AgentGraphEdge, ...]:
         AgentGraphEdge(source="host_context_bootstrap", target="web_attack_channel_review", framework_target="langgraph_conditional_edge", condition="web_attack_channels_present"),
         AgentGraphEdge(source="host_context_bootstrap", target="l1_service_recheck", framework_target="langgraph_conditional_edge", condition="no_web_attack_channels"),
         AgentGraphEdge(source="web_attack_channel_review", target="web_existence_validation", framework_target="langgraph_conditional_edge", condition="work_orders_ready"),
-        AgentGraphEdge(source="web_attack_channel_review", target="l1_service_recheck", framework_target="langgraph_conditional_edge", condition="no_work_orders"),
+        AgentGraphEdge(source="web_attack_channel_review", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="no_work_orders"),
         AgentGraphEdge(source="web_existence_validation", target="web_access_validation", framework_target="langgraph_conditional_edge", condition="existence_refs_ready"),
         AgentGraphEdge(source="web_existence_validation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="no_existence_refs"),
         AgentGraphEdge(source="web_access_validation", target="poc_strategy_selection", framework_target="langgraph_conditional_edge", condition="candidate_validated"),
