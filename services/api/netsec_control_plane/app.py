@@ -496,6 +496,10 @@ def _coerce_web_surface_service_observations(
             if isinstance(refs, list):
                 finding["evidence_refs"] = [ref for ref in refs if isinstance(ref, dict)]
 
+    top_level_refs = raw_assessment.get("evidence_refs")
+    if isinstance(top_level_refs, list):
+        raw_assessment["evidence_refs"] = [ref for ref in top_level_refs if isinstance(ref, dict)]
+
     relations = raw_assessment.get("relations")
     if isinstance(relations, list):
         normalized_relations: list[dict[str, Any]] = []
