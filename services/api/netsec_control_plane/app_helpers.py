@@ -21,7 +21,7 @@ import threading
 
 import time
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 
@@ -10859,6 +10859,49 @@ def _build_llm_intake_router_from_model_config(
                 raise TimeoutError("intake router exceeded the 20s planning budget")
 
     return call
+
+def _build_llm_graph_router_from_model_config(
+    model_config_store: LocalModelConfigStore,
+) -> Callable[[str, dict[str, Any], tuple[str, ...]], str] | None:
+    """Build a small global-graph route proposer from the Supervisor model role.
+
+    This is intentionally a thin classifier at the few semi-autonomous branch
+    points.  It reuses the intake router's provider/role setup and returns an
+    empty string on any failure so LangGraph falls back to the deterministic
+    route.  The returned callable never mutates state.
+    """
+    base_router = _build_llm_intake_router_from_model_config(model_config_store)
+    if base_router is None:
+        return None
+
+    def route(node_id: str, context: dict[str, Any], legal_next: tuple[str, ...]) -> str:
+        if not legal_next:
+            return ""
+        schema_hint = {
+            "next": legal_next[0],
+            "reasoning": "One sentence explaining the selected graph transition.",
+        }
+        prompt = (
+            "You are choosing the next global graph transition for NetSec V2.\n"
+            "Return strict JSON only, without markdown.\n\n"
+            f"node_id: {node_id}\n"
+            f"context: {json.dumps(context, ensure_ascii=False, sort_keys=True)}\n"
+            f"legal_next: {json.dumps(list(legal_next), ensure_ascii=False)}\n"
+        )
+        try:
+            payload = base_router(prompt, schema_hint)
+        except Exception:  # noqa: BLE001 - fall back to deterministic.
+            return ""
+        proposal = str(
+            payload.get("next")
+            or payload.get("model_next_proposal")
+            or payload.get("recommended_next")
+            or ""
+        ).strip()
+        return proposal
+
+    return route
+
 
 def _load_json_object_from_model_content(content: str) -> dict[str, Any]:
     stripped = content.strip()

@@ -25,6 +25,7 @@ from netsec_agent_framework import (
     AgentGraphServiceResult,
     NetSecGraphExecutionRuntime,
     NetSecAgentGlobalState,
+    build_netsec_v2_graph_spec,
     build_service_node_handlers,
 )
 from netsec_v2_contracts import (
@@ -70,6 +71,30 @@ from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
 # and is resolved by the worker against the role profile's primary/fallback
 # routes (or an explicit provider/model override).
 _NODE_MODEL_HINTS = dict(load_model_hints()["node_model_hints"])
+
+
+def _top_level_model_route_conditions() -> dict[str, tuple[str, ...]]:
+    """Single-source legal condition set for global semi-autonomous routing.
+
+    This derives the exact condition strings from the canonical graph spec
+    instead of duplicating them beside the LangGraph route functions. Only
+    conditional edges are eligible for model routing; direct edges stay
+    deterministic by design.
+    """
+    spec = build_netsec_v2_graph_spec()
+    result: dict[str, tuple[str, ...]] = {}
+    for edge in spec.edges:
+        if edge.framework_target != "langgraph_conditional_edge":
+            continue
+        source = str(edge.source or "").strip()
+        condition = str(edge.condition or "").strip()
+        if not source or not condition:
+            continue
+        result.setdefault(source, []).append(condition)
+    return {node: tuple(conditions) for node, conditions in result.items()}
+
+
+_TOP_LEVEL_MODEL_ROUTE_CONDITIONS = _top_level_model_route_conditions()
 
 
 class EngagementAgentFrameworkStateResponse(BaseModel):
@@ -804,6 +829,7 @@ def run_engagement_agent_graph(
     passive_discovery_bootstrap: Callable[[], None] | None = None,
     web_surface_bootstrap: Callable[[], None] | None = None,
     model_routing_enabled: bool = False,
+    model_route_fn: Callable[[str, dict[str, Any], tuple[str, ...]], str] | None = None,
 ) -> EngagementAgentGraphRunResponse:
     if request.handler_mode == "production_plan":
         _auto_resolve_candidate_assets(store, engagement_id, actor=request.actor_id)
@@ -828,6 +854,7 @@ def run_engagement_agent_graph(
             reason=request.reason,
             passive_discovery_bootstrap=passive_discovery_bootstrap,
             web_surface_bootstrap=web_surface_bootstrap,
+            model_route_fn=model_route_fn,
         )
         handler_dry_run = False
     else:
@@ -1105,6 +1132,7 @@ def _engagement_graph_production_service_caller(
     reason: str,
     passive_discovery_bootstrap: Callable[[], None] | None = None,
     web_surface_bootstrap: Callable[[], None] | None = None,
+    model_route_fn: Callable[[str, dict[str, Any], tuple[str, ...]], str] | None = None,
 ):
     """Return a LangGraph production-plan caller that materializes Runtime tasks.
 
@@ -1232,6 +1260,32 @@ def _engagement_graph_production_service_caller(
         }
         if stage1_completion_status:
             metrics["stage1_completion_status"] = stage1_completion_status
+        state_patch: dict[str, Any] = {"next_action": stage1_next_action} if stage1_next_action else {}
+        legal_conditions = _TOP_LEVEL_MODEL_ROUTE_CONDITIONS.get(str(call.node_id or ""), ())
+        if (
+            model_route_fn is not None
+            and legal_conditions
+            and bool(global_state.metadata.get("model_routing_enabled"))
+        ):
+            try:
+                proposal = model_route_fn(
+                    str(call.node_id or ""),
+                    {
+                        "current_phase": global_state.current_phase,
+                        "blockers": list(global_state.blockers),
+                        "next_action": global_state.next_action,
+                        "approved_asset_count": len(global_state.approved_asset_ids),
+                        "web_assessment_id": global_state.web_assessment_id,
+                        "selected_target_count": len(global_state.selected_target_ids),
+                        "host_run_count": len(global_state.host_run_ids),
+                        "evidence_ref_count": len(global_state.evidence_refs),
+                    },
+                    legal_conditions,
+                )
+            except Exception:  # noqa: BLE001 - routing is best-effort; deterministic fallback wins.
+                proposal = ""
+            if str(proposal or "").strip() in legal_conditions:
+                state_patch["model_next_proposal"] = str(proposal).strip()
         return AgentGraphServiceResult(
             node_id=call.node_id,
             status=service_status,
@@ -1240,7 +1294,7 @@ def _engagement_graph_production_service_caller(
             skill_refs=global_state.skill_refs,
             active_worker_ids=tuple(record["task_id"] for record in task_records),
             blockers=blockers if service_status in {"blocked", "failed"} else (),
-            state_patch={"next_action": stage1_next_action} if stage1_next_action else {},
+            state_patch=state_patch,
             metrics=metrics,
             notes=_production_service_notes(call, created_task_ids=tuple(created_task_ids), reused_task_ids=tuple(reused_task_ids)),
             audit_payload={

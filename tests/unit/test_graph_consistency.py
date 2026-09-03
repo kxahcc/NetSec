@@ -241,6 +241,25 @@ def test_host_routes_do_not_advance_waiting_worker_or_deferred():
     assert _route_after_bootstrap({"status": "completed", "attack_channels": [{"channel_type": "web"}]}) == "web_attack_channels_present"
 
 
+def test_global_model_route_conditions_derived_from_spec():
+    from netsec_control_plane.agent_framework_bridge import _top_level_model_route_conditions
+
+    conditions = _top_level_model_route_conditions()
+    assert conditions["scope_confirmation"] == (
+        "scope_confirmed",
+        "supervisor_direct_host",
+        "blocked_or_no_scope",
+    )
+    assert conditions["evidence_judge"] == (
+        "evidence_insufficient_and_repairable",
+        "evidence_accepted",
+        "evidence_terminal_no_skill",
+    )
+    # These nodes are deterministic only and must not accept a model proposal.
+    assert "operator_intake" not in conditions
+    assert "host_pentest" not in conditions
+
+
 def test_target_selection_routes_on_selected_targets_not_host_runs():
     from netsec_agent_framework.langgraph_backend import _route_after_target_selection
 

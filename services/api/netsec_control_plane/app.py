@@ -11632,6 +11632,7 @@ def _execute_engagement_agent_graph(
     """
 
     app_config = getattr(runtime, "active_app_config", None)
+    model_routing_enabled = bool(getattr(getattr(app_config, "run", None), "model_routing", False))
     graph_response = run_engagement_agent_graph(
         runtime.active_store,
         engagement_id,
@@ -11643,7 +11644,12 @@ def _execute_engagement_agent_graph(
         web_surface_bootstrap=lambda: _bootstrap_web_surface_probe(
             engagement_id, request.actor_id, runtime=runtime
         ),
-        model_routing_enabled=bool(getattr(getattr(app_config, "run", None), "model_routing", False)),
+        model_routing_enabled=model_routing_enabled,
+        model_route_fn=(
+            _build_llm_graph_router_from_model_config(runtime.active_model_config_store)
+            if model_routing_enabled
+            else None
+        ),
     )
     try:
         # Coverage-driven safety net: every graph pass re-checks approved
@@ -17048,6 +17054,7 @@ def create_app(
                 )
         else:
             app_config = getattr(runtime, "active_app_config", None)
+            model_routing_enabled = bool(getattr(getattr(app_config, "run", None), "model_routing", False))
             graph_response = run_engagement_agent_graph(
                 runtime.active_store,
                 engagement_id,
@@ -17075,7 +17082,12 @@ def create_app(
                 web_surface_bootstrap=lambda: _bootstrap_web_surface_probe(
                     engagement_id, request.actor_id, runtime=runtime
                 ),
-                model_routing_enabled=bool(getattr(getattr(app_config, "run", None), "model_routing", False)),
+                model_routing_enabled=model_routing_enabled,
+                model_route_fn=(
+                    _build_llm_graph_router_from_model_config(runtime.active_model_config_store)
+                    if model_routing_enabled
+                    else None
+                ),
             )
             materialized_checkpoint_id = (
                 graph_response.graph_run.checkpoints[-1].checkpoint_id
