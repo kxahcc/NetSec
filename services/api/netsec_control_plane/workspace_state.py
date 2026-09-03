@@ -119,6 +119,7 @@ class WorkspaceState:
     channels: dict[str, Channel] = field(default_factory=dict)
     findings: dict[str, dict[str, Any]] = field(default_factory=dict)
     hypotheses: dict[str, dict[str, Any]] = field(default_factory=dict)
+    registration_problems: list[str] = field(default_factory=list)
     evidence: dict[str, dict[str, Any]] = field(default_factory=dict)
     journal: list[dict[str, Any]] = field(default_factory=list)
 

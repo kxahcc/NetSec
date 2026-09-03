@@ -380,7 +380,14 @@ def build_workspace_state_from_events(
     does not replace the authoritative LangGraph checkpoint.
     """
     state = WorkspaceState(engagement_id=engagement_id)
+    registration_problems: list[str] = []
     for event in events:
+        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        raw_channels = payload.get("attack_channels")
+        if isinstance(raw_channels, (list, tuple)):
+            for raw_channel in raw_channels:
+                if isinstance(raw_channel, Mapping):
+                    registration_problems.extend(channel_registration_problems([raw_channel]))
         state = apply_legacy_event_refs(state, event)
         state = apply_event(state, event)
 
@@ -417,6 +424,7 @@ def build_workspace_state_from_events(
                         "reason": effect.get("reason") or "",
                     }
                 )
+    state.registration_problems = list(dict.fromkeys(registration_problems))
     return state
 
 
@@ -447,6 +455,22 @@ def workspace_completion_advisory_from_state(
     can use this form to avoid projecting the same event stream twice.
     """
     ready, blockers = check_completion(state, definitions)
+    registration_problems = list(state.registration_problems or [])
+    if registration_problems:
+        ready = False
+        blockers = [
+            *blockers,
+            *(
+                {
+                    "channel_id": problem,
+                    "status": "candidate",
+                    "validation_depth": VALIDATION_NONE,
+                    "required_depth": VALIDATION_NONE,
+                    "reason": "model_channel_without_identity",
+                }
+                for problem in registration_problems
+            ),
+        ]
     snapshot = evaluate_state(state, definitions)
     return {
         "ready": ready,

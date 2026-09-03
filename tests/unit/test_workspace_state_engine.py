@@ -170,6 +170,28 @@ def test_build_workspace_state_from_events_projects_tool_envelopes_and_judgement
     assert any(entry.get("source") == "evidence_judgement_projection" for entry in state.journal)
 
 
+def test_workspace_completion_advisory_blocks_model_phantom_channel():
+    advisory = workspace_completion_advisory(
+        "eng_phantom",
+        [
+            {
+                "event_type": "agent_runtime.host_stage_node_executed",
+                "payload": {
+                    "attack_channels": [
+                        {"source": "l3_candidate", "category": "sqli"},
+                    ],
+                },
+            }
+        ],
+        DEFS,
+    )
+    assert advisory["ready"] is False
+    assert any(
+        blocker.get("channel_id") == "model_channel_without_identity"
+        for blocker in advisory["blockers"]
+    )
+
+
 def test_workspace_completion_advisory_is_read_only_view():
     advisory = workspace_completion_advisory("eng_1", [
         {"event_type": "workspace.channel_updated", "payload": {"channel_id": "candidate:sqli", "status": "candidate"}},
