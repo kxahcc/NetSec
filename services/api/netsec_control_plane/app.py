@@ -14756,6 +14756,8 @@ def _run_host_stage_framework(
     nodes_by_id = {node.node_id: node for node in graph.nodes}
     current_state = _build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store).state
     graph_state: dict[str, Any] = dict(host_stage_state_to_langgraph_state(current_state))
+    app_config = getattr(runtime, "active_app_config", None)
+    graph_state["model_routing_enabled"] = bool(getattr(getattr(app_config, "run", None), "model_routing", False))
     entrypoint = _host_stage_run_entrypoint(graph, current_state, requested=request.start_node)
     if not entrypoint:
         # Terminal node already completed and no successor remains: the
