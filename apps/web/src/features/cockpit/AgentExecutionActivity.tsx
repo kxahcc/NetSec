@@ -85,12 +85,18 @@ export function AgentExecutionActivity({
 
   const hasActiveLease = Boolean(cockpit?.focus_task?.has_active_lease || task?.lease?.status === "active");
   const executing = hasLiveTaskExecution(task, hasActiveLease);
-  const displayStatus = getSessionDisplayStatus({
+  let displayStatus = getSessionDisplayStatus({
     session,
     task,
     waitingForUser,
     cockpitHasActiveLease: hasActiveLease,
   });
+  const hasTerminalProjection = events.some((event) =>
+    ["report.generated", "stage1.summary", "host_run.completed", "host_runs.prepared"].includes(event.event_type),
+  );
+  if (displayStatus === "ready" && hasTerminalProjection && !executing && !waitingForUser) {
+    displayStatus = "completed";
+  }
   const failed = ["failed", "cancelled", "canceled"].includes(displayStatus);
   const completed = ["completed", "succeeded"].includes(displayStatus);
   const paused = displayStatus === "paused";
