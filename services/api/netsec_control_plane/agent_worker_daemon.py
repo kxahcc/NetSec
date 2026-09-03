@@ -379,7 +379,8 @@ class AgentWorkerDaemon:
         # was still completing context assembly, then retried the same work.
         client = UrlLibJsonHttpClient(
             self.config.control_plane_url,
-            timeout_seconds=self.config.http_timeout_seconds,
+            timeout_seconds=30,
+            max_retries=1,
             bearer_token=self.config.auth_bearer_token,
         )
         # One persistent pool bounds the total thread count.  A stuck claim
