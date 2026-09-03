@@ -667,7 +667,7 @@ def _route_after_l3(state: HostPentestLangGraphState) -> str:
 
 def _route_after_high_risk_gate(state: HostPentestLangGraphState) -> str:
     gates = set(state.get("pending_gate_ids") or [])
-    blockers = set(state.get("blockers") or [])
+    blockers = set((state.get("blockers") or []) + (state.get("terminal_markers") or []))
     deterministic = "operator_rejected_or_paused" if ("host_high_risk_action" in gates or "high_risk_action_rejected" in blockers) else "operator_approved"
     return _maybe_model_route(state, deterministic, ("operator_rejected_or_paused", "operator_approved"))
 
@@ -753,7 +753,7 @@ def _route_after_repair_reflection(state: HostPentestLangGraphState) -> str:
 
 
 def _route_after_checkpoint_resume(state: HostPentestLangGraphState) -> str:
-    blockers = tuple(str(item) for item in state.get("blockers") or [])
+    blockers = tuple(str(item) for item in (state.get("blockers") or []) + (state.get("terminal_markers") or []))
     metadata = state.get("metadata") or {}
     resume_prepared = bool(metadata.get("resume_prepared") or metadata.get("approved_gate_consumed"))
     resume_refs = tuple(str(item) for item in state.get("resume_plan_refs") or [])

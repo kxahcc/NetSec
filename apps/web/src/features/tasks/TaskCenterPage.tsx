@@ -9,7 +9,7 @@ import {
   PauseOutlined,
   PlayCircleOutlined,
 } from "@ant-design/icons";
-import { Button, Card, Flex, Input, Modal, Select, Space, Tag, Tooltip, Typography } from "antd";
+import { Button, Card, Flex, Input, Modal, Select, Space, Tag, Tooltip, Typography, message } from "antd";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api";
@@ -269,7 +269,7 @@ export function TaskCenterPage({
           engagements: (current?.engagements || []).filter((item) => item.engagement_id !== engagement.engagement_id),
         }));
         void api.deleteEngagement(engagement.engagement_id)
-          .catch(() => undefined)
+          .catch(() => message.error(L("generated.deleteConversationFailed")))
           .finally(() => {
             void queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
             onRefresh();

@@ -162,6 +162,7 @@ def should_fan_out(
         if channel.status not in _TERMINAL_STATUSES
         and is_fanout_worthy_category(channel.category or "")
         and _fanout_channel_key(channel.category or "", channel.channel_id) not in dispatched_categories
+        and (channel.category or "") not in dispatched_categories
     ]
     return len(unresolved) >= policy.min_channels
 
@@ -287,7 +288,7 @@ def partition_channel_dicts(
         if not channel_id:
             continue
         key = _fanout_channel_key(category, channel_id)
-        if key in dispatched_categories:
+        if key in dispatched_categories or category in dispatched_categories:
             continue
         rows.append((category, channel_id))
     ordered = sorted(rows, key=lambda item: item[1])
