@@ -54,15 +54,13 @@ def _assessed_asset_ids(assessment: Any | None) -> set[str]:
 
 
 def _canonical_host_execution_assets(assets: tuple[Asset, ...]) -> tuple[Asset, ...]:
-    """Keep the Web view and the Host view of one endpoint so both branches run.
+    """Collapse multiple asset views of one endpoint into one Host target.
 
-    A URL and a SERVICE for the same host:port are two valid Stage 2 execution
-    views, not duplicates: the URL carries Web channels/hypotheses (Web
-    branch), while the service is the executable host:port boundary (Host
-    branch).  Dropping the URL would silently discard all assessed Web
-    context and force every web application down the port-scanning path.
-    At most one URL and one service are retained per endpoint; assets without
-    a concrete endpoint (IP, domain views) remain unchanged.
+    An assessed URL already carries the Web context and the executable host:port
+    boundary, so a SERVICE or IP for the same host is redundant and would spawn
+    a duplicate Host run.  URL wins over SERVICE, and any concrete URL/SERVICE
+    wins over a bare IP for that host.  Assets without a concrete endpoint are
+    retained unchanged.
     """
 
     url_winners: dict[tuple[str, int], Asset] = {}
@@ -75,13 +73,15 @@ def _canonical_host_execution_assets(assets: tuple[Asset, ...]) -> tuple[Asset, 
             url_winners.setdefault(endpoint, asset)
         elif asset.asset_type is AssetType.SERVICE:
             service_winners.setdefault(endpoint, asset)
-    keep_ids = {asset.asset_id for asset in url_winners.values()}
-    keep_ids.update(asset.asset_id for asset in service_winners.values())
-    # A bare IP run duplicates the Host branch when the same host already has
-    # concrete service assets: keep at most one Host view per host (service
-    # preferred) plus one Web view per endpoint.  This prevents 3 parallel
-    # runs (URL + service + IP) for a single web application.
-    service_hosts = {host for (host, _port) in service_winners}
+
+    preferred: dict[tuple[str, int], Asset] = {}
+    for endpoint, asset in service_winners.items():
+        preferred[endpoint] = asset
+    for endpoint, asset in url_winners.items():
+        preferred[endpoint] = asset
+
+    keep_ids = {asset.asset_id for asset in preferred.values()}
+    preferred_hosts = {host for (host, _port) in preferred}
     return tuple(
         asset
         for asset in assets
@@ -91,7 +91,7 @@ def _canonical_host_execution_assets(assets: tuple[Asset, ...]) -> tuple[Asset, 
         )
         and not (
             asset.asset_type is AssetType.IP
-            and str(asset.value or "").strip().rstrip(".").lower() in service_hosts
+            and str(asset.value or "").strip().rstrip(".").lower() in preferred_hosts
         )
     )
 

@@ -60,6 +60,9 @@ class OperatorIntakeRequest(BaseModel):
     max_context_tokens: int | None = Field(default=None, ge=4096)
     deep_test_target_budget: int | None = Field(default=None, ge=0, le=100)
     auto_approve_candidates: bool | None = None
+    objectives: str = Field(default="", max_length=4000)
+    lab_profile_ref: str = Field(default="", max_length=500)
+    lab_profile_content: str = Field(default="", max_length=200_000)
     response_language: ResponseLanguage = "en-US"
     explicit_targets: tuple[str, ...] = Field(default_factory=tuple, max_length=100)
     stream_id: str | None = Field(default=None, min_length=1, max_length=160)
@@ -282,6 +285,9 @@ def build_operator_intake_plan(
         asns=asns,
         risk_mode=risk_mode,
         quotas=quotas,
+        objectives=request.objectives,
+        lab_profile_ref=request.lab_profile_ref,
+        lab_profile_content=request.lab_profile_content,
     )
     start_phase = intake_route.recommended_start_phase if request.preferred_start_phase == "auto" else request.preferred_start_phase
     inferred_intent = _intent_for_start_phase(start_phase)

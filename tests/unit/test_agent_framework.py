@@ -904,7 +904,7 @@ def test_agent_worker_does_not_recover_terminal_turn_from_previous_lease() -> No
     assert recovered is None
 
 
-def test_stage2_ready_assets_keeps_url_and_service_for_same_endpoint() -> None:
+def test_stage2_ready_assets_collapses_url_and_service_for_same_endpoint() -> None:
     approved_at = datetime.now(timezone.utc)
     service = Asset(
         asset_id="asset-service",
@@ -932,12 +932,11 @@ def test_stage2_ready_assets_keeps_url_and_service_for_same_endpoint() -> None:
     )
     assessment = SimpleNamespace(asset_ids=(url.asset_id, second_path.asset_id))
 
-    # The URL carries the assessed Web context (Web branch) while the service
-    # is the host:port boundary (Host branch): both must stay Stage2-ready so
-    # web-channel validation and port/service validation run in parallel.
+    # One endpoint should produce one Host target; the assessed URL carries
+    # the Web context and the host:port boundary, so the service is redundant.
     ready = stage2_ready_assets((service, url, second_path), assessment)
 
-    assert tuple(asset.asset_id for asset in ready) == (service.asset_id, url.asset_id)
+    assert tuple(asset.asset_id for asset in ready) == (url.asset_id,)
 
 
 def test_final_contract_present_prefers_embedded_contract() -> None:
@@ -1024,10 +1023,10 @@ def test_stage2_ready_assets_drops_redundant_ip_when_service_exists() -> None:
     )
     assessed = SimpleNamespace(asset_ids=(url.asset_id,))
 
-    # URL (Web branch) + service (Host branch) stay; the bare IP run would
-    # duplicate the Host branch and is dropped.
+    # The assessed URL is the canonical Host target; both the redundant service
+    # and bare IP are dropped to avoid duplicate runs on the same host.
     ready = stage2_ready_assets((ip, service, url), assessed)
-    assert tuple(asset.asset_id for asset in ready) == (service.asset_id, url.asset_id)
+    assert tuple(asset.asset_id for asset in ready) == (url.asset_id,)
 
 
 def test_stage2_ready_assets_keeps_ip_and_url_running_in_parallel() -> None:
@@ -1050,13 +1049,13 @@ def test_stage2_ready_assets_keeps_ip_and_url_running_in_parallel() -> None:
     )
 
     # The URL is not yet assessed, but the bare IP is already a direct Host
-    # target: Host branch and Web branch run as two parallel missions.
+    # target: the unassessed URL is not Stage2-ready yet.
     mixed_not_assessed = stage2_ready_assets((ip, url), None)
     assert tuple(asset.asset_id for asset in mixed_not_assessed) == (ip.asset_id,)
 
     assessed = SimpleNamespace(asset_ids=(url.asset_id,))
     mixed_assessed = stage2_ready_assets((ip, url), assessed)
-    assert tuple(asset.asset_id for asset in mixed_assessed) == (ip.asset_id, url.asset_id)
+    assert tuple(asset.asset_id for asset in mixed_assessed) == (url.asset_id,)
 
     # Without any URL/service asset, the IP is the direct Host target.
     assert tuple(asset.asset_id for asset in stage2_ready_assets((ip,), None)) == (ip.asset_id,)

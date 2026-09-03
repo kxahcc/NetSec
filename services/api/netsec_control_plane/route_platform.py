@@ -304,6 +304,13 @@ def register_platform_routes(
                 plan.initial_discoveries,
                 actor=request.actor_id,
             )
+            if plan.engagement_request.quotas.auto_approve_candidates and ingestion.assets:
+                active_store.approve_assets(
+                    record.engagement_id,
+                    tuple(asset.asset_id for asset in ingestion.assets),
+                    actor_id=request.actor_id,
+                    reason="auto approve operator-authorized explicit intake targets",
+                )
             ingestion_response = AssetIngestionResponse(
                 engagement_id=ingestion.engagement_id,
                 assets=ingestion.assets,

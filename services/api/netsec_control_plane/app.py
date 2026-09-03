@@ -11126,6 +11126,8 @@ def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> 
                             include_wafw00f=True,
                             include_cdncheck=True,
                             include_httpx=True,
+                            include_katana=True,
+                            include_nuclei_safe=True,
                         ),
                         agent_context=agent_context.model_dump(mode="json"),
                     )
