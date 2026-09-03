@@ -646,11 +646,11 @@ def _route_after_web_channel_review(state: HostPentestLangGraphState) -> str:
 
 
 def _route_after_web_existence(state: HostPentestLangGraphState) -> str:
-    return "existence_refs_ready" if (state.get("web_existence_refs") or state.get("work_order_refs")) else "no_existence_refs"
+    return "existence_refs_ready" if state.get("web_existence_refs") else "no_existence_refs"
 
 
 def _route_after_web_access(state: HostPentestLangGraphState) -> str:
-    return "candidate_validated" if (state.get("l3_candidate_refs") or state.get("web_access_refs") or state.get("evidence_refs")) else "no_validated_candidate"
+    return "candidate_validated" if state.get("web_access_refs") else "no_validated_candidate"
 
 
 def _route_after_l2(state: HostPentestLangGraphState) -> str:
@@ -658,7 +658,7 @@ def _route_after_l2(state: HostPentestLangGraphState) -> str:
 
 
 def _route_after_l3(state: HostPentestLangGraphState) -> str:
-    return "l3_candidate_ready" if (state.get("l3_candidate_refs") or state.get("poc_strategy_refs") or state.get("evidence_refs")) else "no_l3_candidate_or_repair_needed"
+    return "l3_candidate_ready" if state.get("evidence_refs") else "no_l3_candidate_or_repair_needed"
 
 
 def _route_after_high_risk_gate(state: HostPentestLangGraphState) -> str:

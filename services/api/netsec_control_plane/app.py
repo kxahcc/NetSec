@@ -13418,6 +13418,7 @@ def _evaluate_host_stage_node(
             if str(event.event_type or "") == "agent_runtime.host_stage_node_executed"
             and isinstance(event.payload, dict)
             and str(event.payload.get("node_id") or "") == node_id
+            and str(event.run_id or "") == run_id
             and str(event.payload.get("status") or "") == "deferred"
         )
         if l4_deferred_count >= 3:
@@ -13612,6 +13613,7 @@ def _evaluate_host_stage_node(
             if str(event.event_type or "") == "agent_runtime.host_stage_node_executed"
             and isinstance(event.payload, dict)
             and str(event.payload.get("node_id") or "") == node_id
+            and str(event.run_id or "") == run_id
             and str(event.payload.get("status") or "") == "deferred"
         )
         if l5_deferred_count >= 3:
@@ -13785,6 +13787,7 @@ def _evaluate_host_stage_node(
             if str(event.event_type or "") == "agent_runtime.host_stage_node_executed"
             and isinstance(event.payload, dict)
             and str(event.payload.get("node_id") or "") == node_id
+            and str(event.run_id or "") == run_id
         )
         if judge_visits >= 3:
             return emit(
