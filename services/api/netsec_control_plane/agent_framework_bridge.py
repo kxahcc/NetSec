@@ -1254,6 +1254,10 @@ def _task_specs_for_graph_node(
     store: ControlPlaneStore,
     source_metrics: dict[str, int | float | str | bool],
 ) -> tuple[_RuntimeTaskSpec, ...]:
+    if call.node_id in {"web_asset_discovery", "web_surface_assessment", "stage1_summary"}:
+        # V2-D ASM deterministic-first: Stage 1 asset/surface/summary lanes are
+        # produced by deterministic bootstraps, not repeated LLM agent loops.
+        return ()
     eval_retry = _eval_retry_spec_for_node(call, global_state, store=store)
     if eval_retry is not None:
         return (eval_retry,)
@@ -2250,6 +2254,8 @@ def _production_service_status(
 ) -> tuple[Literal["completed", "deferred", "blocked", "failed"], tuple[str, ...]]:
     if call.node_id == "scope_confirmation" and not global_state.scope_snapshot_id:
         return "blocked", ("scope_snapshot_missing",)
+    if call.node_id == "web_asset_discovery" and not task_records:
+        return ("completed" if (global_state.candidate_asset_ids or global_state.approved_asset_ids) else "deferred"), ()
     if call.node_id == "web_asset_discovery":
         status, failures = _runtime_generation_status(task_records)
         if status != "completed" and not _generation_has_active_tasks(task_records):
@@ -2261,6 +2267,17 @@ def _production_service_status(
         return status, failures
     if call.node_id == "asset_review":
         return ("completed" if not global_state.candidate_asset_ids else "deferred"), ()
+    if call.node_id == "web_surface_assessment" and not task_records:
+        if not global_state.web_assessment_id:
+            return "deferred", ()
+        assessed_ids = set(web_assessment.asset_ids) if web_assessment is not None else set()
+        unmeasured_asset_ids = tuple(
+            asset.asset_id
+            for asset in approved_assets
+            if asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+            and asset.asset_id not in assessed_ids
+        )
+        return ("completed" if not unmeasured_asset_ids else "deferred"), ()
     if call.node_id == "web_surface_assessment":
         # Knowledge retrieval, skill loading and attack correlation are
         # best-effort context enrichment for the Web generation.  After their
