@@ -21,7 +21,7 @@ export function useConsoleStateGraph({
     responseLanguage: locale,
     activeWorkspace,
     selectedRuntimeSessionId: localState.selectedRuntimeSessionId,
-    selectedRuntimeSessionTaskId: localState.selectedRuntimeTaskId,
+    selectedRuntimeSessionTaskId: "",
   });
   const derivedState = useConsoleDerivedState({
     assets: remoteState.assets,
