@@ -972,11 +972,15 @@ def _resolve_resource_path(
     # ``artifacts/runs/<run_id>/artifacts/<name>``. Resolve that exact
     # single-run form before treating the request as not_found.
     raw_uri = str(uri or "").strip()
-    if not path.exists() and raw_uri.startswith("artifacts/"):
-        rest = raw_uri[len("artifacts/"):]
-        parts = Path(rest).parts
-        if rest and not any(part in {"", ".", ".."} for part in parts):
-            matches = sorted((workspace_root / "artifacts" / "runs").glob(f"*/artifacts/{rest}"))
+    run_artifact_rest = ""
+    if raw_uri.startswith("artifacts/"):
+        run_artifact_rest = raw_uri[len("artifacts/"):]
+    elif raw_uri.startswith("netsec://artifacts/"):
+        run_artifact_rest = raw_uri[len("netsec://artifacts/"):]
+    if not path.exists() and run_artifact_rest:
+        parts = Path(run_artifact_rest).parts
+        if run_artifact_rest and not any(part in {"", ".", ".."} for part in parts):
+            matches = sorted((workspace_root / "artifacts" / "runs").glob(f"*/artifacts/{run_artifact_rest}"))
             if len(matches) == 1:
                 path = matches[0]
     resolved = path.resolve()

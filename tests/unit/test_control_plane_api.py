@@ -6712,6 +6712,23 @@ def test_control_plane_resource_read_resolves_run_scoped_artifact_name(tmp_path:
     assert response.resolved_uri == str(artifact)
     assert '"handoff-1"' in response.text
 
+    netsec_response = read_engagement_resource(
+        store,
+        engagement.engagement_id,
+        ToolResourceReadRequest(
+            actor_id="operator",
+            uri="netsec://artifacts/pentest_handoff_asset.json",
+            mode=ToolResourceReadMode.HEAD,
+            line_count=20,
+            reason="verify netsec logical run-artifact name fallback",
+        ),
+        workspace_root=tmp_path,
+    )
+
+    assert netsec_response.status == "ok"
+    assert netsec_response.resolved_uri == str(artifact)
+    assert '"handoff-1"' in netsec_response.text
+
 
 def test_control_plane_resource_read_tool_inventory_via_api() -> None:
     store = InMemoryControlPlaneStore()
