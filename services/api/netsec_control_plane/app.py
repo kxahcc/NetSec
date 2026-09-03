@@ -7453,6 +7453,11 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
     )
     host_conversation_id = host_conversation
     direct_host_entry = _latest_intake_is_direct_host(active_store.list_events(engagement_id))
+    target_asset = active_store.get_asset(engagement_id, host_run.handoff.target.asset_id)
+    requires_web_channel_review = bool(
+        target_asset is not None
+        and target_asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+    )
     state = HostPentestStageState(
         engagement_id=engagement_id,
         mission_id=host_mission,
@@ -7527,6 +7532,7 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
         metadata={
             "run_status": host_run.status.value,
             "execution_requested": host_run.execution_requested,
+            "requires_web_channel_review": requires_web_channel_review,
             "recovery_latest_phase": recovery.flow.latest_phase,
             "latest_checkpoint": recovery.flow.latest_checkpoint,
             "resume_ready": recovery.flow.resume_ready or recovery.session_index.resume_ready,

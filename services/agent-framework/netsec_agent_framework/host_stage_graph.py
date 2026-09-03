@@ -278,11 +278,13 @@ def compile_host_pentest_langgraph(
         "web_attack_channel_review": _route_after_web_channel_review,
         "web_existence_validation": _route_after_web_existence,
         "web_access_validation": _route_after_web_access,
+        "l1_service_recheck": _route_after_l1,
         "l2_hypothesis_generation": _route_after_l2,
         "l3_safe_validation": _route_after_l3,
         "host_high_risk_gate": _route_after_high_risk_gate,
         "command_primitive_verification": _route_after_command_primitive,
         "l4_control_validation": _route_after_l4,
+        "l5_impact_validation": _route_after_l5,
         "host_evidence_judge": _route_after_host_evidence,
         "host_repair_reflection": _route_after_repair_reflection,
         "host_checkpoint_resume": _route_after_checkpoint_resume,
@@ -357,11 +359,13 @@ _WAITING_CONDITIONAL_SOURCES = (
     "web_attack_channel_review",
     "web_existence_validation",
     "web_access_validation",
+    "l1_service_recheck",
     "l2_hypothesis_generation",
     "l3_safe_validation",
     "host_high_risk_gate",
     "command_primitive_verification",
     "l4_control_validation",
+    "l5_impact_validation",
     "host_evidence_judge",
     "host_repair_reflection",
     "host_checkpoint_resume",
@@ -585,7 +589,8 @@ def _host_edges() -> tuple[AgentGraphEdge, ...]:
         AgentGraphEdge(source="web_existence_validation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="no_existence_refs"),
         AgentGraphEdge(source="web_access_validation", target="poc_strategy_selection", framework_target="langgraph_conditional_edge", condition="candidate_validated"),
         AgentGraphEdge(source="web_access_validation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="no_validated_candidate"),
-        AgentGraphEdge(source="l1_service_recheck", target="l2_hypothesis_generation"),
+        AgentGraphEdge(source="l1_service_recheck", target="l2_hypothesis_generation", framework_target="langgraph_conditional_edge", condition="service_findings_ready"),
+        AgentGraphEdge(source="l1_service_recheck", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="service_findings_missing"),
         AgentGraphEdge(source="l2_hypothesis_generation", target="l3_safe_validation", framework_target="langgraph_conditional_edge", condition="hypotheses_ready"),
         AgentGraphEdge(source="l2_hypothesis_generation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="l2_repair_needed"),
         AgentGraphEdge(source="l2_hypothesis_generation", target="host_report_recovery", framework_target="langgraph_conditional_edge", condition="blocked_no_hypotheses"),
@@ -598,7 +603,7 @@ def _host_edges() -> tuple[AgentGraphEdge, ...]:
         AgentGraphEdge(source="command_primitive_verification", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="command_primitive_missing_or_l4_disabled"),
         AgentGraphEdge(source="l4_control_validation", target="l5_impact_validation", framework_target="langgraph_conditional_edge", condition="l4_verified_and_l5_enabled"),
         AgentGraphEdge(source="l4_control_validation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="l4_missing_or_l5_disabled"),
-        AgentGraphEdge(source="l5_impact_validation", target="host_evidence_judge"),
+        AgentGraphEdge(source="l5_impact_validation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="l5_terminal"),
         AgentGraphEdge(source="host_evidence_judge", target="web_attack_channel_review", framework_target="langgraph_conditional_edge", condition="repair_web_review"),
         AgentGraphEdge(source="host_evidence_judge", target="web_existence_validation", framework_target="langgraph_conditional_edge", condition="repair_web_existence"),
         AgentGraphEdge(source="host_evidence_judge", target="web_access_validation", framework_target="langgraph_conditional_edge", condition="repair_web_access"),
@@ -704,7 +709,15 @@ def _route_after_bootstrap(state: HostPentestLangGraphState) -> str:
     waiting = _waiting_route(state)
     if waiting:
         return waiting
-    return "web_attack_channels_present" if state.get("attack_channels") else "no_web_attack_channels"
+    if state.get("attack_channels"):
+        return "web_attack_channels_present"
+    metadata = state.get("metadata") or {}
+    if bool(metadata.get("requires_web_channel_review")):
+        # A web target with no handed-off channels has incomplete coverage, not
+        # a legitimate service-led path. Park the graph until Stage 1 or the
+        # repair path generates concrete channels.
+        return _WAITING_FOR_HOST_STATE
+    return "no_web_attack_channels"
 
 
 def _route_after_web_channel_review(state: HostPentestLangGraphState) -> str:
@@ -726,6 +739,16 @@ def _route_after_web_access(state: HostPentestLangGraphState) -> str:
     if waiting:
         return waiting
     return "candidate_validated" if state.get("web_access_refs") else "no_validated_candidate"
+
+
+def _route_after_l1(state: HostPentestLangGraphState) -> str:
+    waiting = _waiting_route(state)
+    if waiting:
+        return waiting
+    # L1 service recheck is a proof-producing node, not a pass-through. Without
+    # service_finding_refs there is no valid service-led basis for L2; route to
+    # the shared evidence/repair judge instead of silently continuing.
+    return "service_findings_ready" if state.get("service_finding_refs") else "service_findings_missing"
 
 
 def _route_after_l2(state: HostPentestLangGraphState) -> str:
@@ -771,6 +794,15 @@ def _route_after_l4(state: HostPentestLangGraphState) -> str:
         return waiting
     risk_mode = str(state.get("risk_mode") or "")
     return "l4_verified_and_l5_enabled" if (state.get("l4_control_refs") and risk_mode in {"manual_review", "open_mode"}) else "l4_missing_or_l5_disabled"
+
+
+def _route_after_l5(state: HostPentestLangGraphState) -> str:
+    # L5 always converges on Host Evidence Judge; the conditional edge exists to
+    # honor waiting/deferred state instead of using an unconditional direct edge.
+    waiting = _waiting_route(state)
+    if waiting:
+        return waiting
+    return "l5_terminal"
 
 
 _REPAIR_ROUTE_RULES = (

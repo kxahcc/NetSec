@@ -289,6 +289,25 @@ def test_l3_route_requires_l3_candidate_refs_not_cumulative_evidence():
     assert _route_after_l3({"l3_candidate_refs": ["l3:1"], "evidence_refs": ["ev:web-access"]}) == "l3_candidate_ready"
 
 
+def test_l1_and_l5_do_not_use_unconditional_pass_through_edges():
+    from netsec_agent_framework.host_stage_graph import _route_after_l1, _route_after_l5
+
+    assert _route_after_l1({"service_finding_refs": ["svc:1"]}) == "service_findings_ready"
+    assert _route_after_l1({}) == "service_findings_missing"
+    assert _route_after_l1({"status": "deferred"}) == "waiting_for_host_state"
+
+    assert _route_after_l5({"l5_impact_refs": ["l5:1"]}) == "l5_terminal"
+    assert _route_after_l5({"status": "waiting_worker"}) == "waiting_for_host_state"
+
+
+def test_bootstrap_web_target_without_channels_waits_instead_of_service_path():
+    from netsec_agent_framework.host_stage_graph import _route_after_bootstrap
+
+    assert _route_after_bootstrap({"attack_channels": [{"channel_type": "sqli"}]}) == "web_attack_channels_present"
+    assert _route_after_bootstrap({"metadata": {"requires_web_channel_review": True}}) == "waiting_for_host_state"
+    assert _route_after_bootstrap({"metadata": {"requires_web_channel_review": False}}) == "no_web_attack_channels"
+
+
 def test_host_model_route_accepts_every_legal_next():
     from netsec_agent_framework.host_stage_graph import (
         _EVIDENCE_LEGAL_NEXT,
