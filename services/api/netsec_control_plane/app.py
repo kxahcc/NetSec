@@ -13941,7 +13941,10 @@ def _evaluate_host_stage_node(
                 *host_proof_refs,
             )
         )
-        evidence_ready = bool(host_proof_refs or recovery.session_available)
+        # A live Host session is a prerequisite, not proof. Evidence Judge must
+        # not accept session_available as a substitute for L3/command/L4/L5
+        # proof refs; otherwise an incomplete run reports as completed.
+        evidence_ready = bool(host_proof_refs)
         return emit(
             engagement_id=engagement_id,
             run_id=run_id,
@@ -13965,7 +13968,7 @@ def _evaluate_host_stage_node(
                 "checkpoint_count": recovery.flow.checkpoint_count,
             },
             metadata={
-                "failure_category": "" if stage_state.evidence_refs or recovery.session_available else "evidence_gap",
+                "failure_category": "" if host_proof_refs else "evidence_gap",
                 "repair_actions": list(repair_actions),
                 "checkpoint_refs": list(checkpoint_refs),
                 "resume_plan_refs": list(stage_state.resume_plan_refs),
