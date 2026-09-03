@@ -173,6 +173,7 @@ def build_engagement_agent_framework_state(
     graph_thread_id: str = "",
     parent_mission_id: str = "",
     embedding_provider: Any | None = None,
+    model_routing_enabled: bool | None = None,
 ) -> EngagementAgentFrameworkStateResponse:
     candidate_asset_ids = tuple(asset.asset_id for asset in assets if asset.status is AssetStatus.CANDIDATE)
     approved_asset_ids = tuple(asset.asset_id for asset in assets if asset.status is AssetStatus.APPROVED)
@@ -279,7 +280,7 @@ def build_engagement_agent_framework_state(
         metrics=metrics,
         metadata={
             "source": "control_plane_event_sourced_bridge",
-            "model_routing_enabled": os.environ.get("NETSEC_MODEL_ROUTING", "0").strip().lower() in {"1", "true", "yes"},
+            "model_routing_enabled": (model_routing_enabled if model_routing_enabled is not None else os.environ.get("NETSEC_MODEL_ROUTING", "0").strip().lower() in {"1", "true", "yes"}),
             "model_next_proposal": "",
             "mission_id": resolved_mission_id,
             "conversation_id": resolved_conversation_id,
@@ -335,6 +336,7 @@ def build_engagement_agent_framework_state_from_store(
     graph_thread_id: str = "",
     parent_mission_id: str = "",
     embedding_provider: Any | None = None,
+    model_routing_enabled: bool | None = None,
 ) -> EngagementAgentFrameworkStateResponse:
     return build_engagement_agent_framework_state(
         engagement=store.get_engagement(engagement_id),
@@ -351,6 +353,7 @@ def build_engagement_agent_framework_state_from_store(
         graph_thread_id=graph_thread_id,
         parent_mission_id=parent_mission_id,
         embedding_provider=embedding_provider,
+        model_routing_enabled=model_routing_enabled,
     )
 
 
