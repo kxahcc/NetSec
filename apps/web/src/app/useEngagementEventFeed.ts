@@ -315,7 +315,7 @@ export function useEngagementEventFeed({
     const socket = new window.WebSocket(
       api.eventsWebSocketUrl(engagementId, {
         afterEventId: eventCursorRef.current || null,
-        maxEvents: 1000,
+        maxEvents: 200,
         idleTimeoutSeconds: 120,
         pollIntervalSeconds: 3,
       }),
@@ -436,7 +436,7 @@ export function useEngagementEventFeed({
     const source = new window.EventSource(
       api.eventsStreamUrl(engagementId, {
         afterEventId: eventCursorRef.current || null,
-        maxEvents: 1000,
+        maxEvents: 200,
         idleTimeoutSeconds: 120,
         pollIntervalSeconds: 3,
       }),
