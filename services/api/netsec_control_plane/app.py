@@ -12775,6 +12775,26 @@ def _host_report_recovery_completion_gate(
         return None
     if advisory["ready"]:
         return None
+    if any(
+        str(blocker.get("channel_id") or "") == "coverage_empty"
+        for blocker in advisory["blockers"]
+    ):
+        return emit(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            node_id=node_id,
+            actor_id=actor_id,
+            status="deferred",
+            summary="Host coverage is empty; report recovery cannot finalize until an attack surface is produced.",
+            next_action="Return to Host discovery/hypothesis generation and produce non-empty attack channels.",
+            blockers=("coverage_empty",),
+            evidence_refs=stage_state.evidence_refs,
+            metrics={**context_summary, "completion_blocker_count": len(advisory["blockers"])},
+            metadata={
+                "failure_category": "coverage_empty",
+                "unadjudicated_channels": [str(item.get("channel_id") or "") for item in advisory["blockers"][:20]],
+            },
+        )
     judge_visits = sum(
         1
         for event in event_dicts
