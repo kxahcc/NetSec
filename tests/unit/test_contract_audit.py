@@ -76,3 +76,9 @@ def test_global_host_pentest_waits_for_terminal_host_runs() -> None:
     bridge = _read("services/api/netsec_control_plane/agent_framework_bridge.py")
     assert 'host_runs_terminal' in bridge
     assert 'terminal_host_run_count >= host_run_count' in bridge
+
+
+def test_worker_pool_defaults_leave_capacity_for_host_run() -> None:
+    models = _read("services/api/netsec_control_plane/app_models.py")
+    assert 'max_tasks: int = Field(default=4, ge=1, le=16)' in models
+    assert 'max_active_leases: int = Field(default=8, ge=1, le=64)' in models
