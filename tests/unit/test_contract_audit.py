@@ -82,3 +82,9 @@ def test_worker_pool_defaults_leave_capacity_for_host_run() -> None:
     models = _read("services/api/netsec_control_plane/app_models.py")
     assert 'max_tasks: int = Field(default=4, ge=1, le=16)' in models
     assert 'max_active_leases: int = Field(default=8, ge=1, le=64)' in models
+
+
+def test_web_validation_has_repair_budget_escape() -> None:
+    app = _read("services/api/netsec_control_plane/app.py")
+    assert 'web_repair_budget_exceeded' in app
+    assert 'coverage_downgraded' in app

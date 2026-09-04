@@ -12749,6 +12749,24 @@ def _host_report_recovery_completion_gate(
 
         advisory = workspace_completion_advisory(engagement_id, event_dicts, load_definitions())
     except Exception as exc:  # noqa: BLE001 - projection failure must block finalize, not bypass coverage.
+        if web_repair_budget_exceeded:
+            return emit(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="completed",
+                summary=f"{web_prefix} validation could not be proven after the repair budget; channels downgraded to attempted/evidence_only.",
+                next_action="Route to Host Evidence Judge and report at the downgraded evidence level.",
+                blockers=("coverage_downgraded",),
+                evidence_refs=stage_state.evidence_refs,
+                metrics={**context_summary, "coverage_downgraded": True, "web_repair_visits": web_repair_budget_exceeded},
+                metadata={
+                    "failure_category": "coverage_downgraded",
+                    "repair_actions": ["downgrade_web_validation_to_evidence_only"],
+                    "unresolved_channels": list(stage_state.attack_channels[:20]),
+                },
+            )
         return emit(
             engagement_id=engagement_id,
             run_id=run_id,
@@ -12855,6 +12873,26 @@ _HOST_REAL_PROGRESS_EARLY_RETURN_NODES = frozenset({
 })
 
 
+def _host_stage_node_repair_visits(
+    engagement_id: str,
+    run_id: str,
+    node_id: str,
+    events: tuple[Any, ...],
+) -> int:
+    """Count non-completed execution attempts for one Host stage node."""
+    return sum(
+        1
+        for event in events
+        if str(event.event_type or "")
+        in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}
+        and isinstance(event.payload, dict)
+        and str(event.payload.get("node_id") or "") == node_id
+        and str(event.run_id or "") == run_id
+        and str(event.payload.get("status") or "")
+        in {"deferred", "waiting_worker", "blocked", "failed"}
+    )
+
+
 def _evaluate_host_stage_node(
     *,
     engagement_id: str,
@@ -12919,7 +12957,17 @@ def _evaluate_host_stage_node(
             extra_events=(),
             active_store=runtime.active_store,
         )
-    if _host_stage_node_waits_for_agent_worker(
+    web_repair_budget_exceeded = (
+        node_id in {"web_existence_validation", "web_access_validation"}
+        and _host_stage_node_repair_visits(
+            engagement_id,
+            run_id,
+            node_id,
+            runtime.active_store.list_events(engagement_id),
+        )
+        >= 3
+    )
+    if not web_repair_budget_exceeded and _host_stage_node_waits_for_agent_worker(
         node_id=node_id,
         task=node_task,
         stage_state=stage_state,
