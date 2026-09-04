@@ -94,3 +94,9 @@ def test_web_validation_has_repair_budget_escape() -> None:
 def test_run_agent_status_does_not_complete_while_node_pending() -> None:
     helpers = _read("services/api/netsec_control_plane/app_helpers.py")
     assert 'latest_node_status != "completed"' in helpers
+
+
+def test_worker_plan_prioritizes_host_run_agent() -> None:
+    daemon = _read("services/api/netsec_control_plane/agent_worker_daemon.py")
+    assert 'lane_free = max(0, max_parallel - active_lane_count - len(specs))' in daemon
+    assert 'max_workers=max(4, max_parallel + 2)' in daemon

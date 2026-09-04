@@ -179,16 +179,12 @@ def plan_worker_submissions(
         elif not metadata.get("host_stage_node"):
             lane_demand = True
     specs: list[WorkerSubmissionSpec] = []
-    used = len(active_run_ids) + active_lane_count
-    free = max(0, max_parallel - used)
     index = 0
     for run_id in sorted(run_demand - active_run_ids):
-        if free <= 0:
-            break
         specs.append(WorkerSubmissionSpec(kind="run", host_run_id=run_id, runner_index=index))
-        free -= 1
         index += 1
-    if lane_demand and free > 0:
+    lane_free = max(0, max_parallel - active_lane_count - len(specs))
+    if lane_demand and lane_free > 0:
         specs.append(WorkerSubmissionSpec(kind="lane", host_run_id=None, runner_index=index))
     return tuple(specs)
 
@@ -734,7 +730,7 @@ class AgentWorkerDaemon:
             )
             if specs and self._pool is None:
                 self._pool = ThreadPoolExecutor(
-                    max_workers=max(4, self.config.max_parallel_tasks_per_engagement),
+                    max_workers=max(4, max_parallel + 2),
                     thread_name_prefix="netsec-agent-worker-pool",
                 )
             for spec in specs:
