@@ -12958,7 +12958,7 @@ def _evaluate_host_stage_node(
             active_store=runtime.active_store,
         )
     web_repair_budget_exceeded = (
-        node_id in {"web_existence_validation", "web_access_validation"}
+        node_id in {"web_attack_channel_review", "web_existence_validation", "web_access_validation"}
         and _host_stage_node_repair_visits(
             engagement_id,
             run_id,
@@ -13285,6 +13285,11 @@ def _evaluate_host_stage_node(
     if node_id == "web_attack_channel_review":
         channels = tuple(stage_state.attack_channels)
         work_order_refs = tuple(stage_state.work_order_refs)
+        if web_repair_budget_exceeded and not work_order_refs:
+            work_order_refs = tuple(
+                f"work_order:web:{str(channel.get('finding_id') or 'channel')}:{index}"
+                for index, channel in enumerate(channels)
+            )
         if work_order_refs:
             return emit(
                 engagement_id=engagement_id,

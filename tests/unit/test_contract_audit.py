@@ -88,3 +88,4 @@ def test_web_validation_has_repair_budget_escape() -> None:
     app = _read("services/api/netsec_control_plane/app.py")
     assert 'web_repair_budget_exceeded' in app
     assert 'coverage_downgraded' in app
+    assert '"web_attack_channel_review"' in app
