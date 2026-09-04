@@ -2,6 +2,7 @@
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
@@ -60,6 +61,26 @@ def _seed_engagement(client, eng_id: str) -> str:
     )
     assert prepared.status_code == 200, prepared.text
     return asset_id
+
+
+def test_capability_usage_summary_counts_enhancement_events() -> None:
+    from netsec_control_plane.reporting import _capability_usage_summary
+
+    events = [
+        SimpleNamespace(event_type="agent_runtime.tool_call_completed"),
+        SimpleNamespace(event_type="agent_runtime.resource_read"),
+        SimpleNamespace(event_type="external_mcp.tool_call_completed"),
+        SimpleNamespace(event_type="agent_runtime.knowledge_retrieved"),
+        SimpleNamespace(event_type="agent_context.skills_selected"),
+        SimpleNamespace(event_type="cve_intel.looked_up"),
+    ]
+    summary = _capability_usage_summary(events)
+    assert summary["tool_call_completed_count"] == 1
+    assert summary["resource_read_count"] == 1
+    assert summary["external_mcp_tool_call_completed_count"] == 1
+    assert summary["knowledge_retrieved_count"] == 1
+    assert summary["skills_selected_count"] == 1
+    assert summary["cve_lookup_count"] == 1
 
 
 def test_project_report_stage_rollup_and_narrative_fallback(monkeypatch) -> None:

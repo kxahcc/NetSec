@@ -49,6 +49,28 @@ MAX_REPORT_ITEMS = 100
 REPORT_SCHEMA_VERSION = "netsec.report/1"
 
 
+_CAPABILITY_USAGE_EVENT_KEYS = {
+    "agent_runtime.tool_call_completed": "tool_call_completed_count",
+    "agent_runtime.tool_call_failed": "tool_call_failed_count",
+    "agent_runtime.resource_read": "resource_read_count",
+    "external_mcp.tool_call_completed": "external_mcp_tool_call_completed_count",
+    "external_mcp.tool_call_failed": "external_mcp_tool_call_failed_count",
+    "agent_runtime.knowledge_retrieved": "knowledge_retrieved_count",
+    "agent_context.skills_selected": "skills_selected_count",
+    "cve_intel.looked_up": "cve_lookup_count",
+}
+
+
+def _capability_usage_summary(events: Sequence[AgentEvent]) -> dict[str, int]:
+    """Return capability-usage counters for the H capability audit gate."""
+    counts = {key: 0 for key in _CAPABILITY_USAGE_EVENT_KEYS.values()}
+    for event in events:
+        metric = _CAPABILITY_USAGE_EVENT_KEYS.get(str(event.event_type or ""))
+        if metric:
+            counts[metric] += 1
+    return counts
+
+
 class ReportSection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -278,6 +300,7 @@ def build_engagement_report(
     host_syncs_by_run = _syncs_by_run(host_evidence_syncs)
     agent_actions = collect_agent_action_candidates(events)
     dispatch_decisions = _runtime_dispatch_decisions(events)
+    capability_usage = _capability_usage_summary(events)
     workspace_state = build_workspace_state_from_events(
         engagement.engagement_id,
         tuple(event.model_dump(mode="json") for event in events),
@@ -375,6 +398,7 @@ def build_engagement_report(
             1 for action in agent_actions if (action.source_plan_id or "").startswith("runtime-task:")
         ),
         "runtime_dispatch_decision_count": len(dispatch_decisions),
+        **capability_usage,
         "host_tool_runtime_manifest_count": sum(
             1 for run in host_runs if _host_tool_runtime_manifest_summary(run, events=events).get("available")
         ),
