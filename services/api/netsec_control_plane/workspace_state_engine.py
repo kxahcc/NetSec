@@ -159,10 +159,10 @@ def required_depth_for(
 
 
 def _channel_ready(channel: Channel, required_depth: str) -> bool:
-    # Refuted/degraded are terminal verdicts and do not need to satisfy a
-    # validation depth; only confirmed channels are held to the coverage depth.
+    # Refuted/degraded are terminal only when they are evidence-backed; otherwise
+    # an unverified negative can be used to close coverage without probing.
     if channel.status in (REFUTED, DEGRADED):
-        return True
+        return bool(channel.evidence_refs or (channel.status == DEGRADED and channel.degraded_reason))
     if channel.status != CONFIRMED:
         return False
     current_rank = _VALIDATION_DEPTH_RANK.get(channel.validation_depth, 0)

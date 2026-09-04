@@ -78,6 +78,20 @@ def test_check_completion_blocks_empty_attack_surface():
     assert any(blocker["channel_id"] == "coverage_empty" for blocker in blockers)
 
 
+def test_check_completion_requires_evidence_for_refuted_channel():
+    from netsec_control_plane.workspace_state import Channel, WorkspaceState, REFUTED
+
+    state = WorkspaceState(engagement_id="eng_refute_no_evidence")
+    state.channels["sqli"] = Channel(channel_id="sqli", category="sqli", status=REFUTED)
+    ready, blockers = check_completion(state, DEFS)
+    assert ready is False
+    assert blockers[0]["channel_id"] == "sqli"
+
+    state.channels["sqli"].evidence_refs = ["ev:negative"]
+    ready, blockers = check_completion(state, DEFS)
+    assert ready is True and blockers == ()
+
+
 def test_evaluate_state_returns_constrained_decision_space():
     state = _state()
     snap = evaluate_state(state, DEFS)

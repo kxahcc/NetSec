@@ -474,6 +474,8 @@ def apply_legacy_event_refs(state: WorkspaceState, event: Mapping[str, Any]) -> 
     )
     for ref in refuted_refs:
         channel = new_state.channels.get(ref)
+        if channel is None or not channel.evidence_refs:
+            continue
         new_state.channels[ref] = Channel(
             channel_id=channel.channel_id if channel is not None else ref,
             category=(channel.category if channel is not None else "") or _category_for_ref(ref),
@@ -499,6 +501,12 @@ def apply_legacy_event_refs(state: WorkspaceState, event: Mapping[str, Any]) -> 
     )
     for verdict in channel_verdicts:
         if str(verdict.get("verdict") or verdict.get("status") or "").strip().lower() != "refuted":
+            continue
+        verdict_evidence = tuple(
+            _refs(verdict.get("evidence_ref")) + _refs(verdict.get("evidence_refs"))
+        )
+        attempted_alternatives = tuple(_refs(verdict.get("attempted_alternatives")))
+        if not verdict_evidence and not attempted_alternatives:
             continue
         cid = str(
             verdict.get("channel_finding_id")
