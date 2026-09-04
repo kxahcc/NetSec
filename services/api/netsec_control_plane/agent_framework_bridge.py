@@ -1099,9 +1099,18 @@ def _engagement_graph_service_caller(
                 audit_payload=audit_payload,
             )
         if call.node_id == "host_pentest":
+            host_run_count = len(global_state.host_run_ids)
+            running_host_run_count = int(source_metrics.get("running_host_run_count") or 0)
+            terminal_host_run_count = int(source_metrics.get("terminal_host_run_count") or 0)
+            host_runs_terminal = bool(
+                host_run_count > 0
+                and running_host_run_count == 0
+                and terminal_host_run_count >= host_run_count
+            )
             return AgentGraphServiceResult(
                 node_id=call.node_id,
-                status="completed" if global_state.host_run_ids else "deferred",
+                status="completed" if host_runs_terminal else "deferred",
+                blockers=() if host_runs_terminal else ("host_runs_still_running_or_incomplete",),
                 active_worker_ids=("host_pentest",),
                 evidence_refs=global_state.evidence_refs,
                 knowledge_refs=global_state.knowledge_refs,
@@ -1109,8 +1118,8 @@ def _engagement_graph_service_caller(
                 metrics={
                     **metrics,
                     "host_run_count": len(global_state.host_run_ids),
-                    "running_host_run_count": int(source_metrics.get("running_host_run_count") or 0),
-                    "terminal_host_run_count": int(source_metrics.get("terminal_host_run_count") or 0),
+                    "running_host_run_count": running_host_run_count,
+                    "terminal_host_run_count": terminal_host_run_count,
                 },
                 notes=("Host Pentest stage is bound as V2 Stage 2; real actions remain Host runtime responsibility.",),
                 audit_payload={

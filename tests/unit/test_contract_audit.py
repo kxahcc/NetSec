@@ -70,3 +70,9 @@ def test_host_stage_metadata_has_no_dead_skip_flags() -> None:
 def test_host_stage_execution_patch_preserves_attack_channels() -> None:
     app = _read("services/api/netsec_control_plane/app.py")
     assert '"attack_channels": [dict(item) for item in state.attack_channels]' in app
+
+
+def test_global_host_pentest_waits_for_terminal_host_runs() -> None:
+    bridge = _read("services/api/netsec_control_plane/agent_framework_bridge.py")
+    assert 'host_runs_terminal' in bridge
+    assert 'terminal_host_run_count >= host_run_count' in bridge
