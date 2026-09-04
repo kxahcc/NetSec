@@ -569,6 +569,7 @@ function projectStatusLabel(
   if (projectMissions.some((mission) => mission.status === "running")) return L("generated.running");
   if (projectMissions.some((mission) => mission.status === "paused")) return L("settings.status.paused");
   if (projectMissions.some((mission) => mission.status === "failed")) return L("generated.failed");
+  if (projectMissions.some((mission) => mission.status === "cancelled")) return L("generated.cancelled");
   if (projectMissions.length && projectMissions.every((mission) => mission.status === "completed")) {
     return L("generated.completed");
   }
@@ -579,6 +580,7 @@ function projectStatus(projectMissions: Mission[]): string {
   if (projectMissions.some((mission) => mission.status === "running")) return "running";
   if (projectMissions.some((mission) => mission.status === "paused")) return "paused";
   if (projectMissions.some((mission) => mission.status === "failed")) return "failed";
+  if (projectMissions.some((mission) => mission.status === "cancelled")) return "cancelled";
   if (projectMissions.length && projectMissions.every((mission) => mission.status === "completed")) return "completed";
   return "not_started";
 }
