@@ -12914,7 +12914,7 @@ def _evaluate_host_stage_node(
             summary=f"Host {node_id} is waiting for coverage fan-out subagents to reach a terminal state.",
             next_action="Wait for all coverage-fanout subagents to report verdicts before continuing this Host node.",
             metrics={**context_summary, "waiting_for_fanout_subagents": True},
-            metadata={"awaiting_fanout_subagents": True, "skip_projection": True, "skip_reflection": True},
+            metadata={"awaiting_fanout_subagents": True},
             extra_events=(),
             active_store=runtime.active_store,
         )
@@ -12961,9 +12961,6 @@ def _evaluate_host_stage_node(
                 "worker_task_status": "ready" if release_event is not None else worker_status,
                 "worker_task_leased": worker_active,
                 "graph_released": release_event is not None,
-                "skip_projection": True,
-                "skip_reflection": True,
-                "skip_agent_action_candidate": True,
             },
             extra_events=(release_event,) if release_event is not None else (),
             active_store=runtime.active_store,

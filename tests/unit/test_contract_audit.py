@@ -58,3 +58,10 @@ def test_stage1_runtime_barrier_does_not_treat_deferred_as_terminal() -> None:
     assert '"deferred"' not in body
     assert '"blocked"' not in body
     assert '"failed"' not in body
+
+
+def test_host_stage_metadata_has_no_dead_skip_flags() -> None:
+    app = _read("services/api/netsec_control_plane/app.py")
+    assert "skip_projection" not in app
+    assert "skip_reflection" not in app
+    assert "skip_agent_action_candidate" not in app
