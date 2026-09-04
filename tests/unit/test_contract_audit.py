@@ -98,7 +98,7 @@ def test_run_agent_status_does_not_complete_while_node_pending() -> None:
 
 def test_worker_plan_prioritizes_host_run_agent() -> None:
     daemon = _read("services/api/netsec_control_plane/agent_worker_daemon.py")
-    assert 'lane_free = max(0, max_parallel - active_lane_count - len(specs))' in daemon
+    assert 'base_capacity = max(0, max_parallel - active_lane_count - len(active_run_ids))' in daemon
     assert 'max_workers=max(4, max_parallel + 2)' in daemon
 
 
