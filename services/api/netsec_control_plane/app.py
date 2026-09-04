@@ -12819,8 +12819,9 @@ def _evaluate_host_stage_node(
         except Exception:  # noqa: BLE001 - session bootstrap is best-effort
             pass
     if node_id in FANOUT_VALIDATION_NODES:
+        fanout_spawned = 0
         try:
-            spawn_subagent_fanout(
+            fanout_spawned = spawn_subagent_fanout(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 actor_id=actor_id,
@@ -12831,10 +12832,16 @@ def _evaluate_host_stage_node(
             )
         except Exception:  # noqa: BLE001 - fan-out is best-effort
             pass
-    if node_id in FANOUT_VALIDATION_NODES and _has_active_coverage_fanout_tasks(
-        engagement_id,
-        active_model_config_store=runtime.active_model_config_store,
-        active_store=runtime.active_store,
+    else:
+        fanout_spawned = 0
+    if (
+        node_id in FANOUT_VALIDATION_NODES
+        and fanout_spawned > 0
+        and _has_active_coverage_fanout_tasks(
+            engagement_id,
+            active_model_config_store=runtime.active_model_config_store,
+            active_store=runtime.active_store,
+        )
     ):
         return _host_stage_node_execution(
             engagement_id=engagement_id,
