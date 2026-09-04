@@ -65,3 +65,8 @@ def test_host_stage_metadata_has_no_dead_skip_flags() -> None:
     assert "skip_projection" not in app
     assert "skip_reflection" not in app
     assert "skip_agent_action_candidate" not in app
+
+
+def test_host_stage_execution_patch_preserves_attack_channels() -> None:
+    app = _read("services/api/netsec_control_plane/app.py")
+    assert '"attack_channels": [dict(item) for item in state.attack_channels]' in app

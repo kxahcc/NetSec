@@ -6640,6 +6640,7 @@ def _host_stage_execution_patch(
         pending_gate_ids = tuple(state.pending_gate_ids)
     return {
         "phase": node_id,
+        "attack_channels": [dict(item) for item in state.attack_channels],
         "status": (
             "running"
             if execution.metadata.get("awaiting_agent_worker") or execution.metadata.get("awaiting_fanout_subagents")
