@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SERVICE_PY = list(ROOT.rglob("services/**/*.py"))
+
+
+def _read(name: str) -> str:
+    path = ROOT / name
+    return path.read_text(encoding="utf-8")
+
+
+def test_host_stage_event_consumers_accept_both_event_types() -> None:
+    app = _read("services/api/netsec_control_plane/app.py")
+    helpers = _read("services/api/netsec_control_plane/app_helpers.py")
+    bridge = _read("services/api/netsec_control_plane/agent_framework_bridge.py")
+    for text in (app, helpers, bridge):
+        for match in re.finditer(r'["\']agent_runtime\.host_stage_node_executed["\']', text):
+            start = max(0, match.start() - 320)
+            end = min(len(text), match.end() + 320)
+            window = text[start:end]
+            if 'event_type="agent_runtime.host_stage_node_executed"' in window:
+                continue
+            if "agent_framework.service_handler_executed" not in window:
+                line = text.count("\n", 0, match.start()) + 1
+                raise AssertionError(f"host stage event consumer missing service_handler fallback near line {line}")
+
+
+def test_web_surface_tools_use_correct_json_flags() -> None:
+    web_surface = _read("services/web-intel-agent/netsec_web_intel_agent/web_surface.py")
+    assert 'argv=("cdncheck", "-i", host, "-jsonl")' in web_surface
+    assert 'argv=("katana", "-u", url, "-jsonl", "-silent")' in web_surface
+    assert 'argv=("naabu", "-host", host, "-json", "-silent", "-top-ports", "100")' in web_surface
+    assert 'argv=("tlsx", "-json", "-silent")' in web_surface
+
+
+def test_fanout_waiting_metadata_is_read_and_written() -> None:
+    app = _read("services/api/netsec_control_plane/app.py")
+    writes = app.count("awaiting_fanout_subagents")
+    reads = len(re.findall(r'\.get\("awaiting_fanout_subagents"\)', app))
+    assert writes >= 2, "awaiting_fanout_subagents must be written and checked"
+    assert reads >= 3, "awaiting_fanout_subagents must be consumed by host state/coordinator/run-status paths"
+
+
+def test_stage1_runtime_barrier_does_not_treat_deferred_as_terminal() -> None:
+    bridge = _read("services/api/netsec_control_plane/agent_framework_bridge.py")
+    block = re.search(
+        r"def _graph_runtime_nodes_have_unfinished_tasks\(.*?(?=\ndef )",
+        bridge,
+        flags=re.S,
+    )
+    assert block is not None
+    body = block.group(0)
+    assert '"completed", "cancelled"' in body
+    assert '"deferred"' not in body
+    assert '"blocked"' not in body
+    assert '"failed"' not in body
