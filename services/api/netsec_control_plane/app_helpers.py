@@ -6911,7 +6911,7 @@ def _host_stage_latest_node_execution(events: tuple[AgentEvent, ...]) -> tuple[s
     latest_status = ""
     for event in events:
         payload = event.payload if isinstance(event.payload, dict) else {}
-        if event.event_type == "agent_runtime.host_stage_node_executed":
+        if event.event_type in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}:
             node_id = str(payload.get("node_id") or "").strip()
             status = str(payload.get("status") or "").strip()
         elif event.event_type == "agent_runtime.worker_reported":

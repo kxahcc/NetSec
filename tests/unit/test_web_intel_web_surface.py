@@ -107,13 +107,6 @@ def test_cdncheck_and_katana_commands_use_jsonl_flag() -> None:
 
 
 def test_httpx_parser_generates_baseline_findings_without_lab_profile() -> None:
-    httpx_doc = {
-        "url": "https://www.example.test/login.php",
-        "status_code": 200,
-        "webserver": "Apache/2.4.41",
-        "tech": ["PHP"],
-        "content_type": "text/html",
-    }
     parsed = parse_httpx_jsonl(
         "\n".join(
             [

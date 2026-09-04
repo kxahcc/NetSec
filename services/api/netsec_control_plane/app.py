@@ -10399,9 +10399,12 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
                 judge_visits = sum(
                     1
                     for event in event_dicts
-                    if str(event.get("event_type") or "") == "agent_runtime.host_stage_node_executed"
-                    and isinstance(event.get("payload"), dict)
-                    and str(event.get("payload", {}).get("node_id") or "") == "host_evidence_judge"
+                    if (
+                        str(event.get("event_type") or "")
+                        in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}
+                        and isinstance(event.get("payload"), dict)
+                        and str(event.get("payload", {}).get("node_id") or "") == "host_evidence_judge"
+                    )
                 )
                 if judge_visits < 3:
                     return {
@@ -12810,7 +12813,8 @@ def _host_report_recovery_completion_gate(
     judge_visits = sum(
         1
         for event in event_dicts
-        if str(event.get("event_type") or "") == "agent_runtime.host_stage_node_executed"
+        if str(event.get("event_type") or "")
+        in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}
         and isinstance(event.get("payload"), dict)
         and str(event.get("payload", {}).get("node_id") or "") == "host_evidence_judge"
     )
@@ -13644,7 +13648,8 @@ def _evaluate_host_stage_node(
         l4_deferred_count = sum(
             1
             for event in runtime.active_store.list_events(engagement_id)
-            if str(event.event_type or "") == "agent_runtime.host_stage_node_executed"
+            if str(event.event_type or "")
+            in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}
             and isinstance(event.payload, dict)
             and str(event.payload.get("node_id") or "") == node_id
             and str(event.run_id or "") == run_id
@@ -13839,7 +13844,8 @@ def _evaluate_host_stage_node(
         l5_deferred_count = sum(
             1
             for event in runtime.active_store.list_events(engagement_id)
-            if str(event.event_type or "") == "agent_runtime.host_stage_node_executed"
+            if str(event.event_type or "")
+            in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}
             and isinstance(event.payload, dict)
             and str(event.payload.get("node_id") or "") == node_id
             and str(event.run_id or "") == run_id
