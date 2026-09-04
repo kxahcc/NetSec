@@ -7993,6 +7993,12 @@ def _host_stage_run_agent_task_status(
     if "host_high_risk_action" in resolved:
         resolved.add("high_risk_action")
     pending = set(state.pending_gate_ids) - resolved
+    latest_node_status = str(state.metadata.get("latest_host_stage_node_status") or "").strip()
+    if state.status == "completed" and latest_node_status != "completed":
+        # A host run record can be completed by the global graph while the Host
+        # subgraph's current node is still waiting_worker/deferred.  The run
+        # agent must stay claimable until the actual node reports completed.
+        return "ready"
     if state.status == "completed":
         return "completed"
     if state.status == "blocked":

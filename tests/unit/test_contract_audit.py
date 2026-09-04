@@ -89,3 +89,8 @@ def test_web_validation_has_repair_budget_escape() -> None:
     assert 'web_repair_budget_exceeded' in app
     assert 'coverage_downgraded' in app
     assert '"web_attack_channel_review"' in app
+
+
+def test_run_agent_status_does_not_complete_while_node_pending() -> None:
+    helpers = _read("services/api/netsec_control_plane/app_helpers.py")
+    assert 'latest_node_status != "completed"' in helpers
