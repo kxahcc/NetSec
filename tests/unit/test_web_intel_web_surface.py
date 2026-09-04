@@ -90,6 +90,22 @@ def test_generic_asm_profile_includes_baseline_katana_and_nuclei_safe() -> None:
     assert "nuclei_safe" in tool_names
 
 
+def test_cdncheck_and_katana_commands_use_jsonl_flag() -> None:
+    asset = approved_asset()
+    profile = WebSurfaceProbeProfile(
+        dry_run=True,
+        include_cdncheck=True,
+        include_katana=True,
+    )
+    commands = tuple(_commands_for_asset(asset, "https://www.example.test", profile=profile))
+    cdncheck = next(command for command in commands if command.tool_name == "cdncheck")
+    katana = next(command for command in commands if command.tool_name == "katana")
+    assert "-jsonl" in cdncheck.argv
+    assert "-json" not in cdncheck.argv
+    assert "-jsonl" in katana.argv
+    assert "-json" not in katana.argv
+
+
 def test_httpx_parser_generates_baseline_findings_without_lab_profile() -> None:
     httpx_doc = {
         "url": "https://www.example.test/login.php",

@@ -14013,10 +14013,15 @@ def _evaluate_host_stage_node(
         judge_visits = sum(
             1
             for event in runtime.active_store.list_events(engagement_id)
-            if str(event.event_type or "") == "agent_runtime.host_stage_node_executed"
-            and isinstance(event.payload, dict)
-            and str(event.payload.get("node_id") or "") == node_id
-            and str(event.run_id or "") == run_id
+            if (
+                str(event.event_type or "") in {
+                    "agent_runtime.host_stage_node_executed",
+                    "agent_framework.service_handler_executed",
+                }
+                and isinstance(event.payload, dict)
+                and str(event.payload.get("node_id") or "") == node_id
+                and str(event.run_id or "") == run_id
+            )
         )
         if judge_visits >= 3:
             return emit(

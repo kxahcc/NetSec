@@ -1684,7 +1684,7 @@ def _commands_for_asset(
         yield WebSurfaceProbeCommand(
             tool_name="cdncheck",
             asset_id=asset.asset_id,
-            argv=("cdncheck", "-i", host, "-json"),
+            argv=("cdncheck", "-i", host, "-jsonl"),
             evidence_hint=f"web-surface://{asset.asset_id}/cdncheck/{host}",
         )
     if profile.include_naabu and host and _tool_enabled("naabu", selected):
@@ -1706,7 +1706,7 @@ def _commands_for_asset(
             yield WebSurfaceProbeCommand(
                 tool_name="katana",
                 asset_id=asset.asset_id,
-                argv=("katana", "-u", url, "-json", "-silent"),
+            argv=("katana", "-u", url, "-jsonl", "-silent"),
                 evidence_hint=f"web-surface://{asset.asset_id}/katana/{url}",
             )
     if profile.include_nuclei_safe and _tool_enabled("nuclei_safe", selected):
