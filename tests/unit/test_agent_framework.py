@@ -8621,7 +8621,7 @@ def test_host_report_recovery_completion_gate_blocks_incomplete_coverage() -> No
     assert result is None
 
     # Aborted/operator path (active blockers) must not be gated.
-    result, _ = make_gate(incomplete, stage_blockers=("operator_rejected",))
+    result, _ = make_gate(incomplete, stage_blockers=("operator_rejected_or_paused",))
     assert result is None
 
 

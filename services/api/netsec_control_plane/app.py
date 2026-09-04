@@ -13064,7 +13064,7 @@ def _evaluate_host_stage_node(
         production_only=True,
         active_store=runtime.active_store,
     )
-    if real_progress_event is not None:
+    if real_progress_event is not None and node_id != "host_report_recovery":
         progress_payload = real_progress_event.payload if isinstance(real_progress_event.payload, dict) else {}
         node_task = real_progress_node_task
         effective_status = _host_stage_effective_status_from_real_progress(progress_payload, node_task)
