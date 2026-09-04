@@ -12744,8 +12744,20 @@ def _host_report_recovery_completion_gate(
         from .workspace_state_engine import load_definitions, workspace_completion_advisory
 
         advisory = workspace_completion_advisory(engagement_id, event_dicts, load_definitions())
-    except Exception:  # noqa: BLE001 - projection is advisory; never block on projection bugs.
-        return None
+    except Exception as exc:  # noqa: BLE001 - projection failure must block finalize, not bypass coverage.
+        return emit(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            node_id=node_id,
+            actor_id=actor_id,
+            status="deferred",
+            summary="Workspace completion projection failed; Host finalize is blocked until the projection is repaired.",
+            next_action="Inspect event projection and completion advisory before retrying Host report recovery.",
+            blockers=("workspace_completion_projection_failed",),
+            evidence_refs=stage_state.evidence_refs,
+            metrics=context_summary,
+            metadata={"failure_category": "workspace_completion_projection_failed", "projection_error": str(exc)[:800]},
+        )
     if advisory.get("registration_problems"):
         return emit(
             engagement_id=engagement_id,
