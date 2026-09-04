@@ -11,7 +11,6 @@ sys.path.insert(0, str(ROOT / "services" / "knowledge-service"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
-    WorkerSubmissionSpec,
     _is_real_ready_task,
     plan_worker_submissions,
 )
@@ -108,6 +107,18 @@ def test_max_parallel_bounds_runs():
     assert len(specs) == 2
 
 
+def test_host_run_wins_over_full_lane_pool() -> None:
+    # If stage-1 lanes already fill max_parallel, a ready Host run must still
+    # be submitted (one extra run slot) rather than starved behind lanes.
+    tasks = (
+        _task(run_id="B", node="web_attack_channel_review"),
+        _task(worker_kind="passive_recon", run_id="", node=None),
+    )
+    specs = plan_worker_submissions(tasks=tasks, active_run_ids=set(), active_lane_count=4, max_parallel=4)
+    assert [s.kind for s in specs] == ["run"]
+    assert specs[0].host_run_id == "B"
+
+
 def _snapshot_with_tasks(*tasks):
     return AgentRuntimeSnapshot(
         engagement_id="eng",
@@ -178,7 +189,6 @@ def test_engagement_has_active_work_ready_or_running():
 
 def test_engagement_has_active_work_detects_live_futures():
     import threading
-    import time
     from concurrent.futures import ThreadPoolExecutor
     from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 
