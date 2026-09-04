@@ -179,7 +179,7 @@ def check_completion(
         definitions.get("default_coverage_depth") or "standard"
     )
     blockers: list[dict[str, Any]] = []
-    if not state.channels and not state.findings:
+    if not state.channels:
         blockers.append(
             {
                 "channel_id": "coverage_empty",
