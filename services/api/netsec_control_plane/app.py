@@ -12760,8 +12760,18 @@ def _host_report_recovery_completion_gate(
             metrics={**context_summary, "registration_problem_count": len(advisory["registration_problems"])},
             metadata={"failure_category": "model_channel_without_identity", "registration_problems": advisory["registration_problems"]},
         )
-    # Aborted/operator paths report what they have and bypass coverage gating.
-    if getattr(stage_state, "blockers", None):
+    # Only explicit terminal/operator/repair-budget paths may report what they
+    # have. Ordinary evidence/coverage blockers must still pass completion.
+    terminal_bypass_tokens = {
+        "host_runtime_failed",
+        "host_runtime_cancelled",
+        "operator_rejected_or_paused",
+        "repair_budget_exhausted",
+    }
+    if any(
+        any(token in str(blocker or "").lower() for token in terminal_bypass_tokens)
+        for blocker in (getattr(stage_state, "blockers", None) or ())
+    ):
         return None
     if advisory["ready"]:
         return None
