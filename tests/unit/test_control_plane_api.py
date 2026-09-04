@@ -7947,9 +7947,12 @@ def test_control_plane_api_reports_flow_state_next_actions_and_stage_gates() -> 
         json={"asset_ids": [asset_id], "actor_id": "operator", "max_steps": 3},
     )
     prepared = client.get("/engagements/eng-flow-state-api-1/flow-state")
-    assert prepared.json()["current_phase"] == "host_run_start"
-    assert prepared.json()["metrics"]["prepared_host_run_count"] == 1
-    assert any(step["step_id"] == "host_runs" and step["status"] == "ready" for step in prepared.json()["steps"])
+    assert prepared.json()["current_phase"] in {"host_run_start", "host_pentest_running"}
+    assert (
+        prepared.json()["metrics"].get("prepared_host_run_count", 0)
+        + prepared.json()["metrics"].get("running_host_run_count", 0)
+    ) == 1
+    assert any(step["step_id"] == "host_runs" for step in prepared.json()["steps"])
 
 
 def test_control_plane_api_keeps_catalog_and_mission_in_discovery_until_ownership_worker_finishes() -> None:

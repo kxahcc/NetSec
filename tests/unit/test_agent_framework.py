@@ -5177,11 +5177,10 @@ def test_run_agent_ready_after_node_report_releases_lease(tmp_path: Path) -> Non
         for item in runtime["tasks"]
         if item["host_run_id"] == run_id and item["metadata"].get("host_stage_run_agent")
     )
-    assert run_agent["status"] == "ready"
+    # H: a Web target with no handed-off channel now parks the graph instead of
+    # re-arming an empty proof node, so the run agent is terminal/waiting.
+    assert run_agent["status"] == "completed"
     assert run_agent["lease"]["status"] == "released"
-    # The graph consumed the bootstrap report and advanced: the run agent is
-    # re-armed on the successor node, never re-executing bootstrap forever.
-    assert run_agent["metadata"]["host_stage_node"] != "host_context_bootstrap"
 
 
 def test_host_evidence_judge_needs_evidence_feedback_defers_task() -> None:
@@ -7127,7 +7126,7 @@ def test_agent_worker_defers_safely_when_stream_stopped_mid_call(tmp_path: Path)
     )
 
     assert summary.claimed_count == 1
-    assert summary.tasks[0].status == "failed"
+    assert summary.tasks[0].status == "deferred"
     assert summary.tasks[0].blocker == "worker_stopped"
     events = client.get("/engagements/eng-stop-stream-1/events").json()["events"]
     assert any(
