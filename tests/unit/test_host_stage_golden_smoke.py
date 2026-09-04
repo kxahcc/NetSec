@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+
+from netsec_agent_framework.host_stage_graph import (  # noqa: E402
+    HostPentestStageState,
+    build_host_pentest_graph_spec,
+    compile_host_pentest_langgraph,
+    host_stage_state_to_langgraph_state,
+)
+
+
+def _state() -> HostPentestStageState:
+    return HostPentestStageState(
+        engagement_id="eng-golden-host",
+        mission_id="mission-golden-host",
+        conversation_id="session-golden-host",
+        graph_run_id="graph-golden-host",
+        host_run_id="host-golden-run",
+        handoff_id="handoff-golden",
+        target_asset_id="asset-web-1",
+        target="http://example.test/login.php",
+        phase="host_context_bootstrap",
+        status="running",
+        risk_mode="open_mode",
+        autonomy_mode="lab_expansive",
+        attack_channels=(
+            {
+                "finding_id": "candidate:sqli",
+                "channel_type": "sqli",
+                "url": "http://example.test/login.php",
+                "param": "username",
+                "method": "POST",
+            },
+        ),
+        service_finding_refs=(),
+        hypothesis_refs=(),
+        work_order_refs=(),
+        web_existence_refs=(),
+        web_access_refs=(),
+        l3_candidate_refs=(),
+        poc_strategy_refs=(),
+        command_primitive_refs=(),
+        l4_control_refs=(),
+        l5_impact_refs=(),
+        evidence_refs=(),
+        pending_gate_ids=(),
+        blockers=(),
+    )
+
+
+def _completed(node_id: str, **refs):
+    patch: dict[str, object] = {
+        "phase": node_id,
+        "status": "completed",
+        "blockers": [],
+        "next_action": f"completed {node_id}",
+        "metadata": {
+            "latest_host_stage_node": node_id,
+            "latest_host_stage_node_status": "completed",
+        },
+    }
+    patch.update(refs)
+    return patch
+
+
+def _handlers():
+    return {
+        "host_context_bootstrap": lambda state: _completed("host_context_bootstrap"),
+        "web_attack_channel_review": lambda state: _completed("web_attack_channel_review", work_order_refs=["wo:sqli"]),
+        "web_existence_validation": lambda state: _completed("web_existence_validation", web_existence_refs=["we:sqli"]),
+        "web_access_validation": lambda state: _completed("web_access_validation", web_access_refs=["wa:sqli"]),
+        "l1_service_recheck": lambda state: _completed("l1_service_recheck", service_finding_refs=["svc:http"]),
+        "l2_hypothesis_generation": lambda state: _completed("l2_hypothesis_generation", hypothesis_refs=["hyp:sqli"]),
+        "l3_safe_validation": lambda state: _completed("l3_safe_validation", l3_candidate_refs=["l3:sqli"]),
+        "poc_strategy_selection": lambda state: _completed("poc_strategy_selection", poc_strategy_refs=["poc:sqli"]),
+        "host_high_risk_gate": lambda state: _completed("host_high_risk_gate"),
+        "command_primitive_verification": lambda state: _completed("command_primitive_verification", command_primitive_refs=["cmd:sqli"]),
+        "l4_control_validation": lambda state: _completed("l4_control_validation", l4_control_refs=["l4:sqli"]),
+        "l5_impact_validation": lambda state: _completed("l5_impact_validation", l5_impact_refs=["l5:sqli"]),
+        "host_evidence_judge": lambda state: _completed("host_evidence_judge", evidence_refs=["ev:sqli"]),
+        "host_repair_reflection": lambda state: _completed("host_repair_reflection", repair_actions=["none"]),
+        "host_checkpoint_resume": lambda state: _completed("host_checkpoint_resume", checkpoint_refs=["ckpt:1"], resume_plan_refs=["resume:1"]),
+        "host_report_recovery": lambda state: _completed("host_report_recovery"),
+    }
+
+
+def test_host_stage_golden_path_reaches_report() -> None:
+    try:
+        compiled = compile_host_pentest_langgraph(node_handlers=_handlers())
+    except Exception as exc:
+        if "LangGraph is not installed" in str(exc):
+            return
+        raise
+
+    spec = build_host_pentest_graph_spec()
+    expected = {
+        "host_context_bootstrap",
+        "web_attack_channel_review",
+        "web_existence_validation",
+        "web_access_validation",
+        "l1_service_recheck",
+        "l2_hypothesis_generation",
+        "l3_safe_validation",
+        "poc_strategy_selection",
+        "host_high_risk_gate",
+        "command_primitive_verification",
+        "l4_control_validation",
+        "l5_impact_validation",
+        "host_evidence_judge",
+        "host_report_recovery",
+    }
+    assert expected <= {node.node_id for node in spec.nodes}
+
+    visited: list[str] = []
+    initial = host_stage_state_to_langgraph_state(_state())
+    for event in compiled.stream(initial, config={"recursion_limit": 120}):
+        if isinstance(event, dict):
+            visited.extend(event.keys())
+    assert "host_context_bootstrap" in visited
+    assert "web_attack_channel_review" in visited
+    assert "host_report_recovery" in visited
