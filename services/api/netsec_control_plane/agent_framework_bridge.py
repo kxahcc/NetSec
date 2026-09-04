@@ -2662,7 +2662,11 @@ def _graph_runtime_nodes_have_unfinished_tasks(
                 statuses[task_id] = str(update.get("status") or "").strip().lower()
         elif event.event_type == "agent_runtime.task_released" and payload.get("status") is not None:
             statuses[task_id] = str(payload.get("status") or "").strip().lower()
-    terminal_statuses = {"completed", "failed", "cancelled", "blocked", "deferred"}
+    # A task is only a successful barrier completion when it reached a clean
+    # terminal state. deferred/blocked/failed still require retry or operator
+    # repair and must not allow Stage 2 target selection over partial Stage 1
+    # coverage.
+    terminal_statuses = {"completed", "cancelled"}
     return any(status not in terminal_statuses for status in statuses.values())
 
 
