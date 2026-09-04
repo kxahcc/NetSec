@@ -6642,7 +6642,7 @@ def _host_stage_execution_patch(
         "phase": node_id,
         "status": (
             "running"
-            if execution.metadata.get("awaiting_agent_worker")
+            if execution.metadata.get("awaiting_agent_worker") or execution.metadata.get("awaiting_fanout_subagents")
             else _host_stage_status_from_worker_status(execution.status)
         ),
         "service_finding_refs": list(
@@ -15272,6 +15272,7 @@ def _run_host_stage_framework(
                 execution is not None
                 and (
                     execution.metadata.get("awaiting_agent_worker")
+                    or execution.metadata.get("awaiting_fanout_subagents")
                     or execution.metadata.get("real_tool_loop_consumed_by_host_graph")
                 )
             )
@@ -15354,7 +15355,10 @@ def _run_host_stage_framework(
             snapshot = compiled_graph.get_state(stream_config)
             snapshot_config = getattr(snapshot, "config", {}) or {}
             checkpoint_id = str((snapshot_config.get("configurable") or {}).get("checkpoint_id") or checkpoint_id)
-            if execution is not None and execution.metadata.get("awaiting_agent_worker"):
+            if execution is not None and (
+                execution.metadata.get("awaiting_agent_worker")
+                or execution.metadata.get("awaiting_fanout_subagents")
+            ):
                 run_status = "waiting_worker"
                 break
             if execution is not None and execution.status in {"waiting_user", "blocked", "failed", "deferred"}:
