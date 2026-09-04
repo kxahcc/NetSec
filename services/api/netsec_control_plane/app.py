@@ -337,7 +337,7 @@ from .tool_capabilities import (
 )
 from .app_models import *  # noqa: F403,F405
 from .app_helpers import *  # noqa: F403,F405
-from .app_helpers import bootstrap_host_session, spawn_subagent_fanout
+from .app_helpers import bootstrap_host_session, select_skills_for_host_node, spawn_subagent_fanout
 from .gate_timeout import apply_gate_timeout_policy
 from .agent_actions import (
     append_runtime_worker_report_action_candidates,
@@ -7127,6 +7127,11 @@ def _host_stage_agent_execution_envelope(
         _runtime_task_framework_assembly_summary(agent_context) if agent_context is not None else {}
     )
     tool_catalog = agent_context.tool_catalog.model_dump(mode="json") if agent_context is not None else {}
+    selected_skills, selected_forced_skills = select_skills_for_host_node(
+        str(getattr(node, "node_id", "") or ""),
+        agent_context.available_skill_catalog if agent_context else (),
+        agent_context.forced_skill_contents if agent_context else (),
+    )
     proof_loop_nodes = {"command_primitive_verification", "l4_control_validation", "l5_impact_validation"}
     if str(getattr(node, "node_id", "") or "") in proof_loop_nodes:
         state = state.model_copy(
@@ -7140,10 +7145,10 @@ def _host_stage_agent_execution_envelope(
         framework_context_assembly_summary=framework_summary,
         tool_catalog=tool_catalog,
         available_skill_catalog=tuple(
-            item.model_dump(mode="json") for item in (agent_context.available_skill_catalog if agent_context else ())
+            item.model_dump(mode="json") for item in selected_skills
         ),
         forced_skill_contents=tuple(
-            item.model_dump(mode="json") for item in (agent_context.forced_skill_contents if agent_context else ())
+            item.model_dump(mode="json") for item in selected_forced_skills
         ),
         task_metadata=task_metadata or {},
         response_language=(agent_context.prompt_brief.response_language if agent_context else "en-US"),

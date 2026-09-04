@@ -770,6 +770,61 @@ def _merge_agent_web_surfaces(current: WebSurface, incoming: WebSurface) -> WebS
         screenshots=_merge_contract_rows(current.screenshots, incoming.screenshots, key="evidence_id"),
     )
 
+
+_HOST_NODE_SKILL_TOKENS = {
+    "web_attack_channel_review": ("web", "http", "channel", "work_order", "injection", "xss", "sqli", "upload", "lfi", "csrf"),
+    "web_existence_validation": ("web", "http", "existence", "ffuf", "nuclei", "curl", "content"),
+    "web_access_validation": ("web", "access", "auth", "authorization", "idor", "injection", "xss", "upload", "lfi"),
+    "l1_service_recheck": ("service", "port", "fingerprint", "nmap", "recon"),
+    "l2_hypothesis_generation": ("hypothesis", "ttp", "attack", "knowledge", "work_order"),
+    "l3_safe_validation": ("validation", "sqli", "xss", "upload", "lfi", "csrf", "auth", "injection"),
+    "poc_strategy_selection": ("poc", "exploit", "metasploit", "strategy", "command"),
+    "command_primitive_verification": ("command", "primitive", "exec", "exploit", "readback"),
+    "l4_control_validation": ("control", "feedback", "l4", "exploit", "readback"),
+    "l5_impact_validation": ("impact", "l5", "readback", "before_after", "oob"),
+    "host_evidence_judge": ("evidence", "judge", "validation", "proof"),
+    "host_repair_reflection": ("repair", "reflection", "retry", "checkpoint"),
+}
+
+
+def select_skills_for_host_node(
+    node_id: str,
+    available_skill_catalog: tuple[Any, ...],
+    forced_skill_contents: tuple[Any, ...],
+    *,
+    max_skills: int = 8,
+) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
+    """Return the skill subset relevant to a Host graph node.
+
+    Skills are branch-bound, not role-bound: the same host agent should see
+    only the skills relevant to the current proof node, while unknown nodes or
+    no-matches fall back to a bounded first-N subset instead of silently hiding
+    all skills.
+    """
+    tokens = _HOST_NODE_SKILL_TOKENS.get(str(node_id or "").strip(), ())
+
+    def _matches(entry: Any) -> bool:
+        if not tokens:
+            return True
+        text = " ".join(
+            str(part or "")
+            for part in (
+                getattr(entry, "name", "") or "",
+                getattr(entry, "description", "") or "",
+                " ".join(getattr(entry, "allowed_tools", ()) or ()),
+            )
+        ).lower()
+        return any(token in text for token in tokens)
+
+    available = tuple(entry for entry in available_skill_catalog if _matches(entry))
+    forced = tuple(entry for entry in forced_skill_contents if _matches(entry))
+    if not available:
+        available = tuple(available_skill_catalog[:max_skills])
+    if not forced:
+        forced = tuple(forced_skill_contents[:max_skills])
+    return available[:max_skills], forced[:max_skills]
+
+
 def _bootstrap_disabled_for_tests() -> bool:
     """Allow deterministic unit tests to disable background scanner bootstraps."""
 

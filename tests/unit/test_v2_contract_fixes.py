@@ -8,6 +8,7 @@ fixes are verified to behave correctly at runtime.
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
@@ -31,6 +32,23 @@ def _state(status: str = "completed") -> _FinalResponseState:
         metadata={},
         evidence_judgements=(),
     )
+
+
+def test_select_skills_for_host_node_filters_by_branch() -> None:
+    from netsec_control_plane.app_helpers import select_skills_for_host_node
+
+    available = (
+        SimpleNamespace(name="web_validation", description="Web injection validation", allowed_tools=("curl",)),
+        SimpleNamespace(name="command_impact", description="Command and impact validation", allowed_tools=("tool_runtime",)),
+        SimpleNamespace(name="service_recon", description="Service fingerprint and recon", allowed_tools=("nmap",)),
+    )
+    forced = (
+        SimpleNamespace(name="web_validation", description="Web injection validation", allowed_tools=("curl",)),
+        SimpleNamespace(name="command_impact", description="Command and impact validation", allowed_tools=("tool_runtime",)),
+    )
+    available_out, forced_out = select_skills_for_host_node("web_existence_validation", available, forced)
+    assert [item.name for item in available_out] == ["web_validation"]
+    assert [item.name for item in forced_out] == ["web_validation"]
 
 
 def test_attack_correlator_missing_paths_retries_not_degrade() -> None:
