@@ -12834,6 +12834,22 @@ def _host_report_recovery_completion_gate(
     )
 
 
+_HOST_REAL_PROGRESS_EARLY_RETURN_NODES = frozenset({
+    "web_attack_channel_review",
+    "web_existence_validation",
+    "web_access_validation",
+    "l1_service_recheck",
+    "l2_hypothesis_generation",
+    "l3_safe_validation",
+    "poc_strategy_selection",
+    "command_primitive_verification",
+    "l4_control_validation",
+    "l5_impact_validation",
+    "host_evidence_judge",
+    "host_repair_reflection",
+})
+
+
 def _evaluate_host_stage_node(
     *,
     engagement_id: str,
@@ -13064,7 +13080,7 @@ def _evaluate_host_stage_node(
         production_only=True,
         active_store=runtime.active_store,
     )
-    if real_progress_event is not None and node_id != "host_report_recovery":
+    if real_progress_event is not None and node_id in _HOST_REAL_PROGRESS_EARLY_RETURN_NODES:
         progress_payload = real_progress_event.payload if isinstance(real_progress_event.payload, dict) else {}
         node_task = real_progress_node_task
         effective_status = _host_stage_effective_status_from_real_progress(progress_payload, node_task)
