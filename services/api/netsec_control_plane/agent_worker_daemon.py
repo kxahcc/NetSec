@@ -180,10 +180,13 @@ def plan_worker_submissions(
             lane_demand = True
     specs: list[WorkerSubmissionSpec] = []
     index = 0
+    base_capacity = max(0, max_parallel - active_lane_count - len(active_run_ids))
     for run_id in sorted(run_demand - active_run_ids):
+        if len(specs) >= base_capacity and not (active_lane_count >= max_parallel and not specs):
+            break
         specs.append(WorkerSubmissionSpec(kind="run", host_run_id=run_id, runner_index=index))
         index += 1
-    lane_free = max(0, max_parallel - active_lane_count - len(specs))
+    lane_free = max(0, base_capacity - len(specs))
     if lane_demand and lane_free > 0:
         specs.append(WorkerSubmissionSpec(kind="lane", host_run_id=None, runner_index=index))
     return tuple(specs)
