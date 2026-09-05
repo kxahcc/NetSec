@@ -91,6 +91,8 @@ def test_web_validation_has_repair_budget_escape() -> None:
     assert 'web_repair_budget_exceeded' in app
     assert 'coverage_downgraded' in app
     assert '"web_attack_channel_review"' in app
+    assert 'web_repair_budget_exceeded and not web_refs:' in app
+    assert 'downgrade_web_validation_to_evidence_only' in app
 
 
 def test_run_agent_status_does_not_complete_while_node_pending() -> None:

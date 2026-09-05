@@ -13352,6 +13352,24 @@ def _evaluate_host_stage_node(
             if node_id == "web_existence_validation"
             else stage_state.web_access_refs
         )
+        if web_repair_budget_exceeded and not web_refs:
+            return emit(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="completed",
+                summary=f"{web_prefix} validation could not be proven after the repair budget; channels downgraded to attempted/evidence_only.",
+                next_action="Route to Host Evidence Judge and report at the downgraded evidence level.",
+                blockers=("coverage_downgraded",),
+                evidence_refs=stage_state.evidence_refs,
+                metrics={**context_summary, "coverage_downgraded": True, "web_repair_visits": web_repair_budget_exceeded},
+                metadata={
+                    "failure_category": "coverage_downgraded",
+                    "repair_actions": ["downgrade_web_validation_to_evidence_only"],
+                    "unresolved_channels": list(stage_state.attack_channels[:20]),
+                },
+            )
         if web_refs:
             return emit(
                 engagement_id=engagement_id,
