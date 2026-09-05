@@ -112,3 +112,4 @@ def test_target_selection_uses_actual_host_runs_not_stale_state() -> None:
     bridge = _read("services/api/netsec_control_plane/agent_framework_bridge.py")
     assert 'actual_host_runs = tuple(store.list_host_runs(global_state.engagement_id))' in bridge
     assert 'if selected_target_ids and not actual_host_runs:' in bridge
+    assert 'or _latest_selected_target_ids(' in bridge

@@ -1366,7 +1366,10 @@ def _task_specs_for_graph_node(
     approved_asset_ids = tuple(global_state.approved_asset_ids)
     candidate_or_approved_ids = _dedupe_tuple((*global_state.candidate_asset_ids, *global_state.approved_asset_ids))
     web_target_ids = _web_surface_target_asset_ids(global_state)
-    selected_target_ids = tuple(global_state.selected_target_ids)
+    selected_target_ids = tuple(global_state.selected_target_ids) or _latest_selected_target_ids(
+        (),
+        store.list_events(global_state.engagement_id),
+    )
     specs: list[_RuntimeTaskSpec] = []
     if call.node_id == "web_asset_discovery":
         if global_state.scope_snapshot_id:
