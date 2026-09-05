@@ -1,0 +1,32 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+APP = (ROOT / "services/api/netsec_control_plane/app.py").read_text(encoding="utf-8")
+
+
+def _set_literal(name: str) -> str:
+    match = re.search(rf"{name}\s*=\s*frozenset\(\{{(.*?)\}}\)", APP, flags=re.S)
+    assert match is not None, name
+    return match.group(1)
+
+
+def test_host_generic_proof_budget_covers_all_expected_nodes() -> None:
+    body = _set_literal("_HOST_PROOF_NODES_WITH_GENERIC_REPAIR_BUDGET")
+    for node in (
+        "l1_service_recheck",
+        "l2_hypothesis_generation",
+        "l3_safe_validation",
+        "poc_strategy_selection",
+        "command_primitive_verification",
+        "host_repair_reflection",
+        "host_report_recovery",
+    ):
+        assert f'"{node}"' in body, node
+
+
+def test_terminal_and_human_gate_nodes_do_not_wait_for_worker() -> None:
+    assert 'node_id in {"host_high_risk_gate", "host_checkpoint_resume", "host_report_recovery"}' in APP

@@ -9,6 +9,7 @@ python -m pytest `
   tests/unit/test_contract_audit.py `
   tests/unit/test_v2_contract_fixes.py `
   tests/unit/test_create_app_smoke.py `
+  tests/unit/test_host_stage_wait_map.py `
   -q
 
 Write-Host "== ruff =="
