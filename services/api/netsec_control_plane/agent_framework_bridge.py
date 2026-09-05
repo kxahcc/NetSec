@@ -1430,7 +1430,8 @@ def _task_specs_for_graph_node(
             )
 
     elif call.node_id == "target_selection":
-        if selected_target_ids and not global_state.host_run_ids:
+        actual_host_runs = tuple(store.list_host_runs(global_state.engagement_id))
+        if selected_target_ids and not actual_host_runs:
             specs.append(
                 _RuntimeTaskSpec(
                     agent_role="host_pentest",
