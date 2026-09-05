@@ -1265,6 +1265,8 @@ def _engagement_graph_production_service_caller(
                     handoff_host_run_ids = tuple(host_handoff_fn(effective_selected, actor, reason))
                 except Exception as exc:  # noqa: BLE001 - surface as durable failed blocker.
                     handoff_failure = f"{type(exc).__name__}: {exc}"
+                if not handoff_host_run_ids and not handoff_failure:
+                    handoff_failure = "deterministic_host_handoff_returned_no_runs"
                 if handoff_host_run_ids:
                     effective_global_state = global_state.model_copy(
                         update={
