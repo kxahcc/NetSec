@@ -115,3 +115,26 @@ def test_target_selection_uses_actual_host_runs_not_stale_state() -> None:
     assert 'or _latest_selected_target_ids(' in bridge
     assert '_durable_selected_target_ids(global_state, store)' in bridge
     assert 'host_handoff_fn(effective_selected, actor, reason)' in bridge
+
+
+def test_target_selection_no_longer_materializes_host_handoff_worker() -> None:
+    bridge = _read("services/api/netsec_control_plane/agent_framework_bridge.py")
+    block = re.search(
+        r"elif call\.node_id == \"target_selection\":.*?(?=\n    elif )",
+        bridge,
+        flags=re.S,
+    )
+    assert block is not None
+    assert 'worker_kind="host_handoff"' not in block.group(0)
+    assert "_RuntimeTaskSpec(" not in block.group(0)
+
+
+def test_deterministic_handoff_fails_closed_on_empty_run_list() -> None:
+    bridge = _read("services/api/netsec_control_plane/agent_framework_bridge.py")
+    assert 'deterministic_host_handoff_returned_no_runs' in bridge
+
+
+def test_deterministic_handoff_writes_host_run_ids_to_state_patch() -> None:
+    bridge = _read("services/api/netsec_control_plane/agent_framework_bridge.py")
+    assert 'state_patch["selected_target_ids"] = list(effective_global_state.selected_target_ids)' in bridge
+    assert 'state_patch["host_run_ids"] = list(handoff_host_run_ids)' in bridge
