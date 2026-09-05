@@ -12901,6 +12901,7 @@ _HOST_PROOF_NODES_WITH_GENERIC_REPAIR_BUDGET = frozenset({
     "l3_safe_validation",
     "poc_strategy_selection",
     "command_primitive_verification",
+    "host_repair_reflection",
 })
 
 
