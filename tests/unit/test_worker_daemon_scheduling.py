@@ -119,6 +119,22 @@ def test_host_run_wins_over_full_lane_pool() -> None:
     assert specs[0].host_run_id == "B"
 
 
+def test_host_handoff_wins_over_full_lane_pool() -> None:
+    tasks = (
+        _task(
+            worker_kind="host_handoff",
+            run_id="",
+            node=None,
+            source="agent_framework_service_handler",
+            owner="agent_worker",
+        ).copy(),
+        _task(worker_kind="passive_recon", run_id="", node=None),
+    )
+    tasks[0]["metadata"]["graph_node_id"] = "target_selection"
+    specs = plan_worker_submissions(tasks=tuple(tasks), active_run_ids=set(), active_lane_count=4, max_parallel=4)
+    assert [s.kind for s in specs] == ["lane"]
+
+
 def _snapshot_with_tasks(*tasks):
     return AgentRuntimeSnapshot(
         engagement_id="eng",

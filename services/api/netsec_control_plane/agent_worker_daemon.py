@@ -163,6 +163,7 @@ def plan_worker_submissions(
 
     run_demand: set[str] = set()
     lane_demand = False
+    critical_lane_demand = False
     for task in tasks:
         if not _is_real_ready_task(task):
             continue
@@ -177,7 +178,12 @@ def plan_worker_submissions(
             # exist yet (migration safety), but never in parallel with one.
             run_demand.add(run_id)
         elif not metadata.get("host_stage_node"):
-            lane_demand = True
+            worker_kind = str(task.get("worker_kind") or "")
+            graph_node_id = str(metadata.get("graph_node_id") or "")
+            if worker_kind == "host_handoff" or graph_node_id == "target_selection":
+                critical_lane_demand = True
+            else:
+                lane_demand = True
     specs: list[WorkerSubmissionSpec] = []
     index = 0
     base_capacity = max(0, max_parallel - active_lane_count - len(active_run_ids))
@@ -187,7 +193,9 @@ def plan_worker_submissions(
         specs.append(WorkerSubmissionSpec(kind="run", host_run_id=run_id, runner_index=index))
         index += 1
     lane_free = max(0, base_capacity - len(specs))
-    if lane_demand and lane_free > 0:
+    if critical_lane_demand and not any(s.kind == "lane" for s in specs):
+        specs.append(WorkerSubmissionSpec(kind="lane", host_run_id=None, runner_index=index))
+    elif lane_demand and lane_free > 0:
         specs.append(WorkerSubmissionSpec(kind="lane", host_run_id=None, runner_index=index))
     return tuple(specs)
 
