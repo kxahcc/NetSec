@@ -12924,6 +12924,25 @@ def _host_stage_node_repair_visits(
     )
 
 
+def _host_stage_node_failed_repair_visits(
+    engagement_id: str,
+    run_id: str,
+    node_id: str,
+    events: tuple[Any, ...],
+) -> int:
+    """Count terminal-but-not-completed execution attempts for a proof node."""
+    return sum(
+        1
+        for event in events
+        if str(event.event_type or "")
+        in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}
+        and isinstance(event.payload, dict)
+        and str(event.payload.get("node_id") or "") == node_id
+        and str(event.run_id or "") == run_id
+        and str(event.payload.get("status") or "") in {"deferred", "blocked", "failed"}
+    )
+
+
 def _evaluate_host_stage_node(
     *,
     engagement_id: str,
@@ -13000,7 +13019,7 @@ def _evaluate_host_stage_node(
     )
     generic_proof_repair_budget_exceeded = (
         node_id in _HOST_PROOF_NODES_WITH_GENERIC_REPAIR_BUDGET
-        and _host_stage_node_repair_visits(
+        and _host_stage_node_failed_repair_visits(
             engagement_id,
             run_id,
             node_id,
