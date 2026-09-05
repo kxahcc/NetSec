@@ -40,6 +40,7 @@ from netsec_v2_contracts import (
     AssetStatus,
     EvidenceReference,
     HostRunRecord,
+    HostRunStatus,
     RelationType,
     ScopePolicySnapshot,
     WebSurface,
@@ -1282,6 +1283,7 @@ def _engagement_graph_production_service_caller(
             # that the UI surfaces as "candidate pending".
             _auto_resolve_candidate_assets(store, engagement_id, actor=actor)
         fresh_assets = tuple(store.list_assets(engagement_id))
+        fresh_host_runs = tuple(store.list_host_runs(engagement_id))
         if handoff_failure:
             service_status = "failed"
             blockers = (f"stage2_handoff_failed:{handoff_failure[:240]}",)
@@ -1296,6 +1298,7 @@ def _engagement_graph_production_service_caller(
                     asset.asset_id for asset in fresh_assets if asset.status is AssetStatus.CANDIDATE
                 ),
                 web_assessment=store.get_web_assessment(engagement_id),
+                host_runs=fresh_host_runs,
                 specs=tuple(specs),
                 task_records=tuple(task_records),
             )
@@ -2311,6 +2314,7 @@ def _production_service_status(
     approved_assets: tuple[Asset, ...] = (),
     candidate_asset_ids: tuple[str, ...] | None = None,
     web_assessment: WebAssessmentRecord | None = None,
+    host_runs: tuple[HostRunRecord, ...] = (),
     specs: tuple[_RuntimeTaskSpec, ...],
     task_records: tuple[dict[str, Any], ...],
 ) -> tuple[Literal["completed", "deferred", "blocked", "failed"], tuple[str, ...]]:
@@ -2418,7 +2422,23 @@ def _production_service_status(
     if call.node_id == "host_pentest":
         if any(spec.blockers for spec in specs):
             return "deferred", tuple(blocker for spec in specs for blocker in spec.blockers)
-        return ("completed" if global_state.host_run_ids else "deferred"), ()
+        host_run_count = len(global_state.host_run_ids)
+        running_host_run_count = sum(
+            1
+            for run in host_runs
+            if run.status in {HostRunStatus.PREPARED, HostRunStatus.QUEUED, HostRunStatus.RUNNING}
+        )
+        terminal_host_run_count = sum(
+            1
+            for run in host_runs
+            if run.status in {HostRunStatus.SUCCEEDED, HostRunStatus.FAILED, HostRunStatus.CANCELLED}
+        )
+        host_runs_terminal = bool(
+            host_run_count > 0
+            and running_host_run_count == 0
+            and terminal_host_run_count >= host_run_count
+        )
+        return ("completed" if host_runs_terminal else "deferred"), ()
     if call.node_id == "evidence_judge":
         return ("completed" if specs else "deferred"), ()
     if call.node_id == "skill_distiller":
