@@ -13028,7 +13028,41 @@ def _evaluate_host_stage_node(
             extra_events=(),
             active_store=runtime.active_store,
         )
-    if not web_repair_budget_exceeded and _host_stage_node_waits_for_agent_worker(
+    evidence_judge_repair_budget_exceeded = (
+        node_id == "host_evidence_judge"
+        and _host_stage_node_repair_visits(
+            engagement_id,
+            run_id,
+            node_id,
+            runtime.active_store.list_events(engagement_id),
+        )
+        >= 3
+    )
+    if evidence_judge_repair_budget_exceeded:
+        return _host_stage_node_execution(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            node_id=node_id,
+            actor_id=actor_id,
+            status="completed",
+            summary="Host Evidence Judge reached its repair budget; closing with unresolved channels recorded for the report.",
+            next_action="Route to Host report/recovery and record unresolved coverage in the report.",
+            blockers=("repair_budget_exhausted",),
+            evidence_refs=stage_state.evidence_refs,
+            metrics={**context_summary, "repair_budget_exhausted": True, "evidence_judge_visits": _host_stage_node_repair_visits(engagement_id, run_id, node_id, runtime.active_store.list_events(engagement_id))},
+            metadata={
+                "failure_category": "coverage_unresolved_after_repair_budget",
+                "repair_budget_exhausted": True,
+                "coverage_downgrade": {
+                    "level": "attempted",
+                    "channels": _host_stage_workbench_exploit_channels(stage_state.attack_channels),
+                    "reason": "coverage_unresolved_after_repair_budget",
+                },
+            },
+            extra_events=(),
+            active_store=runtime.active_store,
+        )
+    if not (web_repair_budget_exceeded or generic_proof_repair_budget_exceeded or evidence_judge_repair_budget_exceeded) and _host_stage_node_waits_for_agent_worker(
         node_id=node_id,
         task=node_task,
         stage_state=stage_state,
