@@ -56,7 +56,7 @@ export function CurrentTaskCard({
     waitingForUser: waitingCount > 0,
     cockpitHasActiveLease: Boolean(cockpit?.focus_task?.has_active_lease),
   });
-  const terminalEventTypes = new Set(["report.generated", "stage1.summary", "host_run.completed", "host_runs.prepared"]);
+  const terminalEventTypes = new Set(["report.generated", "stage1.summary", "host_run.completed"]);
   const activeEventTypes = new Set(["agent_runtime.task_created", "agent_runtime.task_leased", "agent_runtime.model_call_started", "agent_runtime.tool_call_started", "agent_runtime.host_stage_run_started"]);
   let lastTerminalIndex = -1;
   events.forEach((event, index) => {
