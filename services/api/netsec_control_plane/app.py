@@ -6730,6 +6730,18 @@ def _host_stage_execution_patch(
             _dedupe_preserve_order((*state.repair_actions, *_strings_from_any(execution.metadata.get("repair_actions"))))
         ),
         "blockers": list(_dedupe_preserve_order(execution.blockers)),
+        "terminal_markers": list(
+            _dedupe_preserve_order(
+                (
+                    *state.terminal_markers,
+                    *(
+                        blocker
+                        for blocker in _strings_from_any(execution.blockers)
+                        if blocker in _HOST_TERMINAL_BLOCKERS
+                    ),
+                )
+            )
+        ),
         "next_action": execution.next_action,
         "model_next_proposal": str(execution.metadata.get("model_next_proposal") or state.metadata.get("model_next_proposal") or ""),
         "metrics": metrics,
@@ -12883,6 +12895,14 @@ _HOST_REAL_PROGRESS_EARLY_RETURN_NODES = frozenset({
     "host_repair_reflection",
 })
 
+_HOST_PROOF_NODES_WITH_GENERIC_REPAIR_BUDGET = frozenset({
+    "l1_service_recheck",
+    "l2_hypothesis_generation",
+    "l3_safe_validation",
+    "poc_strategy_selection",
+    "command_primitive_verification",
+})
+
 
 def _host_stage_node_repair_visits(
     engagement_id: str,
@@ -12978,6 +12998,36 @@ def _evaluate_host_stage_node(
         )
         >= 3
     )
+    generic_proof_repair_budget_exceeded = (
+        node_id in _HOST_PROOF_NODES_WITH_GENERIC_REPAIR_BUDGET
+        and _host_stage_node_repair_visits(
+            engagement_id,
+            run_id,
+            node_id,
+            runtime.active_store.list_events(engagement_id),
+        )
+        >= 3
+    )
+    if generic_proof_repair_budget_exceeded:
+        return _host_stage_node_execution(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            node_id=node_id,
+            actor_id=actor_id,
+            status="completed",
+            summary=f"Host {node_id} reached its proof repair budget; channels downgraded to attempted/evidence_only.",
+            next_action="Route to Host Evidence Judge and report at the downgraded evidence level.",
+            blockers=("coverage_downgraded",),
+            evidence_refs=stage_state.evidence_refs,
+            metrics={**context_summary, "coverage_downgraded": True, "proof_repair_visits": _host_stage_node_repair_visits(engagement_id, run_id, node_id, runtime.active_store.list_events(engagement_id))},
+            metadata={
+                "failure_category": "coverage_downgraded",
+                "repair_actions": ["downgrade_proof_node_to_evidence_only"],
+                "unresolved_channels": list(stage_state.attack_channels[:20]),
+            },
+            extra_events=(),
+            active_store=runtime.active_store,
+        )
     if not web_repair_budget_exceeded and _host_stage_node_waits_for_agent_worker(
         node_id=node_id,
         task=node_task,
