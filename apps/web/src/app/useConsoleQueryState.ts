@@ -292,7 +292,7 @@ export function useConsoleQueryState({
   // event page lazily instead of paying this cost on every report first paint.
   const events = useSafeQuery(
     engagement.events(currentEngagementId),
-    () => api.events(currentEngagementId, { limit: 200 }) as Promise<EventListResponse>,
+    () => api.events(currentEngagementId, { limit: 100 }) as Promise<EventListResponse>,
     hasEngagement && isCockpit,
   );
   const agentActions = useSafeQuery(

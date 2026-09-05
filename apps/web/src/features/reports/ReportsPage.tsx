@@ -266,7 +266,7 @@ function AuditReportTab({
   // first paint fast for large projects).
   const auditEventsQuery = useQuery({
     queryKey: ["reports", "audit-events", engagementId, missionId, reportScope],
-    queryFn: () => api.events(engagementId, { limit: 500 }) as Promise<EventListResponse>,
+    queryFn: () => api.events(engagementId, { limit: 120 }) as Promise<EventListResponse>,
     enabled: Boolean(engagementId),
     staleTime: 30_000,
   });

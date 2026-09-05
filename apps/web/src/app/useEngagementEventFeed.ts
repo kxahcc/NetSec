@@ -151,7 +151,7 @@ export function useEngagementEventFeed({
     if (!targetEngagementId) {
       return;
     }
-    const payload = (await api.events(targetEngagementId, { afterEventId: cursor || null, limit: 200 })) as EventListResponse;
+    const payload = (await api.events(targetEngagementId, { afterEventId: cursor || null, limit: 100 })) as EventListResponse;
     setEventFeedStatus({
       lastPollAt: new Date().toISOString(),
       lastNewEventCount: payload.event_count,
