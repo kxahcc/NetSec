@@ -1434,7 +1434,8 @@ def _task_specs_for_graph_node(
 
     elif call.node_id == "target_selection":
         actual_host_runs = tuple(store.list_host_runs(global_state.engagement_id))
-        if selected_target_ids and not actual_host_runs:
+        effective_selected = selected_target_ids or approved_asset_ids
+        if effective_selected and not actual_host_runs:
             specs.append(
                 _RuntimeTaskSpec(
                     agent_role="host_pentest",
@@ -1444,12 +1445,12 @@ def _task_specs_for_graph_node(
                         "Build isolated PentestHandoff packages for operator-selected targets, preserving approved scope, "
                         "asset bindings, Web evidence refs, Knowledge/Skill refs and per-target run isolation."
                     ),
-                    target_asset_ids=selected_target_ids,
+                    target_asset_ids=effective_selected,
                     status="ready",
                     priority=88,
                     next_action="Prepare isolated Host Missions; their Host LangGraph nodes start automatically and interrupt only for policy-required review.",
                     metadata={
-                        "selected_target_count": len(selected_target_ids),
+                        "selected_target_count": len(effective_selected),
                         "skill_refs": list(global_state.skill_refs),
                     },
                 )
