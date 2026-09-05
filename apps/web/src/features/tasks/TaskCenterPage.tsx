@@ -124,7 +124,7 @@ export function TaskCenterPage({
     // aggregate project status, not the missions inside the active project.
     if (missionStatusFilter !== "all") {
       const projectMissions = missions.filter((mission) => mission.engagement_id === project.engagement_id);
-      if (projectStatus(projectMissions) !== missionStatusFilter) return false;
+      if (projectStatus(projectMissions, project) !== missionStatusFilter) return false;
     }
     return true;
   });
@@ -350,7 +350,7 @@ export function TaskCenterPage({
                       <span className="task-center-project-nav-name">{projectDisplayTitle(project)}</span>
                       <span className="task-center-project-nav-meta">{projTaskTitle(project)}</span>
                       <span className="task-center-project-nav-status">
-                        <Badge tone={runtimeTaskTone(projectStatus(projectMissions))}>{projectStatusLabel(projectMissions, L)}</Badge>
+                        <Badge tone={runtimeTaskTone(projectStatus(projectMissions, project))}>{projectStatusLabel(projectMissions, L, project)}</Badge>
                         <span> · {projectMissions.length} {L("generated.missions")}</span>
                       </span>
                     </button>
@@ -375,7 +375,7 @@ export function TaskCenterPage({
                         </Tooltip>
                       </Space>
                       <Space size={12} wrap className="mission-card-meta" style={{ marginTop: 6 }}>
-                        <Badge tone={runtimeTaskTone(projectStatus(activeProjectMissions))}>{projectStatusLabel(activeProjectMissions, L)}</Badge>
+                        <Badge tone={runtimeTaskTone(projectStatus(activeProjectMissions, activeProject))}>{projectStatusLabel(activeProjectMissions, L, activeProject)}</Badge>
                         <Badge tone="neutral">{riskModeLabel(activeProject.scope_snapshot?.risk_mode)}</Badge>
                         {Boolean(activeProject.scope_snapshot?.benchmark_mode) ? <Badge tone="warn">Benchmark</Badge> : null}
                         <Text type="secondary">{L("scope.projectCreatedAt")}: {formatTime(activeProject.created_at)}</Text>
@@ -564,7 +564,11 @@ function projTaskTitle(engagement: EngagementSummary): string {
 function projectStatusLabel(
   projectMissions: Mission[],
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+  engagement?: EngagementSummary,
 ): string {
+  if (engagement && projectStatus(projectMissions, engagement) === "completed") {
+    return L("generated.completed");
+  }
   if (projectMissions.some((mission) => mission.status === "waiting_user")) return L("generated.needsReview.a45e4822");
   if (projectMissions.some((mission) => mission.status === "running")) return L("generated.running");
   if (projectMissions.some((mission) => mission.status === "paused")) return L("settings.status.paused");
@@ -575,7 +579,17 @@ function projectStatusLabel(
   }
   return L("settings.status.not_started");
 }
-function projectStatus(projectMissions: Mission[]): string {
+function projectStatus(projectMissions: Mission[], engagement?: EngagementSummary): string {
+  if (engagement) {
+    const runningHostRuns = Number(engagement.metrics.running_host_run_count || 0);
+    const completedHostRuns = Number(engagement.metrics.completed_host_run_count || 0);
+    const totalHostRuns = Number(engagement.metrics.host_run_count || 0);
+    if (runningHostRuns === 0 && completedHostRuns > 0 && totalHostRuns > 0) {
+      if (projectMissions.some((mission) => mission.status === "running")) {
+        return "completed";
+      }
+    }
+  }
   if (projectMissions.some((mission) => mission.status === "waiting_user")) return "waiting_user";
   if (projectMissions.some((mission) => mission.status === "running")) return "running";
   if (projectMissions.some((mission) => mission.status === "paused")) return "paused";
