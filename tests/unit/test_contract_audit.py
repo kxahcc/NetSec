@@ -110,6 +110,13 @@ def test_service_handler_turn_cap_is_bounded() -> None:
     assert 'auto_continue_count >= 1' in runner
 
 
+def test_transient_llm_retry_is_bounded() -> None:
+    runner = _read("services/api/netsec_control_plane/agent_worker_runner.py")
+    assert 'model_call_transient_retry_count' in runner
+    assert 'transient_retry_count < 3' in runner
+    assert '"model_call_transient_retry_count": transient_retry_count + 1' in runner
+
+
 def test_target_selection_uses_actual_host_runs_not_stale_state() -> None:
     bridge = _read("services/api/netsec_control_plane/agent_framework_bridge.py")
     assert 'existing_host_runs = tuple(store.list_host_runs(engagement_id))' in bridge

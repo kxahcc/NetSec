@@ -1525,7 +1525,11 @@ def _run_claimed_task_impl(
             duration_ms = max(0, round((time.perf_counter() - model_call_started) * 1000))
             safe_error = _safe_worker_error_message(exc)
             model_failure = _classify_model_call_failure(exc)
-            retryable_model_error = bool(model_failure["retryable"])
+            transient_retry_count = safe_int(
+                (task.get("metadata") or {}).get("model_call_transient_retry_count"),
+                default=0,
+            )
+            retryable_model_error = bool(model_failure["retryable"]) and transient_retry_count < 3
             _post_model_call_event(
                 client,
                 config,
@@ -1605,6 +1609,7 @@ def _run_claimed_task_impl(
                     "provider": provider_meta,
                     "runner_id": runner_id,
                     "model_call_auto_retry": retryable_model_error,
+                    "model_call_transient_retry_count": transient_retry_count + 1,
                     "model_call_duration_ms": duration_ms,
                 },
             )
