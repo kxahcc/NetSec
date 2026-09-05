@@ -8566,7 +8566,12 @@ def _sync_host_stage_run_agent_after_graph(
     # Use the node the graph actually executed last (a consumed gate's
     # successor), not the in-request framework phase, which can lag while
     # the ActionRequest completion event is appended after the resume.
-    current_node = last_executed_node or state.phase or "host_context_bootstrap"
+    current_node = (
+        last_executed_node
+        or str(state.metadata.get("latest_host_stage_node") or "").strip()
+        or state.phase
+        or "host_context_bootstrap"
+    )
     target_blockers: list[str] = []
     if target_status == "waiting_user" and (
         _host_stage_node_waits_for_runtime_start(state, current_node)

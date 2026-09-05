@@ -30,3 +30,8 @@ def test_host_generic_proof_budget_covers_all_expected_nodes() -> None:
 
 def test_terminal_and_human_gate_nodes_do_not_wait_for_worker() -> None:
     assert 'node_id in {"host_high_risk_gate", "host_checkpoint_resume", "host_report_recovery"}' in APP
+
+
+def test_run_agent_sync_prefers_latest_host_stage_node() -> None:
+    assert 'latest_host_stage_node' in APP
+    assert 'current_node = (' in APP
