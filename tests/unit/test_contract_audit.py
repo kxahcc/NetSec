@@ -99,6 +99,7 @@ def test_web_validation_has_repair_budget_escape() -> None:
     assert 'evidence_judge_repair_budget_exceeded' in app
     assert 'coverage_unresolved_after_repair_budget' in app
     assert '_host_stage_node_failed_repair_visits' in app
+    assert '"host_report_recovery"' in app
 
 
 def test_run_agent_status_does_not_complete_while_node_pending() -> None:

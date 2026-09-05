@@ -8333,7 +8333,7 @@ def _host_stage_node_waits_for_agent_worker(
         # Human-gate nodes are owned by LangGraph interrupts, never by the
         # run agent's worker loop (even when the run agent is ready for the
         # next worker-owned node).
-        if node_id in {"host_high_risk_gate", "host_checkpoint_resume"}:
+        if node_id in {"host_high_risk_gate", "host_checkpoint_resume", "host_report_recovery"}:
             return False
         if run_agent.status in {"completed", "failed", "cancelled"}:
             return False
@@ -8380,7 +8380,7 @@ def _host_stage_node_waits_for_agent_worker(
         return True
     if task is None:
         return False
-    if node_id in {"host_high_risk_gate", "host_checkpoint_resume"}:
+    if node_id in {"host_high_risk_gate", "host_checkpoint_resume", "host_report_recovery"}:
         # Human gates are owned by LangGraph interrupts in every mode.
         return False
     metadata = task.metadata if isinstance(task.metadata, dict) else {}
