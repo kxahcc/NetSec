@@ -113,7 +113,7 @@ def test_service_handler_turn_cap_is_bounded() -> None:
 def test_transient_llm_retry_is_bounded() -> None:
     runner = _read("services/api/netsec_control_plane/agent_worker_runner.py")
     assert 'model_call_transient_retry_count' in runner
-    assert 'transient_retry_count < 3' in runner
+    assert 'transient_retry_count < 5' in runner
     assert '"model_call_transient_retry_count": transient_retry_count + 1' in runner
 
 

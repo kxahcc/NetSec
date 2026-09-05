@@ -1529,7 +1529,7 @@ def _run_claimed_task_impl(
                 (task.get("metadata") or {}).get("model_call_transient_retry_count"),
                 default=0,
             )
-            retryable_model_error = bool(model_failure["retryable"]) and transient_retry_count < 3
+            retryable_model_error = bool(model_failure["retryable"]) and transient_retry_count < 5
             _post_model_call_event(
                 client,
                 config,
