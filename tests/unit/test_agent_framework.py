@@ -3424,13 +3424,21 @@ def test_engagement_graph_leaves_host_handoff_for_production_agent_worker() -> N
         return
 
     runtime = client.get("/engagements/eng-framework-post-handoff-1/agent-runtime").json()
-    handoff_tasks = [task for task in runtime["tasks"] if task["worker_kind"] == "host_handoff"]
-    assert handoff_tasks
-    assert all(task["status"] in {"planned", "ready"} for task in handoff_tasks)
+    handoff_task_events = [
+        event
+        for event in events
+        if event["event_type"] == "agent_runtime.task_created"
+        and (
+            event["payload"].get("worker_kind") == "host_handoff"
+            or (event["payload"].get("task") or {}).get("worker_kind") == "host_handoff"
+        )
+    ]
+    assert handoff_task_events == []
     host_runs = client.get("/engagements/eng-framework-post-handoff-1/host-runs").json()["host_runs"]
-    assert host_runs == []
+    assert host_runs
+    assert all(run["status"] in {"prepared", "running"} for run in host_runs)
     assert not any(event["event_type"].startswith("agent_runtime.dispatch") for event in events)
-    assert not any(event["event_type"] == "host_runs.prepared" for event in events)
+    assert any(event["event_type"] == "host_runs.prepared" for event in events)
 
 
 def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None:

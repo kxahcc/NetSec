@@ -874,6 +874,7 @@ def run_engagement_agent_graph(
     checkpoint_uri: str = "",
     passive_discovery_bootstrap: Callable[[], None] | None = None,
     web_surface_bootstrap: Callable[[], None] | None = None,
+    host_handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]] | None = None,
     model_routing_enabled: bool = False,
     model_route_fn: Callable[[str, dict[str, Any], tuple[str, ...]], str] | None = None,
 ) -> EngagementAgentGraphRunResponse:
@@ -900,6 +901,7 @@ def run_engagement_agent_graph(
             reason=request.reason,
             passive_discovery_bootstrap=passive_discovery_bootstrap,
             web_surface_bootstrap=web_surface_bootstrap,
+            host_handoff_fn=host_handoff_fn,
             model_route_fn=model_route_fn,
         )
         handler_dry_run = False
@@ -1187,6 +1189,7 @@ def _engagement_graph_production_service_caller(
     reason: str,
     passive_discovery_bootstrap: Callable[[], None] | None = None,
     web_surface_bootstrap: Callable[[], None] | None = None,
+    host_handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]] | None = None,
     model_route_fn: Callable[[str, dict[str, Any], tuple[str, ...]], str] | None = None,
 ):
     """Return a LangGraph production-plan caller that materializes Runtime tasks.
@@ -1203,6 +1206,9 @@ def _engagement_graph_production_service_caller(
     web_surface_bootstrap_started: list[bool] = [False]
 
     def caller(call: AgentGraphServiceCall, global_state: NetSecAgentGlobalState) -> AgentGraphServiceResult:
+        effective_global_state = global_state
+        handoff_host_run_ids: tuple[str, ...] = ()
+        handoff_failure: str = ""
         specs = _task_specs_for_graph_node(call, global_state, store=store, source_metrics=source_metrics)
         created_task_ids: list[str] = []
         reused_task_ids: list[str] = []
@@ -1251,6 +1257,22 @@ def _engagement_graph_production_service_caller(
                 except Exception:  # noqa: BLE001 - bootstrap is a best-effort safety net.
                     pass
 
+        if call.node_id == "target_selection" and host_handoff_fn is not None:
+            effective_selected = _durable_selected_target_ids(global_state, store)
+            existing_host_runs = tuple(store.list_host_runs(engagement_id))
+            if effective_selected and not existing_host_runs:
+                try:
+                    handoff_host_run_ids = tuple(host_handoff_fn(effective_selected, actor, reason))
+                except Exception as exc:  # noqa: BLE001 - surface as durable failed blocker.
+                    handoff_failure = f"{type(exc).__name__}: {exc}"
+                if handoff_host_run_ids:
+                    effective_global_state = global_state.model_copy(
+                        update={
+                            "selected_target_ids": tuple(effective_selected),
+                            "host_run_ids": tuple(handoff_host_run_ids),
+                        }
+                    )
+
         if call.node_id == "asset_review":
             # Candidate rows discovered during this same graph run are not
             # visible to the pre-run auto-approval; resolve them now so the
@@ -1258,19 +1280,23 @@ def _engagement_graph_production_service_caller(
             # that the UI surfaces as "candidate pending".
             _auto_resolve_candidate_assets(store, engagement_id, actor=actor)
         fresh_assets = tuple(store.list_assets(engagement_id))
-        service_status, blockers = _production_service_status(
-            call,
-            global_state,
-            approved_assets=tuple(
-                asset for asset in fresh_assets if asset.status is AssetStatus.APPROVED
-            ),
-            candidate_asset_ids=tuple(
-                asset.asset_id for asset in fresh_assets if asset.status is AssetStatus.CANDIDATE
-            ),
-            web_assessment=store.get_web_assessment(engagement_id),
-            specs=tuple(specs),
-            task_records=tuple(task_records),
-        )
+        if handoff_failure:
+            service_status = "failed"
+            blockers = (f"stage2_handoff_failed:{handoff_failure[:240]}",)
+        else:
+            service_status, blockers = _production_service_status(
+                call,
+                effective_global_state,
+                approved_assets=tuple(
+                    asset for asset in fresh_assets if asset.status is AssetStatus.APPROVED
+                ),
+                candidate_asset_ids=tuple(
+                    asset.asset_id for asset in fresh_assets if asset.status is AssetStatus.CANDIDATE
+                ),
+                web_assessment=store.get_web_assessment(engagement_id),
+                specs=tuple(specs),
+                task_records=tuple(task_records),
+            )
         stage1_completion_status = ""
         stage1_next_action = ""
         if call.node_id == "stage1_summary" and service_status == "completed":
@@ -1307,6 +1333,7 @@ def _engagement_graph_production_service_caller(
                 "evidence_refs": list(global_state.evidence_refs),
                 "knowledge_refs": list(global_state.knowledge_refs),
                 "skill_refs": list(global_state.skill_refs),
+                "host_run_ids": list(effective_global_state.host_run_ids),
                 "blockers": list(blockers),
                 "source_sha256": state.source_sha256,
                 "context_cache_key": global_state.context_cache_key,
@@ -1324,6 +1351,9 @@ def _engagement_graph_production_service_caller(
         if stage1_completion_status:
             metrics["stage1_completion_status"] = stage1_completion_status
         state_patch: dict[str, Any] = {"next_action": stage1_next_action} if stage1_next_action else {}
+        if handoff_host_run_ids:
+            state_patch["selected_target_ids"] = list(effective_global_state.selected_target_ids)
+            state_patch["host_run_ids"] = list(handoff_host_run_ids)
         state_patch.update(_global_model_route_patch(str(call.node_id or ""), global_state, model_route_fn))
         return AgentGraphServiceResult(
             node_id=call.node_id,
@@ -1433,28 +1463,9 @@ def _task_specs_for_graph_node(
             )
 
     elif call.node_id == "target_selection":
-        actual_host_runs = tuple(store.list_host_runs(global_state.engagement_id))
-        effective_selected = selected_target_ids or approved_asset_ids
-        if effective_selected and not actual_host_runs:
-            specs.append(
-                _RuntimeTaskSpec(
-                    agent_role="host_pentest",
-                    worker_kind="host_handoff",
-                    title="Prepare Stage 2 Host handoff",
-                    objective=(
-                        "Build isolated PentestHandoff packages for operator-selected targets, preserving approved scope, "
-                        "asset bindings, Web evidence refs, Knowledge/Skill refs and per-target run isolation."
-                    ),
-                    target_asset_ids=effective_selected,
-                    status="ready",
-                    priority=88,
-                    next_action="Prepare isolated Host Missions; their Host LangGraph nodes start automatically and interrupt only for policy-required review.",
-                    metadata={
-                        "selected_target_count": len(effective_selected),
-                        "skill_refs": list(global_state.skill_refs),
-                    },
-                )
-            )
+        # Host handoff is deterministic coordination materialized by the
+        # production caller via host_handoff_fn, not a leased LLM worker.
+        pass
     elif call.node_id == "stage1_summary":
         if global_state.web_assessment_id and global_state.approved_asset_ids:
             specs.append(
@@ -2866,6 +2877,16 @@ def _latest_selected_target_ids(
         if event.event_type == "targets.selected":
             return tuple(_strings(event.payload.get("asset_ids")))
     return ()
+
+
+def _durable_selected_target_ids(
+    global_state: NetSecAgentGlobalState,
+    store: ControlPlaneStore,
+) -> tuple[str, ...]:
+    """Prefer graph state, then fall back to durable control-plane events."""
+    if global_state.selected_target_ids:
+        return tuple(global_state.selected_target_ids)
+    return _latest_selected_target_ids((), store.list_events(global_state.engagement_id))
 
 
 def _latest_operator_intake_plan_payload(events: tuple[AgentEvent, ...]) -> dict[str, Any]:

@@ -11754,6 +11754,17 @@ def _execute_engagement_agent_graph(
         web_surface_bootstrap=lambda: _bootstrap_web_surface_probe(
             engagement_id, request.actor_id, runtime=runtime
         ),
+        host_handoff_fn=lambda asset_ids, actor_id, reason: tuple(
+            run.run_id
+            for run in runtime.prepare_host_runs(
+                engagement_id,
+                HandoffPreviewRequest(
+                    asset_ids=tuple(asset_ids),
+                    actor_id=actor_id,
+                    reason=reason or "deterministic Stage 2 handoff from production graph",
+                ),
+            ).host_runs
+        ),
         model_routing_enabled=model_routing_enabled,
         model_route_fn=(
             _build_llm_graph_router_from_model_config(runtime.active_model_config_store)
@@ -17376,6 +17387,17 @@ def create_app(
                 ),
                 web_surface_bootstrap=lambda: _bootstrap_web_surface_probe(
                     engagement_id, request.actor_id, runtime=runtime
+                ),
+                host_handoff_fn=lambda asset_ids, actor_id, reason: tuple(
+                    run.run_id
+                    for run in runtime.prepare_host_runs(
+                        engagement_id,
+                        HandoffPreviewRequest(
+                            asset_ids=tuple(asset_ids),
+                            actor_id=actor_id,
+                            reason=reason or "deterministic Stage 2 handoff from forked graph",
+                        ),
+                    ).host_runs
                 ),
                 model_routing_enabled=model_routing_enabled,
                 model_route_fn=(
