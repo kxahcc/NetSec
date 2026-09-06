@@ -38,6 +38,8 @@ def test_run_agent_sync_prefers_latest_host_stage_node() -> None:
     assert '"phase": current_node' in APP
     assert '"host_stage_node": current_node' in APP
     assert '"status": target_status' in APP
+    assert 'root_phase = str(' in APP
+    assert 'state.state.metadata.get("latest_host_stage_node")' in APP
 
 
 def test_run_agent_release_noops_when_persistent_run_agent_present() -> None:

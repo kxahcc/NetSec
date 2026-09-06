@@ -11439,7 +11439,11 @@ def _materialize_host_stage_runtime_tasks(
         # daemon has no claimable host_pentest task and the run parks as
         # "running" forever.
         run_agent_task_id = _stable_task_id("host_stage", engagement_id, run_id, "run_agent")
-        root_phase = str(state.state.phase or "host_context_bootstrap")
+        root_phase = str(
+            state.state.metadata.get("latest_host_stage_node")
+            or state.state.phase
+            or "host_context_bootstrap"
+        )
         root_task = AgentRuntimeTask(
             task_id=run_agent_task_id,
             engagement_id=engagement_id,
@@ -11520,7 +11524,11 @@ def _materialize_host_stage_runtime_tasks(
         # execution unit per Host run.  LangGraph owns node progression;
         # this sync keeps the task's status/current-node in lockstep.
         run_agent_status = _host_stage_run_agent_task_status(state.state)
-        current_node = state.state.phase or "host_context_bootstrap"
+        current_node = (
+            str(state.state.metadata.get("latest_host_stage_node") or "").strip()
+            or state.state.phase
+            or "host_context_bootstrap"
+        )
         target_metadata = {
             "host_stage_run_agent": True,
             "execution_owner": "agent_worker",
