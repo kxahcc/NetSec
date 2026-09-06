@@ -6233,7 +6233,11 @@ def _host_stage_attack_channels(
             if pos >= 0:
                 index_urls.append(str(p).strip().rstrip("/")[: pos + len(suffix)])
     _lab_profile = _host_lab_profile_ref(host_run)
-    profile = _load_module_index_profile(_lab_profile)
+    # Deterministic module seeding must not depend on a selected lab profile:
+    # the generic OWASP wordlist is the baseline and a per-project lab profile
+    # only adds/overrides entries. Without this fallback a real target with no
+    # lab profile got no module-index seeding at all.
+    profile = {**_DEFAULT_MODULE_INDEX_WORDLIST, **_load_module_index_profile(_lab_profile)}
     profile_require_children = _module_profile_requires_observed_children(_lab_profile)
     for index_url in sorted(set(index_urls)):
         if not index_url:
@@ -6449,8 +6453,6 @@ _DEFAULT_MODULE_INDEX_WORDLIST: dict[str, tuple[str, str]] = {
     "sqli": ("sqli", "sqli"),
     "sqli_blind": ("sqli", "sqli_blind"),
     "upload": ("file_upload", "upload"),
-    "weak_id": ("weak_session", "weak_session_ids"),
-    "weak_session_ids": ("weak_session", "weak_session_ids"),
     "xss_r": ("xss", "xss_r"),
     "xss_s": ("xss", "xss_s"),
     "xss_d": ("xss", "xss_dom"),
