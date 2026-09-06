@@ -135,6 +135,14 @@ def test_host_handoff_wins_over_full_lane_pool() -> None:
     assert [s.kind for s in specs] == ["lane"]
 
 
+def test_ready_run_agent_creates_host_run_demand() -> None:
+    task = _task(run_id="A", node="poc_strategy_selection")
+    task["metadata"]["host_stage_run_agent"] = True
+    specs = plan_worker_submissions(tasks=(task,), active_run_ids=set(), active_lane_count=0, max_parallel=4)
+    assert [s.kind for s in specs] == ["run"]
+    assert specs[0].host_run_id == "A"
+
+
 def _snapshot_with_tasks(*tasks):
     return AgentRuntimeSnapshot(
         engagement_id="eng",
