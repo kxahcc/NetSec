@@ -1,0 +1,55 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[2]
+for sub in ("packages/contracts", "services/agent-framework", "services/web-intel-agent", "services/skill-service", "services/knowledge-service", "services/api"):
+    sys.path.insert(0, str(ROOT / sub))
+
+from netsec_control_plane.app_helpers import (  # noqa: E402
+    _derive_signal_proof_refs,
+    _derive_web_existence_refs_from_tool_evidence,
+)
+
+
+def _tool_ev(event_id, tool_id, summary, run_id="run-1"):
+    return SimpleNamespace(
+        event_id=event_id, run_id=run_id,
+        event_type="agent_runtime.tool_call_completed",
+        payload={"tool_id": tool_id, "summary": summary},
+    )
+
+
+def _envelope_ev(event_id, envelopes, run_id="run-1"):
+    return SimpleNamespace(
+        event_id=event_id, run_id=run_id,
+        event_type="agent_runtime.tool_loop_turn_recorded",
+        payload={"tool_result_envelopes": envelopes},
+    )
+
+
+def _sqli_env():
+    return {
+        "tool_id": "kali_bash_exec",
+        "command": "curl http://x/sqli/?id=1",
+        "summary": "SQLI_ROW_READBACK_CONFIRMED rows=2",
+        "request_arguments": {"url": "http://x/sqli/?id=1"},
+        "evidence_refs": [{"evidence_id": "ev_sqli_1"}],
+        "artifact_refs": [],
+    }
+
+
+def test_signal_proof_refs_from_deterministic_sqli_signal():
+    events = (_envelope_ev("e1", [_sqli_env()]),)
+    refs = _derive_signal_proof_refs(events, "run-1")
+    assert any("sqli" in r for r in refs)
+
+
+def test_ffuf_modules_produce_distinct_existence_refs():
+    events = (_tool_ev("e2", "ffuf_content_discovery", "brute [Status: 200, Size: 1] captcha [Status: 200, Size: 2]"),)
+    refs = _derive_web_existence_refs_from_tool_evidence(events, "run-1")
+    assert len(refs) >= 2
+    assert any(":brute:200" in r for r in refs)
+    assert any(":captcha:200" in r for r in refs)

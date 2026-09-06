@@ -7457,12 +7457,19 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
     service_finding_refs = _host_stage_service_refs(host_run, events)
     hypothesis_refs = _host_stage_hypothesis_refs(host_run, events)
     work_order_refs = _host_stage_refs_from_events(events, run_id, ("work_order_refs", "attack_work_order_refs"))
+    signal_proof_refs = _derive_signal_proof_refs(events, run_id)
     web_existence_refs = _dedupe_preserve_order((
-    *_host_stage_refs_from_events(events, run_id, ("web_existence_refs",)),
-    *_derive_web_existence_refs_from_tool_evidence(events, run_id),
-))
-    web_access_refs = _host_stage_refs_from_events(events, run_id, ("web_access_refs",))
-    l3_candidate_refs = _host_stage_l3_candidate_refs(events, run_id)
+        *_host_stage_refs_from_events(events, run_id, ("web_existence_refs",)),
+        *_derive_web_existence_refs_from_tool_evidence(events, run_id),
+    ))
+    web_access_refs = _dedupe_preserve_order((
+        *_host_stage_refs_from_events(events, run_id, ("web_access_refs",)),
+        *signal_proof_refs,
+    ))
+    l3_candidate_refs = _dedupe_preserve_order((
+        *_host_stage_l3_candidate_refs(events, run_id),
+        *signal_proof_refs,
+    ))
     poc_strategy_refs = _host_stage_refs_from_events(events, run_id, ("poc_strategy_refs", "poc_refs"))
     tool_manifest_hashes = tuple(
         item

@@ -456,6 +456,7 @@ __all__ = [
     '_host_stage_phase',
     '_host_stage_refs_from_events',
     '_derive_web_existence_refs_from_tool_evidence',
+    '_derive_signal_proof_refs',
     '_host_stage_repair_actions',
     '_host_stage_requires_explicit_runtime_start',
     '_host_stage_resume_plan_refs',
@@ -6934,11 +6935,42 @@ def _derive_web_existence_refs_from_tool_evidence(
         if tool_id not in {"curl_http_probe", "httpx", "ffuf_content_discovery"}:
             continue
         summary = str(payload.get("summary") or "")
-        # curl/httpx: "HTTP/1.1 302 Found"; ffuf: "brute [Status: 200, ...]".
-        statuses = re.findall(r"(?:HTTP/\d(?:\.\d)?\s+|Status:\s*)(\d{3})", summary)
-        for code in statuses:
-            if code not in {"404", "410"}:
-                refs.append(f"web_existence:{event.event_id}:{tool_id}:{code}")
+        if tool_id == "ffuf_content_discovery":
+            # ffuf emits one "[Status: NNN]" entry per discovered module. Keep
+            # each module a distinct ref so dedupe does not collapse them.
+            for name, code in re.findall(r"([A-Za-z0-9_./-]+)\s*\[Status:\s*(\d{3})", summary):
+                if code not in {"404", "410"}:
+                    refs.append(f"web_existence:{event.event_id}:{tool_id}:{name}:{code}")
+        else:
+            # curl/httpx: "HTTP/1.1 302 Found" (or "HTTP/2 200").
+            statuses = re.findall(r"HTTP/\d(?:\.\d)?\s+(\d{3})", summary)
+            for code in statuses:
+                if code not in {"404", "410"}:
+                    refs.append(f"web_existence:{event.event_id}:{tool_id}:{code}")
+    return _dedupe_preserve_order(refs)
+
+
+def _derive_signal_proof_refs(
+    events: tuple[AgentEvent, ...],
+    run_id: str,
+) -> tuple[str, ...]:
+    """Derive validation proof refs from deterministic evidence signals.
+
+    collect_signal_findings deterministically confirms sqli/xss/cmdi/weak_session/
+    setup_unauth etc. from bounded tool output. These are proof the web-access
+    stage actually validated a channel, even when the host model does not emit
+    the structured web_access_refs/l3_candidate_refs field. Return both the
+    finding id and proof refs so the web validation node can route forward.
+    """
+    from .evidence_signals import collect_signal_findings
+
+    refs: list[str] = []
+    for finding in collect_signal_findings(events):
+        for ref in (finding.get("proof_refs") or ()):
+            refs.append(str(ref))
+        fid = str(finding.get("finding_id") or "")
+        if fid:
+            refs.append(fid)
     return _dedupe_preserve_order(refs)
 
 
