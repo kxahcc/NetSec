@@ -612,7 +612,12 @@ class AgentWorkerDaemon:
         # full /engagements response is expensive and must not be re-fetched
         # per engagement).
         if global_running_host_runs >= 1 and own_running_host_runs == 0:
-            tasks = tuple(item for item in tasks if not _is_host_proof_task(item))
+            tasks = tuple(
+                item
+                for item in tasks
+                if not _is_host_proof_task(item)
+                or bool((item.get("metadata") or {}).get("host_stage_run_agent"))
+            )
         try:
             client.post_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-runtime:reap-expired-leases",

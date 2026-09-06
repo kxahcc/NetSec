@@ -112,6 +112,7 @@ def test_worker_plan_prioritizes_host_run_agent() -> None:
     daemon = _read("services/api/netsec_control_plane/agent_worker_daemon.py")
     assert 'base_capacity = max(0, max_parallel - active_lane_count - len(active_run_ids))' in daemon
     assert 'max_workers=max(4, max_parallel + 2)' in daemon
+    assert 'host_stage_run_agent' in daemon
 
 
 def test_service_handler_turn_cap_is_bounded() -> None:
