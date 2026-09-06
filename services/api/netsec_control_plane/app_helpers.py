@@ -111,6 +111,7 @@ from netsec_v2_contracts import (
     EvidenceStage,
     EvidenceType,
     HostRunRecord,
+    HostRunStatus,
     LayeredQuotas,
     Mission,
     RelationType,
@@ -6996,7 +6997,7 @@ def _sync_host_runs_with_pool_state(
         if enabled and status == paused_status:
             updated = record.model_copy(
                 update={
-                    "status": "running",
+                    "status": HostRunStatus.RUNNING,
                     "last_message": f"Host Mission resumed: {actor_id} resumed worker pool",
                     "updated_at": datetime.now(timezone.utc),
                 }
@@ -7010,7 +7011,7 @@ def _sync_host_runs_with_pool_state(
         elif not enabled and status in running_statuses:
             updated = record.model_copy(
                 update={
-                    "status": "paused",
+                    "status": HostRunStatus.PAUSED,
                     "last_message": f"Host Mission paused: {actor_id} paused worker pool",
                     "updated_at": datetime.now(timezone.utc),
                 }
