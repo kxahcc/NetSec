@@ -492,7 +492,7 @@ def _provider_from_status(status: dict[str, Any]) -> LLMProvider:
         model=str(status.get("model") or ""),
         auth_env=str(status.get("auth_env") or ""),
         max_output_tokens=safe_int(status.get("max_output_tokens"), default=0) or None,
-        timeout_seconds=float(status.get("timeout_seconds") or 600.0),
+        timeout_seconds=float(status.get("timeout_seconds") or 120.0),
     )
     return build_provider(config)
 def _node_output_contract_base() -> dict[str, Any]:
