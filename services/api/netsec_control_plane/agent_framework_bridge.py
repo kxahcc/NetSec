@@ -1260,6 +1260,23 @@ def _engagement_graph_production_service_caller(
 
         if call.node_id == "target_selection" and host_handoff_fn is not None:
             effective_selected = _durable_selected_target_ids(global_state, store)
+            if not effective_selected:
+                # open_mode autonomous fallback: when no operator/gate decision
+                # selected Stage 2 targets yet, select the stage2-eligible assets
+                # (preferring stage2_ready metadata, then approved assets) so the
+                # deterministic Host handoff is not skipped and Stage 2 does not
+                # collapse straight into report_recovery.
+                effective_selected = _stage2_eligible_asset_ids(store, engagement_id, global_state)
+                if effective_selected:
+                    try:
+                        store.select_targets(
+                            engagement_id,
+                            effective_selected,
+                            actor_id=actor,
+                            reason="open_mode autonomous Stage 2 target selection fallback",
+                        )
+                    except Exception:  # noqa: BLE001 - surface via handoff_failure below
+                        effective_selected = ()
             existing_host_runs = tuple(store.list_host_runs(engagement_id))
             if effective_selected and not existing_host_runs:
                 try:
