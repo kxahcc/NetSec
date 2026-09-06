@@ -62,3 +62,18 @@ def test_waiting_worker_nodes_are_worker_nodes_with_budget_or_excluded() -> None
     for _line, node in _status_nodes("waiting_worker"):
         assert node not in non_waiting_nodes, node
         assert node != "host_context_bootstrap" or node == "host_context_bootstrap"
+
+
+def test_blocked_nodes_are_terminal_or_expected_host_nodes() -> None:
+    allowed = {
+        "host_context_bootstrap",
+        "host_checkpoint_resume",
+        "host_repair_reflection",
+        "host_report_recovery",
+        "host_evidence_judge",
+        "host_high_risk_gate",
+        "l4_control_validation",
+        "l5_impact_validation",
+    }
+    for _line, node in _status_nodes("blocked"):
+        assert node in allowed, node
