@@ -10825,7 +10825,7 @@ _agent_runtime_cache_lock = threading.Lock()
 
 _live_report_cache: dict[str, tuple[float, str, EngagementReportResponse]] = {}
 
-_AGENT_RUNTIME_CACHE_MAX_AGE_SECONDS = 3.0
+_AGENT_RUNTIME_CACHE_MAX_AGE_SECONDS = 15.0
 
 _ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS = 15.0
 

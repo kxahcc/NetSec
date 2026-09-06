@@ -254,7 +254,7 @@ class AgentWorkerDaemonConfig:
     tools_path: str = "configs/tool-registry.yaml"
     model_secret_path: str = "runtime/secrets/model-provider.env"
     execute_tools: bool = True
-    http_timeout_seconds: float = 180.0
+    http_timeout_seconds: float = 360.0
     max_task_wall_clock_seconds: float = 1500.0
     auth_bearer_token: str | None = None
     runner_id: str = field(default_factory=lambda: f"embedded-agent-worker:{socket.gethostname()}")
