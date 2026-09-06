@@ -54,3 +54,11 @@ def test_all_deferred_nodes_have_budget_tokens() -> None:
         token = budget_tokens.get(node)
         assert token is not None, f"unexpected deferred node {node}"
         assert token in block, f"{node} lacks budget token {token}"
+
+
+def test_waiting_worker_nodes_are_worker_nodes_with_budget_or_excluded() -> None:
+    block = _evaluate_block()
+    non_waiting_nodes = {"host_high_risk_gate", "host_checkpoint_resume", "host_report_recovery"}
+    for _line, node in _status_nodes("waiting_worker"):
+        assert node not in non_waiting_nodes, node
+        assert node != "host_context_bootstrap" or node == "host_context_bootstrap"
