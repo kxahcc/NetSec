@@ -17,7 +17,7 @@ from agent.llm.base import (
 )
 from agent.llm.stream_guard import bounded_stream
 
-MAX_PROVIDER_RETRIES = 5
+MAX_PROVIDER_RETRIES = 3
 
 
 def _is_transient_provider_error(exc: BaseException) -> bool:
