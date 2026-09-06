@@ -233,3 +233,22 @@ def test_engagement_has_active_work_detects_live_futures():
         assert daemon._engagement_has_active_work("eng-live", []) is False
     finally:
         daemon._pool.shutdown(wait=True)
+
+
+def test_claimable_run_agent_matches_host_run_scope() -> None:
+    snap = _snapshot_with_tasks(
+        _rt_task("run-agent", run_id="A", node="poc_strategy_selection", source="host_stage_run_agent_bootstrap"),
+    )
+    snap.tasks[0].metadata["host_stage_run_agent"] = True
+    claimed, _, _ = claimable_task_from_snapshot(
+        snap,
+        AgentRuntimeTaskClaimRequest(
+            actor_id="op",
+            worker_id="w",
+            holder_id="h",
+            execution_owner="agent_worker",
+            worker_kind="host_pentest",
+            host_run_id="A",
+        ),
+    )
+    assert claimed is not None and claimed.task_id == "run-agent"
