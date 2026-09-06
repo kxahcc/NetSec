@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { getApiBase } from "../api";
 import {
@@ -15,6 +15,8 @@ import type {
   ModelAgentRole,
 } from "../types";
 
+const REPORT_SCOPE_STORAGE_KEY = "netsec.v2.reportScope";
+
 export function useConsoleLocalState({
   t,
 }: {
@@ -28,7 +30,13 @@ export function useConsoleLocalState({
   const [currentEngagementId, setCurrentEngagementId] = useState(readStoredEngagementId);
   const [selectedMissionId, setSelectedMissionId] = useState("");
   const [selectedConversationId, setSelectedConversationId] = useState(readStoredConversationId);
-  const [reportScope, setReportScope] = useState<"mission" | "engagement">("mission");
+  const [reportScope, setReportScope] = useState<"mission" | "engagement">(
+    () => (window.localStorage.getItem(REPORT_SCOPE_STORAGE_KEY) as "mission" | "engagement") || "mission",
+  );
+  useEffect(() => {
+    window.localStorage.setItem(REPORT_SCOPE_STORAGE_KEY, reportScope);
+  }, [reportScope]);
+
   const [taskCenterProjectFilter, setTaskCenterProjectFilter] = useState("all");
   const [notice, setNotice] = useState(() => t("notice.ready"));
   const [knowledgeNotice, setKnowledgeNotice] = useState(() => t("notice.knowledge"));
