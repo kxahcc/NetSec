@@ -7410,12 +7410,19 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
     )
     tool_result_envelope_refs = tuple(envelope.envelope_id for envelope in tool_result_envelopes)
     tool_result_resource_refs = _host_stage_tool_result_resource_refs(tool_result_envelopes)
+    poc_signal_refs, command_signal_refs, deep_signal_refs = _derive_poc_and_deep_refs_from_signals(events, run_id)
     command_refs = _dedupe_preserve_order((
         *_host_stage_command_primitive_refs(evidence_refs, events, host_run.run_id),
-        *_derive_command_refs_from_signals(events, run_id),
+        *command_signal_refs,
     ))
-    l4_refs = _host_stage_refs_from_events(events, run_id, ("l4_control_refs", "l4_refs"))
-    l5_refs = _host_stage_refs_from_events(events, run_id, ("l5_impact_refs", "l5_refs"))
+    l4_refs = _dedupe_preserve_order((
+        *_host_stage_refs_from_events(events, run_id, ("l4_control_refs", "l4_refs")),
+        *deep_signal_refs,
+    ))
+    l5_refs = _dedupe_preserve_order((
+        *_host_stage_refs_from_events(events, run_id, ("l5_impact_refs", "l5_refs")),
+        *deep_signal_refs,
+    ))
     checkpoint_refs = _host_stage_checkpoint_refs(recovery, events, run_id)
     resume_plan_refs = _host_stage_resume_plan_refs(recovery, events, run_id)
     failure_attribution_refs = _host_stage_failure_attribution_refs(events, run_id)
@@ -7473,7 +7480,10 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
         *_host_stage_l3_candidate_refs(events, run_id),
         *signal_proof_refs,
     ))
-    poc_strategy_refs = _host_stage_refs_from_events(events, run_id, ("poc_strategy_refs", "poc_refs"))
+    poc_strategy_refs = _dedupe_preserve_order((
+        *_host_stage_refs_from_events(events, run_id, ("poc_strategy_refs", "poc_refs")),
+        *poc_signal_refs,
+    ))
     tool_manifest_hashes = tuple(
         item
         for item in (

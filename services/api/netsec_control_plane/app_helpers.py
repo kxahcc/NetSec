@@ -459,6 +459,7 @@ __all__ = [
     '_derive_web_existence_refs_from_tool_evidence',
     '_derive_signal_proof_refs',
     '_derive_command_refs_from_signals',
+    '_derive_poc_and_deep_refs_from_signals',
     '_sync_host_runs_with_pool_state',
     '_host_stage_repair_actions',
     '_host_stage_requires_explicit_runtime_start',
@@ -7000,6 +7001,49 @@ def _derive_command_refs_from_signals(
         if fid:
             refs.append(fid)
     return _dedupe_preserve_order(refs)
+
+
+def _derive_poc_and_deep_refs_from_signals(
+    events: tuple[AgentEvent, ...],
+    run_id: str,
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    """Derive poc_strategy_refs and L4/L5 refs from deterministic signals.
+
+    poc_strategy_selection requires poc_strategy_refs to advance to the
+    high-risk gate, and command_primitive/l4/l5 require command evidence to keep
+    the deeper proof loop open. collect_signal_findings deterministically
+    confirms sqli/xss/cmdi/etc from tool output, so every confirmed signal
+    implies a PoC strategy, and a command_injection/cmdi/rce signal also
+    supplies the command/L4/L5 proof refs. This keeps poc -> gate -> command ->
+    L4/L5 from collapsing to the evidence judge when the model does not emit the
+    structured fields.
+    """
+    from .evidence_signals import collect_signal_findings
+
+    poc_refs: list[str] = []
+    command_refs: list[str] = []
+    l4_refs: list[str] = []
+    l5_refs: list[str] = []
+    for finding in collect_signal_findings(events):
+        signal = str(finding.get("signal") or "")
+        refs: list[str] = []
+        for ref in (finding.get("proof_refs") or ()):
+            refs.append(str(ref))
+        fid = str(finding.get("finding_id") or "")
+        if fid:
+            refs.append(fid)
+        if not refs:
+            continue
+        poc_refs.extend(refs)
+        if signal in {"command_injection", "cmdi", "rce", "exec"}:
+            command_refs.extend(refs)
+            l4_refs.extend(refs)
+            l5_refs.extend(refs)
+    return (
+        _dedupe_preserve_order(poc_refs),
+        _dedupe_preserve_order(command_refs),
+        _dedupe_preserve_order((*l4_refs, *l5_refs)),
+    )
 
 
 def _derive_signal_proof_refs(
