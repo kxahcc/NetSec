@@ -458,6 +458,7 @@ __all__ = [
     '_host_stage_refs_from_events',
     '_derive_web_existence_refs_from_tool_evidence',
     '_derive_signal_proof_refs',
+    '_derive_command_refs_from_signals',
     '_sync_host_runs_with_pool_state',
     '_host_stage_repair_actions',
     '_host_stage_requires_explicit_runtime_start',
@@ -6971,6 +6972,33 @@ def _derive_web_existence_refs_from_tool_evidence(
         for raw in metadata.get("tool_result_envelopes") or ():
             if isinstance(raw, dict):
                 _append_web_existence_refs_from_tool_record(raw, event.event_id, refs)
+    return _dedupe_preserve_order(refs)
+
+
+def _derive_command_refs_from_signals(
+    events: tuple[AgentEvent, ...],
+    run_id: str,
+) -> tuple[str, ...]:
+    """Derive command_primitive_refs from deterministic command-injection signals.
+
+    The command_primitive_verification node routes to L4 only when it has
+    command_primitive_refs; otherwise it falls back to the evidence judge and
+    skips L4/L5. collect_signal_findings deterministically confirms
+    command_injection/cmdi/rce from tool output, so feed those signal proof refs
+    into the command refs even when the model does not emit the structured field.
+    """
+    from .evidence_signals import collect_signal_findings
+
+    refs: list[str] = []
+    for finding in collect_signal_findings(events):
+        signal = str(finding.get("signal") or "")
+        if signal not in {"command_injection", "cmdi", "rce", "exec"}:
+            continue
+        for ref in (finding.get("proof_refs") or ()):
+            refs.append(str(ref))
+        fid = str(finding.get("finding_id") or "")
+        if fid:
+            refs.append(fid)
     return _dedupe_preserve_order(refs)
 
 

@@ -7410,7 +7410,10 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
     )
     tool_result_envelope_refs = tuple(envelope.envelope_id for envelope in tool_result_envelopes)
     tool_result_resource_refs = _host_stage_tool_result_resource_refs(tool_result_envelopes)
-    command_refs = _host_stage_command_primitive_refs(evidence_refs, events, host_run.run_id)
+    command_refs = _dedupe_preserve_order((
+        *_host_stage_command_primitive_refs(evidence_refs, events, host_run.run_id),
+        *_derive_command_refs_from_signals(events, run_id),
+    ))
     l4_refs = _host_stage_refs_from_events(events, run_id, ("l4_control_refs", "l4_refs"))
     l5_refs = _host_stage_refs_from_events(events, run_id, ("l5_impact_refs", "l5_refs"))
     checkpoint_refs = _host_stage_checkpoint_refs(recovery, events, run_id)
