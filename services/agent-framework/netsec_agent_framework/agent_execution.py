@@ -1669,6 +1669,7 @@ def _evidence_requirements(node_id: str) -> tuple[str, ...]:
             "a web_existence_ref, and it must include tool evidence + attempted_alternatives.",
         ),
         "web_access_validation": (
+            "Validate EVERY handed-off channel and emit a verdict/ref for each one; do not stop after confirming a few channels.",
             "Access validation requires request pairs (unauthenticated vs authenticated, object A vs object B) with exact URL/method/params.",
             "Client-side hints are hypotheses; only target-side response deltas or browser-observed behavior upgrade evidence.",
             "Authentication wall first: establish a session before validating protected channels. Follow the chain "
