@@ -190,7 +190,7 @@ class AgentWorkerRunnerConfig:
     tools_path: str = "configs/tool-registry.yaml"
     model_secret_path: str = "runtime/secrets/model-provider.env"
     max_tasks: int = 1
-    max_turns_per_task: int = 16
+    max_turns_per_task: int = 10
     # Total turns a single task may consume across automatic continuation
     # leases.  Reaching the per-claim cap re-queues the task (status "ready")
     # so the Worker keeps executing with accumulated observations; this budget
