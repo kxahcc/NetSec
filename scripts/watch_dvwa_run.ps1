@@ -13,7 +13,9 @@ $progressEventTypes = @(
     "agent_runtime.host_stage_node_executed",
     "agent_runtime.worker_reported",
     "agent_runtime.task_released",
-    "agent_runtime.task_leased"
+    "agent_runtime.task_leased",
+    "agent_runtime.model_call_failed",
+    "agent_runtime.tool_call_failed"
 )
 
 function Get-LastProgressEpoch {
