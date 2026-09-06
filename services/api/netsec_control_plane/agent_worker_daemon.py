@@ -723,7 +723,6 @@ class AgentWorkerDaemon:
                 if eng == engagement_id and not future.done()
             }
             active_lane_count = len(active)
-            has_ready = any(_is_real_ready_task(task) for task in tasks)
             # A structurally finished project must not claim leftover Host
             # proof-loop workers (that re-opened completed runs, burned tokens
             # and kept old projects in the poll queue forever).  Completion
@@ -738,6 +737,11 @@ class AgentWorkerDaemon:
                 claim_tasks = tasks
             else:
                 claim_tasks = tuple(task for task in tasks if _is_closure_task(task))
+            # has_ready must reflect what this poll can actually claim; stale
+            # ready tasks on structurally finished projects (e.g. a failed run's
+            # run-agent) are deliberately excluded and must not block the DVWA
+            # preflight gate.
+            has_ready = any(_is_real_ready_task(task) for task in claim_tasks)
             specs = plan_worker_submissions(
                 tasks=claim_tasks,
                 active_run_ids=active_run_ids,
