@@ -1853,6 +1853,28 @@ def _default_workers(
     )
 
 
+def _derive_supervisor_root_status(host_runs: tuple[Any, ...]) -> str:
+    """Derive the read-model supervisor root status from real Host-run state.
+
+    The derived supervisor root is a UI projection, not an executable task, so
+    no ``agent_runtime.task_updated`` event ever rewrites its status. Pinning
+    it to ``running`` made finished engagements keep a stale running badge in
+    the task center and session detail. It should project completed once every
+    Host run has reached a terminal state.
+    """
+    if not host_runs:
+        return "running"
+    terminal_statuses = {"succeeded", "failed", "cancelled"}
+    statuses: set[str] = set()
+    for run in host_runs:
+        status = getattr(run, "status", None)
+        if isinstance(status, str):
+            statuses.add(status)
+        else:
+            statuses.add(str(getattr(status, "value", None) or ""))
+    return "completed" if statuses <= terminal_statuses else "running"
+
+
 def _derived_tasks(
     *,
     engagement_id: str,
@@ -1877,7 +1899,7 @@ def _derived_tasks(
             agent_role="supervisor",
             title="Supervisor runtime orchestration",
             objective="Track the two-stage engagement, route worker tasks, maintain user decision points, and keep context bounded.",
-            status="running",
+            status=_derive_supervisor_root_status(host_runs),
             phase=current_phase,
             worker_kind="supervisor",
             session_id=root_session_id,
