@@ -455,6 +455,7 @@ __all__ = [
     '_host_stage_pending_gates',
     '_host_stage_phase',
     '_host_stage_refs_from_events',
+    '_derive_web_existence_refs_from_tool_evidence',
     '_host_stage_repair_actions',
     '_host_stage_requires_explicit_runtime_start',
     '_host_stage_resume_plan_refs',
@@ -6907,6 +6908,39 @@ def _host_stage_refs_from_events(
                 refs.extend(_strings_from_any(task.get(key)))
                 refs.extend(_strings_from_any(task_metadata.get(key)))
     return _dedupe_preserve_order(refs)
+
+def _derive_web_existence_refs_from_tool_evidence(
+    events: tuple[AgentEvent, ...],
+    run_id: str,
+) -> tuple[str, ...]:
+    """Deterministically derive web_existence_refs from bounded HTTP tool evidence.
+
+    The web_existence_validation contract requires a web_existence_ref even for
+    302/401/403 (the channel exists behind an authentication wall). The model
+    does not always emit that structured field, so fall back to the tool
+    evidence itself: any bounded HTTP probe that received an application answer
+    (2xx/3xx/401/403) proves the URL/channel exists. A 404/410 alone is negative
+    evidence and must not produce an existence ref.
+    """
+    refs: list[str] = []
+    allowed_run_ids = {None, "", run_id}
+    for event in events:
+        if event.run_id not in allowed_run_ids:
+            continue
+        if event.event_type != "agent_runtime.tool_call_completed":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        tool_id = str(payload.get("tool_id") or "")
+        if tool_id not in {"curl_http_probe", "httpx", "ffuf_content_discovery"}:
+            continue
+        summary = str(payload.get("summary") or "")
+        # curl/httpx: "HTTP/1.1 302 Found"; ffuf: "brute [Status: 200, ...]".
+        statuses = re.findall(r"(?:HTTP/\d(?:\.\d)?\s+|Status:\s*)(\d{3})", summary)
+        for code in statuses:
+            if code not in {"404", "410"}:
+                refs.append(f"web_existence:{event.event_id}:{tool_id}:{code}")
+    return _dedupe_preserve_order(refs)
+
 
 def _host_stage_latest_node_execution(events: tuple[AgentEvent, ...]) -> tuple[str, str]:
     latest_node_id = ""

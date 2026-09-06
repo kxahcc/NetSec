@@ -7457,7 +7457,10 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
     service_finding_refs = _host_stage_service_refs(host_run, events)
     hypothesis_refs = _host_stage_hypothesis_refs(host_run, events)
     work_order_refs = _host_stage_refs_from_events(events, run_id, ("work_order_refs", "attack_work_order_refs"))
-    web_existence_refs = _host_stage_refs_from_events(events, run_id, ("web_existence_refs",))
+    web_existence_refs = _dedupe_preserve_order((
+    *_host_stage_refs_from_events(events, run_id, ("web_existence_refs",)),
+    *_derive_web_existence_refs_from_tool_evidence(events, run_id),
+))
     web_access_refs = _host_stage_refs_from_events(events, run_id, ("web_access_refs",))
     l3_candidate_refs = _host_stage_l3_candidate_refs(events, run_id)
     poc_strategy_refs = _host_stage_refs_from_events(events, run_id, ("poc_strategy_refs", "poc_refs"))
@@ -12974,7 +12977,7 @@ def _evaluate_host_stage_node(
     context_summary = _host_stage_context_summary(stage_state)
     node = _host_stage_graph_node(node_id)
     node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
-    if node_id == "l1_service_recheck":
+    if node_id in {"host_context_bootstrap", "l1_service_recheck"}:
         try:
             bootstrap_host_session(
                 store=runtime.active_store,
