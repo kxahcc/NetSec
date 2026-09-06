@@ -6912,6 +6912,31 @@ def _host_stage_refs_from_events(
                 refs.extend(_strings_from_any(task_metadata.get(key)))
     return _dedupe_preserve_order(refs)
 
+def _append_web_existence_refs_from_tool_record(
+    record: dict[str, Any],
+    event_id: str,
+    refs: list[str],
+) -> None:
+    tool_id = str(record.get("tool_id") or "")
+    if tool_id not in {"curl_http_probe", "httpx", "httpx_probe", "ffuf_content_discovery"}:
+        return
+    summary = str(record.get("summary") or "")
+    if not summary:
+        return
+    if tool_id == "ffuf_content_discovery":
+        # ffuf emits one "[Status: NNN]" entry per discovered module. Keep each
+        # module a distinct ref so dedupe does not collapse them.
+        for name, code in re.findall(r"([A-Za-z0-9_./-]+)\s*\[Status:\s*(\d{3})", summary):
+            if code not in {"404", "410"}:
+                refs.append(f"web_existence:{event_id}:{tool_id}:{name}:{code}")
+    else:
+        # curl/httpx: "HTTP/1.1 302 Found" (or "HTTP/2 200").
+        statuses = re.findall(r"HTTP/\d(?:\.\d)?\s+(\d{3})", summary)
+        for code in statuses:
+            if code not in {"404", "410"}:
+                refs.append(f"web_existence:{event_id}:{tool_id}:{code}")
+
+
 def _derive_web_existence_refs_from_tool_evidence(
     events: tuple[AgentEvent, ...],
     run_id: str,
@@ -6924,31 +6949,28 @@ def _derive_web_existence_refs_from_tool_evidence(
     evidence itself: any bounded HTTP probe that received an application answer
     (2xx/3xx/401/403) proves the URL/channel exists. A 404/410 alone is negative
     evidence and must not produce an existence ref.
+
+    Evidence is read from both the transient ``tool_call_completed`` events and
+    the persistent ``tool_result_envelopes`` carried by tool-loop/worker-report
+    events. Reading only ``tool_call_completed`` made the fallback fire on the
+    repair retry but not the first state projection (the envelope had not been
+    replayed yet), causing web_existence_refs to flap between 0 and >100.
     """
     refs: list[str] = []
     allowed_run_ids = {None, "", run_id}
     for event in events:
         if event.run_id not in allowed_run_ids:
             continue
-        if event.event_type != "agent_runtime.tool_call_completed":
-            continue
         payload = event.payload if isinstance(event.payload, dict) else {}
-        tool_id = str(payload.get("tool_id") or "")
-        if tool_id not in {"curl_http_probe", "httpx", "ffuf_content_discovery"}:
-            continue
-        summary = str(payload.get("summary") or "")
-        if tool_id == "ffuf_content_discovery":
-            # ffuf emits one "[Status: NNN]" entry per discovered module. Keep
-            # each module a distinct ref so dedupe does not collapse them.
-            for name, code in re.findall(r"([A-Za-z0-9_./-]+)\s*\[Status:\s*(\d{3})", summary):
-                if code not in {"404", "410"}:
-                    refs.append(f"web_existence:{event.event_id}:{tool_id}:{name}:{code}")
-        else:
-            # curl/httpx: "HTTP/1.1 302 Found" (or "HTTP/2 200").
-            statuses = re.findall(r"HTTP/\d(?:\.\d)?\s+(\d{3})", summary)
-            for code in statuses:
-                if code not in {"404", "410"}:
-                    refs.append(f"web_existence:{event.event_id}:{tool_id}:{code}")
+        if event.event_type == "agent_runtime.tool_call_completed":
+            _append_web_existence_refs_from_tool_record(payload, event.event_id, refs)
+        for raw in payload.get("tool_result_envelopes") or ():
+            if isinstance(raw, dict):
+                _append_web_existence_refs_from_tool_record(raw, event.event_id, refs)
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        for raw in metadata.get("tool_result_envelopes") or ():
+            if isinstance(raw, dict):
+                _append_web_existence_refs_from_tool_record(raw, event.event_id, refs)
     return _dedupe_preserve_order(refs)
 
 
