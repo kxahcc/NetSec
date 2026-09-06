@@ -12745,7 +12745,7 @@ def _host_stage_report_recovery(
         next_action="Review report, recovery branches and Skill draft candidates in the Web console.",
         evidence_refs=stage_state.evidence_refs,
         artifact_refs=(f"report:{report_id}",),
-        metrics={**context_summary, "report_evidence_ref_count": len(report.evidence_refs)},
+        metrics={**context_summary, "report_evidence_ref_count": len(stage_state.evidence_refs)},
         metadata={"report_id": report_id, "report_sha256": report_sha256},
     )
 
