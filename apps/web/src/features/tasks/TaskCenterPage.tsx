@@ -582,8 +582,10 @@ function projectStatusLabel(
 function projectStatus(projectMissions: Mission[], engagement?: EngagementSummary): string {
   if (engagement) {
     const runningHostRuns = Number(engagement.metrics.running_host_run_count || 0);
+    const pausedHostRuns = Number(engagement.metrics.paused_host_run_count || 0);
     const completedHostRuns = Number(engagement.metrics.completed_host_run_count || 0);
     const totalHostRuns = Number(engagement.metrics.host_run_count || 0);
+    if (pausedHostRuns > 0) return "paused";
     if (runningHostRuns === 0 && completedHostRuns > 0 && totalHostRuns > 0) {
       if (projectMissions.some((mission) => mission.status === "running")) {
         return "completed";
