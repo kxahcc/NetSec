@@ -325,6 +325,65 @@ class HostRunScheduler:
             },
         )
 
+    def pause_host_run(
+        self,
+        engagement_id: str,
+        run_id: str,
+        *,
+        actor: str = "operator",
+        reason: str = "operator paused Host run",
+    ) -> HostRunRecord:
+        """Pause a running Host run (resumable, not terminal).
+
+        A paused run keeps its checkpoint, evidence and leaseable tasks intact;
+        the worker pool stops dispatching new claims but the run can be resumed
+        later. This is distinct from cancel_host_run, which is terminal.
+        """
+        record = self.store.get_host_run(engagement_id, run_id)
+        if record.status not in {HostRunStatus.RUNNING, HostRunStatus.QUEUED, HostRunStatus.PREPARED}:
+            return record
+        now = utc_now()
+        updated = record.model_copy(
+            update={
+                "status": HostRunStatus.PAUSED,
+                "last_message": f"Host Mission paused by {actor}: {reason}",
+                "updated_at": now,
+            }
+        )
+        return self.store.update_host_run(
+            updated,
+            actor=actor,
+            event_type="host_run.paused",
+            payload={"reason": reason, "previous_status": record.status.value},
+        )
+
+    def resume_host_run(
+        self,
+        engagement_id: str,
+        run_id: str,
+        *,
+        actor: str = "operator",
+        reason: str = "operator resumed Host run",
+    ) -> HostRunRecord:
+        """Resume a paused Host run back to running."""
+        record = self.store.get_host_run(engagement_id, run_id)
+        if record.status is not HostRunStatus.PAUSED:
+            return record
+        now = utc_now()
+        updated = record.model_copy(
+            update={
+                "status": HostRunStatus.RUNNING,
+                "last_message": f"Host Mission resumed by {actor}: {reason}",
+                "updated_at": now,
+            }
+        )
+        return self.store.update_host_run(
+            updated,
+            actor=actor,
+            event_type="host_run.resumed",
+            payload={"reason": reason, "previous_status": record.status.value},
+        )
+
     def complete_host_run(
         self,
         engagement_id: str,

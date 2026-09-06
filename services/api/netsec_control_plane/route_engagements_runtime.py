@@ -822,6 +822,12 @@ def register_engagement_agent_runtime_routes(
                 "reason": request.reason,
             },
         )
+        _sync_host_runs_with_pool_state(
+            engagement_id,
+            enabled=request.enabled,
+            actor_id=request.actor_id,
+            active_store=active_store,
+        )
         status = _runtime_worker_pool_status(engagement_id)
         return AgentRuntimeWorkerPoolUpdateResponse(**status.model_dump(), event=event)
     @app.post(

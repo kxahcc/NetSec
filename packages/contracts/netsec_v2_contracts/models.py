@@ -122,6 +122,7 @@ class HostRunStatus(StrEnum):
     PREPARED = "prepared"
     QUEUED = "queued"
     RUNNING = "running"
+    PAUSED = "paused"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELLED = "cancelled"

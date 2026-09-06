@@ -457,6 +457,7 @@ __all__ = [
     '_host_stage_refs_from_events',
     '_derive_web_existence_refs_from_tool_evidence',
     '_derive_signal_proof_refs',
+    '_sync_host_runs_with_pool_state',
     '_host_stage_repair_actions',
     '_host_stage_requires_explicit_runtime_start',
     '_host_stage_resume_plan_refs',
@@ -6972,6 +6973,54 @@ def _derive_signal_proof_refs(
         if fid:
             refs.append(fid)
     return _dedupe_preserve_order(refs)
+
+
+def _sync_host_runs_with_pool_state(
+    engagement_id: str,
+    *,
+    enabled: bool,
+    actor_id: str,
+    active_store: Any,
+) -> None:
+    """Keep Host run status aligned with the worker pool pause/resume state.
+
+    Pausing the worker pool must project running Host runs as ``paused`` (a
+    resumable state) instead of leaving them ``running``; resuming the pool
+    returns paused runs to ``running``. This is separate from cancel, which is
+    terminal and irreversible.
+    """
+    paused_status = "paused"
+    running_statuses = {"running", "queued", "prepared"}
+    for record in active_store.list_host_runs(engagement_id):
+        status = str(getattr(record, "status", "") or "")
+        if enabled and status == paused_status:
+            updated = record.model_copy(
+                update={
+                    "status": "running",
+                    "last_message": f"Host Mission resumed: {actor_id} resumed worker pool",
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            )
+            active_store.update_host_run(
+                updated,
+                actor=actor_id,
+                event_type="host_run.resumed",
+                payload={"reason": "worker pool resumed", "previous_status": status},
+            )
+        elif not enabled and status in running_statuses:
+            updated = record.model_copy(
+                update={
+                    "status": "paused",
+                    "last_message": f"Host Mission paused: {actor_id} paused worker pool",
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            )
+            active_store.update_host_run(
+                updated,
+                actor=actor_id,
+                event_type="host_run.paused",
+                payload={"reason": "worker pool paused", "previous_status": status},
+            )
 
 
 def _host_stage_latest_node_execution(events: tuple[AgentEvent, ...]) -> tuple[str, str]:
