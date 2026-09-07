@@ -53,13 +53,13 @@ def register_notifications_routes(
             # notifications / Outbox panel) get new rows only.
             seen: set[str] = set()
             while True:
-                now_mono = time.monotonic()
+                now_epoch = time.time()
                 for row in active_notification_outbox.list(limit=200):
                     try:
-                        enqueued = float(row.get("enqueued_at_monotonic") or 0)
+                        enqueued = float(row.get("enqueued_at_epoch") or 0)
                     except (TypeError, ValueError):
                         enqueued = 0.0
-                    if now_mono - enqueued > 60.0:
+                    if now_epoch - enqueued > 60.0:
                         continue
                     key = (
                         f"{row.get('enqueued_at_monotonic')}:{row.get('event_id') or ''}:"

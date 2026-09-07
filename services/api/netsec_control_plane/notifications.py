@@ -113,7 +113,7 @@ class NotificationOutbox:
     def recent(self, rule_id: str, event_type: str, *, window_seconds: int) -> tuple[dict[str, Any], ...]:
         if not self.path.exists():
             return ()
-        cutoff = time.monotonic() - window_seconds
+        cutoff = time.time() - window_seconds
         rows: list[dict[str, Any]] = []
         for line in self.path.read_text(encoding="utf-8").splitlines():
             try:
@@ -123,7 +123,7 @@ class NotificationOutbox:
             if (
                 row.get("rule_id") == rule_id
                 and row.get("event_type") == event_type
-                and float(row.get("enqueued_at_monotonic") or 0) >= cutoff
+                and float(row.get("enqueued_at_epoch") or 0) >= cutoff
             ):
                 rows.append(row)
         return tuple(rows)
@@ -167,6 +167,7 @@ def dispatch_notifications(
             "webhook_url": rule.webhook_url if rule.channel == "webhook" else "",
             "message": f"NetSec event {event_type} ({event.event_id})",
             "enqueued_at": datetime.now(timezone.utc).isoformat(),
+            "enqueued_at_epoch": time.time(),
             "enqueued_at_monotonic": time.monotonic(),
         }
         if not dry_run:
