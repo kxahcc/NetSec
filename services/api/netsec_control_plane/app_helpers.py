@@ -4168,9 +4168,14 @@ def _dedupe_terms(values: Iterable[str]) -> tuple[str, ...]:
         result.append(value)
     return tuple(result)
 
-def _total_llm_tokens_from_events(events: tuple[AgentEvent, ...]) -> int:
-    """Sum provider usage across model_call_completed events for one engagement."""
+def _llm_token_usage_from_events(events: tuple[AgentEvent, ...]) -> tuple[int, int]:
+    """Return (total_tokens, uncached_tokens) across model_call_completed events.
+
+    uncached_tokens = prompt_cache_miss + completion: the expensive portion that
+    cache hits do not reduce. This is the figure the budget must gate.
+    """
     total = 0
+    uncached = 0
     for event in events:
         if event.event_type != "agent_runtime.model_call_completed":
             continue
@@ -4183,10 +4188,12 @@ def _total_llm_tokens_from_events(events: tuple[AgentEvent, ...]) -> int:
             except (TypeError, ValueError):
                 return 0
 
-        total += _num(usage.get("prompt_tokens")) + _num(usage.get("completion_tokens"))
-        if not usage.get("prompt_tokens") and not usage.get("completion_tokens"):
-            total += _num(usage.get("prompt")) + _num(usage.get("completion"))
-    return total
+        prompt = _num(usage.get("prompt_tokens")) or _num(usage.get("prompt"))
+        completion = _num(usage.get("completion_tokens")) or _num(usage.get("completion"))
+        cache_miss = _num(usage.get("prompt_cache_miss_tokens")) or _num(usage.get("uncached_prompt_tokens"))
+        total += prompt + completion
+        uncached += cache_miss + completion
+    return total, uncached
 
 
 def _engagement_summary(
@@ -10289,6 +10296,7 @@ def _build_flow_state(
             if error:
                 discovery_warnings.append(f"{event.event_type}: {error}")
             break
+    total_llm_tokens, uncached_llm_tokens = _llm_token_usage_from_events(events)
     result = FlowStateResponse(
         engagement_id=engagement_id,
         current_phase=current_phase,
@@ -10314,7 +10322,8 @@ def _build_flow_state(
             "completed_host_run_count": len(succeeded_runs),
             "failed_host_run_count": len(failed_runs),
             "cancelled_host_run_count": len(cancelled_runs),
-            "total_llm_tokens": _total_llm_tokens_from_events(events),
+            "total_llm_tokens": total_llm_tokens,
+            "uncached_llm_tokens": uncached_llm_tokens,
             "model_provider_configured": model_configured,
             "model_provider": model_provider.provider if model_provider else "invalid",
             "model": model_provider.model if model_provider else "invalid",

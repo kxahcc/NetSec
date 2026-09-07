@@ -239,10 +239,11 @@ class AgentWorkerDaemonConfig:
     # embedded worker drain a batch races that state transition and can make a
     # later node look deferred before its real tool-loop result exists.
     max_tasks_per_engagement: int = 1
-    # Hard total LLM-token budget for one engagement (sum of all worker calls).
-    # When exceeded, the daemon stops submitting new workers for that
-    # engagement so a slow/verbose run cannot silently burn unbounded tokens.
-    max_total_tokens_per_engagement: int = 2_000_000
+    # Hard budget on UNCACHED tokens (prompt_cache_miss + completion) for one
+    # engagement. Cache-hit prompt tokens are cheap; the expensive part is the
+    # cache miss + completion, which must stay under 1M. When exceeded the
+    # daemon stops submitting new workers for that engagement.
+    max_uncached_tokens_per_engagement: int = 1_000_000
     # How many independent worker threads may claim tasks for one engagement
     # in a single poll.  Each thread uses its own HTTP client and its own
     # claim lease, so concurrent subagents/workers are safe; the authoritative
@@ -560,7 +561,7 @@ class AgentWorkerDaemon:
         global_running_host_runs: int = 0,
         own_running_host_runs: int = 0,
         structurally_finished: bool = False,
-        total_llm_tokens: int = 0,
+        uncached_llm_tokens: int = 0,
     ) -> list[Any]:
         """Claim and run tasks for one engagement without blocking on stragglers.
 
@@ -589,9 +590,9 @@ class AgentWorkerDaemon:
             bool(policy.get("paused", False)),
             now,
         )
-        if total_llm_tokens >= self.config.max_total_tokens_per_engagement:
+        if uncached_llm_tokens >= self.config.max_uncached_tokens_per_engagement:
             self._set_state(
-                last_error=f"{engagement_id}: total token budget exhausted ({total_llm_tokens} >= {self.config.max_total_tokens_per_engagement})",
+                last_error=f"{engagement_id}: uncached token budget exhausted ({uncached_llm_tokens} >= {self.config.max_uncached_tokens_per_engagement})",
                 last_error_at=utc_now_iso(),
             )
             return [], ()
@@ -877,7 +878,7 @@ class AgentWorkerDaemon:
                 global_running_host_runs=global_running_hosts,
                 own_running_host_runs=int((row.get("metrics") or {}).get("running_host_run_count") or 0),
                 structurally_finished=structurally_finished,
-                total_llm_tokens=int((row.get("metrics") or {}).get("total_llm_tokens") or 0),
+                uncached_llm_tokens=int((row.get("metrics") or {}).get("uncached_llm_tokens") or 0),
             )
             if any(
                 int(getattr(item, "completed_count", 0) or 0) > 0
