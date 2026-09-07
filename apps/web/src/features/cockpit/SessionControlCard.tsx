@@ -13,6 +13,7 @@ export function SessionControlCard({
   selectedRuntimeSession,
   focusTask,
   waitingForUser,
+  missionStatus,
   executionReady,
   operations,
   onPause,
@@ -23,6 +24,7 @@ export function SessionControlCard({
   selectedRuntimeSession: AgentRuntimeSession | null;
   focusTask: AgentRuntimeTask | null;
   waitingForUser: boolean;
+  missionStatus?: string;
   executionReady: boolean;
   operations: Set<string>;
   currentEngagementId: string;
@@ -35,11 +37,13 @@ export function SessionControlCard({
     session: selectedRuntimeSession,
     task: focusTask,
     waitingForUser,
+    missionStatus,
   });
   const capabilities = getSessionControlCapabilities(selectedRuntimeSession, operations);
   const hasLiveExecution = hasLiveTaskExecution(focusTask);
-  const canPause = executionReady && !waitingForUser && capabilities.canPause;
-  const canContinue = executionReady && !waitingForUser && !hasLiveExecution && capabilities.canContinue;
+  const displayPaused = sessionStatus === "paused";
+  const canPause = executionReady && !waitingForUser && !displayPaused && capabilities.canPause;
+  const canContinue = executionReady && !waitingForUser && !hasLiveExecution && (displayPaused || capabilities.canContinue);
   const canFork = capabilities.canFork;
 
   return (

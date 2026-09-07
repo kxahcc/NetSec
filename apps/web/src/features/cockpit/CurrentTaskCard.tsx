@@ -26,6 +26,7 @@ export function CurrentTaskCard({
   focusTask,
   events,
   waitingCount,
+  missionStatus,
   attentionSummary,
   onOpenWorkspace,
   onPrepareHandoff,
@@ -41,6 +42,7 @@ export function CurrentTaskCard({
   focusTask: AgentRuntimeTask | null;
   events: AgentEvent[];
   waitingCount: number;
+  missionStatus?: string;
   attentionSummary?: string;
   onOpenWorkspace: (workspace: string) => void;
   onPrepareHandoff?: (assetIds: string[]) => void;
@@ -55,6 +57,7 @@ export function CurrentTaskCard({
     task: focusTask,
     waitingForUser: waitingCount > 0,
     cockpitHasActiveLease: Boolean(cockpit?.focus_task?.has_active_lease),
+    missionStatus,
   });
   const terminalEventTypes = new Set(["report.generated", "stage1.summary", "host_run.completed"]);
   const activeEventTypes = new Set(["agent_runtime.task_created", "agent_runtime.task_leased", "agent_runtime.model_call_started", "agent_runtime.tool_call_started", "agent_runtime.host_stage_run_started"]);

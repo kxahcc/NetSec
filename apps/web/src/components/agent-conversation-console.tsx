@@ -249,6 +249,7 @@ export function AgentConversationConsole({
       ? L("generated.engagementCreatedWaitingForSession")
       : L("generated.newAuthorizedTest");
   const focusStatus = focusTask?.status || "";
+  const missionStatus = mission?.status || "";
   const waitingForUser =
     visibleActions.some((action) => ["proposed", "waiting_user"].includes(action.status)) ||
     visibleAgentActions.some(
@@ -318,6 +319,7 @@ export function AgentConversationConsole({
           cockpit={visibleCockpit}
           toolLoop={visibleToolLoop}
           events={visibleEvents}
+          missionStatus={missionStatus}
           advancedSlot={advancedSlot}
           planningStream={planningStream}
           onOpenWorkspace={onOpenWorkspace}
@@ -334,6 +336,7 @@ export function AgentConversationConsole({
           selectedRuntimeSession={focusSession}
           selectedRuntimeTask={visibleRuntimeTask}
           focusTask={focusTask}
+          missionStatus={missionStatus}
           currentSessionTitle={currentSessionTitle}
           runtime={visibleRuntime}
           flowState={flowState}

@@ -41,17 +41,25 @@ export function hasLiveTaskExecution(
  * root may remain `running` without owning a worker lease.  Neither means a
  * tool or model call is currently executing.  All product surfaces use this
  * projection so Cockpit, Task Center and the composer cannot disagree.
+ *
+ * `missionStatus` is the aggregate Mission state and is the product authority
+ * for paused/terminal states. A supervisor/root session legitimately stays
+ * `active` while its Mission is paused or while a sibling branch is still
+ * running, so the raw session status alone is not sufficient for the
+ * user-visible conversation state.
  */
 export function getSessionDisplayStatus({
   session,
   task,
   waitingForUser = false,
   cockpitHasActiveLease = false,
+  missionStatus = "",
 }: {
   session: AgentRuntimeSession | null;
   task: AgentRuntimeTask | null;
   waitingForUser?: boolean;
   cockpitHasActiveLease?: boolean;
+  missionStatus?: string;
 }): string {
   if (waitingForUser) return "waiting_user";
 
@@ -65,6 +73,15 @@ export function getSessionDisplayStatus({
     return taskStatus;
   }
   if (hasLiveTaskExecution(task, cockpitHasActiveLease)) return "running";
+
+  // A paused/terminal Mission must win over an idle supervisor/root session
+  // that otherwise projects as "ready".
+  if (["paused", "completed", "failed", "cancelled", "canceled", "waiting_user"].includes(missionStatus)) {
+    return missionStatus;
+  }
+  // A running Mission with an idle root session still reads "running".
+  if (missionStatus === "running") return "running";
+
   if (["ready", "queued", "leased", "running", "active"].includes(taskStatus) || sessionStatus === "active") {
     return "ready";
   }

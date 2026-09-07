@@ -36,6 +36,7 @@ export function AgentRightRail({
   selectedRuntimeSession,
   selectedRuntimeTask,
   focusTask,
+  missionStatus,
   currentSessionTitle,
   runtime,
   flowState,
@@ -71,6 +72,7 @@ export function AgentRightRail({
   selectedRuntimeSession: AgentRuntimeSession | null;
   selectedRuntimeTask: AgentRuntimeTask | null;
   focusTask: AgentRuntimeTask | null;
+  missionStatus?: string;
   currentSessionTitle: string;
   runtime: AgentRuntimeSnapshot | null;
   flowState: FlowStateResponse | null;
@@ -104,9 +106,14 @@ export function AgentRightRail({
   const pendingRepairs = agentActions.filter((action) =>
     ["awaiting_user", "ready_for_retry"].includes(action.status),
   );
+  const operatorGateRepairs = pendingRepairs.filter(
+    (action) =>
+      action.status === "awaiting_user" &&
+      String(action.suggested_profile_updates?.["runtime.blocker_category"] || "") === "operator_gate",
+  );
   const attentionSummary = pendingActions[0]
     ? actionRequestPresentation(pendingActions[0], L).description
-    : pendingRepairs[0]?.operator_action || "";
+    : operatorGateRepairs[0]?.operator_action || "";
   const activeCockpit =
     cockpit &&
     selectedRuntimeSession &&
@@ -194,6 +201,7 @@ export function AgentRightRail({
             focusTask={focusedTask}
             events={events}
             waitingCount={operatorQueueCount}
+            missionStatus={missionStatus}
             attentionSummary={attentionSummary}
             onOpenWorkspace={onOpenWorkspace}
             onPrepareHandoff={onPrepareHandoff}
@@ -218,6 +226,7 @@ export function AgentRightRail({
           selectedRuntimeSession={selectedRuntimeSession}
           focusTask={focusedTask}
           waitingForUser={hasOperatorGate}
+          missionStatus={missionStatus}
           executionReady={modelConfigured}
           operations={operations}
           currentEngagementId={currentEngagementId}

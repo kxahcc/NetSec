@@ -47,6 +47,7 @@ export function AgentConversation({
   cockpit,
   toolLoop,
   events,
+  missionStatus,
   advancedSlot,
   planningStream,
   onOpenWorkspace,
@@ -79,6 +80,7 @@ export function AgentConversation({
   cockpit: AgentRuntimeSessionCockpitResponse | null;
   toolLoop: AgentToolLoopHistoryResponse | null;
   events: AgentEvent[];
+  missionStatus?: string;
   advancedSlot?: ReactNode;
   planningStream?: { active: boolean; text: string };
   onOpenWorkspace: (workspace: string) => void;
@@ -192,6 +194,7 @@ export function AgentConversation({
             toolLoop={toolLoop}
             events={events}
             waitingForUser={waitingForUser}
+            missionStatus={missionStatus}
           />
         ) : null}
         {!restoringConversation && plan && !taskCreated ? (
