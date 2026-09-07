@@ -18,18 +18,29 @@ $progressEventTypes = @(
     "agent_runtime.tool_call_failed"
 )
 
-function Get-LastProgressEpoch {
+function Get-LatestProgressEpoch {
     try {
-        $events = Invoke-RestMethod -UseBasicParsing "$base/engagements/$EngagementId/events"
-        $last = $events.events | Where-Object { $progressEventTypes -contains $_.event_type } | Select-Object -Last 1
-        if ($null -eq $last) { return 0 }
-        return [DateTimeOffset]::Parse($last.created_at).ToUnixTimeSeconds()
+        $maxEpoch = 0
+        $cursor = $null
+        do {
+            $url = "$base/engagements/$EngagementId/events?limit=5000"
+            if ($cursor) { $url += "&after_event_id=$([uri]::EscapeDataString($cursor))" }
+            $resp = Invoke-RestMethod -UseBasicParsing $url
+            foreach ($e in $resp.events) {
+                if ($progressEventTypes -contains $e.event_type) {
+                    $ts = [DateTimeOffset]::Parse($e.created_at).ToUnixTimeSeconds()
+                    if ($ts -gt $maxEpoch) { $maxEpoch = $ts }
+                }
+            }
+            $cursor = $resp.next_cursor
+        } while ($resp.has_more)
+        return $maxEpoch
     } catch {
         return 0
     }
 }
 
-$lastProgress = Get-LastProgressEpoch
+$lastProgress = Get-LatestProgressEpoch
 if ($lastProgress -eq 0) { $lastProgress = [DateTimeOffset]::Now.ToUnixTimeSeconds() }
 
 while ($true) {
@@ -39,18 +50,15 @@ while ($true) {
     Write-Host ("[{0}] idle={1}s" -f (Get-Date -Format HH:mm:ss), $idle)
 
     if ($idle -ge $NoProgressSeconds) {
-        Write-Host "NO-PROGRESS threshold reached; stopping engagement $EngagementId"
-        $poolBody = @{ actor_id="operator"; enabled=$false; paused=$true; notes="watchdog no-progress"; reason="watchdog stop" } | ConvertTo-Json
+        Write-Host "NO-PROGRESS threshold reached; pausing engagement $EngagementId (resumable)"
+        # Pause only (resumable). Never cancel tasks: a benign watchdog stop must
+        # not destroy the run-agent / node tasks, otherwise resume is broken.
+        # Host run follows the worker pool via _sync_host_runs_with_pool_state.
+        $poolBody = @{ actor_id="operator"; enabled=$false; paused=$true; notes="watchdog no-progress pause"; reason="watchdog pause (resumable)" } | ConvertTo-Json
         try { Invoke-RestMethod -UseBasicParsing -Method Put -Uri "$base/engagements/$EngagementId/agent-runtime/worker-pool" -ContentType "application/json" -Body $poolBody | Out-Null } catch {}
-        $rt = Invoke-RestMethod -UseBasicParsing "$base/engagements/$EngagementId/agent-runtime"
-        $tasks = $rt.tasks | Where-Object { $_.lease.status -eq "active" -or $_.status -notin @("completed","failed","cancelled") }
-        foreach ($t in $tasks) {
-            $body = @{ actor_id="operator"; reason="watchdog no-progress"; metadata=@{watchdog_stop=$true} } | ConvertTo-Json
-            try { Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$base/engagements/$EngagementId/agent-runtime/tasks/$($t.task_id):cancel" -ContentType "application/json" -Body $body | Out-Null } catch {}
-        }
         exit 2
     }
 
-    $latest = Get-LastProgressEpoch
+    $latest = Get-LatestProgressEpoch
     if ($latest -gt $lastProgress) { $lastProgress = $latest }
 }
