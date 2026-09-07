@@ -479,6 +479,7 @@ def build_mission_control_projection(
             update={"status": _aggregate_mission_graph_status(tuple(graph_runs_by_mission[item.mission_id]))}
         )
         if item.mission_id in graph_runs_by_mission
+        and item.mission_type is not MissionType.HOST_PENTEST
         and item.status != MissionStatus.WAITING_USER
         else item
         for item in missions
@@ -917,6 +918,10 @@ def _host_mission_status(host_run: Any, sessions: tuple[AgentRuntimeSession, ...
         return MissionStatus.FAILED
     if run_status == "cancelled":
         return MissionStatus.CANCELLED
+    if run_status == "paused":
+        return MissionStatus.PAUSED
+    if run_status in {"prepared", "queued"}:
+        return MissionStatus.PLANNED
     return _mission_status_from_sessions(sessions)
 
 
