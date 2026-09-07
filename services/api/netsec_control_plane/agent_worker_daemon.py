@@ -998,7 +998,7 @@ class AgentWorkerDaemon:
         are never retried automatically.
         """
 
-        rows = [item for item in tasks if isinstance(item, dict)] if isinstance(tasks, list) else []
+        rows = [item for item in tasks if isinstance(item, dict)] if isinstance(tasks, (list, tuple)) else []
         if not rows:
             return
         retry_eligible = (

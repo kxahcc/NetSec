@@ -223,6 +223,30 @@ def test_daemon_promotes_worker_stopped_deferral_to_ready() -> None:
     assert payload["metadata"]["worker_stopped_promoted_to_ready"] is True
 
 
+def test_daemon_promotes_worker_stopped_deferral_from_tuple() -> None:
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
+    client = _RecordingClient()
+    daemon._auto_retry_repairable_tasks(
+        client,
+        engagement_id="eng-lab",
+        tasks=(
+            {
+                "task_id": "task.stopped",
+                "status": "deferred",
+                "attempt": 4,
+                "blockers": ("worker_stopped",),
+                "metadata": {"interrupt_reason": "worker_stopped"},
+            },
+        ),
+    )
+    assert len(client.posts) == 1
+    path, payload = client.posts[0]
+    assert path.endswith("/agent-runtime/tasks/task.stopped:update")
+    assert payload["status"] == "ready"
+
+
 def test_daemon_finalizes_deferred_chain_when_attempt_cap_reached() -> None:
     from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 
