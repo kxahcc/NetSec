@@ -242,7 +242,15 @@ export function AgentConversationConsole({
       ? L("generated.engagementCreatedWaitingForSession")
       : L("generated.newAuthorizedTest");
   const focusStatus = focusTask?.status || "";
-  const waitingForUser = operatorQueueCount > 0 || ["awaiting_user", "paused"].includes(focusStatus);
+  const waitingForUser =
+    visibleActions.some((action) => ["proposed", "waiting_user"].includes(action.status)) ||
+    visibleAgentActions.some(
+      (action) =>
+        action.status === "awaiting_user" &&
+        String(action.suggested_profile_updates?.["runtime.blocker_category"] || "") === "operator_gate",
+    ) ||
+    planGateCount > 0 ||
+    ["awaiting_user", "paused"].includes(focusStatus);
   // A supervisor session stays `active` while it is available for another
   // operator turn.  That is a conversation lifecycle state, not proof that a
   // worker is executing.  The composer only becomes a stop control while the
