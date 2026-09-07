@@ -1724,6 +1724,24 @@ def _initial_messages_user_payload(
         "task_id": task.get("task_id"),
         "worker_kind": task.get("worker_kind"),
         "objective": task.get("objective") or envelope.get("objective"),
+        "efficiency_contract": {
+            "batch_tool_calls": (
+                "Batch 3-8 INDEPENDENT tool calls in ONE model response per turn "
+                "(all curl request pairs, all resource_reads, all cve/knowledge checks "
+                "you can decide now). Never emit one probe and wait: each extra model "
+                "turn re-sends the whole transcript and is pure cost/cache-miss."
+            ),
+            "no_re_read": (
+                "Never re-read an artifact/tool envelope you already read this node; "
+                "its content is in the observation context. A resource_read that says "
+                "'already read multiple times' means move on, do not retry."
+            ),
+            "no_re_search": (
+                "Use the exposed direct tool names directly. tool_search/tool_detail are "
+                "only for the long tail of unexposed tools; never re-query the catalog "
+                "for a tool already listed in the tool schema."
+            ),
+        },
         "node": {
             "node_id": envelope.get("node_id"),
             "node_title": envelope.get("node_title"),

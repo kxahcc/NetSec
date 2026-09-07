@@ -2816,6 +2816,11 @@ class _TaskToolRuntime(
         self._consumed_tool_gate_fingerprints: set[str] = set()
         self._artifact_read_counts: dict[str, int] = {}
         self._resource_reads_used = 0
+        # The control-plane tool catalog is immutable for the lifetime of a
+        # single claim; caching it prevents the model from re-POSTing
+        # /agent-tools:inspect on every tool_search/tool_detail round (a large
+        # fraction of the observed 513 model calls).
+        self._tool_inspect_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
         self._shared_lock = threading.RLock()
         self.knowledge_retrieval_guard = self._initial_knowledge_retrieval_guard()
         self._persist_knowledge_retrieval_guard()

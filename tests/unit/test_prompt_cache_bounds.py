@@ -69,3 +69,18 @@ def test_bounded_assistant_preserves_final_contract_without_tool_calls() -> None
     contract = '{"status":"completed","evidence_refs":["ev_1","ev_2"],"summary":"' + "z" * 2000 + '"}'
     message = {"role": "assistant", "content": contract}
     assert _bounded_assistant_message(message)["content"] == contract
+
+
+def test_initial_messages_include_efficiency_contract() -> None:
+    from netsec_control_plane.runner_helpers import _initial_messages
+    import json as _json
+    messages = _initial_messages(
+        envelope={"system_prompt": "test", "node_phase": "l3_safe_validation"},
+        task={"task_id": "task.web", "worker_kind": "safe_validation", "metadata": {}},
+    )
+    payload = _json.loads(messages[1]["content"])
+    contract = payload.get("efficiency_contract") or {}
+    assert "batch_tool_calls" in contract
+    assert "no_re_read" in contract
+    assert "no_re_search" in contract
+    assert "3-8" in contract["batch_tool_calls"]

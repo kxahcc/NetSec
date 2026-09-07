@@ -846,19 +846,36 @@ class _KnowledgeToolMixin:
         )
 
 class _ToolInspectionMixin:
-    def _inspect_control_plane_tools(self, tool_id: str, arguments: dict[str, Any]) -> Any | None:
-        agent_role = str(self.task.get("agent_role") or "supervisor")
-        if agent_role not in {"supervisor", "web_asset_intelligence", "host_pentest", "subagent"}:
-            agent_role = "supervisor"
+    def _fetch_tool_catalog(
+        self,
+        *,
+        agent_role: str,
+        current_phase: str,
+        include_hidden: bool,
+        include_unregistered: bool,
+        max_tools: int,
+        tool_id: str,
+    ) -> dict[str, Any] | None:
+        """Fetch and cache the control-plane tool catalog for one claim.
+
+        The authoritative catalog is immutable for the lifetime of a single
+        worker claim; a fan-out/validation model that calls tool_search or
+        tool_detail several times must not re-POST the same 300-tool payload,
+        which is a pure latency/token-waste round-trip on every turn.
+        """
+        cache_key = (agent_role, current_phase, include_hidden, include_unregistered, max_tools)
+        cached = self._tool_inspect_cache.get(cache_key)
+        if cached is not None:
+            return cached
         try:
             catalog = self.client.post_json(
                 "/agent-tools:inspect",
                 {
                     "agent_role": agent_role,
-                    "current_phase": str(self.envelope.get("node_phase") or self.task.get("phase") or ""),
-                    "max_tools": 300,
-                    "include_hidden": False,
-                    "include_unregistered": True,
+                    "current_phase": current_phase,
+                    "max_tools": max_tools,
+                    "include_hidden": include_hidden,
+                    "include_unregistered": include_unregistered,
                 },
             )
         except Exception as exc:  # noqa: BLE001 - local registry remains a fallback.
@@ -866,6 +883,26 @@ class _ToolInspectionMixin:
                 "agent_worker_control_plane_tool_catalog_failed",
                 {"tool_id": tool_id, "error_type": type(exc).__name__, "error": str(exc)[:500]},
             )
+            return None
+        if isinstance(catalog, dict):
+            self._tool_inspect_cache[cache_key] = catalog
+            return catalog
+        return None
+
+    def _inspect_control_plane_tools(self, tool_id: str, arguments: dict[str, Any]) -> Any | None:
+        agent_role = str(self.task.get("agent_role") or "supervisor")
+        if agent_role not in {"supervisor", "web_asset_intelligence", "host_pentest", "subagent"}:
+            agent_role = "supervisor"
+        current_phase = str(self.envelope.get("node_phase") or self.task.get("phase") or "")
+        catalog = self._fetch_tool_catalog(
+            agent_role=agent_role,
+            current_phase=current_phase,
+            include_hidden=False,
+            include_unregistered=True,
+            max_tools=300,
+            tool_id=tool_id,
+        )
+        if catalog is None:
             return None
 
         candidates: list[dict[str, Any]] = []
@@ -895,17 +932,15 @@ class _ToolInspectionMixin:
                 # The tool may exist in the registry while being phase/role
                 # gated. Tell the model that instead of a misleading "not
                 # found" so it can plan the right phase or request access.
-                try:
-                    full_catalog = self.client.post_json(
-                        "/agent-tools:inspect",
-                        {
-                            "agent_role": agent_role,
-                            "current_phase": "",
-                            "max_tools": 120,
-                            "include_hidden": True,
-                            "include_unregistered": False,
-                        },
-                    )
+                full_catalog = self._fetch_tool_catalog(
+                    agent_role=agent_role,
+                    current_phase="",
+                    include_hidden=True,
+                    include_unregistered=False,
+                    max_tools=120,
+                    tool_id=tool_id,
+                )
+                if full_catalog is not None:
                     full_candidates: list[dict[str, Any]] = []
                     for key in ("callable_tools", "gated_tools", "unavailable_tools"):
                         rows = full_catalog.get(key) if isinstance(full_catalog.get(key), list) else []
@@ -937,8 +972,6 @@ class _ToolInspectionMixin:
                             ),
                         }
                         status = "success"
-                except Exception:  # noqa: BLE001 - fallback must never break tool_detail
-                    pass
             status = "success" if matched is not None else "invalid_arguments"
             payload = {
                 "type": "tool_detail_result",
