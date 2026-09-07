@@ -49,3 +49,8 @@ __pycache__/
 apps/web/node_modules/
 apps/web/dist/
 requirements-dev.txt
+
+# runtime watchdog logs (not committed)
+/watchdog_*.log
+/watchdog_*.err
+
