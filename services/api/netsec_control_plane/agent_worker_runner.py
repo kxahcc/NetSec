@@ -1935,18 +1935,18 @@ def _run_claimed_task_impl(
                 )
                 for raw_call in tool_calls
             )
-            final_status = "failed"
+            final_status = "ready"
             final_summary = _localized(
                 envelope,
-                "模型返回的工具批次超过了该角色的单任务工具调用预算。",
-                "The model returned a tool batch that exceeded the role's remaining per-task tool-call budget.",
+                "工具调用预算用尽；转入只输出最终契约的收尾段，交付已积累的观察与裁决。",
+                "Tool-call budget exhausted; switching to a final-contract-only segment to deliver accumulated observations and verdicts.",
             )
             final_next_action = _localized(
                 envelope,
-                "将下一步缩小为预算内的最少工具调用，或明确提高工具预算。",
-                "Retry with a narrower next action or explicitly raise the role's tool-call budget.",
+                "下一段禁用工具，只输出节点输出契约。",
+                "The next segment disables tools and only emits the node output contract.",
             )
-            final_blocker = "tool_call_budget_exceeded"
+            final_blocker = "tool_call_budget_exhausted_force_final"
             _post_tool_loop_turn(
                 client,
                 config,
@@ -1962,11 +1962,8 @@ def _run_claimed_task_impl(
                 status=final_status,
                 summary=final_summary,
                 next_action=final_next_action,
-                failure_attribution={
-                    "category": "tool_budget_exhausted",
-                    "blockers": (final_blocker,),
-                },
-                repair_actions=("narrow_tool_batch_or_raise_tool_budget",),
+                failure_attribution={},
+                repair_actions=(),
                 update_task=True,
                 release_lease=True,
                 metadata={
@@ -1979,6 +1976,7 @@ def _run_claimed_task_impl(
                     "requested_tool_calls": len(tool_calls),
                     "remaining_tool_calls": remaining_tool_calls,
                     "tool_batch_executed": False,
+                    "tool_budget_exhausted_force_final": True,
                 },
             )
             break
