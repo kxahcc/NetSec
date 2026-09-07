@@ -7206,7 +7206,7 @@ def _derive_command_refs_from_signals(
 def _derive_poc_and_deep_refs_from_signals(
     events: tuple[AgentEvent, ...],
     run_id: str,
-) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     """Derive poc_strategy_refs and L4/L5 refs from deterministic signals.
 
     poc_strategy_selection requires poc_strategy_refs to advance to the
@@ -7220,6 +7220,7 @@ def _derive_poc_and_deep_refs_from_signals(
     """
     from .evidence_signals import collect_signal_findings
 
+    _command_signals = {"command_injection", "cmdi", "rce", "exec"}
     poc_refs: list[str] = []
     command_refs: list[str] = []
     l4_refs: list[str] = []
@@ -7235,14 +7236,18 @@ def _derive_poc_and_deep_refs_from_signals(
         if not refs:
             continue
         poc_refs.extend(refs)
-        if signal in {"command_injection", "cmdi", "rce", "exec"}:
+        # Every deterministically confirmed finding carries target-bound impact
+        # proof (readback/persistence/state change), so it seeds L5 impact refs
+        # even when the model does not emit the structured field.
+        l5_refs.extend(refs)
+        if signal in _command_signals:
             command_refs.extend(refs)
             l4_refs.extend(refs)
-            l5_refs.extend(refs)
     return (
         _dedupe_preserve_order(poc_refs),
         _dedupe_preserve_order(command_refs),
-        _dedupe_preserve_order((*l4_refs, *l5_refs)),
+        _dedupe_preserve_order(l4_refs),
+        _dedupe_preserve_order(l5_refs),
     )
 
 

@@ -32,7 +32,8 @@ def _ev(envelopes):
 
 def test_command_signal_feeds_poc_and_deep_refs():
     events = (_ev([_env("uid=33(www-data) gid=33(www-data)", "curl http://x/commandi/?ip=127.0.0.1")]),)
-    poc, command, deep = _derive_poc_and_deep_refs_from_signals(events, "run-1")
+    poc, command, l4, l5 = _derive_poc_and_deep_refs_from_signals(events, "run-1")
     assert len(poc) >= 1
     assert len(command) >= 1
-    assert len(deep) >= 1
+    assert len(l4) >= 1
+    assert len(l5) >= 1

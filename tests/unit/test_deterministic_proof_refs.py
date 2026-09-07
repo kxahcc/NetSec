@@ -9,6 +9,7 @@ for sub in ("packages/contracts", "services/agent-framework", "services/web-inte
     sys.path.insert(0, str(ROOT / sub))
 
 from netsec_control_plane.app_helpers import (  # noqa: E402
+    _derive_poc_and_deep_refs_from_signals,
     _derive_signal_proof_refs,
     _derive_web_access_refs_from_tool_evidence,
     _derive_web_existence_refs_from_tool_evidence,
@@ -94,3 +95,11 @@ def test_derive_candidate_findings_from_web_surface_is_generic():
     assert "security_misconfiguration" in cats
     # Generic derivation must not embed target-specific module names.
     assert not any("dvwa" in f.title.lower() for f in findings)
+
+def test_l5_impact_refs_derive_from_all_confirmed_signals():
+    # A non-command signal (sqli row readback) must seed L5 impact refs,
+    # not only command-injection signals.
+    events = (_envelope_ev("e1", [_sqli_env()]),)
+    _poc, command, l4, l5 = _derive_poc_and_deep_refs_from_signals(events, "run-1")
+    assert l5
+    assert not command
