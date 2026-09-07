@@ -506,7 +506,8 @@ def _node_output_contract_base() -> dict[str, Any]:
             "batch_independent_probes": (
                 "Execute independent probes in the SAME tool batch (3-8 calls per model turn): all curl "
                 "request pairs, all resource_reads, all cve_lookup/knowledge checks you can decide now. "
-                "Do not serialize one tool per turn - each extra turn costs a full model round-trip."
+                "Do not serialize one tool per turn - each extra turn costs a full model round-trip and burns "
+                "budget. Aim to finish the whole node in at most 3 turns unless a tool result genuinely blocks you."
             ),
             "conclude_from_accumulated_observations": (
                 "If the observations already answer every channel/verdict, do NOT keep probing: emit the "
@@ -4224,13 +4225,13 @@ def _host_stage_turn_cap(host_stage_node: str, default_cap: int) -> int:
         "web_attack_channel_review": 4,
         "l1_service_recheck": 6,
         "l2_hypothesis_generation": 8,
-        "web_existence_validation": 8,
+        "web_existence_validation": 5,
         "l3_safe_validation": 10,
         # web_access must fit: login-handling chain + per-channel deep probes
         # (sqlmap/ffuf/browser) + verdicts. 10 was exhausted by the auth chain
         # alone, leaving injection channels unprobed before the contract was
         # emitted.
-        "web_access_validation": 16,
+        "web_access_validation": 10,
         "host_evidence_judge": 6,
         "host_repair_reflection": 6,
         "host_report_recovery": 6,
