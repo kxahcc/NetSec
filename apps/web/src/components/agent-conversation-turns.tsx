@@ -1138,7 +1138,7 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
                 ? "generated.autoRetrying"
               : turn.status === "completed"
                 ? "generated.repairSuggestions"
-              : turn.status === "deferred" || turn.status === "waiting_user" || turn.status === "blocked"
+              : turn.status === "deferred" || turn.status === "waiting_user" || turn.status === "blocked" || turn.status === "failed"
                 ? "generated.autoRetrying"
                 : "generated.repairRequired",
           )
