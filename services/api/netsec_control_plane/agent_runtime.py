@@ -2339,7 +2339,9 @@ def _sessions_from_tasks(
         effective_tasks = tuple(task for task in session_tasks if task.task_id not in retry_superseded_task_ids)
         statuses = {task.status for task in (effective_tasks or session_tasks)}
         session_paused = _session_is_explicitly_paused(events, session_id)
-        if session_paused:
+        host_run = next((r for r in host_runs if str(r.run_id) == str(root_task.host_run_id)), None) if root_task.host_run_id else None
+        host_run_paused = host_run is not None and str(getattr(getattr(host_run, "status", None), "value", "")) == "paused"
+        if session_paused or host_run_paused:
             status: Literal["planned", "active", "paused", "completed", "failed"] = "paused"
         elif "running" in statuses or "ready" in statuses:
             status: Literal["planned", "active", "paused", "completed", "failed"] = "active"
