@@ -2343,8 +2343,13 @@ def _sessions_from_tasks(
             status: Literal["planned", "active", "paused", "completed", "failed"] = "paused"
         elif "running" in statuses or "ready" in statuses:
             status: Literal["planned", "active", "paused", "completed", "failed"] = "active"
-        elif "waiting_user" in statuses or "waiting_agent" in statuses or "deferred" in statuses or "blocked" in statuses:
+        elif "waiting_user" in statuses or "waiting_agent" in statuses:
             status = "paused"
+        elif "deferred" in statuses or "blocked" in statuses:
+            # deferred/blocked are transient auto-resolvable worker states,
+            # not an operator pause; keep the session "active" so the mission
+            # does not flicker to "paused" while workers are still advancing.
+            status = "active"
         elif statuses and statuses <= {"completed"}:
             status = "completed"
         elif "failed" in statuses:
