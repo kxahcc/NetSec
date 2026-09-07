@@ -9974,6 +9974,9 @@ def _build_flow_state(
     running_runs = tuple(run for run in host_runs if run.status.value == "running")
     paused_runs = tuple(run for run in host_runs if run.status.value == "paused")
     completed_runs = tuple(run for run in host_runs if run.status.value in {"succeeded", "failed", "cancelled"})
+    succeeded_runs = tuple(run for run in host_runs if run.status.value == "succeeded")
+    failed_runs = tuple(run for run in host_runs if run.status.value == "failed")
+    cancelled_runs = tuple(run for run in host_runs if run.status.value == "cancelled")
     candidate_findings = assessment.candidate_findings if assessment else ()
     evidence_refs = assessment.evidence_refs if assessment else ()
     model_configured = bool(model_provider.configured) if model_provider else False
@@ -10082,7 +10085,9 @@ def _build_flow_state(
             "prepared_host_run_count": len(prepared_runs),
             "running_host_run_count": len(running_runs),
             "paused_host_run_count": len(paused_runs),
-            "completed_host_run_count": len(completed_runs),
+            "completed_host_run_count": len(succeeded_runs),
+            "failed_host_run_count": len(failed_runs),
+            "cancelled_host_run_count": len(cancelled_runs),
             "model_provider_configured": model_configured,
             "model_provider": model_provider.provider if model_provider else "invalid",
             "model": model_provider.model if model_provider else "invalid",

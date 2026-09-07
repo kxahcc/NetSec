@@ -584,7 +584,11 @@ function projectStatus(projectMissions: Mission[], engagement?: EngagementSummar
     const runningHostRuns = Number(engagement.metrics.running_host_run_count || 0);
     const pausedHostRuns = Number(engagement.metrics.paused_host_run_count || 0);
     const completedHostRuns = Number(engagement.metrics.completed_host_run_count || 0);
+    const failedHostRuns = Number(engagement.metrics.failed_host_run_count || 0);
+    const cancelledHostRuns = Number(engagement.metrics.cancelled_host_run_count || 0);
     const totalHostRuns = Number(engagement.metrics.host_run_count || 0);
+    if (cancelledHostRuns > 0 && runningHostRuns === 0) return "cancelled";
+    if (failedHostRuns > 0 && runningHostRuns === 0) return "failed";
     if (pausedHostRuns > 0) return "paused";
     if (runningHostRuns === 0 && completedHostRuns > 0 && totalHostRuns > 0) {
       if (projectMissions.some((mission) => mission.status === "running")) {
