@@ -12,11 +12,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowl
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore  # noqa: E402
+from netsec_control_plane.app_helpers import _sync_host_runs_with_pool_state  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     AssetStatus,
     AssetType,
     ContractViolation,
     HostRunRecord,
+    HostRunStatus,
     LayeredQuotas,
     PentestHandoff,
     PentestTarget,
@@ -134,3 +136,35 @@ def test_store_records_host_runs_and_append_only_events() -> None:
     assert store.get_host_run(engagement_id, "host-store-1").handoff.handoff_id == "handoff-store-1"
     assert [run.run_id for run in store.list_host_runs(engagement_id)] == ["host-store-1"]
     assert store.list_events(engagement_id)[-1].event_type == "host_run.prepared"
+def test_sync_host_runs_with_pool_state_pauses_and_resumes_running_run() -> None:
+    store, engagement_id, asset_id = populated_store()
+    store.approve_assets(engagement_id, (asset_id,), actor_id="operator")
+    record = store.get_engagement(engagement_id)
+    handoff = PentestHandoff(
+        handoff_id="handoff-pool-sync-1",
+        source_package_id="pkg-pool-sync-1",
+        target=PentestTarget(asset_id=asset_id, host="www.example.test"),
+        approved_asset_ids=(asset_id,),
+        scope_snapshot=record.scope_snapshot,
+        run_isolation=RunIsolation(
+            run_namespace="host-pool-sync-1",
+            evidence_namespace="evidence-pool-sync-1",
+            approval_queue_id="approval-pool-sync-1",
+        ),
+    )
+    host_run = store.create_host_run(
+        HostRunRecord(run_id="host-pool-sync-1", engagement_id=engagement_id, handoff=handoff),
+        actor="operator",
+    )
+    running = store.update_host_run(
+        host_run.model_copy(update={"status": HostRunStatus.RUNNING, "execution_requested": True}),
+        actor="operator",
+    )
+    assert running.status is HostRunStatus.RUNNING
+
+    _sync_host_runs_with_pool_state(engagement_id, paused=True, actor_id="operator", active_store=store)
+    assert store.get_host_run(engagement_id, "host-pool-sync-1").status is HostRunStatus.PAUSED
+
+    _sync_host_runs_with_pool_state(engagement_id, paused=False, actor_id="operator", active_store=store)
+    assert store.get_host_run(engagement_id, "host-pool-sync-1").status is HostRunStatus.RUNNING
+

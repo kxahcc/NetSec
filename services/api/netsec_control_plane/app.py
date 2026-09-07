@@ -8348,6 +8348,12 @@ def _apply_session_worker_pool_control(
             },
         )
     )
+    _sync_host_runs_with_pool_state(
+        engagement_id,
+        paused=(control == "pause"),
+        actor_id=actor_id,
+        active_store=active_store,
+    )
     return _runtime_worker_pool_status(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store)
 
 

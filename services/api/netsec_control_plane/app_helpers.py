@@ -7073,7 +7073,7 @@ def _derive_signal_proof_refs(
 def _sync_host_runs_with_pool_state(
     engagement_id: str,
     *,
-    enabled: bool,
+    paused: bool,
     actor_id: str,
     active_store: Any,
 ) -> None:
@@ -7088,7 +7088,7 @@ def _sync_host_runs_with_pool_state(
     running_statuses = {"running", "queued", "prepared"}
     for record in active_store.list_host_runs(engagement_id):
         status = str(getattr(record, "status", "") or "")
-        if enabled and status == paused_status:
+        if not paused and status == paused_status:
             updated = record.model_copy(
                 update={
                     "status": HostRunStatus.RUNNING,
@@ -7102,7 +7102,7 @@ def _sync_host_runs_with_pool_state(
                 event_type="host_run.resumed",
                 payload={"reason": "worker pool resumed", "previous_status": status},
             )
-        elif not enabled and status in running_statuses:
+        elif paused and status in running_statuses:
             updated = record.model_copy(
                 update={
                     "status": HostRunStatus.PAUSED,

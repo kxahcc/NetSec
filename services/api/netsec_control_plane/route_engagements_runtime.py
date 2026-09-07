@@ -824,7 +824,7 @@ def register_engagement_agent_runtime_routes(
         )
         _sync_host_runs_with_pool_state(
             engagement_id,
-            enabled=request.enabled,
+            paused=policy.paused,
             actor_id=request.actor_id,
             active_store=active_store,
         )

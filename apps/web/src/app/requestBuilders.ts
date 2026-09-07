@@ -512,7 +512,12 @@ export function buildRuntimeSessionControlRequest({
           : "operator forked runtime session from Web console"),
     include_child_tasks: form.includeChildTasks,
     source_task_id: sourceTaskId || undefined,
-    worker_pool_control: form.workerPoolControl as AgentRuntimeSessionControlRequest["worker_pool_control"],
+    worker_pool_control:
+      action === "pause"
+        ? "pause"
+        : action === "continue"
+          ? "resume"
+          : "unchanged",
     metadata: {
       controlled_from_web: true,
       control_action: action,
