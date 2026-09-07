@@ -7146,6 +7146,8 @@ def _host_stage_node_stalled_seconds(
         metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
         if event.event_type == "agent_runtime.tool_loop_turn_recorded":
             n = str(metadata.get("host_stage_node") or payload.get("host_stage_node") or "")
+        elif event.event_type in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}:
+            n = str(payload.get("node_id") or "")
         elif event.event_type in {"agent_runtime.tool_call_completed", "agent_runtime.model_call_completed"}:
             n = str(metadata.get("host_stage_node") or "")
             if not n:
@@ -13094,7 +13096,7 @@ def _evaluate_host_stage_node(
     )
     node_events = runtime.active_store.list_events(engagement_id)
     stalled_no_progress = (
-        node_id in {"web_attack_channel_review", "web_existence_validation", "web_access_validation", "host_evidence_judge"}
+        node_id not in {"host_high_risk_gate", "host_checkpoint_resume", "host_report_recovery"}
         and _host_stage_node_stalled_seconds(
             node_events,
             run_id=run_id,
