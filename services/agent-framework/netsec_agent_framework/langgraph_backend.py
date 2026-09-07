@@ -116,6 +116,7 @@ def compile_netsec_v2_langgraph(
         "web_surface_assessment": _route_after_web_assessment,
         "stage1_summary": _route_after_stage1_summary,
         "target_selection": _route_after_target_selection,
+        "host_pentest": _route_after_host_pentest,
         "evidence_judge": _route_after_evidence_judge,
     }
 
@@ -373,6 +374,16 @@ def _route_after_target_selection(state: NetSecV2GraphState) -> str:
         return "targets_selected_and_handoffs_prepared"
     return "targets_not_selected"
 
+
+def _route_after_host_pentest(state: NetSecV2GraphState) -> str:
+    if _service_handler_pending(state, "host_pentest"):
+        blockers = state.get("blockers") or []
+        # "host_runtime_start_required" means the Host run exists but has
+        # not been started yet; the graph advances so the start-gate flow
+        # can run. Any other deferred state (Host run still running) waits.
+        if not any("host_runtime_start_required" in blocker for blocker in blockers):
+            return "service_handler_pending"
+    return "host_pentest_terminal"
 
 def _route_after_evidence_judge(state: NetSecV2GraphState) -> str:
     blockers = state.get("blockers") or []

@@ -91,8 +91,10 @@ def _top_level_model_route_conditions() -> dict[str, tuple[str, ...]]:
         condition = str(edge.condition or "").strip()
         if not source or not condition:
             continue
+        if condition in {"service_handler_pending", "host_pentest_terminal"}:
+            continue
         result.setdefault(source, []).append(condition)
-    return {node: tuple(conditions) for node, conditions in result.items()}
+    return {node: tuple(conditions) for node, conditions in result.items() if conditions}
 
 
 _TOP_LEVEL_MODEL_ROUTE_CONDITIONS = _top_level_model_route_conditions()
@@ -1384,7 +1386,7 @@ def _engagement_graph_production_service_caller(
             knowledge_refs=global_state.knowledge_refs,
             skill_refs=global_state.skill_refs,
             active_worker_ids=tuple(record["task_id"] for record in task_records),
-            blockers=blockers if service_status in {"blocked", "failed"} else (),
+            blockers=blockers,
             state_patch=state_patch,
             metrics=metrics,
             notes=_production_service_notes(call, created_task_ids=tuple(created_task_ids), reused_task_ids=tuple(reused_task_ids)),

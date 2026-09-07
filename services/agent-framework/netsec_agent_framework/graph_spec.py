@@ -322,7 +322,18 @@ def _edges() -> tuple[AgentGraphEdge, ...]:
             condition="targets_not_selected",
             framework_target="langgraph_conditional_edge",
         ),
-        AgentGraphEdge(source="host_pentest", target="evidence_judge"),
+        AgentGraphEdge(
+            source="host_pentest",
+            target="END",
+            condition="service_handler_pending",
+            framework_target="langgraph_conditional_edge",
+        ),
+        AgentGraphEdge(
+            source="host_pentest",
+            target="evidence_judge",
+            condition="host_pentest_terminal",
+            framework_target="langgraph_conditional_edge",
+        ),
         AgentGraphEdge(
             source="evidence_judge",
             target="host_pentest",

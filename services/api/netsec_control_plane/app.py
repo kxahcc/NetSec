@@ -4386,9 +4386,9 @@ def _refresh_host_stage_context_files(
         engagement_id,
         AgentContextRequest(
             agent_role="host_pentest",
-            mission_id=host_run.mission_id,
-            conversation_id=host_run.conversation_id,
-            graph_run_id=host_run.graph_run_id,
+            mission_id=host_run.mission_id or host_mission_id(engagement_id, run_id),
+            conversation_id=host_run.conversation_id or runtime_conversation_id(engagement_id, "host_pentest", run_id),
+            graph_run_id=host_run.graph_run_id or graph_run_id_for(runtime_conversation_id(engagement_id, "host_pentest", run_id)),
             asset_ids=(host_run.handoff.target.asset_id,),
             host_run_id=run_id,
             explicit_goal=reason or f"Continue Host Pentest proof-loop for {host_run.handoff.handoff_id}",
