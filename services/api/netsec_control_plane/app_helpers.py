@@ -5374,6 +5374,19 @@ def _build_agent_prompt_brief(
         f"{item.name}: {item.description}" for item in available_skill_catalog[:12]
     ) or "none"
     forced_skill_names = ", ".join(item.name for item in forced_skill_contents) or "none"
+    forced_skill_strategy = ""
+    if forced_skill_contents:
+        strategy_rows = []
+        for _forced in forced_skill_contents[:4]:
+            _name = str(getattr(_forced, "name", "") or "").strip()
+            _body = str(getattr(_forced, "body", "") or "").strip()
+            if _name:
+                strategy_rows.append(f"[{_name}] {_body[:600]}")
+        if strategy_rows:
+            forced_skill_strategy = (
+                "FORCED STRATEGY (mandatory - follow these first, do not treat as optional reference): "
+                + " | ".join(strategy_rows)
+            )
     top_knowledge_sources = ", ".join(hit.source.source_id for hit in knowledge_hits[:3]) or "none"
     top_tool_names = (
         ", ".join(tool.tool_id for tool in (tool_catalog.callable_tools[:6] if tool_catalog else ())) or "none"
@@ -5444,7 +5457,7 @@ def _build_agent_prompt_brief(
         f"External MCP servers (approved+enabled): {_external_mcp_server_index(mcp_servers_path)}. "
         "Call their tools directly by external_mcp:<server>:<tool> when the task needs that external "
         "capability (CVE community intel, OSINT, GitHub security); tool_search also indexes them.",
-        f"Forced Mission Skills: {forced_skill_names}; core-step previews are attached in forced_skill_contents - skill_load the exact name if a preview lacks a step you need.",
+        forced_skill_strategy or f"Forced Mission Skills: {forced_skill_names}; core-step previews are attached in forced_skill_contents - skill_load the exact name if a preview lacks a step you need.",
         access_strategy_guidance,
         parallel_validation_guidance,
         f"Relevant knowledge: {top_knowledge_sources}.",
