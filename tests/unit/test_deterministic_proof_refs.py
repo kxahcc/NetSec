@@ -10,6 +10,7 @@ for sub in ("packages/contracts", "services/agent-framework", "services/web-inte
 
 from netsec_control_plane.app_helpers import (  # noqa: E402
     _derive_signal_proof_refs,
+    _derive_web_access_refs_from_tool_evidence,
     _derive_web_existence_refs_from_tool_evidence,
 )
 
@@ -53,3 +54,18 @@ def test_ffuf_modules_produce_distinct_existence_refs():
     assert len(refs) >= 2
     assert any(":brute:200" in r for r in refs)
     assert any(":captcha:200" in r for r in refs)
+
+def test_web_access_refs_derive_generically_from_http_statuses():
+    events = (
+        _tool_ev("e1", "curl_http_probe", "HTTP/1.1 200 OK\n<html>real content</html>"),
+        _tool_ev("e2", "curl_http_probe", "HTTP/1.1 401 Unauthorized\nWWW-Authenticate: Basic"),
+        _tool_ev("e3", "curl_http_probe", "HTTP/1.1 404 Not Found"),
+        _tool_ev("e4", "httpx", "HTTP/2 503 Service Unavailable"),
+    )
+    refs = _derive_web_access_refs_from_tool_evidence(events, "run-1")
+    assert any(":200" in r for r in refs)
+    assert any(":401" in r for r in refs)
+    assert not any(":404" in r for r in refs)
+    assert not any(":503" in r for r in refs)
+    # Protocol-level derivation must never embed target/lab-specific names.
+    assert not any("dvwa" in r.lower() for r in refs)

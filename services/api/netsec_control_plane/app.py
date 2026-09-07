@@ -7508,6 +7508,7 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
     ))
     web_access_refs = _dedupe_preserve_order((
         *_host_stage_refs_from_events(events, run_id, ("web_access_refs",)),
+        *_derive_web_access_refs_from_tool_evidence(events, run_id),
         *signal_proof_refs,
     ))
     l3_candidate_refs = _dedupe_preserve_order((

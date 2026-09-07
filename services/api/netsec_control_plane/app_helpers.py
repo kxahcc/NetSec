@@ -7037,6 +7037,65 @@ def _derive_web_existence_refs_from_tool_evidence(
     return _dedupe_preserve_order(refs)
 
 
+def _append_web_access_refs_from_tool_record(
+    record: dict[str, Any],
+    event_id: str,
+    refs: list[str],
+) -> None:
+    """Classify one bounded HTTP probe as a generic access decision.
+
+    Access differs from existence: a reachable channel that returns 2xx/3xx/401
+    or 403 has produced an access/authorization signal (accessible, redirect,
+    auth-required or forbidden). 404/410 is negative existence (no access
+    decision) and 5xx is an indeterminate server state, so neither becomes an
+    access ref. This keeps the derivation protocol-level and target-agnostic.
+    """
+    tool_id = str(record.get("tool_id") or "")
+    if tool_id not in {"curl_http_probe", "httpx", "httpx_probe", "ffuf_content_discovery"}:
+        return
+    summary = str(record.get("summary") or "")
+    if not summary:
+        return
+    if tool_id == "ffuf_content_discovery":
+        for name, code in re.findall(r"([A-Za-z0-9_./-]+)\s*\[Status:\s*(\d{3})", summary):
+            if code not in {"404", "410"} and not code.startswith("5"):
+                refs.append(f"web_access:{event_id}:{tool_id}:{name}:{code}")
+    else:
+        statuses = re.findall(r"HTTP/\d(?:\.\d)?\s+(\d{3})", summary)
+        for code in statuses:
+            if code not in {"404", "410"} and not code.startswith("5"):
+                refs.append(f"web_access:{event_id}:{tool_id}:{code}")
+
+
+def _derive_web_access_refs_from_tool_evidence(
+    events: tuple[AgentEvent, ...],
+    run_id: str,
+) -> tuple[str, ...]:
+    """Deterministically derive web_access_refs from bounded HTTP tool evidence.
+
+    The web_access_validation contract advances on web_access_refs, but the
+    model often keeps probing channels without emitting the structured field,
+    inflating turn count and cost. Deriving access refs from the probe responses
+    (2xx/3xx/401/403 = a real access decision) closes that loop generically.
+    """
+    refs: list[str] = []
+    allowed_run_ids = {None, "", run_id}
+    for event in events:
+        if event.run_id not in allowed_run_ids:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "agent_runtime.tool_call_completed":
+            _append_web_access_refs_from_tool_record(payload, event.event_id, refs)
+        for raw in payload.get("tool_result_envelopes") or ():
+            if isinstance(raw, dict):
+                _append_web_access_refs_from_tool_record(raw, event.event_id, refs)
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        for raw in metadata.get("tool_result_envelopes") or ():
+            if isinstance(raw, dict):
+                _append_web_access_refs_from_tool_record(raw, event.event_id, refs)
+    return _dedupe_preserve_order(refs)
+
+
 def _derive_command_refs_from_signals(
     events: tuple[AgentEvent, ...],
     run_id: str,
