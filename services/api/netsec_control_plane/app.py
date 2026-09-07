@@ -13052,7 +13052,7 @@ def _evaluate_host_stage_node(
         )
     web_repair_budget_exceeded = (
         node_id in {"web_attack_channel_review", "web_existence_validation", "web_access_validation"}
-        and _host_stage_node_repair_visits(
+        and _host_stage_node_failed_repair_visits(
             engagement_id,
             run_id,
             node_id,
@@ -13092,7 +13092,7 @@ def _evaluate_host_stage_node(
         )
     evidence_judge_repair_budget_exceeded = (
         node_id == "host_evidence_judge"
-        and _host_stage_node_repair_visits(
+        and _host_stage_node_failed_repair_visits(
             engagement_id,
             run_id,
             node_id,
