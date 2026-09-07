@@ -11762,8 +11762,13 @@ def _materialize_host_stages_after_graph_run(
     if final_state.current_node not in {"host_pentest", "evidence_judge", "skill_distiller", "report_generation"}:
         return ()
     materializations: list[HostStageMaterializeResponse] = []
+    snapshot = current_engagement_agent_runtime(
+        engagement_id,
+        active_model_config_store=runtime.active_model_config_store,
+        active_store=runtime.active_store,
+    )
     for run_id in host_run_ids:
-        if _existing_host_stage_runtime_tasks(engagement_id, run_id):
+        if _existing_host_stage_runtime_tasks(snapshot, run_id):
             continue
         materializations.append(
             _materialize_host_stage_runtime_tasks(
