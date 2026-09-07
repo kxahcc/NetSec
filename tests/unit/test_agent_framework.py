@@ -7423,8 +7423,11 @@ def test_agent_worker_rejects_oversized_tool_batch_without_partial_execution(tmp
     )
 
     assert summary.claimed_count == 1
-    assert summary.tasks[0].status == "failed"
-    assert summary.tasks[0].blocker == "tool_call_budget_exceeded"
+    # Budget exhaustion now switches to a final-contract-only segment instead
+    # of hard-failing: the oversized tool batch is skipped and the task stays
+    # claimable so the next segment can deliver the output contract.
+    assert summary.tasks[0].status == "ready"
+    assert summary.tasks[0].blocker == "tool_call_budget_exhausted_force_final"
     assert summary.tasks[0].tool_call_count == 0
     assert summary.tasks[0].envelope_count == 0
     history = client.get(f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-loop").json()
