@@ -566,17 +566,13 @@ function projectStatusLabel(
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
   engagement?: EngagementSummary,
 ): string {
-  if (engagement && projectStatus(projectMissions, engagement) === "completed") {
-    return L("generated.completed");
-  }
-  if (projectMissions.some((mission) => mission.status === "waiting_user")) return L("generated.needsReview.a45e4822");
-  if (projectMissions.some((mission) => mission.status === "running")) return L("generated.running");
-  if (projectMissions.some((mission) => mission.status === "paused")) return L("settings.status.paused");
-  if (projectMissions.some((mission) => mission.status === "failed")) return L("generated.failed");
-  if (projectMissions.some((mission) => mission.status === "cancelled")) return L("generated.cancelled");
-  if (projectMissions.length && projectMissions.every((mission) => mission.status === "completed")) {
-    return L("generated.completed");
-  }
+  const status = projectStatus(projectMissions, engagement);
+  if (status === "completed") return L("generated.completed");
+  if (status === "waiting_user") return L("generated.needsReview.a45e4822");
+  if (status === "running") return L("generated.running");
+  if (status === "paused") return L("settings.status.paused");
+  if (status === "failed") return L("generated.failed");
+  if (status === "cancelled") return L("generated.cancelled");
   return L("settings.status.not_started");
 }
 function projectStatus(projectMissions: Mission[], engagement?: EngagementSummary): string {
