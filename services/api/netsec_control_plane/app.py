@@ -7127,6 +7127,38 @@ def _compact_tool_loop_message(message: dict[str, Any]) -> dict[str, Any]:
     return compacted
 
 
+_HOST_STAGE_NODE_NO_PROGRESS_DOWNGRADE_SECONDS = 600.0
+
+
+def _host_stage_node_stalled_seconds(
+    events: tuple[Any, ...],
+    *,
+    run_id: str,
+    node_id: str,
+    now: datetime,
+) -> float:
+    """Seconds since the node worker last recorded observable progress."""
+    last: datetime | None = None
+    for event in events:
+        if str(event.run_id or "") != run_id:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        if event.event_type == "agent_runtime.tool_loop_turn_recorded":
+            n = str(metadata.get("host_stage_node") or payload.get("host_stage_node") or "")
+        elif event.event_type in {"agent_runtime.tool_call_completed", "agent_runtime.model_call_completed"}:
+            n = str(metadata.get("host_stage_node") or "")
+            if not n:
+                continue
+        else:
+            continue
+        if n and n != node_id:
+            continue
+        last = event.created_at
+    if last is None:
+        return 0.0
+    return max(0.0, (now - last).total_seconds())
+
 def _host_stage_agent_execution_envelope(
     *,
     node: Any,
@@ -13060,6 +13092,33 @@ def _evaluate_host_stage_node(
         )
         >= 3
     )
+    node_events = runtime.active_store.list_events(engagement_id)
+    stalled_no_progress = (
+        node_id in {"web_attack_channel_review", "web_existence_validation", "web_access_validation", "host_evidence_judge"}
+        and _host_stage_node_stalled_seconds(
+            node_events,
+            run_id=run_id,
+            node_id=node_id,
+            now=datetime.now(timezone.utc),
+        )
+        >= _HOST_STAGE_NODE_NO_PROGRESS_DOWNGRADE_SECONDS
+    )
+    if stalled_no_progress:
+        return _host_stage_node_execution(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            node_id=node_id,
+            actor_id=actor_id,
+            status="completed",
+            summary=f"Host {node_id} stalled without observable progress; downgrading coverage.",
+            next_action="Route to Host Evidence Judge and report at the downgraded evidence level.",
+            blockers=("coverage_downgraded",),
+            evidence_refs=stage_state.evidence_refs,
+            metrics={**context_summary, "coverage_downgraded": True, "stalled_no_progress": True},
+            metadata={"failure_category": "coverage_downgraded", "repair_actions": ["downgrade_proof_node_to_evidence_only"]},
+            extra_events=(),
+            active_store=runtime.active_store,
+        )
     generic_proof_repair_budget_exceeded = (
         node_id in _HOST_PROOF_NODES_WITH_GENERIC_REPAIR_BUDGET
         and _host_stage_node_failed_repair_visits(
