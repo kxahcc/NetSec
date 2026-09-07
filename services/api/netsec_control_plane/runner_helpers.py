@@ -506,8 +506,7 @@ def _node_output_contract_base() -> dict[str, Any]:
             "batch_independent_probes": (
                 "Execute independent probes in the SAME tool batch (3-8 calls per model turn): all curl "
                 "request pairs, all resource_reads, all cve_lookup/knowledge checks you can decide now. "
-                "Do not serialize one tool per turn - each extra turn costs a full model round-trip and burns "
-                "budget. Aim to finish the whole node in at most 3 turns unless a tool result genuinely blocks you."
+                "Do not serialize one tool per turn - each extra turn costs a full model round-trip."
             ),
             "conclude_from_accumulated_observations": (
                 "If the observations already answer every channel/verdict, do NOT keep probing: emit the "
