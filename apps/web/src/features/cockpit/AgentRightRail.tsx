@@ -118,7 +118,14 @@ export function AgentRightRail({
   const operations = new Set(
     activeCockpit?.available_operations?.filter((item) => item.enabled).map((item) => item.operation_id) || [],
   );
-  const hasOperatorGate = Boolean(pendingActions.length || pendingRepairs.length);
+  const hasOperatorGate = Boolean(
+    pendingActions.length ||
+    pendingRepairs.some(
+      (action) =>
+        action.status === "awaiting_user" &&
+        String(action.suggested_profile_updates?.["runtime.blocker_category"] || "") === "operator_gate",
+    ),
+  );
 
   return (
     <aside className="agent-inspector-pane simplified-inspector" aria-label={L("generated.taskStatus")}>
