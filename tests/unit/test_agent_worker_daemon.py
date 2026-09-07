@@ -1010,3 +1010,18 @@ def test_daemon_does_not_advance_failed_only_generation() -> None:
     daemon._continue_idle_global_graph(_FailedClient(), engagement_id="eng-failed", tasks=tasks)
     daemon._continue_idle_global_graph(_FailedClient(), engagement_id="eng-failed", tasks=tasks)
     assert posts == []
+
+def test_daemon_honors_total_token_budget() -> None:
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000", max_total_tokens_per_engagement=100)
+    )
+    client = _RecordingClient()
+    summaries, tasks = daemon._run_engagement_workers(
+        client,
+        engagement_id="eng-lab",
+        total_llm_tokens=100,
+    )
+    assert summaries == []
+    assert tasks == ()

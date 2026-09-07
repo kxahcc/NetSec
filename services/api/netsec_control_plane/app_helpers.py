@@ -4168,6 +4168,27 @@ def _dedupe_terms(values: Iterable[str]) -> tuple[str, ...]:
         result.append(value)
     return tuple(result)
 
+def _total_llm_tokens_from_events(events: tuple[AgentEvent, ...]) -> int:
+    """Sum provider usage across model_call_completed events for one engagement."""
+    total = 0
+    for event in events:
+        if event.event_type != "agent_runtime.model_call_completed":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+
+        def _num(value: Any) -> int:
+            try:
+                return int(value or 0)
+            except (TypeError, ValueError):
+                return 0
+
+        total += _num(usage.get("prompt_tokens")) + _num(usage.get("completion_tokens"))
+        if not usage.get("prompt_tokens") and not usage.get("completion_tokens"):
+            total += _num(usage.get("prompt")) + _num(usage.get("completion"))
+    return total
+
+
 def _engagement_summary(
     record: EngagementRecord,
     *,
@@ -10293,6 +10314,7 @@ def _build_flow_state(
             "completed_host_run_count": len(succeeded_runs),
             "failed_host_run_count": len(failed_runs),
             "cancelled_host_run_count": len(cancelled_runs),
+            "total_llm_tokens": _total_llm_tokens_from_events(events),
             "model_provider_configured": model_configured,
             "model_provider": model_provider.provider if model_provider else "invalid",
             "model": model_provider.model if model_provider else "invalid",
