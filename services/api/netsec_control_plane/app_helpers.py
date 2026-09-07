@@ -4475,15 +4475,63 @@ _SKILL_FAMILY_RULES = tuple(
     for item in load_skill_family_rules()["rules"]
 )
 
+_CORE_STEPS_HEADINGS = (
+    "workflow",
+    "steps",
+    "process",
+    "checklist",
+    "procedure",
+    "how to",
+    "instructions",
+)
+
+
+def _strip_yaml_frontmatter(text: str) -> str:
+    """Defensively strip a YAML frontmatter block if raw SKILL.md was passed."""
+    value = str(text or "").lstrip("\ufeff")
+    if not value.startswith("---"):
+        return value
+    lines = value.split("\n")
+    if lines and lines[0].strip() == "---":
+        for index in range(1, len(lines)):
+            if lines[index].strip() == "---":
+                return "\n".join(lines[index + 1 :])
+    return value
+
+
+def _extract_skill_core_steps(body: str) -> str:
+    """Return the actionable workflow/steps section when present.
+
+    SKILL.md bodies are frontmatter-free markdown. Prefer the first level-2
+    section whose heading mentions the actionable procedure, and return it
+    through the next level-2 heading; otherwise fall back to the whole body.
+    """
+    text = str(body or "").strip()
+    if not text:
+        return ""
+    heading_re = re.compile(r"(?m)^##\s+([^\n]+)\n")
+    matches = list(heading_re.finditer(text))
+    if not matches:
+        return text
+    for index, match in enumerate(matches):
+        heading = match.group(1).strip().lower()
+        if any(token in heading for token in _CORE_STEPS_HEADINGS):
+            start = match.start()
+            end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+            return text[start:end].strip()
+    return text
+
+
 def _skill_body_preview(body: str, *, limit: int = 2500) -> str:
-    """Bounded in-context preview for forced skills.
+    """Bounded in-context preview that surfaces the actionable core steps.
 
     Full SKILL.md bodies stay behind the resource URI and are loaded on
-    demand; the prompt only carries the head (frontmatter + description +
-    core steps) so a six-skill forced set no longer costs ~20k tokens on
-    every worker call.
+    demand; the prompt only carries the workflow/steps section so a forced
+    skill preview is actionable instead of frontmatter/description noise.
     """
-    text = str(body or "")
+    text = _extract_skill_core_steps(_strip_yaml_frontmatter(body)).strip()
+    if not text:
+        return ""
     if len(text) <= limit:
         return text
     return text[:limit] + "\n\n[Skill body truncated; read the full content via the resource URI.]"

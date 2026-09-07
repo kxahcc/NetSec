@@ -51,6 +51,38 @@ def test_select_skills_for_host_node_filters_by_branch() -> None:
     assert [item.name for item in forced_out] == ["web_validation"]
 
 
+def test_skill_body_preview_extracts_workflow_core_steps() -> None:
+    from netsec_control_plane.app_helpers import _skill_body_preview
+
+    body = (
+        "# CAPTCHA Handling\n\n"
+        "## When to Use\n- some case\n\n"
+        "## Workflow\n### 1. Classify the wall\nRecord the exact type.\n\n"
+        "### 2. Try non-interactive routes\nCall the underlying API.\n\n"
+        "## When NOT to Use\n- never brute force\n"
+    )
+    preview = _skill_body_preview(body)
+    assert "Workflow" in preview
+    assert "Classify the wall" in preview
+    assert "When to Use" not in preview
+    assert "When NOT to Use" not in preview
+
+
+def test_skill_body_preview_strips_frontmatter_and_truncates() -> None:
+    from netsec_control_plane.app_helpers import _skill_body_preview
+
+    raw = (
+        "---\nname: foo\ndescription: frontmatter noise\n---\n"
+        "# Foo\n\n## Intro\nOnly this section, no workflow heading.\n"
+    )
+    preview = _skill_body_preview(raw)
+    assert "frontmatter noise" not in preview
+    assert "Only this section" in preview
+
+    truncated = _skill_body_preview("## Workflow\n" + "step " * 200, limit=40)
+    assert truncated.endswith("[Skill body truncated; read the full content via the resource URI.]")
+
+
 def test_attack_correlator_missing_paths_retries_not_degrade() -> None:
     state = _state("completed")
     _normalize_worker_kind_contract(
