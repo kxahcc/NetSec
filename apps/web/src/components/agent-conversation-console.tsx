@@ -203,7 +203,14 @@ export function AgentConversationConsole({
   // Keep the composer available so the user can correct the target and plan
   // again without leaving the conversation.
   const planGateCount = !taskCreated && plan && plan.blockers.length === 0 ? 1 : 0;
-  const operatorQueueCount = visibleActions.length + visibleAgentActions.length + planGateCount;
+  const operatorQueueCount =
+    visibleActions.length +
+    visibleAgentActions.filter(
+      (action) =>
+        action.status === "awaiting_user" &&
+        String(action.suggested_profile_updates?.["runtime.blocker_category"] || "") === "operator_gate",
+    ).length +
+    planGateCount;
   const hasLiveConversation =
     Boolean(plan) ||
     Boolean(visibleHistory?.conversation_tail?.length) ||
