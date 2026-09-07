@@ -77,6 +77,9 @@ __all__ = [
     '_apply_replay_modifications',
     '_apply_subagent_token_budget',
     '_autonomy_mode_from_context',
+    '_bound_turn_messages',
+    '_bound_user_message',
+    '_bounded_assistant_message',
     '_bounded_model_tool_call',
     '_bounded_stage1_turn_cap',
     '_bounded_text',
@@ -2269,6 +2272,77 @@ def _classify_model_call_failure(exc: Exception) -> dict[str, Any]:
         "repair_actions": ("repair_model_provider_configuration", "retry_agent_worker_task"),
         "retryable": False,
     }
+ASSISTANT_REASONING_CHAR_LIMIT = 500
+USER_MESSAGE_CHAR_LIMIT = 2000
+TURN_NEW_MESSAGE_CHAR_LIMIT = 6000
+
+
+def _bounded_assistant_message(
+    message: dict[str, Any],
+    *,
+    reasoning_limit: int = ASSISTANT_REASONING_CHAR_LIMIT,
+) -> dict[str, Any]:
+    """Bound the reasoning prose of an assistant tool-loop turn.
+
+    ``tool_calls`` is preserved (and each call is already bounded by
+    ``_bounded_model_tool_call``) because the provider contract requires the
+    assistant ``tool_calls`` to stay aligned with the ``tool`` messages that
+    answer them. The reasoning/analysis prose is the unbounded part that
+    collapsed the prompt-prefix cache hit rate; truncating it keeps every
+    appended turn small and byte-stable.
+
+    Do NOT pass a final node contract message here: final completion messages
+    carry the structured output contract and must remain intact. Callers only
+    use this for intermediate tool-loop turns (those carrying ``tool_calls``).
+    """
+    if not isinstance(message, dict):
+        return message
+    bounded = dict(message)
+    for key in ("content", "reasoning", "analysis"):
+        if key in bounded:
+            bounded[key] = _bounded_text(_message_content({"content": bounded[key]}), reasoning_limit)
+    tool_calls = bounded.get("tool_calls")
+    if isinstance(tool_calls, (list, tuple)):
+        bounded["tool_calls"] = [_bounded_model_tool_call(item) for item in tool_calls]
+    return bounded
+
+
+def _bound_user_message(
+    message: dict[str, Any],
+    *,
+    limit: int = USER_MESSAGE_CHAR_LIMIT,
+) -> dict[str, Any]:
+    """Bound a user/steering/reflection message before it enters the transcript."""
+    if not isinstance(message, dict):
+        return message
+    bounded = dict(message)
+    if "content" in bounded:
+        bounded["content"] = _bounded_text(_message_content({"content": bounded["content"]}), limit)
+    return bounded
+
+
+def _bound_turn_messages(
+    messages: list[dict[str, Any]] | tuple[dict[str, Any], ...],
+) -> list[dict[str, Any]]:
+    """Bound every newly appended transcript message for one model turn.
+
+    Assistant messages use the reasoning bound (``tool_calls`` preserved); every
+    other role uses the user/steering bound. This is the invariant that keeps
+    per-turn prompt growth small and deterministic so the provider's prefix
+    cache stays hot instead of re-encoding a growing transcript every round.
+    """
+    bounded: list[dict[str, Any]] = []
+    for message in messages:
+        if not isinstance(message, dict):
+            bounded.append(message)
+            continue
+        role = str(message.get("role") or "")
+        if role == "assistant":
+            bounded.append(_bounded_assistant_message(message))
+        else:
+            bounded.append(_bound_user_message(message))
+    return bounded
+
 def _bounded_model_tool_call(item: Any) -> Any:
     """Bound every string field a model can author inside a tool-call record.
 

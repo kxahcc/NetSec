@@ -904,6 +904,13 @@ def _run_claimed_task_impl(
     claim_host_node = str(task_metadata.get("host_stage_node") or "")
     if claim_host_node:
         per_claim_turn_cap = _host_stage_turn_cap(claim_host_node, per_claim_turn_cap)
+    if str(task_metadata.get("source") or "") == "coverage_fanout":
+        # Coverage-fanout validators are scoped to exactly one channel and must
+        # batch their probes in one turn and emit a verdict in the next. A
+        # larger per-claim cap is the token sink observed on the lab: each
+        # extra round re-sends the growing transcript and collapses the prefix
+        # cache hit rate.
+        per_claim_turn_cap = min(per_claim_turn_cap, 3)
     repair_turns = 0
     if repair_only_claim:
         if bool(task_metadata.get("contract_repair_allow_tools")):
@@ -992,7 +999,7 @@ def _run_claimed_task_impl(
             after_event_id=steering_cursor,
         )
         if steering_messages:
-            messages.extend(steering_messages)
+            messages.extend(_bound_turn_messages(steering_messages))
         if pause_requested:
             final_status = "deferred"
             final_summary = _localized(
@@ -1757,7 +1764,7 @@ def _run_claimed_task_impl(
             after_event_id=steering_cursor,
         )
         if steering_messages:
-            messages.extend(steering_messages)
+            messages.extend(_bound_turn_messages(steering_messages))
         if pause_requested:
             final_status = "deferred"
             final_summary = _localized(
@@ -2316,7 +2323,7 @@ def _run_claimed_task_impl(
             holder_id=holder_id,
             execution_id=execution_id,
             turn_index=turn_index,
-            llm_message=message,
+            llm_message=_bounded_assistant_message(message),
             tool_calls=tuple(tool_records),
             tool_result_envelopes=tuple(envelopes),
             status="running",
@@ -2364,20 +2371,21 @@ def _run_claimed_task_impl(
             messages.append(
                 {
                     "role": "user",
-                    "content": (
+                    "content": _bounded_text(
                         f"System degradation directive ({degradation['strategy']}): "
-                        f"{degradation['reason']}"
+                        f"{degradation['reason']}",
+                        2000,
                     ),
                 }
             )
-        messages.append(message)
+        messages.append(_bounded_assistant_message(message))
         messages.extend(guard_tool_message(item) for item in tool_messages)
         if failed_batch_calls:
             pending_reflection = {
                 "trigger_turn_index": turn_index,
                 "failed_calls": failed_batch_calls,
             }
-            messages.append(_reflection_directive_message(envelope, failed_batch_calls))
+            messages.append(_bound_user_message(_reflection_directive_message(envelope, failed_batch_calls)))
     else:
         task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
         auto_continue_count = safe_int(task_metadata.get("auto_continue_count"), default=0)

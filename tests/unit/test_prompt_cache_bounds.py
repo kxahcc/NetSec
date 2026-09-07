@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from netsec_control_plane.runner_helpers import (
+    _bounded_assistant_message,
+    _bound_turn_messages,
+    _bound_user_message,
+    _message_content,
+)
+
+
+def test_bounded_assistant_message_truncates_reasoning_keeps_tool_calls() -> None:
+    message = {
+        "role": "assistant",
+        "content": "reasoning " * 1000,
+        "tool_calls": [
+            {
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": "curl_http_probe", "arguments": "{\"url\": \"https://x.test\"}"},
+            }
+        ],
+    }
+    bounded = _bounded_assistant_message(message)
+    assert len(_message_content(bounded)) <= 520
+    assert bounded["tool_calls"] == message["tool_calls"]
+    assert bounded["role"] == "assistant"
+
+
+def test_bounded_assistant_message_is_deterministic_and_idempotent() -> None:
+    message = {"role": "assistant", "content": "x" * 4000, "tool_calls": []}
+    once = _bounded_assistant_message(message)
+    twice = _bounded_assistant_message(once)
+    assert once == twice
+
+
+def test_bound_user_message_truncates_steering() -> None:
+    message = {"role": "user", "content": "operator says " * 2000}
+    bounded = _bound_user_message(message)
+    assert len(_message_content(bounded)) <= 2020
+
+
+def test_bound_turn_messages_mixed_roles() -> None:
+    messages = [
+        {"role": "assistant", "content": "a" * 3000, "tool_calls": [{"id": "c", "function": {"name": "n", "arguments": "{}"}}]},
+        {"role": "user", "content": "u" * 3000},
+        {"role": "system", "content": "s" * 3000},
+    ]
+    bounded = _bound_turn_messages(messages)
+    assert len(_message_content(bounded[0])) <= 520
+    assert len(_message_content(bounded[1])) <= 2020
+    assert len(_message_content(bounded[2])) <= 2020
+    assert bounded[0]["tool_calls"]
+
+
+def test_short_final_contract_is_preserved_by_user_bound() -> None:
+    # Contract messages are emitted by callers; helpers must not mangle short
+    # structured content below the bound.
+    message = {"role": "assistant", "content": '{"status":"completed","evidence_refs":[]}'}
+    assert _bound_user_message(message)["content"] == message["content"]

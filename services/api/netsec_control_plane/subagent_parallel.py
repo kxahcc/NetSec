@@ -301,7 +301,19 @@ def build_subagent_spawn_plan(
     groups: Sequence[tuple[str, tuple[str, ...]]],
     *,
     profile_resolver: Callable[[str], str] | None = None,
-    task_template: str = "Validate and adjudicate unresolved {category} channel {channel_id}.",
+    task_template: str = (
+        "Validate and adjudicate unresolved {category} channel {channel_id}.\n\n"
+        "Deterministic efficiency contract (must be followed):\n"
+        "1. In ONE single model turn, emit ALL non-destructive probe tool calls "
+        "you need as a parallel batch (multiple tool_calls in one response).\n"
+        "2. In the NEXT single model turn, emit the required output contract: a "
+        "confirmed/refuted verdict with exact URL/param/method, evidence refs and "
+        "a calibrated evidence level.\n"
+        "3. Do not loop or re-probe. If a probe is inconclusive, refute the "
+        "channel with the evidence already collected instead of issuing another "
+        "probe.\n"
+        "Total model turns must not exceed 3."
+    ),
 ) -> tuple[SubagentSpawnSpec, ...]:
     """Build a deterministic spawn plan without executing anything.
 

@@ -241,3 +241,11 @@ def test_partition_channel_dicts_and_build_requests_from_channels():
     )
     assert len(requests) == 3
     assert {r["name"] for r in requests} == {"sqli-validator", "xss-validator"}
+
+
+def test_fanout_task_template_forces_batched_probe_and_verdict():
+    plan = build_subagent_spawn_plan((("sqli", ("sqli",)),))
+    task = plan[0].task
+    assert "parallel batch" in task
+    assert "Total model turns must not exceed 3" in task
+    assert "confirmed/refuted verdict" in task

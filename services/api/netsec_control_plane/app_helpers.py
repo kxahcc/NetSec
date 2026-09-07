@@ -6534,6 +6534,8 @@ def spawn_subagent_fanout(
         worker_kind = str(request.get("worker_kind") or "subagent")
         skills = tuple(str(s) for s in (request.get("skills") or ()) if str(s))
         spawn_metadata = dict(request.get("metadata") or {})
+        objective = str(request.get("task") or "")
+        result_schema: dict[str, Any] = {}
         if profile is not None:
             overrides = apply_profile_to_spawn(
                 profile,
@@ -6547,6 +6549,9 @@ def spawn_subagent_fanout(
             worker_kind = str(overrides.get("worker_kind") or worker_kind)
             skills = tuple(str(s) for s in (overrides.get("skills") or skills) if str(s))
             spawn_metadata = {**spawn_metadata, **dict(overrides.get("metadata") or {})}
+            objective = str(overrides.get("task") or request.get("task") or "")
+            if isinstance(overrides.get("result_schema"), dict) and overrides.get("result_schema"):
+                result_schema = overrides["result_schema"]
         agent_id = new_agent_id("subagent")
         task = task_from_create_request(
             engagement_id=engagement_id,
@@ -6559,7 +6564,7 @@ def spawn_subagent_fanout(
                 graph_run_id="",
                 parent_mission_id="",
                 title=str(request.get("name") or "Subagent"),
-                objective=str(request.get("task") or ""),
+                objective=objective,
                 phase="subagent",
                 worker_kind=worker_kind,
                 parent_task_id=run_id or None,
@@ -6577,6 +6582,7 @@ def spawn_subagent_fanout(
                     "scope_snapshot_id": scope_snapshot_id,
                     "risk_mode": str(stage_state.risk_mode or ""),
                     "evidence_namespace": f"subagent:{agent_id}",
+                    **({"subagent_result_schema": result_schema} if result_schema else {}),
                 },
             ),
         )

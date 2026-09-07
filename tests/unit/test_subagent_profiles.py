@@ -50,7 +50,7 @@ def test_apply_profile_to_spawn_overrides_role_worker_and_objective() -> None:
     assert merged["skills"] == ("sql_injection",)
     assert "Agent task:" in merged["task"]
     assert merged["metadata"]["subagent_profile"] == "sql_injection_validator"
-    assert merged["metadata"]["profile_max_tool_calls"] == 8
+    assert merged["metadata"]["profile_max_tool_calls"] == 16
 
 
 def test_apply_profile_keeps_model_skills_and_task() -> None:
