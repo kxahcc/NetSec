@@ -314,7 +314,12 @@ def _runtime_worker_report_action_candidate(
     category = _runtime_blocker_category(task, report_event, blockers, metadata)
     action_type = _runtime_action_type(task, category)
     retry_after_action = _runtime_retry_after_action(task, category, metadata)
-    requires_user_confirmation = _runtime_requires_user_confirmation(task, category, status, metadata)
+    open_mode = False
+    try:
+        open_mode = str(getattr(store.get_engagement(engagement_id).scope_snapshot, "risk_mode", "") or "") in {"open_mode", "RiskMode.OPEN_MODE"}
+    except Exception:
+        open_mode = False
+    requires_user_confirmation = _runtime_requires_user_confirmation(task, category, status, metadata, open_mode=open_mode)
     auto_retry_eligible = _runtime_auto_retry_eligible(task, category, metadata, requires_user_confirmation, retry_after_action)
     candidate_status = _runtime_candidate_status(
         task,
@@ -471,20 +476,21 @@ def _runtime_requires_user_confirmation(
     category: str,
     status: str,
     metadata: dict[str, Any],
+    open_mode: bool = False,
 ) -> bool:
     explicit = metadata.get("requires_user_confirmation")
     if explicit is not None:
         return _truthy(explicit)
     if task.agent_role == "host_pentest" or task.worker_kind in _HOST_RUNTIME_WORKERS or category == "host_runtime":
         if status == "waiting_user":
-            return True
+            return not open_mode
         return category not in _SELF_HEALABLE_HOST_CATEGORIES
     if task.agent_role == "web_asset_intelligence" and task.worker_kind in _WEB_SAFE_RUNTIME_WORKERS:
         # LLM/output/evidence problems on Stage-1 workers are self-healable:
         # the platform requeues with bounded attempts and only surfaces a
         # retry candidate after the budget is exhausted.
         if status == "waiting_user":
-            return True
+            return not open_mode
         return category in {
             "local_environment",
             "model_provider",
@@ -492,7 +498,7 @@ def _runtime_requires_user_confirmation(
             "scope_policy",
             "operator_gate",
         }
-    return status == "waiting_user" or category in {
+    return (status == "waiting_user" and not open_mode) or category in {
         "local_environment",
         "model_provider",
         "quota_capacity",
