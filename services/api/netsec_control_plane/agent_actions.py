@@ -39,6 +39,10 @@ _SELF_HEALABLE_HOST_CATEGORIES = frozenset(
         "evidence_gap",
         "output_contract",
         "runtime_retry",
+        "llm_provider_transient_error",
+        "tool_budget_exhausted",
+        "tool_call_budget_exceeded",
+        "max_turns_reached",
     }
 )
 _HOST_RUNTIME_WORKERS = {"host_pentest"}
@@ -47,7 +51,15 @@ _HOST_RUNTIME_WORKERS = {"host_pentest"}
 # Categories that need real operator authority (scope, provider, quota,
 # environment/sudo, gates) keep the human boundary.
 _SELF_HEALABLE_WEB_CATEGORIES = frozenset(
-    {"output_contract", "knowledge_skill", "evidence_gap", "runtime_retry"}
+    {
+        "output_contract",
+        "knowledge_skill",
+        "evidence_gap",
+        "runtime_retry",
+        "llm_provider_transient_error",
+        "tool_budget_exhausted",
+        "tool_call_budget_exceeded",
+    }
 )
 MAX_RUNTIME_AUTO_RETRIES = 2
 _KNOWN_TOOL_NAMES = (
