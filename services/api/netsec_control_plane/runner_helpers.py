@@ -2298,12 +2298,21 @@ def _bounded_assistant_message(
     if not isinstance(message, dict):
         return message
     bounded = dict(message)
-    for key in ("content", "reasoning", "analysis"):
-        if key in bounded:
-            bounded[key] = _bounded_text(_message_content({"content": bounded[key]}), reasoning_limit)
     tool_calls = bounded.get("tool_calls")
-    if isinstance(tool_calls, (list, tuple)):
+    native_tool_calls = isinstance(tool_calls, (list, tuple)) and bool(tool_calls)
+    if native_tool_calls:
+        # Native tool-calling path: ``content`` is reasoning prose and can be
+        # truncated. The tool-call records must stay byte-aligned with the tool
+        # messages that answer them, so they are only bounded, never dropped.
+        for key in ("content", "reasoning", "analysis"):
+            if key in bounded:
+                bounded[key] = _bounded_text(_message_content({"content": bounded[key]}), reasoning_limit)
         bounded["tool_calls"] = [_bounded_model_tool_call(item) for item in tool_calls]
+    elif isinstance(tool_calls, (list, tuple)):
+        # Empty native tool-call list: keep content verbatim (a final contract
+        # or a text-protocol message whose JSON must not be truncated).
+        bounded["tool_calls"] = [_bounded_model_tool_call(item) for item in tool_calls]
+    # No tool_calls key: keep content verbatim (final contract / text protocol).
     return bounded
 
 

@@ -63,3 +63,9 @@ def test_short_final_contract_is_preserved_by_user_bound() -> None:
     # structured content below the bound.
     message = {"role": "assistant", "content": '{"status":"completed","evidence_refs":[]}'}
     assert _bound_user_message(message)["content"] == message["content"]
+
+
+def test_bounded_assistant_preserves_final_contract_without_tool_calls() -> None:
+    contract = '{"status":"completed","evidence_refs":["ev_1","ev_2"],"summary":"' + "z" * 2000 + '"}'
+    message = {"role": "assistant", "content": contract}
+    assert _bounded_assistant_message(message)["content"] == contract
