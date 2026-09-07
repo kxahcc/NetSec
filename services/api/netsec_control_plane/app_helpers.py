@@ -1418,6 +1418,82 @@ def _successful_web_surface_evidence_refs(
         return probe_run.evidence_refs
     return ()
 
+def _asm_candidate_finding_id(category: str, value: str) -> str:
+    digest = hashlib.sha256(f"{category}:{value}".encode("utf-8")).hexdigest()[:12]
+    return f"candidate:asm-{category}-{digest}"
+
+
+def _derive_candidate_findings_from_web_surface(surface: WebSurface) -> tuple[CandidateFinding, ...]:
+    """Deterministically map generic web-surface observations to candidates.
+
+    The model web_surface agent may leave only raw observations. Surface the
+    protocol-level facts that already imply attack surface (login/admin/upload/
+    API endpoints, exposure signals, technology fingerprints, WAF/CDN) as
+    candidate findings so downstream Host channels and CVE lookup have stable
+    seeds. No target/lab-specific names are used.
+    """
+    findings: list[CandidateFinding] = []
+
+    def add(url: str, category: str, channel_type: str, title: str) -> None:
+        findings.append(
+            CandidateFinding(
+                finding_id=_asm_candidate_finding_id(category, url),
+                title=title,
+                category=category,
+                severity_signal="info",
+                stage_cap="l3_candidate",
+                channel_type=channel_type,
+                url=url,
+                method="GET",
+            )
+        )
+
+    for url in surface.login_interfaces or ():
+        add(url, "auth", "login_form", f"Login/SSO interface discovered: {url}")
+    for url in surface.admin_interfaces or ():
+        add(url, "access_control", "admin_interface", f"Admin interface discovered: {url}")
+    for url in surface.upload_endpoints or ():
+        add(url, "file_upload", "upload_endpoint", f"Upload endpoint discovered: {url}")
+    for url in surface.api_endpoints or ():
+        add(url, "info_disclosure", "api_endpoint", f"API endpoint discovered: {url}")
+    for signal in surface.exposure_signals or ():
+        add(signal, "info_disclosure", "exposure_signal", f"Exposure signal: {signal}")
+    for tech in surface.technologies or ():
+        findings.append(
+            CandidateFinding(
+                finding_id=_asm_candidate_finding_id("technology", tech),
+                title=f"Technology fingerprint: {tech}",
+                category="technology",
+                severity_signal="info",
+                stage_cap="l3_candidate",
+                channel_type="technology",
+            )
+        )
+    if surface.waf:
+        findings.append(
+            CandidateFinding(
+                finding_id=_asm_candidate_finding_id("waf", surface.waf),
+                title=f"WAF detected: {surface.waf}",
+                category="security_misconfiguration",
+                severity_signal="info",
+                stage_cap="l3_candidate",
+                channel_type="waf",
+            )
+        )
+    if surface.cdn:
+        findings.append(
+            CandidateFinding(
+                finding_id=_asm_candidate_finding_id("cdn", surface.cdn),
+                title=f"CDN detected: {surface.cdn}",
+                category="info_disclosure",
+                severity_signal="info",
+                stage_cap="l3_candidate",
+                channel_type="cdn",
+            )
+        )
+    return tuple(findings)
+
+
 def _record_web_surface_probe_assessment(
     *,
     store: ControlPlaneStore,
@@ -1538,10 +1614,12 @@ def _record_web_surface_probe_assessment(
             key="relation_id",
         )
     )
+    model_findings = _with_validation_plans(probe_run.candidate_findings, surface=probe_run.web_surface)
+    deterministic_findings = _derive_candidate_findings_from_web_surface(probe_run.web_surface)
     merged_findings = tuple(
         _merge_contract_rows(
             existing.candidate_findings if existing else (),
-            _with_validation_plans(probe_run.candidate_findings, surface=probe_run.web_surface),
+            _merge_contract_rows(model_findings, deterministic_findings, key="finding_id"),
             key="finding_id",
         )
     )

@@ -69,3 +69,28 @@ def test_web_access_refs_derive_generically_from_http_statuses():
     assert not any(":503" in r for r in refs)
     # Protocol-level derivation must never embed target/lab-specific names.
     assert not any("dvwa" in r.lower() for r in refs)
+
+def test_derive_candidate_findings_from_web_surface_is_generic():
+    from netsec_control_plane.app_helpers import _derive_candidate_findings_from_web_surface
+    from netsec_v2_contracts import WebSurface
+
+    surface = WebSurface(
+        login_interfaces=("https://example.test/login",),
+        admin_interfaces=("https://example.test/admin",),
+        upload_endpoints=("https://example.test/upload",),
+        api_endpoints=("https://example.test/api/v1",),
+        exposure_signals=("server: Apache/2.4.25",),
+        technologies=("Apache HTTP Server:2.4.25", "PHP"),
+        waf="Cloudflare",
+        cdn="Cloudflare",
+    )
+    findings = _derive_candidate_findings_from_web_surface(surface)
+    cats = {f.category for f in findings}
+    assert "auth" in cats
+    assert "access_control" in cats
+    assert "file_upload" in cats
+    assert "info_disclosure" in cats
+    assert "technology" in cats
+    assert "security_misconfiguration" in cats
+    # Generic derivation must not embed target-specific module names.
+    assert not any("dvwa" in f.title.lower() for f in findings)
