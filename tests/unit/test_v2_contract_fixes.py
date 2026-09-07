@@ -201,3 +201,11 @@ def test_attack_correlator_falls_back_deterministically_after_retry_budget() -> 
     )
     assert state.status == "completed"
     assert state.metadata.get("attack_paths_degraded") is True
+
+def test_app_helpers_exports_derivation_helpers_via_all() -> None:
+    import netsec_control_plane.app_helpers as helpers
+
+    # app.py consumes these via 'from .app_helpers import *'; if they are
+    # missing from __all__, host-stage state projection raises NameError.
+    assert '_derive_web_access_refs_from_tool_evidence' in helpers.__all__
+    assert '_derive_candidate_findings_from_web_surface' in helpers.__all__

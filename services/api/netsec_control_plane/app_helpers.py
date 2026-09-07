@@ -457,6 +457,8 @@ __all__ = [
     '_host_stage_phase',
     '_host_stage_refs_from_events',
     '_derive_web_existence_refs_from_tool_evidence',
+    '_derive_web_access_refs_from_tool_evidence',
+    '_derive_candidate_findings_from_web_surface',
     '_derive_signal_proof_refs',
     '_derive_command_refs_from_signals',
     '_derive_poc_and_deep_refs_from_signals',
