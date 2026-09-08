@@ -1736,6 +1736,36 @@ def _initial_messages_required_keys(envelope: dict[str, Any], task: dict[str, An
     return required_keys, worker_kind_hint, tool_catalog_refreshed, contract_context_refresh
 
 
+def _compact_memory_rows(rows: Any, *, limit: int) -> list[dict[str, str]]:
+    """Project memory rows to compact ``{kind, summary}`` dicts for the prompt.
+
+    Memory rows are persisted as full dicts (summary + refs + metadata), but the
+    worker only needs the digest to decide whether to dedupe or fetch details
+    via ``resource_read``.  Keeping the prompt to short summaries keeps the
+    per-task payload small and cacheable instead of re-injecting full memory
+    bodies for every short-lived worker.
+    """
+
+    if not isinstance(rows, (list, tuple)):
+        return []
+    compacted: list[dict[str, str]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        summary = str(row.get("summary") or row.get("content") or "").strip()
+        if not summary:
+            continue
+        compacted.append(
+            {
+                "kind": str(row.get("kind") or row.get("memory_type") or "memory"),
+                "summary": summary[:300],
+            }
+        )
+        if len(compacted) >= limit:
+            break
+    return compacted
+
+
 def _initial_messages_user_payload(
     envelope: dict[str, Any],
     task: dict[str, Any],
@@ -1813,10 +1843,16 @@ def _initial_messages_user_payload(
         ),
         "test_identities": list(test_identities),
         "channel_journal": channel_journal_summary or {},
-        "conversation_memory": list(envelope.get("conversation_memory") or [])[
-            : 4 if str(task.get("worker_kind") or "").lower() in {"knowledge_retriever", "skill_loader", "evidence_judge"} else 12
-        ],
-        "project_memory": list(envelope.get("project_memory") or [])[:4],
+        "conversation_memory": _compact_memory_rows(
+            envelope.get("conversation_memory"),
+            limit=(
+                4
+                if str(task.get("worker_kind") or "").lower()
+                in {"knowledge_retriever", "skill_loader", "evidence_judge"}
+                else 8
+            ),
+        ),
+        "project_memory": _compact_memory_rows(envelope.get("project_memory"), limit=3),
         "budget": envelope.get("budget"),
         "response_format": {
             "type": "json_object",
