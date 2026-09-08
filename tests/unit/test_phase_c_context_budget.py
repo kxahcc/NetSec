@@ -88,6 +88,33 @@ def test_g2_compaction_is_noop_when_budget_allows() -> None:
     assert did_compact is False
 
 
+def test_compaction_is_context_window_bounded_not_cumulative_budget() -> None:
+    """Compaction must key off the context window, not cumulative spend.
+
+    The old call site passed the per-run cumulative token total as ``used_tokens``
+    and the role's per-run budget as ``budget_tokens``.  That forced the runner
+    to fold old turns into a fresh summary block once cumulative usage crossed
+    the per-run budget, even while the live transcript still fit comfortably in
+    the model context window.  Each fold rewrote the transcript prefix and
+    collapsed the provider cache-hit rate.
+
+    The fixed call site passes ``used_tokens=0`` and the model context window as
+    the budget, so a transcript that fits the window is never compacted.
+    """
+    messages = _long_history(turns=3)
+    tools: list[dict[str, object]] = []
+    full = _estimate_llm_request_tokens(messages, tools, max_output_tokens=128)
+    result, _estimate, did_compact = _compact_message_history_for_budget(
+        messages,
+        tools,
+        used_tokens=0,
+        budget_tokens=full + 10,
+        max_output_tokens=128,
+    )
+    assert result is messages
+    assert did_compact is False
+
+
 def test_g12_direct_tool_catalog_is_deterministic() -> None:
     envelope = {
         "agent_role": "host_pentest",

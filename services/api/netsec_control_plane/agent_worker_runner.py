@@ -1095,12 +1095,13 @@ def _run_claimed_task_impl(
                 else subagent_budget_policy.max_tokens
             )
         max_output_tokens = safe_int(provider_meta.get("max_output_tokens"), default=0)
+        max_context_tokens = safe_int(provider_meta.get("max_context_tokens"), default=0)
         context_compacted = False
         messages, estimated_request_tokens, context_compacted = _compact_message_history_for_budget(
             messages,
             tools,
-            used_tokens=total_llm_tokens,
-            budget_tokens=token_budget,
+            used_tokens=0,
+            budget_tokens=max_context_tokens,
             max_output_tokens=max_output_tokens,
         )
         if messages is None:
