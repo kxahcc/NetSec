@@ -4574,7 +4574,16 @@ def _contract_retry_plan(
         return None
     previous_attempts = safe_int(task_metadata.get("contract_failure_count"), default=0)
     total_turns_consumed = safe_int(task_metadata.get("total_turns_consumed"), default=0) + max(1, turn_index)
-    if previous_attempts >= MAX_CONTRACT_AUTO_RETRIES or total_turns_consumed >= config.max_total_turns_per_task:
+    # Coverage-fanout validators are single-channel accelerators: one bounded
+    # retry is enough to emit a verdict from the already-collected probe, and a
+    # larger retry budget turns them into the token/re-lease sink that starves
+    # sibling validators.  General workers keep the platform-wide retry budget.
+    max_contract_retries = (
+        1
+        if str(task_metadata.get("source") or "") == "coverage_fanout"
+        else MAX_CONTRACT_AUTO_RETRIES
+    )
+    if previous_attempts >= max_contract_retries or total_turns_consumed >= config.max_total_turns_per_task:
         return None
     attempt = previous_attempts + 1
     blockers = tuple(_strings(failure_attribution.get("blockers")))

@@ -385,6 +385,28 @@ def test_contract_retry_evidence_missing_allows_tools_but_shape_failure_stays_re
     assert evidence_missing["repair_only"] is False
     assert "channel_verdicts_missing" in evidence_missing["missing_contract_hint"]
 
+
+def test_contract_retry_caps_coverage_fanout_to_one_retry() -> None:
+    from netsec_control_plane.agent_worker_runner import _contract_retry_plan
+
+    cfg = type("Cfg", (), {"max_total_turns_per_task": 120})()
+    fanout = _contract_retry_plan(
+        {
+            "status": "deferred",
+            "summary": "channel verdict missing",
+            "failure_attribution": {
+                "category": "structured_output_invalid",
+                "blockers": ("channel_verdicts_missing",),
+            },
+            "repair_actions": ("emit_channel_verdicts",),
+        },
+        {"source": "coverage_fanout", "contract_failure_count": 1},
+        envelope={"node_id": "command_primitive_verification", "response_language": "en-US", "node_phase": "command_primitive_verification"},
+        turn_index=3,
+        config=cfg,
+    )
+    assert fanout is None
+
     shape_failure = _contract_retry_plan(
         {
             "status": "deferred",
