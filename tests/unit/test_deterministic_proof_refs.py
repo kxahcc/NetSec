@@ -9,11 +9,13 @@ for sub in ("packages/contracts", "services/agent-framework", "services/web-inte
     sys.path.insert(0, str(ROOT / sub))
 
 from netsec_control_plane.app_helpers import (  # noqa: E402
+    _host_stage_command_primitive_refs,
     _derive_poc_and_deep_refs_from_signals,
     _derive_signal_proof_refs,
     _derive_web_access_refs_from_tool_evidence,
     _derive_web_existence_refs_from_tool_evidence,
 )
+from netsec_v2_contracts import EvidenceType  # noqa: E402
 
 
 def _tool_ev(event_id, tool_id, summary, run_id="run-1"):
@@ -30,6 +32,20 @@ def _envelope_ev(event_id, envelopes, run_id="run-1"):
         event_type="agent_runtime.tool_loop_turn_recorded",
         payload={"tool_result_envelopes": envelopes},
     )
+
+
+def test_command_primitive_refs_exclude_session_only_evidence() -> None:
+    # A session alone is access, not command execution; only callback/readback
+    # prove the command ran. The derivation must not conflate them.
+    refs = (
+        SimpleNamespace(evidence_id="ev-cb", evidence_type=EvidenceType.CALLBACK),
+        SimpleNamespace(evidence_id="ev-rb", evidence_type=EvidenceType.READBACK),
+        SimpleNamespace(evidence_id="ev-sess", evidence_type=EvidenceType.SESSION),
+    )
+    derived = _host_stage_command_primitive_refs(refs, (), "run-1")
+    assert "ev-cb" in derived
+    assert "ev-rb" in derived
+    assert "ev-sess" not in derived
 
 
 def _sqli_env():

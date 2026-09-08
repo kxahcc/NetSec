@@ -5082,7 +5082,7 @@ def _build_agent_safety_policy(
             blocked_tool_groups=("off_scope_targeting",),
             human_gate_points=("stage2_handoff", "checkpoint_resume"),
             evidence_requirements=(
-                "A command attempt is not success unless current callback, readback, session, or before/after evidence proves it.",
+                "A command attempt is not success unless current callback, readback, or before/after evidence proves it.",
                 "Open mode does not add risk gates for scoped target-facing execution; evidence claims are still judged strictly.",
                 "Failure should trigger alternate tool/profile/hypothesis attempts before stopping, while preserving evidence trail.",
             ),
@@ -5106,7 +5106,7 @@ def _build_agent_safety_policy(
             blocked_tool_groups=("off_scope_targeting", "mass_spray", "credential_attack", "impact_test", "destructive_action"),
             human_gate_points=("stage2_handoff", "checkpoint_resume"),
             evidence_requirements=(
-                "A command attempt is not success unless current callback, readback, session, or before/after evidence proves it.",
+                "A command attempt is not success unless current callback, readback, or before/after evidence proves it.",
                 "Safe mode is for scoped reconnaissance and non-destructive validation; switch mode before target control or impact execution.",
                 "Failure must be categorized by output, dependency, environment, or policy gate before retrying.",
             ),
@@ -5133,7 +5133,7 @@ def _build_agent_safety_policy(
         blocked_tool_groups=("off_scope_targeting", "mass_spray"),
         human_gate_points=("stage2_handoff", "high_risk_action_approval", "checkpoint_resume"),
         evidence_requirements=(
-            "A command attempt is not success unless current callback, readback, session, or before/after evidence proves it.",
+            "A command attempt is not success unless current callback, readback, or before/after evidence proves it.",
             "High-risk actions must pause for user approval before execution.",
             "Failure must be categorized by output, dependency, environment, or policy gate before retrying.",
         ),
@@ -5545,7 +5545,7 @@ def _agent_allowed_state_transitions(agent_role: str, current_phase: str) -> tup
         return (
             f"{current_phase} -> host_pentest_running after explicit Host run Start",
             f"{current_phase} -> proof_loop when service facts and candidate hypotheses are evidence-backed",
-            f"{current_phase} -> command_primitive only with callback/readback/session evidence",
+            f"{current_phase} -> command_primitive only with callback/readback evidence",
             f"{current_phase} -> host_run_review when terminal status, evidence sync, or recovery action is available",
             f"{current_phase} -> agent_action_queue when checkpoint resume, tool repair, or user approval is required",
         )
@@ -5572,7 +5572,7 @@ def _agent_transition_evidence(
     if agent_role == "host_pentest":
         return (
             "Service facts are refreshed or linked to handoff evidence before PoC selection.",
-            "PoC success requires callback, readback, session, or before/after target-side evidence.",
+            "PoC success requires callback, readback, or before/after target-side evidence.",
             "Command Primitive requires exact target-origin command output or session transcript.",
             "L4/L5 transitions require explicit gate approval and before/after evidence.",
             "Checkpoint resume references a concrete checkpoint id and keeps source run evidence immutable.",
@@ -7492,7 +7492,7 @@ def _host_stage_command_primitive_refs(
     refs = [
         ref.evidence_id
         for ref in evidence_refs
-        if ref.evidence_type.value in {"callback", "readback", "session"}
+        if ref.evidence_type.value in {"callback", "readback"}
     ]
     refs.extend(_host_stage_refs_from_events(events, run_id, ("command_primitive_refs", "command_refs", "rce_refs")))
     return _dedupe_preserve_order(refs)
@@ -7814,7 +7814,7 @@ def _host_stage_next_action(
     if phase == "host_evidence_judge":
         return "Calibrate Host evidence levels and decide whether to repair L1/L2/L3/PoC/Command/L4/L5 or report accepted proof."
     if phase == "command_primitive_verification":
-        return "Verify command primitive with callback, readback or session evidence before claiming control."
+        return "Verify command primitive with callback or readback evidence before claiming control."
     return "Continue the Host LangGraph proof-loop from the current phase using bounded context and evidence refs."
 
 def _derive_host_command_primitive_refs(
@@ -8270,7 +8270,7 @@ def _host_stage_judge_blocker_for_level(level: str, *, suffix: str) -> str:
 def _host_stage_judge_repair_for_level(level: str) -> str:
     normalized = level or "evidence"
     if normalized in {"command", "command_primitive"}:
-        return "bind_command_primitive_to_callback_readback_or_session_evidence"
+        return "bind_command_primitive_to_callback_readback_evidence"
     if normalized in {"l4", "control", "feedback_control"}:
         return "bind_l4_control_to_feedback_or_before_after_evidence"
     if normalized in {"l5", "impact"}:
@@ -8589,7 +8589,7 @@ def _host_stage_node_objective(node_id: str, state: HostPentestStageState) -> st
         "l3_safe_validation": "Run non-destructive or bounded validation and separate candidate/attempted/vulnerability evidence.",
         "poc_strategy_selection": "Select mature tool, Metasploit module or custom PoC strategy with explicit evidence requirements and repair plan.",
         "host_high_risk_gate": "Pause for operator-visible decision before exploit, RCE, Command Primitive, L4 or L5 actions.",
-        "command_primitive_verification": "Verify Command Primitive with callback/readback/session evidence bound to the selected target.",
+        "command_primitive_verification": "Verify Command Primitive with callback/readback evidence bound to the selected target.",
         "l4_control_validation": "Validate feedback-control only when risk mode and operator approval allow it.",
         "l5_impact_validation": "Validate impact in open_mode or after the manual_review gate, with before/after evidence.",
         "host_evidence_judge": "Judge evidence levels and route repair without conflating attempted output with success.",

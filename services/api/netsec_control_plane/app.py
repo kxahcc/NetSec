@@ -2501,7 +2501,7 @@ def _host_stage_tool_loop_worker_report_projection(
             "command_primitive_refs",
             ("command", "command_primitive"),
             "command_primitive_without_evidence_ref",
-            "bind_command_primitive_to_callback_readback_or_session_evidence",
+            "bind_command_primitive_to_callback_readback_evidence",
         ),
         "l4_control_validation": (
             "l4_control_refs",
@@ -2540,7 +2540,7 @@ def _host_stage_tool_loop_worker_report_projection(
             summary = f"Host {node_id} emitted {ref_key}, but no target-bound EvidenceReference was attached."
             next_action = (
                 next_action
-                or "Bind exact callback/readback/session/before-after evidence, then ask Evidence Judge to re-evaluate."
+                or "Bind exact callback/readback/before-after evidence, then ask Evidence Judge to re-evaluate."
             )
             metadata.update(
                 {
@@ -14001,7 +14001,7 @@ def _evaluate_host_stage_node(
                 actor_id=actor_id,
                 status="completed",
                 summary=f"Command Primitive verification bound {len(stage_state.command_primitive_refs)} proof ref(s).",
-                next_action="Use callback/readback/session evidence before considering L4/L5.",
+                next_action="Use callback/readback evidence before considering L4/L5.",
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "command_primitive_ref_count": len(stage_state.command_primitive_refs)},
                 metadata={
@@ -14022,12 +14022,12 @@ def _evaluate_host_stage_node(
             ),
             summary="Command Primitive verification requires runtime-produced proof.",
             next_action=(
-                "Approve the Host high-risk gate, then run or resume Host runtime and sync callback/readback/session evidence."
+                "Approve the Host high-risk gate, then run or resume Host runtime and sync callback/readback evidence."
                 if "host_high_risk_action" in stage_state.pending_gate_ids
                 else (
                     "Switch to manual_review or open_mode before target-facing Command Primitive execution."
                     if stage_state.risk_mode == "safe_mode"
-                    else "Run or resume Host runtime, then sync callback/readback/session evidence before claiming success."
+                    else "Run or resume Host runtime, then sync callback/readback evidence before claiming success."
                 )
             ),
             blockers=("command_primitive_evidence_missing",),

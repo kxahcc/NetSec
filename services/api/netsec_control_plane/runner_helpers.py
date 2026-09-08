@@ -1211,7 +1211,7 @@ def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envel
                 "command_primitives": [
                     {
                         "id": "command_primitive:<id>",
-                        "proof_type": "callback|readback|session",
+                        "proof_type": "callback|readback",
                         "evidence_ref": "ev:<target-bound-id>",
                     }
                 ],
@@ -1237,7 +1237,7 @@ def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envel
             "final_response_boundary": (
                 "command_primitive_refs and evidence_ref_ids must be TOP-LEVEL keys. Every claimed "
                 "command primitive MUST carry at least one target-bound evidence_ref_ids entry "
-                "(callback/readback/session proof recorded as a tool envelope or artifact). Do not "
+                "(callback/readback proof recorded as a tool envelope or artifact). Do not "
                 "bury them inside thought_summary or observation_updates."
             ),
         }
@@ -3504,8 +3504,8 @@ def _normalize_node_contract(
             )
             state.next_action = _localized(
                 envelope,
-                "请绑定准确的 callback/readback/session/before-after 证据，然后由 Evidence Judge 重新评估。",
-                "Bind exact callback/readback/session/before-after evidence, then ask Evidence Judge to re-evaluate.",
+                "请绑定准确的 callback/readback/before-after 证据，然后由 Evidence Judge 重新评估。",
+                "Bind exact callback/readback/before-after evidence, then ask Evidence Judge to re-evaluate.",
             )
             state.failure_attribution = {
                 **state.failure_attribution,
