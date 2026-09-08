@@ -13,6 +13,50 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowl
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane import create_app  # noqa: E402
+from netsec_control_plane.route_engagements_misc import _external_mcp_skip_reasons  # noqa: E402
+
+
+def _fake_mcp_store(connectors=()):
+    return SimpleNamespace(
+        response=lambda: SimpleNamespace(connectors=connectors)
+    )
+
+
+def _connector(enabled=True, approved=True, configured=True):
+    return SimpleNamespace(
+        enabled=enabled,
+        approval_status="approved" if approved else "pending",
+        availability="configured" if configured else "missing",
+        server_id="cve",
+    )
+
+
+def test_external_mcp_skip_reason_when_local_cve_satisfies() -> None:
+    snapshot = {
+        "by_source": {"native": 3},
+        "top_tools": [{"tool_id": "cve_lookup"}, {"tool_id": "curl_http_probe"}],
+    }
+    reasons = _external_mcp_skip_reasons(snapshot, _fake_mcp_store((_connector(),)))
+    assert reasons == [
+        "external_mcp_not_used: local cve_lookup/knowledge satisfied the "
+        "fingerprint-to-CVE and intelligence need for this run"
+    ]
+
+
+def test_external_mcp_skip_reason_when_no_lookup_required() -> None:
+    snapshot = {
+        "by_source": {"native": 2},
+        "top_tools": [{"tool_id": "curl_http_probe"}],
+    }
+    reasons = _external_mcp_skip_reasons(snapshot, _fake_mcp_store((_connector(),)))
+    assert any("no target-derived CVE/OSINT/GitHub lookups" in r for r in reasons)
+
+
+def test_external_mcp_no_skip_when_used_or_unapproved() -> None:
+    used = {"by_source": {"external_mcp": 1}, "top_tools": []}
+    assert _external_mcp_skip_reasons(used, _fake_mcp_store((_connector(),))) == []
+    unapproved = {"by_source": {"native": 1}, "top_tools": [{"tool_id": "cve_lookup"}]}
+    assert _external_mcp_skip_reasons(unapproved, _fake_mcp_store((_connector(approved=False),))) == []
 
 
 def _seed_engagement(client, eng_id: str) -> str:

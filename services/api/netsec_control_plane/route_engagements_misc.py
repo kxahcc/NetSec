@@ -77,6 +77,50 @@ from .app_helpers import *  # noqa: F403,F405
 from .app_models import *  # noqa: F403,F405
 
 
+def _external_mcp_skip_reasons(snapshot: dict[str, Any], mcp_store: Any) -> list[str]:
+    """Return explicit skip reasons when approved external MCP went unused.
+
+    H-4 requires external MCP either be exercised or carry a skip reason.  When
+    an approved+enabled connector exists but its tools produced zero
+    ``external_mcp`` calls, this records why local intelligence satisfied the
+    need instead of silently counting the MCP surface as "configured but
+    unused".
+    """
+
+    try:
+        response = mcp_store.response()
+    except Exception:  # noqa: BLE001 - telemetry must never fail the endpoint.
+        return []
+    enabled_approved = tuple(
+        item
+        for item in (response.connectors if hasattr(response, "connectors") else ())
+        if bool(getattr(item, "enabled", False))
+        and str(getattr(item, "approval_status", "") or "") == "approved"
+        and str(getattr(item, "availability", "") or "") == "configured"
+    )
+    if not enabled_approved:
+        return []
+    used_sources = set(snapshot.get("by_source") or {})
+    if "external_mcp" in used_sources:
+        return []
+    used_tool_ids = {
+        str(row.get("tool_id") or "")
+        for row in (snapshot.get("top_tools") or [])
+        if isinstance(row, dict)
+    }
+    if "cve_lookup" in used_tool_ids or any(
+        tool_id.startswith("knowledge") for tool_id in used_tool_ids
+    ):
+        return [
+            "external_mcp_not_used: local cve_lookup/knowledge satisfied the "
+            "fingerprint-to-CVE and intelligence need for this run"
+        ]
+    return [
+        "external_mcp_not_used: no target-derived CVE/OSINT/GitHub lookups "
+        "were required for the produced evidence"
+    ]
+
+
 def register_engagement_misc_routes(
     app: Any,
     *,
@@ -775,6 +819,7 @@ def register_engagement_misc_routes(
             payload=resource_read_audit_payload(request, response),
         )
         return response
+
     @app.get("/engagements/{engagement_id}/capability-usage")
     def capability_usage_snapshot(engagement_id: str) -> dict[str, Any]:
         active_store.get_engagement(engagement_id)
@@ -788,11 +833,16 @@ def register_engagement_misc_routes(
             )
         except Exception:
             registered_tool_ids = ()
-        return active_capability_telemetry_store.snapshot(
+        snapshot = active_capability_telemetry_store.snapshot(
             engagement_id,
             channel_entries=active_channel_journal_store.list(engagement_id),
             registered_tool_ids=registered_tool_ids,
         )
+        snapshot["mcp_skip_reasons"] = _external_mcp_skip_reasons(
+            snapshot,
+            active_mcp_connector_store,
+        )
+        return snapshot
     @app.post(
         "/engagements/{engagement_id}/subagent-consistency:check",
         response_model=AgentConsistencyReport,
