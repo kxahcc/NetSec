@@ -4196,6 +4196,48 @@ def _llm_token_usage_from_events(events: tuple[AgentEvent, ...]) -> tuple[int, i
     return total, uncached
 
 
+def _llm_cost_usd_from_events(events: tuple[AgentEvent, ...]) -> float:
+    """Sum estimated USD cost across model_call_completed events.
+
+    Uses the same provider/model/usage triple the runner already persists, so
+    the engagement-level cost budget can be enforced from the authoritative
+    event stream instead of trusting a worker self-report. Pricing is best
+    effort: an unknown provider/model or a missing pricing table must never
+    break the engagement summary, so each event is guarded independently.
+    """
+    total_cost = 0.0
+    for event in events:
+        if event.event_type != "agent_runtime.model_call_completed":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+        provider = str(payload.get("provider") or "").strip()
+        model = str(payload.get("model") or "").strip()
+        if not provider and not model:
+            continue
+
+        def _num(value: Any) -> int:
+            try:
+                return int(value or 0)
+            except (TypeError, ValueError):
+                return 0
+
+        prompt = _num(usage.get("prompt_tokens")) or _num(usage.get("prompt"))
+        completion = _num(usage.get("completion_tokens")) or _num(usage.get("completion"))
+        cached = _num(usage.get("prompt_cache_hit_tokens")) or _num(usage.get("cached_prompt_tokens"))
+        try:
+            total_cost += estimate_llm_cost(
+                provider,
+                model,
+                prompt,
+                completion,
+                cached_tokens=cached,
+            )
+        except Exception:  # noqa: BLE001 - cost is advisory, never fatal.
+            continue
+    return round(total_cost, 6)
+
+
 def _engagement_summary(
     record: EngagementRecord,
     *,
@@ -10303,6 +10345,7 @@ def _build_flow_state(
                 discovery_warnings.append(f"{event.event_type}: {error}")
             break
     total_llm_tokens, uncached_llm_tokens = _llm_token_usage_from_events(events)
+    estimated_cost_usd = _llm_cost_usd_from_events(events)
     result = FlowStateResponse(
         engagement_id=engagement_id,
         current_phase=current_phase,
@@ -10330,6 +10373,7 @@ def _build_flow_state(
             "cancelled_host_run_count": len(cancelled_runs),
             "total_llm_tokens": total_llm_tokens,
             "uncached_llm_tokens": uncached_llm_tokens,
+            "estimated_cost_usd": estimated_cost_usd,
             "model_provider_configured": model_configured,
             "model_provider": model_provider.provider if model_provider else "invalid",
             "model": model_provider.model if model_provider else "invalid",

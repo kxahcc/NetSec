@@ -1,5 +1,6 @@
 import { Alert, Button, Form, Select, Space } from "antd";
 import { ApiOutlined, FileSearchOutlined } from "@ant-design/icons";
+import { InputNumber } from "antd";
 
 import { Badge, Panel } from "../../components/ui";
 import { ModelRouteFields, applyModelProviderPreset, productProviderOptions } from "./model-route-fields";
@@ -125,6 +126,32 @@ export function ModelProviderSettings({
               backendOptions={backendOptions}
               providerPresetById={providerPresetById}
             />
+            <div className="settings-section-head">
+              <div>
+                <p className="eyebrow">{"总预算（全局）"}</p>
+                <h3>{"达到上限后强制停止该 engagement 的新任务提交"}</h3>
+              </div>
+            </div>
+            <SettingsFormGrid>
+              <Form.Item label={"未命中 Token 上限"} extra={"prompt_cache_miss + completion；0 表示沿用服务端默认"}>
+                <InputNumber
+                  min={0}
+                  step={10000}
+                  style={{ width: "100%" }}
+                  value={modelForm.globalUncachedTokenBudget ? Number(modelForm.globalUncachedTokenBudget) : 0}
+                  onChange={(value) => setModelForm({ ...modelForm, globalUncachedTokenBudget: value == null ? "" : String(value) })}
+                />
+              </Form.Item>
+              <Form.Item label={"总成本上限 (USD)"} extra={"按模型定价估算；0 表示不启用成本上限"}>
+                <InputNumber
+                  min={0}
+                  step={0.5}
+                  style={{ width: "100%" }}
+                  value={modelForm.globalCostBudgetUsd ? Number(modelForm.globalCostBudgetUsd) : 0}
+                  onChange={(value) => setModelForm({ ...modelForm, globalCostBudgetUsd: value == null ? "" : String(value) })}
+                />
+              </Form.Item>
+            </SettingsFormGrid>
             <Space className="settings-form-actions" wrap>
               <Button type="primary" htmlType="submit">{t("settings.model.saveDefault")}</Button>
               <Button icon={<FileSearchOutlined />} onClick={() => runAction(() => checkModelProvider(false), t("settings.model.checkFailed"))}>

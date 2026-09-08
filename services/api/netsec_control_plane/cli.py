@@ -340,6 +340,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum LLM tool-loop turns a task may consume across automatic continuation segments.",
     )
     parser.add_argument(
+        "--agent-worker-max-uncached-tokens",
+        type=int,
+        default=int(os.getenv("NETSEC_V2_AGENT_WORKER_MAX_UNCACHED_TOKENS", "1000000")),
+        help="Engagement-wide hard budget on prompt_cache_miss + completion tokens. 0 disables the cap.",
+    )
+    parser.add_argument(
+        "--agent-worker-max-cost-usd",
+        type=float,
+        default=float(os.getenv("NETSEC_V2_AGENT_WORKER_MAX_COST_USD", "0")),
+        help="Engagement-wide hard budget on estimated USD model cost. 0 disables the cap.",
+    )
+    parser.add_argument(
         "--agent-worker-interval",
         type=float,
         default=float(os.getenv("NETSEC_V2_AGENT_WORKER_INTERVAL", "0")),
@@ -517,6 +529,8 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         agent_worker_max_parallel_tasks_per_engagement=args.agent_worker_max_parallel,
         agent_worker_max_turns_per_task=args.agent_worker_max_turns,
         agent_worker_max_total_turns_per_task=args.agent_worker_max_total_turns,
+        agent_worker_max_uncached_tokens_per_engagement=args.agent_worker_max_uncached_tokens,
+        agent_worker_max_cost_per_engagement_usd=args.agent_worker_max_cost_usd,
         agent_worker_execute_tools=args.agent_worker_execute_tools,
         interaction_callback_host=args.interaction_callback_host,
         interaction_callback_port=args.interaction_callback_port,

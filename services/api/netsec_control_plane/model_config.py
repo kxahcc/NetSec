@@ -130,6 +130,9 @@ class ModelProviderStatus(BaseModel):
     # global/admin default instead of a user-owned override file.
     inherit_default: bool = True
     owner_user_id: str | None = None
+    # Engagement-wide budgets editable from the Web role model settings.
+    global_uncached_token_budget: int = Field(default=0, ge=0)
+    global_cost_budget_usd: float = Field(default=0.0, ge=0)
 
 
 class ModelProviderPreset(BaseModel):
@@ -386,6 +389,8 @@ class ModelProviderUpdate(BaseModel):
     auth_env: str | None = None
     # True resets the tenant override back to the global/admin default.
     inherit_default: bool | None = Field(default=None)
+    global_uncached_token_budget: int | None = Field(default=None, ge=0)
+    global_cost_budget_usd: float | None = Field(default=None, ge=0)
     api_key: str | None = Field(default=None, repr=False)
     clear_api_key: bool = False
     actor_id: str = Field(default="operator", min_length=1)
@@ -402,6 +407,12 @@ class ModelProviderConfigDocument(BaseModel):
     api_path: str | None = None
     auth_env: str | None = None
     role_profiles: dict[str, ModelRoleProfileDocument] = Field(default_factory=dict)
+    # Engagement-wide hard budgets. 0 means "use the server/env default" (the
+    # daemon resolves an effective value at startup). These live on the model
+    # config document so the Web "role model settings" page can expose a single
+    # "总预算" (global) control alongside the per-role budgets.
+    global_uncached_token_budget: int = Field(default=0, ge=0)
+    global_cost_budget_usd: float = Field(default=0.0, ge=0)
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_by: str = Field(default="operator", min_length=1)
 
@@ -509,6 +520,8 @@ class LocalModelConfigStore:
                 "secret_configured_by": secret_configured_by,
                 "inherit_default": inherit_default,
                 "owner_user_id": owner,
+                "global_uncached_token_budget": document.global_uncached_token_budget,
+                "global_cost_budget_usd": document.global_cost_budget_usd,
             }
         )
 
@@ -581,6 +594,16 @@ class LocalModelConfigStore:
             ),
             auth_env=auth_env,
             role_profiles=current_document.role_profiles,
+            global_uncached_token_budget=(
+                update.global_uncached_token_budget
+                if "global_uncached_token_budget" in update.model_fields_set
+                else current_document.global_uncached_token_budget
+            ),
+            global_cost_budget_usd=(
+                update.global_cost_budget_usd
+                if "global_cost_budget_usd" in update.model_fields_set
+                else current_document.global_cost_budget_usd
+            ),
             updated_by=update.actor_id,
         )
         self._write_json(document.model_dump(mode="json"), owner=owner)

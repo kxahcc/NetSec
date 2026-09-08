@@ -68,6 +68,13 @@ class ServerSettings(BaseModel):
     agent_worker_max_turns_per_task: int = Field(default=24, ge=1, le=64)
     agent_worker_max_total_turns_per_task: int = Field(default=96, ge=1, le=500)
     agent_worker_execute_tools: bool = True
+    # Engagement-wide hard budgets. 0 disables the corresponding cap. The
+    # uncached-token cap gates prompt_cache_miss + completion (the expensive
+    # part cache hits cannot reduce); the USD cap gates the same work from a
+    # money angle so an operator can express "stop at $X" without reasoning
+    # about tokens. Both force the daemon to stop submitting new workers.
+    agent_worker_max_uncached_tokens_per_engagement: int = Field(default=1_000_000, ge=0)
+    agent_worker_max_cost_per_engagement_usd: float = Field(default=0.0, ge=0)
     agent_runtime_config_path: str = "runtime/config/agent-runtime.json"
     subagent_profile_config_path: str = "runtime/config/subagent-profiles.json"
     test_identities_path: str = "runtime/state/test-identities.json"

@@ -1335,7 +1335,7 @@ class FlowStateResponse(BaseModel):
     web_coverage_missing_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
     blockers: tuple[str, ...] = Field(default_factory=tuple)
     recommended_actions: tuple[str, ...] = Field(default_factory=tuple)
-    metrics: dict[str, int | bool | str] = Field(default_factory=dict)
+    metrics: dict[str, int | float | bool | str] = Field(default_factory=dict)
     web_coverage: dict[str, int] = Field(default_factory=dict)
     web_coverage_summary: str = ""
     discovery_warnings: tuple[str, ...] = Field(default_factory=tuple)

@@ -112,6 +112,8 @@ export function useSettingsActions({
       auth_env: modelForm.authEnv || null,
       api_key: modelForm.apiKey || null,
       inherit_default: modelForm.inheritDefault === false ? false : true,
+      global_uncached_token_budget: optionalInt(modelForm.globalUncachedTokenBudget),
+      global_cost_budget_usd: optionalFloat(modelForm.globalCostBudgetUsd),
       actor_id: "operator",
     })) as ModelProviderStatusResponse;
     setModelProvider(payload.model_provider);

@@ -33,6 +33,8 @@ export type ModelForm = {
   apiPath: string;
   authEnv: string;
   apiKey: string;
+  globalUncachedTokenBudget: string;
+  globalCostBudgetUsd: string;
 };
 
 export type RoleModelForm = {

@@ -244,6 +244,9 @@ class AgentWorkerDaemonConfig:
     # cache miss + completion, which must stay under 1M. When exceeded the
     # daemon stops submitting new workers for that engagement.
     max_uncached_tokens_per_engagement: int = 1_000_000
+    # 0 disables the USD cap. When >0 the daemon also stops submitting workers
+    # once the engagement's authoritative estimated cost crosses this limit.
+    max_cost_per_engagement_usd: float = 0.0
     # How many independent worker threads may claim tasks for one engagement
     # in a single poll.  Each thread uses its own HTTP client and its own
     # claim lease, so concurrent subagents/workers are safe; the authoritative
@@ -562,6 +565,7 @@ class AgentWorkerDaemon:
         own_running_host_runs: int = 0,
         structurally_finished: bool = False,
         uncached_llm_tokens: int = 0,
+        estimated_cost_usd: float = 0.0,
     ) -> list[Any]:
         """Claim and run tasks for one engagement without blocking on stragglers.
 
@@ -590,9 +594,15 @@ class AgentWorkerDaemon:
             bool(policy.get("paused", False)),
             now,
         )
-        if uncached_llm_tokens >= self.config.max_uncached_tokens_per_engagement:
+        if self.config.max_uncached_tokens_per_engagement > 0 and uncached_llm_tokens >= self.config.max_uncached_tokens_per_engagement:
             self._set_state(
                 last_error=f"{engagement_id}: uncached token budget exhausted ({uncached_llm_tokens} >= {self.config.max_uncached_tokens_per_engagement})",
+                last_error_at=utc_now_iso(),
+            )
+            return [], ()
+        if self.config.max_cost_per_engagement_usd > 0 and estimated_cost_usd >= self.config.max_cost_per_engagement_usd:
+            self._set_state(
+                last_error=f"{engagement_id}: engagement cost budget exhausted (${estimated_cost_usd:.6f} >= ${self.config.max_cost_per_engagement_usd:.6f})",
                 last_error_at=utc_now_iso(),
             )
             return [], ()
@@ -879,6 +889,7 @@ class AgentWorkerDaemon:
                 own_running_host_runs=int((row.get("metrics") or {}).get("running_host_run_count") or 0),
                 structurally_finished=structurally_finished,
                 uncached_llm_tokens=int((row.get("metrics") or {}).get("uncached_llm_tokens") or 0),
+                estimated_cost_usd=float((row.get("metrics") or {}).get("estimated_cost_usd") or 0.0),
             )
             if any(
                 int(getattr(item, "completed_count", 0) or 0) > 0

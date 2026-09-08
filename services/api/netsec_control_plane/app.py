@@ -17071,6 +17071,23 @@ def create_app(
 
 
     daemon_host = active_settings.host if active_settings.host in {"127.0.0.1", "localhost"} else "127.0.0.1"
+    # The Web "role model settings" page may override the global engagement
+    # budget; a value >0 there is authoritative over the server/env default.
+    try:
+        _model_budget_doc = active_model_config_store.get_config_document()
+        _effective_uncached_budget = (
+            int(_model_budget_doc.global_uncached_token_budget)
+            if int(_model_budget_doc.global_uncached_token_budget) > 0
+            else active_settings.agent_worker_max_uncached_tokens_per_engagement
+        )
+        _effective_cost_budget = (
+            float(_model_budget_doc.global_cost_budget_usd)
+            if float(_model_budget_doc.global_cost_budget_usd) > 0
+            else active_settings.agent_worker_max_cost_per_engagement_usd
+        )
+    except Exception:  # noqa: BLE001 - budget resolution must not block startup.
+        _effective_uncached_budget = active_settings.agent_worker_max_uncached_tokens_per_engagement
+        _effective_cost_budget = active_settings.agent_worker_max_cost_per_engagement_usd
     agent_worker_daemon = (
         AgentWorkerDaemon(
             AgentWorkerDaemonConfig(
@@ -17080,6 +17097,8 @@ def create_app(
                 max_parallel_tasks_per_engagement=active_settings.agent_worker_max_parallel_tasks_per_engagement,
                 max_turns_per_task=active_settings.agent_worker_max_turns_per_task,
                 max_total_turns_per_task=active_settings.agent_worker_max_total_turns_per_task,
+                max_uncached_tokens_per_engagement=_effective_uncached_budget,
+                max_cost_per_engagement_usd=_effective_cost_budget,
                 agent_runtime_config_path=active_settings.agent_runtime_config_path,
                 config_path=active_settings.runtime_config_path,
                 tools_path=active_settings.tools_path,
