@@ -153,7 +153,7 @@ def register_model_provider_routes(
         _snapshot_config_before_change()
         try:
             status = active_model_config_store.update(
-                ModelProviderUpdate.model_validate(body.model_dump()),
+                ModelProviderUpdate.model_validate(body.model_dump(exclude_unset=True)),
                 owner=owner,
             )
             role_profiles = active_model_config_store.list_role_statuses(owner=owner)
@@ -168,7 +168,7 @@ def register_model_provider_routes(
         try:
             role_profile = active_model_config_store.update_role_profile(
                 role,
-                ModelRoleProfileUpdate.model_validate(request.model_dump()),
+                ModelRoleProfileUpdate.model_validate(request.model_dump(exclude_unset=True)),
             )
             status = active_model_config_store.get_status()
             role_profiles = active_model_config_store.list_role_statuses()

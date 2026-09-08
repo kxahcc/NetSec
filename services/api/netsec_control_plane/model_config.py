@@ -627,22 +627,31 @@ class LocalModelConfigStore:
     ) -> RoleModelProviderStatus:
         role_name = _validate_role(role)
         current_document = self.get_config_document(owner)
+        existing = current_document.role_profiles.get(role_name) or default_role_profile(role_name)
+
+        def _merged(field_name: str, new_value: Any, existing_value: Any) -> Any:
+            # Only fields the caller actually supplied are applied; everything
+            # else keeps the persisted role profile value. Without this, a
+            # partial PATCH/PUT (e.g. only temperature) would null out the
+            # inherited provider/backend/base_url and brick model routing.
+            return new_value if field_name in update.model_fields_set else existing_value
+
         profile = ModelRoleProfileDocument(
             role=role_name,
-            inherit_default=update.inherit_default,
-            provider=_empty_to_none(update.provider),
-            backend=_empty_to_none(update.backend),
-            model=_empty_to_none(update.model),
-            base_url=_empty_to_none(update.base_url),
-            api_path=_empty_to_none(update.api_path),
-            auth_env=_empty_to_none(update.auth_env),
-            temperature=update.temperature,
-            max_context_tokens=update.max_context_tokens,
-            max_output_tokens=update.max_output_tokens,
-            per_run_token_budget=update.per_run_token_budget,
-            max_tool_calls=update.max_tool_calls,
-            fallback_chain=update.fallback_chain,
-            notes=update.notes,
+            inherit_default=_merged("inherit_default", update.inherit_default, existing.inherit_default),
+            provider=_empty_to_none(_merged("provider", update.provider, existing.provider)),
+            backend=_empty_to_none(_merged("backend", update.backend, existing.backend)),
+            model=_empty_to_none(_merged("model", update.model, existing.model)),
+            base_url=_empty_to_none(_merged("base_url", update.base_url, existing.base_url)),
+            api_path=_empty_to_none(_merged("api_path", update.api_path, existing.api_path)),
+            auth_env=_empty_to_none(_merged("auth_env", update.auth_env, existing.auth_env)),
+            temperature=_merged("temperature", update.temperature, existing.temperature),
+            max_context_tokens=_merged("max_context_tokens", update.max_context_tokens, existing.max_context_tokens),
+            max_output_tokens=_merged("max_output_tokens", update.max_output_tokens, existing.max_output_tokens),
+            per_run_token_budget=_merged("per_run_token_budget", update.per_run_token_budget, existing.per_run_token_budget),
+            max_tool_calls=_merged("max_tool_calls", update.max_tool_calls, existing.max_tool_calls),
+            fallback_chain=_merged("fallback_chain", update.fallback_chain, existing.fallback_chain),
+            notes=_merged("notes", update.notes, existing.notes),
             updated_at=datetime.now(timezone.utc),
             updated_by=update.actor_id,
         )

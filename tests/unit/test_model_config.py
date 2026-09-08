@@ -294,3 +294,51 @@ def test_update_coerces_null_budget_fields_to_zero() -> None:
         assert status.global_cost_budget_usd == 0.0
         assert doc.global_uncached_token_budget == 0
         assert doc.global_cost_budget_usd == 0.0
+
+
+def test_put_model_provider_partial_body_preserves_base_url() -> None:
+    """A partial PUT (only budget fields) must not null out base_url/api_path.
+
+    The route previously did ``body.model_dump()`` which expanded unset fields
+    to None and marked them "set", so ``update()`` treated ``base_url=None`` as
+    an explicit clear.  This wiped the DeepSeek endpoint and broke every model
+    call with ``unknown url type: '/chat/completions'``.
+    """
+    from fastapi.testclient import TestClient
+
+    from netsec_control_plane import InMemoryControlPlaneStore, create_app
+
+    with workspace_temp_dir("model-partial-put") as temp_dir:
+        model_store = LocalModelConfigStore(
+            ModelProviderDefaults(),
+            config_path=temp_dir / "config" / "model-provider.json",
+            secret_path=temp_dir / "secrets" / "model-provider.env",
+            environ={},
+        )
+        model_store.update(
+            ModelProviderUpdate(
+                provider="openai_compatible",
+                model="compatible-model",
+                base_url="https://models.example.test",
+                api_path="/v1/chat/completions",
+                auth_env="MODEL_API_KEY",
+                actor_id="operator",
+            )
+        )
+        client = TestClient(
+            create_app(store=InMemoryControlPlaneStore(), model_config_store=model_store)
+        )
+        response = client.put(
+            "/model-provider",
+            json={
+                "global_uncached_token_budget": 1000000,
+                "global_cost_budget_usd": 1.5,
+                "actor_id": "operator",
+            },
+        )
+        assert response.status_code == 200
+        status = client.get("/model-provider").json()["model_provider"]
+        assert status["base_url"] == "https://models.example.test"
+        assert status["api_path"] == "/v1/chat/completions"
+        assert status["global_cost_budget_usd"] == 1.5
+        client.close()
