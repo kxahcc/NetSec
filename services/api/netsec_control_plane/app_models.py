@@ -333,7 +333,7 @@ class EngagementSummary(BaseModel):
     created_at: datetime
     current_phase: str
     ready_for_handoff: bool
-    metrics: dict[str, int | bool | str] = Field(default_factory=dict)
+    metrics: dict[str, int | float | bool | str] = Field(default_factory=dict)
     demo_mode: bool = False
 
 class EngagementListResponse(BaseModel):
@@ -904,7 +904,7 @@ class AgentRuntimeDispatchResponse(BaseModel):
     task_results: tuple[AgentRuntimeDispatchTaskResult, ...] = Field(default_factory=tuple)
     decision: AgentRuntimeDispatchDecision = Field(default_factory=AgentRuntimeDispatchDecision)
     events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
-    metrics: dict[str, int | bool | str] = Field(default_factory=dict)
+    metrics: dict[str, int | float | bool | str] = Field(default_factory=dict)
     snapshot: AgentRuntimeSnapshot
 
 class AgentRuntimeDispatchLoopRequest(BaseModel):
@@ -928,7 +928,7 @@ class AgentRuntimeDispatchLoopResponse(BaseModel):
     dispatches: tuple[AgentRuntimeDispatchResponse, ...] = Field(default_factory=tuple)
     decision: AgentRuntimeDispatchDecision = Field(default_factory=AgentRuntimeDispatchDecision)
     events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
-    metrics: dict[str, int | bool | str] = Field(default_factory=dict)
+    metrics: dict[str, int | float | bool | str] = Field(default_factory=dict)
     snapshot: AgentRuntimeSnapshot
 
 class AgentRuntimeDispatchJobRecord(BaseModel):
@@ -1289,7 +1289,7 @@ class WorkerPoolServicePreflightResponse(BaseModel):
     ready_for_service_start: bool
     ready_for_background_execution: bool
     checks: tuple[WorkerPoolServicePreflightCheckResponse, ...] = Field(default_factory=tuple)
-    metrics: dict[str, int | bool | str] = Field(default_factory=dict)
+    metrics: dict[str, int | float | bool | str] = Field(default_factory=dict)
 
 class EvidenceListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -2113,7 +2113,7 @@ class HostRunEvidenceSyncListResponse(BaseModel):
     run_id: str | None = None
     syncs: tuple[HostRunEvidenceSyncRecord, ...] = Field(default_factory=tuple)
     latest_sync: HostRunEvidenceSyncRecord | None = None
-    metrics: dict[str, int | bool | str] = Field(default_factory=dict)
+    metrics: dict[str, int | float | bool | str] = Field(default_factory=dict)
 
 class HostRunRecoveryApiResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
