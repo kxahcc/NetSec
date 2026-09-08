@@ -14,6 +14,7 @@ runtime/config/model-pricing.json as an operator deep-merge override.
 from __future__ import annotations
 
 import os
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
@@ -31,6 +32,27 @@ def _rate(rates: dict[str, Any], key: str, default: float) -> float:
         except (TypeError, ValueError):
             return default
     return default
+
+
+def _deepseek_peak(timestamp: datetime | None) -> bool:
+    """Return True when a DeepSeek first-party call falls in its peak window.
+
+    DeepSeek's V4 peak/off-peak card (effective 2026-08-17) defines peak as
+    Beijing 09:00-12:00 and 14:00-18:00 on weekdays; everything else, including
+    all of Saturday and Sunday, is off-peak.  Beijing is UTC+8, so peak is
+    UTC 01:00-04:00 and 06:00-10:00, Monday-Friday.  When a timestamp is
+    missing we default to peak so cost telemetry stays conservative rather than
+    under-reporting spend.
+    """
+    if timestamp is None:
+        return True
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    beijing = timestamp.astimezone(timezone(timedelta(hours=8)))
+    if beijing.weekday() >= 5:  # Saturday/Sunday are off-peak.
+        return False
+    hour = beijing.hour
+    return (9 <= hour < 12) or (14 <= hour < 18)
 
 
 def _litellm_rates(provider: str, model: str) -> dict[str, Any] | None:
@@ -165,6 +187,7 @@ def estimate_llm_cost(
     prompt_tokens: int,
     completion_tokens: int,
     cached_tokens: int = 0,
+    timestamp: datetime | None = None,
 ) -> float:
     """Estimate USD cost for one model call.
 
@@ -187,6 +210,10 @@ def estimate_llm_cost(
         rates = litellm_rates
     else:
         rates = config_rates
+
+    off_peak = config_rates.get("off_peak") if isinstance(config_rates, dict) else None
+    if isinstance(off_peak, dict) and not _deepseek_peak(timestamp):
+        rates = {**{k: v for k, v in rates.items() if k != "off_peak"}, **off_peak}
 
     default = pricing.get("default") if isinstance(pricing.get("default"), dict) else {}
     input_rate = _rate(rates, "input", _rate(default, "input", 1.0))

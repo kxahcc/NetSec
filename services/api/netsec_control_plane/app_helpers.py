@@ -4238,6 +4238,7 @@ def _llm_cost_usd_from_events(events: tuple[AgentEvent, ...]) -> float:
                 prompt,
                 completion,
                 cached_tokens=cached,
+                timestamp=event.created_at,
             )
         except Exception:  # noqa: BLE001 - cost is advisory, never fatal.
             continue
@@ -4268,6 +4269,7 @@ def _llm_usage_from_ledger(
                 row.prompt_tokens,
                 row.completion_tokens,
                 cached_tokens=row.cached_prompt_tokens,
+                timestamp=row.created_at,
             )
         except Exception:  # noqa: BLE001 - cost is advisory, never fatal.
             continue
@@ -11983,7 +11985,18 @@ def _analytics_llm_usage(
                 "worker_kinds": [],
             },
         )
-        cost_usd = estimate_llm_cost(provider, model, prompt, completion, cached_tokens=cached) if status == "completed" else 0.0
+        cost_usd = (
+            estimate_llm_cost(
+                provider,
+                model,
+                prompt,
+                completion,
+                cached_tokens=cached,
+                timestamp=call.get("created_at"),
+            )
+            if status == "completed"
+            else 0.0
+        )
         for bucket in (provider_bucket, kind_bucket):
             bucket["model_call_count"] += 1
             bucket[f"{status}_calls"] += 1

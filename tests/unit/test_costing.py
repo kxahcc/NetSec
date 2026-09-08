@@ -43,7 +43,7 @@ def test_estimate_llm_cost_explicit_catalog_price_overrides_litellm(monkeypatch,
 
     entry = litellm.model_cost["deepseek-v4-flash"]
     litellm_input = float(entry["input_cost_per_token"]) * 1_000_000
-    assert abs(litellm_input - 0.14) < 1e-9  # snapshot is the old price
+    assert abs(litellm_input - 0.44) < 1e-9  # snapshot tracks the current peak price
 
     cost = estimate_llm_cost(
         "deepseek_official",
@@ -81,18 +81,18 @@ def test_bare_route_entry_does_not_shadow_explicit_model_price(monkeypatch, tmp_
     _write_pricing(
         pricing,
         {
-            "gpt-5.6-terra": {"input": 2.0, "output": 12.0, "cache_hit": 0.2, "status": "current"},
-            "openai/gpt-5.6-terra": {"family": "openrouter", "status": "current"},
+            "acme-fake-model": {"input": 2.0, "output": 12.0, "cache_hit": 0.2, "status": "current"},
+            "openrouter/acme-fake-model": {"family": "openrouter", "status": "current"},
         },
         family={"openrouter": {"input": 1.0, "output": 3.0, "cache_hit": 0.1}},
     )
     monkeypatch.setenv("NETSEC_MODEL_PRICING_PATH", str(pricing))
     from netsec_control_plane.costing import estimate_llm_cost
 
-    cost = estimate_llm_cost("openai", "gpt-5.6-terra", 1_000_000, 1_000_000, 0)
+    cost = estimate_llm_cost("openai", "acme-fake-model", 1_000_000, 1_000_000, 0)
     assert cost == round(2.0 + 12.0, 6)
 
-    cost_route = estimate_llm_cost("openrouter", "openai/gpt-5.6-terra", 1_000_000, 1_000_000, 0)
+    cost_route = estimate_llm_cost("openrouter", "openrouter/acme-fake-model", 1_000_000, 1_000_000, 0)
     assert cost_route == round(1.0 + 3.0, 6)
 
 
@@ -248,3 +248,40 @@ def test_archived_model_rates_still_resolve_for_historical_calls(monkeypatch, tm
     monkeypatch.setenv("NETSEC_MODEL_PRICING_ARCHIVE_PATH", str(archive))
     cost = estimate_llm_cost("openai", "archived-vendor-model", 1_000_000, 1_000_000)
     assert cost == round(0.55 + 2.19, 6)
+
+
+def test_deepseek_peak_offpeak_rate_selection(monkeypatch, tmp_path) -> None:
+    from datetime import datetime, timezone
+
+    pricing = tmp_path / "model-pricing.json"
+    _write_pricing(
+        pricing,
+        {
+            "deepseek-v4-flash": {
+                "input": 0.44,
+                "output": 1.32,
+                "cache_hit": 0.014,
+                "off_peak": {"input": 0.22, "output": 0.66, "cache_hit": 0.007},
+                "status": "current",
+            }
+        },
+    )
+    monkeypatch.setenv("NETSEC_MODEL_PRICING_PATH", str(pricing))
+    from netsec_control_plane.costing import _deepseek_peak, estimate_llm_cost
+
+    # Beijing 10:00 == UTC 02:00 (weekday peak window 09:00-12:00).
+    peak_ts = datetime(2026, 9, 8, 2, 0, tzinfo=timezone.utc)
+    assert _deepseek_peak(peak_ts) is True
+
+    # Beijing 22:00 == UTC 14:00 (off-peak).
+    off_ts = datetime(2026, 9, 8, 14, 0, tzinfo=timezone.utc)
+    assert _deepseek_peak(off_ts) is False
+
+    peak_cost = estimate_llm_cost(
+        "deepseek_official", "deepseek-v4-flash", 1_000_000, 0, timestamp=peak_ts
+    )
+    off_cost = estimate_llm_cost(
+        "deepseek_official", "deepseek-v4-flash", 1_000_000, 0, timestamp=off_ts
+    )
+    assert peak_cost == pytest.approx(0.44)
+    assert off_cost == pytest.approx(0.22)

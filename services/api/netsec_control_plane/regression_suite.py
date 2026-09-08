@@ -112,6 +112,8 @@ def evaluate_regression_case(events: tuple[Any, ...], case: RegressionCase) -> d
                 str(payload.get("model") or ""),
                 prompt,
                 completion,
+                cached_tokens=max(0, int(usage.get("cached_prompt_tokens") or usage.get("prompt_cache_hit_tokens") or 0)),
+                timestamp=getattr(event, "created_at", None),
             )
         if event_type == "agent_runtime.tool_call_completed":
             duration_ms += max(0, int(payload.get("duration_ms") or 0))

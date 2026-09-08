@@ -12,12 +12,22 @@
     "deepseek": {
       "input": 0.44,
       "output": 1.32,
-      "cache_hit": 0.014
+      "cache_hit": 0.014,
+      "off_peak": {
+        "input": 0.22,
+        "output": 0.66,
+        "cache_hit": 0.007
+      }
     },
     "deepseek_official": {
       "input": 0.44,
       "output": 1.32,
-      "cache_hit": 0.014
+      "cache_hit": 0.014,
+      "off_peak": {
+        "input": 0.22,
+        "output": 0.66,
+        "cache_hit": 0.007
+      }
     },
     "openai": {
       "input": 2.5,
@@ -227,6 +237,11 @@
       "input": 0.44,
       "output": 1.32,
       "cache_hit": 0.014,
+      "off_peak": {
+        "input": 0.22,
+        "output": 0.66,
+        "cache_hit": 0.007
+      },
       "status": "current",
       "note": "DeepSeek V4 Flash; peak USD 0.44/1.32, cache-hit 0.014; off-peak halves; effective 2026-08-17"
     },
@@ -234,6 +249,11 @@
       "input": 1.32,
       "output": 3.96,
       "cache_hit": 0.044,
+      "off_peak": {
+        "input": 0.66,
+        "output": 1.98,
+        "cache_hit": 0.022
+      },
       "status": "current",
       "note": "DeepSeek V4 Pro; peak USD 1.32/3.96, cache-hit 0.044; off-peak halves; effective 2026-08-17"
     },
