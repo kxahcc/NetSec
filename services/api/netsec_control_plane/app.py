@@ -7731,18 +7731,20 @@ def _cancel_superseded_stage1_tasks(
     active_model_config_store,
     active_store,
 ) -> tuple[str, ...]:
-    """Cancel only best-effort Stage 1 context workers once Stage 2 starts.
+    """Supersede Stage 1 enrichment lanes once Stage 2 Host runs are prepared.
 
-    ``knowledge_retriever``/``skill_loader`` only load context that the
-    deterministic web-surface derivation can proceed without, so when the graph
-    advances to Stage 2 their still-ready lanes would otherwise linger forever
-    (the daemon prioritizes the Host run-agent) and show "ASM running" next to
-    Host.  Validation/judgement workers (safe_validation, evidence_judge,
-    attack_correlator) are NOT cancelled here: they produce results the graph
-    must wait for, so they are handled by the node wait semantics instead.
+    The graph service-status contract marks ``safe_validation`` /
+    ``knowledge_retriever`` / ``skill_loader`` / ``attack_correlator`` as
+    best-effort enrichment that must not gate the handoff (the deterministic
+    web-surface derivation and the Host proof-loop own the real coverage).
+    Once Stage 2 starts these host_run-less lanes are no longer claimable and
+    would otherwise linger "ready" forever, so they are explicitly superseded.
+    ``evidence_judge`` is Stage 2 (after host_pentest) and is left untouched.
     """
 
-    best_effort_kinds = frozenset({"knowledge_retriever", "skill_loader"})
+    enrichment_kinds = frozenset(
+        {"safe_validation", "knowledge_retriever", "skill_loader", "attack_correlator"}
+    )
     cancelled: list[str] = []
     try:
         snapshot = current_engagement_agent_runtime(
@@ -7753,7 +7755,7 @@ def _cancel_superseded_stage1_tasks(
     except Exception:  # noqa: BLE001 - best-effort cleanup, never block handoff.
         return tuple(cancelled)
     for task in snapshot.tasks:
-        if task.host_run_id or task.worker_kind not in best_effort_kinds:
+        if task.host_run_id or task.worker_kind not in enrichment_kinds:
             continue
         if task.status not in {"ready", "planned"}:
             continue

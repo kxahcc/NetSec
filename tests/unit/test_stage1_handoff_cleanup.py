@@ -59,7 +59,7 @@ def test_prepare_host_runs_cancels_superseded_stage1_ready_task() -> None:
         },
     )
     best_effort_task_id = best_effort.json()["task"]["task_id"]
-    must_complete = client.post(
+    enrichment = client.post(
         f"/engagements/{engagement_id}/agent-runtime/tasks",
         json={
             "agent_role": "web_asset_intelligence",
@@ -70,7 +70,19 @@ def test_prepare_host_runs_cancels_superseded_stage1_ready_task() -> None:
             "actor_id": "operator",
         },
     )
-    must_complete_task_id = must_complete.json()["task"]["task_id"]
+    enrichment_task_id = enrichment.json()["task"]["task_id"]
+    stage2_judge = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "evidence_judge",
+            "title": "Evidence judge",
+            "objective": "Judge unified evidence.",
+            "worker_kind": "evidence_judge",
+            "priority": 76,
+            "actor_id": "operator",
+        },
+    )
+    stage2_judge_task_id = stage2_judge.json()["task"]["task_id"]
 
     prepared = client.post(
         f"/engagements/{engagement_id}/host-runs:prepare",
@@ -81,5 +93,7 @@ def test_prepare_host_runs_cancels_superseded_stage1_ready_task() -> None:
     snapshot = client.get(f"/engagements/{engagement_id}/agent-runtime?lightweight=1").json()
     best_effort_task = next(item for item in snapshot["tasks"] if item["task_id"] == best_effort_task_id)
     assert best_effort_task["status"] == "cancelled"
-    must_complete_task = next(item for item in snapshot["tasks"] if item["task_id"] == must_complete_task_id)
-    assert must_complete_task["status"] == "ready"
+    enrichment_task = next(item for item in snapshot["tasks"] if item["task_id"] == enrichment_task_id)
+    assert enrichment_task["status"] == "cancelled"
+    stage2_judge_task = next(item for item in snapshot["tasks"] if item["task_id"] == stage2_judge_task_id)
+    assert stage2_judge_task["status"] == "ready"
