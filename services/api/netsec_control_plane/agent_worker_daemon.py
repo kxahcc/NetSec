@@ -595,6 +595,11 @@ class AgentWorkerDaemon:
             bool(policy.get("paused", False)),
             now,
         )
+        # An operator resume (or a raised budget followed by resume) must clear
+        # the budget-pause latch so a later budget exhaustion can pause the pool
+        # again instead of being silently swallowed by the previous latch.
+        if not bool(policy.get("paused", False)):
+            self._budget_paused_engagements.discard(engagement_id)
         if self.config.max_uncached_tokens_per_engagement > 0 and uncached_llm_tokens >= self.config.max_uncached_tokens_per_engagement:
             self._set_state(
                 last_error=f"{engagement_id}: uncached token budget exhausted ({uncached_llm_tokens} >= {self.config.max_uncached_tokens_per_engagement})",

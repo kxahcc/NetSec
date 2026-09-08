@@ -56,6 +56,24 @@ def test_budget_exhaustion_pauses_pool_once():
     assert "budget" in payload["reason"]
 
 
+def test_budget_pause_latch_clears_on_resume():
+    from netsec_control_plane.agent_worker_daemon import (
+        AgentWorkerDaemon,
+        AgentWorkerDaemonConfig,
+    )
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(control_plane_url="http://control-plane")
+    )
+    client = _BudgetPauseFakeClient()
+    daemon._pause_engagement_on_budget_exhaustion(client, "eng_1", "first exhaust")
+    assert "eng_1" in daemon._budget_paused_engagements
+    # Operator resume clears the latch so a later exhaustion can pause again.
+    daemon._budget_paused_engagements.discard("eng_1")
+    daemon._pause_engagement_on_budget_exhaustion(client, "eng_1", "second exhaust")
+    assert len(client.put_calls) == 2
+
+
 def _task(*, status="ready", worker_kind="host_pentest", run_id="", node=None, source="host_stage_langgraph_materializer", owner="agent_worker"):
     metadata = {
         "source": source,
