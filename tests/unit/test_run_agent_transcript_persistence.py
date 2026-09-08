@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+    _bound_persisted_turns,
+    _is_run_agent_task,
+    _load_persisted_tool_loop_turns,
+    _persist_run_agent_transcript,
+)
+from netsec_control_plane.runner_helpers import _estimate_llm_request_tokens  # noqa: E402
+
+
+def _run_agent_task() -> dict:
+    return {"task_id": "t", "metadata": {"host_stage_run_agent": True}}
+
+
+class _FakePersistClient:
+    def __init__(self) -> None:
+        self.posts: list[tuple[str, dict]] = []
+
+    def post_json(self, path: str, payload: dict) -> dict:
+        self.posts.append((path, payload))
+        return {}
+
+
+class _FakeConfig:
+    actor_id = "worker"
+
+
+def test_load_persisted_turns_round_trip() -> None:
+    task = _run_agent_task()
+    task["metadata"]["persisted_tool_loop_transcript"] = [
+        {"role": "assistant", "content": "r1"},
+        {"role": "tool", "tool_call_id": "c1", "content": "obs"},
+    ]
+    turns = _load_persisted_tool_loop_turns(task)
+    assert turns == [
+        {"role": "assistant", "content": "r1"},
+        {"role": "tool", "tool_call_id": "c1", "content": "obs"},
+    ]
+
+
+def test_load_persisted_turns_missing_or_non_list() -> None:
+    assert _load_persisted_tool_loop_turns({"metadata": {}}) == []
+    assert _load_persisted_tool_loop_turns({"metadata": {"persisted_tool_loop_transcript": "x"}}) == []
+
+
+def test_persist_only_for_run_agent() -> None:
+    client = _FakePersistClient()
+    _persist_run_agent_transcript(
+        client,
+        _FakeConfig(),
+        "/engagements/e/tasks/t",
+        _run_agent_task(),
+        [{"role": "assistant", "content": "new"}],
+        turn_start=0,
+        max_context_tokens=131072,
+    )
+    assert len(client.posts) == 1
+    assert client.posts[0][1]["metadata"]["persisted_tool_loop_transcript"]
+
+    client2 = _FakePersistClient()
+    _persist_run_agent_transcript(
+        client2,
+        _FakeConfig(),
+        "/engagements/e/tasks/t",
+        {"task_id": "t", "metadata": {}},
+        [{"role": "assistant", "content": "new"}],
+        turn_start=0,
+        max_context_tokens=131072,
+    )
+    assert client2.posts == []
+
+
+def test_bound_persisted_turns_drops_oldest_pairs() -> None:
+    turns = [
+        {"role": "assistant", "content": "a" * 4000},
+        {"role": "tool", "tool_call_id": "c0", "content": "b" * 4000},
+        {"role": "assistant", "content": "a" * 4000},
+        {"role": "tool", "tool_call_id": "c1", "content": "b" * 4000},
+    ]
+    pair = _estimate_llm_request_tokens(turns[2:], [], max_output_tokens=0)
+    bounded = _bound_persisted_turns(turns, max_tokens=pair + 1)
+    assert len(bounded) == 2
+    assert bounded[1]["tool_call_id"] == "c1"
+
+
+def test_is_run_agent_task() -> None:
+    assert _is_run_agent_task({"metadata": {"host_stage_run_agent": True}}) is True
+    assert _is_run_agent_task({"metadata": {}}) is False

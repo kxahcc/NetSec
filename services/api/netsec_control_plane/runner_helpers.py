@@ -1843,16 +1843,22 @@ def _initial_messages_user_payload(
         ),
         "test_identities": list(test_identities),
         "channel_journal": channel_journal_summary or {},
-        "conversation_memory": _compact_memory_rows(
-            envelope.get("conversation_memory"),
-            limit=(
-                4
-                if str(task.get("worker_kind") or "").lower()
-                in {"knowledge_retriever", "skill_loader", "evidence_judge"}
-                else 8
-            ),
+        **(
+            {}
+            if bool((task.get("metadata") or {}).get("host_stage_run_agent"))
+            else {
+                "conversation_memory": _compact_memory_rows(
+                    envelope.get("conversation_memory"),
+                    limit=(
+                        4
+                        if str(task.get("worker_kind") or "").lower()
+                        in {"knowledge_retriever", "skill_loader", "evidence_judge"}
+                        else 8
+                    ),
+                ),
+                "project_memory": _compact_memory_rows(envelope.get("project_memory"), limit=3),
+            }
         ),
-        "project_memory": _compact_memory_rows(envelope.get("project_memory"), limit=3),
         "budget": envelope.get("budget"),
         "response_format": {
             "type": "json_object",

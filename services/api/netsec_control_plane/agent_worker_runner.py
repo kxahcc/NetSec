@@ -565,6 +565,72 @@ def _fetch_channel_journal_summary(
     return summary if isinstance(summary, dict) else {}
 
 
+_PERSISTED_TRANSCRIPT_KEY = "persisted_tool_loop_transcript"
+
+
+def _load_persisted_tool_loop_turns(task: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return previously persisted run-agent tool-loop turns, if any."""
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    transcript = metadata.get(_PERSISTED_TRANSCRIPT_KEY)
+    if not isinstance(transcript, list):
+        return []
+    return [item for item in transcript if isinstance(item, dict)]
+
+
+def _is_run_agent_task(task: dict[str, Any]) -> bool:
+    return bool((task.get("metadata") or {}).get("host_stage_run_agent"))
+
+
+def _bound_persisted_turns(turns: list[dict[str, Any]], max_tokens: int) -> list[dict[str, Any]]:
+    """Bound persisted turns to a token ceiling while staying append-only.
+
+    When the accumulated transcript would overflow the context window, drop the
+    oldest assistant/tool pair(s) from the front. Dropping from the front keeps
+    the remaining tail byte-identical to what the provider already saw, so the
+    suffix still hits the prefix cache for the retained turns.
+    """
+    if not turns or max_tokens <= 0:
+        return turns
+    current = turns
+    while len(current) >= 2 and _estimate_llm_request_tokens(current, [], max_output_tokens=0) > max_tokens:
+        current = current[2:]
+    return current if _estimate_llm_request_tokens(current, [], max_output_tokens=0) <= max_tokens else []
+
+
+def _persist_run_agent_transcript(
+    client: Any,
+    config: Any,
+    task_path: str,
+    task: dict[str, Any],
+    messages: list[dict[str, Any]],
+    turn_start: int,
+    max_context_tokens: int,
+) -> None:
+    """Persist the run-agent's newly appended turns for the next claim."""
+    if not _is_run_agent_task(task):
+        return
+    new_turns = list(messages[turn_start:])
+    if not new_turns:
+        return
+    ceiling = int(max(0, max_context_tokens) * 0.8) or 100_000
+    bounded = _bound_persisted_turns(new_turns, ceiling)
+    if not bounded:
+        return
+    try:
+        client.post_json(
+            f"{task_path}:update",
+            {
+                "actor_id": config.actor_id,
+                "status": None,
+                "metadata": {
+                    _PERSISTED_TRANSCRIPT_KEY: redact_secrets(bounded),
+                },
+            },
+        )
+    except Exception:  # noqa: BLE001 - a failed persist only costs cache next claim.
+        pass
+
+
 def _assemble_claimed_task_messages_and_tools(
     envelope: dict[str, Any],
     task: dict[str, Any],
@@ -589,6 +655,12 @@ def _assemble_claimed_task_messages_and_tools(
     )
     if _agent_inbox_messages_from_task(task):
         _clear_agent_inbox(client, config, task_path=task_path, task=task)
+    # The persistent run-agent orchestrator reuses its accumulated tool-loop
+    # transcript across claims. Re-append the previously persisted turns so
+    # the provider prefix cache sees the same bytes on every claim instead of a
+    # freshly rebuilt transcript (which was the reason host_pentest cache-hit
+    # rate plateaued around 78% instead of climbing toward 90%+).
+    messages.extend(_load_persisted_tool_loop_turns(task))
     tools = native_tool_runtime_model_tools(include_knowledge=True)
     if config.dynamic_bootstrap_tools:
         tools.extend(_direct_model_tools(envelope=envelope, registry=runtime.registry, cap=64))
@@ -824,6 +896,7 @@ def _run_claimed_task_impl(
         holder_id,
         execution_id,
     )
+    transcript_turn_start = len(messages)
     total_tool_calls = 0
     total_tool_seconds = 0.0
     total_envelopes = 0
@@ -2581,6 +2654,16 @@ def _run_claimed_task_impl(
                     **({"subagent_budget_exceeded": True} if _subagent_budget_explicit(task) else {}),
                 },
             )
+
+    _persist_run_agent_transcript(
+        client,
+        config,
+        task_path,
+        task,
+        messages,
+        transcript_turn_start,
+        safe_int(provider_meta.get("max_context_tokens"), default=131072),
+    )
 
     return AgentWorkerTaskSummary(
         task_id=task_id,
