@@ -131,7 +131,7 @@ class ModelProviderStatus(BaseModel):
     inherit_default: bool = True
     owner_user_id: str | None = None
     # Engagement-wide budgets editable from the Web role model settings.
-    global_uncached_token_budget: int = Field(default=0, ge=0)
+    global_uncached_token_budget: int = Field(default=1_000_000, ge=0)
     global_cost_budget_usd: float = Field(default=0.0, ge=0)
 
 
@@ -411,7 +411,7 @@ class ModelProviderConfigDocument(BaseModel):
     # daemon resolves an effective value at startup). These live on the model
     # config document so the Web "role model settings" page can expose a single
     # "总预算" (global) control alongside the per-role budgets.
-    global_uncached_token_budget: int = Field(default=0, ge=0)
+    global_uncached_token_budget: int = Field(default=1_000_000, ge=0)
     global_cost_budget_usd: float = Field(default=0.0, ge=0)
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_by: str = Field(default="operator", min_length=1)

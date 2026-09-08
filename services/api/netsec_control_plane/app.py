@@ -17075,16 +17075,11 @@ def create_app(
     # budget; a value >0 there is authoritative over the server/env default.
     try:
         _model_budget_doc = active_model_config_store.get_config_document()
-        _effective_uncached_budget = (
-            int(_model_budget_doc.global_uncached_token_budget)
-            if int(_model_budget_doc.global_uncached_token_budget) > 0
-            else active_settings.agent_worker_max_uncached_tokens_per_engagement
-        )
-        _effective_cost_budget = (
-            float(_model_budget_doc.global_cost_budget_usd)
-            if float(_model_budget_doc.global_cost_budget_usd) > 0
-            else active_settings.agent_worker_max_cost_per_engagement_usd
-        )
+        # The model config document is authoritative: 0 means "unlimited" (the
+        # daemon treats a 0 cap as disabled). Its token-budget default is 1M,
+        # matching the server default, so the Web form shows the real limit.
+        _effective_uncached_budget = int(_model_budget_doc.global_uncached_token_budget)
+        _effective_cost_budget = float(_model_budget_doc.global_cost_budget_usd)
     except Exception:  # noqa: BLE001 - budget resolution must not block startup.
         _effective_uncached_budget = active_settings.agent_worker_max_uncached_tokens_per_engagement
         _effective_cost_budget = active_settings.agent_worker_max_cost_per_engagement_usd
