@@ -128,12 +128,12 @@ export function ModelProviderSettings({
             />
             <div className="settings-section-head">
               <div>
-                <p className="eyebrow">{"总预算（全局）"}</p>
-                <h3>{"达到上限后强制停止该 engagement 的新任务提交"}</h3>
+                <p className="eyebrow">{t("settings.model.globalBudget")}</p>
+                <h3>{t("settings.model.globalBudgetHint")}</h3>
               </div>
             </div>
             <SettingsFormGrid>
-              <Form.Item label={"未命中 Token 上限"} extra={"prompt_cache_miss + completion；0 表示沿用服务端默认"}>
+              <Form.Item label={t("settings.model.uncachedTokenBudget")} extra={t("settings.model.uncachedTokenBudgetHint")}>
                 <InputNumber
                   min={0}
                   step={10000}
@@ -142,7 +142,7 @@ export function ModelProviderSettings({
                   onChange={(value) => setModelForm({ ...modelForm, globalUncachedTokenBudget: value == null ? "" : String(value) })}
                 />
               </Form.Item>
-              <Form.Item label={"总成本上限 (USD)"} extra={"按模型定价估算；0 表示不启用成本上限"}>
+              <Form.Item label={t("settings.model.costBudgetUsd")} extra={t("settings.model.costBudgetUsdHint")}>
                 <InputNumber
                   min={0}
                   step={0.5}

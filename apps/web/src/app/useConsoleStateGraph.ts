@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+
 import type { Locale } from "../i18n";
 import type { WorkspaceId } from "../product/workspaces";
 import { useConsoleDerivedState } from "./useConsoleDerivedState";
@@ -23,6 +25,32 @@ export function useConsoleStateGraph({
     selectedRuntimeSessionId: localState.selectedRuntimeSessionId,
     selectedRuntimeSessionTaskId: "",
   });
+  // Populate the default model form from the loaded provider exactly once.
+  // The form is initialized with hard-coded placeholder values (a long-standing
+  // gap that made the settings page show "not configured" until a save); after
+  // the first provider load we fill the real saved route and global budgets.
+  const modelFormSynced = useRef(false);
+  useEffect(() => {
+    const provider = remoteState.modelProvider;
+    if (!provider || modelFormSynced.current) return;
+    modelFormSynced.current = true;
+    localState.setModelForm({
+      provider: provider.provider,
+      backend: provider.backend,
+      model: provider.model,
+      baseUrl: provider.base_url ?? "",
+      apiPath: provider.api_path ?? "",
+      authEnv: provider.auth_env ?? "",
+      apiKey: "",
+      globalUncachedTokenBudget: provider.global_uncached_token_budget
+        ? String(provider.global_uncached_token_budget)
+        : "",
+      globalCostBudgetUsd: provider.global_cost_budget_usd
+        ? String(provider.global_cost_budget_usd)
+        : "",
+    });
+  }, [remoteState.modelProvider, localState.setModelForm]);
+
   const derivedState = useConsoleDerivedState({
     assets: remoteState.assets,
     selectedAssetIds: remoteState.selectedAssetIds,

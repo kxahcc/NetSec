@@ -202,6 +202,8 @@ export interface ModelProviderStatus {
   secret_configured_by?: string | null;
   inherit_default?: boolean;
   owner_user_id?: string | null;
+  global_uncached_token_budget?: number;
+  global_cost_budget_usd?: number;
 }
 
 export type ModelAgentRole =
