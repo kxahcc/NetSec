@@ -217,6 +217,13 @@ def test_spawn_subagent_fanout_merges_profile_and_fanout_metadata(tmp_path):
         assert metadata.get("spawn_reason") == "coverage_fanout"
         assert metadata.get("subagent_parallel_group") in {"sqli:candidate:sqli", "xss:candidate:xss"}
         assert metadata.get("subagent_profile")
+    created_tasks = [e for e in store.list_events("eng_fanout") if e.event_type == "agent_runtime.task_created"]
+    assert len(created_tasks) == 2
+    for event in created_tasks:
+        task_metadata = event.payload.get("task", {}).get("metadata") or {}
+        budget = task_metadata.get("subagent_budget") or {}
+        assert budget.get("max_tokens") == 250_000
+        assert budget.get("ttl_seconds") == 300
 
 
 def test_partition_channel_dicts_and_build_requests_from_channels():

@@ -6661,6 +6661,15 @@ def spawn_subagent_fanout(
                     "agent_graph_agent_id": agent_id,
                     "skills": list(skills),
                     **spawn_metadata,
+                    "subagent_budget": {
+                        "max_tokens": 250_000,
+                        "ttl_seconds": 300,
+                        **{
+                            key: value
+                            for key, value in (spawn_metadata.get("subagent_budget") or {}).items()
+                            if value
+                        },
+                    },
                     "scope_snapshot_id": scope_snapshot_id,
                     "risk_mode": str(stage_state.risk_mode or ""),
                     "evidence_namespace": f"subagent:{agent_id}",
