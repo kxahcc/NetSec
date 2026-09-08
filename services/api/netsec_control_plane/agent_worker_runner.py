@@ -1593,6 +1593,15 @@ def _run_claimed_task_impl(
                     **({"agent_wait_state": "active"} if agent_message_interrupt else {}),
                 },
             )
+            _persist_run_agent_transcript(
+                client,
+                config,
+                task_path,
+                task,
+                messages,
+                transcript_turn_start,
+                safe_int(provider_meta.get("max_context_tokens"), default=131072),
+            )
             return AgentWorkerTaskSummary(
                 task_id=task_id,
                 agent_role=str(task.get("agent_role") or ""),
@@ -1706,6 +1715,15 @@ def _run_claimed_task_impl(
                     "model_call_transient_retry_count": transient_retry_count + 1,
                     "model_call_duration_ms": duration_ms,
                 },
+            )
+            _persist_run_agent_transcript(
+                client,
+                config,
+                task_path,
+                task,
+                messages,
+                transcript_turn_start,
+                safe_int(provider_meta.get("max_context_tokens"), default=131072),
             )
             return AgentWorkerTaskSummary(
                 task_id=task_id,
