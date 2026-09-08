@@ -115,6 +115,50 @@ def test_compaction_is_context_window_bounded_not_cumulative_budget() -> None:
     assert did_compact is False
 
 
+def test_multi_turn_transcript_stays_append_only_with_stable_prefix() -> None:
+    """A multi-turn run-agent transcript must never rewrite its stable prefix.
+
+    The provider prefix cache hit rate depends on two properties: (1) the
+    system + stable-policy prefix is byte-identical across every turn, and
+    (2) a transcript that still fits the context window is only appended to,
+    never folded into a new summary block. This test replays the runner's
+    per-turn append + compaction call and asserts both invariants hold for the
+    whole loop, so the H20 ~82% cache-hit regression cannot silently return.
+    """
+    import json as _json
+
+    system = "S" * 200
+    stable_policy = {"execution_policy": "P" * 300}
+    messages: list[dict[str, object]] = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": _json.dumps(stable_policy)},
+        {"role": "user", "content": _json.dumps({"task": "T" * 200})},
+    ]
+    tools: list[dict[str, object]] = []
+    for turn in range(12):
+        messages.append(
+            {
+                "role": "assistant",
+                "content": f"reasoning {turn} " + "a" * 400,
+                "tool_calls": [
+                    {"id": f"call-{turn}", "function": {"name": "curl_http_probe", "arguments": "{}"}}
+                ],
+            }
+        )
+        messages.append({"role": "tool", "tool_call_id": f"call-{turn}", "content": "obs " + "b" * 400})
+        result, _estimate, did_compact = _compact_message_history_for_budget(
+            messages,
+            tools,
+            used_tokens=0,
+            budget_tokens=131_072,
+            max_output_tokens=128,
+        )
+        assert result is messages
+        assert did_compact is False
+        assert result[0]["content"] == system
+        assert result[1]["content"] == _json.dumps(stable_policy)
+
+
 def test_g12_direct_tool_catalog_is_deterministic() -> None:
     envelope = {
         "agent_role": "host_pentest",
