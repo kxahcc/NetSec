@@ -316,6 +316,7 @@ class AgentWorkerDaemon:
         # daemon lifetime so a finished run is never re-advanced on later
         # polls (the old code retried every ~600s forever).
         self._host_run_terminal_latched: set[str] = set()
+        self._budget_paused_engagements: set[str] = set()
         # Paused/disabled worker pools are short-circuited for a full TTL so
         # the daemon does not hammer archived engagements every poll cycle.
         self._last_pool_policy: dict[str, tuple[bool, bool, float]] = {}
@@ -599,11 +600,21 @@ class AgentWorkerDaemon:
                 last_error=f"{engagement_id}: uncached token budget exhausted ({uncached_llm_tokens} >= {self.config.max_uncached_tokens_per_engagement})",
                 last_error_at=utc_now_iso(),
             )
+            self._pause_engagement_on_budget_exhaustion(
+                client,
+                engagement_id,
+                "uncached token budget exhausted",
+            )
             return [], ()
         if self.config.max_cost_per_engagement_usd > 0 and estimated_cost_usd >= self.config.max_cost_per_engagement_usd:
             self._set_state(
                 last_error=f"{engagement_id}: engagement cost budget exhausted (${estimated_cost_usd:.6f} >= ${self.config.max_cost_per_engagement_usd:.6f})",
                 last_error_at=utc_now_iso(),
+            )
+            self._pause_engagement_on_budget_exhaustion(
+                client,
+                engagement_id,
+                "engagement cost budget exhausted",
             )
             return [], ()
         if not bool(policy.get("enabled", True)) or bool(policy.get("paused", False)):
@@ -1652,6 +1663,43 @@ class AgentWorkerDaemon:
     def _state_value(self, key: str) -> int:
         with self._lock:
             return int(getattr(self._state, key, 0) or 0)
+
+    def _pause_engagement_on_budget_exhaustion(
+        self,
+        client: Any,
+        engagement_id: str,
+        reason: str,
+    ) -> None:
+        """Pause the worker pool once when the engagement budget gate trips.
+
+        The budget gate is re-evaluated on every poll, so a plain PUT on each
+        pass would emit duplicate pause events and churn the store.  Latching
+        per engagement keeps the daemon from repeatedly re-claiming the same
+        still-ready tasks and lets the control plane project the Host run as
+        paused instead of ``running``, which removes the contradictory
+        "running + task ready, waiting to start" UI state after a budget stop.
+        """
+        if engagement_id in self._budget_paused_engagements:
+            return
+        self._budget_paused_engagements.add(engagement_id)
+        try:
+            client.put_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/worker-pool",
+                {
+                    "actor_id": "embedded_agent_worker",
+                    "enabled": True,
+                    "paused": True,
+                    "reason": reason,
+                    "notes": (
+                        "Auto-paused by the engagement budget gate; raise the "
+                        "budget and resume to continue."
+                    ),
+                },
+            )
+        except Exception:
+            # A transient failure must not permanently latch the pause; retry
+            # on a later poll.
+            self._budget_paused_engagements.discard(engagement_id)
 
 
 def _rows_latest_activity(rows: list[dict[str, Any]]) -> float:

@@ -23,6 +23,39 @@ from netsec_control_plane.agent_runtime import (  # noqa: E402
 )
 
 
+class _BudgetPauseFakeClient:
+    def __init__(self) -> None:
+        self.put_calls: list[tuple[str, dict]] = []
+
+    def put_json(self, path: str, payload: dict) -> dict:
+        self.put_calls.append((path, payload))
+        return {}
+
+
+def test_budget_exhaustion_pauses_pool_once():
+    from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
+        AgentWorkerDaemon,
+        AgentWorkerDaemonConfig,
+    )
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(control_plane_url="http://control-plane")
+    )
+    client = _BudgetPauseFakeClient()
+    daemon._pause_engagement_on_budget_exhaustion(
+        client, "eng_1", "uncached token budget exhausted"
+    )
+    daemon._pause_engagement_on_budget_exhaustion(
+        client, "eng_1", "uncached token budget exhausted"
+    )
+    assert len(client.put_calls) == 1
+    path, payload = client.put_calls[0]
+    assert "eng_1" in path
+    assert payload["paused"] is True
+    assert payload["enabled"] is True
+    assert "budget" in payload["reason"]
+
+
 def _task(*, status="ready", worker_kind="host_pentest", run_id="", node=None, source="host_stage_langgraph_materializer", owner="agent_worker"):
     metadata = {
         "source": source,

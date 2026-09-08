@@ -123,6 +123,7 @@ class HostRunStatus(StrEnum):
     QUEUED = "queued"
     RUNNING = "running"
     PAUSED = "paused"
+    BUDGET_EXHAUSTED = "budget_exhausted"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELLED = "cancelled"

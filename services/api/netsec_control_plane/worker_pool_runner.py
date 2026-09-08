@@ -17,6 +17,9 @@ class JsonHttpClient(Protocol):
     def post_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         ...
 
+    def put_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        ...
+
     def get_json(self, path: str) -> dict[str, Any]:
         ...
 
@@ -119,6 +122,16 @@ class UrlLibJsonHttpClient:
             data=body,
             headers={**{"Content-Type": "application/json"}, **self._headers()},
             method="POST",
+        )
+        return self._request_with_retry(req)
+
+    def put_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib_request.Request(
+            f"{self.base_url}{path}",
+            data=body,
+            headers={**{"Content-Type": "application/json"}, **self._headers()},
+            method="PUT",
         )
         return self._request_with_retry(req)
 
