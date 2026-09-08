@@ -7725,6 +7725,70 @@ def _cancel_host_runtime_tasks(
     return tuple(cancelled)
 
 
+def _cancel_superseded_stage1_tasks(
+    engagement_id: str,
+    *,
+    active_model_config_store,
+    active_store,
+) -> tuple[str, ...]:
+    """Cancel leftover Stage 1 ready tasks once Stage 2 Host runs are prepared.
+
+    Stage 1 auxiliary workers (safe_validation, evidence_judge,
+    knowledge_retriever, skill_loader) supplement the deterministic
+    web-surface derivation.  Once the graph advances to Stage 2, any still-ready
+    Stage 1 task would otherwise linger forever (the daemon prioritizes the Host
+    run-agent over host_run-less lane tasks), showing "ASM running" alongside
+    Host and violating the component-closure capability audit.
+    """
+
+    stage1_kinds = frozenset(
+        {
+            "passive_recon",
+            "dns_ownership",
+            "web_surface",
+            "technology_waf",
+            "safe_validation",
+            "attack_correlator",
+            "knowledge_retriever",
+            "skill_loader",
+            "evidence_judge",
+        }
+    )
+    cancelled: list[str] = []
+    try:
+        snapshot = current_engagement_agent_runtime(
+            engagement_id,
+            active_model_config_store=active_model_config_store,
+            active_store=active_store,
+        )
+    except Exception:  # noqa: BLE001 - best-effort cleanup, never block handoff.
+        return tuple(cancelled)
+    for task in snapshot.tasks:
+        if task.host_run_id or task.worker_kind not in stage1_kinds:
+            continue
+        if task.status not in {"ready", "planned"}:
+            continue
+        active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor="system:stage2_handoff",
+            run_id=task.host_run_id,
+            mission_id=task.mission_id,
+            conversation_id=task.conversation_id,
+            graph_run_id=task.graph_run_id,
+            payload={
+                "task_id": task.task_id,
+                "update": {
+                    "status": "cancelled",
+                    "next_action": "Superseded by Stage 2 Host run preparation.",
+                    "metadata": {"superseded_by_stage2": True},
+                },
+            },
+        )
+        cancelled.append(task.task_id)
+    return tuple(cancelled)
+
+
 def _complete_host_runtime_start_coordination_tasks(
     record: HostRunRecord,
     *,
@@ -17337,6 +17401,11 @@ def create_app(
                     for record in host_runs
                 ],
             },
+        )
+        _cancel_superseded_stage1_tasks(
+            engagement_id,
+            active_model_config_store=runtime.active_model_config_store,
+            active_store=runtime.active_store,
         )
         return HostRunPrepareResponse(
             engagement_id=engagement_id,
