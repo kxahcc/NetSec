@@ -5252,7 +5252,7 @@ def test_host_evidence_judge_needs_evidence_feedback_defers_task() -> None:
     assert payload["worker_report"]["task"]["status"] == "deferred"
     assert "host_command_primitive_needs_evidence" in payload["worker_report"]["task"]["blockers"]
     assert (
-        "bind_command_primitive_to_callback_readback_or_session_evidence"
+        "bind_command_primitive_to_callback_readback_evidence"
         in payload["worker_report"]["task"]["metadata"]["repair_actions"]
     )
     assert payload["worker_report"]["task"]["metadata"]["evidence_judge_feedback"]["blockers"] == [
