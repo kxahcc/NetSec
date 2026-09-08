@@ -610,10 +610,12 @@ def _persist_run_agent_transcript(
     if not _is_run_agent_task(task):
         return
     new_turns = list(messages[turn_start:])
-    if not new_turns:
+    previous_turns = _load_persisted_tool_loop_turns(task)
+    combined = previous_turns + new_turns
+    if not combined:
         return
     ceiling = int(max(0, max_context_tokens) * 0.8) or 100_000
-    bounded = _bound_persisted_turns(new_turns, ceiling)
+    bounded = _bound_persisted_turns(combined, ceiling)
     if not bounded:
         return
     try:

@@ -77,6 +77,35 @@ def test_persist_only_for_run_agent() -> None:
     assert client2.posts == []
 
 
+def test_persist_accumulates_previous_and_new_turns() -> None:
+    task = _run_agent_task()
+    task["metadata"]["persisted_tool_loop_transcript"] = [
+        {"role": "assistant", "content": "prev"},
+        {"role": "tool", "tool_call_id": "c0", "content": "prev-obs"},
+    ]
+    client = _FakePersistClient()
+    _persist_run_agent_transcript(
+        client,
+        _FakeConfig(),
+        "/engagements/e/tasks/t",
+        task,
+        [
+            {"role": "system", "content": "s"},
+            {"role": "user", "content": "u"},
+            {"role": "assistant", "content": "prev"},
+            {"role": "tool", "tool_call_id": "c0", "content": "prev-obs"},
+            {"role": "assistant", "content": "new"},
+            {"role": "tool", "tool_call_id": "c1", "content": "new-obs"},
+        ],
+        turn_start=4,
+        max_context_tokens=131072,
+    )
+    persisted = client.posts[0][1]["metadata"]["persisted_tool_loop_transcript"]
+    assert len(persisted) == 4
+    assert persisted[1]["tool_call_id"] == "c0"
+    assert persisted[3]["tool_call_id"] == "c1"
+
+
 def test_bound_persisted_turns_drops_oldest_pairs() -> None:
     turns = [
         {"role": "assistant", "content": "a" * 4000},
