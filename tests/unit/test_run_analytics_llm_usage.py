@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contr
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane.app import _engagement_run_analytics_payload  # noqa: E402
+from netsec_control_plane.store import ModelUsageRecord  # noqa: E402
 from netsec_v2_contracts import AgentEvent  # noqa: E402
 
 
@@ -119,3 +120,108 @@ def test_run_analytics_aggregates_llm_usage_from_model_call_events() -> None:
     assert kind_rows["web_surface"]["total_tokens"] == 350
     assert payload["totals"]["task_count"] == 1
     assert payload["totals"]["tool_call_count"] == 2
+
+
+def test_run_analytics_prefers_durable_usage_ledger_over_trimmed_events() -> None:
+    """The usage ledger is authoritative for completed calls, so analytics
+    stay correct even when ``list_recent_events`` has dropped the old model
+    call events (or the engagement history was partially cleaned up)."""
+
+    now = datetime.now(timezone.utc)
+    ledger = (
+        ModelUsageRecord(
+            event_id="ev-ledger-1",
+            engagement_id="eng",
+            provider="deepseek_official",
+            model="deepseek-v4-flash",
+            worker_kind="web_surface",
+            prompt_tokens=1000,
+            completion_tokens=100,
+            cached_prompt_tokens=800,
+            uncached_prompt_tokens=200,
+            duration_ms=1500,
+            created_at=now,
+        ),
+        ModelUsageRecord(
+            event_id="ev-ledger-2",
+            engagement_id="eng",
+            provider="deepseek_official",
+            model="deepseek-v4-flash",
+            worker_kind="host_pentest",
+            prompt_tokens=2000,
+            completion_tokens=200,
+            cached_prompt_tokens=1800,
+            uncached_prompt_tokens=200,
+            duration_ms=2500,
+            created_at=now,
+        ),
+    )
+    # Only one of the two completed calls survives in the event window; the
+    # second call is still recoverable from the ledger.
+    events = (
+        AgentEvent(
+            event_id="ev-ledger-1",
+            engagement_id="eng",
+            event_type="agent_runtime.model_call_completed",
+            actor="test",
+            payload={
+                "task_id": "t1",
+                "provider": "deepseek_official",
+                "model": "deepseek-v4-flash",
+                "worker_kind": "web_surface",
+                "duration_ms": 1500,
+                "usage": {
+                    "prompt_tokens": 1000,
+                    "completion_tokens": 100,
+                    "cached_prompt_tokens": 800,
+                    "uncached_prompt_tokens": 200,
+                },
+            },
+            created_at=now,
+        ),
+    )
+
+    payload = _engagement_run_analytics_payload(events, usage_ledger=ledger)
+    llm = payload["llm_usage"]
+    assert llm["model_call_count"] == 2
+    assert llm["completed_calls"] == 2
+    assert llm["prompt_tokens"] == 3000
+    assert llm["completion_tokens"] == 300
+    assert llm["cached_prompt_tokens"] == 2600
+    assert llm["uncached_prompt_tokens"] == 400
+    assert llm["duration_ms"] == 4000
+    assert llm["cache_hit_rate"] == round(2600 / 3000, 4)
+    kind_rows = {row["worker_kind"]: row for row in payload["by_worker_kind"]}
+    assert kind_rows["web_surface"]["cached_prompt_tokens"] == 800
+    assert kind_rows["host_pentest"]["cached_prompt_tokens"] == 1800
+    assert kind_rows["host_pentest"]["total_tokens"] == 2200
+
+
+def test_run_analytics_falls_back_to_events_when_ledger_is_empty() -> None:
+    """Legacy runs recorded before the ledger existed still aggregate from the
+    event stream, so upgrading the control plane does not lose historical stats."""
+
+    events = (
+        _event(
+            "agent_runtime.model_call_completed",
+            {
+                "task_id": "t1",
+                "provider": "deepseek_official",
+                "model": "deepseek-v4-flash",
+                "worker_kind": "web_surface",
+                "duration_ms": 700,
+                "usage": {
+                    "prompt_tokens": 300,
+                    "completion_tokens": 30,
+                    "cached_prompt_tokens": 240,
+                    "uncached_prompt_tokens": 60,
+                },
+            },
+        ),
+    )
+    payload = _engagement_run_analytics_payload(events, usage_ledger=())
+    llm = payload["llm_usage"]
+    assert llm["model_call_count"] == 1
+    assert llm["completed_calls"] == 1
+    assert llm["prompt_tokens"] == 300
+    assert llm["cached_prompt_tokens"] == 240

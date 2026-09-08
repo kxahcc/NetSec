@@ -61,14 +61,16 @@ from .store import (
     EngagementDeleteResult,
     EngagementRecord,
     InMemoryControlPlaneStore,
+    ModelUsageRecord,
     QuotaAdjustmentResult,
     TargetSelectionResult,
     WebAssessmentRecord,
     _DEFAULT_VIEW_PAYLOAD_TYPES,
+    _model_usage_from_payload,
     _utc_now,
 )
 
-SCHEMA_VERSION = "netsec-control-plane/6"
+SCHEMA_VERSION = "netsec-control-plane/7"
 
 metadata = MetaData()
 
@@ -157,6 +159,22 @@ web_assessments = Table(
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
 
+model_usage = Table(
+    "control_plane_model_usage",
+    metadata,
+    Column("event_id", String(160), primary_key=True),
+    Column("engagement_id", String(128), nullable=False),
+    Column("provider", String(160), nullable=False),
+    Column("model", String(160), nullable=False),
+    Column("worker_kind", String(160), nullable=False),
+    Column("prompt_tokens", Integer, nullable=False),
+    Column("completion_tokens", Integer, nullable=False),
+    Column("cached_prompt_tokens", Integer, nullable=False),
+    Column("uncached_prompt_tokens", Integer, nullable=False),
+    Column("duration_ms", Integer, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
 
 class SqlControlPlaneStore:
     """Durable control-plane store for SQLite development and PostgreSQL production URLs."""
@@ -228,6 +246,12 @@ class SqlControlPlaneStore:
                     "ON control_plane_events (engagement_id, created_at DESC)"
                 )
             )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_control_plane_model_usage_engagement "
+                    "ON control_plane_model_usage (engagement_id, created_at DESC)"
+                )
+            )
             _reconcile_web_assessment_columns(conn)
             _reconcile_engagement_demo_column(conn)
             _reconcile_engagement_owner_column(conn)
@@ -244,6 +268,7 @@ class SqlControlPlaneStore:
                 "netsec-control-plane/3",
                 "netsec-control-plane/4",
                 "netsec-control-plane/5",
+                "netsec-control-plane/6",
             }:
                 _migrate_schema(conn, current_version)
                 conn.execute(
@@ -772,6 +797,49 @@ class SqlControlPlaneStore:
                 ).scalar_one()
             )
 
+    def list_model_usage(self, engagement_id: str | None = None) -> tuple[ModelUsageRecord, ...]:
+        """Return the durable model-usage ledger, optionally scoped to one engagement.
+
+        The ledger intentionally lives outside the engagement's event history:
+        it is not trimmed by ``list_recent_events`` windows and it is not removed
+        by ``delete_engagement``, so aggregate cost/cache statistics remain
+        truthful even after failed runs are cleaned up.
+        """
+
+        with self.engine.begin() as conn:
+            statement = select(
+                model_usage.c.event_id,
+                model_usage.c.engagement_id,
+                model_usage.c.provider,
+                model_usage.c.model,
+                model_usage.c.worker_kind,
+                model_usage.c.prompt_tokens,
+                model_usage.c.completion_tokens,
+                model_usage.c.cached_prompt_tokens,
+                model_usage.c.uncached_prompt_tokens,
+                model_usage.c.duration_ms,
+                model_usage.c.created_at,
+            )
+            if engagement_id is not None:
+                statement = statement.where(model_usage.c.engagement_id == engagement_id)
+            rows = conn.execute(statement.order_by(model_usage.c.created_at, model_usage.c.event_id)).mappings()
+            return tuple(
+                ModelUsageRecord(
+                    event_id=row["event_id"],
+                    engagement_id=row["engagement_id"],
+                    provider=row["provider"],
+                    model=row["model"],
+                    worker_kind=row["worker_kind"],
+                    prompt_tokens=int(row["prompt_tokens"] or 0),
+                    completion_tokens=int(row["completion_tokens"] or 0),
+                    cached_prompt_tokens=int(row["cached_prompt_tokens"] or 0),
+                    uncached_prompt_tokens=int(row["uncached_prompt_tokens"] or 0),
+                    duration_ms=int(row["duration_ms"] or 0),
+                    created_at=_coerce_datetime(row["created_at"]),
+                )
+                for row in rows
+            )
+
     def list_approvals(self, engagement_id: str) -> tuple[ApprovalDecision, ...]:
         with self.engine.begin() as conn:
             self._get_engagement(conn, engagement_id)
@@ -1180,6 +1248,24 @@ class SqlControlPlaneStore:
                 created_at=event.created_at,
             )
         )
+        if event_type == "agent_runtime.model_call_completed":
+            usage_record = _model_usage_from_payload(event.event_id, engagement_id, payload, event.created_at)
+            if usage_record is not None:
+                conn.execute(
+                    model_usage.insert().values(
+                        event_id=usage_record.event_id,
+                        engagement_id=usage_record.engagement_id,
+                        provider=usage_record.provider,
+                        model=usage_record.model,
+                        worker_kind=usage_record.worker_kind,
+                        prompt_tokens=usage_record.prompt_tokens,
+                        completion_tokens=usage_record.completion_tokens,
+                        cached_prompt_tokens=usage_record.cached_prompt_tokens,
+                        uncached_prompt_tokens=usage_record.uncached_prompt_tokens,
+                        duration_ms=usage_record.duration_ms,
+                        created_at=usage_record.created_at,
+                    )
+                )
         return event
 
 def _migrate_schema(conn: Connection, current_version: str) -> None:
@@ -1189,6 +1275,7 @@ def _migrate_schema(conn: Connection, current_version: str) -> None:
         "netsec-control-plane/3",
         "netsec-control-plane/4",
         "netsec-control-plane/5",
+        "netsec-control-plane/6",
     }:
         return
     _reconcile_web_assessment_columns(conn)

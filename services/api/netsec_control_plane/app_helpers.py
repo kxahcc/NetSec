@@ -242,7 +242,13 @@ from .stage2_readiness import (
     stage2_web_coverage_missing_assets,
 )
 
-from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
+from .store import (
+    ControlPlaneStore,
+    EngagementRecord,
+    ModelUsageRecord,
+    WebAssessmentRecord,
+    _model_usage_from_payload,
+)
 
 from .tool_capabilities import (
     AgentToolCapability,
@@ -11562,7 +11568,11 @@ def _analytics_task_rows(events: tuple[AgentEvent, ...]) -> dict[str, dict[str, 
     return tasks
 
 
-def _analytics_by_worker_kind(events: tuple[AgentEvent, ...], tasks: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def _analytics_by_worker_kind(
+    events: tuple[AgentEvent, ...],
+    tasks: dict[str, dict[str, Any]],
+    usage_ledger: tuple[ModelUsageRecord, ...] = (),
+) -> dict[str, dict[str, Any]]:
     by_kind: dict[str, dict[str, Any]] = {}
     for row in tasks.values():
         kind = str(row.get("worker_kind") or "unknown")
@@ -11604,36 +11614,75 @@ def _analytics_by_worker_kind(events: tuple[AgentEvent, ...], tasks: dict[str, d
     # leaving the task table with zero tokens/tools while the LLM summary had
     # real numbers.
     tool_call_counts: dict[str, int] = {}
+    completed_by_event = {row.event_id: row for row in usage_ledger}
+
+    def _bucket_for(kind: str) -> dict[str, Any]:
+        return by_kind.setdefault(
+            kind,
+            {
+                "worker_kind": kind,
+                "task_count": 0,
+                "completed": 0,
+                "failed": 0,
+                "blocked": 0,
+                "other": 0,
+                "tool_call_count": 0,
+                "total_tokens": 0,
+                "cached_prompt_tokens": 0,
+                "uncached_prompt_tokens": 0,
+                "cache_hit_rate": 0.0,
+                "latency_ms": 0,
+                "envelope_count": 0,
+                "blocker_count": 0,
+            },
+        )
+
+    def _add_completed(
+        kind: str,
+        prompt: int,
+        completion: int,
+        cached: int,
+        uncached: int,
+        duration: int,
+    ) -> None:
+        bucket = _bucket_for(kind)
+        bucket["total_tokens"] += prompt + completion
+        bucket["cached_prompt_tokens"] += cached
+        bucket["uncached_prompt_tokens"] += uncached
+        bucket["latency_ms"] += duration
+
+    # The durable ledger is authoritative for completed model calls; events
+    # are only a fallback for legacy runs plus the tool-call counter source.
+    for row in usage_ledger:
+        _add_completed(
+            row.worker_kind,
+            row.prompt_tokens,
+            row.completion_tokens,
+            row.cached_prompt_tokens,
+            row.uncached_prompt_tokens,
+            row.duration_ms,
+        )
     for event in events:
         payload = event.payload if isinstance(event.payload, dict) else {}
         if event.event_type == "agent_runtime.model_call_completed":
-            kind = str(payload.get("worker_kind") or "unknown")
-            bucket = by_kind.setdefault(
-                kind,
-                {
-                    "worker_kind": kind,
-                    "task_count": 0,
-                    "completed": 0,
-                    "failed": 0,
-                    "blocked": 0,
-                    "other": 0,
-                    "tool_call_count": 0,
-                    "total_tokens": 0,
-                    "cached_prompt_tokens": 0,
-                    "uncached_prompt_tokens": 0,
-                    "cache_hit_rate": 0.0,
-                    "latency_ms": 0,
-                    "envelope_count": 0,
-                    "blocker_count": 0,
-                },
+            if event.event_id in completed_by_event:
+                continue
+            record = _model_usage_from_payload(
+                event.event_id,
+                event.engagement_id,
+                payload,
+                event.created_at,
             )
-            usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
-            bucket["total_tokens"] += int(usage.get("total_tokens") or 0) or (
-                int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0)
+            if record is None:
+                continue
+            _add_completed(
+                record.worker_kind,
+                record.prompt_tokens,
+                record.completion_tokens,
+                record.cached_prompt_tokens,
+                record.uncached_prompt_tokens,
+                record.duration_ms,
             )
-            bucket["cached_prompt_tokens"] += int(usage.get("cached_prompt_tokens") or 0)
-            bucket["uncached_prompt_tokens"] += int(usage.get("uncached_prompt_tokens") or 0)
-            bucket["latency_ms"] += int(payload.get("duration_ms") or 0)
         elif event.event_type == "agent_runtime.tool_call_started":
             task_id = str(payload.get("task_id") or "")
             kind = str((tasks.get(task_id) or {}).get("worker_kind") or payload.get("worker_kind") or "unknown")
@@ -11733,7 +11782,11 @@ def _analytics_totals(tasks: dict[str, dict[str, Any]], by_kind: dict[str, dict[
     return totals
 
 
-def _analytics_llm_usage(events: tuple[AgentEvent, ...], stage: str) -> dict[str, Any]:
+def _analytics_llm_usage(
+    events: tuple[AgentEvent, ...],
+    stage: str,
+    usage_ledger: tuple[ModelUsageRecord, ...] = (),
+) -> dict[str, Any]:
     model_totals: dict[str, Any] = {
         "model_call_count": 0,
         "completed_calls": 0,
@@ -11752,28 +11805,82 @@ def _analytics_llm_usage(events: tuple[AgentEvent, ...], stage: str) -> dict[str
     by_model: dict[str, dict[str, Any]] = {}
     by_day: dict[str, dict[str, Any]] = {}
     by_hour: dict[str, dict[str, Any]] = {}
+
+    # Completed model calls come from the durable usage ledger, which survives
+    # ``list_recent_events`` windows and engagement deletion.  Events are only a
+    # fallback for legacy runs recorded before the ledger existed, plus the
+    # authoritative source for failed calls (which never carry token usage).
+    calls: list[dict[str, Any]] = []
+    ledger_by_event = {row.event_id: row for row in usage_ledger}
+    for row in usage_ledger:
+        calls.append(
+            {
+                "status": "completed",
+                "provider": row.provider,
+                "model": row.model,
+                "worker_kind": row.worker_kind,
+                "prompt": row.prompt_tokens,
+                "completion": row.completion_tokens,
+                "total": row.prompt_tokens + row.completion_tokens,
+                "cached": row.cached_prompt_tokens,
+                "uncached": row.uncached_prompt_tokens,
+                "duration": row.duration_ms,
+                "created_at": row.created_at,
+            }
+        )
     for event in events:
-        if event.event_type not in {
-            "agent_runtime.model_call_completed",
-            "agent_runtime.model_call_failed",
-        }:
-            continue
         payload = event.payload if isinstance(event.payload, dict) else {}
-        status = "completed" if event.event_type == "agent_runtime.model_call_completed" else "failed"
-        provider = str(payload.get("provider") or "unknown")
-        model = str(payload.get("model") or "unknown")
-        worker_kind = str(payload.get("worker_kind") or "unknown")
+        if event.event_type == "agent_runtime.model_call_completed":
+            if event.event_id in ledger_by_event:
+                continue
+            record = _model_usage_from_payload(event.event_id, event.engagement_id, payload, event.created_at)
+            if record is None:
+                continue
+            calls.append(
+                {
+                    "status": "completed",
+                    "provider": record.provider,
+                    "model": record.model,
+                    "worker_kind": record.worker_kind,
+                    "prompt": record.prompt_tokens,
+                    "completion": record.completion_tokens,
+                    "total": record.prompt_tokens + record.completion_tokens,
+                    "cached": record.cached_prompt_tokens,
+                    "uncached": record.uncached_prompt_tokens,
+                    "duration": record.duration_ms,
+                    "created_at": record.created_at,
+                }
+            )
+        elif event.event_type == "agent_runtime.model_call_failed":
+            calls.append(
+                {
+                    "status": "failed",
+                    "provider": str(payload.get("provider") or "unknown"),
+                    "model": str(payload.get("model") or "unknown"),
+                    "worker_kind": str(payload.get("worker_kind") or "unknown"),
+                    "prompt": 0,
+                    "completion": 0,
+                    "total": 0,
+                    "cached": 0,
+                    "uncached": 0,
+                    "duration": max(0, int(payload.get("duration_ms") or 0)),
+                    "created_at": getattr(event, "created_at", None),
+                }
+            )
+
+    for call in calls:
+        status = call["status"]
+        provider = str(call.get("provider") or "unknown")
+        model = str(call.get("model") or "unknown")
+        worker_kind = str(call.get("worker_kind") or "unknown")
         if stage != "all" and worker_kind not in _ANALYTICS_STAGE_KINDS.get(stage, set()):
             continue
-        usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
-        total = max(0, int(usage.get("total_tokens") or 0)) or (
-            max(0, int(usage.get("prompt_tokens") or 0)) + max(0, int(usage.get("completion_tokens") or 0))
-        )
-        prompt = max(0, int(usage.get("prompt_tokens") or 0))
-        completion = max(0, int(usage.get("completion_tokens") or 0))
-        cached = max(0, int(usage.get("cached_prompt_tokens") or 0))
-        uncached = max(0, int(usage.get("uncached_prompt_tokens") or 0))
-        duration = max(0, int(payload.get("duration_ms") or 0))
+        prompt = max(0, int(call.get("prompt") or 0))
+        completion = max(0, int(call.get("completion") or 0))
+        total = max(0, int(call.get("total") or 0))
+        cached = max(0, int(call.get("cached") or 0))
+        uncached = max(0, int(call.get("uncached") or 0))
+        duration = max(0, int(call.get("duration") or 0))
         for bucket in (model_totals,):
             bucket["model_call_count"] += 1
             bucket[f"{status}_calls"] += 1
@@ -11840,7 +11947,7 @@ def _analytics_llm_usage(events: tuple[AgentEvent, ...], stage: str) -> dict[str
                 "worker_kinds": [],
             },
         )
-        cost_usd = estimate_llm_cost(provider, model, prompt, completion, cached_tokens=cached)
+        cost_usd = estimate_llm_cost(provider, model, prompt, completion, cached_tokens=cached) if status == "completed" else 0.0
         for bucket in (provider_bucket, kind_bucket):
             bucket["model_call_count"] += 1
             bucket[f"{status}_calls"] += 1
@@ -11868,7 +11975,7 @@ def _analytics_llm_usage(events: tuple[AgentEvent, ...], stage: str) -> dict[str
             float(model_totals["estimated_cost_usd"]) + cost_usd,
             6,
         )
-        created = getattr(event, "created_at", None)
+        created = call.get("created_at")
         if created is not None:
             day_key = created.strftime("%Y-%m-%d")
             hour_key = created.strftime("%Y-%m-%d %H:00")
@@ -11972,17 +12079,18 @@ def _engagement_run_analytics_payload(
     events: tuple[AgentEvent, ...],
     *,
     stage: str = "all",
+    usage_ledger: tuple[ModelUsageRecord, ...] = (),
 ) -> dict[str, Any]:
     """Aggregate per-worker-kind runtime cost/progress from durable events."""
     tasks = _analytics_task_rows(events)
-    by_kind = _analytics_by_worker_kind(events, tasks)
+    by_kind = _analytics_by_worker_kind(events, tasks, usage_ledger)
     return {
         "schema_version": "netsec.run_analytics/1",
         "task_count": len(tasks),
         "by_worker_kind": sorted(by_kind.values(), key=lambda row: -int(row.get("task_count") or 0)),
         "by_stage": _analytics_by_stage(by_kind),
         "totals": _analytics_totals(tasks, by_kind),
-        "llm_usage": _analytics_llm_usage(events, stage),
+        "llm_usage": _analytics_llm_usage(events, stage, usage_ledger),
         "tool_costs": _analytics_tool_costs(events, tasks, stage),
     }
 

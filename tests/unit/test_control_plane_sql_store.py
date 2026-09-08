@@ -196,6 +196,49 @@ def test_sql_store_delete_engagement_removes_all_rows() -> None:
         store.engine.dispose()
 
 
+def test_sql_store_model_usage_ledger_survives_engagement_delete() -> None:
+    """Durable LLM usage must survive engagement cleanup so aggregate cost and
+    cache-hit statistics stay honest after failed/problem runs are deleted."""
+
+    with disposable_sqlite_path() as database_path:
+        database_url = sqlite_url(database_path)
+        store = SqlControlPlaneStore(database_url)
+        engagement = store.create_engagement(
+            EngagementCreateRequest(engagement_id="eng-sql-usage-1", root_domains=("example.test",))
+        )
+        store.append_event(
+            engagement.engagement_id,
+            event_type="agent_runtime.model_call_completed",
+            actor="worker",
+            payload={
+                "task_id": "t1",
+                "provider": "deepseek_official",
+                "model": "deepseek-v4-flash",
+                "worker_kind": "web_surface",
+                "duration_ms": 1234,
+                "usage": {
+                    "prompt_tokens": 500,
+                    "completion_tokens": 50,
+                    "cached_prompt_tokens": 400,
+                    "uncached_prompt_tokens": 100,
+                },
+            },
+        )
+
+        usage = store.list_model_usage(engagement.engagement_id)
+        assert len(usage) == 1
+        assert usage[0].prompt_tokens == 500
+        assert usage[0].cached_prompt_tokens == 400
+        assert usage[0].uncached_prompt_tokens == 100
+        assert usage[0].duration_ms == 1234
+
+        store.delete_engagement(engagement.engagement_id, actor_id="operator", reason="cleanup")
+        # The ledger row is retained even though the engagement row is gone.
+        assert len(store.list_model_usage(engagement.engagement_id)) == 1
+        assert len(store.list_model_usage()) == 1
+        store.engine.dispose()
+
+
 def test_sql_store_persists_quota_adjustments() -> None:
     with disposable_sqlite_path() as database_path:
         database_url = sqlite_url(database_path)

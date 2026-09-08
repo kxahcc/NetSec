@@ -902,6 +902,7 @@ def register_engagement_misc_routes(
         payload = _engagement_run_analytics_payload(
             active_store.list_recent_events(engagement_id, limit=5000),
             stage=stage,
+            usage_ledger=active_store.list_model_usage(engagement_id),
         )
         analytics_view_cache.set(cache_key, payload)
         return payload

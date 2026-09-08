@@ -136,6 +136,34 @@ def test_store_records_host_runs_and_append_only_events() -> None:
     assert store.get_host_run(engagement_id, "host-store-1").handoff.handoff_id == "handoff-store-1"
     assert [run.run_id for run in store.list_host_runs(engagement_id)] == ["host-store-1"]
     assert store.list_events(engagement_id)[-1].event_type == "host_run.prepared"
+
+
+def test_store_model_usage_ledger_records_and_survives_delete() -> None:
+    store, engagement_id, _asset_id = populated_store()
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.model_call_completed",
+        actor="worker",
+        payload={
+            "task_id": "t1",
+            "provider": "deepseek_official",
+            "model": "deepseek-v4-flash",
+            "worker_kind": "web_surface",
+            "duration_ms": 900,
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 10,
+                "cached_prompt_tokens": 80,
+                "uncached_prompt_tokens": 20,
+            },
+        },
+    )
+    assert len(store.list_model_usage(engagement_id)) == 1
+    store.delete_engagement(engagement_id, actor_id="operator", reason="cleanup")
+    assert len(store.list_model_usage(engagement_id)) == 1
+    assert len(store.list_model_usage()) == 1
+
+
 def test_sync_host_runs_with_pool_state_pauses_and_resumes_running_run() -> None:
     store, engagement_id, asset_id = populated_store()
     store.approve_assets(engagement_id, (asset_id,), actor_id="operator")
@@ -167,4 +195,3 @@ def test_sync_host_runs_with_pool_state_pauses_and_resumes_running_run() -> None
 
     _sync_host_runs_with_pool_state(engagement_id, paused=False, actor_id="operator", active_store=store)
     assert store.get_host_run(engagement_id, "host-pool-sync-1").status is HostRunStatus.RUNNING
-

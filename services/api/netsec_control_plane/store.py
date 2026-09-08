@@ -84,6 +84,72 @@ def _utc_now() -> datetime:
 
 
 @dataclass(frozen=True)
+class ModelUsageRecord:
+    """Durable per-call LLM usage that survives event trimming/deletion.
+
+    ``event_id`` is the model-call event's id and doubles as the idempotency
+    key: a completed model call is recorded exactly once into the ledger even
+    when the same event is re-appended by a retried worker.  The ledger is
+    deliberately kept out of ``delete_engagement`` so aggregate cost/cache
+    statistics stay honest after failed/problem engagements are cleaned up.
+    """
+
+    event_id: str
+    engagement_id: str
+    provider: str
+    model: str
+    worker_kind: str
+    prompt_tokens: int
+    completion_tokens: int
+    cached_prompt_tokens: int
+    uncached_prompt_tokens: int
+    duration_ms: int
+    created_at: datetime
+
+
+def _model_usage_from_payload(event_id: str, engagement_id: str, payload: dict[str, Any], created_at: datetime) -> ModelUsageRecord | None:
+    """Build a ledger record for a completed model call, or ``None``.
+
+    Only completed model calls carry token usage; every other event returns
+    ``None`` so the store can append a ledger row without branching on event
+    type.  Prompt cache accounting is accepted under both the provider-native
+    names (``prompt_cache_hit_tokens`` / ``prompt_cache_miss_tokens``) and the
+    canonical names the runner already persists (``cached_prompt_tokens`` /
+    ``uncached_prompt_tokens``).
+    """
+
+    usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+
+    def _num(value: Any) -> int:
+        if value is None or isinstance(value, bool):
+            return 0
+        try:
+            return max(0, int(value))
+        except (TypeError, ValueError):
+            return 0
+
+    prompt = _num(usage.get("prompt_tokens")) or _num(usage.get("prompt"))
+    completion = _num(usage.get("completion_tokens")) or _num(usage.get("completion"))
+    cached = _num(usage.get("cached_prompt_tokens")) or _num(usage.get("prompt_cache_hit_tokens"))
+    uncached = _num(usage.get("uncached_prompt_tokens")) or _num(usage.get("prompt_cache_miss_tokens"))
+    if prompt == 0 and completion == 0 and cached == 0 and uncached == 0:
+        return None
+    return ModelUsageRecord(
+        event_id=event_id,
+        engagement_id=engagement_id,
+        provider=str(payload.get("provider") or ""),
+        model=str(payload.get("model") or ""),
+        worker_kind=str(payload.get("worker_kind") or "unknown"),
+        prompt_tokens=prompt,
+        completion_tokens=completion,
+        cached_prompt_tokens=cached,
+        uncached_prompt_tokens=uncached,
+        duration_ms=max(0, _num(payload.get("duration_ms"))),
+        created_at=created_at,
+    )
+
+
+@dataclass(frozen=True)
 class EngagementRecord:
     engagement_id: str
     scope_snapshot: ScopePolicySnapshot
@@ -293,6 +359,8 @@ class ControlPlaneStore(Protocol):
 
     def count_events(self, engagement_id: str) -> int: ...
 
+    def list_model_usage(self, engagement_id: str | None = None) -> tuple[ModelUsageRecord, ...]: ...
+
     def list_approvals(self, engagement_id: str) -> tuple[ApprovalDecision, ...]: ...
 
     def record_web_assessment(
@@ -356,6 +424,7 @@ class InMemoryControlPlaneStore:
         self._approvals: dict[str, list[ApprovalDecision]] = {}
         self._host_runs: dict[str, dict[str, HostRunRecord]] = {}
         self._web_assessments: dict[str, WebAssessmentRecord] = {}
+        self._model_usage: dict[str, ModelUsageRecord] = {}
 
     def create_engagement(
         self,
@@ -738,6 +807,12 @@ class InMemoryControlPlaneStore:
     def count_events(self, engagement_id: str) -> int:
         return len(self.list_events(engagement_id))
 
+    def list_model_usage(self, engagement_id: str | None = None) -> tuple[ModelUsageRecord, ...]:
+        rows = list(self._model_usage.values())
+        if engagement_id is not None:
+            rows = [row for row in rows if row.engagement_id == engagement_id]
+        return tuple(sorted(rows, key=lambda row: (row.created_at, row.event_id)))
+
     def list_approvals(self, engagement_id: str) -> tuple[ApprovalDecision, ...]:
         self.get_engagement(engagement_id)
         return tuple(self._approvals[engagement_id])
@@ -823,6 +898,10 @@ class InMemoryControlPlaneStore:
             evidence_refs=evidence_refs,
         )
         self._events[engagement_id].append(event)
+        if event_type == "agent_runtime.model_call_completed":
+            usage_record = _model_usage_from_payload(event.event_id, engagement_id, payload, event.created_at)
+            if usage_record is not None:
+                self._model_usage[event.event_id] = usage_record
         return event
 
     def _record_approval(
