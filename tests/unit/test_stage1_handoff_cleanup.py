@@ -47,7 +47,19 @@ def test_prepare_host_runs_cancels_superseded_stage1_ready_task() -> None:
             "profile": {"dry_run": True},
         },
     )
-    created = client.post(
+    best_effort = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "title": "Knowledge retrieval",
+            "objective": "Retrieve knowledge context.",
+            "worker_kind": "knowledge_retriever",
+            "priority": 72,
+            "actor_id": "operator",
+        },
+    )
+    best_effort_task_id = best_effort.json()["task"]["task_id"]
+    must_complete = client.post(
         f"/engagements/{engagement_id}/agent-runtime/tasks",
         json={
             "agent_role": "web_asset_intelligence",
@@ -58,7 +70,7 @@ def test_prepare_host_runs_cancels_superseded_stage1_ready_task() -> None:
             "actor_id": "operator",
         },
     )
-    task_id = created.json()["task"]["task_id"]
+    must_complete_task_id = must_complete.json()["task"]["task_id"]
 
     prepared = client.post(
         f"/engagements/{engagement_id}/host-runs:prepare",
@@ -67,5 +79,7 @@ def test_prepare_host_runs_cancels_superseded_stage1_ready_task() -> None:
     assert prepared.status_code == 200
 
     snapshot = client.get(f"/engagements/{engagement_id}/agent-runtime?lightweight=1").json()
-    task = next(item for item in snapshot["tasks"] if item["task_id"] == task_id)
-    assert task["status"] == "cancelled"
+    best_effort_task = next(item for item in snapshot["tasks"] if item["task_id"] == best_effort_task_id)
+    assert best_effort_task["status"] == "cancelled"
+    must_complete_task = next(item for item in snapshot["tasks"] if item["task_id"] == must_complete_task_id)
+    assert must_complete_task["status"] == "ready"

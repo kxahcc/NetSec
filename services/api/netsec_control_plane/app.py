@@ -7731,29 +7731,18 @@ def _cancel_superseded_stage1_tasks(
     active_model_config_store,
     active_store,
 ) -> tuple[str, ...]:
-    """Cancel leftover Stage 1 ready tasks once Stage 2 Host runs are prepared.
+    """Cancel only best-effort Stage 1 context workers once Stage 2 starts.
 
-    Stage 1 auxiliary workers (safe_validation, evidence_judge,
-    knowledge_retriever, skill_loader) supplement the deterministic
-    web-surface derivation.  Once the graph advances to Stage 2, any still-ready
-    Stage 1 task would otherwise linger forever (the daemon prioritizes the Host
-    run-agent over host_run-less lane tasks), showing "ASM running" alongside
-    Host and violating the component-closure capability audit.
+    ``knowledge_retriever``/``skill_loader`` only load context that the
+    deterministic web-surface derivation can proceed without, so when the graph
+    advances to Stage 2 their still-ready lanes would otherwise linger forever
+    (the daemon prioritizes the Host run-agent) and show "ASM running" next to
+    Host.  Validation/judgement workers (safe_validation, evidence_judge,
+    attack_correlator) are NOT cancelled here: they produce results the graph
+    must wait for, so they are handled by the node wait semantics instead.
     """
 
-    stage1_kinds = frozenset(
-        {
-            "passive_recon",
-            "dns_ownership",
-            "web_surface",
-            "technology_waf",
-            "safe_validation",
-            "attack_correlator",
-            "knowledge_retriever",
-            "skill_loader",
-            "evidence_judge",
-        }
-    )
+    best_effort_kinds = frozenset({"knowledge_retriever", "skill_loader"})
     cancelled: list[str] = []
     try:
         snapshot = current_engagement_agent_runtime(
@@ -7764,7 +7753,7 @@ def _cancel_superseded_stage1_tasks(
     except Exception:  # noqa: BLE001 - best-effort cleanup, never block handoff.
         return tuple(cancelled)
     for task in snapshot.tasks:
-        if task.host_run_id or task.worker_kind not in stage1_kinds:
+        if task.host_run_id or task.worker_kind not in best_effort_kinds:
             continue
         if task.status not in {"ready", "planned"}:
             continue
