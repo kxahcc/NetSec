@@ -112,3 +112,35 @@ def test_initial_messages_parts_split_stable_and_dynamic() -> None:
     assert "node_output_contract" in dynamic_user
     assert "node" not in stable_user
     assert "node_output_contract" not in stable_user
+
+
+def test_run_agent_drops_per_claim_ephemeral_context() -> None:
+    import json as _json
+
+    from netsec_control_plane.runner_helpers import _initial_messages_parts
+
+    stable, dynamic = _initial_messages_parts(
+        envelope={
+            "system_prompt": "test",
+            "node_phase": "host_pentest",
+            "objective": "probe",
+            "context_refs": {"runtime_context": {"evidence": ["ev_1"]}},
+            "resource_read_plan": {"plan": ["netsec://x"]},
+            "tool_intents": {"intents": ["curl"]},
+            "channel_journal": {"channels": {"sql": {"status": "open"}}},
+        },
+        task={
+            "task_id": "task.host",
+            "worker_kind": "host_pentest",
+            "objective": "probe",
+            "metadata": {"host_stage_run_agent": True},
+        },
+    )
+    dynamic_user = _json.loads(dynamic[0]["content"])
+    # Per-claim ephemeral state must be absent so the prompt prefix stays
+    # byte-stable across claims; only node / node_output_contract remain.
+    assert "context_refs" not in dynamic_user
+    assert "resource_read_plan" not in dynamic_user
+    assert "tool_intents" not in dynamic_user
+    assert "channel_journal" not in dynamic_user
+    assert "node" in dynamic_user

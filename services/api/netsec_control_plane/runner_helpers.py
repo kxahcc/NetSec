@@ -2080,6 +2080,15 @@ def _initial_messages_parts(
         tool_catalog_refreshed,
         contract_context_refresh,
     )
+    # The run-agent transcript is the authoritative source of current state, so
+    # per-claim ephemeral context (evidence refs, channel journal, read plans,
+    # tool intents) must not be re-injected into the prompt: each of these
+    # changes every claim and would break the byte-stable prefix. The node and
+    # node output contract stay in the dynamic suffix because they only change
+    # when the Host stage advances to a new node.
+    if bool((task.get("metadata") or {}).get("host_stage_run_agent")):
+        for key in ("context_refs", "resource_read_plan", "tool_intents", "channel_journal"):
+            user.pop(key, None)
     # Stable policy is identical for every worker of every role/node, so it is
     # emitted as its own prefix message (after the system prompt, before the
     # per-task payload).  Provider prefix caches match from the start, so this
