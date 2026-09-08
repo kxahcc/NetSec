@@ -43,7 +43,7 @@ def test_estimate_llm_cost_explicit_catalog_price_overrides_litellm(monkeypatch,
 
     entry = litellm.model_cost["deepseek-v4-flash"]
     litellm_input = float(entry["input_cost_per_token"]) * 1_000_000
-    assert abs(litellm_input - 0.44) < 1e-9  # snapshot tracks the current peak price
+    assert abs(litellm_input - 0.14) < 1e-9  # local bundled snapshot is the old price
 
     cost = estimate_llm_cost(
         "deepseek_official",

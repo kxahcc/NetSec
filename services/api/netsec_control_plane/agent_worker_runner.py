@@ -1097,13 +1097,24 @@ def _run_claimed_task_impl(
         max_output_tokens = safe_int(provider_meta.get("max_output_tokens"), default=0)
         max_context_tokens = safe_int(provider_meta.get("max_context_tokens"), default=0)
         context_compacted = False
-        messages, estimated_request_tokens, context_compacted = _compact_message_history_for_budget(
-            messages,
-            tools,
-            used_tokens=0,
-            budget_tokens=max_context_tokens,
-            max_output_tokens=max_output_tokens,
+        # The per-run token budget is a hard stop, separate from the context
+        # window. Once cumulative usage has reached it, do not issue another
+        # provider request even though the live transcript still fits the
+        # model context window. Compaction itself keys off the context window
+        # so a fitting transcript keeps a byte-stable prefix for cache hits.
+        estimated_request_tokens = _estimate_llm_request_tokens(
+            messages, tools, max_output_tokens=max_output_tokens
         )
+        if token_budget > 0 and total_llm_tokens + estimated_request_tokens > token_budget:
+            messages = None
+        else:
+            messages, estimated_request_tokens, context_compacted = _compact_message_history_for_budget(
+                messages,
+                tools,
+                used_tokens=0,
+                budget_tokens=max_context_tokens,
+                max_output_tokens=max_output_tokens,
+            )
         if messages is None:
             final_status = "failed"
             final_summary = _localized(
