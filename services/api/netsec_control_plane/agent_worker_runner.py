@@ -625,7 +625,7 @@ def _persist_run_agent_transcript(
                 "actor_id": config.actor_id,
                 "status": None,
                 "metadata": {
-                    _PERSISTED_TRANSCRIPT_KEY: redact_secrets(bounded),
+                    _PERSISTED_TRANSCRIPT_KEY: bounded,
                 },
             },
         )
