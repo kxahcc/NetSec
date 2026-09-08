@@ -8551,6 +8551,51 @@ def _has_active_coverage_fanout_tasks(
     return False
 
 
+_COVERAGE_FANOUT_MAX_WAIT_SECONDS = 600.0
+
+
+def _coverage_fanout_wait_seconds(
+    engagement_id: str,
+    *,
+    active_model_config_store,
+    active_store,
+    now: datetime,
+) -> float:
+    """Age of the oldest non-terminal coverage-fanout subagent.
+
+    Fan-out is an accelerator with a bounded lifecycle: once its subagents stop
+    converging (still ``ready``/``running`` long after spawn) the owning Host
+    validation node must downgrade instead of parking in ``waiting_worker``
+    forever.  This returns the elapsed time since the oldest still-open
+    subagent so the caller can enforce that budget.
+    """
+
+    try:
+        snapshot = current_engagement_agent_runtime(
+            engagement_id,
+            active_model_config_store=active_model_config_store,
+            active_store=active_store,
+        )
+    except Exception:  # noqa: BLE001 - best-effort
+        return 0.0
+    terminal_statuses = {"completed", "failed", "cancelled", "blocked"}
+    oldest: datetime | None = None
+    for task in snapshot.tasks:
+        metadata = task.metadata if isinstance(task.metadata, dict) else {}
+        if str(metadata.get("source") or "") != "coverage_fanout":
+            continue
+        if str(task.status or "").strip().lower() in terminal_statuses:
+            continue
+        created = getattr(task, "created_at", None)
+        if created is None:
+            continue
+        if oldest is None or created < oldest:
+            oldest = created
+    if oldest is None:
+        return 0.0
+    return max(0.0, (now - oldest).total_seconds())
+
+
 def _maybe_run_auto_retention(*, active_store, _retention_state) -> None:
     if time.monotonic() - _retention_state["last_run"] < 21600:
         return
@@ -13135,6 +13180,28 @@ def _evaluate_host_stage_node(
             active_store=runtime.active_store,
         )
     ):
+        fanout_wait_seconds = _coverage_fanout_wait_seconds(
+            engagement_id,
+            active_model_config_store=runtime.active_model_config_store,
+            active_store=runtime.active_store,
+            now=datetime.now(timezone.utc),
+        )
+        if fanout_wait_seconds >= _COVERAGE_FANOUT_MAX_WAIT_SECONDS:
+            return _host_stage_node_execution(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="completed",
+                summary=f"Host {node_id} coverage fan-out exceeded its convergence budget; downgrading coverage.",
+                next_action="Route to Host Evidence Judge and report at the downgraded evidence level.",
+                blockers=("coverage_downgraded",),
+                evidence_refs=stage_state.evidence_refs,
+                metrics={**context_summary, "coverage_downgraded": True, "fanout_stalled": True},
+                metadata={"failure_category": "coverage_downgraded", "repair_actions": ["downgrade_proof_node_to_evidence_only"]},
+                extra_events=(),
+                active_store=runtime.active_store,
+            )
         return _host_stage_node_execution(
             engagement_id=engagement_id,
             run_id=run_id,

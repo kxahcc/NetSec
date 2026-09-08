@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
@@ -97,3 +98,37 @@ def test_prepare_host_runs_cancels_superseded_stage1_ready_task() -> None:
     assert enrichment_task["status"] == "cancelled"
     stage2_judge_task = next(item for item in snapshot["tasks"] if item["task_id"] == stage2_judge_task_id)
     assert stage2_judge_task["status"] == "ready"
+
+
+def test_coverage_fanout_wait_seconds_tracks_oldest_open_subagent(monkeypatch) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from netsec_control_plane.app import _coverage_fanout_wait_seconds
+
+    now = datetime.now(timezone.utc)
+    old_open = SimpleNamespace(
+        metadata={"source": "coverage_fanout"},
+        status="ready",
+        created_at=now - timedelta(seconds=700),
+    )
+    recent_open = SimpleNamespace(
+        metadata={"source": "coverage_fanout"},
+        status="running",
+        created_at=now - timedelta(seconds=10),
+    )
+    done = SimpleNamespace(
+        metadata={"source": "coverage_fanout"},
+        status="completed",
+        created_at=now - timedelta(seconds=900),
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app.current_engagement_agent_runtime",
+        lambda *args, **kwargs: SimpleNamespace(tasks=(old_open, recent_open, done)),
+    )
+    wait = _coverage_fanout_wait_seconds(
+        "eng",
+        active_model_config_store=None,
+        active_store=None,
+        now=now,
+    )
+    assert wait >= 700
