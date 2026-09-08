@@ -84,3 +84,31 @@ def test_initial_messages_include_efficiency_contract() -> None:
     assert "3-8 INDEPENDENT tool calls" in system
     assert "never re-read an artifact" in system.lower()
     assert "never re-query" in system.lower()
+
+
+def test_initial_messages_parts_split_stable_and_dynamic() -> None:
+    import json as _json
+
+    from netsec_control_plane.runner_helpers import _initial_messages_parts
+
+    stable, dynamic = _initial_messages_parts(
+        envelope={"system_prompt": "test", "node_phase": "host_pentest", "objective": "probe"},
+        task={
+            "task_id": "task.host",
+            "worker_kind": "host_pentest",
+            "objective": "probe",
+            "metadata": {"host_stage_run_agent": True},
+        },
+    )
+    assert len(stable) == 3
+    assert stable[0]["role"] == "system"
+    stable_user = _json.loads(stable[2]["content"])
+    dynamic_user = _json.loads(dynamic[0]["content"])
+    # The node / node_output_contract change per claim and belong in the
+    # dynamic suffix; the task objective is stable and stays in the prefix.
+    assert "objective" in stable_user
+    assert "objective" not in dynamic_user
+    assert "node" in dynamic_user
+    assert "node_output_contract" in dynamic_user
+    assert "node" not in stable_user
+    assert "node_output_contract" not in stable_user

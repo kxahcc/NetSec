@@ -644,11 +644,11 @@ def _assemble_claimed_task_messages_and_tools(
     worker_id: str,
     holder_id: str,
     execution_id: str,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, str, dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], int, str, dict[str, Any]]:
     direct_tool_names = _direct_tool_names(envelope=envelope, registry=runtime.registry, cap=64)
     test_identity_summaries = runtime.fetch_test_identity_summaries()
     channel_journal_summary = _fetch_channel_journal_summary(client, config.engagement_id)
-    messages = _initial_messages(
+    messages, dynamic_messages = _initial_messages_parts(
         envelope=envelope,
         task=task,
         direct_tool_names=direct_tool_names,
@@ -717,7 +717,7 @@ def _assemble_claimed_task_messages_and_tools(
             },
         )
         first_llm_turn += 1
-    return messages, tools, first_llm_turn, tool_schema_hash, task
+    return messages, dynamic_messages, tools, first_llm_turn, tool_schema_hash, task
 
 
 def _claim_task_and_resolve_provider(client: Any, config: AgentWorkerRunnerConfig, runner_id: str, task: dict[str, Any], trace: Any) -> tuple:
@@ -886,7 +886,7 @@ def _run_claimed_task_impl(
                 graph_run_id=str(task.get("graph_run_id") or ""),
             )
     trace.stage = "prompt_assembly"
-    messages, tools, first_llm_turn, tool_schema_hash, task = _assemble_claimed_task_messages_and_tools(
+    messages, dynamic_messages, tools, first_llm_turn, tool_schema_hash, task = _assemble_claimed_task_messages_and_tools(
         envelope,
         task,
         config,
@@ -1338,7 +1338,7 @@ def _run_claimed_task_impl(
             last_interrupt_check = time.monotonic()
             if callable(stream_call):
                 for chunk in stream_call(
-                    messages=messages,
+                    messages=messages + dynamic_messages,
                     tools=tools,
                     temperature=float(provider_meta.get("temperature") if provider_meta.get("temperature") is not None else 0.2),
                     tool_choice="auto",
@@ -1422,7 +1422,7 @@ def _run_claimed_task_impl(
                     result = llm_result_from_stream_chunks(stream_chunks)
             else:
                 result = provider.chat(
-                    messages=messages,
+                    messages=messages + dynamic_messages,
                     tools=(None if _use_text_tool_protocol(provider_meta) else tools),
                     temperature=float(provider_meta.get("temperature") if provider_meta.get("temperature") is not None else 0.2),
                     tool_choice="auto",

@@ -2375,12 +2375,12 @@ def test_initial_messages_injects_contract_correction_on_retry_claim() -> None:
     retry_messages = _initial_messages(envelope=envelope, task=retry_task)
     plain_messages = _initial_messages(envelope=envelope, task=plain_task)
 
-    assert len(retry_messages) == 4
-    correction = retry_messages[3]["content"]
+    assert len(retry_messages) == 5
+    correction = retry_messages[4]["content"]
     assert "contract correction (attempt 2/3)" in correction.lower()
     assert "asset_discoveries_contract_missing" in correction
     assert "compact json" in correction.lower()
-    assert len(plain_messages) == 3
+    assert len(plain_messages) == 4
 
 
 def test_runtime_service_result_feedback_carries_tool_result_envelope_lifecycle_refs() -> None:

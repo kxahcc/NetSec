@@ -116,6 +116,7 @@ __all__ = [
     '_generic_target_from_context',
     '_host_stage_turn_cap',
     '_initial_messages',
+    '_initial_messages_parts',
     '_json_object_slice',
     '_judge_blocker_for_level',
     '_judge_repair_for_level',
@@ -2041,14 +2042,26 @@ def _initial_messages_user_payload(
     return user
 
 
-def _initial_messages(
+_DYNAMIC_USER_KEYS = frozenset(
+    {
+        "node",
+        "context_refs",
+        "resource_read_plan",
+        "tool_intents",
+        "node_output_contract",
+        "channel_journal",
+    }
+)
+
+
+def _initial_messages_parts(
     *,
     envelope: dict[str, Any],
     task: dict[str, Any],
     direct_tool_names: tuple[str, ...] = (),
     test_identities: tuple[dict[str, Any], ...] = (),
     channel_journal_summary: dict[str, Any] | None = None,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     system = _initial_messages_system(envelope, task)
     (
         required_keys,
@@ -2078,10 +2091,15 @@ def _initial_messages(
         for key in ("execution_policy", "interaction_style", "node_tool_discipline", "instruction_hierarchy")
         if key in user
     }
+    stable_user = {key: value for key, value in user.items() if key not in _DYNAMIC_USER_KEYS}
+    dynamic_user = {key: value for key, value in user.items() if key in _DYNAMIC_USER_KEYS}
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": json.dumps(redact_secrets(stable_policy), ensure_ascii=False, default=str)},
-        {"role": "user", "content": json.dumps(redact_secrets(user), ensure_ascii=False, default=str)},
+        {"role": "user", "content": json.dumps(redact_secrets(stable_user), ensure_ascii=False, default=str)},
+    ]
+    dynamic_messages = [
+        {"role": "user", "content": json.dumps(redact_secrets(dynamic_user), ensure_ascii=False, default=str)},
     ]
     task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     contract_failure_count = safe_int(task_metadata.get("contract_failure_count"), default=0)
@@ -2095,7 +2113,7 @@ def _initial_messages(
             if worker_kind == "passive_recon"
             else ""
         )
-        messages.append(
+        dynamic_messages.append(
             {
                 "role": "user",
                 "content": (
@@ -2126,7 +2144,7 @@ def _initial_messages(
                     + _json.dumps(workbench.get("channels"), ensure_ascii=False)[:2500]
                 )
             if guidance_lines:
-                messages.append(
+                dynamic_messages.append(
                     {
                         "role": "user",
                         "content": (
@@ -2139,7 +2157,7 @@ def _initial_messages(
                 )
     inbox_messages = _agent_inbox_messages_from_task(task)
     if inbox_messages:
-        messages.append(
+        dynamic_messages.append(
             {
                 "role": "user",
                 "content": (
@@ -2151,7 +2169,28 @@ def _initial_messages(
                 ),
             }
         )
-    return messages
+    return messages, dynamic_messages
+
+
+def _initial_messages(
+    *,
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    direct_tool_names: tuple[str, ...] = (),
+    test_identities: tuple[dict[str, Any], ...] = (),
+    channel_journal_summary: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Backward-compatible combined message list (stable prefix + dynamic suffix)."""
+    stable, dynamic = _initial_messages_parts(
+        envelope=envelope,
+        task=task,
+        direct_tool_names=direct_tool_names,
+        test_identities=test_identities,
+        channel_journal_summary=channel_journal_summary,
+    )
+    return [*stable, *dynamic]
+
+
 def _build_parent_context(
     envelope: dict[str, Any],
     task: dict[str, Any],
