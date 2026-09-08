@@ -4244,6 +4244,36 @@ def _llm_cost_usd_from_events(events: tuple[AgentEvent, ...]) -> float:
     return round(total_cost, 6)
 
 
+def _llm_usage_from_ledger(
+    usage_ledger: tuple[ModelUsageRecord, ...],
+) -> tuple[int, int, float]:
+    """Return (total_tokens, uncached_tokens, cost_usd) from the durable ledger.
+
+    The ledger is the authoritative, non-trimmed source for completed model
+    calls, so budget gates and dashboard metrics can read it directly instead
+    of replaying a possibly-truncated event window (``list_recent_events``
+    summaries, the task-center 200-event window, etc.).
+    """
+
+    total = 0
+    uncached = 0
+    cost = 0.0
+    for row in usage_ledger:
+        total += row.prompt_tokens + row.completion_tokens
+        uncached += row.uncached_prompt_tokens + row.completion_tokens
+        try:
+            cost += estimate_llm_cost(
+                row.provider,
+                row.model,
+                row.prompt_tokens,
+                row.completion_tokens,
+                cached_tokens=row.cached_prompt_tokens,
+            )
+        except Exception:  # noqa: BLE001 - cost is advisory, never fatal.
+            continue
+    return total, uncached, round(cost, 6)
+
+
 def _engagement_summary(
     record: EngagementRecord,
     *,
@@ -4252,6 +4282,7 @@ def _engagement_summary(
     host_runs: tuple[HostRunRecord, ...],
     model_provider: ModelProviderStatus | None,
     events: tuple[AgentEvent, ...] = (),
+    usage_ledger: tuple[ModelUsageRecord, ...] = (),
 ) -> EngagementSummary:
     flow_state = _build_flow_state(
         record.engagement_id,
@@ -4260,6 +4291,7 @@ def _engagement_summary(
         host_runs=host_runs,
         model_provider=model_provider,
         events=events,
+        usage_ledger=usage_ledger,
     )
     renamed_title = ""
     for event in reversed(events):
@@ -10231,6 +10263,7 @@ def _build_flow_state(
     host_runs: tuple[HostRunRecord, ...],
     model_provider: ModelProviderStatus | None,
     events: tuple[AgentEvent, ...] = (),
+    usage_ledger: tuple[ModelUsageRecord, ...] = (),
 ) -> FlowStateResponse:
     # The model provider is an input to the flow metrics: background/probe
     # paths build flow with ``None`` (showing "invalid"), while report and
@@ -10350,8 +10383,11 @@ def _build_flow_state(
             if error:
                 discovery_warnings.append(f"{event.event_type}: {error}")
             break
-    total_llm_tokens, uncached_llm_tokens = _llm_token_usage_from_events(events)
-    estimated_cost_usd = _llm_cost_usd_from_events(events)
+    if usage_ledger:
+        total_llm_tokens, uncached_llm_tokens, estimated_cost_usd = _llm_usage_from_ledger(usage_ledger)
+    else:
+        total_llm_tokens, uncached_llm_tokens = _llm_token_usage_from_events(events)
+        estimated_cost_usd = _llm_cost_usd_from_events(events)
     result = FlowStateResponse(
         engagement_id=engagement_id,
         current_phase=current_phase,

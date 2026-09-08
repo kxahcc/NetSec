@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contr
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane.app import _engagement_run_analytics_payload  # noqa: E402
+from netsec_control_plane.app_helpers import _llm_usage_from_ledger  # noqa: E402
 from netsec_control_plane.store import ModelUsageRecord  # noqa: E402
 from netsec_v2_contracts import AgentEvent  # noqa: E402
 
@@ -225,3 +226,39 @@ def test_run_analytics_falls_back_to_events_when_ledger_is_empty() -> None:
     assert llm["completed_calls"] == 1
     assert llm["prompt_tokens"] == 300
     assert llm["cached_prompt_tokens"] == 240
+
+
+def test_llm_usage_from_ledger_sums_tokens_and_cost() -> None:
+    now = datetime.now(timezone.utc)
+    ledger = (
+        ModelUsageRecord(
+            event_id="ev-1",
+            engagement_id="eng",
+            provider="deepseek_official",
+            model="deepseek-v4-flash",
+            worker_kind="host_pentest",
+            prompt_tokens=1000,
+            completion_tokens=100,
+            cached_prompt_tokens=800,
+            uncached_prompt_tokens=200,
+            duration_ms=1000,
+            created_at=now,
+        ),
+        ModelUsageRecord(
+            event_id="ev-2",
+            engagement_id="eng",
+            provider="deepseek_official",
+            model="deepseek-v4-flash",
+            worker_kind="web_surface",
+            prompt_tokens=500,
+            completion_tokens=50,
+            cached_prompt_tokens=100,
+            uncached_prompt_tokens=400,
+            duration_ms=500,
+            created_at=now,
+        ),
+    )
+    total, uncached, _cost = _llm_usage_from_ledger(ledger)
+    assert total == 1000 + 100 + 500 + 50
+    # uncached = prompt_cache_miss + completion
+    assert uncached == 200 + 100 + 400 + 50

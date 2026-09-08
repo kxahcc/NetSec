@@ -381,6 +381,7 @@ def register_engagement_misc_routes(
                 host_runs=active_store.list_host_runs(record.engagement_id),
                 model_provider=model_provider,
                 events=active_store.list_recent_events(record.engagement_id, limit=200),  # summary-only window
+                usage_ledger=active_store.list_model_usage(record.engagement_id),
             )
 
         with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
