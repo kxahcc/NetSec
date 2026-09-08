@@ -1639,6 +1639,33 @@ def _initial_messages_system(envelope: dict[str, Any], task: dict[str, Any]) -> 
             "Keep claims separated from evidence and stay within the approved target boundary."
         )
 
+    # Stable, cacheable operating policy.  These instructions are identical for
+    # every worker of a given role, so they belong in the system message (the
+    # cache prefix) rather than the per-task user payload.  Keeping them here
+    # means each short-lived web_surface/safe_validation worker reuses the same
+    # prefix instead of paying a full uncached prompt per claim.
+    system = (
+        system
+        + "\n\n"
+        + (
+            "Operating contract (always apply):\n"
+            "- Batch 3-8 INDEPENDENT tool calls in ONE model response per turn "
+            "(all curl request pairs, all resource_reads, all cve/knowledge checks "
+            "you can decide now); never emit one probe and wait - each extra turn "
+            "re-sends the whole transcript and is pure cache-miss/cost.\n"
+            "- Never re-read an artifact/tool envelope you already read this node; "
+            "its content is in the observation context. A resource_read that says "
+            "'already read multiple times' means move on, do not retry.\n"
+            "- Use the exposed direct tool names directly; tool_search/tool_detail "
+            "are only for the long tail of unexposed tools, never re-query a tool "
+            "already listed in the schema.\n"
+            "- After fingerprinting versioned components, call cve_lookup and "
+            "knowledge_search for the observed stack before concluding; generic "
+            "probes retrieve only when evidence is insufficient; do not retrieve "
+            "when target-bound evidence already answers the decision."
+        )
+    )
+
     # 阶段 4：持久 Run Agent 是有界编排者，不是普通节点 worker。它持有本
     # Host Run 的 checkpoint/租约/滚动上下文，串行推进节点；节点任务只是
     # UI 投影。提示词必须把“编排者职责”显式交给模型，否则模型会把自己
@@ -1724,24 +1751,6 @@ def _initial_messages_user_payload(
         "task_id": task.get("task_id"),
         "worker_kind": task.get("worker_kind"),
         "objective": task.get("objective") or envelope.get("objective"),
-        "efficiency_contract": {
-            "batch_tool_calls": (
-                "Batch 3-8 INDEPENDENT tool calls in ONE model response per turn "
-                "(all curl request pairs, all resource_reads, all cve/knowledge checks "
-                "you can decide now). Never emit one probe and wait: each extra model "
-                "turn re-sends the whole transcript and is pure cost/cache-miss."
-            ),
-            "no_re_read": (
-                "Never re-read an artifact/tool envelope you already read this node; "
-                "its content is in the observation context. A resource_read that says "
-                "'already read multiple times' means move on, do not retry."
-            ),
-            "no_re_search": (
-                "Use the exposed direct tool names directly. tool_search/tool_detail are "
-                "only for the long tail of unexposed tools; never re-query the catalog "
-                "for a tool already listed in the tool schema."
-            ),
-        },
         "node": {
             "node_id": envelope.get("node_id"),
             "node_title": envelope.get("node_title"),
@@ -1808,14 +1817,6 @@ def _initial_messages_user_payload(
             : 4 if str(task.get("worker_kind") or "").lower() in {"knowledge_retriever", "skill_loader", "evidence_judge"} else 12
         ],
         "project_memory": list(envelope.get("project_memory") or [])[:4],
-        "knowledge_retrieval_policy": {
-            "must_retrieve": (
-                "After fingerprinting versioned components, call cve_lookup and knowledge_search "
-                "for the observed stack before concluding."
-            ),
-            "optional": "Generic probes retrieve only when evidence is insufficient.",
-            "prohibited": "Do not retrieve when target-bound evidence already answers the decision.",
-        },
         "budget": envelope.get("budget"),
         "response_format": {
             "type": "json_object",

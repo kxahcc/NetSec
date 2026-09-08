@@ -79,10 +79,9 @@ def test_g37_retrieval_decision_policy_is_in_prompt() -> None:
         "response_contract": {},
     }
     messages = _initial_messages(envelope=envelope, task={"worker_kind": "technology_waf"})
-    user = json.loads(messages[1]["content"])
-    policy = user["knowledge_retrieval_policy"]
-    assert "cve_lookup and knowledge_search" in policy["must_retrieve"]
-    assert "prohibited" in policy
+    system = messages[0]["content"]
+    assert "cve_lookup and knowledge_search" in system
+    assert "do not retrieve" in system.lower()
 
 
 def test_g33_skill_usage_feedback_event_recorded() -> None:
