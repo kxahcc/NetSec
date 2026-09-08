@@ -1672,7 +1672,28 @@ def register_engagement_agent_runtime_routes(
                 if host_stage_progress_event is not None and isinstance(host_stage_progress_event.payload, dict)
                 else {}
             )
-            projected_report = _host_stage_tool_loop_worker_report_projection(task, request, host_stage_metadata)
+            derived_refs: dict[str, tuple[str, ...]] = {}
+            if task.host_run_id:
+                try:
+                    run_events = active_store.list_events(engagement_id)
+                    derived_refs = {
+                        "web_access_refs": _derive_web_access_refs_from_tool_evidence(
+                            run_events,
+                            task.host_run_id,
+                        ),
+                        "web_existence_refs": _derive_web_existence_refs_from_tool_evidence(
+                            run_events,
+                            task.host_run_id,
+                        ),
+                    }
+                except Exception:  # noqa: BLE001 - deterministic refs are best-effort.
+                    derived_refs = {}
+            projected_report = _host_stage_tool_loop_worker_report_projection(
+                task,
+                request,
+                host_stage_metadata,
+                derived_refs,
+            )
             if (
                 str(task.metadata.get("host_stage_node") or "") == "host_report_recovery"
                 and projected_report["status"] == "completed"

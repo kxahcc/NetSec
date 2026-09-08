@@ -71,6 +71,40 @@ def test_web_access_refs_derive_generically_from_http_statuses():
     # Protocol-level derivation must never embed target/lab-specific names.
     assert not any("dvwa" in r.lower() for r in refs)
 
+
+def test_web_access_projection_uses_derived_refs_when_worker_omits_them():
+    from netsec_control_plane.app import _host_stage_tool_loop_worker_report_projection
+
+    task = SimpleNamespace(
+        metadata={"source": "host_stage_langgraph_materializer", "host_stage_node": "web_access_validation"},
+        phase="web_access_validation",
+        host_run_id="run-1",
+    )
+    request = SimpleNamespace(
+        status="completed",
+        summary="probed channels",
+        thought_summary="",
+        chosen_action="",
+        turn_index=2,
+        next_action="",
+        failure_attribution={"blockers": ()},
+        repair_actions=(),
+        llm_message=None,
+        evidence_judgements=(),
+        evidence_refs=(),
+    )
+    progress: dict = {}
+    derived_refs = {
+        "web_access_refs": ("web_access:e1:curl_http_probe:200",),
+    }
+    report = _host_stage_tool_loop_worker_report_projection(task, request, progress, derived_refs)
+    assert report["status"] == "completed"
+
+    # Without the derived refs the same report must stay deferred.
+    report_no_derived = _host_stage_tool_loop_worker_report_projection(task, request, progress, {})
+    assert report_no_derived["status"] == "deferred"
+    assert "web_access_refs_missing" in report_no_derived["blockers"]
+
 def test_derive_candidate_findings_from_web_surface_is_generic():
     from netsec_control_plane.app_helpers import _derive_candidate_findings_from_web_surface
     from netsec_v2_contracts import WebSurface

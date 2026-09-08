@@ -2346,6 +2346,7 @@ def _host_stage_tool_loop_worker_report_projection(
     task: AgentRuntimeTask,
     request: AgentToolLoopTurnRequest,
     progress: dict[str, Any],
+    derived_refs: dict[str, tuple[str, ...]] | None = None,
 ) -> dict[str, Any]:
     base_blockers = _dedupe_preserve_order(
         (
@@ -2409,7 +2410,8 @@ def _host_stage_tool_loop_worker_report_projection(
     if node_id in strict_web_nodes and status == "completed":
         ref_key, missing_blocker, repair_action = strict_web_nodes[node_id]
         output_refs = _strings_from_any(progress.get(ref_key))
-        if not output_refs:
+        derived_output_refs = tuple((derived_refs or {}).get(ref_key) or ())
+        if not output_refs and not derived_output_refs:
             status = "deferred"
             blockers = _dedupe_preserve_order((*blockers, missing_blocker))
             summary = f"Host {node_id} completed a tool-loop turn, but did not emit structured {ref_key}."
