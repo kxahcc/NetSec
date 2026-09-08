@@ -103,7 +103,7 @@ export function useConsoleLocalState({
     apiPath: "",
     authEnv: "DEEPSEEK_API_KEY",
     apiKey: "",
-    globalUncachedTokenBudget: "",
+    globalUncachedTokenBudget: "1000000",
     globalCostBudgetUsd: "",
   });
   const [roleModelForm, setRoleModelForm] = useState({
