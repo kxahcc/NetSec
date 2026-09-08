@@ -218,7 +218,7 @@ def test_g19_initial_messages_carries_refresh_note_when_catalog_hash_changed() -
         "metadata": {"tool_schema_hash": "stale-hash"},
     }
     messages = _initial_messages(envelope=envelope, task=task)
-    user = json.loads(messages[1]["content"])
+    user = json.loads(messages[2]["content"])
     assert "tool_catalog_refresh_note" in user
 
 

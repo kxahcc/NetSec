@@ -2025,8 +2025,20 @@ def _initial_messages(
         tool_catalog_refreshed,
         contract_context_refresh,
     )
+    # Stable policy is identical for every worker of every role/node, so it is
+    # emitted as its own prefix message (after the system prompt, before the
+    # per-task payload).  Provider prefix caches match from the start, so this
+    # keeps the ~3-5k tokens of execution/interaction policy cacheable across
+    # every short-lived web_surface/safe_validation claim instead of paying it
+    # as fresh uncached input each time.
+    stable_policy = {
+        key: user.pop(key)
+        for key in ("execution_policy", "interaction_style", "node_tool_discipline", "instruction_hierarchy")
+        if key in user
+    }
     messages = [
         {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps(redact_secrets(stable_policy), ensure_ascii=False, default=str)},
         {"role": "user", "content": json.dumps(redact_secrets(user), ensure_ascii=False, default=str)},
     ]
     task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}

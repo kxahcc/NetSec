@@ -2275,7 +2275,7 @@ def test_host_stage_refs_from_events_extracts_web_refs() -> None:
 
     contract = _node_output_contract(envelope=envelope, task=task)
     messages = _initial_messages(envelope=envelope, task=task)
-    user_payload = json.loads(messages[1]["content"])
+    user_payload = json.loads(messages[2]["content"])
 
     assert contract["input_evidence_refs"] == ["ev-input-1", "ev-input-2"]
     assert contract["cardinality"].startswith("Return exactly one")
@@ -2375,12 +2375,12 @@ def test_initial_messages_injects_contract_correction_on_retry_claim() -> None:
     retry_messages = _initial_messages(envelope=envelope, task=retry_task)
     plain_messages = _initial_messages(envelope=envelope, task=plain_task)
 
-    assert len(retry_messages) == 3
-    correction = retry_messages[2]["content"]
+    assert len(retry_messages) == 4
+    correction = retry_messages[3]["content"]
     assert "contract correction (attempt 2/3)" in correction.lower()
     assert "asset_discoveries_contract_missing" in correction
     assert "compact json" in correction.lower()
-    assert len(plain_messages) == 2
+    assert len(plain_messages) == 3
 
 
 def test_runtime_service_result_feedback_carries_tool_result_envelope_lifecycle_refs() -> None:
