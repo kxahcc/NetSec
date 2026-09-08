@@ -710,12 +710,17 @@ class LocalModelConfigStore:
         temp_path.replace(config_path)
 
     def _write_secret(self, auth_env: str, api_key: str, owner: str | None = None) -> None:
-        if self.secret_store is not None and not owner:
-            self.secret_store.set_secret(auth_env, api_key)
-            return
         _config_path, secret_path = self.paths_for(owner)
         secret_path.parent.mkdir(parents=True, exist_ok=True)
-        secrets = self.secret_environment(owner)
+        if self.secret_store is not None and not owner:
+            self.secret_store.set_secret(auth_env, api_key)
+        # The in-process (and external) Agent worker loads the key by reading
+        # ``model_secret_path`` as a plaintext dotenv, not through the encrypted
+        # store.  Keep that dotenv mirror in sync so a key saved from the Web
+        # UI is actually the key the worker presents to the provider; otherwise
+        # the encrypted store holds the new key while the worker keeps sending
+        # the stale legacy key forever.
+        secrets = _parse_dotenv(secret_path.read_text(encoding="utf-8")) if secret_path.exists() else {}
         secrets[auth_env] = api_key
         self._write_dotenv(secrets, owner=owner)
 

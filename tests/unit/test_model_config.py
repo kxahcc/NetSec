@@ -342,3 +342,37 @@ def test_put_model_provider_partial_body_preserves_base_url() -> None:
         assert status["api_path"] == "/v1/chat/completions"
         assert status["global_cost_budget_usd"] == 1.5
         client.close()
+
+
+def test_write_secret_mirrors_to_dotenv_when_encrypted_store_active() -> None:
+    """The Agent worker loads the key from the plaintext dotenv, so a key saved
+    into the encrypted store must also be mirrored to that dotenv.  Otherwise
+    the encrypted store and the worker diverge and the worker keeps sending a
+    stale key (the H17 401 root cause)."""
+    from netsec_control_plane.secret_store import SecretStore
+
+    with workspace_temp_dir("model-secret-mirror") as temp_dir:
+        secret_store = SecretStore(temp_dir / "encrypted-secrets")
+        store = LocalModelConfigStore(
+            ModelProviderDefaults(),
+            config_path=temp_dir / "config" / "model-provider.json",
+            secret_path=temp_dir / "secrets" / "model-provider.env",
+            secret_store=secret_store,
+            environ={},
+        )
+        store.update(
+            ModelProviderUpdate(
+                provider="openai_compatible",
+                model="compatible-model",
+                auth_env="MODEL_API_KEY",
+                api_key="sk-new-secret-key",
+                actor_id="operator",
+            )
+        )
+        # Encrypted store holds the new key.
+        assert secret_store.get_secret("MODEL_API_KEY") == "sk-new-secret-key"
+        # The dotenv mirror is also updated so the worker sees the same key.
+        from netsec_control_plane.model_config import _parse_dotenv
+
+        dotenv = _parse_dotenv((temp_dir / "secrets" / "model-provider.env").read_text(encoding="utf-8"))
+        assert dotenv.get("MODEL_API_KEY") == "sk-new-secret-key"
