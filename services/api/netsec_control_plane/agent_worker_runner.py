@@ -644,7 +644,7 @@ def _assemble_claimed_task_messages_and_tools(
     worker_id: str,
     holder_id: str,
     execution_id: str,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], int, str, dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, str, dict[str, Any]]:
     direct_tool_names = _direct_tool_names(envelope=envelope, registry=runtime.registry, cap=64)
     test_identity_summaries = runtime.fetch_test_identity_summaries()
     channel_journal_summary = _fetch_channel_journal_summary(client, config.engagement_id)
@@ -657,6 +657,11 @@ def _assemble_claimed_task_messages_and_tools(
     )
     if _agent_inbox_messages_from_task(task):
         _clear_agent_inbox(client, config, task_path=task_path, task=task)
+    # The dynamic suffix (node/context/contract) changes per node, but stays
+    # byte-stable within a node, so it must sit at a FIXED offset right after
+    # the stable prefix and BEFORE the append-only turns. Placing it after the
+    # turns would shift its offset every turn and defeat prefix caching.
+    messages.extend(dynamic_messages)
     # The persistent run-agent orchestrator reuses its accumulated tool-loop
     # transcript across claims. Re-append the previously persisted turns so
     # the provider prefix cache sees the same bytes on every claim instead of a
@@ -717,7 +722,7 @@ def _assemble_claimed_task_messages_and_tools(
             },
         )
         first_llm_turn += 1
-    return messages, dynamic_messages, tools, first_llm_turn, tool_schema_hash, task
+    return messages, tools, first_llm_turn, tool_schema_hash, task
 
 
 def _claim_task_and_resolve_provider(client: Any, config: AgentWorkerRunnerConfig, runner_id: str, task: dict[str, Any], trace: Any) -> tuple:
@@ -886,7 +891,7 @@ def _run_claimed_task_impl(
                 graph_run_id=str(task.get("graph_run_id") or ""),
             )
     trace.stage = "prompt_assembly"
-    messages, dynamic_messages, tools, first_llm_turn, tool_schema_hash, task = _assemble_claimed_task_messages_and_tools(
+    messages, tools, first_llm_turn, tool_schema_hash, task = _assemble_claimed_task_messages_and_tools(
         envelope,
         task,
         config,
@@ -1338,7 +1343,7 @@ def _run_claimed_task_impl(
             last_interrupt_check = time.monotonic()
             if callable(stream_call):
                 for chunk in stream_call(
-                    messages=messages + dynamic_messages,
+                    messages=messages,
                     tools=tools,
                     temperature=float(provider_meta.get("temperature") if provider_meta.get("temperature") is not None else 0.2),
                     tool_choice="auto",
@@ -1422,7 +1427,7 @@ def _run_claimed_task_impl(
                     result = llm_result_from_stream_chunks(stream_chunks)
             else:
                 result = provider.chat(
-                    messages=messages + dynamic_messages,
+                    messages=messages,
                     tools=(None if _use_text_tool_protocol(provider_meta) else tools),
                     temperature=float(provider_meta.get("temperature") if provider_meta.get("temperature") is not None else 0.2),
                     tool_choice="auto",
