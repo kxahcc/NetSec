@@ -269,3 +269,28 @@ def test_model_provider_tenant_override_is_isolated(tmp_path) -> None:
         assert reset.inherit_default is True
         assert reset.provider == "deepseek_official"
         assert not cfg_path.exists()
+
+
+def test_update_coerces_null_budget_fields_to_zero() -> None:
+    with workspace_temp_dir("model-budget-null") as temp_dir:
+        store = LocalModelConfigStore(
+            ModelProviderDefaults(),
+            config_path=temp_dir / "config" / "model-provider.json",
+            secret_path=temp_dir / "secrets" / "model-provider.env",
+            environ={},
+        )
+        status = store.update(
+            ModelProviderUpdate(
+                provider="openai_compatible",
+                model="gpt-compatible",
+                auth_env="MODEL_API_KEY",
+                global_uncached_token_budget=None,
+                global_cost_budget_usd=None,
+                actor_id="operator",
+            )
+        )
+        doc = store.get_config_document()
+        assert status.global_uncached_token_budget == 0
+        assert status.global_cost_budget_usd == 0.0
+        assert doc.global_uncached_token_budget == 0
+        assert doc.global_cost_budget_usd == 0.0

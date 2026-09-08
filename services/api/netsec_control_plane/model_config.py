@@ -596,14 +596,18 @@ class LocalModelConfigStore:
             role_profiles=current_document.role_profiles,
             global_uncached_token_budget=(
                 update.global_uncached_token_budget
-                if "global_uncached_token_budget" in update.model_fields_set
-                else current_document.global_uncached_token_budget
-            ),
+                if update.global_uncached_token_budget is not None
+                else 0
+            )
+            if "global_uncached_token_budget" in update.model_fields_set
+            else current_document.global_uncached_token_budget,
             global_cost_budget_usd=(
                 update.global_cost_budget_usd
-                if "global_cost_budget_usd" in update.model_fields_set
-                else current_document.global_cost_budget_usd
-            ),
+                if update.global_cost_budget_usd is not None
+                else 0.0
+            )
+            if "global_cost_budget_usd" in update.model_fields_set
+            else current_document.global_cost_budget_usd,
             updated_by=update.actor_id,
         )
         self._write_json(document.model_dump(mode="json"), owner=owner)
