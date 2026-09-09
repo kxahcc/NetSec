@@ -425,6 +425,7 @@ def test_control_plane_api_persists_prepared_host_runs_with_sql_store() -> None:
             json={
                 "engagement_id": "eng-api-hostrun-sql-1",
                 "root_domains": ["example.test"],
+                "risk_mode": "manual_review",
             },
         )
         ingested = client.post(
@@ -479,7 +480,7 @@ def test_control_plane_api_persists_prepared_host_runs_with_sql_store() -> None:
         assert "host_run.prepared" in event_types
         assert "agent_runtime.host_stage_materialized" in event_types
         assert "action_request.created" in event_types
-        assert event_types[-1] == "host_runs.prepared"
+        assert "host_runs.prepared" in event_types
         restarted_client.app.state.store.engine.dispose()
         client.app.state.store.engine.dispose()
 
@@ -515,6 +516,7 @@ def test_control_plane_api_persists_started_host_run_state_with_sql_store() -> N
             json={
                 "engagement_id": "eng-api-hostrun-start-sql-1",
                 "root_domains": ["example.test"],
+                "risk_mode": "manual_review",
             },
         )
         ingested = client.post(

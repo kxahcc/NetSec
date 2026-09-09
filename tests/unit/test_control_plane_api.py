@@ -1933,7 +1933,7 @@ def test_control_plane_api_recommends_skills_via_llm(tmp_path: Path, monkeypatch
     monkeypatch.setattr(
         app_module.LocalModelConfigStore,
         "effective_environment",
-        lambda self: {"DEEPSEEK_API_KEY": "test-key"},
+        lambda self, owner=None: {"DEEPSEEK_API_KEY": "test-key"},
     )
     skill_root = tmp_path / "skills"
     write_recommendable_test_skill(skill_root)
@@ -2246,7 +2246,7 @@ def test_control_plane_api_builds_stage1_agent_context_pack() -> None:
                 },
             },
         )
-        client.post("/engagements", json={"engagement_id": "eng-agent-context-stage1", "root_domains": ["example.test"]})
+        client.post("/engagements", json={"engagement_id": "eng-agent-context-stage1", "root_domains": ["example.test"], "risk_mode": "manual_review"})
         ingested = client.post(
             "/engagements/eng-agent-context-stage1/assets:ingest",
             json={
@@ -6837,6 +6837,9 @@ def test_search_agent_knowledge_falls_back_to_registry_when_catalog_empty() -> N
 
     class FakeCatalog:
         def search(self, query: object, **kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(hits=())
+
+        def search_with_rag(self, query: object, **kwargs: object) -> SimpleNamespace:
             return SimpleNamespace(hits=())
 
     class FakeRegistry:
