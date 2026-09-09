@@ -1802,11 +1802,11 @@ def test_server_runtime_paths_are_independent_from_launch_directory() -> None:
 
 
 def test_operator_console_root_requires_and_serves_react_build(monkeypatch) -> None:
-    control_plane_app = importlib.import_module("netsec_control_plane.app")
+    app_helpers_module = importlib.import_module("netsec_control_plane.app_helpers")
     with workspace_temp_dir("console-root") as temp_dir:
         missing_dist = temp_dir / "missing-dist"
-        monkeypatch.setattr(control_plane_app, "_react_console_dist", lambda: missing_dist)
-        monkeypatch.setattr(control_plane_app, "_react_console_index", lambda: missing_dist / "index.html")
+        monkeypatch.setattr(app_helpers_module, "_react_console_dist", lambda: missing_dist)
+        monkeypatch.setattr(app_helpers_module, "_react_console_index", lambda: missing_dist / "index.html")
 
         fallback_client = TestClient(create_app())
         fallback_root = fallback_client.get("/", follow_redirects=False)
@@ -1820,8 +1820,8 @@ def test_operator_console_root_requires_and_serves_react_build(monkeypatch) -> N
         dist = temp_dir / "react-dist"
         dist.mkdir()
         (dist / "index.html").write_text("<!doctype html><title>React Operator Console</title>", encoding="utf-8")
-        monkeypatch.setattr(control_plane_app, "_react_console_dist", lambda: dist)
-        monkeypatch.setattr(control_plane_app, "_react_console_index", lambda: dist / "index.html")
+        monkeypatch.setattr(app_helpers_module, "_react_console_dist", lambda: dist)
+        monkeypatch.setattr(app_helpers_module, "_react_console_index", lambda: dist / "index.html")
 
         react_client = TestClient(create_app())
         react_root = react_client.get("/", follow_redirects=False)
