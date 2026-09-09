@@ -91,6 +91,52 @@ def test_findings_markdown_uses_readable_evidence_numbers_not_raw_ids() -> None:
     assert "evt_internal_b" not in text
 
 
+def test_readable_results_dossier_keeps_cvss_reference_for_report_writer() -> None:
+    from netsec_control_plane.app import _readable_results_dossier
+
+    dossier = {
+        "project_name": "demo",
+        "confirmed_count": 1,
+        "highest_risk": "high",
+        "targets": ["example.test"],
+        "scope": {},
+        "proof_channels": [],
+        "submission_rows": [],
+        "workspace_state": {},
+        "evidence_number_map": {"ev_1": 1},
+        "judgement_rows": [],
+        "verified_findings": [
+            {
+                "finding_id": "f1",
+                "title": "SQL Injection",
+                "category": "sqli",
+                "category_label": "SQL 注入",
+                "cwe": "CWE-89",
+                "risk_level": "high",
+                "cvss_reference_score": 7.5,
+                "cvss_reference_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+                "target": "http://example.test",
+                "param": "id",
+                "method": "GET",
+                "verified": True,
+                "evidence_ids": ["ev_1"],
+                "description": "sqli",
+                "impact": "data leak",
+                "poc": "id=1",
+                "repro": "id=1",
+                "test_tool": "sqlmap",
+                "remediation": "parameterize",
+            }
+        ],
+        "candidate_findings": [],
+    }
+    readable = _readable_results_dossier(dossier)
+    confirmed = readable["已确认漏洞"]
+    assert confirmed
+    assert "7.5" in str(confirmed[0].get("参考 CVSS（基线，可依据影响调整）", ""))
+    assert "CVSS:3.1" in str(confirmed[0].get("参考 CVSS（基线，可依据影响调整）", ""))
+
+
 def _seed_engagement(client, eng_id: str) -> str:
     response = client.post(
         "/engagements",

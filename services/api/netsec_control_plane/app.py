@@ -5983,6 +5983,11 @@ def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
             "类别": str(item.get("category_label") or item.get("category") or ""),
             "CWE": str(item.get("cwe") or ""),
             "原始风险等级": str(item.get("risk_level") or ""),
+            "参考 CVSS（基线，可依据影响调整）": (
+                f"{item.get('cvss_reference_score')}（{item.get('cvss_reference_vector')}）"
+                if item.get("cvss_reference_score") is not None
+                else "-"
+            ),
             "目标": target or "-",
             "参数": param or "-",
             "方法": method or "-",
