@@ -774,7 +774,8 @@ def test_control_plane_api_replans_with_explicit_operator_targets() -> None:
 def test_control_plane_api_commit_reuses_plan_after_web_canonicalizes_targets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app_module = importlib.import_module("netsec_control_plane.app")
+    route_intake_module = importlib.import_module("netsec_control_plane.route_operator_intake")
+    route_platform_module = importlib.import_module("netsec_control_plane.route_platform")
     intake_module = importlib.import_module("netsec_control_plane.operator_intake")
     planner_calls: list[tuple[str, ...]] = []
 
@@ -783,7 +784,8 @@ def test_control_plane_api_commit_reuses_plan_after_web_canonicalizes_targets(
         planner_calls.append(explicit_targets)
         return intake_module.build_operator_intake_plan(request)
 
-    monkeypatch.setattr(app_module, "_build_operator_intake_plan_for_control_plane", counted_planner)
+    monkeypatch.setattr(route_intake_module, "_build_operator_intake_plan_for_control_plane", counted_planner)
+    monkeypatch.setattr(route_platform_module, "_build_operator_intake_plan_for_control_plane", counted_planner)
     client = TestClient(create_app())
     planned = client.post(
         "/operator-intake:plan",
@@ -811,7 +813,8 @@ def test_control_plane_api_commit_reuses_plan_after_web_canonicalizes_targets(
 def test_control_plane_api_commit_replans_when_confirmed_targets_changed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app_module = importlib.import_module("netsec_control_plane.app")
+    route_intake_module = importlib.import_module("netsec_control_plane.route_operator_intake")
+    route_platform_module = importlib.import_module("netsec_control_plane.route_platform")
     intake_module = importlib.import_module("netsec_control_plane.operator_intake")
     planner_calls: list[tuple[str, ...]] = []
 
@@ -819,7 +822,8 @@ def test_control_plane_api_commit_replans_when_confirmed_targets_changed(
         planner_calls.append(tuple(getattr(request, "explicit_targets", ())))
         return intake_module.build_operator_intake_plan(request)
 
-    monkeypatch.setattr(app_module, "_build_operator_intake_plan_for_control_plane", counted_planner)
+    monkeypatch.setattr(route_intake_module, "_build_operator_intake_plan_for_control_plane", counted_planner)
+    monkeypatch.setattr(route_platform_module, "_build_operator_intake_plan_for_control_plane", counted_planner)
     client = TestClient(create_app())
     plan = client.post(
         "/operator-intake:plan",
