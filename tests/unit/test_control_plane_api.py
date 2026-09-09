@@ -1924,6 +1924,7 @@ def test_control_plane_api_lists_approved_skills(tmp_path: Path) -> None:
 
 def test_control_plane_api_recommends_skills_via_llm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import netsec_control_plane.app as app_module
+    import netsec_control_plane.app_helpers as app_helpers_module
 
     monkeypatch.setattr(
         app_module.LocalModelConfigStore,
@@ -1974,7 +1975,7 @@ def test_control_plane_api_recommends_skills_via_llm(tmp_path: Path, monkeypatch
             return type("Result", (), {"message": {"content": content}})()
 
     monkeypatch.setattr(
-        app_module,
+        app_helpers_module,
         "build_provider",
         lambda config: FakeProvider(),
     )
@@ -1995,7 +1996,7 @@ def test_control_plane_api_recommends_skills_via_llm(tmp_path: Path, monkeypatch
             raise RuntimeError("model unavailable")
 
     monkeypatch.setattr(
-        app_module,
+        app_helpers_module,
         "build_provider",
         lambda config: FailingProvider(),
     )
@@ -7513,8 +7514,9 @@ def test_control_plane_api_creates_agent_action_candidates_from_web_repair_plan(
             )
 
     import netsec_control_plane.route_engagements_misc as route_misc
+    import netsec_control_plane.app_helpers as app_helpers_module
     monkeypatch.setattr(route_misc, "WebSurfaceProbeWorker", FakeWebSurfaceProbeWorker)
-    monkeypatch.setattr(control_plane_app, "LocalWebSurfaceCommandRunner", FakeLocalWebSurfaceCommandRunner)
+    monkeypatch.setattr(app_helpers_module, "LocalWebSurfaceCommandRunner", FakeLocalWebSurfaceCommandRunner)
     client = TestClient(create_app(store=store))
 
     response = client.post(
@@ -7718,8 +7720,9 @@ def test_control_plane_api_executes_ready_agent_action_safe_retry(
             )
 
     import netsec_control_plane.route_engagements_misc as route_misc
+    import netsec_control_plane.app_helpers as app_helpers_module
     monkeypatch.setattr(route_misc, "WebSurfaceProbeWorker", FakeWebSurfaceProbeWorker)
-    monkeypatch.setattr(control_plane_app, "LocalWebSurfaceCommandRunner", FakeLocalWebSurfaceCommandRunner)
+    monkeypatch.setattr(app_helpers_module, "LocalWebSurfaceCommandRunner", FakeLocalWebSurfaceCommandRunner)
     client = TestClient(create_app(store=store))
 
     response = client.post(
