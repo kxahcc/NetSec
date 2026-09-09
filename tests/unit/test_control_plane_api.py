@@ -7270,7 +7270,6 @@ def test_control_plane_api_returns_latest_web_assessment_status() -> None:
 
 
 def test_control_plane_api_auto_distills_skill_after_successful_web_probe(monkeypatch: pytest.MonkeyPatch) -> None:
-    import netsec_control_plane.app as control_plane_app
     from netsec_web_intel_agent import (
         WebSurfaceProbeAssetResult,
         WebSurfaceProbeCommand,
