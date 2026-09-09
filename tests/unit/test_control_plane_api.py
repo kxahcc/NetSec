@@ -7723,8 +7723,10 @@ def test_control_plane_api_executes_ready_agent_action_safe_retry(
             )
 
     import netsec_control_plane.route_engagements_misc as route_misc
+    import netsec_control_plane.route_engagements_agent_actions as route_agent_actions
     import netsec_control_plane.app_helpers as app_helpers_module
     monkeypatch.setattr(route_misc, "WebSurfaceProbeWorker", FakeWebSurfaceProbeWorker)
+    monkeypatch.setattr(route_agent_actions, "WebSurfaceProbeWorker", FakeWebSurfaceProbeWorker)
     monkeypatch.setattr(app_helpers_module, "LocalWebSurfaceCommandRunner", FakeLocalWebSurfaceCommandRunner)
     client = TestClient(create_app(store=store))
 
