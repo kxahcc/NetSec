@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane import InMemoryControlPlaneStore, create_app
 
 
-_EXPECTED_ROUTE_COUNT = 399
+_EXPECTED_ROUTE_COUNT = 400
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
