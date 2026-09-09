@@ -44,6 +44,7 @@ from agent.core.tool_arguments import normalize_tool_arguments
 from agent.core.tool_discovery import (
     discover_known_tools,
     registration_templates_for_available_tools,
+    resolve_binary_path,
     template_for_binary,
 )
 from agent.storage.evidence import EvidenceStore
@@ -284,8 +285,8 @@ class ToolExecutor:
         if tool.id.startswith("metasploit_") and should_use_rpc(arguments):
             return self._execute_metasploit_rpc(tool, plan.argv, arguments, started_at)
 
-        resolved_binary = shutil.which(plan.argv[0])
-        if resolved_binary is None:
+        resolved_binary = resolve_binary_path(plan.argv[0]) or shutil.which(plan.argv[0])
+        if not resolved_binary:
             findings = _findings_with_failure_feedback(
                 tool,
                 "",
@@ -1324,8 +1325,8 @@ class ToolExecutor:
             rpc_state.update({"kind": "rpc_error", "status": status, "error": stderr})
             if fallback_command:
                 try:
-                    resolved_binary = shutil.which(fallback_command[0])
-                    if resolved_binary is None:
+                    resolved_binary = resolve_binary_path(fallback_command[0]) or shutil.which(fallback_command[0])
+                    if not resolved_binary:
                         raise ToolExecutionError(f"Binary not found: {fallback_command[0]}")
                     completed = subprocess.run(
                         [resolved_binary, *fallback_command[1:]],
