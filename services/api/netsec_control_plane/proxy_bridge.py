@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
 PROXY_BRIDGE_SCHEMA_VERSION = "netsec.proxy_bridge/1"
-ProxyKind = Literal["mitm", "forward"]
+ProxyKind = Literal["mitm", "forward", "listen", "reverse"]
 
 
 class ProxySession(BaseModel):
@@ -90,6 +90,19 @@ def build_proxy_command(
             f"TCP-LISTEN:{listen_port},fork,reuseaddr,bind=127.0.0.1",
             f"TCP:{target}",
         ]
+    if kind == "listen":
+        # Local netcat listener for callback / reverse-shell style channels.
+        # Bound to loopback; the returned port is where an in-scope target may
+        # connect back for observable command/readback evidence.
+        return ["nc", "-lvnp", str(listen_port)]
+    if kind == "reverse":
+        # Outbound reverse connection to an in-scope listener (pivot / relay).
+        if not target:
+            raise ValueError("reverse proxy requires a target host:port")
+        host, _, port = target.rpartition(":")
+        if not host or not port.isdigit():
+            raise ValueError("reverse proxy target must be host:port")
+        return ["socat", f"TCP:{host}:{port}", "stdio"]
     raise ValueError(f"unknown proxy kind: {kind}")
 
 

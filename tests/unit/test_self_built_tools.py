@@ -59,6 +59,14 @@ def test_proxy_command_builders() -> None:
     assert forward[0] == "socat"
     assert "TCP-LISTEN:9090" in forward[1]
     assert "TCP:10.0.0.5:445" in forward[2]
+    listen = build_proxy_command(kind="listen", listen_port=4444)
+    assert listen[0] == "nc"
+    assert "-lvnp" in listen
+    assert "4444" in listen
+    reverse = build_proxy_command(kind="reverse", listen_port=0, target="10.0.0.5:4444")
+    assert reverse[0] == "socat"
+    assert "TCP:10.0.0.5:4444" in reverse[1]
+    assert "stdio" in reverse[2]
     try:
         build_proxy_command(kind="forward", listen_port=9090, target="")
         raise AssertionError("expected ValueError")

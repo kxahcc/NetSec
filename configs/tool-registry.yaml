@@ -815,7 +815,7 @@ tools:
     timeout_seconds: 30
     max_timeout_seconds: 90
     input_schema:
-      kind: optional_enum_mitm_forward
+      kind: optional_enum_mitm_forward_listen_reverse
       listen_port: optional_integer
       target: optional_string
       reason: optional_string

@@ -67,6 +67,7 @@ ENUM_ARGUMENT_VALUES: dict[str, tuple[str, ...]] = {
     "enum_smb_winrm_rdp": ("smb", "winrm", "rdp"),
     "enum_ssh_smb_rdp_winrm_http": ("ssh", "smb", "rdp", "winrm", "http"),
     "enum_status_only": ("status",),
+    "enum_mitm_forward_listen_reverse": ("mitm", "forward", "listen", "reverse"),
     "optional_enum_T0_T1_T2_T3_T4": ("T0", "T1", "T2", "T3", "T4"),
     "optional_enum_all_web_smb_ssh_rdp_winrm_mysql_mssql_postgres_redis_mongodb_ftp": (
         "all",
