@@ -7360,7 +7360,8 @@ def test_control_plane_api_auto_distills_skill_after_successful_web_probe(monkey
                     truncated=False,
                 )
 
-        monkeypatch.setattr(control_plane_app, "WebSurfaceProbeWorker", FakeWebSurfaceProbeWorker)
+        import netsec_control_plane.route_engagements_misc as route_misc
+        monkeypatch.setattr(route_misc, "WebSurfaceProbeWorker", FakeWebSurfaceProbeWorker)
         client = TestClient(
             create_app(
                 store=store,
@@ -7517,7 +7518,8 @@ def test_control_plane_api_creates_agent_action_candidates_from_web_repair_plan(
                 WebSurfaceToolAvailability(binary="httpx", available=True, resolved_path="/usr/bin/httpx"),
             )
 
-    monkeypatch.setattr(control_plane_app, "WebSurfaceProbeWorker", FakeWebSurfaceProbeWorker)
+    import netsec_control_plane.route_engagements_misc as route_misc
+    monkeypatch.setattr(route_misc, "WebSurfaceProbeWorker", FakeWebSurfaceProbeWorker)
     monkeypatch.setattr(control_plane_app, "LocalWebSurfaceCommandRunner", FakeLocalWebSurfaceCommandRunner)
     client = TestClient(create_app(store=store))
 
@@ -7721,7 +7723,8 @@ def test_control_plane_api_executes_ready_agent_action_safe_retry(
                 WebSurfaceToolAvailability(binary="httpx", available=True, resolved_path="/usr/bin/httpx"),
             )
 
-    monkeypatch.setattr(control_plane_app, "WebSurfaceProbeWorker", FakeWebSurfaceProbeWorker)
+    import netsec_control_plane.route_engagements_misc as route_misc
+    monkeypatch.setattr(route_misc, "WebSurfaceProbeWorker", FakeWebSurfaceProbeWorker)
     monkeypatch.setattr(control_plane_app, "LocalWebSurfaceCommandRunner", FakeLocalWebSurfaceCommandRunner)
     client = TestClient(create_app(store=store))
 
