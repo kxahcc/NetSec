@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore  # noqa: E402
 from netsec_control_plane.app_helpers import _sync_host_runs_with_pool_state  # noqa: E402
+from netsec_control_plane.agent_runtime import _engagement_worker_pool_paused  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     AssetStatus,
     AssetType,
@@ -195,3 +196,20 @@ def test_sync_host_runs_with_pool_state_pauses_and_resumes_running_run() -> None
 
     _sync_host_runs_with_pool_state(engagement_id, paused=False, actor_id="operator", active_store=store)
     assert store.get_host_run(engagement_id, "host-pool-sync-1").status is HostRunStatus.RUNNING
+
+
+def test_engagement_worker_pool_paused_projects_session_pause() -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-pool-paused-1", root_domains=("example.test",))
+    )
+    engagement_id = engagement.engagement_id
+    assert _engagement_worker_pool_paused(store.list_events(engagement_id)) is False
+
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.worker_pool_configured",
+        actor="embedded_agent_worker",
+        payload={"policy": {"enabled": True, "paused": True}, "reason": "budget"},
+    )
+    assert _engagement_worker_pool_paused(store.list_events(engagement_id)) is True

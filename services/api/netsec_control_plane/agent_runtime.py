@@ -2293,6 +2293,7 @@ def _sessions_from_tasks(
     for task in tasks:
         by_session.setdefault(task.session_id or _session_id(engagement_id, task.agent_role, task.host_run_id), []).append(task)
     sessions: list[AgentRuntimeSession] = []
+    pool_paused = _engagement_worker_pool_paused(events)
     for session_id, session_tasks in sorted(by_session.items()):
         root_task = sorted(session_tasks, key=lambda task: (task.parent_task_id is not None, -task.priority, task.created_at))[0]
         conversation_id = root_task.conversation_id or session_id
@@ -2341,7 +2342,7 @@ def _sessions_from_tasks(
         session_paused = _session_is_explicitly_paused(events, session_id)
         host_run = next((r for r in host_runs if str(r.run_id) == str(root_task.host_run_id)), None) if root_task.host_run_id else None
         host_run_paused = host_run is not None and str(getattr(getattr(host_run, "status", None), "value", "")) == "paused"
-        if session_paused or host_run_paused:
+        if session_paused or host_run_paused or pool_paused:
             status: Literal["planned", "active", "paused", "completed", "failed"] = "paused"
         elif "running" in statuses or "ready" in statuses:
             status: Literal["planned", "active", "paused", "completed", "failed"] = "active"
@@ -2402,6 +2403,26 @@ def _session_is_explicitly_paused(events: tuple[AgentEvent, ...], session_id: st
         return False
     latest = max(controls, key=lambda event: (event.created_at, event.event_id))
     return latest.event_type == "agent_runtime.session_paused"
+
+
+def _engagement_worker_pool_paused(events: tuple[AgentEvent, ...]) -> bool:
+    """Return whether the engagement worker pool is currently paused.
+
+    A budget-gate pause writes ``agent_runtime.worker_pool_configured`` with
+    ``policy.paused=true`` but does not emit a per-session pause event, so the
+    session projection must consult the pool policy directly.  Otherwise the
+    Supervisor/Stage1 sessions stay ``active`` (their tasks remain ready/running)
+    while the daemon refuses to claim them, and the UI shows "ready, waiting to
+    start" for a paused engagement.
+    """
+    controls = tuple(
+        event for event in events if event.event_type == "agent_runtime.worker_pool_configured"
+    )
+    if not controls:
+        return False
+    latest = max(controls, key=lambda event: (event.created_at, event.event_id))
+    policy = latest.payload.get("policy") if isinstance(latest.payload, dict) else {}
+    return bool(policy.get("paused"))
 
 
 def _archived_session_ids(events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
