@@ -951,6 +951,7 @@ def test_control_plane_api_confirms_direct_ip_intake_as_exact_stage2_targets(tmp
             "message": "授权测试 10.10.10.5:22，先确认端口和服务，再决定是否进入 Host Pentest。",
             "engagement_id": "eng-intake-ip",
             "seed_candidate_assets": True,
+            "auto_approve_candidates": False,
         },
     )
 
