@@ -202,6 +202,7 @@ from .project_memory import (
 )
 from .model_config import (
     LocalModelConfigStore,
+    ModelProviderOverrides,
 )
 from .mission_identity import (
     graph_run_id_for,
@@ -16824,7 +16825,7 @@ def _decide_action_request(
                     )
                     if str(item)
                 )
-                prepared = prepare_host_runs(
+                prepared = runtime.prepare_host_runs(
                     selected_engagement_id,
                     HandoffPreviewRequest(
                         asset_ids=selected_asset_ids,

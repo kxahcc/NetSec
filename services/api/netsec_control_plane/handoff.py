@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import re
 from urllib.parse import urlparse
-from uuid import uuid4
 
 from netsec_v2_contracts import (
     Asset,
@@ -37,7 +37,13 @@ def build_pentest_handoff(
     finding_ids: tuple[str, ...] = (),
 ) -> PentestHandoff:
     target_asset = _approved_package_asset(package, target_asset_id)
-    handoff_id = f"handoff_{uuid4().hex}"
+    # The host run id is ``host_{asset_id}_{handoff_id}`` (see run_isolation
+    # below).  It must be deterministic for the same target + chain so that a
+    # handoff prepared from two different flows (e.g. the production graph and
+    # a later action-request decision) references the same durable host run.
+    # A random uuid here made the id change per call and produced
+    # ``unknown host run`` when one flow built context for the other's id.
+    handoff_id = _stable_handoff_id(target_asset, chain_id, chain_step, chain_total)
     target = _pentest_target_from_asset(target_asset)
     wanted_findings = {str(item).strip() for item in finding_ids if str(item).strip()}
     hypotheses = tuple(
@@ -78,6 +84,25 @@ def build_pentest_handoff(
             approval_queue_id=f"approval_{target_asset.asset_id}_{handoff_id}",
         ),
     )
+
+
+def _stable_handoff_id(
+    target_asset: Asset,
+    chain_id: str | None,
+    chain_step: int | None,
+    chain_total: int | None,
+) -> str:
+    key = ":".join(
+        (
+            target_asset.asset_id,
+            str(target_asset.value or ""),
+            str(chain_id or ""),
+            str(chain_step if chain_step is not None else ""),
+            str(chain_total if chain_total is not None else ""),
+        )
+    )
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    return f"handoff_{digest}"
 
 
 def _approved_package_asset(package: AssetAssessmentPackage, asset_id: str) -> Asset:

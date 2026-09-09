@@ -1176,7 +1176,7 @@ def test_control_plane_action_request_proposal_drives_asset_and_host_handoff_flo
     engagement_id = "eng-action-proposal-1"
     created = client.post(
         "/engagements",
-        json={"engagement_id": engagement_id, "root_domains": ["10.10.10.5"]},
+        json={"engagement_id": engagement_id, "root_domains": ["10.10.10.5"], "risk_mode": "manual_review"},
     )
     assert created.status_code == 200
     ingested = client.post(
