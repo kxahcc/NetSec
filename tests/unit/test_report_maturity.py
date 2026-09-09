@@ -137,6 +137,16 @@ def test_readable_results_dossier_keeps_cvss_reference_for_report_writer() -> No
     assert "CVSS:3.1" in str(confirmed[0].get("参考 CVSS（基线，可依据影响调整）", ""))
 
 
+def test_cvss31_vector_shape_validation() -> None:
+    from netsec_control_plane.app import _valid_cvss31_vector
+
+    assert _valid_cvss31_vector("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N") is True
+    assert _valid_cvss31_vector("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N") is True
+    assert _valid_cvss31_vector("CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N") is False
+    assert _valid_cvss31_vector("AV:X/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N") is False
+    assert _valid_cvss31_vector("") is False
+
+
 def _seed_engagement(client, eng_id: str) -> str:
     response = client.post(
         "/engagements",

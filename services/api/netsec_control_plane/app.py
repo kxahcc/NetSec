@@ -970,6 +970,31 @@ def _risk_level_from_cvss(score: float) -> str:
     return "info"
 
 
+_CVSS31_METRICS_RE = re.compile(
+    r"AV:[NALP]/AC:[LH]/PR:[NLH]/UI:[NR]/S:[UC]/"
+    r"C:[NLH]/I:[NLH]/A:[NLH]"
+)
+
+
+def _valid_cvss31_vector(value: str) -> bool:
+    """Return True when ``value`` is a legal CVSS 3.1 metric sequence.
+
+    Accepts either ``CVSS:3.1/AV:N/...`` or the bare ``AV:N/...`` form so the
+    report writer's commonly emitted variants are both accepted; the metrics
+    after the optional version prefix must match the CVSS 3.1 shape exactly.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return False
+    if text.startswith("CVSS:3.1/"):
+        text = text[len("CVSS:3.1/"):]
+    elif text.startswith("CVSS:3.0/"):
+        # The report contract asks for CVSS 3.1 specifically; treat 3.0 as
+        # invalid so it is corrected rather than silently accepted.
+        return False
+    return bool(_CVSS31_METRICS_RE.fullmatch(text))
+
+
 def _build_knowledge_services(
     *,
     active_settings: ServerSettings,
@@ -7076,6 +7101,16 @@ def _report_writer_full_markdown(
             if _score < 0.0 or _score > 10.0:
                 raise ValueError(
                     f"CVSS 分数越界：{_score_text}，应在 0.0-10.0 之间，请修正后重新输出完整报告"
+                )
+        # CVSS 3.1 vector shape check: the metric sequence must be legal so an
+        # internally inconsistent vector (e.g. a 3.0 vector or a malformed
+        # metric) is fed back for correction instead of silently accepted.
+        for _vector_text in _re.findall(r"CVSS[^:：]*[:：]\s*\d+(?:\.\d+)?\s*[（(]([^;；)）]*)[）)]", markdown):
+            _vector_text = _vector_text.strip()
+            if _vector_text and not _valid_cvss31_vector(_vector_text):
+                raise ValueError(
+                    f"CVSS 向量不合法：{_vector_text}，应为 "
+                    "CVSS:3.1/AV:[N/A/L/P]/AC:[L/H]/PR:[N/L/H]/UI:[N/R]/S:[U/C]/C:[N/L/H]/I:[N/L/H]/A:[N/L/H]"
                 )
 
     last_error = ""
