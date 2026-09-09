@@ -541,7 +541,6 @@ class LocalModelConfigStore:
         return status.model_copy(
             update={
                 "config_path": str(config_path),
-                "inherit_default": owner is None or not config_path.exists(),
                 "owner_user_id": owner,
             }
         )
