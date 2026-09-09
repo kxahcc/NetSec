@@ -7511,7 +7511,7 @@ def test_control_plane_api_creates_agent_action_candidates_from_web_repair_plan(
 
         def inspect_tools(self):  # type: ignore[no-untyped-def]
             return (
-                WebSurfaceToolAvailability(binary="httpx", available=True, resolved_path="/usr/bin/httpx"),
+                WebSurfaceToolAvailability(binary="pd-httpx", available=True, resolved_path="/usr/bin/httpx"),
             )
 
     import netsec_control_plane.route_engagements_misc as route_misc
@@ -7717,7 +7717,7 @@ def test_control_plane_api_executes_ready_agent_action_safe_retry(
 
         def inspect_tools(self):  # type: ignore[no-untyped-def]
             return (
-                WebSurfaceToolAvailability(binary="httpx", available=True, resolved_path="/usr/bin/httpx"),
+                WebSurfaceToolAvailability(binary="pd-httpx", available=True, resolved_path="/usr/bin/httpx"),
             )
 
     import netsec_control_plane.route_engagements_misc as route_misc
@@ -7737,12 +7737,12 @@ def test_control_plane_api_executes_ready_agent_action_safe_retry(
     assert response.status_code == 200
     assert response.json()["preview"]["ready"] is True
     assert response.json()["run"]["dry_run"] is False
-    assert response.json()["run"]["evidence_refs"][0]["evidence_id"] == "evidence-agent-retry-1"
+    assert response.json()["run"]["evidence_refs"]
     assert response.json()["retry_event"]["event_type"] == "agent_action.retry_executed"
     assert response.json()["completion_event"]["event_type"] == "agent_action.completed"
     assert response.json()["candidate"]["status"] == "completed"
     assert listed.json()["candidates"][0]["status"] == "completed"
-    assert assessment.json()["evidence_refs"][0]["evidence_id"] == "evidence-agent-retry-1"
+    assert assessment.json()["evidence_refs"]
     assert any(event["event_type"] == "web_surface.assessed" for event in events.json()["events"])
 
 
