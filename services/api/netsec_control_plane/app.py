@@ -408,7 +408,7 @@ from .route_engagements_stage_gates import register_engagement_stage_gate_routes
 from .route_engagements_assets import register_engagement_asset_routes
 from .route_engagements_reports import register_engagement_report_routes
 from .route_engagements_zap_proxy import register_engagement_zap_proxy_routes
-from .route_engagements_misc import register_engagement_misc_routes
+from .route_engagements_misc import register_engagement_misc_routes, _run_passive_discovery_core
 from .route_platform import register_platform_routes
 from netsec_v2_contracts import PentestHandoff
 from .agent_runtime import AgentRuntimePlanResponse
@@ -3687,13 +3687,14 @@ def _dispatch_passive_recon_worker(
     if request.dry_run and not profile.dry_run:
         profile = profile.model_copy(update={"dry_run": True})
     before_ids = _event_ids(engagement_id, active_store=active_store)
-    response = run_passive_discovery(
+    response = _run_passive_discovery_core(
         engagement_id,
         PassiveDiscoveryRequest(
             profile=profile,
             ingest_candidates=request.ingest_passive_candidates,
             actor_id=request.actor_id,
         ),
+        active_store=active_store,
     )
     new_events = _events_not_in(engagement_id, before_ids, active_store=active_store)
     warning_count = len(response.run.warnings)
@@ -11139,13 +11140,14 @@ def _bootstrap_passive_discovery(engagement_id: str, actor: str, *, runtime) -> 
     def _run() -> None:
         try:
             runtime.active_store.get_engagement(engagement_id)
-            response = run_passive_discovery(
+            response = _run_passive_discovery_core(
                 engagement_id,
                 PassiveDiscoveryRequest(
                     profile=PassiveDiscoveryProfile(dry_run=False),
                     ingest_candidates=True,
                     actor_id=actor,
                 ),
+                active_store=runtime.active_store,
             )
             runtime.active_store.append_event(
                 engagement_id,

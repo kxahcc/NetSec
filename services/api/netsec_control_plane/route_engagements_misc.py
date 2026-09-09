@@ -121,6 +121,59 @@ def _external_mcp_skip_reasons(snapshot: dict[str, Any], mcp_store: Any) -> list
     ]
 
 
+def _run_passive_discovery_core(
+    engagement_id: str,
+    request: PassiveDiscoveryRequest,
+    *,
+    active_store: Any,
+) -> PassiveDiscoveryResponse:
+    """Run the deterministic passive-discovery pipeline and persist its facts.
+
+    This is the shared implementation behind both the HTTP
+    ``/passive-discovery:run`` route and the control-plane's own bootstrap /
+    passive-recon worker dispatch, so the two call sites cannot drift.
+    """
+    record = active_store.get_engagement(engagement_id)
+    runner = None if request.profile.dry_run else LocalPassiveCommandRunner()
+    discovery_run = PassiveDiscoveryWorker(runner=runner).run(record.scope_snapshot, profile=request.profile)
+    event = active_store.append_event(
+        engagement_id,
+        event_type="passive_discovery.completed",
+        actor=request.actor_id,
+        payload={
+            "discovery_count": len(discovery_run.discoveries),
+            "relation_count": len(discovery_run.relations),
+            "connector_names": [result.connector_name for result in discovery_run.connector_results],
+            "planned_commands": [command.model_dump(mode="json") for command in discovery_run.planned_commands],
+            "relations": [relation.model_dump(mode="json") for relation in discovery_run.relations],
+            "warnings": list(discovery_run.warnings),
+            "truncated": discovery_run.truncated,
+            "dry_run": request.profile.dry_run,
+        },
+    )
+    ingestion: AssetIngestionResponse | None = None
+    if request.ingest_candidates and discovery_run.discoveries:
+        ingestion_result = active_store.ingest_discovered_assets(
+            engagement_id,
+            discovery_run.discoveries,
+            actor=request.actor_id,
+        )
+        ingestion = AssetIngestionResponse(
+            engagement_id=ingestion_result.engagement_id,
+            assets=ingestion_result.assets,
+            boundary_assessments=tuple(
+                item.model_dump(mode="json") for item in ingestion_result.boundary_assessments
+            ),
+            event=ingestion_result.event,
+        )
+    return PassiveDiscoveryResponse(
+        engagement_id=engagement_id,
+        run=discovery_run,
+        ingestion=ingestion,
+        event=event,
+    )
+
+
 def register_engagement_misc_routes(
     app: Any,
     *,
@@ -1013,40 +1066,12 @@ def register_engagement_misc_routes(
         )
     @app.post("/engagements/{engagement_id}/passive-discovery:run", response_model=PassiveDiscoveryResponse)
     def run_passive_discovery(engagement_id: str, request: PassiveDiscoveryRequest) -> PassiveDiscoveryResponse:
-        record = active_store.get_engagement(engagement_id)
-        runner = None if request.profile.dry_run else LocalPassiveCommandRunner()
-        discovery_run = PassiveDiscoveryWorker(runner=runner).run(record.scope_snapshot, profile=request.profile)
-        event = active_store.append_event(
+        response = _run_passive_discovery_core(
             engagement_id,
-            event_type="passive_discovery.completed",
-            actor=request.actor_id,
-            payload={
-                "discovery_count": len(discovery_run.discoveries),
-                "relation_count": len(discovery_run.relations),
-                "connector_names": [result.connector_name for result in discovery_run.connector_results],
-                "planned_commands": [command.model_dump(mode="json") for command in discovery_run.planned_commands],
-                "relations": [relation.model_dump(mode="json") for relation in discovery_run.relations],
-                "warnings": list(discovery_run.warnings),
-                "truncated": discovery_run.truncated,
-                "dry_run": request.profile.dry_run,
-            },
+            request,
+            active_store=active_store,
         )
-        ingestion: AssetIngestionResponse | None = None
-        if request.ingest_candidates and discovery_run.discoveries:
-            ingestion_result = active_store.ingest_discovered_assets(
-                engagement_id,
-                discovery_run.discoveries,
-                actor=request.actor_id,
-            )
-            ingestion = AssetIngestionResponse(
-                engagement_id=ingestion_result.engagement_id,
-                assets=ingestion_result.assets,
-                boundary_assessments=tuple(
-                    item.model_dump(mode="json") for item in ingestion_result.boundary_assessments
-                ),
-                event=ingestion_result.event,
-            )
-        if ingestion is not None and ingestion.assets and not request.profile.dry_run:
+        if response.ingestion is not None and response.ingestion.assets and not request.profile.dry_run:
             # New candidates just landed; nudge the authoritative graph so it
             # re-evaluates discovery/approval and continues probing instead of
             # waiting for a worker-triggered pass.
@@ -1061,12 +1086,7 @@ def register_engagement_misc_routes(
                         ),
                         daemon=True,
                     ).start()
-        return PassiveDiscoveryResponse(
-            engagement_id=engagement_id,
-            run=discovery_run,
-            ingestion=ingestion,
-            event=event,
-        )
+        return response
     @app.post("/engagements/{engagement_id}/web-surface:probe", response_model=WebSurfaceProbeResponse)
     def run_web_surface_probe(engagement_id: str, request: WebSurfaceProbeRequest) -> WebSurfaceProbeResponse:
         active_store.get_engagement(engagement_id)
