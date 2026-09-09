@@ -15,7 +15,7 @@ def _ready_state():
         coverage_depth="standard",
         channels={
             "sqli": Channel(channel_id="sqli", status=CONFIRMED, validation_depth="l4_control", evidence_refs=["ev_1"]),
-            "xss": Channel(channel_id="xss", status=REFUTED, validation_depth="none"),
+            "xss": Channel(channel_id="xss", status=REFUTED, validation_depth="none", evidence_refs=["ev_2"]),
         },
     )
 

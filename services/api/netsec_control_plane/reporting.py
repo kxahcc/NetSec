@@ -2956,6 +2956,28 @@ def _markdown_findings_blocks(
 ) -> list[str]:
     zh = response_language == "zh-CN"
     lines: list[str] = []
+    # Global evidence numbering shared across the whole findings section.  The
+    # report must reference "Evidence 1..N" (or "证据1..N") instead of raw
+    # internal evidence_ids so every cited entry is human-readable and can be
+    # located in the web evidence explorer by number.  Numbering follows the
+    # stable order in which evidence refs appear across the section items.
+    evidence_number_map: dict[str, int] = {}
+    for item in section.items:
+        for evidence_id in (item.get("evidence_ids") or ()):
+            key = str(evidence_id)
+            if key and key not in evidence_number_map:
+                evidence_number_map[key] = len(evidence_number_map) + 1
+
+    def _numbered_evidence(value: Any, *, zh: bool) -> str:
+        ids = [str(part) for part in (value or ()) if str(part).strip()]
+        numbered = [
+            (f"证据 {evidence_number_map[i]}" if zh else f"Evidence {evidence_number_map[i]}")
+            if i in evidence_number_map
+            else (f"证据 {i}" if zh else f"Evidence {i}")
+            for i in ids
+        ]
+        return "、".join(numbered) if zh else ", ".join(numbered)
+
     for item in section.items:
         title = str(item.get("title") or item.get("category_label") or item.get("finding_id") or "finding")
         risk = str(item.get("risk_label") or item.get("risk_level") or "")
@@ -2988,7 +3010,7 @@ def _markdown_findings_blocks(
             if item.get("test_tool") or item.get("test_command"):
                 lines.append(f"- 测试方式：{item.get('test_tool') or ''}{' — ' + str(item.get('test_command')) if item.get('test_command') else ''}")
             if item.get("evidence_ids"):
-                lines.append(f"- 证据：{', '.join(map(str, item.get('evidence_ids')[:8]))}")
+                lines.append(f"- 证据：{_numbered_evidence(list(item.get('evidence_ids'))[:8], zh=True)}")
             if item.get("remediation"):
                 lines.append(f"- 修复建议：{item.get('remediation')}")
         else:
@@ -3011,7 +3033,7 @@ def _markdown_findings_blocks(
             if item.get("test_tool") or item.get("test_command"):
                 lines.append(f"- Test method: {item.get('test_tool') or ''}{' - ' + str(item.get('test_command')) if item.get('test_command') else ''}")
             if item.get("evidence_ids"):
-                lines.append(f"- Evidence: {', '.join(map(str, item.get('evidence_ids')[:8]))}")
+                lines.append(f"- Evidence: {_numbered_evidence(list(item.get('evidence_ids'))[:8], zh=False)}")
             if item.get("remediation"):
                 lines.append(f"- Remediation: {item.get('remediation')}")
         lines.append("")

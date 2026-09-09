@@ -59,6 +59,38 @@ def test_external_mcp_no_skip_when_used_or_unapproved() -> None:
     assert _external_mcp_skip_reasons(unapproved, _fake_mcp_store((_connector(approved=False),))) == []
 
 
+def test_findings_markdown_uses_readable_evidence_numbers_not_raw_ids() -> None:
+    from netsec_control_plane.reporting import ReportSection, _markdown_findings_blocks
+
+    section = ReportSection(
+        section_id="vulnerability_findings",
+        title="Findings",
+        summary="",
+        items=(
+            {
+                "title": "SQL Injection",
+                "category": "sqli",
+                "risk_level": "high",
+                "evidence_ids": ["evt_internal_a", "evt_internal_b"],
+                "verified": True,
+            },
+            {
+                "title": "Reflected XSS",
+                "category": "xss",
+                "risk_level": "medium",
+                "evidence_ids": ["evt_internal_b"],
+                "verified": False,
+            },
+        ),
+    )
+    lines = _markdown_findings_blocks(section, response_language="zh-CN")
+    text = "\n".join(lines)
+    assert "证据 1、证据 2" in text
+    assert "证据 2" in text
+    assert "evt_internal_a" not in text
+    assert "evt_internal_b" not in text
+
+
 def _seed_engagement(client, eng_id: str) -> str:
     response = client.post(
         "/engagements",

@@ -582,6 +582,7 @@ def _required_tool_ids(agent_role: str, current_phase: str, worker_kind: str = "
             "nuclei_safe_templates",
             "browser_verify",
             "browser_session_observe",
+            "payload_generate",
             "file_edit_patch",
             "poc_sandbox_run",
             "knowledge_search",
