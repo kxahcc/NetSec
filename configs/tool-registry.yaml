@@ -850,6 +850,21 @@ tools:
     output_parser: json_output_parser
     notes: Stop a proxy/tunnel session and keep the capture artifact.
 
+  - id: tcp_send_raw
+    binary: netsec-control-plane
+    category: proxy_tunnel
+    phases: [validation, exploitation_validation]
+    min_mode: manual_review
+    risk_level: medium
+    timeout_seconds: 10
+    max_timeout_seconds: 30
+    input_schema:
+      target: string
+      data: optional_string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Send raw bytes to an in-scope host:port and return the bounded response (netcat one-shot, not a bare shell).
+
   - id: tlsx_probe
     binary: tlsx
     category: tls_analysis
@@ -1282,6 +1297,54 @@ tools:
         depth: ["--depth", "{depth}"]
       path_allowlist_fields: [wordlist]
     retry_strategies: [reduce_rate, reduce_depth, change_wordlist]
+
+  - id: dirsearch_content_discovery
+    binary: dirsearch
+    category: web_enumeration
+    phases: [web_enumeration]
+    min_mode: safe_mode
+    risk_level: medium
+    timeout_seconds: 600
+    max_timeout_seconds: 1800
+    optional: true
+    input_schema:
+      url: url
+      wordlist: approved_wordlist
+      extensions: optional_string
+      timeout_seconds: optional_integer
+    output_parser: generic_command_summary
+    notes: Content discovery using dirsearch. Policy constrains target URL and approved wordlist path.
+    policy:
+      defaults:
+        wordlist: /usr/share/wordlists/dirb/common.txt
+      command_template: [dirsearch, "-u", "{url}", "-w", "{wordlist}", "--format=json", "--silent"]
+      optional_args:
+        extensions: ["--extensions", "{extensions}"]
+      path_allowlist_fields: [wordlist]
+    retry_strategies: [change_wordlist, reduce_extensions]
+
+  - id: dalfox_xss_scan
+    binary: dalfox
+    category: web_validation
+    phases: [validation, exploitation_validation]
+    min_mode: manual_review
+    risk_level: medium
+    timeout_seconds: 300
+    max_timeout_seconds: 900
+    optional: true
+    input_schema:
+      url: url
+      data: optional_string
+      cookie: optional_string
+      timeout_seconds: optional_integer
+    output_parser: generic_command_summary
+    notes: Reflected/DOM XSS validation with dalfox. Policy gates target URL; never run against out-of-scope hosts.
+    policy:
+      command_template: [dalfox, "url", "{url}", "--silent", "--format", "json"]
+      optional_args:
+        data: ["--data", "{data}"]
+        cookie: ["--cookie", "{cookie}"]
+    retry_strategies: [change_payload]
 
   - id: nuclei_fingerprint
     binary: nuclei

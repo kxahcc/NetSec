@@ -106,6 +106,43 @@ def build_proxy_command(
     raise ValueError(f"unknown proxy kind: {kind}")
 
 
+def send_raw_tcp(target: str, data: str, timeout_seconds: float = 5.0) -> dict[str, Any]:
+    """Send raw bytes to an in-scope host:port and return the bounded response."""
+    host, _, port = target.rpartition(":")
+    if not host or not port.isdigit():
+        return {"status": "invalid_target", "output": "", "error": "target must be host:port"}
+    command = ["nc", "-w", "5", host, port]
+    try:
+        proc = subprocess.run(
+            command,
+            input=data.encode("utf-8", errors="replace"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=max(1.0, timeout_seconds),
+        )
+    except subprocess.TimeoutExpired as exc:
+        return {
+            "status": "timeout",
+            "output": _bounded_bytes(exc.stdout or b"", 4096),
+            "error": _bounded_bytes(exc.stderr or b"", 1024),
+        }
+    except Exception as exc:  # noqa: BLE001 - surface the failure to the model.
+        return {"status": "failed", "output": "", "error": f"{type(exc).__name__}: {exc}"}
+    return {
+        "status": "completed" if proc.returncode == 0 else "failed",
+        "output": _bounded_bytes(proc.stdout, 4096),
+        "error": _bounded_bytes(proc.stderr, 1024),
+    }
+
+
+def _bounded_bytes(value: bytes, limit: int) -> str:
+    try:
+        text = value.decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001 - binary responses stay as a short repr.
+        text = repr(value)
+    return text[:limit]
+
+
 class ProxySessionStore:
     """Persisted proxy session metadata (JSON, thread-safe)."""
 

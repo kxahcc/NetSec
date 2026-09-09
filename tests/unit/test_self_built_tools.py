@@ -13,7 +13,7 @@ from netsec_control_plane.api_contracts import (  # noqa: E402
     plan_api_workorders,
 )
 from netsec_control_plane.payload_generator import generate_payloads  # noqa: E402
-from netsec_control_plane.proxy_bridge import build_proxy_command  # noqa: E402
+from netsec_control_plane.proxy_bridge import build_proxy_command, send_raw_tcp  # noqa: E402
 from netsec_control_plane.secret_scan import scan_artifact_path, scan_text_for_secrets  # noqa: E402
 
 
@@ -72,6 +72,12 @@ def test_proxy_command_builders() -> None:
         raise AssertionError("expected ValueError")
     except ValueError:
         pass
+
+
+def test_send_raw_tcp_validates_target_and_builds_bounded_result() -> None:
+    invalid = send_raw_tcp("not-a-hostport", "x")
+    assert invalid["status"] == "invalid_target"
+    assert "host:port" in invalid["error"]
 
 
 def test_api_contract_plan_generates_channel_workorders(tmp_path: Path) -> None:

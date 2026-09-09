@@ -2170,6 +2170,19 @@ class _SelfBuiltToolMixin:
                     },
                 )
                 summary = f"Proxy session {response.get('session_id')} stopped."
+            elif tool_id == "tcp_send_raw":
+                response = self.client.post_json(
+                    f"/engagements/{engagement}/proxy:send-raw",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "target": str(arguments.get("target") or ""),
+                        "data": str(arguments.get("data") or ""),
+                    },
+                )
+                summary = (
+                    f"Raw TCP send to {arguments.get('target')} status={response.get('status')}. "
+                    f"Response: {response.get('output') or response.get('error') or ''}"
+                )
             elif tool_id == "api_contract_plan":
                 contract_id = str(arguments.get("contract_id") or "").strip()
                 response = self.client.post_json(

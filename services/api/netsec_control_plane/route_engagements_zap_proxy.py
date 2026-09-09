@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
+from pydantic import BaseModel, Field
 from fastapi import Query
 from netsec_v2_contracts import (
     ContractViolation,
@@ -26,11 +27,18 @@ from .proxy_bridge import (
     ProxyActionRequest,
     ProxySession,
     ProxyStartRequest,
+    send_raw_tcp,
 )
 
 
-from .app_helpers import *  # noqa: F403,F405
-from .app_models import *  # noqa: F403,F405
+class TcpSendRawRequest(BaseModel):
+    actor_id: str = Field(default="agent_worker", min_length=1, max_length=120)
+    target: str = Field(min_length=1, max_length=2048)
+    data: str = Field(default="", max_length=8192)
+
+
+from .app_helpers import *  # noqa: F403,F405,E402
+from .app_models import *  # noqa: F403,F405,E402
 
 
 def register_engagement_zap_proxy_routes(
@@ -243,6 +251,35 @@ def register_engagement_zap_proxy_routes(
             },
         )
         return session
+    @app.post("/engagements/{engagement_id}/proxy:send-raw")
+    def proxy_send_raw(
+        engagement_id: str,
+        request: TcpSendRawRequest,
+    ) -> dict[str, Any]:
+        engagement = active_store.get_engagement(engagement_id)
+        if engagement.demo_mode:
+            raise ContractViolation("raw TCP send is disabled in demo mode")
+        if request.target:
+            host = str(request.target).split(":")[0]
+            if not url_allowed_by_scope(
+                f"http://{host}/",
+                allowed_roots=engagement.scope_snapshot.allowed_roots,
+                denied_patterns=engagement.scope_snapshot.denied_patterns,
+                proof_channels=engagement.scope_snapshot.proof_channels,
+            ):
+                raise ContractViolation("send target is outside the approved scope")
+        result = send_raw_tcp(
+            target=request.target,
+            data=request.data,
+            timeout_seconds=5.0,
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="proxy_send_raw.completed",
+            actor=request.actor_id,
+            payload={"target": request.target, "status": result.get("status")},
+        )
+        return result
     @app.post("/engagements/{engagement_id}/evidence-diff:compare")
     def compare_evidence_diff(
         engagement_id: str,
