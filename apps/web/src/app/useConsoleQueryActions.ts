@@ -202,15 +202,12 @@ export function useConsoleQueryActions({
   const setQuotaState = engagementSetter("quotaState", engagement.quotas(currentEngagementId), null);
 
   function resetServerWorkspace() {
-    if (currentEngagementId) {
-      queryClient.removeQueries({ queryKey: engagement.root(currentEngagementId) });
-    }
-    if (selectedMissionId) {
-      queryClient.removeQueries({ queryKey: mission.root(selectedMissionId) });
-    }
-    if (selectedConversationId) {
-      queryClient.removeQueries({ queryKey: conversation.root(selectedConversationId) });
-    }
+    // "New conversation" must clear every engagement-scoped query (runtime,
+    // cockpit, missions, conversations, host runs, evidence, etc.), not only
+    // the three roots keyed by the previous selection.  Leaving the previous
+    // runtime-session cockpit in the cache kept the header/task-status panel
+    // showing the previous "测试任务编排" conversation after the reset.
+    queryClient.removeQueries({ queryKey: ["netsec", "engagement"] });
   }
 
   return {

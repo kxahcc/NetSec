@@ -30,6 +30,7 @@ export function useConsoleLocalState({
   const [currentEngagementId, setCurrentEngagementId] = useState(readStoredEngagementId);
   const [selectedMissionId, setSelectedMissionId] = useState("");
   const [selectedConversationId, setSelectedConversationId] = useState(readStoredConversationId);
+  const [blankConversationIntent, setBlankConversationIntent] = useState(false);
   const [reportScope, setReportScope] = useState<"mission" | "engagement">(
     () => (window.localStorage.getItem(REPORT_SCOPE_STORAGE_KEY) as "mission" | "engagement") || "mission",
   );
@@ -380,6 +381,8 @@ export function useConsoleLocalState({
     setSelectedMissionId,
     selectedConversationId,
     setSelectedConversationId,
+    blankConversationIntent,
+    setBlankConversationIntent,
     reportScope,
     setReportScope,
     taskCenterProjectFilter,

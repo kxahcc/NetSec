@@ -139,6 +139,7 @@ export function useEngagementWorkflowActions({
     setPreferredConversationSessionId,
     setSelectedMissionId,
     setSelectedConversationId,
+    setBlankConversationIntent,
     pendingSkillRefs,
     setPendingSkillRefs,
   } = localState;
@@ -184,6 +185,7 @@ export function useEngagementWorkflowActions({
 
   function startNewConversation() {
     resetEngagementWorkspace();
+    setBlankConversationIntent(true);
     setCurrentEngagementId("");
     setSelectedMissionId("");
     setSelectedConversationId("");

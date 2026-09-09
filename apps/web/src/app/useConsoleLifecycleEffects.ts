@@ -51,6 +51,8 @@ export function useConsoleLifecycleEffects({
     setSelectedMissionId,
     selectedConversationId,
     setSelectedConversationId,
+    blankConversationIntent,
+    setBlankConversationIntent,
     setSelectedHostRunId,
     selectedHostEvidenceSyncId,
     setSelectedHostEvidenceSyncId,
@@ -116,6 +118,12 @@ export function useConsoleLifecycleEffects({
   }, [currentEngagementId]);
 
   useEffect(() => {
+    if (currentEngagementId) {
+      setBlankConversationIntent(false);
+    }
+  }, [currentEngagementId, setBlankConversationIntent]);
+
+  useEffect(() => {
     if (typeof window === "undefined") return;
     if (selectedConversationId) {
       window.localStorage.setItem(CONVERSATION_STORAGE_KEY, selectedConversationId);
@@ -126,6 +134,10 @@ export function useConsoleLifecycleEffects({
 
   useEffect(() => {
     if (!engagementCatalogLoaded) return;
+    // A "new conversation" intent clears the persisted selection on purpose;
+    // do not immediately auto-select the newest project and jump the user
+    // back into a paused/old conversation.
+    if (blankConversationIntent) return;
     // Keep a valid persisted selection (it may outlive an in-memory control
     // plane restart).  With no selection, or when the stored engagement no
     // longer exists, fall back to the most recent project so report/assets/
@@ -153,6 +165,7 @@ export function useConsoleLifecycleEffects({
     currentEngagementId,
     engagementCatalogLoaded,
     engagements,
+    blankConversationIntent,
     setCurrentEngagementId,
     setSelectedConversationId,
     setSelectedHostRunId,
@@ -310,6 +323,11 @@ export function useConsoleLifecycleEffects({
   }, [agentRuntime, selectedRuntimeSessionId]);
 
   useEffect(() => {
+    if (!currentEngagementId) {
+      setSelectedRuntimeSessionId("");
+      setSelectedRuntimeTaskId("");
+      return;
+    }
     if (!agentRuntime?.sessions?.length) {
       setSelectedRuntimeSessionId("");
       return;
@@ -345,7 +363,14 @@ export function useConsoleLifecycleEffects({
       }
       return preferredRuntimeSession(agentRuntime)?.session_id || agentRuntime.sessions[0]?.session_id || "";
     });
-  }, [agentRuntime, agentConversations, preferredConversationSessionId, selectedConversationId, selectedRuntimeTaskId]);
+  }, [
+    agentRuntime,
+    agentConversations,
+    preferredConversationSessionId,
+    selectedConversationId,
+    selectedRuntimeTaskId,
+    currentEngagementId,
+  ]);
 
   useEffect(() => {
     if (!conversationMemory?.items?.length && !conversationMemory?.retained_items?.length) {
