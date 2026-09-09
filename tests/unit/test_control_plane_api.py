@@ -1098,21 +1098,12 @@ def test_control_plane_api_action_request_rejects_scope_expansion_then_retries(
         for item in client.get("/agent-conversations").json()["conversations"]
         if item["engagement_id"] == engagement_id and item["mission_type"] == "web_asset"
     )
-    discovery_tasks = [
-        event.payload["task"]
+    # V2-D ASM: passive discovery is deterministic (the control-plane web-intel
+    # pipeline), so no passive_recon/dns_ownership LLM worker task is emitted.
+    assert any(
+        event.event_type == "passive_discovery.completed"
         for event in store.list_events(engagement_id)
-        if event.event_type == "agent_runtime.task_created"
-        and event.payload.get("source") == "agent_framework_service_handler"
-        and event.payload["task"]["worker_kind"] in {"passive_recon", "dns_ownership"}
-    ]
-    assert {task["worker_kind"] for task in discovery_tasks} == {"passive_recon", "dns_ownership"}
-    for task in discovery_tasks:
-        store.append_event(
-            engagement_id,
-            event_type="agent_runtime.task_released",
-            actor="recorded_worker",
-            payload={"task_id": task["task_id"], "status": "completed", "reason": "recorded completion"},
-        )
+    )
     continued = client.post(
         f"/engagements/{engagement_id}/agent-framework/graph:run",
         json={"max_nodes": 12, "actor_id": "recorded_worker", "reason": "continue after discovery"},
@@ -10233,22 +10224,12 @@ def test_control_plane_api_open_mode_auto_approves_human_gates(tmp_path: Path) -
     if graph_execution["graph_run"]["backend"] != "langgraph":
         assert committed.json().get("graph_start_error")
         return
-    # Complete the discovery generation, then the graph reaches asset_review.
-    discovery_tasks = [
-        event.payload["task"]
+    # V2-D ASM: passive discovery is deterministic, so no LLM discovery worker
+    # task is emitted; the graph proceeds to asset_review directly.
+    assert any(
+        event.event_type == "passive_discovery.completed"
         for event in store.list_events("eng-openmode-gates-1")
-        if event.event_type == "agent_runtime.task_created"
-        and event.payload.get("source") == "agent_framework_service_handler"
-        and event.payload["task"]["worker_kind"] in {"passive_recon", "dns_ownership"}
-    ]
-    assert {task["worker_kind"] for task in discovery_tasks} == {"passive_recon", "dns_ownership"}
-    for task in discovery_tasks:
-        store.append_event(
-            "eng-openmode-gates-1",
-            event_type="agent_runtime.task_released",
-            actor="recorded_worker",
-            payload={"task_id": task["task_id"], "status": "completed", "reason": "recorded completion"},
-        )
+    )
     continued = client.post(
         "/engagements/eng-openmode-gates-1/agent-framework/graph:run",
         json={"max_nodes": 12, "actor_id": "recorded_worker", "reason": "continue after discovery"},
