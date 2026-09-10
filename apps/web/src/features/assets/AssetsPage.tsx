@@ -132,6 +132,7 @@ type TechnologyRecord = {
   evidenceCount: number;
   evidenceRefs: string[];
   rawValues: string[];
+  confidence: number;
 };
 
 const TECHNOLOGY_CATEGORY_KEYS: Record<TechnologyCategory, string> = {
@@ -244,6 +245,12 @@ function normalizeTechnologyVersion(value: string): string {
     .toLowerCase();
 }
 
+function boundedConfidence(value: unknown): number {
+  const confidence = Number(value);
+  if (!Number.isFinite(confidence)) return 0;
+  return Math.max(0, Math.min(1, confidence));
+}
+
 function technologyVersionFamily(value: string): string {
   const normalized = normalizeTechnologyVersion(value);
   const match = normalized.match(/^(\d+(?:\.\d+)*)(?:-[a-z][a-z0-9.+-]*)?$/i);
@@ -337,6 +344,7 @@ function buildTechnologyRecords(
       evidenceCount: 0,
       evidenceRefs: [],
       rawValues: [],
+      confidence: 0,
     };
     if (
       normalizedVersion &&
@@ -351,8 +359,21 @@ function buildTechnologyRecords(
       const endpoint = observationEndpoint(observation);
       if (!current.endpoints.includes(endpoint)) current.endpoints.push(endpoint);
       (observation.evidence_refs || []).forEach((reference) => {
-        const value = String(reference || "").trim();
+        const rawReference: unknown = reference;
+        const referenceRecord =
+          rawReference && typeof rawReference === "object"
+            ? (rawReference as { evidence_id?: unknown; artifact_uri?: unknown; confidence?: unknown })
+            : null;
+        const value = String(
+          typeof rawReference === "string"
+            ? rawReference
+            : referenceRecord?.evidence_id || referenceRecord?.artifact_uri || "",
+        ).trim();
         if (value && !current.evidenceRefs.includes(value)) current.evidenceRefs.push(value);
+        current.confidence = Math.max(
+          current.confidence,
+          boundedConfidence(referenceRecord?.confidence),
+        );
       });
       current.evidenceCount = current.evidenceRefs.length;
     }
@@ -377,6 +398,7 @@ function buildTechnologyRecords(
     source.evidenceRefs.forEach((value) => {
       if (!target.evidenceRefs.includes(value)) target.evidenceRefs.push(value);
     });
+    target.confidence = Math.max(target.confidence, source.confidence);
     target.evidenceCount = target.evidenceRefs.length;
   };
   const grouped = new Map<string, TechnologyRecord[]>();
@@ -430,70 +452,90 @@ function TechnologyInventory({
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
 }) {
   if (!records.length) return <p className="muted">{L("generated.noTechnologyObservations")}</p>;
+  const evidenceBoundCount = records.filter((record) => record.evidenceCount > 0).length;
   return (
     <div className="technology-inventory" role="region" aria-label={L("generated.technologyInventory")}>
       <div className="technology-inventory-summary">
-        <strong>{L("generated.technologyInventory")}</strong>
         <span className="muted">{L("generated.technologyInventorySummary", { count: records.length })}</span>
+        <Badge tone={evidenceBoundCount ? "ok" : "neutral"}>
+          {L("generated.evidence")}: {evidenceBoundCount}/{records.length}
+        </Badge>
       </div>
-      <div className="technology-inventory-grid">
-        {records.map((record) => (
-          <article className="technology-inventory-card" key={`${record.name}:${record.version}`}>
-            <div className="technology-inventory-head">
-              <div className="technology-inventory-title">
-                <Tooltip
-                  title={
-                    record.rawValues.length ? (
-                      <div className="technology-tooltip">
-                        <strong>{L("generated.technologyRawValue")}</strong>
-                        {record.rawValues.map((value) => <span key={value}>{value}</span>)}
-                      </div>
-                    ) : null
-                  }
-                >
-                  <strong title={record.name}>{technologyNameLabel(record.name, L)}</strong>
-                </Tooltip>
-                {record.version ? (
-                  <span className="technology-version">
-                    {record.category === "signal" ? record.version : `v${record.version}`}
+      <div className="technology-inventory-scroll">
+        <div className="technology-inventory-table">
+          <div className="technology-inventory-row technology-inventory-header" aria-hidden="true">
+            <span>{L("generated.technologies")}</span>
+            <span>{L("generated.category")}</span>
+            <span>{L("generated.version")}</span>
+            <span>{L("generated.source.b05b721c")}</span>
+            <span>{L("generated.confidence")}</span>
+            <span>{L("generated.evidence")}</span>
+          </div>
+          {records.map((record) => {
+            const confidenceTone =
+              !record.evidenceCount ? "neutral" : record.confidence >= 0.8 ? "ok" : "warn";
+            return (
+              <div className="technology-inventory-row" key={`${record.name}:${record.version}`}>
+                <div className="technology-inventory-primary">
+                  <Tooltip
+                    title={
+                      record.rawValues.length ? (
+                        <div className="technology-tooltip">
+                          <strong>{L("generated.technologyRawValue")}</strong>
+                          {record.rawValues.map((value) => <span key={value}>{value}</span>)}
+                        </div>
+                      ) : null
+                    }
+                  >
+                    <strong title={record.name}>{technologyNameLabel(record.name, L)}</strong>
+                  </Tooltip>
+                  <span className="technology-inventory-endpoints">
+                    {L("generated.observedEndpoints")}: {record.endpoints.length || "-"}
                   </span>
-                ) : null}
-              </div>
-              <Badge tone="neutral">{L(TECHNOLOGY_CATEGORY_KEYS[record.category])}</Badge>
-            </div>
-            <dl className="technology-inventory-meta">
-              <div>
-                <dt>{L("generated.source.b05b721c")}</dt>
-                <dd className="technology-source-list">
+                </div>
+                <div><Badge tone="neutral">{L(TECHNOLOGY_CATEGORY_KEYS[record.category])}</Badge></div>
+                <div className="technology-inventory-value">
+                  {record.version
+                    ? record.category === "signal"
+                      ? record.version
+                      : `v${record.version}`
+                    : "-"}
+                </div>
+                <div className="technology-source-list">
                   {record.sources.length
                     ? record.sources.map((source) => (
                         <Badge key={source} tone="neutral">
                           {technologySourceLabel(source, L)}
                         </Badge>
                       ))
-                    : "-"}
-                </dd>
-              </div>
-              <div>
-                <dt>{L("generated.observedEndpoints")}</dt>
-                <dd>
-                  <Tooltip
-                    title={
-                      record.endpoints.length ? (
+                    : <span className="muted">-</span>}
+                </div>
+                <div>
+                  {record.evidenceCount ? (
+                    <Badge tone={confidenceTone}>{Math.round(record.confidence * 100)}%</Badge>
+                  ) : (
+                    <span className="muted">-</span>
+                  )}
+                </div>
+                <div>
+                  {record.evidenceCount ? (
+                    <Tooltip
+                      title={
                         <div className="technology-tooltip">
-                          {record.endpoints.map((endpoint) => <span key={endpoint}>{endpoint}</span>)}
+                          {record.evidenceRefs.map((reference) => <span key={reference}>{reference}</span>)}
                         </div>
-                      ) : null
-                    }
-                  >
-                    <span>{record.endpoints.length || "-"}</span>
-                  </Tooltip>
-                </dd>
+                      }
+                    >
+                      <Badge tone="neutral">{record.evidenceCount}</Badge>
+                    </Tooltip>
+                  ) : (
+                    <span className="muted">-</span>
+                  )}
+                </div>
               </div>
-              <div><dt>{L("generated.evidence.fe46ceba")}</dt><dd>{record.evidenceCount}</dd></div>
-            </dl>
-          </article>
-        ))}
+            );
+          })}
+        </div>
       </div>
     </div>
   );
@@ -1555,24 +1597,37 @@ export function AssetsPage({
             onDeepTestFinding={handleDeepTestFinding}
           />
         ) : <Empty>{L("generated.noWebAssessmentCandidatesYet")}</Empty>}
-        <div className="web-assessment-summary">
-          <div className="web-assessment-summary-item">
-            <strong>{L("generated.technologies")}</strong>
-            <span className="web-assessment-summary-value">
-              {technologyRecords.length
-                ? L("generated.technologyInventorySummary", { count: technologyRecords.length })
-                : "-"}
-            </span>
-          </div>
-          <div className="web-assessment-summary-item">
-            <strong>{L("generated.wafCdn")}</strong>
-            <span className="web-assessment-summary-value">{wafCdnSummary}</span>
-          </div>
-          {findingCount ? (
+        {findingCount ? (
+          <div className="web-assessment-summary">
             <div className="web-assessment-summary-actions">
               <Button onClick={onOpenReports}>{L("conversation.stage1.openReports")}</Button>
             </div>
-          ) : null}
+          </div>
+        ) : null}
+      </Panel>
+
+      <Panel
+        title={L("generated.technologyInventory")}
+        eyebrow={L("generated.surfaceEyebrow")}
+        span="span-12"
+        className="asset-technology-panel"
+      >
+        <div className="surface-signal-strip">
+          <div className="surface-signal">
+            <span>{L("generated.webService")}</span>
+            <strong>{observations.length}</strong>
+          </div>
+          <div className="surface-signal">
+            <span>{L("generated.observedEndpoints")}</span>
+            <strong>
+              {(webAssessment?.web_surface?.urls?.length || 0) +
+                (webAssessment?.web_surface?.api_endpoints?.length || 0)}
+            </strong>
+          </div>
+          <div className="surface-signal">
+            <span>{L("generated.wafCdn")}</span>
+            <strong>{wafCdnSummary}</strong>
+          </div>
         </div>
         <TechnologyInventory records={technologyRecords} L={L} />
       </Panel>
@@ -1735,10 +1790,6 @@ function AssetMappingDetails({
     const value = asset.value.toLowerCase();
     return value === host || url.includes(value);
   });
-  const technologyRecords = buildTechnologyRecords(
-    observations,
-    webAssessment?.web_surface?.technologies || [],
-  );
   const waf = webAssessment?.web_surface?.waf;
   const cdn = webAssessment?.web_surface?.cdn;
   const scoreLabel = riskScore >= 4 ? L("generated.riskHigh") : riskScore >= 2 ? L("generated.riskMedium") : L("generated.riskLow");
@@ -1809,7 +1860,6 @@ function AssetMappingDetails({
               WAF: {waf || "-"} · CDN: {cdn || "-"}
             </p>
           ) : null}
-          <TechnologyInventory records={technologyRecords} L={L} />
         </div>
       </div>
     </div>

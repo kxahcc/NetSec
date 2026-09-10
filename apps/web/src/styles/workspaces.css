@@ -515,6 +515,35 @@
   border-top: 1px dashed var(--line);
 }
 
+.surface-signal-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin-bottom: 0.85rem;
+}
+
+.surface-signal {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid rgba(215, 221, 229, 0.86);
+  border-radius: 12px;
+  background: var(--surface-muted, #f8fafc);
+}
+
+.surface-signal span {
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.surface-signal strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.98rem;
+}
+
 .technology-inventory {
   display: grid;
   gap: 0.7rem;
@@ -532,83 +561,79 @@
   align-items: baseline;
 }
 
-.technology-inventory-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 0.6rem;
+.technology-inventory-summary .badge {
+  white-space: nowrap;
 }
 
-.technology-inventory-card {
-  display: grid;
-  gap: 0.5rem;
-  min-width: 0;
+.technology-inventory-scroll {
+  width: 100%;
   max-width: 100%;
-  padding: 0.65rem;
+  overflow-x: auto;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #f8fafc;
+  border-radius: 12px;
+  background: #fff;
 }
 
-.technology-inventory-head {
-  display: flex;
-  min-width: 0;
-  max-width: 100%;
-  gap: 0.45rem;
-  align-items: center;
-  justify-content: space-between;
+.technology-inventory-table {
+  min-width: 780px;
 }
 
-.technology-inventory-title {
-  display: flex;
-  min-width: 0;
-  max-width: 100%;
-  gap: 0.35rem;
-  align-items: baseline;
-  flex-wrap: wrap;
+.technology-inventory-row {
+  display: grid;
+  grid-template-columns:
+    minmax(190px, 1.25fr)
+    minmax(88px, 0.7fr)
+    minmax(80px, 0.65fr)
+    minmax(160px, 1.2fr)
+    92px
+    72px;
+  gap: 0.7rem;
+  align-items: start;
+  padding: 0.68rem 0.75rem;
 }
 
-.technology-inventory-head strong {
+.technology-inventory-row + .technology-inventory-row {
+  border-top: 1px solid var(--line);
+}
+
+.technology-inventory-header {
+  color: var(--muted);
+  background: #f7fafc;
+  font-size: 0.74rem;
+  font-weight: 760;
+}
+
+.technology-inventory-row > div,
+.technology-inventory-row > span {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
 }
 
-.technology-version {
+.technology-inventory-primary {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.technology-inventory-primary strong {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.technology-inventory-endpoints,
+.technology-inventory-value {
   color: var(--muted);
   font-size: 0.76rem;
-  overflow-wrap: anywhere;
-}
-
-.technology-inventory-meta {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.3rem 0.6rem;
-  margin: 0;
-  font-size: 0.78rem;
-}
-
-.technology-inventory-meta div {
-  display: contents;
-}
-
-.technology-inventory-meta dt {
-  color: var(--muted);
-}
-
-.technology-inventory-meta dd {
-  min-width: 0;
-  max-width: 100%;
-  margin: 0;
-  overflow-wrap: anywhere;
-  text-align: right;
+  line-height: 1.4;
 }
 
 .technology-source-list {
   display: flex;
+  min-width: 0;
   max-width: 100%;
   gap: 0.25rem;
   flex-wrap: wrap;
-  justify-content: flex-end;
+  justify-content: flex-start;
 }
 
 .technology-source-list .badge {
@@ -627,6 +652,12 @@
 .technology-tooltip span {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .surface-signal-strip {
+    grid-template-columns: 1fr;
+  }
 }
 
 .web-assessment-summary {
